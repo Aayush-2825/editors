@@ -1,0 +1,57 @@
+import os from "node:os";
+import path from "node:path";
+
+export interface WorkerEnv {
+  nodeEnv: string;
+  host: string;
+  healthPort: number;
+  databaseUrl: string;
+  redisUrl: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpUser: string;
+  smtpPass: string;
+  smtpSecure: boolean;
+  emailFrom: string;
+  emailConcurrency: number;
+  s3Endpoint: string;
+  s3Region: string;
+  s3Bucket: string;
+  s3AccessKeyId: string;
+  s3SecretAccessKey: string;
+  transcodeTmpDir: string;
+}
+
+export function loadWorkerEnv(source: NodeJS.ProcessEnv = process.env): WorkerEnv {
+  const healthPortRaw = Number(source.WORKER_HEALTH_PORT ?? 4002);
+  const smtpPortRaw = Number(source.SMTP_PORT ?? 1025);
+  const concurrencyRaw = Number(source.EMAIL_QUEUE_CONCURRENCY ?? 5);
+
+  return {
+    nodeEnv: source.NODE_ENV ?? "development",
+    host: source.HOST ?? "0.0.0.0",
+    healthPort: Number.isFinite(healthPortRaw) && healthPortRaw > 0 ? healthPortRaw : 4002,
+    databaseUrl:
+      source.DATABASE_URL ??
+      "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace",
+    redisUrl: source.REDIS_URL ?? "redis://localhost:6379",
+    smtpHost: source.SMTP_HOST ?? "localhost",
+    smtpPort: Number.isFinite(smtpPortRaw) && smtpPortRaw > 0 ? smtpPortRaw : 1025,
+    smtpUser: source.SMTP_USER ?? "",
+    smtpPass: source.SMTP_PASS ?? "",
+    smtpSecure: source.SMTP_SECURE === "true",
+    emailFrom: source.EMAIL_FROM ?? "noreply@yourdomain.com",
+    emailConcurrency:
+      Number.isFinite(concurrencyRaw) && concurrencyRaw > 0 ? concurrencyRaw : 5,
+    s3Endpoint: source.S3_ENDPOINT ?? "http://localhost:9000",
+    s3Region: source.S3_REGION ?? "auto",
+    s3Bucket: source.S3_BUCKET ?? "agency-media",
+    s3AccessKeyId: source.S3_ACCESS_KEY_ID ?? "minioadmin",
+    s3SecretAccessKey: source.S3_SECRET_ACCESS_KEY ?? "minioadmin_change_me",
+    transcodeTmpDir:
+      source.TRANSCODE_TMP_DIR ??
+      (process.platform === "win32"
+        ? path.join(os.tmpdir(), "codec-transcode")
+        : "/tmp/transcode"),
+  };
+}

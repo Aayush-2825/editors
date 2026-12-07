@@ -1,0 +1,1315 @@
+import type {
+  AuditLogEntry,
+  AuthMethodsSummary,
+  CommentVisibility,
+  ConsentRecordInput,
+  ConsentType,
+  CreateClientInput,
+  CreateLedgerAdjustmentInput,
+  CreatePayoutRequestInput,
+  CreateProjectInput,
+  CreateTaskInput,
+  CreateWorkflowStatusInput,
+  CreateWorkspaceInput,
+  CurrentActor,
+  EmploymentType,
+  GdprDeleteResult,
+  GdprExportPayload,
+  InitiateVideoUploadInput,
+  InvitationInput,
+  InvitationStatus,
+  LedgerEntryType,
+  MoveTaskInput,
+  NormalizedAnnotationElement,
+  PayoutRateMode,
+  PayoutRequestStatus,
+  ProjectStatus,
+  PuckDashboardLayout,
+  ReviewDecision,
+  ReviewPayoutRequestInput,
+  RoleUpdateInput,
+  SetupFeeStatus,
+  ShareLinkMode,
+  ShareLinkScope,
+  TaskPriority,
+  TenantRole,
+  UpdateProjectInput,
+  UpdateTaskInput,
+  UpdateWorkflowStatusInput,
+  UpsertCompensationProfileInput,
+  VideoAssetKind,
+  VideoTranscodeStatus,
+  WorkflowSystemCategory,
+  WorkspacePlanConfig,
+  WorkspaceRole,
+  WorkspaceStatus,
+  WorkspaceSummary,
+} from "@repo/shared";
+import { getApiBaseUrl } from "./auth-client";
+export { getApiBaseUrl };
+import { resolveHostContext } from "./tenant";
+
+export class ApiClientError extends Error {
+  status: number;
+  code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "ApiClientError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export interface PlatformWorkspaceRow extends WorkspaceSummary {
+  memberCount: number;
+  pendingInvitationCount: number;
+}
+
+export interface MeResponse {
+  user: {
+    id: string;
+    email: string;
+    name: string;
+    isPlatformAdmin: boolean;
+    twoFactorEnabled: boolean;
+  };
+  memberships: Array<{
+    id: string;
+    workspaceId: string;
+    workspaceName: string;
+    workspaceSlug: string;
+    workspaceStatus: WorkspaceStatus;
+    role: TenantRole;
+    employmentType: EmploymentType;
+    clientId: string | null;
+    createdAt: string;
+  }>;
+  consents: Array<{
+    id: string;
+    userId: string;
+    workspaceId: string | null;
+    consentType: ConsentType;
+    granted: boolean;
+    policyVersion: string;
+    recordedAt: string;
+  }>;
+}
+
+export interface WorkspaceCurrentResponse {
+  workspace: WorkspaceSummary;
+  actor: CurrentActor;
+  allowedProjectIds: string[];
+}
+
+export interface PortalProjectRow {
+  id: string;
+  name: string;
+  status: ProjectStatus;
+  dueAt: string | null;
+  updatedAt: string;
+}
+
+export interface PortalDeliverableRow {
+  id: string;
+  projectId: string;
+  title: string;
+  statusLabel: string;
+  systemCategory: WorkflowSystemCategory;
+  statusColor: string;
+  dueAt: string | null;
+  updatedAt: string;
+}
+
+export interface PortalVideoRow {
+  assetId: string;
+  versionId: string;
+  projectId: string;
+  title: string;
+  folderName: string | null;
+  assetKind: VideoAssetKind;
+  versionNumber: number;
+  durationMs: number | null;
+  transcodeStatus: VideoTranscodeStatus;
+  updatedAt: string;
+}
+
+export interface WorkspacePortalResponse {
+  workspace: {
+    id: string;
+    name: string;
+    slug: string;
+    status: WorkspaceStatus;
+  } | null;
+  role: WorkspaceRole;
+  client: {
+    id: string;
+    name: string;
+    company: string | null;
+  } | null;
+  allowedProjectIds: string[];
+  projects: PortalProjectRow[];
+  deliverables: PortalDeliverableRow[];
+  videos: PortalVideoRow[];
+}
+
+export interface WorkspaceProjectRow {
+  id: string;
+  workspaceId: string;
+  clientId: string | null;
+  clientName: string | null;
+  clientCompany: string | null;
+  name: string;
+  description: string | null;
+  status: ProjectStatus;
+  dueAt: string | null;
+  createdById: string | null;
+  createdAt: string;
+  updatedAt: string;
+  totalTasks: number;
+  openTasks: number;
+  isAssignedToMe?: boolean;
+  assignedFolders?: string[];
+}
+
+export interface WorkflowStatusRow {
+  id: string;
+  workspaceId: string;
+  label: string;
+  systemCategory: WorkflowSystemCategory;
+  color: string;
+  position: number;
+  isDefault: boolean;
+}
+
+export interface WorkspaceTaskRow {
+  id: string;
+  workspaceId: string;
+  projectId: string;
+  projectName: string;
+  statusId: string;
+  statusLabel: string;
+  statusColor: string;
+  systemCategory: WorkflowSystemCategory;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  title: string;
+  description: string | null;
+  priority: TaskPriority;
+  dueAt: string | null;
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VideoVersionRow {
+  id: string;
+  assetId: string;
+  versionNumber: number;
+  fileSizeBytes: number;
+  durationMs: number | null;
+  fps: number | null;
+  width: number | null;
+  height: number | null;
+  transcodeStatus: VideoTranscodeStatus;
+  transcodeError: string | null;
+  isClientVisible: boolean;
+  createdById: string | null;
+  createdAt: string;
+}
+
+export interface VideoAssetRow {
+  id: string;
+  projectId: string;
+  taskId: string | null;
+  title: string;
+  folderName: string | null;
+  assetKind: VideoAssetKind;
+  isClientVisible: boolean;
+  createdById: string | null;
+  createdAt: string;
+  updatedAt: string;
+  versions: VideoVersionRow[];
+}
+
+export interface VideoCommentRow {
+  id: string;
+  versionId: string;
+  parentId: string | null;
+  authorDisplayName: string;
+  timestampMs: number;
+  frameNumber: number;
+  body: string;
+  visibility: CommentVisibility;
+  resolvedAt: string | null;
+  createdAt: string;
+}
+
+export interface VideoAnnotationRow {
+  id: string;
+  versionId: string;
+  commentId: string | null;
+  timestampMs: number;
+  frameNumber: number;
+  aspectRatio: string;
+  elements: NormalizedAnnotationElement[];
+}
+
+export interface VideoApprovalRow {
+  id: string;
+  versionId: string;
+  decision: ReviewDecision;
+  note: string | null;
+  guestName: string | null;
+  createdAt: string;
+}
+
+export interface VideoVersionDetailResponse {
+  asset: VideoAssetRow;
+  version: VideoVersionRow;
+  versions: VideoVersionRow[];
+  posterUrl: string | null;
+  comments: VideoCommentRow[];
+  annotations: VideoAnnotationRow[];
+  approvals: VideoApprovalRow[];
+}
+
+export interface ProjectFolderRow {
+  id: string;
+  projectId: string;
+  name: string;
+  createdAt: string;
+}
+
+export interface ProjectMemberRow {
+  id: string;
+  userId: string;
+  role: WorkspaceRole;
+  employmentType: EmploymentType;
+  clientId: string | null;
+  name: string;
+  email: string;
+  hasProjectAccess: boolean;
+  isAssignedToProject: boolean;
+  assignedFolders: string[];
+}
+
+export interface ShareLinkRow {
+  id: string;
+  scope: ShareLinkScope;
+  mode: ShareLinkMode;
+  assetId: string | null;
+  projectId: string | null;
+  folderName: string | null;
+  hasPasscode: boolean;
+  expiresAt: string | null;
+  canComment: boolean;
+  canApprove: boolean;
+  canDownload: boolean;
+  revokedAt: string | null;
+  createdAt: string;
+}
+
+export interface WorkloadEditorRow {
+  userId: string;
+  name: string;
+  email: string;
+  role: WorkspaceRole;
+  activeCount: number;
+  overdue: number;
+  dueSoon: number;
+  inReview: number;
+  deliveredThisWeek: number;
+  lastActivityAt: string | null;
+  inactiveBusinessHours: number;
+  isInactive48h: boolean;
+}
+
+export interface WorkloadResponse {
+  summary: {
+    activeCount: number;
+    overdue: number;
+    dueSoon: number;
+    inReview: number;
+    deliveredThisWeek: number;
+    inactiveCount: number;
+  };
+  editors: WorkloadEditorRow[];
+  uploadCadence: Array<{ date: string; count: number }>;
+  clipsNeedingRevision: Array<{
+    taskId: string;
+    title: string;
+    projectId: string;
+    projectName: string;
+    dueAt: string | null;
+    updatedAt: string;
+  }>;
+  storage: {
+    usedBytes: number;
+    quotaBytes: number;
+    burstBytes: number;
+  };
+}
+
+export interface PayoutEditorSummaryRow {
+  userId: string;
+  name: string;
+  email: string;
+  role: WorkspaceRole;
+  rateMode: PayoutRateMode;
+  rateCents: number;
+  currency: string;
+  totalEarnedCents: number;
+  totalTipsCents: number;
+  totalClaimedCents: number;
+  approvedThisMonthCents: number;
+  owedNowCents: number;
+}
+
+export interface PayoutLedgerEntryRow {
+  id: string;
+  editorUserId: string;
+  editorName: string;
+  projectId: string | null;
+  taskId: string | null;
+  entryType: LedgerEntryType;
+  amountCents: number;
+  currency: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface PayoutRequestRow {
+  id: string;
+  editorUserId: string;
+  editorName: string;
+  amountCents: number;
+  currency: string;
+  payoutMethod: string;
+  payoutDetails: string;
+  status: PayoutRequestStatus;
+  externalReference: string | null;
+  note: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+
+export interface PayoutSummaryResponse {
+  payoutsEnabled: boolean;
+  editors: PayoutEditorSummaryRow[];
+  ledgerEntries: PayoutLedgerEntryRow[];
+  requests: PayoutRequestRow[];
+}
+
+export interface ShareViewResponse {
+  requiresPasscode: boolean;
+  requiresGuestEntry: boolean;
+  guest?: { name: string; email: string } | null;
+  workspaceName: string;
+  scope: ShareLinkScope;
+  mode: ShareLinkMode;
+  canComment?: boolean;
+  canApprove?: boolean;
+  canDownload?: boolean;
+  assets: Array<{
+    id: string;
+    title: string;
+    folderName: string | null;
+    versions: Array<{
+      id: string;
+      versionNumber: number;
+      durationMs: number | null;
+      fps: number | null;
+      width: number | null;
+      height: number | null;
+      transcodeStatus: VideoTranscodeStatus;
+    }>;
+  }>;
+  comments?: VideoCommentRow[];
+  annotations?: VideoAnnotationRow[];
+  approvals?: VideoApprovalRow[];
+}
+
+export interface KanbanBoardResponse {
+  statuses: WorkflowStatusRow[];
+  columns: Record<
+    string,
+    {
+      tasks: WorkspaceTaskRow[];
+      hasMore: boolean;
+      totalCount: number;
+    }
+  >;
+}
+
+export interface WorkspaceMemberRow {
+  id: string;
+  workspaceId: string;
+  userId: string;
+  role: TenantRole;
+  employmentType: EmploymentType;
+  clientId: string | null;
+  createdAt: string;
+  name: string;
+  email: string;
+  twoFactorEnabled: boolean;
+  projectIds: string[];
+}
+
+export interface WorkspaceInvitationRow {
+  id: string;
+  workspaceId: string;
+  email: string;
+  role: TenantRole;
+  employmentType: EmploymentType;
+  clientId: string | null;
+  projectIds: string[];
+  status: InvitationStatus;
+  expiresAt: string;
+  inviterId: string;
+  createdAt: string;
+}
+
+export interface WorkspaceClientRow {
+  id: string;
+  workspaceId: string;
+  name: string;
+  company: string | null;
+  contactEmail: string | null;
+  createdAt: string;
+}
+
+export interface PublicInvitationDetail {
+  id: string;
+  workspaceId: string;
+  workspaceName: string;
+  workspaceSlug: string;
+  workspaceStatus: WorkspaceStatus;
+  email: string;
+  role: TenantRole;
+  employmentType: EmploymentType;
+  clientId: string | null;
+  status: InvitationStatus;
+  expiresAt: string;
+  isExpired: boolean;
+}
+
+function getActiveBrowserTenantSlug(): string | null {
+  if (typeof window === "undefined") return null;
+  const ctx = resolveHostContext(window.location.host);
+  return ctx.mode === "tenant" ? ctx.slug : null;
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: RequestInit & { workspaceSlug?: string | null } = {},
+): Promise<T> {
+  const { workspaceSlug, headers: customHeaders, ...init } = options;
+  const headers = new Headers(customHeaders);
+
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const resolvedSlug =
+    workspaceSlug !== undefined ? workspaceSlug : getActiveBrowserTenantSlug();
+  if (resolvedSlug) {
+    headers.set("X-Workspace-Slug", resolvedSlug);
+  }
+
+  const baseUrl = getApiBaseUrl().replace(/\/+$/, "");
+  const response = await fetch(`${baseUrl}${path}`, {
+    ...init,
+    headers,
+    credentials: "include",
+  });
+
+  const text = await response.text();
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = { message: text };
+    }
+  }
+
+  if (!response.ok) {
+    const errObj =
+      parsed && typeof parsed === "object"
+        ? (parsed as Record<string, unknown>)
+        : {};
+    const code =
+      typeof errObj.code === "string" ? errObj.code : `HTTP_${response.status}`;
+    const message =
+      typeof errObj.message === "string"
+        ? errObj.message
+        : `Request failed with status ${response.status}`;
+    throw new ApiClientError(response.status, code, message);
+  }
+
+  return parsed as T;
+}
+
+export const DEFAULT_AUTH_METHODS: AuthMethodsSummary = {
+  emailPassword: true,
+  magicLink: true,
+  emailOtp: true,
+  social: {
+    google: false,
+    github: false,
+  },
+};
+
+export const api = {
+  // Public Auth Discovery
+  getAuthMethods: async (): Promise<AuthMethodsSummary> => {
+    try {
+      const res = await apiRequest<Partial<AuthMethodsSummary>>(
+        "/api/v1/auth/methods",
+      );
+      return {
+        emailPassword:
+          typeof res.emailPassword === "boolean"
+            ? res.emailPassword
+            : DEFAULT_AUTH_METHODS.emailPassword,
+        magicLink:
+          typeof res.magicLink === "boolean"
+            ? res.magicLink
+            : DEFAULT_AUTH_METHODS.magicLink,
+        emailOtp:
+          typeof res.emailOtp === "boolean"
+            ? res.emailOtp
+            : DEFAULT_AUTH_METHODS.emailOtp,
+        social: {
+          google: Boolean(res.social?.google),
+          github: Boolean(res.social?.github),
+        },
+      };
+    } catch {
+      return DEFAULT_AUTH_METHODS;
+    }
+  },
+
+  // Me & Compliance
+  getMe: () => apiRequest<MeResponse>("/api/v1/me"),
+  exportMyData: () =>
+    apiRequest<GdprExportPayload>("/api/v1/me/export", { method: "POST" }),
+  deleteMyAccount: () =>
+    apiRequest<GdprDeleteResult>("/api/v1/me", { method: "DELETE" }),
+  recordConsent: (input: ConsentRecordInput) =>
+    apiRequest<{ consent: MeResponse["consents"][number] }>("/api/v1/me/consents", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  // Platform Admin
+  listPlatformWorkspaces: () =>
+    apiRequest<{ workspaces: PlatformWorkspaceRow[] }>(
+      "/api/v1/platform/workspaces",
+    ),
+  createPlatformWorkspace: (input: CreateWorkspaceInput) =>
+    apiRequest<{
+      workspace: WorkspaceSummary & { planConfig: WorkspacePlanConfig };
+      ownerInvitation: WorkspaceInvitationRow;
+    }>("/api/v1/platform/workspaces", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateWorkspaceStatus: (
+    workspaceId: string,
+    status: WorkspaceStatus,
+    reason?: string,
+  ) =>
+    apiRequest<{ workspace: WorkspaceSummary }>(
+      `/api/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/status`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ status, reason }),
+      },
+    ),
+  updateWorkspaceSettings: (
+    workspaceId: string,
+    payload: { setupFeeStatus?: SetupFeeStatus; payoutsEnabled?: boolean },
+  ) =>
+    apiRequest<{ workspace: WorkspaceSummary }>(
+      `/api/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/settings`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  // Invitations
+  getInvitation: (invitationId: string) =>
+    apiRequest<{ invitation: PublicInvitationDetail }>(
+      `/api/v1/invitations/${encodeURIComponent(invitationId)}`,
+    ),
+  acceptInvitation: (invitationId: string) =>
+    apiRequest<{
+      accepted: boolean;
+      workspaceId: string;
+      workspaceSlug: string;
+      workspaceName: string;
+      role: TenantRole;
+      memberId: string;
+    }>(`/api/v1/invitations/${encodeURIComponent(invitationId)}/accept`, {
+      method: "POST",
+    }),
+
+  // Tenant Workspace
+  getCurrentWorkspace: (slug?: string | null) =>
+    apiRequest<WorkspaceCurrentResponse>("/api/v1/workspace/current", {
+      workspaceSlug: slug,
+    }),
+  getPortalContext: (slug?: string | null) =>
+    apiRequest<WorkspacePortalResponse>("/api/v1/workspace/portal", {
+      workspaceSlug: slug,
+    }),
+  listMembers: (slug?: string | null) =>
+    apiRequest<{ members: WorkspaceMemberRow[] }>("/api/v1/workspace/members", {
+      workspaceSlug: slug,
+    }),
+  listInvitations: (slug?: string | null) =>
+    apiRequest<{ invitations: WorkspaceInvitationRow[] }>(
+      "/api/v1/workspace/invitations",
+      { workspaceSlug: slug },
+    ),
+  createInvitation: (input: InvitationInput, slug?: string | null) =>
+    apiRequest<{ invitation: WorkspaceInvitationRow }>(
+      "/api/v1/workspace/invitations",
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+        workspaceSlug: slug,
+      },
+    ),
+  revokeInvitation: (invitationId: string, slug?: string | null) =>
+    apiRequest<{ invitation: WorkspaceInvitationRow }>(
+      `/api/v1/workspace/invitations/${encodeURIComponent(invitationId)}`,
+      {
+        method: "DELETE",
+        workspaceSlug: slug,
+      },
+    ),
+  updateMemberRole: (
+    memberId: string,
+    input: RoleUpdateInput,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ member: WorkspaceMemberRow }>(
+      `/api/v1/workspace/members/${encodeURIComponent(memberId)}/role`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(input),
+        workspaceSlug: slug,
+      },
+    ),
+  removeMember: (memberId: string, slug?: string | null) =>
+    apiRequest<{ removed: boolean; memberId: string }>(
+      `/api/v1/workspace/members/${encodeURIComponent(memberId)}`,
+      {
+        method: "DELETE",
+        workspaceSlug: slug,
+      },
+    ),
+  listClients: (slug?: string | null) =>
+    apiRequest<{ clients: WorkspaceClientRow[] }>("/api/v1/workspace/clients", {
+      workspaceSlug: slug,
+    }),
+  createClient: (input: CreateClientInput, slug?: string | null) =>
+    apiRequest<{ client: WorkspaceClientRow }>("/api/v1/workspace/clients", {
+      method: "POST",
+      body: JSON.stringify(input),
+      workspaceSlug: slug,
+    }),
+  updateClientAccess: (
+    memberId: string,
+    projectIds: string[],
+    slug?: string | null,
+  ) =>
+    apiRequest<{ memberId: string; clientId: string; projectIds: string[] }>(
+      `/api/v1/workspace/members/${encodeURIComponent(memberId)}/client-access`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ projectIds }),
+        workspaceSlug: slug,
+      },
+    ),
+  listAuditLogs: (limit = 50, offset = 0, slug?: string | null) =>
+    apiRequest<{ auditLogs: AuditLogEntry[] }>(
+      `/api/v1/workspace/audit-logs?limit=${limit}&offset=${offset}`,
+      { workspaceSlug: slug },
+    ),
+
+  // Phase 2: Projects, Workflow Statuses & Flat Tasks
+  listProjects: (slug?: string | null) =>
+    apiRequest<{ projects: WorkspaceProjectRow[] }>("/api/v1/workspace/projects", {
+      workspaceSlug: slug,
+    }),
+  getProject: (projectId: string, slug?: string | null) =>
+    apiRequest<{ project: WorkspaceProjectRow; statuses: WorkflowStatusRow[] }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}`,
+      { workspaceSlug: slug },
+    ),
+  createProject: (input: CreateProjectInput, slug?: string | null) =>
+    apiRequest<{ project: WorkspaceProjectRow }>("/api/v1/workspace/projects", {
+      method: "POST",
+      body: JSON.stringify(input),
+      workspaceSlug: slug,
+    }),
+  updateProject: (
+    projectId: string,
+    input: UpdateProjectInput,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ project: WorkspaceProjectRow }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(input),
+        workspaceSlug: slug,
+      },
+    ),
+  deleteProject: (projectId: string, slug?: string | null) =>
+    apiRequest<{ deleted: boolean; projectId: string }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}`,
+      {
+        method: "DELETE",
+        workspaceSlug: slug,
+      },
+    ),
+  listWorkflowStatuses: (slug?: string | null) =>
+    apiRequest<{ statuses: WorkflowStatusRow[] }>(
+      "/api/v1/workspace/workflow-statuses",
+      { workspaceSlug: slug },
+    ),
+  createWorkflowStatus: (
+    input: CreateWorkflowStatusInput,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ status: WorkflowStatusRow }>(
+      "/api/v1/workspace/workflow-statuses",
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+        workspaceSlug: slug,
+      },
+    ),
+  updateWorkflowStatus: (
+    statusId: string,
+    input: UpdateWorkflowStatusInput,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ status: WorkflowStatusRow }>(
+      `/api/v1/workspace/workflow-statuses/${encodeURIComponent(statusId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(input),
+        workspaceSlug: slug,
+      },
+    ),
+  listTasks: (
+    params: {
+      projectId?: string;
+      statusId?: string;
+      assigneeId?: string;
+      priority?: TaskPriority;
+      search?: string;
+      cursor?: string;
+      limit?: number;
+    } = {},
+    slug?: string | null,
+  ) => {
+    const sp = new URLSearchParams();
+    if (params.projectId) sp.set("projectId", params.projectId);
+    if (params.statusId) sp.set("statusId", params.statusId);
+    if (params.assigneeId) sp.set("assigneeId", params.assigneeId);
+    if (params.priority) sp.set("priority", params.priority);
+    if (params.search) sp.set("search", params.search);
+    if (params.cursor) sp.set("cursor", params.cursor);
+    if (params.limit) sp.set("limit", String(params.limit));
+    const qs = sp.toString();
+    return apiRequest<{
+      tasks: WorkspaceTaskRow[];
+      hasMore: boolean;
+      nextCursor: string | null;
+    }>(`/api/v1/workspace/tasks${qs ? `?${qs}` : ""}`, {
+      workspaceSlug: slug,
+    });
+  },
+  getKanbanBoard: (
+    params: {
+      projectId?: string;
+      assigneeId?: string;
+      priority?: TaskPriority;
+      search?: string;
+      limitPerColumn?: number;
+    } = {},
+    slug?: string | null,
+  ) => {
+    const sp = new URLSearchParams();
+    if (params.projectId) sp.set("projectId", params.projectId);
+    if (params.assigneeId) sp.set("assigneeId", params.assigneeId);
+    if (params.priority) sp.set("priority", params.priority);
+    if (params.search) sp.set("search", params.search);
+    if (params.limitPerColumn) {
+      sp.set("limitPerColumn", String(params.limitPerColumn));
+    }
+    const qs = sp.toString();
+    return apiRequest<KanbanBoardResponse>(
+      `/api/v1/workspace/tasks/kanban${qs ? `?${qs}` : ""}`,
+      { workspaceSlug: slug },
+    );
+  },
+  createTask: (input: CreateTaskInput, slug?: string | null) =>
+    apiRequest<{ task: WorkspaceTaskRow }>("/api/v1/workspace/tasks", {
+      method: "POST",
+      body: JSON.stringify(input),
+      workspaceSlug: slug,
+    }),
+  updateTask: (
+    taskId: string,
+    input: UpdateTaskInput,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ task: WorkspaceTaskRow }>(
+      `/api/v1/workspace/tasks/${encodeURIComponent(taskId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(input),
+        workspaceSlug: slug,
+      },
+    ),
+  moveTask: (taskId: string, input: MoveTaskInput, slug?: string | null) =>
+    apiRequest<{ task: WorkspaceTaskRow }>(
+      `/api/v1/workspace/tasks/${encodeURIComponent(taskId)}/move`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+        workspaceSlug: slug,
+      },
+    ),
+  deleteTask: (taskId: string, slug?: string | null) =>
+    apiRequest<{ deleted: boolean; taskId: string }>(
+      `/api/v1/workspace/tasks/${encodeURIComponent(taskId)}`,
+      {
+        method: "DELETE",
+        workspaceSlug: slug,
+      },
+    ),
+
+  // Phase 3: Videos, HLS, Excalidraw Annotations & Share Links
+  listProjectVideos: (projectId: string, slug?: string | null) =>
+    apiRequest<{ assets: VideoAssetRow[] }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/videos`,
+      { workspaceSlug: slug },
+    ),
+  initiateVideoUpload: (input: InitiateVideoUploadInput, slug?: string | null) =>
+    apiRequest<{
+      reservationId: string;
+      assetId: string;
+      versionId: string;
+      versionNumber: number;
+      uploadId: string;
+      objectKey: string;
+      chunkSizeBytes: number;
+      totalParts: number;
+    }>("/api/v1/workspace/videos/upload/initiate", {
+      method: "POST",
+      body: JSON.stringify(input),
+      workspaceSlug: slug,
+    }),
+  presignUploadParts: (
+    reservationId: string,
+    partNumbers: number[],
+    slug?: string | null,
+  ) =>
+    apiRequest<{ parts: Array<{ partNumber: number; url: string }> }>(
+      `/api/v1/workspace/videos/upload/${encodeURIComponent(reservationId)}/parts`,
+      {
+        method: "POST",
+        body: JSON.stringify({ partNumbers }),
+        workspaceSlug: slug,
+      },
+    ),
+  completeVideoUpload: (
+    reservationId: string,
+    parts: Array<{ partNumber: number; eTag: string }>,
+    slug?: string | null,
+  ) =>
+    apiRequest<{
+      completed: boolean;
+      assetId: string;
+      versionId: string;
+      actualBytes: number;
+      transcodeStatus: VideoTranscodeStatus;
+    }>(
+      `/api/v1/workspace/videos/upload/${encodeURIComponent(reservationId)}/complete`,
+      {
+        method: "POST",
+        body: JSON.stringify({ parts }),
+        workspaceSlug: slug,
+      },
+    ),
+  abortVideoUpload: (reservationId: string, slug?: string | null) =>
+    apiRequest<{ aborted: boolean }>(
+      `/api/v1/workspace/videos/upload/${encodeURIComponent(reservationId)}/abort`,
+      {
+        method: "POST",
+        workspaceSlug: slug,
+      },
+    ),
+  toggleVideoVisibility: (
+    versionId: string,
+    isClientVisible: boolean,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ version: VideoVersionRow }>(
+      `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/visibility`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ isClientVisible }),
+        workspaceSlug: slug,
+      },
+    ),
+  getVideoVersionDetail: (versionId: string, slug?: string | null) =>
+    apiRequest<VideoVersionDetailResponse>(
+      `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}`,
+      { workspaceSlug: slug },
+    ),
+  getVideoDownloadUrl: (versionId: string, slug?: string | null) =>
+    apiRequest<{ downloadUrl: string }>(
+      `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/download`,
+      { workspaceSlug: slug },
+    ),
+  getFolderDownloadUrls: (
+    projectId: string,
+    options?: { folderName?: string | null; unfiled?: boolean },
+    slug?: string | null,
+  ) => {
+    const params = new URLSearchParams();
+    if (options?.folderName) {
+      params.set("folderName", options.folderName);
+    } else if (options?.unfiled) {
+      params.set("unfiled", "true");
+    }
+    const qs = params.toString();
+    return apiRequest<{
+      files: Array<{
+        assetId: string;
+        versionId: string;
+        title: string;
+        fileName: string;
+        downloadUrl: string;
+      }>;
+    }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/folders/download${qs ? `?${qs}` : ""}`,
+      { workspaceSlug: slug },
+    );
+  },
+  createVideoComment: (
+    versionId: string,
+    input: {
+      timestampMs: number;
+      frameNumber: number;
+      body: string;
+      parentId?: string | null;
+      visibility?: CommentVisibility;
+      annotation?: {
+        aspectRatio: string;
+        elements: NormalizedAnnotationElement[];
+      };
+    },
+    slug?: string | null,
+  ) =>
+    apiRequest<{ comment: VideoCommentRow; annotation: VideoAnnotationRow | null }>(
+      `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/comments`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+        workspaceSlug: slug,
+      },
+    ),
+  submitVideoReview: (
+    versionId: string,
+    decision: ReviewDecision,
+    note?: string,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ approval: VideoApprovalRow }>(
+      `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/review`,
+      {
+        method: "POST",
+        body: JSON.stringify({ decision, note }),
+        workspaceSlug: slug,
+      },
+    ),
+  createShareLink: (
+    input: {
+      scope: ShareLinkScope;
+      mode?: ShareLinkMode;
+      assetId?: string;
+      projectId?: string;
+      folderName?: string;
+      passcode?: string;
+      expiresAt?: string | null;
+      canComment?: boolean;
+      canApprove?: boolean;
+      canDownload?: boolean;
+    },
+    slug?: string | null,
+  ) =>
+    apiRequest<{
+      shareLink: { id: string; scope: ShareLinkScope; mode: ShareLinkMode };
+      token: string;
+    }>("/api/v1/workspace/share-links", {
+      method: "POST",
+      body: JSON.stringify(input),
+      workspaceSlug: slug,
+    }),
+  listShareLinks: (projectId?: string, slug?: string | null) =>
+    apiRequest<{ shareLinks: ShareLinkRow[] }>(
+      `/api/v1/workspace/share-links${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`,
+      { workspaceSlug: slug },
+    ),
+  revokeShareLink: (shareLinkId: string, slug?: string | null) =>
+    apiRequest<{ revoked: boolean; shareLinkId: string }>(
+      `/api/v1/workspace/share-links/${encodeURIComponent(shareLinkId)}`,
+      {
+        method: "DELETE",
+        workspaceSlug: slug,
+      },
+    ),
+  getShareDownloadUrl: (token: string, versionId: string) =>
+    apiRequest<{ downloadUrl: string }>(
+      `/api/v1/share/${encodeURIComponent(token)}/versions/${encodeURIComponent(versionId)}/download`,
+    ),
+  listProjectFolders: (projectId: string, slug?: string | null) =>
+    apiRequest<{ folders: ProjectFolderRow[] }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/folders`,
+      { workspaceSlug: slug },
+    ),
+  createProjectFolder: (
+    projectId: string,
+    name: string,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ folder: ProjectFolderRow }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/folders`,
+      {
+        method: "POST",
+        body: JSON.stringify({ name }),
+        workspaceSlug: slug,
+      },
+    ),
+  deleteProjectFolder: (
+    projectId: string,
+    folderId: string,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ deleted: boolean; folderId: string }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/folders/${encodeURIComponent(folderId)}`,
+      {
+        method: "DELETE",
+        workspaceSlug: slug,
+      },
+    ),
+  updateVideoAsset: (
+    assetId: string,
+    input: { title?: string; folderName?: string | null },
+    slug?: string | null,
+  ) =>
+    apiRequest<{ asset: VideoAssetRow }>(
+      `/api/v1/workspace/videos/assets/${encodeURIComponent(assetId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(input),
+        workspaceSlug: slug,
+      },
+    ),
+  deleteVideoAsset: (assetId: string, slug?: string | null) =>
+    apiRequest<{ deleted: boolean; assetId: string }>(
+      `/api/v1/workspace/videos/assets/${encodeURIComponent(assetId)}`,
+      {
+        method: "DELETE",
+        workspaceSlug: slug,
+      },
+    ),
+  deleteVideoVersion: (versionId: string, slug?: string | null) =>
+    apiRequest<{ deleted: boolean; versionId: string; assetDeleted: boolean }>(
+      `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}`,
+      {
+        method: "DELETE",
+        workspaceSlug: slug,
+      },
+    ),
+  listProjectMembers: (projectId: string, slug?: string | null) =>
+    apiRequest<{ members: ProjectMemberRow[] }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/members`,
+      { workspaceSlug: slug },
+    ),
+  updateProjectClientAccess: (
+    projectId: string,
+    memberId: string,
+    granted: boolean,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ memberId: string; projectId: string; granted: boolean }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/client-access`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ memberId, granted }),
+        workspaceSlug: slug,
+      },
+    ),
+  updateProjectMemberAssignment: (
+    projectId: string,
+    input: { memberId: string; folderName?: string | null; assigned: boolean },
+    slug?: string | null,
+  ) =>
+    apiRequest<{
+      memberId: string;
+      projectId: string;
+      folderName: string | null;
+      assigned: boolean;
+    }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/member-assignments`,
+      {
+        method: "PUT",
+        body: JSON.stringify(input),
+        workspaceSlug: slug,
+      },
+    ),
+  getShareView: (token: string) =>
+    apiRequest<ShareViewResponse>(`/api/v1/share/${encodeURIComponent(token)}`),
+  createGuestSession: (
+    token: string,
+    input: {
+      name: string;
+      email: string;
+      passcode?: string;
+      notifyOnReplies?: boolean;
+    },
+  ) =>
+    apiRequest<{ authenticated: boolean; guest: { name: string; email: string } }>(
+      `/api/v1/share/${encodeURIComponent(token)}/guest`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    ),
+  postShareComment: (
+    token: string,
+    versionId: string,
+    input: {
+      timestampMs: number;
+      frameNumber: number;
+      body: string;
+      annotation?: {
+        aspectRatio: string;
+        elements: NormalizedAnnotationElement[];
+      };
+    },
+  ) =>
+    apiRequest<{ comment: VideoCommentRow; annotation: VideoAnnotationRow | null }>(
+      `/api/v1/share/${encodeURIComponent(token)}/versions/${encodeURIComponent(versionId)}/comments`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    ),
+  submitShareReview: (
+    token: string,
+    versionId: string,
+    decision: ReviewDecision,
+    note?: string,
+  ) =>
+    apiRequest<{ approval: VideoApprovalRow }>(
+      `/api/v1/share/${encodeURIComponent(token)}/versions/${encodeURIComponent(versionId)}/review`,
+      {
+        method: "POST",
+        body: JSON.stringify({ decision, note }),
+      },
+    ),
+
+  // Phase 4: Workload, Puck Dashboards, Payouts & Tips, CSV Export
+  getWorkload: (myProjectsOnly = false, slug?: string | null) =>
+    apiRequest<WorkloadResponse>(
+      `/api/v1/workspace/workload?myProjectsOnly=${myProjectsOnly ? "true" : "false"}`,
+      { workspaceSlug: slug },
+    ),
+  getWorkloadCsvUrl: (myProjectsOnly = false) =>
+    `${getApiBaseUrl()}/api/v1/workspace/workload/export.csv?myProjectsOnly=${myProjectsOnly ? "true" : "false"}`,
+  getTasksCsvUrl: (projectId?: string) =>
+    `${getApiBaseUrl()}/api/v1/workspace/tasks/export.csv${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`,
+  getDashboardLayout: (slug?: string | null) =>
+    apiRequest<{ layout: PuckDashboardLayout; isCustom: boolean }>(
+      "/api/v1/workspace/dashboard/layout",
+      { workspaceSlug: slug },
+    ),
+  saveDashboardLayout: (layout: PuckDashboardLayout, slug?: string | null) =>
+    apiRequest<{ layout: PuckDashboardLayout; isCustom: boolean }>(
+      "/api/v1/workspace/dashboard/layout",
+      {
+        method: "PUT",
+        body: JSON.stringify(layout),
+        workspaceSlug: slug,
+      },
+    ),
+  getPayoutSummary: (editorUserId?: string, slug?: string | null) =>
+    apiRequest<PayoutSummaryResponse>(
+      `/api/v1/workspace/payouts/summary${editorUserId ? `?editorUserId=${encodeURIComponent(editorUserId)}` : ""}`,
+      { workspaceSlug: slug },
+    ),
+  updatePayoutSettings: (payoutsEnabled: boolean, slug?: string | null) =>
+    apiRequest<{ payoutsEnabled: boolean }>("/api/v1/workspace/payouts/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ payoutsEnabled }),
+      workspaceSlug: slug,
+    }),
+  upsertCompensationProfile: (
+    userId: string,
+    input: UpsertCompensationProfileInput,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ profile: unknown }>(
+      `/api/v1/workspace/payouts/profiles/${encodeURIComponent(userId)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(input),
+        workspaceSlug: slug,
+      },
+    ),
+  createLedgerAdjustment: (
+    input: CreateLedgerAdjustmentInput,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ entry: PayoutLedgerEntryRow }>("/api/v1/workspace/payouts/ledger", {
+      method: "POST",
+      body: JSON.stringify(input),
+      workspaceSlug: slug,
+    }),
+  createPayoutRequest: (
+    input: CreatePayoutRequestInput,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ request: PayoutRequestRow }>("/api/v1/workspace/payouts/requests", {
+      method: "POST",
+      body: JSON.stringify(input),
+      workspaceSlug: slug,
+    }),
+  reviewPayoutRequest: (
+    requestId: string,
+    input: ReviewPayoutRequestInput,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ request: PayoutRequestRow }>(
+      `/api/v1/workspace/payouts/requests/${encodeURIComponent(requestId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(input),
+        workspaceSlug: slug,
+      },
+    ),
+};

@@ -1,0 +1,160 @@
+import { describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { getApiBaseUrl } from "@/lib/auth-client";
+import { buildUpstreamProxyHeaders, forwardApiRequest } from "@/lib/api-proxy";
+import {
+  buildControlPlaneOrigin,
+  buildWorkspaceOrigin,
+  isValidTenantSlug,
+  resolveHostContext,
+} from "@/lib/tenant";
+import { proxy } from "@/proxy";
+
+describe("tenant host & proxy resolution", () => {
+  it("resolves control plane hosts accurately", () => {
+    expect(
+      resolveHostContext("localhost:3000", {
+        rootDomain: "localhost",
+        appDomain: "app.localhost",
+      }).mode,
+    ).toBe("control-plane");
+
+    expect(
+      resolveHostContext("app.yourdomain.com", {
+        rootDomain: "yourdomain.com",
+        appDomain: "app.yourdomain.com",
+      }),
+    ).toMatchObject({
+      mode: "control-plane",
+      slug: null,
+    });
+  });
+
+  it("resolves valid tenant subdomains and rejects reserved/nested ones", () => {
+    expect(
+      resolveHostContext("acme.localhost:3000", {
+        rootDomain: "localhost",
+        appDomain: "app.localhost",
+      }),
+    ).toMatchObject({
+      mode: "tenant",
+      slug: "acme",
+    });
+
+    expect(
+      resolveHostContext("based-post.yourdomain.com", {
+        rootDomain: "yourdomain.com",
+        appDomain: "app.yourdomain.com",
+      }),
+    ).toMatchObject({
+      mode: "tenant",
+      slug: "based-post",
+    });
+
+    expect(isValidTenantSlug("api")).toBe(false);
+    expect(isValidTenantSlug("app")).toBe(false);
+    expect(isValidTenantSlug("acme-studio")).toBe(true);
+
+    expect(
+      resolveHostContext("a.b.yourdomain.com", {
+        rootDomain: "yourdomain.com",
+        appDomain: "app.yourdomain.com",
+      }).mode,
+    ).toBe("control-plane");
+  });
+
+  it("builds tenant and control-plane origins preserving dev port", () => {
+    expect(
+      buildWorkspaceOrigin("acme", "http://localhost:3000", "localhost"),
+    ).toBe("http://acme.localhost:3000");
+
+    expect(
+      buildControlPlaneOrigin(
+        "http://acme.localhost:3000",
+        "localhost",
+        "localhost",
+      ),
+    ).toBe("http://localhost:3000");
+  });
+
+  it("allows /api/health to bypass tenant redirects and redirects tenant /admin", () => {
+    const healthReq = new NextRequest("http://acme.localhost:3000/api/health", {
+      headers: { host: "acme.localhost:3000" },
+    });
+    const healthRes = proxy(healthReq);
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.headers.get("location")).toBeNull();
+
+    const adminReq = new NextRequest("http://localhost:3000/admin", {
+      headers: { host: "acme.localhost:3000" },
+    });
+    const adminRes = proxy(adminReq);
+    expect(adminRes.status).toBe(307);
+    expect(adminRes.headers.get("location")).toBe("http://localhost:3000/admin");
+  });
+
+  it("resolves same-origin API base URL in the browser across bare and tenant hosts", () => {
+    const originalUrl = window.location.href;
+    Object.defineProperty(window, "location", {
+      writable: true,
+      value: new URL("http://acme.localhost:3000/"),
+    });
+    expect(getApiBaseUrl()).toBe("http://acme.localhost:3000");
+
+    Object.defineProperty(window, "location", {
+      writable: true,
+      value: new URL("http://localhost:3000/"),
+    });
+    expect(getApiBaseUrl()).toBe("http://localhost:3000");
+
+    Object.defineProperty(window, "location", {
+      writable: true,
+      value: new URL(originalUrl),
+    });
+  });
+
+  it("forwards proxy headers and preserves multiple Set-Cookie values", async () => {
+    const req = new NextRequest("http://acme.localhost:3000/api/auth/sign-in/email", {
+      method: "POST",
+      headers: {
+        host: "acme.localhost:3000",
+        origin: "http://acme.localhost:3000",
+        cookie: "foo=bar",
+        "x-workspace-slug": "acme",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ email: "a@b.com" }),
+    });
+
+    const forwardedHeaders = buildUpstreamProxyHeaders(req);
+    expect(forwardedHeaders.get("x-forwarded-host")).toBe("acme.localhost:3000");
+    expect(forwardedHeaders.get("x-workspace-slug")).toBe("acme");
+    expect(forwardedHeaders.get("cookie")).toBe("foo=bar");
+
+    const mockHeaders = new Headers({ "content-type": "application/json" });
+    mockHeaders.append(
+      "set-cookie",
+      "better-auth.session_token=tok1; Path=/; HttpOnly",
+    );
+    mockHeaders.append(
+      "set-cookie",
+      "better-auth.session_data=dat2; Path=/; HttpOnly",
+    );
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: mockHeaders,
+        }),
+      );
+
+    const proxied = await forwardApiRequest(req, "/api/auth", ["sign-in", "email"]);
+    expect(proxied.status).toBe(200);
+    expect(proxied.headers.getSetCookie()).toEqual([
+      "better-auth.session_token=tok1; Path=/; HttpOnly",
+      "better-auth.session_data=dat2; Path=/; HttpOnly",
+    ]);
+    fetchSpy.mockRestore();
+  });
+});

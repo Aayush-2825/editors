@@ -1,0 +1,150 @@
+import type { TenantContext } from "@repo/db";
+import type { WorkspaceRole } from "@repo/shared";
+
+export type AuthPolicyErrorCode =
+  | "UNAUTHORIZED"
+  | "FORBIDDEN"
+  | "PLATFORM_ADMIN_REQUIRED"
+  | "WORKSPACE_NOT_FOUND"
+  | "WORKSPACE_READ_ONLY"
+  | "WORKSPACE_SUSPENDED"
+  | "CLIENT_SCOPE_DENIED";
+
+export class AuthPolicyError extends Error {
+  public readonly statusCode: number;
+  public readonly code: AuthPolicyErrorCode;
+
+  constructor(statusCode: number, code: AuthPolicyErrorCode, message: string) {
+    super(message);
+    this.name = "AuthPolicyError";
+    this.statusCode = statusCode;
+    this.code = code;
+  }
+}
+
+export interface PlatformActor {
+  userId: string;
+  isPlatformAdmin: boolean;
+}
+
+/**
+ * Checks whether a resolved tenant context satisfies one of the allowed roles.
+ */
+export function hasRole(
+  context: Pick<TenantContext, "role" | "isPlatformAdmin">,
+  allowed: readonly WorkspaceRole[],
+): boolean {
+  if (allowed.includes(context.role)) {
+    return true;
+  }
+  return context.isPlatformAdmin && allowed.includes("platform_admin");
+}
+
+/**
+ * Requires a global platform admin flag (`users.is_platform_admin = true`).
+ */
+export function requirePlatformAdmin(
+  actor: PlatformActor | null | undefined,
+): asserts actor is PlatformActor & { isPlatformAdmin: true } {
+  if (!actor) {
+    throw new AuthPolicyError(401, "UNAUTHORIZED", "Authentication required.");
+  }
+  if (!actor.isPlatformAdmin) {
+    throw new AuthPolicyError(
+      403,
+      "PLATFORM_ADMIN_REQUIRED",
+      "Platform administrator privileges required.",
+    );
+  }
+}
+
+/**
+ * Requires an authenticated member of the active tenant workspace (rejecting suspended workspaces).
+ */
+export function requireWorkspaceMember(
+  context: TenantContext | null | undefined,
+  allowed?: readonly WorkspaceRole[],
+): asserts context is TenantContext {
+  if (!context) {
+    throw new AuthPolicyError(401, "UNAUTHORIZED", "Workspace membership required.");
+  }
+  if (context.workspaceStatus === "suspended") {
+    throw new AuthPolicyError(403, "WORKSPACE_SUSPENDED", "Workspace is suspended.");
+  }
+  if (allowed && !hasRole(context, allowed)) {
+    throw new AuthPolicyError(
+      403,
+      "FORBIDDEN",
+      "You do not have permission to perform this action.",
+    );
+  }
+}
+
+/**
+ * Requires the workspace to be `active` (rejects `read_only` and `suspended` workspaces on mutations).
+ */
+export function requireActiveWritableWorkspace(
+  context: TenantContext | null | undefined,
+  allowed?: readonly WorkspaceRole[],
+): asserts context is TenantContext {
+  requireWorkspaceMember(context, allowed);
+  if (context.workspaceStatus === "read_only") {
+    throw new AuthPolicyError(
+      403,
+      "WORKSPACE_READ_ONLY",
+      "Workspace is in read-only mode due to billing grace period.",
+    );
+  }
+}
+
+export interface ClientScopeTarget {
+  clientId?: string | null;
+  projectId?: string | null;
+  requireExplicitProjectAllowlist?: boolean;
+}
+
+/**
+ * Enforces `client_reviewer` isolation:
+ * - Must have a bound `clientId` on `workspace_members`.
+ * - Target `clientId` (if provided) must match `context.clientId`.
+ * - Target `projectId` (if provided) must be in `context.allowedProjectIds` whenever
+ *   an allowlist exists (or when `requireExplicitProjectAllowlist` is true).
+ */
+export function assertClientScope(
+  context: TenantContext,
+  target: ClientScopeTarget,
+): void {
+  if (context.role !== "client_reviewer") {
+    return;
+  }
+
+  if (!context.clientId) {
+    throw new AuthPolicyError(
+      403,
+      "CLIENT_SCOPE_DENIED",
+      "Client reviewer account is missing a client binding.",
+    );
+  }
+
+  if (target.clientId !== undefined && target.clientId !== context.clientId) {
+    throw new AuthPolicyError(
+      403,
+      "CLIENT_SCOPE_DENIED",
+      "Cross-client access is denied.",
+    );
+  }
+
+  if (target.projectId !== undefined && target.projectId !== null) {
+    const hasAllowlist = context.allowedProjectIds.length > 0;
+    if (
+      (hasAllowlist || target.requireExplicitProjectAllowlist) &&
+      !context.allowedProjectIds.includes(target.projectId)
+    ) {
+      throw new AuthPolicyError(
+        403,
+        "CLIENT_SCOPE_DENIED",
+        "Client reviewer does not have access to this project.",
+      );
+    }
+  }
+}

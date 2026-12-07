@@ -1,0 +1,141 @@
+import type { SetupFeeStatus } from "@repo/billing";
+import { createDb } from "@repo/db";
+import { createStorageClient, type SignedUrlOptions } from "@repo/storage";
+import { Redis } from "ioredis";
+import { createSmtpTransport } from "./email/transport.js";
+import { createEmailWorker } from "./email/worker.js";
+import { loadWorkerEnv } from "./env.js";
+import { createWorkerHealthServer } from "./health.js";
+import { createVideoTranscodeWorker } from "./video/video-worker.js";
+
+export interface WorkerJobPreview {
+  feeStatus: SetupFeeStatus;
+  signedUrl: SignedUrlOptions;
+}
+
+const env = loadWorkerEnv();
+
+const redis = new Redis(env.redisUrl, {
+  maxRetriesPerRequest: null,
+  enableReadyCheck: true,
+});
+
+redis.on("error", (err) => {
+  console.error("[worker] Redis error:", err.message);
+});
+
+const mailTransport = createSmtpTransport(env);
+
+void mailTransport
+  .verify?.()
+  .then(() => {
+    console.log(`[worker] SMTP transport ready (${env.smtpHost}:${env.smtpPort})`);
+  })
+  .catch((err) => {
+    console.error(
+      `[worker] SMTP transport check failed (${env.smtpHost}:${env.smtpPort}):`,
+      err instanceof Error ? err.message : String(err),
+    );
+  });
+
+const emailWorker = createEmailWorker({
+  connection: redis,
+  transport: mailTransport,
+  fromAddress: env.emailFrom,
+  concurrency: env.emailConcurrency,
+});
+
+const dbHandle = createDb(env.databaseUrl);
+const storage = createStorageClient({
+  endpoint: env.s3Endpoint,
+  region: env.s3Region,
+  bucket: env.s3Bucket,
+  accessKeyId: env.s3AccessKeyId,
+  secretAccessKey: env.s3SecretAccessKey,
+});
+const videoWorker = createVideoTranscodeWorker({
+  connection: redis,
+  db: dbHandle.db,
+  storage,
+  tmpRootDir: env.transcodeTmpDir,
+  concurrency: 1,
+});
+
+videoWorker.on("completed", (job, result) => {
+  console.log(
+    `[worker] Video transcode ${job.id ?? "unknown"} (${result.versionId}) ready`,
+  );
+});
+
+videoWorker.on("failed", (job, err) => {
+  console.error(
+    `[worker] Video transcode ${job?.id ?? "unknown"} failed: ${err.message}`,
+  );
+});
+
+emailWorker.on("completed", (job, result) => {
+  console.log(`[worker] Email job ${job.id ?? "unknown"} (${result.type}) delivered`);
+});
+
+emailWorker.on("failed", (job, err) => {
+  console.error(
+    `[worker] Email job ${job?.id ?? "unknown"} failed: ${err.message}`,
+  );
+});
+
+emailWorker.on("error", (err) => {
+  console.error("[worker] BullMQ email worker error:", err.message);
+});
+
+const healthServer = createWorkerHealthServer({
+  getStatus: () => ({
+    status: "ok",
+    service: "worker",
+    redisStatus: redis.status,
+    emailWorkerRunning: emailWorker.isRunning(),
+  }),
+});
+
+healthServer.listen(env.healthPort, env.host, () => {
+  console.log(`Worker health endpoint listening on http://${env.host}:${env.healthPort}`);
+});
+
+let shuttingDown = false;
+
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) {
+    return;
+  }
+  shuttingDown = true;
+  console.log(`Received ${signal}, shutting down worker...`);
+
+  try {
+    await emailWorker.close();
+    await videoWorker.close();
+  } catch (err) {
+    console.error("[worker] Error closing workers:", err);
+  }
+
+  mailTransport.close?.();
+
+  try {
+    await dbHandle.close();
+  } catch {
+    // ignore
+  }
+
+  try {
+    await redis.quit();
+  } catch {
+    redis.disconnect();
+  }
+
+  healthServer.close(() => process.exit(0));
+}
+
+process.on("SIGTERM", () => {
+  void shutdown("SIGTERM");
+});
+process.on("SIGINT", () => {
+  void shutdown("SIGINT");
+});

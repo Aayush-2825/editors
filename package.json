@@ -1,0 +1,21 @@
+{
+  "name": "agency-workspace",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Multi-tenant Agency Workspace for Video Editing Teams",
+  "scripts": {
+    "build": "turbo run build",
+    "check-types": "turbo run check-types",
+    "db:seed:admin": "pnpm --filter @repo/api seed:admin",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "test": "turbo run test"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "packageManager": "pnpm@10.30.3",
+  "devDependencies": {
+    "turbo": "^2.11.13"
+  }
+}

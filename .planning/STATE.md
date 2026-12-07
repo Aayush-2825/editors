@@ -1,0 +1,48 @@
+# Current Execution State
+
+**Active Phase:** Phase 4 — Workload, Editor Home, Puck Dashboards, Editor Payouts & CSV Export *(Complete & Verified — Gate 1 Ready)*  
+**Status:** Phase 4 implemented and verified across `@repo/shared` (30/30 tests), `@repo/db` (`0005_shiny_hammerhead.sql` applied, 2/2 tests), `@repo/api` (22/22 tests including `phase4.integration.test.ts`), `@repo/web` (Next.js production build + 9/9 tests), and `turbo boundaries`. Ready for Gate 1 / Phase 5.  
+**Framework Scaffolding Lock:** Phase 1 packages are implemented and verified (`next`, `react`, `tailwindcss`, `@tanstack/react-query`, `fastify`, `zod`, `drizzle-orm`, `better-auth`, `ioredis`, `bullmq`, `nodemailer`, `eslint`, `vitest`).
+
+---
+
+## Completed in Phase 0
+- Audited and reconciled all user decisions across Turns 1–12 (including Editor Payout Ledger & Request workflow and Agency-Invited Client Portal alongside Option A Share Links) and visual inspiration in `wesite/`.
+- Authored finalized planning specs in `.planning/CONTEXT.md` and `.planning/ROADMAP.md`.
+- Separated browser-safe auth contracts into `@repo/auth-client` (`packages/auth-client`) and removed server-only package dependencies (`@repo/auth`, `@repo/billing`, `@repo/db`, `@repo/storage`) from `apps/web`.
+- Enforced Turborepo package boundaries (`frontend`, `shared`, `server-only`) in `turbo.json` and per-package `turbo.json` configurations, plus `NEXT_PUBLIC_*` env tracking on `apps/web`.
+- Added `packages/typescript-config/nextjs.json` and updated `packages/db` (`"files": ["dist", "drizzle"]`) for `pnpm deploy`.
+- Hardened Docker/Compose/Caddy/CI/Backup tooling:
+  - `apps/web/Dockerfile` (`NEXT_PUBLIC_REALTIME_URL`, `NEXT_PUBLIC_ROOT_DOMAIN` args/envs).
+  - `apps/worker/Dockerfile` (`/tmp/transcode` created and owned by `node:node`).
+  - `docker-compose.yml` & `docker-compose.prod.yml` (`noeviction` Redis policy, `web` healthcheck & memory limit, `caddy` healthy `depends_on`, pinned service `NODE_ENV=production` & container ports `3000/4000/4001/4002`, `worker` `cpus: "1.5"` & `worker_tmp:/tmp/transcode`, `postgres` healthcheck DB flag).
+  - `.env.example` & `.github/workflows/docker.yml` (`ROOT_DOMAIN`, `NEXT_PUBLIC_ROOT_DOMAIN`, `BACKUP_S3_*`, web-scoped `build_args`, lowercase GHCR owner normalization).
+  - `Caddyfile` (control-plane routing + valid brace-wrapped `{ on_demand_tls { ask ... } }` wildcard tenant subdomain TLS guidance, noting Caddy 2.8+ `permission http http://api:4000/internal/caddy/allow-domain` as the non-deprecated directive equivalent).
+  - `scripts/backup-postgres.sh` (caller-PWD/repo-root resolution, upfront CLI checks, temp-file trap cleanup, `gzip -t` + non-empty stream verification, aligned `BACKUP_S3_*` vars) + `scripts/restore-test.sh` (caller-PWD relative dump path support, strict `.sql.gz` key filtering in S3 listing, ephemeral `postgres:16` isolated restore drill).
+
+## Completed in Phase 1 (Implemented & Verified)
+- Installed Phase 1 dependencies across all 14 workspace projects (`next@16.4.6`, `react@19`, `tailwindcss@4.3.5`, `@tanstack/react-query@5.108.4`, `lucide-react`, `fastify@5.12.8`, `fastify-type-provider-zod@7.0.0`, `zod@4.6.7`, `drizzle-orm@0.45.4`, `drizzle-kit@0.31.11`, `pg@8.23.1`, `better-auth@1.7.29`, `ioredis@6.1.0`, `bullmq@6.7.10`, `nodemailer@10.6.1`, `eslint@9.39.x`, `vitest@5.1.2`).
+- Implemented `@repo/shared`, `@repo/db` (`packages/db/drizzle/0000_familiar_dragon_lord.sql` applied), `@repo/auth` (Better Auth + 2FA + Redis secondaryStorage + RBAC + invite-only), and `@repo/auth-client` (browser-safe `organizationClient()` + `twoFactorClient()`).
+- Implemented Fastify v5 API (`apps/api`) with Better Auth multi-cookie handler (`getSetCookie()`), Caddy `/internal/caddy/allow-domain`, subdomain tenant/RBAC middleware, `read_only` guards, GDPR PII anonymization/export/consents, audit logs, and BullMQ email producer + consumer (`apps/worker` -> Mailpit/SMTP).
+- Implemented bespoke dark-obsidian `@repo/ui` and responsive `@repo/web` (`src/proxy.ts` subdomain router, `/sign-in`, `/forgot-password`, `/reset-password`, `/verify-email`, `/accept-invite`, `/admin`, `/`, `/team`, `/settings/security`, and isolated Client Portal `/portal`).
+- Verified by independent swarm verifier: `pnpm turbo run check-types` (`11/11`), `lint` (`11/11`), `test` (`18/18` tasks), `build` (`11/11`), `pnpm turbo boundaries` (`131` files, `0` issues), live Postgres/Redis/Mailpit integration, non-root production Dockerfiles (`api`, `worker`, `web`), and 18/18 Playwright E2E renders (`1440x900` desktop & `390x844` mobile).
+
+## Completed in Phase 2 (Implemented & Static/Unit Verified)
+- **Shared Contracts & RBAC (`@repo/shared`):** Added [projects.ts](file:///c:/Users/aayus/OneDrive/Desktop/Maan's/packages/shared/src/projects.ts) with `WORKFLOW_SYSTEM_CATEGORIES`, `DEFAULT_WORKFLOW_STATUSES`, `canManageProjectsAndWorkflow`, `canMutateTasks`, `canTransitionTaskCategory` (blocking `editor`/`scriptwriter` from moving into or out of `approved`/`delivered`/`archived`), and Zod schemas.
+- **Database Schema & Migration (`@repo/db`):** Added `projects`, `workflow_statuses`, `tasks` (with composite scale indexes `(workspace_id, status_id, due_at)`, `(workspace_id, assignee_id, status_id)`, `(workspace_id, project_id, updated_at)`, `(workspace_id, status_id, position)`), `custom_field_definitions`, and `custom_field_values` + generated `drizzle/0001_kind_diamondback.sql`.
+- **Fastify API (`@repo/api`):** Added `workflow-service.ts`, `routes/projects.ts`, `routes/workflow.ts`, and `routes/tasks.ts` (keyset cursor pagination on `/tasks`, per-column paginated `/tasks/kanban`, server-side 403 transition guards, audit logging) and updated `/api/v1/workspace/portal` to return client-scoped projects & deliverable statuses without internal editor details.
+- **Control Room UI (`@repo/web`):** Added `/projects` directory, `/projects/[projectId]` Board (drag-and-drop with optimistic rollback on 403) + List (keyset pagination) + `320px` `TaskInspectorPanel`, `Projects` nav item in `AppStudioFrame`, and live scoped deliverables on `/portal`.
+
+## Completed in Phase 3 (Implemented & Verified)
+- **Shared Video & Annotation Contracts (`@repo/shared`):** Added [videos.ts](file:///c:/Users/aayus/OneDrive/Desktop/Maan's/packages/shared/src/videos.ts) with 20 GB upload cap, `normalizeExcalidrawElements` / `denormalizeExcalidrawElements` (`0..1` coordinates), timecode formatting, and Zod schemas.
+- **Object Storage Client (`@repo/storage`):** Implemented S3/R2 multipart upload, presigned part/get URLs, quantized-TTL helper, `ensureBucketCors` (`ExposeHeaders: ["ETag"]`), and `originals/` vs `previews/` key separation.
+- **Database Migration (`@repo/db`):** Added `video_assets`, `video_versions`, `upload_reservations`, `video_comments`, `video_annotations`, `video_approvals`, and `share_links` + applied `0002_sloppy_johnny_storm.sql`.
+- **Fastify Video & Share API (`@repo/api`):** Added `routes/videos.ts` (atomic `upload_reservations` 110% quota check, multipart upload, HLS/VTT playlist rewriter, `isClientVisible` gating, comments/annotations, review approvals) and `routes/share-links.ts` (`SHA-256` tokenHash, optional passcode, signed guest review cookie).
+- **Worker FFmpeg Pipeline (`@repo/worker`):** Enabled `ffmpeg` in `apps/worker/Dockerfile` and implemented `video/transcode.ts` + `video/video-worker.ts` (adaptive HLS `1080p`/`720p`/`480p`, poster frame, VTT thumbnail sprites).
+- **Control Room Video Review UI (`@repo/web`):** Added `ProjectVideosPanel` (`Videos` tab on `/projects/[projectId]`), `VideoReviewPlayer` (`hls.js` + lazy `ExcalidrawOverlay` + frame-stepping + share link dialog), `/projects/[projectId]/videos/[versionId]`, and public `/share/[token]`.
+
+## Immediate Next Step
+1. Complete Round 2 (Control Room / reference style tokens, Priority Hero, KPI Tile, chart & list widgets, Editor Home & Client Portal visual verification) after Round 1 approval.
+
+## Blockers
+- None (`minio/minio:latest` pull denied on Docker Hub in Compose; MinIO is not used until Phase 3).

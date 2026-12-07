@@ -1,0 +1,49 @@
+# Caddy handles automatic HTTPS/TLS certificates and WebSocket upgrades.
+# Set APP_DOMAIN, API_DOMAIN, REALTIME_DOMAIN, and ROOT_DOMAIN in .env.production on the VPS.
+
+# --- Control Plane & Tenant Portal (App Router) ---
+{$APP_DOMAIN:app.yourdomain.com} {
+	encode zstd gzip
+	reverse_proxy web:3000
+}
+
+# --- Fastify API Service ---
+{$API_DOMAIN:api.yourdomain.com} {
+	encode zstd gzip
+	reverse_proxy api:4000
+}
+
+# --- Realtime Service (Socket.IO /socket.io + Hocuspocus /yjs) ---
+{$REALTIME_DOMAIN:ws.yourdomain.com} {
+	reverse_proxy realtime:4001
+}
+
+# --- Tenant Subdomain Routing ([slug].ROOT_DOMAIN) ---
+# Standard caddy:2 cannot issue wildcard *.ROOT_DOMAIN ACME certs over HTTP-01.
+# When enabling [slug].yourdomain.com workspaces in Phase 1, choose ONE option:
+#
+# Option A (Recommended with Cloudflare DNS):
+#   Use Cloudflare Proxied DNS (*.yourdomain.com -> VPS) with Cloudflare Origin CA cert
+#   OR build Caddy with caddy-dns/cloudflare for DNS-01 automatic wildcard TLS:
+#   *.{$ROOT_DOMAIN:yourdomain.com} {
+#   	encode zstd gzip
+#   	reverse_proxy web:3000
+#   }
+#
+# Option B (Stock caddy:2 image without DNS plugin — On-Demand HTTP-01 TLS per active slug):
+#   Add the global options brace block `{ ... }` at the very top of Caddyfile:
+#   {
+#   	on_demand_tls {
+#   		ask http://api:4000/internal/caddy/allow-domain
+#   	}
+#   }
+#   Note: Caddy 2.8+ recommends `permission http http://api:4000/internal/caddy/allow-domain`
+#   inside `on_demand_tls { ... }` as the non-deprecated directive equivalent to `ask`.
+#   And add this site block below:
+#   *.{$ROOT_DOMAIN:yourdomain.com} {
+#   	tls {
+#   		on_demand
+#   	}
+#   	encode zstd gzip
+#   	reverse_proxy web:3000
+#   }

@@ -1,0 +1,161 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+
+export interface BetterAuthHandlerLike {
+  handler: (request: Request) => Promise<Response>;
+}
+
+export interface RegisterBetterAuthOptions {
+  auth: BetterAuthHandlerLike;
+  basePath?: string;
+  onBeforeAuthRequest?: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
+}
+
+function buildRequestUrl(request: FastifyRequest): string {
+  const forwardedProto = request.headers["x-forwarded-proto"];
+  const proto =
+    typeof forwardedProto === "string"
+      ? forwardedProto.split(",")[0]?.trim() || request.protocol
+      : request.protocol;
+
+  const forwardedHost = request.headers["x-forwarded-host"];
+  const hostHeader =
+    typeof forwardedHost === "string"
+      ? forwardedHost.split(",")[0]?.trim()
+      : request.headers.host;
+
+  const host = hostHeader || request.hostname || "localhost";
+  return `${proto}://${host}${request.url}`;
+}
+
+function buildWebHeaders(request: FastifyRequest): Headers {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(request.headers)) {
+    if (value === undefined) {
+      continue;
+    }
+    // Let Request recalculate content-length when body is re-serialized
+    if (key.toLowerCase() === "content-length") {
+      continue;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        headers.append(key, item);
+      }
+    } else {
+      headers.set(key, String(value));
+    }
+  }
+  return headers;
+}
+
+function serializeRequestBody(request: FastifyRequest): RequestInit["body"] {
+  if (request.method === "GET" || request.method === "HEAD") {
+    return undefined;
+  }
+  if (request.body === undefined || request.body === null) {
+    return undefined;
+  }
+  if (typeof request.body === "string") {
+    return request.body;
+  }
+  if (request.body instanceof Uint8Array) {
+    return Buffer.from(request.body);
+  }
+  return JSON.stringify(request.body);
+}
+
+export function extractSetCookieHeaders(headers: Headers): string[] {
+  const headersWithGetSetCookie = headers as Headers & {
+    getSetCookie?: () => string[];
+  };
+
+  if (typeof headersWithGetSetCookie.getSetCookie === "function") {
+    return headersWithGetSetCookie.getSetCookie();
+  }
+
+  const fallback = headers.get("set-cookie");
+  return fallback ? [fallback] : [];
+}
+
+export async function forwardWebResponseToFastify(
+  response: Response,
+  reply: FastifyReply,
+): Promise<void> {
+  reply.status(response.status);
+
+  const setCookies = extractSetCookieHeaders(response.headers);
+  if (setCookies.length > 0) {
+    // Fastify accepts string[] for multi-value Set-Cookie headers so session_token
+    // and session_data cookies are never overwritten.
+    reply.header("set-cookie", setCookies);
+  }
+
+  response.headers.forEach((value, key) => {
+    if (key.toLowerCase() === "set-cookie") {
+      return;
+    }
+    reply.header(key, value);
+  });
+
+  if (!response.body) {
+    await reply.send(null);
+    return;
+  }
+
+  const contentType = response.headers.get("content-type") ?? "";
+  if (
+    contentType.includes("application/json") ||
+    contentType.startsWith("text/") ||
+    contentType === ""
+  ) {
+    const text = await response.text();
+    await reply.send(text);
+    return;
+  }
+
+  const buffer = Buffer.from(await response.arrayBuffer());
+  await reply.send(buffer);
+}
+
+export function registerBetterAuthRoutes(
+  app: FastifyInstance,
+  options: RegisterBetterAuthOptions,
+): void {
+  const basePath = (options.basePath ?? "/api/auth").replace(/\/$/, "");
+
+  const handleAuth = async (request: FastifyRequest, reply: FastifyReply) => {
+    if (options.onBeforeAuthRequest) {
+      await options.onBeforeAuthRequest(request, reply);
+      if (reply.sent) {
+        return;
+      }
+    }
+
+    const url = buildRequestUrl(request);
+    const headers = buildWebHeaders(request);
+    const body = serializeRequestBody(request);
+
+    const webRequest = new Request(url, {
+      method: request.method,
+      headers,
+      body,
+    });
+
+    const response = await options.auth.handler(webRequest);
+    await forwardWebResponseToFastify(response, reply);
+  };
+
+  app.route({
+    method: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    url: `${basePath}`,
+    config: { rateLimit: false },
+    handler: handleAuth,
+  });
+
+  app.route({
+    method: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    url: `${basePath}/*`,
+    config: { rateLimit: false },
+    handler: handleAuth,
+  });
+}

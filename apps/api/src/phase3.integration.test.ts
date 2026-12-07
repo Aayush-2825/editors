@@ -1,0 +1,633 @@
+import { createAuth, createRedisClient, type SendAuthEmailFn } from "@repo/auth";
+import {
+  clients,
+  createDb,
+  eq,
+  generateId,
+  inArray,
+  invitations,
+  projects,
+  sessions,
+  shareLinks,
+  users,
+  workspaceMembers,
+  workspaces,
+} from "@repo/db";
+import type { StorageClient } from "@repo/storage";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildApiServer } from "./app.js";
+import type { DomainConfig } from "./lib/domain.js";
+import { hashShareToken } from "./routes/share-links.js";
+import { toAuthRedisAdapter } from "./services/redis-adapter.js";
+import { createWorkspaceSlugCache } from "./services/workspace-cache.js";
+
+const DATABASE_URL =
+  process.env.DATABASE_URL ??
+  "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
+const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
+const TEST_SECRET = "test-better-auth-secret-minimum-32-chars-long";
+const runTag = `p3-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+function extractCookies(setCookieHeader: string | string[] | undefined): string {
+  if (!setCookieHeader) return "";
+  const list = Array.isArray(setCookieHeader) ? setCookieHeader : [setCookieHeader];
+  return list
+    .map((entry) => entry.split(";")[0]?.trim() ?? "")
+    .filter(Boolean)
+    .join("; ");
+}
+
+function createMockStorage(): StorageClient {
+  return {
+    bucket: "test-bucket",
+    async createMultipartUpload() {
+      return { uploadId: "mock-upload-1" };
+    },
+    async presignUploadPart(objectKey, _uploadId, partNumber) {
+      return `https://mock-r2.local/${objectKey}?part=${partNumber}`;
+    },
+    async completeMultipartUpload() {
+      return { eTag: '"mock-etag"' };
+    },
+    async abortMultipartUpload() {},
+    async presignGetObject(objectKey) {
+      return `https://mock-r2.local/${objectKey}?sig=presigned`;
+    },
+    async getObjectText(objectKey) {
+      if (objectKey.endsWith("master.m3u8")) {
+        return "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2950000\n720p.m3u8\n";
+      }
+      return "#EXTM3U\n#EXTINF:4.0,\n720p_0000.ts\n#EXT-X-ENDLIST\n";
+    },
+    async getObjectToFile() {},
+    async putObjectFromFile() {},
+    async putObjectBuffer() {},
+    async headObject() {
+      return { contentLength: 10_000_000 };
+    },
+    async deleteObjects() {},
+    async ensureBucketCors() {},
+  };
+}
+
+describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibility & Share Links)", () => {
+  const dbHandle = createDb(DATABASE_URL);
+  const redis = createRedisClient(REDIS_URL);
+  let app: FastifyInstance;
+
+  const workspaceId = generateId();
+  const workspaceSlug = `p3-studio-${runTag}`;
+  const clientId = generateId();
+  const projectId = generateId();
+
+  const ownerEmail = `p3-owner-${runTag}@example.com`;
+  const reviewerEmail = `p3-reviewer-${runTag}@example.com`;
+  const password = "StrongPassword123!";
+
+  let ownerCookies = "";
+  let reviewerCookies = "";
+
+  const domainConfig: DomainConfig = {
+    nodeEnv: "test",
+    rootDomain: "localhost",
+    appDomain: "localhost",
+    apiDomain: "localhost",
+    realtimeDomain: "localhost",
+    appUrl: "http://localhost:3000",
+    apiUrl: "http://localhost:4000",
+  };
+
+  const sendEmail: SendAuthEmailFn = async () => {};
+
+  beforeAll(async () => {
+    const workspaceCache = createWorkspaceSlugCache(dbHandle.db, redis);
+    const auth = createAuth({
+      db: dbHandle.db,
+      redis: toAuthRedisAdapter(redis),
+      secret: TEST_SECRET,
+      baseURL: "http://localhost:4000",
+      appURL: "http://localhost:3000",
+      rootDomain: "localhost",
+      appDomain: "localhost",
+      realtimeDomain: "localhost",
+      nodeEnv: "test",
+      sendEmail,
+      isActiveWorkspaceSlug: workspaceCache.isActive,
+    });
+
+    app = await buildApiServer({
+      db: dbHandle.db,
+      auth,
+      domainConfig,
+      sendEmail,
+      redis,
+      workspaceCache,
+      rateLimitMax: 500,
+      storage: createMockStorage(),
+      cookieSecret: TEST_SECRET,
+    });
+    await app.ready();
+
+    const inviterSeedId = generateId();
+    await dbHandle.db.insert(users).values({
+      id: inviterSeedId,
+      name: "Seed Admin",
+      email: `p3-seed-${runTag}@example.com`,
+      emailVerified: true,
+    });
+
+    await dbHandle.db.insert(workspaces).values({
+      id: workspaceId,
+      name: `Phase 3 Studio ${runTag}`,
+      slug: workspaceSlug,
+      status: "active",
+      planConfig: {
+        tierName: "standard",
+        storageQuotaBytes: 100_000_000, // 100 MB -> 110 MB burst cap
+        burstPercent: 10,
+        overageEnabled: false,
+      },
+    });
+
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    await dbHandle.db.insert(invitations).values([
+      {
+        id: generateId(),
+        workspaceId,
+        email: ownerEmail,
+        role: "agency_owner",
+        status: "pending",
+        expiresAt,
+        inviterId: inviterSeedId,
+      },
+      {
+        id: generateId(),
+        workspaceId,
+        email: reviewerEmail,
+        role: "client_reviewer",
+        status: "pending",
+        expiresAt,
+        inviterId: inviterSeedId,
+      },
+    ]);
+
+    await auth.api.signUpEmail({
+      body: { email: ownerEmail, password, name: "Owner" },
+    });
+    await auth.api.signUpEmail({
+      body: { email: reviewerEmail, password, name: "Client" },
+    });
+
+    const userRows = await dbHandle.db
+      .select({ id: users.id, email: users.email })
+      .from(users)
+      .where(inArray(users.email, [ownerEmail, reviewerEmail]));
+    const idByEmail = new Map(userRows.map((u) => [u.email, u.id]));
+
+    await dbHandle.db.insert(clients).values({
+      id: clientId,
+      workspaceId,
+      name: "Client Org",
+    });
+
+    await dbHandle.db.insert(workspaceMembers).values([
+      {
+        id: generateId(),
+        workspaceId,
+        userId: idByEmail.get(ownerEmail)!,
+        role: "agency_owner",
+        employmentType: "in_house",
+      },
+      {
+        id: generateId(),
+        workspaceId,
+        userId: idByEmail.get(reviewerEmail)!,
+        role: "client_reviewer",
+        employmentType: "client_contact",
+        clientId,
+      },
+    ]);
+
+    await dbHandle.db.insert(projects).values({
+      id: projectId,
+      workspaceId,
+      clientId,
+      name: "Launch Commercial",
+      status: "active",
+    });
+
+    const signIn = async (email: string) => {
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/auth/sign-in/email",
+        headers: { origin: "http://localhost:3000" },
+        payload: { email, password },
+      });
+      return extractCookies(res.headers["set-cookie"]);
+    };
+
+    ownerCookies = await signIn(ownerEmail);
+    reviewerCookies = await signIn(reviewerEmail);
+  });
+
+  afterAll(async () => {
+    const userRows = await dbHandle.db
+      .select({ id: users.id })
+      .from(users)
+      .where(inArray(users.email, [ownerEmail, reviewerEmail, `p3-seed-${runTag}@example.com`]));
+    const uids = userRows.map((u) => u.id);
+
+    await dbHandle.db.delete(workspaces).where(eq(workspaces.id, workspaceId));
+    if (uids.length > 0) {
+      await dbHandle.db.delete(sessions).where(inArray(sessions.userId, uids));
+      await dbHandle.db.delete(users).where(inArray(users.id, uids));
+    }
+    await app.close();
+    await redis.quit();
+    await dbHandle.close();
+  });
+
+  it("enforces upload quota reservation, client visibility gating, HLS rewriting, and SHA-256 share links", async () => {
+    const ownerHeaders = {
+      cookie: ownerCookies,
+      "x-workspace-slug": workspaceSlug,
+    };
+
+    // 1. Quota check rejects upload exceeding 110% burst cap (110 MB)
+    const overQuotaRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/videos/upload/initiate",
+      headers: ownerHeaders,
+      payload: {
+        projectId,
+        title: "Too Big",
+        fileName: "huge.mp4",
+        fileSizeBytes: 120_000_000,
+      },
+    });
+    expect(overQuotaRes.statusCode).toBe(413);
+
+    // 2. Valid upload initiate + presign + complete
+    const initRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/videos/upload/initiate",
+      headers: ownerHeaders,
+      payload: {
+        projectId,
+        title: "Hero Cut",
+        fileName: "hero.mp4",
+        fileSizeBytes: 10_000_000,
+        isClientVisible: false,
+      },
+    });
+    expect(initRes.statusCode).toBe(201);
+    const initBody = initRes.json() as {
+      reservationId: string;
+      assetId: string;
+      versionId: string;
+    };
+
+    const partsRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/workspace/videos/upload/${initBody.reservationId}/parts`,
+      headers: ownerHeaders,
+      payload: { partNumbers: [1] },
+    });
+    expect(partsRes.statusCode).toBe(200);
+
+    const completeRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/workspace/videos/upload/${initBody.reservationId}/complete`,
+      headers: ownerHeaders,
+      payload: { parts: [{ partNumber: 1, eTag: '"etag-1"' }] },
+    });
+    expect(completeRes.statusCode).toBe(200);
+
+    // 3. Internal comment vs client comment & client_reviewer isolation
+    await app.inject({
+      method: "POST",
+      url: `/api/v1/workspace/videos/versions/${initBody.versionId}/comments`,
+      headers: ownerHeaders,
+      payload: {
+        timestampMs: 1200,
+        frameNumber: 28,
+        body: "Internal editor note",
+        visibility: "internal",
+      },
+    });
+
+    const reviewerBlocked = await app.inject({
+      method: "GET",
+      url: `/api/v1/workspace/videos/versions/${initBody.versionId}`,
+      headers: { cookie: reviewerCookies, "x-workspace-slug": workspaceSlug },
+    });
+    expect(reviewerBlocked.statusCode).toBe(403);
+
+    // Toggle client visibility ON
+    const visRes = await app.inject({
+      method: "PATCH",
+      url: `/api/v1/workspace/videos/versions/${initBody.versionId}/visibility`,
+      headers: ownerHeaders,
+      payload: { isClientVisible: true },
+    });
+    expect(visRes.statusCode).toBe(200);
+
+    const reviewerAllowed = await app.inject({
+      method: "GET",
+      url: `/api/v1/workspace/videos/versions/${initBody.versionId}`,
+      headers: { cookie: reviewerCookies, "x-workspace-slug": workspaceSlug },
+    });
+    expect(reviewerAllowed.statusCode).toBe(200);
+
+    // Client portal returns client-visible video deliverables and strips internal data
+    const portalRes = await app.inject({
+      method: "GET",
+      url: "/api/v1/workspace/portal",
+      headers: { cookie: reviewerCookies, "x-workspace-slug": workspaceSlug },
+    });
+    expect(portalRes.statusCode).toBe(200);
+    const portalBody = portalRes.json() as {
+      videos: Array<{ versionId: string; title: string }>;
+    };
+    expect(portalBody.videos.some((v) => v.versionId === initBody.versionId)).toBe(true);
+
+    // Another client's project video is strictly blocked (403)
+    const otherClientId = generateId();
+    const otherProjId = generateId();
+    await dbHandle.db.insert(clients).values({
+      id: otherClientId,
+      workspaceId,
+      name: "Other Client Org",
+    });
+    await dbHandle.db.insert(projects).values({
+      id: otherProjId,
+      workspaceId,
+      clientId: otherClientId,
+      name: "Secret Other Project",
+      status: "active",
+    });
+    const otherInitRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/videos/upload/initiate",
+      headers: ownerHeaders,
+      payload: {
+        projectId: otherProjId,
+        title: "Secret Client Video",
+        fileName: "secret.mp4",
+        fileSizeBytes: 1024,
+        isClientVisible: true,
+      },
+    });
+    expect(otherInitRes.statusCode).toBe(201);
+    const otherInit = otherInitRes.json() as { versionId: string };
+    const crossClientRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/workspace/videos/versions/${otherInit.versionId}`,
+      headers: { cookie: reviewerCookies, "x-workspace-slug": workspaceSlug },
+    });
+    expect(crossClientRes.statusCode).toBe(403);
+    expect(reviewerAllowed.statusCode).toBe(200);
+    const detail = reviewerAllowed.json() as { comments: unknown[] };
+    expect(detail.comments).toHaveLength(0); // internal note stays hidden!
+
+    // 4. Share link stores SHA-256 tokenHash, enforces guest cookie, and supports review
+    const shareCreateRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/share-links",
+      headers: ownerHeaders,
+      payload: {
+        scope: "video",
+        assetId: initBody.assetId,
+        projectId,
+        passcode: "4321",
+        canComment: true,
+        canApprove: true,
+      },
+    });
+    expect(shareCreateRes.statusCode).toBe(201);
+    const { token, shareLink } = shareCreateRes.json() as {
+      token: string;
+      shareLink: { id: string };
+    };
+
+    const [storedLink] = await dbHandle.db
+      .select()
+      .from(shareLinks)
+      .where(eq(shareLinks.id, shareLink.id))
+      .limit(1);
+    expect(storedLink?.tokenHash).toBe(hashShareToken(token));
+    expect(storedLink?.tokenHash).not.toBe(token);
+
+    const guestEntryRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/share/${token}/guest`,
+      payload: {
+        name: "Alex Client",
+        email: "alex@client.com",
+        passcode: "4321",
+      },
+    });
+    expect(guestEntryRes.statusCode).toBe(200);
+    const guestCookie = extractCookies(guestEntryRes.headers["set-cookie"]);
+
+    const guestApproveRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/share/${token}/versions/${initBody.versionId}/review`,
+      headers: { cookie: guestCookie },
+      payload: { decision: "approved", note: "Looks great" },
+    });
+    expect(guestApproveRes.statusCode).toBe(201);
+
+    // RBAC: client_reviewer cannot upload or delete assets; agency_owner can delete
+    const reviewerHeaders = {
+      cookie: reviewerCookies,
+      "x-workspace-slug": workspaceSlug,
+    };
+
+    const reviewerUploadRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/videos/upload/initiate",
+      headers: reviewerHeaders,
+      payload: {
+        projectId,
+        title: "Unauthorized Upload",
+        fileName: "unauth.mp4",
+        fileSizeBytes: 1024,
+        assetKind: "edit",
+      },
+    });
+    expect(reviewerUploadRes.statusCode).toBe(403);
+
+    const reviewerDeleteRes = await app.inject({
+      method: "DELETE",
+      url: `/api/v1/workspace/videos/assets/${initBody.assetId}`,
+      headers: reviewerHeaders,
+    });
+    expect(reviewerDeleteRes.statusCode).toBe(403);
+
+    const ownerDeleteRes = await app.inject({
+      method: "DELETE",
+      url: `/api/v1/workspace/videos/assets/${initBody.assetId}`,
+      headers: ownerHeaders,
+    });
+    expect(ownerDeleteRes.statusCode).toBe(200);
+    expect(ownerDeleteRes.json()).toEqual({
+      deleted: true,
+      assetId: initBody.assetId,
+    });
+  });
+
+  it("enforces client_reviewer isolation on share links, internal comments/annotations, and hidden versions", async () => {
+    const ownerHeaders = {
+      cookie: ownerCookies,
+      "x-workspace-slug": workspaceSlug,
+    };
+    const reviewerHeaders = {
+      cookie: reviewerCookies,
+      "x-workspace-slug": workspaceSlug,
+    };
+
+    // Create a video with v1 (client-visible) and v2 (hidden)
+    const v1Init = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/videos/upload/initiate",
+      headers: ownerHeaders,
+      payload: {
+        projectId,
+        title: "Client Isolation Cut",
+        fileName: "isolation-v1.mp4",
+        fileSizeBytes: 2048,
+        isClientVisible: true,
+      },
+    });
+    expect(v1Init.statusCode).toBe(201);
+    const v1 = v1Init.json() as {
+      assetId: string;
+      versionId: string;
+      reservationId: string;
+    };
+    await app.inject({
+      method: "POST",
+      url: `/api/v1/workspace/videos/upload/${v1.reservationId}/complete`,
+      headers: ownerHeaders,
+      payload: { parts: [{ partNumber: 1, eTag: '"etag-v1"' }] },
+    });
+
+    const v2Init = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/videos/upload/initiate",
+      headers: ownerHeaders,
+      payload: {
+        projectId,
+        assetId: v1.assetId,
+        title: "Client Isolation Cut",
+        fileName: "isolation-v2.mp4",
+        fileSizeBytes: 2048,
+        isClientVisible: false,
+      },
+    });
+    expect(v2Init.statusCode).toBe(201);
+    const v2 = v2Init.json() as { versionId: string; reservationId: string };
+    await app.inject({
+      method: "POST",
+      url: `/api/v1/workspace/videos/upload/${v2.reservationId}/complete`,
+      headers: ownerHeaders,
+      payload: { parts: [{ partNumber: 1, eTag: '"etag-v2"' }] },
+    });
+
+    // Post an internal comment WITH an Excalidraw annotation on v1
+    const internalCommentRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/workspace/videos/versions/${v1.versionId}/comments`,
+      headers: ownerHeaders,
+      payload: {
+        timestampMs: 500,
+        frameNumber: 12,
+        body: "Secret internal note",
+        visibility: "internal",
+        annotation: {
+          aspectRatio: "16:9",
+          elements: [{ id: "el-int", type: "rectangle", x: 0.1, y: 0.1 }],
+        },
+      },
+    });
+    expect(internalCommentRes.statusCode).toBe(201);
+
+    // 1. client_reviewer cannot create or list share links
+    const createShareRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/share-links",
+      headers: reviewerHeaders,
+      payload: { scope: "video", assetId: v1.assetId, projectId },
+    });
+    expect(createShareRes.statusCode).toBe(403);
+
+    const listShareRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/workspace/share-links?projectId=${projectId}`,
+      headers: reviewerHeaders,
+    });
+    expect(listShareRes.statusCode).toBe(403);
+
+    // 2. client_reviewer cannot see internal comments, their annotations, or hidden v2 in switcher
+    const detailRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/workspace/videos/versions/${v1.versionId}`,
+      headers: reviewerHeaders,
+    });
+    expect(detailRes.statusCode).toBe(200);
+    const detailBody = detailRes.json() as {
+      versions: Array<{ id: string }>;
+      comments: Array<{ body: string; visibility: string }>;
+      annotations: Array<{ id: string }>;
+    };
+    expect(detailBody.comments.some((c) => c.visibility === "internal")).toBe(
+      false,
+    );
+    expect(detailBody.annotations.length).toBe(0);
+    expect(detailBody.versions.some((ver) => ver.id === v2.versionId)).toBe(
+      false,
+    );
+
+    // 3. client_reviewer cannot post an internal comment (server forces visibility = "client")
+    const clientCommentRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/workspace/videos/versions/${v1.versionId}/comments`,
+      headers: reviewerHeaders,
+      payload: {
+        timestampMs: 900,
+        frameNumber: 22,
+        body: "Client comment attempt as internal",
+        visibility: "internal",
+      },
+    });
+    expect(clientCommentRes.statusCode).toBe(201);
+    expect(
+      (clientCommentRes.json() as { comment: { visibility: string } }).comment
+        .visibility,
+    ).toBe("client");
+
+    // 4. client_reviewer cannot reach hidden v2 via detail/thumbnail, playlist, or download
+    const v2DetailRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/workspace/videos/versions/${v2.versionId}`,
+      headers: reviewerHeaders,
+    });
+    expect(v2DetailRes.statusCode).toBe(403);
+
+    const v2PlaylistRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/workspace/videos/versions/${v2.versionId}/hls/master.m3u8`,
+      headers: reviewerHeaders,
+    });
+    expect(v2PlaylistRes.statusCode).toBe(403);
+
+    const v2DownloadRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/workspace/videos/versions/${v2.versionId}/download`,
+      headers: reviewerHeaders,
+    });
+    expect(v2DownloadRes.statusCode).toBe(403);
+  });
+});

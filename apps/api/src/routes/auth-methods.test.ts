@@ -1,0 +1,108 @@
+import { getConfiguredAuthMethods } from "@repo/auth";
+import Fastify from "fastify";
+import { serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
+import { describe, expect, it } from "vitest";
+import { loadApiEnv } from "../env.js";
+import type { DomainConfig } from "../lib/domain.js";
+import { mapAuthEmailToWorkerJob } from "../services/email-queue.js";
+import { createHealthRoutes } from "./health.js";
+
+const domainConfig: DomainConfig = {
+  nodeEnv: "test",
+  rootDomain: "localhost",
+  appDomain: "app.localhost",
+  apiDomain: "api.localhost",
+  realtimeDomain: "ws.localhost",
+  appUrl: "http://localhost:3000",
+  apiUrl: "http://localhost:4000",
+};
+
+describe("auth methods discovery & email job mapping", () => {
+  it("exposes GET /api/v1/auth/methods with default and configured social providers", async () => {
+    const app = Fastify();
+    app.setValidatorCompiler(validatorCompiler);
+    app.setSerializerCompiler(serializerCompiler);
+
+    await app.register(
+      createHealthRoutes({
+        checkPostgres: async () => {},
+        checkRedis: async () => {},
+        domainConfig,
+        isWorkspaceSlugActive: async () => true,
+        authMethods: getConfiguredAuthMethods({
+          socialProviders: {
+            google: { clientId: "gid", clientSecret: "gsec" },
+          },
+        }),
+      }),
+    );
+
+    const res = await app.inject({
+      method: "GET",
+      url: "/api/v1/auth/methods",
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      emailPassword: true,
+      magicLink: true,
+      emailOtp: true,
+      social: {
+        google: true,
+        github: false,
+      },
+    });
+
+    await app.close();
+  });
+
+  it("parses optional OAuth env vars in loadApiEnv", () => {
+    const emptyEnv = loadApiEnv({});
+    expect(emptyEnv.googleClientId).toBeUndefined();
+    expect(emptyEnv.githubClientId).toBeUndefined();
+
+    const configured = loadApiEnv({
+      GOOGLE_CLIENT_ID: " g-id ",
+      GOOGLE_CLIENT_SECRET: " g-secret ",
+      GITHUB_CLIENT_ID: " gh-id ",
+      GITHUB_CLIENT_SECRET: " gh-secret ",
+    });
+    expect(configured.googleClientId).toBe("g-id");
+    expect(configured.googleClientSecret).toBe("g-secret");
+    expect(configured.githubClientId).toBe("gh-id");
+    expect(configured.githubClientSecret).toBe("gh-secret");
+  });
+
+  it("maps magic_link and email_otp AuthEmailPayload to worker BullMQ payloads", () => {
+    expect(
+      mapAuthEmailToWorkerJob({
+        type: "magic_link",
+        to: "user@acme.test",
+        subject: "Magic sign-in link",
+        url: "http://localhost:3000/api/auth/magic-link/verify?token=tok_1",
+        recipientName: "Aria",
+      }),
+    ).toEqual({
+      type: "magic_link",
+      to: "user@acme.test",
+      userName: "Aria",
+      magicLinkUrl: "http://localhost:3000/api/auth/magic-link/verify?token=tok_1",
+      expiresInMinutes: 5,
+    });
+
+    expect(
+      mapAuthEmailToWorkerJob({
+        type: "email_otp",
+        to: "user@acme.test",
+        subject: "Your sign-in code",
+        otp: "482910",
+      }),
+    ).toEqual({
+      type: "email_otp",
+      to: "user@acme.test",
+      userName: undefined,
+      otp: "482910",
+      expiresInMinutes: 5,
+    });
+  });
+});

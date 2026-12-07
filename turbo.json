@@ -1,0 +1,52 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "concurrency": "20",
+  "ui": "tui",
+  "boundaries": {
+    "tags": {
+      "frontend": {
+        "dependencies": {
+          "deny": ["server-only"]
+        }
+      },
+      "shared": {
+        "dependencies": {
+          "deny": ["frontend", "server-only"]
+        }
+      },
+      "server-only": {
+        "dependencies": {
+          "deny": ["frontend"]
+        },
+        "dependents": {
+          "deny": ["frontend", "shared"]
+        }
+      }
+    }
+  },
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "!.env*"],
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**", "!.next/dev/**"]
+    },
+    "topo": {
+      "dependsOn": ["^topo"]
+    },
+    "check-types": {
+      "dependsOn": ["topo"]
+    },
+    "lint": {
+      "dependsOn": ["^lint"]
+    },
+    "test": {
+      "dependsOn": ["^build"],
+      "outputs": ["coverage/**"]
+    },
+    "dev": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "persistent": true
+    }
+  }
+}

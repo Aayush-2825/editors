@@ -1,0 +1,695 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { CalendarIcon, FolderKanbanIcon, PlusIcon, SearchIcon } from "lucide-react";
+import {
+  canManageProjectsAndWorkflow,
+  type ProjectStatus,
+  type TaskPriority,
+} from "@repo/shared";
+import {
+  Button,
+  CountNumeral,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  FilmLeader,
+  getClipColor,
+  Input,
+  Label,
+  RenderBar,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  toast,
+} from "@repo/ui";
+import { AppStudioFrame } from "@/components/studio/app-studio-frame";
+import { TaskInspectorPanel } from "@/components/projects/task-inspector-panel";
+import {
+  TaskKanbanBoard,
+  TaskListView,
+} from "@/components/projects/task-views";
+import {
+  api,
+  ApiClientError,
+  type KanbanBoardResponse,
+  type WorkflowStatusRow,
+  type WorkspaceClientRow,
+  type WorkspaceCurrentResponse,
+  type WorkspaceMemberRow,
+  type WorkspaceProjectRow,
+  type WorkspaceTaskRow,
+} from "@/lib/api-client";
+
+const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
+  active: "Active",
+  on_hold: "On hold",
+  completed: "Completed",
+  archived: "Archived",
+};
+
+function formatDateShort(iso: string | null): string {
+  if (!iso) return "No deadline";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "No deadline";
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+export function ProjectsDirectoryClient() {
+  const [workspace, setWorkspace] = React.useState<WorkspaceCurrentResponse | null>(
+    null,
+  );
+  const [projects, setProjects] = React.useState<WorkspaceProjectRow[]>([]);
+  const [clients, setClients] = React.useState<WorkspaceClientRow[]>([]);
+  const [members, setMembers] = React.useState<WorkspaceMemberRow[]>([]);
+  const [statuses, setStatuses] = React.useState<WorkflowStatusRow[]>([]);
+  const [board, setBoard] = React.useState<KanbanBoardResponse | null>(null);
+  const [listTasks, setListTasks] = React.useState<WorkspaceTaskRow[]>([]);
+  const [listCursor, setListCursor] = React.useState<string | null>(null);
+  const [listHasMore, setListHasMore] = React.useState(false);
+
+  const [loading, setLoading] = React.useState(true);
+  const [error, setError] = React.useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = React.useState<"projects" | "kanban" | "list">(
+    "projects",
+  );
+  const [statusFilter, setStatusFilter] = React.useState<"all" | ProjectStatus>(
+    "all",
+  );
+  const [assignedOnly, setAssignedOnly] = React.useState(false);
+  const [searchQuery, setSearchQuery] = React.useState("");
+  const [selectedTask, setSelectedTask] = React.useState<WorkspaceTaskRow | null>(
+    null,
+  );
+
+  const [createOpen, setCreateOpen] = React.useState(false);
+  const [newName, setNewName] = React.useState("");
+  const [newDescription, setNewDescription] = React.useState("");
+  const [newClientId, setNewClientId] = React.useState<string>("none");
+  const [newDueDate, setNewDueDate] = React.useState("");
+  const [creating, setCreating] = React.useState(false);
+
+  const loadDirectory = React.useCallback(async () => {
+    setError(null);
+    try {
+      const [ws, projRes, kanbanRes, listRes] = await Promise.all([
+        api.getCurrentWorkspace(),
+        api.listProjects(),
+        api.getKanbanBoard({}),
+        api.listTasks({ limit: 50 }),
+      ]);
+      setWorkspace(ws);
+      setProjects(projRes.projects);
+      setBoard(kanbanRes);
+      setStatuses(kanbanRes.statuses);
+      setListTasks(listRes.tasks);
+      setListCursor(listRes.nextCursor);
+      setListHasMore(listRes.hasMore);
+
+      if (canManageProjectsAndWorkflow(ws.actor.role, ws.actor.isPlatformAdmin)) {
+        const [clientRes, membersRes] = await Promise.all([
+          api.listClients(),
+          api.listMembers(),
+        ]);
+        setClients(clientRes.clients);
+        setMembers(membersRes.members);
+      }
+    } catch (err) {
+      const message =
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not load studio projects.";
+      setError(message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    let active = true;
+    Promise.all([
+      api.getCurrentWorkspace(),
+      api.listProjects(),
+      api.getKanbanBoard({}),
+      api.listTasks({ limit: 50 }),
+    ])
+      .then(async ([ws, projRes, kanbanRes, listRes]) => {
+        if (!active) return;
+        setWorkspace(ws);
+        setProjects(projRes.projects);
+        setBoard(kanbanRes);
+        setStatuses(kanbanRes.statuses);
+        setListTasks(listRes.tasks);
+        setListCursor(listRes.nextCursor);
+        setListHasMore(listRes.hasMore);
+
+        if (canManageProjectsAndWorkflow(ws.actor.role, ws.actor.isPlatformAdmin)) {
+          const [clientRes, membersRes] = await Promise.all([
+            api.listClients(),
+            api.listMembers(),
+          ]);
+          if (active) {
+            setClients(clientRes.clients);
+            setMembers(membersRes.members);
+          }
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(
+          err instanceof ApiClientError
+            ? err.message
+            : "Could not load studio projects.",
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const canManage = workspace
+    ? canManageProjectsAndWorkflow(
+        workspace.actor.role,
+        workspace.actor.isPlatformAdmin,
+      )
+    : false;
+  const isReadOnly = workspace?.workspace.status === "read_only";
+
+  const filteredProjects = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return projects.filter((project) => {
+      if (statusFilter !== "all" && project.status !== statusFilter) {
+        return false;
+      }
+      if (assignedOnly && !project.isAssignedToMe) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        project.name.toLowerCase().includes(q) ||
+        (project.clientName?.toLowerCase().includes(q) ?? false) ||
+        (project.clientCompany?.toLowerCase().includes(q) ?? false)
+      );
+    });
+  }, [assignedOnly, projects, searchQuery, statusFilter]);
+
+  const filteredListTasks = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return listTasks;
+    return listTasks.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.projectName.toLowerCase().includes(q),
+    );
+  }, [listTasks, searchQuery]);
+
+  const handleCreateProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim() || creating) return;
+
+    setCreating(true);
+    try {
+      const dueAt = newDueDate
+        ? new Date(`${newDueDate}T23:59:59Z`).toISOString()
+        : null;
+      await api.createProject({
+        name: newName.trim(),
+        description: newDescription.trim() || null,
+        clientId: newClientId === "none" ? null : newClientId,
+        status: "active",
+        dueAt,
+      });
+      toast.success("Project created.");
+      setNewName("");
+      setNewDescription("");
+      setNewClientId("none");
+      setNewDueDate("");
+      setCreateOpen(false);
+      await loadDirectory();
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError ? err.message : "Could not create project.",
+      );
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleMoveTask = async (taskId: string, targetStatusId: string) => {
+    if (!board || isReadOnly) return;
+
+    let sourceStatusId: string | null = null;
+    let movingTask: WorkspaceTaskRow | null = null;
+    for (const [colId, col] of Object.entries(board.columns)) {
+      const found = col.tasks.find((t) => t.id === taskId);
+      if (found) {
+        sourceStatusId = colId;
+        movingTask = found;
+        break;
+      }
+    }
+
+    if (!movingTask || !sourceStatusId || sourceStatusId === targetStatusId) {
+      return;
+    }
+
+    const previousBoard = board;
+    const targetStatus = statuses.find((s) => s.id === targetStatusId);
+    if (!targetStatus) return;
+
+    const updatedTask: WorkspaceTaskRow = {
+      ...movingTask,
+      statusId: targetStatus.id,
+      statusLabel: targetStatus.label,
+      statusColor: targetStatus.color,
+      systemCategory: targetStatus.systemCategory,
+    };
+
+    const nextColumns = { ...board.columns };
+    const srcCol = nextColumns[sourceStatusId];
+    const dstCol = nextColumns[targetStatusId];
+    if (srcCol && dstCol) {
+      nextColumns[sourceStatusId] = {
+        ...srcCol,
+        tasks: srcCol.tasks.filter((t) => t.id !== taskId),
+        totalCount: Math.max(0, srcCol.totalCount - 1),
+      };
+      nextColumns[targetStatusId] = {
+        ...dstCol,
+        tasks: [updatedTask, ...dstCol.tasks],
+        totalCount: dstCol.totalCount + 1,
+      };
+      setBoard({ ...board, columns: nextColumns });
+      if (selectedTask?.id === taskId) {
+        setSelectedTask(updatedTask);
+      }
+    }
+
+    try {
+      await api.moveTask(taskId, { statusId: targetStatusId, position: 0 });
+      toast.success(`Moved to ${targetStatus.label}.`);
+      await loadDirectory();
+    } catch (err) {
+      setBoard(previousBoard);
+      if (selectedTask?.id === taskId) {
+        setSelectedTask(movingTask);
+      }
+      toast.error(
+        err instanceof ApiClientError
+          ? err.message
+          : "Transition not allowed for your role.",
+      );
+    }
+  };
+
+  const handleUpdateTask = async (
+    taskId: string,
+    patch: {
+      title?: string;
+      description?: string | null;
+      statusId?: string;
+      assigneeId?: string | null;
+      priority?: TaskPriority;
+      dueAt?: string | null;
+    },
+  ) => {
+    try {
+      await api.updateTask(taskId, patch);
+      toast.success("Task updated.");
+      await loadDirectory();
+      setSelectedTask((prev) =>
+        prev && prev.id === taskId ? { ...prev, ...patch } : prev,
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError ? err.message : "Could not update task.",
+      );
+    }
+  };
+
+  const handleDeleteTask = async (taskId: string) => {
+    try {
+      await api.deleteTask(taskId);
+      toast.success("Task deleted.");
+      if (selectedTask?.id === taskId) {
+        setSelectedTask(null);
+      }
+      await loadDirectory();
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError ? err.message : "Could not delete task.",
+      );
+    }
+  };
+
+  const handleLoadMoreList = async () => {
+    if (!listCursor || !listHasMore) return;
+    try {
+      const res = await api.listTasks({ cursor: listCursor, limit: 50 });
+      setListTasks((prev) => [...prev, ...res.tasks]);
+      setListCursor(res.nextCursor);
+      setListHasMore(res.hasMore);
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError ? err.message : "Could not load more tasks.",
+      );
+    }
+  };
+
+  return (
+    <AppStudioFrame
+      mode="tenant"
+      workspaceName={workspace?.workspace.name ?? "Codec Studio"}
+      workspaceStatus={workspace?.workspace.status}
+      breadcrumbs={[]}
+      pageTitle="Projects"
+      isPlatformAdmin={workspace?.actor.isPlatformAdmin}
+      user={
+        workspace?.actor
+          ? {
+              name: workspace.actor.name,
+              email: workspace.actor.email,
+              role: workspace.actor.role ?? undefined,
+            }
+          : undefined
+      }
+      headerActions={
+        canManage && !isReadOnly ? (
+          <Button size="sm" onClick={() => setCreateOpen(true)}>
+            <PlusIcon className="size-3.5" />
+            New project
+          </Button>
+        ) : null
+      }
+      inspector={
+        selectedTask && activeTab !== "projects" ? (
+          <TaskInspectorPanel
+            key={selectedTask.id}
+            task={selectedTask}
+            statuses={statuses}
+            members={members}
+            readOnly={isReadOnly}
+            onClose={() => setSelectedTask(null)}
+            onUpdate={handleUpdateTask}
+            onDelete={handleDeleteTask}
+          />
+        ) : undefined
+      }
+    >
+      <div className="space-y-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className="text-[32px] font-medium leading-none tracking-[-0.035em] text-foreground md:text-[48px]">
+              Projects
+            </h1>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Active productions, Kanban workflow, and deliverable deadlines.
+            </p>
+          </div>
+          <div className="flex items-center gap-6">
+            <div>
+              <span className="block text-xs text-muted-foreground">Projects</span>
+              <CountNumeral value={projects.length} className="text-2xl" />
+            </div>
+            <div>
+              <span className="block text-xs text-muted-foreground">Active</span>
+              <CountNumeral
+                value={projects.filter((p) => p.status === "active").length}
+                className="text-2xl"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <Tabs
+            value={activeTab}
+            onValueChange={(v) => {
+              const next = v as "projects" | "kanban" | "list";
+              setActiveTab(next);
+              if (next === "projects") setSelectedTask(null);
+            }}
+            className="min-w-0 flex-1"
+          >
+            <TabsList variant="playhead">
+              <TabsTrigger variant="playhead" value="projects">
+                Projects
+              </TabsTrigger>
+              <TabsTrigger variant="playhead" value="kanban">
+                Kanban
+              </TabsTrigger>
+              <TabsTrigger variant="playhead" value="list">
+                List
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+            {activeTab === "projects" ? (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={assignedOnly ? "secondary" : "outline"}
+                  className="min-h-11"
+                  onClick={() => setAssignedOnly((prev) => !prev)}
+                >
+                  {assignedOnly ? "Assigned to me: On" : "Assigned to me"}
+                </Button>
+                <Select
+                  value={statusFilter}
+                  onValueChange={(v) => setStatusFilter(v as "all" | ProjectStatus)}
+                >
+                  <SelectTrigger className="min-h-11 w-36">
+                    <SelectValue placeholder="Status" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All statuses</SelectItem>
+                    <SelectItem value="active">Active</SelectItem>
+                    <SelectItem value="on_hold">On hold</SelectItem>
+                    <SelectItem value="completed">Completed</SelectItem>
+                    <SelectItem value="archived">Archived</SelectItem>
+                  </SelectContent>
+                </Select>
+              </>
+            ) : null}
+
+            <div className="relative w-full sm:w-64">
+              <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  activeTab === "projects"
+                    ? "Filter projects or clients"
+                    : "Filter tasks or projects"
+                }
+                className="min-h-11 pl-9"
+              />
+            </div>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="py-10">
+            <RenderBar label="Loading studio workspace" />
+          </div>
+        ) : error ? (
+          <div className="rounded-md border border-border bg-card p-6 text-sm text-muted-foreground">
+            {error}
+          </div>
+        ) : activeTab === "kanban" && board ? (
+          <TaskKanbanBoard
+            board={board}
+            selectedTaskId={selectedTask?.id}
+            readOnly={isReadOnly}
+            showProjectName
+            onSelectTask={setSelectedTask}
+            onMoveTask={handleMoveTask}
+          />
+        ) : activeTab === "list" ? (
+          <TaskListView
+            tasks={filteredListTasks}
+            hasMore={listHasMore}
+            readOnly={isReadOnly}
+            showProjectName
+            onSelectTask={setSelectedTask}
+            onLoadMore={handleLoadMoreList}
+          />
+        ) : filteredProjects.length === 0 ? (
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia>
+                <FilmLeader />
+              </EmptyMedia>
+              <EmptyTitle>No projects yet</EmptyTitle>
+              <EmptyDescription>
+                {canManage
+                  ? "Create your first project to organize deliverables and workflow columns."
+                  : "No projects match the current filter."}
+              </EmptyDescription>
+            </EmptyHeader>
+            {canManage && !isReadOnly ? (
+              <Button className="min-h-11" onClick={() => setCreateOpen(true)}>
+                New project
+              </Button>
+            ) : null}
+          </Empty>
+        ) : (
+          <div className="divide-y divide-border rounded-md border border-border bg-card">
+            {filteredProjects.map((project) => {
+              const clip = getClipColor(project.id);
+              return (
+                <Link
+                  key={project.id}
+                  href={`/projects/${encodeURIComponent(project.id)}`}
+                  className="group flex min-h-14 flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-accent/50 sm:flex-row sm:items-center sm:justify-between"
+                  style={{ borderLeft: `4px solid ${clip.hex}` }}
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2.5">
+                      <FolderKanbanIcon className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="truncate text-sm font-medium text-foreground group-hover:text-white">
+                        {project.name}
+                      </span>
+                      {project.isAssignedToMe ? (
+                        <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                          Assigned
+                          {project.assignedFolders &&
+                          project.assignedFolders.length > 0
+                            ? `: ${project.assignedFolders.join(", ")}`
+                            : ""}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                      <span>
+                        {project.clientCompany ??
+                          project.clientName ??
+                          "Internal studio"}
+                      </span>
+                      <span>{PROJECT_STATUS_LABELS[project.status]}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-6 text-xs text-muted-foreground">
+                    <div className="flex items-center gap-1.5 font-mono tabular-nums">
+                      <CalendarIcon className="size-3.5" />
+                      <span>{formatDateShort(project.dueAt)}</span>
+                    </div>
+                    <div className="text-right font-mono tabular-nums">
+                      <span className="text-foreground">
+                        {String(project.openTasks).padStart(2, "0")}
+                      </span>
+                      <span> / {String(project.totalTasks).padStart(2, "0")} open</span>
+                    </div>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>New project</DialogTitle>
+            <DialogDescription>
+              Set up a production container for deliverables and deadlines.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreateProject} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="proj-name">Project name</Label>
+              <Input
+                id="proj-name"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="Q4 launch film"
+                required
+                className="min-h-11"
+              />
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="proj-client">Client</Label>
+                <Select value={newClientId} onValueChange={setNewClientId}>
+                  <SelectTrigger id="proj-client" className="min-h-11">
+                    <SelectValue placeholder="Internal studio" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Internal studio</SelectItem>
+                    {clients.map((client) => (
+                      <SelectItem key={client.id} value={client.id}>
+                        {client.company
+                          ? `${client.name} (${client.company})`
+                          : client.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="proj-due">Deadline</Label>
+                <Input
+                  id="proj-due"
+                  type="date"
+                  value={newDueDate}
+                  onChange={(e) => setNewDueDate(e.target.value)}
+                  className="min-h-11 font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="proj-desc">Brief notes</Label>
+              <textarea
+                id="proj-desc"
+                value={newDescription}
+                onChange={(e) => setNewDescription(e.target.value)}
+                rows={3}
+                placeholder="Deliverable specs, aspect ratios, or cut notes"
+                className="w-full rounded-md border border-border bg-input px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              />
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-11"
+                onClick={() => setCreateOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" className="min-h-11" disabled={creating}>
+                {creating ? "Creating..." : "Create project"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </AppStudioFrame>
+  );
+}

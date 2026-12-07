@@ -1,0 +1,335 @@
+import cors from "@fastify/cors";
+import helmet from "@fastify/helmet";
+import rateLimit from "@fastify/rate-limit";
+import {
+  AuthPolicyError,
+  getConfiguredAuthMethods,
+  type AppAuth,
+  type SendAuthEmailFn,
+} from "@repo/auth";
+import { and, eq, gt, invitations, sql, type Database } from "@repo/db";
+import type { AuthMethodsSummary } from "@repo/shared";
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import {
+  hasZodFastifySchemaValidationErrors,
+  serializerCompiler,
+  validatorCompiler,
+} from "fastify-type-provider-zod";
+import type { StorageClient } from "@repo/storage";
+import type { Redis } from "ioredis";
+import { isAllowedCorsOrigin, type DomainConfig } from "./lib/domain.js";
+import { ApiHttpError } from "./lib/errors.js";
+import {
+  registerBetterAuthRoutes,
+  type BetterAuthHandlerLike,
+} from "./plugins/better-auth.js";
+import { createDashboardRoutes } from "./routes/dashboards.js";
+import { createHealthRoutes } from "./routes/health.js";
+import { createInvitationRoutes } from "./routes/invitations.js";
+import { createMeRoutes } from "./routes/me.js";
+import { createPayoutRoutes } from "./routes/payouts.js";
+import { createPlatformRoutes } from "./routes/platform.js";
+import { createProjectFolderRoutes } from "./routes/project-folders.js";
+import { createProjectRoutes } from "./routes/projects.js";
+import { createShareLinkRoutes } from "./routes/share-links.js";
+import { createTaskRoutes } from "./routes/tasks.js";
+import { createVideoRoutes } from "./routes/videos.js";
+import { createWorkflowRoutes } from "./routes/workflow.js";
+import { createWorkloadRoutes } from "./routes/workload.js";
+import { createWorkspaceRoutes } from "./routes/workspace.js";
+import type { VideoQueueHandle } from "./services/video-queue.js";
+import {
+  createWorkspaceSlugCache,
+  type WorkspaceSlugCache,
+} from "./services/workspace-cache.js";
+
+export interface BuildApiServerDeps {
+  db: Database;
+  auth: AppAuth | (Pick<AppAuth, "api"> & BetterAuthHandlerLike);
+  domainConfig: DomainConfig;
+  sendEmail: SendAuthEmailFn;
+  redis?: Redis;
+  workspaceCache?: WorkspaceSlugCache;
+  checkPostgres?: () => Promise<void>;
+  checkRedis?: () => Promise<void>;
+  rateLimitMax?: number;
+  rateLimitWindowMs?: number;
+  allowPublicSignUp?: boolean;
+  authMethods?: AuthMethodsSummary;
+  logger?: boolean;
+  storage?: StorageClient;
+  videoQueue?: VideoQueueHandle;
+  cookieSecret?: string;
+}
+
+function extractEmailFromSignUpBody(request: FastifyRequest): string | null {
+  if (!request.body || typeof request.body !== "object") {
+    return null;
+  }
+  const email = (request.body as Record<string, unknown>).email;
+  return typeof email === "string" ? email.trim().toLowerCase() : null;
+}
+
+export async function buildApiServer(
+  deps: BuildApiServerDeps,
+): Promise<FastifyInstance> {
+  const app = Fastify({
+    trustProxy: true,
+    logger: deps.logger ?? false,
+  });
+
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+
+  const workspaceCache =
+    deps.workspaceCache ?? createWorkspaceSlugCache(deps.db, deps.redis);
+
+  await app.register(helmet, {
+    contentSecurityPolicy: false,
+  });
+
+  await app.register(cors, {
+    credentials: true,
+    methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+      "X-Requested-With",
+      "X-Workspace-Slug",
+    ],
+    origin: (origin, callback) => {
+      void isAllowedCorsOrigin(
+        origin,
+        deps.domainConfig,
+        workspaceCache.isActive,
+      )
+        .then((allowed) => callback(null, allowed))
+        .catch((err) =>
+          callback(err instanceof Error ? err : new Error(String(err)), false),
+        );
+    },
+  });
+
+  await app.register(rateLimit, {
+    global: true,
+    max: deps.rateLimitMax ?? 120,
+    timeWindow: deps.rateLimitWindowMs ?? 60_000,
+    skipOnError: true,
+    ...(deps.redis ? { redis: deps.redis } : {}),
+  });
+
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof AuthPolicyError || error instanceof ApiHttpError) {
+      return reply.status(error.statusCode).send({
+        code: error.code,
+        message: error.message,
+      });
+    }
+
+    if (hasZodFastifySchemaValidationErrors(error)) {
+      return reply.status(400).send({
+        code: "VALIDATION_ERROR",
+        message: "Request validation failed.",
+        issues: error.validation,
+      });
+    }
+
+    const statusCode =
+      typeof (error as { statusCode?: unknown }).statusCode === "number"
+        ? (error as { statusCode: number }).statusCode
+        : 500;
+
+    return reply.status(statusCode).send({
+      code: statusCode >= 500 ? "INTERNAL_SERVER_ERROR" : "REQUEST_ERROR",
+      message:
+        statusCode >= 500
+          ? "An unexpected error occurred."
+          : error instanceof Error
+            ? error.message
+            : "Request failed.",
+    });
+  });
+
+  const checkPostgres =
+    deps.checkPostgres ??
+    (async () => {
+      await deps.db.execute(sql`SELECT 1`);
+    });
+
+  const checkRedis =
+    deps.checkRedis ??
+    (async () => {
+      if (!deps.redis) {
+        throw new Error("Redis client not configured");
+      }
+      const pong = await deps.redis.ping();
+      if (pong !== "PONG") {
+        throw new Error(`Unexpected Redis ping response: ${pong}`);
+      }
+    });
+
+  await app.register(
+    createHealthRoutes({
+      checkPostgres,
+      checkRedis,
+      domainConfig: deps.domainConfig,
+      isWorkspaceSlugActive: workspaceCache.isActive,
+      authMethods: deps.authMethods ?? getConfiguredAuthMethods(),
+    }),
+  );
+
+  registerBetterAuthRoutes(app, {
+    auth: deps.auth,
+    basePath: "/api/auth",
+    onBeforeAuthRequest: async (request, reply) => {
+      if (
+        !deps.allowPublicSignUp &&
+        request.method === "POST" &&
+        request.url.startsWith("/api/auth/sign-up/")
+      ) {
+        const email = extractEmailFromSignUpBody(request);
+        if (!email) {
+          await reply.status(403).send({
+            code: "INVITE_REQUIRED",
+            message: "Public registration is disabled. Use a workspace invitation.",
+          });
+          return;
+        }
+
+        const [pendingInvite] = await deps.db
+          .select({ id: invitations.id })
+          .from(invitations)
+          .where(
+            and(
+              eq(invitations.email, email),
+              eq(invitations.status, "pending"),
+              gt(invitations.expiresAt, new Date()),
+            ),
+          )
+          .limit(1);
+
+        if (!pendingInvite) {
+          await reply.status(403).send({
+            code: "INVITE_REQUIRED",
+            message: "Public registration is disabled. Use a workspace invitation.",
+          });
+        }
+      }
+    },
+  });
+
+  await app.register(
+    createPlatformRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+      workspaceCache,
+      sendEmail: deps.sendEmail,
+    }),
+  );
+
+  await app.register(
+    createInvitationRoutes({
+      db: deps.db,
+      auth: deps.auth,
+    }),
+  );
+
+  await app.register(
+    createWorkspaceRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+      sendEmail: deps.sendEmail,
+    }),
+  );
+
+  await app.register(
+    createMeRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+    }),
+  );
+
+  await app.register(
+    createProjectRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+    }),
+  );
+
+  await app.register(
+    createProjectFolderRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+    }),
+  );
+
+  await app.register(
+    createWorkflowRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+    }),
+  );
+
+  await app.register(
+    createTaskRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+    }),
+  );
+
+  await app.register(
+    createVideoRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+      storage: deps.storage,
+      videoQueue: deps.videoQueue,
+    }),
+  );
+
+  await app.register(
+    createShareLinkRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+      storage: deps.storage,
+      cookieSecret:
+        deps.cookieSecret ??
+        process.env.BETTER_AUTH_SECRET ??
+        "dev-guest-cookie-secret-change-me",
+    }),
+  );
+
+  await app.register(
+    createWorkloadRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+    }),
+  );
+
+  await app.register(
+    createPayoutRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+    }),
+  );
+
+  await app.register(
+    createDashboardRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+    }),
+  );
+
+  return app;
+}

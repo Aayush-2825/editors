@@ -1,0 +1,13 @@
+{
+  "extends": ["//"],
+  "tags": ["frontend"],
+  "tasks": {
+    "build": {
+      "env": [
+        "NEXT_PUBLIC_API_URL",
+        "NEXT_PUBLIC_REALTIME_URL",
+        "NEXT_PUBLIC_ROOT_DOMAIN"
+      ]
+    }
+  }
+}

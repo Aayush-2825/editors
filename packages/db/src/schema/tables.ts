@@ -1,0 +1,902 @@
+import {
+  DEFAULT_BURST_PERCENT,
+  DEFAULT_STORAGE_QUOTA_BYTES,
+  type ConsentType,
+  type CustomFieldType,
+  type EmploymentType,
+  type InvitationStatus,
+  type LedgerEntryType,
+  type NormalizedAnnotationElement,
+  type PayoutRateMode,
+  type PayoutRequestStatus,
+  type ProjectStatus,
+  type PuckDashboardLayout,
+  type ReviewDecision,
+  type SetupFeeStatus,
+  type ShareLinkMode,
+  type ShareLinkScope,
+  type TaskPriority,
+  type TenantRole,
+  type UploadReservationStatus,
+  type VideoAssetKind,
+  type VideoTranscodeStatus,
+  type WorkflowSystemCategory,
+  type WorkspacePlanConfig,
+  type WorkspaceStatus,
+  type CommentVisibility,
+} from "@repo/shared";
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+
+export const DEFAULT_PLAN_CONFIG: WorkspacePlanConfig = {
+  tierName: "standard",
+  storageQuotaBytes: DEFAULT_STORAGE_QUOTA_BYTES,
+  burstPercent: DEFAULT_BURST_PERCENT,
+  overageEnabled: false,
+};
+
+export const users = pgTable(
+  "users",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    email: text("email").notNull().unique(),
+    emailVerified: boolean("email_verified").notNull().default(false),
+    image: text("image"),
+    twoFactorEnabled: boolean("two_factor_enabled").notNull().default(false),
+    isPlatformAdmin: boolean("is_platform_admin").notNull().default(false),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("users_is_platform_admin_idx").on(table.isPlatformAdmin)],
+);
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    token: text("token").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    activeOrganizationId: text("active_organization_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("sessions_user_id_idx").on(table.userId),
+    index("sessions_expires_at_idx").on(table.expiresAt),
+  ],
+);
+
+export const accounts = pgTable(
+  "accounts",
+  {
+    id: text("id").primaryKey(),
+    accountId: text("account_id").notNull(),
+    providerId: text("provider_id").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    accessToken: text("access_token"),
+    refreshToken: text("refresh_token"),
+    idToken: text("id_token"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
+    refreshTokenExpiresAt: timestamp("refresh_token_expires_at", { withTimezone: true }),
+    scope: text("scope"),
+    password: text("password"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("accounts_user_id_idx").on(table.userId),
+    uniqueIndex("accounts_provider_account_uidx").on(table.providerId, table.accountId),
+  ],
+);
+
+export const verifications = pgTable(
+  "verifications",
+  {
+    id: text("id").primaryKey(),
+    identifier: text("identifier").notNull(),
+    value: text("value").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("verifications_identifier_idx").on(table.identifier)],
+);
+
+export const twoFactor = pgTable(
+  "two_factor",
+  {
+    id: text("id").primaryKey(),
+    secret: text("secret").notNull(),
+    backupCodes: text("backup_codes").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    verified: boolean("verified").notNull().default(true),
+    failedVerificationCount: integer("failed_verification_count").notNull().default(0),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+  },
+  (table) => [
+    index("two_factor_user_id_idx").on(table.userId),
+    index("two_factor_secret_idx").on(table.secret),
+  ],
+);
+
+export const workspaces = pgTable(
+  "workspaces",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull().unique(),
+    logo: text("logo"),
+    metadata: text("metadata"),
+    status: text("status").$type<WorkspaceStatus>().notNull().default("active"),
+    planConfig: jsonb("plan_config")
+      .$type<WorkspacePlanConfig>()
+      .notNull()
+      .default(DEFAULT_PLAN_CONFIG),
+    setupFeeStatus: text("setup_fee_status")
+      .$type<SetupFeeStatus>()
+      .notNull()
+      .default("pending"),
+    payoutsEnabled: boolean("payouts_enabled").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("workspaces_status_idx").on(table.status)],
+);
+
+export const clients = pgTable(
+  "clients",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    company: text("company"),
+    contactEmail: text("contact_email"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("clients_workspace_id_idx").on(table.workspaceId)],
+);
+
+export const workspaceMembers = pgTable(
+  "workspace_members",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role").$type<TenantRole>().notNull().default("editor"),
+    employmentType: text("employment_type")
+      .$type<EmploymentType>()
+      .notNull()
+      .default("in_house"),
+    clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("workspace_members_workspace_user_uidx").on(
+      table.workspaceId,
+      table.userId,
+    ),
+    index("workspace_members_user_id_idx").on(table.userId),
+    index("workspace_members_client_id_idx").on(table.clientId),
+  ],
+);
+
+export const clientProjectAccess = pgTable(
+  "client_project_access",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    memberId: text("member_id")
+      .notNull()
+      .references(() => workspaceMembers.id, { onDelete: "cascade" }),
+    projectId: text("project_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("client_project_access_member_project_uidx").on(
+      table.workspaceId,
+      table.memberId,
+      table.projectId,
+    ),
+    index("client_project_access_workspace_client_idx").on(
+      table.workspaceId,
+      table.clientId,
+    ),
+  ],
+);
+
+export const invitations = pgTable(
+  "invitations",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    role: text("role").$type<TenantRole>().notNull(),
+    status: text("status").$type<InvitationStatus>().notNull().default("pending"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    inviterId: text("inviter_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    employmentType: text("employment_type")
+      .$type<EmploymentType>()
+      .notNull()
+      .default("in_house"),
+    clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+    projectIds: jsonb("project_ids").$type<string[]>().notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("invitations_workspace_email_idx").on(table.workspaceId, table.email),
+    index("invitations_status_idx").on(table.status),
+  ],
+);
+
+export const auditLogs = pgTable(
+  "audit_logs",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").references(() => workspaces.id, {
+      onDelete: "set null",
+    }),
+    actorUserId: text("actor_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    action: text("action").notNull(),
+    targetType: text("target_type"),
+    targetId: text("target_id"),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("audit_logs_workspace_created_idx").on(table.workspaceId, table.createdAt),
+    index("audit_logs_actor_created_idx").on(table.actorUserId, table.createdAt),
+    index("audit_logs_action_idx").on(table.action),
+  ],
+);
+
+export const consentRecords = pgTable(
+  "consent_records",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    workspaceId: text("workspace_id").references(() => workspaces.id, {
+      onDelete: "set null",
+    }),
+    consentType: text("consent_type").$type<ConsentType>().notNull(),
+    granted: boolean("granted").notNull(),
+    policyVersion: text("policy_version").notNull(),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("consent_records_user_type_idx").on(table.userId, table.consentType),
+    index("consent_records_workspace_idx").on(table.workspaceId),
+  ],
+);
+
+export const projects = pgTable(
+  "projects",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    status: text("status").$type<ProjectStatus>().notNull().default("active"),
+    dueAt: timestamp("due_at", { withTimezone: true }),
+    createdById: text("created_by_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("projects_workspace_updated_idx").on(table.workspaceId, table.updatedAt),
+    index("projects_workspace_client_idx").on(table.workspaceId, table.clientId),
+    index("projects_workspace_status_idx").on(table.workspaceId, table.status),
+  ],
+);
+
+export const workflowStatuses = pgTable(
+  "workflow_statuses",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    systemCategory: text("system_category").$type<WorkflowSystemCategory>().notNull(),
+    color: text("color").notNull().default("#6b7280"),
+    position: integer("position").notNull().default(0),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("workflow_statuses_workspace_position_idx").on(
+      table.workspaceId,
+      table.position,
+    ),
+    index("workflow_statuses_workspace_category_idx").on(
+      table.workspaceId,
+      table.systemCategory,
+    ),
+  ],
+);
+
+export const tasks = pgTable(
+  "tasks",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    statusId: text("status_id")
+      .notNull()
+      .references(() => workflowStatuses.id, { onDelete: "restrict" }),
+    assigneeId: text("assignee_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdById: text("created_by_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    title: text("title").notNull(),
+    description: text("description"),
+    priority: text("priority").$type<TaskPriority>().notNull().default("medium"),
+    dueAt: timestamp("due_at", { withTimezone: true }),
+    position: integer("position").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("tasks_workspace_status_due_idx").on(
+      table.workspaceId,
+      table.statusId,
+      table.dueAt,
+    ),
+    index("tasks_workspace_assignee_status_idx").on(
+      table.workspaceId,
+      table.assigneeId,
+      table.statusId,
+    ),
+    index("tasks_workspace_project_updated_idx").on(
+      table.workspaceId,
+      table.projectId,
+      table.updatedAt,
+    ),
+    index("tasks_workspace_status_position_idx").on(
+      table.workspaceId,
+      table.statusId,
+      table.position,
+    ),
+  ],
+);
+
+export const customFieldDefinitions = pgTable(
+  "custom_field_definitions",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    key: text("key").notNull(),
+    fieldType: text("field_type").$type<CustomFieldType>().notNull(),
+    options: jsonb("options").$type<string[]>().notNull().default([]),
+    isRequired: boolean("is_required").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("custom_field_definitions_workspace_key_uidx").on(
+      table.workspaceId,
+      table.key,
+    ),
+  ],
+);
+
+export const customFieldValues = pgTable(
+  "custom_field_values",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    taskId: text("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    fieldDefinitionId: text("field_definition_id")
+      .notNull()
+      .references(() => customFieldDefinitions.id, { onDelete: "cascade" }),
+    value: jsonb("value").$type<string | number | boolean | null>(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("custom_field_values_task_field_uidx").on(
+      table.workspaceId,
+      table.taskId,
+      table.fieldDefinitionId,
+    ),
+  ],
+);
+
+export const projectFolders = pgTable(
+  "project_folders",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    createdById: text("created_by_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("project_folders_project_name_uidx").on(
+      table.workspaceId,
+      table.projectId,
+      table.name,
+    ),
+  ],
+);
+
+export const projectMemberAssignments = pgTable(
+  "project_member_assignments",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    memberId: text("member_id")
+      .notNull()
+      .references(() => workspaceMembers.id, { onDelete: "cascade" }),
+    folderName: text("folder_name"),
+    assignedById: text("assigned_by_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("project_member_assignments_project_idx").on(
+      table.workspaceId,
+      table.projectId,
+      table.memberId,
+    ),
+  ],
+);
+
+export const videoAssets = pgTable(
+  "video_assets",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: text("task_id").references(() => tasks.id, { onDelete: "set null" }),
+    title: text("title").notNull(),
+    assetKind: text("asset_kind")
+      .$type<VideoAssetKind>()
+      .notNull()
+      .default("edit"),
+    folderName: text("folder_name"),
+    isClientVisible: boolean("is_client_visible").notNull().default(false),
+    createdById: text("created_by_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("video_assets_workspace_project_updated_idx").on(
+      table.workspaceId,
+      table.projectId,
+      table.updatedAt,
+    ),
+    index("video_assets_workspace_folder_idx").on(
+      table.workspaceId,
+      table.folderName,
+    ),
+  ],
+);
+
+export const videoVersions = pgTable(
+  "video_versions",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    assetId: text("asset_id")
+      .notNull()
+      .references(() => videoAssets.id, { onDelete: "cascade" }),
+    versionNumber: integer("version_number").notNull(),
+    originalObjectKey: text("original_object_key").notNull(),
+    hlsMasterKey: text("hls_master_key"),
+    posterKey: text("poster_key"),
+    vttSpriteKey: text("vtt_sprite_key"),
+    fileSizeBytes: bigint("file_size_bytes", { mode: "number" })
+      .notNull()
+      .default(0),
+    durationMs: integer("duration_ms"),
+    fps: integer("fps"),
+    width: integer("width"),
+    height: integer("height"),
+    transcodeStatus: text("transcode_status")
+      .$type<VideoTranscodeStatus>()
+      .notNull()
+      .default("uploading"),
+    transcodeError: text("transcode_error"),
+    isClientVisible: boolean("is_client_visible").notNull().default(false),
+    createdById: text("created_by_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("video_versions_asset_version_uidx").on(
+      table.workspaceId,
+      table.assetId,
+      table.versionNumber,
+    ),
+    index("video_versions_workspace_status_idx").on(
+      table.workspaceId,
+      table.transcodeStatus,
+    ),
+  ],
+);
+
+export const uploadReservations = pgTable(
+  "upload_reservations",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    assetId: text("asset_id")
+      .notNull()
+      .references(() => videoAssets.id, { onDelete: "cascade" }),
+    versionId: text("version_id")
+      .notNull()
+      .references(() => videoVersions.id, { onDelete: "cascade" }),
+    uploadId: text("upload_id").notNull(),
+    objectKey: text("object_key").notNull(),
+    reservedBytes: bigint("reserved_bytes", { mode: "number" }).notNull(),
+    actualBytes: bigint("actual_bytes", { mode: "number" }),
+    status: text("status")
+      .$type<UploadReservationStatus>()
+      .notNull()
+      .default("reserved"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdById: text("created_by_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("upload_reservations_workspace_status_idx").on(
+      table.workspaceId,
+      table.status,
+      table.expiresAt,
+    ),
+  ],
+);
+
+export const videoComments = pgTable(
+  "video_comments",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    versionId: text("version_id")
+      .notNull()
+      .references(() => videoVersions.id, { onDelete: "cascade" }),
+    parentId: text("parent_id"),
+    authorUserId: text("author_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    guestName: text("guest_name"),
+    guestEmail: text("guest_email"),
+    timestampMs: integer("timestamp_ms").notNull().default(0),
+    frameNumber: integer("frame_number").notNull().default(0),
+    body: text("body").notNull(),
+    visibility: text("visibility")
+      .$type<CommentVisibility>()
+      .notNull()
+      .default("internal"),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("video_comments_workspace_version_ts_idx").on(
+      table.workspaceId,
+      table.versionId,
+      table.timestampMs,
+    ),
+  ],
+);
+
+export const videoAnnotations = pgTable(
+  "video_annotations",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    versionId: text("version_id")
+      .notNull()
+      .references(() => videoVersions.id, { onDelete: "cascade" }),
+    commentId: text("comment_id").references(() => videoComments.id, {
+      onDelete: "cascade",
+    }),
+    authorUserId: text("author_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    timestampMs: integer("timestamp_ms").notNull().default(0),
+    frameNumber: integer("frame_number").notNull().default(0),
+    aspectRatio: text("aspect_ratio").notNull().default("16:9"),
+    elements: jsonb("elements")
+      .$type<NormalizedAnnotationElement[]>()
+      .notNull()
+      .default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("video_annotations_workspace_version_ts_idx").on(
+      table.workspaceId,
+      table.versionId,
+      table.timestampMs,
+    ),
+  ],
+);
+
+export const videoApprovals = pgTable(
+  "video_approvals",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    versionId: text("version_id")
+      .notNull()
+      .references(() => videoVersions.id, { onDelete: "cascade" }),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    actorUserId: text("actor_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    guestName: text("guest_name"),
+    guestEmail: text("guest_email"),
+    decision: text("decision").$type<ReviewDecision>().notNull(),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("video_approvals_workspace_version_idx").on(
+      table.workspaceId,
+      table.versionId,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const shareLinks = pgTable(
+  "share_links",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    scope: text("scope").$type<ShareLinkScope>().notNull(),
+    mode: text("mode").$type<ShareLinkMode>().notNull().default("review"),
+    assetId: text("asset_id").references(() => videoAssets.id, {
+      onDelete: "cascade",
+    }),
+    projectId: text("project_id").references(() => projects.id, {
+      onDelete: "cascade",
+    }),
+    folderName: text("folder_name"),
+    passcodeHash: text("passcode_hash"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    canComment: boolean("can_comment").notNull().default(true),
+    canApprove: boolean("can_approve").notNull().default(true),
+    canDownload: boolean("can_download").notNull().default(false),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdById: text("created_by_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("share_links_workspace_asset_idx").on(table.workspaceId, table.assetId),
+    index("share_links_workspace_project_idx").on(
+      table.workspaceId,
+      table.projectId,
+    ),
+  ],
+);
+
+export const editorCompensationProfiles = pgTable(
+  "editor_compensation_profiles",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    rateMode: text("rate_mode")
+      .$type<PayoutRateMode>()
+      .notNull()
+      .default("per_approved_task"),
+    rateCents: integer("rate_cents").notNull().default(0),
+    currency: text("currency").notNull().default("USD"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("editor_comp_profiles_ws_user_uidx").on(
+      table.workspaceId,
+      table.userId,
+    ),
+  ],
+);
+
+export const editorLedgerEntries = pgTable(
+  "editor_ledger_entries",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    editorUserId: text("editor_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    projectId: text("project_id").references(() => projects.id, {
+      onDelete: "set null",
+    }),
+    taskId: text("task_id").references(() => tasks.id, {
+      onDelete: "set null",
+    }),
+    entryType: text("entry_type").$type<LedgerEntryType>().notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    currency: text("currency").notNull().default("USD"),
+    note: text("note").notNull(),
+    createdById: text("created_by_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("editor_ledger_earning_task_uidx")
+      .on(table.workspaceId, table.taskId, table.editorUserId)
+      .where(sql`${table.entryType} = 'earning' AND ${table.taskId} IS NOT NULL`),
+    index("editor_ledger_ws_editor_created_idx").on(
+      table.workspaceId,
+      table.editorUserId,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const payoutRequests = pgTable(
+  "payout_requests",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    editorUserId: text("editor_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    amountCents: integer("amount_cents").notNull(),
+    currency: text("currency").notNull().default("USD"),
+    payoutMethod: text("payout_method").notNull(),
+    payoutDetails: text("payout_details").notNull(),
+    status: text("status")
+      .$type<PayoutRequestStatus>()
+      .notNull()
+      .default("pending"),
+    externalReference: text("external_reference"),
+    note: text("note"),
+    reviewedById: text("reviewed_by_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("payout_requests_ws_editor_status_idx").on(
+      table.workspaceId,
+      table.editorUserId,
+      table.status,
+    ),
+  ],
+);
+
+export const dashboardLayouts = pgTable(
+  "dashboard_layouts",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    layout: jsonb("layout").$type<PuckDashboardLayout>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("dashboard_layouts_ws_user_uidx").on(
+      table.workspaceId,
+      table.userId,
+    ),
+  ],
+);

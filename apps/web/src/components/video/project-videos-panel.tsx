@@ -1,0 +1,978 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import {
+  CopyIcon,
+  DownloadIcon,
+  FileIcon,
+  FilmIcon,
+  FolderIcon,
+  FolderPlusIcon,
+  LayersIcon,
+  Share2Icon,
+  Trash2Icon,
+  UploadIcon,
+} from "lucide-react";
+import {
+  BYTES_PER_GB,
+  canDeleteVideoAsset,
+  canUploadVideoAsset,
+  DEFAULT_MULTIPART_CHUNK_BYTES,
+  type ShareLinkMode,
+  type VideoAssetKind,
+  type WorkspaceRole,
+} from "@repo/shared";
+import {
+  Button,
+  CountNumeral,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  FilmLeader,
+  Input,
+  Label,
+  RenderBar,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  toast,
+} from "@repo/ui";
+import {
+  api,
+  ApiClientError,
+  type ProjectFolderRow,
+  type VideoAssetRow,
+} from "@/lib/api-client";
+
+export interface ProjectVideosPanelProps {
+  projectId: string;
+  readOnly: boolean;
+  canManageFolders?: boolean;
+  actorRole?: WorkspaceRole | null;
+  actorUserId?: string | null;
+  isPlatformAdmin?: boolean;
+}
+
+function formatSize(bytes: number): string {
+  if (bytes >= BYTES_PER_GB) {
+    return `${(bytes / BYTES_PER_GB).toFixed(2)} GB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function ProjectVideosPanel({
+  projectId,
+  readOnly,
+  canManageFolders = false,
+  actorRole = null,
+  actorUserId = null,
+  isPlatformAdmin = false,
+}: ProjectVideosPanelProps) {
+  const [assets, setAssets] = React.useState<VideoAssetRow[]>([]);
+  const [folders, setFolders] = React.useState<ProjectFolderRow[]>([]);
+  const [activeFolder, setActiveFolder] = React.useState<string>("all");
+  const [newFolderName, setNewFolderName] = React.useState("");
+  const [creatingFolder, setCreatingFolder] = React.useState(false);
+
+  const [loading, setLoading] = React.useState(true);
+  const [uploading, setUploading] = React.useState(false);
+  const [uploadProgress, setUploadProgress] = React.useState(0);
+  const [uploadQueueStatus, setUploadQueueStatus] = React.useState<{
+    index: number;
+    total: number;
+    fileName: string;
+  } | null>(null);
+  const [downloadingFolder, setDownloadingFolder] = React.useState(false);
+  const [shareFolderOpen, setShareFolderOpen] = React.useState(false);
+  const [shareMode, setShareMode] = React.useState<ShareLinkMode>("review");
+  const [shareCanComment, setShareCanComment] = React.useState(true);
+  const [shareCanApprove, setShareCanApprove] = React.useState(true);
+  const [shareCanDownload, setShareCanDownload] = React.useState(true);
+  const [sharePasscode, setSharePasscode] = React.useState("");
+  const [creatingShare, setCreatingShare] = React.useState(false);
+  const [generatedShareUrl, setGeneratedShareUrl] = React.useState<string | null>(
+    null,
+  );
+  const [dragActive, setDragActive] = React.useState(false);
+  const [titleInput, setTitleInput] = React.useState("");
+  const [assetKind, setAssetKind] = React.useState<VideoAssetKind>("edit");
+  const [targetAssetForVersion, setTargetAssetForVersion] =
+    React.useState<VideoAssetRow | null>(null);
+  const [confirmDeleteAssetId, setConfirmDeleteAssetId] = React.useState<
+    string | null
+  >(null);
+  const [deletingId, setDeletingId] = React.useState<string | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  const canUploadEdit =
+    !readOnly && canUploadVideoAsset(actorRole, "edit", isPlatformAdmin);
+  const canUploadReference =
+    !readOnly && canUploadVideoAsset(actorRole, "reference", isPlatformAdmin);
+  const canUploadAny = canUploadEdit || canUploadReference;
+
+  const loadData = React.useCallback(async () => {
+    try {
+      const [videosRes, foldersRes] = await Promise.all([
+        api.listProjectVideos(projectId),
+        api.listProjectFolders(projectId),
+      ]);
+      setAssets(videosRes.assets);
+      setFolders(foldersRes.folders);
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError ? err.message : "Could not load videos.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [projectId]);
+
+  React.useEffect(() => {
+    let active = true;
+    Promise.all([
+      api.listProjectVideos(projectId),
+      api.listProjectFolders(projectId),
+    ])
+      .then(([videosRes, foldersRes]) => {
+        if (!active) return;
+        setAssets(videosRes.assets);
+        setFolders(foldersRes.folders);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [projectId]);
+
+  const handleCreateFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newFolderName.trim();
+    if (!trimmed || creatingFolder || readOnly) return;
+    setCreatingFolder(true);
+    try {
+      const res = await api.createProjectFolder(projectId, trimmed);
+      setNewFolderName("");
+      setActiveFolder(res.folder.name);
+      toast.success(`Folder "${res.folder.name}" ready.`);
+      await loadData();
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError ? err.message : "Could not create folder.",
+      );
+    } finally {
+      setCreatingFolder(false);
+    }
+  };
+
+  const handleDeleteFolder = async (folder: ProjectFolderRow) => {
+    try {
+      await api.deleteProjectFolder(projectId, folder.id);
+      if (activeFolder === folder.name) setActiveFolder("all");
+      toast.success(`Removed folder "${folder.name}".`);
+      await loadData();
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError ? err.message : "Could not delete folder.",
+      );
+    }
+  };
+
+  const handleMoveAssetFolder = async (
+    assetId: string,
+    folderName: string | null,
+  ) => {
+    try {
+      await api.updateVideoAsset(assetId, { folderName });
+      toast.success(
+        folderName ? `Moved to "${folderName}".` : "Moved to Unfiled.",
+      );
+      await loadData();
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError ? err.message : "Could not move asset.",
+      );
+    }
+  };
+
+  const handleDownloadVersion = async (versionId: string) => {
+    try {
+      const res = await api.getVideoDownloadUrl(versionId);
+      window.open(res.downloadUrl, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not start download.",
+      );
+    }
+  };
+
+  const handleDownloadFolder = async () => {
+    if (downloadingFolder) return;
+    setDownloadingFolder(true);
+    try {
+      const options =
+        activeFolder === "all"
+          ? undefined
+          : activeFolder === "unfiled"
+            ? { unfiled: true }
+            : { folderName: activeFolder };
+      const res = await api.getFolderDownloadUrls(projectId, options);
+      if (res.files.length === 0) {
+        toast.info("No downloadable files in this view.");
+        return;
+      }
+      toast.success(
+        `Starting download for ${res.files.length} file${res.files.length === 1 ? "" : "s"}.`,
+      );
+      res.files.forEach((file, idx) => {
+        setTimeout(() => {
+          const a = document.createElement("a");
+          a.href = file.downloadUrl;
+          a.download = file.fileName;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }, idx * 180);
+      });
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not download folder.",
+      );
+    } finally {
+      setDownloadingFolder(false);
+    }
+  };
+
+  const handleCreateFolderShare = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (
+      creatingShare ||
+      activeFolder === "all" ||
+      activeFolder === "unfiled"
+    ) {
+      return;
+    }
+    setCreatingShare(true);
+    try {
+      const res = await api.createShareLink({
+        scope: "folder",
+        projectId,
+        folderName: activeFolder,
+        mode: shareMode,
+        canComment: shareMode === "review" ? shareCanComment : false,
+        canApprove: shareMode === "review" ? shareCanApprove : false,
+        canDownload: shareCanDownload,
+        passcode: sharePasscode.trim() || undefined,
+      });
+      const url = `${window.location.origin}/share/${res.token}`;
+      setGeneratedShareUrl(url);
+      toast.success(`Share link created for "${activeFolder}".`);
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not create folder share link.",
+      );
+    } finally {
+      setCreatingShare(false);
+    }
+  };
+
+  const handleDeleteAsset = async (asset: VideoAssetRow) => {
+    setDeletingId(asset.id);
+    try {
+      await api.deleteVideoAsset(asset.id);
+      toast.success(`Deleted "${asset.title}".`);
+      setConfirmDeleteAssetId(null);
+      await loadData();
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError ? err.message : "Could not delete asset.",
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleDeleteVersion = async (assetTitle: string, versionId: string, versionNumber: number) => {
+    setDeletingId(versionId);
+    try {
+      await api.deleteVideoVersion(versionId);
+      toast.success(`Deleted v${versionNumber} of "${assetTitle}".`);
+      await loadData();
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError ? err.message : "Could not delete version.",
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleFilesUpload = async (incomingFiles: File[]) => {
+    if (uploading || !canUploadAny || incomingFiles.length === 0) return;
+
+    const versionTarget = targetAssetForVersion;
+    const filesToUpload = versionTarget ? [incomingFiles[0]!] : incomingFiles;
+    const effectiveKind: VideoAssetKind = versionTarget
+      ? versionTarget.assetKind
+      : canUploadReference
+        ? assetKind
+        : "edit";
+
+    setUploading(true);
+    setUploadProgress(0);
+
+    let successCount = 0;
+    try {
+      for (let fileIdx = 0; fileIdx < filesToUpload.length; fileIdx += 1) {
+        const file = filesToUpload[fileIdx]!;
+        setUploadQueueStatus({
+          index: fileIdx + 1,
+          total: filesToUpload.length,
+          fileName: file.name,
+        });
+        setUploadProgress(0);
+
+        let reservationId: string | null = null;
+        try {
+          const baseTitle = titleInput.trim();
+          const computedTitle = versionTarget
+            ? versionTarget.title
+            : baseTitle
+              ? filesToUpload.length > 1
+                ? `${baseTitle} (${fileIdx + 1})`
+                : baseTitle
+              : file.name.replace(/\.[^.]+$/, "");
+
+          const init = await api.initiateVideoUpload({
+            projectId,
+            ...(versionTarget ? { assetId: versionTarget.id } : {}),
+            assetKind: effectiveKind,
+            title: computedTitle,
+            folderName:
+              versionTarget?.folderName ??
+              (activeFolder === "all" || activeFolder === "unfiled"
+                ? null
+                : activeFolder),
+            fileName: file.name,
+            contentType: file.type || "application/octet-stream",
+            fileSizeBytes: file.size,
+            isClientVisible: false,
+          });
+          reservationId = init.reservationId;
+
+          const chunkSize = init.chunkSizeBytes || DEFAULT_MULTIPART_CHUNK_BYTES;
+          const partNumbers = Array.from(
+            { length: init.totalParts },
+            (_, i) => i + 1,
+          );
+          const completedParts: Array<{ partNumber: number; eTag: string }> = [];
+
+          for (let i = 0; i < partNumbers.length; i += 50) {
+            const batch = partNumbers.slice(i, i + 50);
+            const { parts } = await api.presignUploadParts(init.reservationId, batch);
+
+            for (const { partNumber, url } of parts) {
+              const start = (partNumber - 1) * chunkSize;
+              const end = Math.min(file.size, start + chunkSize);
+              const chunk = file.slice(start, end);
+
+              const putRes = await fetch(url, {
+                method: "PUT",
+                body: chunk,
+              });
+              if (!putRes.ok) {
+                throw new Error(
+                  `Part ${partNumber} upload failed (${putRes.status}).`,
+                );
+              }
+              const eTag =
+                putRes.headers.get("etag") ?? putRes.headers.get("ETag");
+              if (!eTag) {
+                throw new Error(
+                  "Missing ETag header from storage bucket CORS.",
+                );
+              }
+              completedParts.push({ partNumber, eTag });
+              setUploadProgress(
+                Math.round((completedParts.length / init.totalParts) * 100),
+              );
+            }
+          }
+
+          await api.completeVideoUpload(init.reservationId, completedParts);
+          successCount += 1;
+        } catch (err) {
+          if (reservationId) {
+            await api.abortVideoUpload(reservationId).catch(() => undefined);
+          }
+          toast.error(
+            err instanceof ApiClientError
+              ? `${file.name}: ${err.message}`
+              : err instanceof Error
+                ? `${file.name}: ${err.message}`
+                : `${file.name}: Upload failed.`,
+          );
+        }
+      }
+
+      if (successCount > 0) {
+        toast.success(
+          versionTarget
+            ? `Uploaded new version for "${versionTarget.title}".`
+            : `Uploaded ${successCount} file${successCount === 1 ? "" : "s"}.`,
+        );
+        setTitleInput("");
+        setTargetAssetForVersion(null);
+        await loadData();
+      }
+    } finally {
+      setUploading(false);
+      setUploadQueueStatus(null);
+    }
+  };
+
+  const folderNames = React.useMemo(() => {
+    const names = new Set(folders.map((f) => f.name));
+    for (const asset of assets) {
+      if (asset.folderName) names.add(asset.folderName);
+    }
+    return Array.from(names).sort();
+  }, [assets, folders]);
+
+  const filteredAssets = React.useMemo(() => {
+    if (activeFolder === "all") return assets;
+    if (activeFolder === "unfiled") {
+      return assets.filter((a) => !a.folderName);
+    }
+    return assets.filter((a) => a.folderName === activeFolder);
+  }, [activeFolder, assets]);
+
+  return (
+    <div className="space-y-5">
+      {/* Video Folder Maker & Filter Strip */}
+      <div className="flex flex-col gap-3 rounded-md border border-border bg-card p-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant={activeFolder === "all" ? "secondary" : "ghost"}
+            onClick={() => setActiveFolder("all")}
+            className="gap-1.5"
+          >
+            All cuts
+            <CountNumeral value={assets.length} className="text-xs" />
+          </Button>
+          {folderNames.map((name) => {
+            const folderRow = folders.find((f) => f.name === name);
+            const count = assets.filter((a) => a.folderName === name).length;
+            return (
+              <div key={name} className="inline-flex items-center">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={activeFolder === name ? "secondary" : "ghost"}
+                  onClick={() => setActiveFolder(name)}
+                  className="gap-1.5"
+                >
+                  <FolderIcon className="size-3.5" />
+                  {name}
+                  <CountNumeral value={count} className="text-xs" />
+                </Button>
+                {canManageFolders && folderRow && !readOnly ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleDeleteFolder(folderRow);
+                    }}
+                    aria-label={`Delete folder ${name}`}
+                    className="ml-0.5 inline-flex size-6 items-center justify-center rounded text-muted-foreground hover:text-destructive"
+                  >
+                    <Trash2Icon className="size-3" />
+                  </button>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {filteredAssets.length > 0 ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={downloadingFolder}
+              onClick={() => {
+                void handleDownloadFolder();
+              }}
+            >
+              <DownloadIcon className="size-3.5" />
+              {downloadingFolder
+                ? "Preparing..."
+                : activeFolder === "all"
+                  ? "Download all"
+                  : `Download "${activeFolder}"`}
+            </Button>
+          ) : null}
+
+          {canManageFolders &&
+          !readOnly &&
+          activeFolder !== "all" &&
+          activeFolder !== "unfiled" ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setGeneratedShareUrl(null);
+                setShareFolderOpen(true);
+              }}
+            >
+              <Share2Icon className="size-3.5" />
+              Share folder
+            </Button>
+          ) : null}
+
+          {canManageFolders && !readOnly ? (
+            <form onSubmit={handleCreateFolder} className="flex items-center gap-2">
+              <Input
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                placeholder="New folder name"
+                className="h-9 w-44 text-xs"
+              />
+              <Button
+                type="submit"
+                size="sm"
+                variant="outline"
+                disabled={creatingFolder || !newFolderName.trim()}
+              >
+                <FolderPlusIcon className="size-3.5" />
+                Add folder
+              </Button>
+            </form>
+          ) : null}
+        </div>
+      </div>
+
+      {canUploadAny ? (
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!uploading) setDragActive(true);
+          }}
+          onDragLeave={() => setDragActive(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragActive(false);
+            const droppedFiles = Array.from(e.dataTransfer.files ?? []);
+            if (droppedFiles.length > 0 && !uploading) {
+              setTargetAssetForVersion(null);
+              void handleFilesUpload(droppedFiles);
+            }
+          }}
+          className={`flex flex-col gap-3 rounded-md border p-4 transition-colors sm:flex-row sm:items-end ${
+            dragActive
+              ? "border-primary bg-primary/5"
+              : "border-border bg-card"
+          }`}
+        >
+          <div className="flex-1 space-y-1.5">
+            <Label htmlFor="video-upload-title">
+              Asset title{" "}
+              {activeFolder !== "all" && activeFolder !== "unfiled"
+                ? `(uploading into "${activeFolder}")`
+                : ""}
+            </Label>
+            <Input
+              id="video-upload-title"
+              value={titleInput}
+              onChange={(e) => setTitleInput(e.target.value)}
+              placeholder={
+                assetKind === "reference" && canUploadReference
+                  ? "Optional title (or drag & drop multiple files)"
+                  : "Optional title (or drag & drop multiple videos)"
+              }
+              className="min-h-11"
+            />
+          </div>
+          <div className="w-full space-y-1.5 sm:w-48">
+            <Label htmlFor="video-upload-kind">Type</Label>
+            <Select
+              value={canUploadReference ? assetKind : "edit"}
+              onValueChange={(val) => setAssetKind(val as VideoAssetKind)}
+              disabled={!canUploadReference}
+            >
+              <SelectTrigger id="video-upload-kind" className="min-h-11 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {canUploadEdit ? (
+                  <SelectItem value="edit">Edit cut</SelectItem>
+                ) : null}
+                {canUploadReference ? (
+                  <SelectItem value="reference">Reference file</SelectItem>
+                ) : null}
+              </SelectContent>
+            </Select>
+          </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple={!targetAssetForVersion}
+            accept={
+              (canUploadReference ? assetKind : "edit") === "edit" &&
+              !targetAssetForVersion
+                ? "video/*"
+                : undefined
+            }
+            className="hidden"
+            onChange={(e) => {
+              const selected = Array.from(e.target.files ?? []);
+              if (selected.length > 0) void handleFilesUpload(selected);
+              e.target.value = "";
+            }}
+          />
+          <Button
+            type="button"
+            className="min-h-11 gap-2"
+            disabled={uploading}
+            onClick={() => {
+              setTargetAssetForVersion(null);
+              fileInputRef.current?.click();
+            }}
+          >
+            <UploadIcon className="size-4" />
+            {uploading
+              ? `Uploading ${uploadProgress}%`
+              : assetKind === "reference" && canUploadReference
+                ? "Upload files"
+                : "Upload videos"}
+          </Button>
+        </div>
+      ) : null}
+
+      {uploading ? (
+        <RenderBar
+          label={
+            uploadQueueStatus
+              ? `Uploading ${uploadQueueStatus.index}/${uploadQueueStatus.total}: ${uploadQueueStatus.fileName} (${uploadProgress}%)`
+              : `Uploading to storage (${uploadProgress}%)`
+          }
+        />
+      ) : null}
+
+      {loading ? (
+        <RenderBar label="Loading video cuts" />
+      ) : filteredAssets.length === 0 ? (
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia>
+              <FilmLeader />
+            </EmptyMedia>
+            <EmptyTitle>No video cuts in this view</EmptyTitle>
+            <EmptyDescription>
+              Upload a master cut up to 20 GB or stack a new version onto an existing asset.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        <div className="divide-y divide-border rounded-md border border-border bg-card">
+          {filteredAssets.map((asset) => {
+            const latest = asset.versions[0];
+            if (!latest) return null;
+            const canUploadNewVersion =
+              !readOnly &&
+              canUploadVideoAsset(actorRole, asset.assetKind, isPlatformAdmin);
+            const canDeleteAsset =
+              !readOnly &&
+              canDeleteVideoAsset(
+                actorRole,
+                asset.createdById,
+                actorUserId,
+                isPlatformAdmin,
+              );
+            const canDeleteLatestVersion =
+              !readOnly &&
+              asset.versions.length > 1 &&
+              canDeleteVideoAsset(
+                actorRole,
+                latest.createdById,
+                actorUserId,
+                isPlatformAdmin,
+              );
+            return (
+              <div
+                key={asset.id}
+                className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <Link
+                  href={`/projects/${encodeURIComponent(projectId)}/videos/${encodeURIComponent(latest.id)}`}
+                  className="flex min-w-0 flex-1 items-center gap-3 hover:opacity-90"
+                >
+                  {asset.assetKind === "reference" ? (
+                    <FileIcon className="size-4 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <FilmIcon className="size-4 shrink-0 text-muted-foreground" />
+                  )}
+                  <div className="min-w-0">
+                    <span className="block truncate text-sm font-medium text-foreground">
+                      {asset.title}
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      {asset.assetKind === "reference" ? "Reference" : "Edit"} · v
+                      {latest.versionNumber} ({asset.versions.length} version
+                      {asset.versions.length === 1 ? "" : "s"}) ·{" "}
+                      {latest.transcodeStatus}
+                      {latest.isClientVisible ? " · Client visible" : " · Internal"}
+                    </span>
+                  </div>
+                </Link>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                    {formatSize(latest.fileSizeBytes)}
+                  </span>
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      void handleDownloadVersion(latest.id);
+                    }}
+                  >
+                    <DownloadIcon className="size-3.5" />
+                    Download
+                  </Button>
+
+                  {canManageFolders && !readOnly && folderNames.length > 0 ? (
+                    <Select
+                      value={asset.folderName ?? "unfiled"}
+                      onValueChange={(val) => {
+                        void handleMoveAssetFolder(
+                          asset.id,
+                          val === "unfiled" ? null : val,
+                        );
+                      }}
+                    >
+                      <SelectTrigger className="h-8 w-32 text-xs">
+                        <SelectValue placeholder="Folder" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="unfiled">Unfiled</SelectItem>
+                        {folderNames.map((fn) => (
+                          <SelectItem key={fn} value={fn}>
+                            {fn}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : null}
+
+                  {canUploadNewVersion ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={uploading}
+                      onClick={() => {
+                        setTargetAssetForVersion(asset);
+                        fileInputRef.current?.click();
+                      }}
+                    >
+                      <LayersIcon className="size-3.5" />
+                      Upload v{latest.versionNumber + 1}
+                    </Button>
+                  ) : null}
+
+                  {canDeleteLatestVersion ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={deletingId === latest.id}
+                      onClick={() => {
+                        void handleDeleteVersion(
+                          asset.title,
+                          latest.id,
+                          latest.versionNumber,
+                        );
+                      }}
+                    >
+                      <Trash2Icon className="size-3.5" />
+                      Delete v{latest.versionNumber}
+                    </Button>
+                  ) : null}
+
+                  {canDeleteAsset ? (
+                    confirmDeleteAssetId === asset.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          disabled={deletingId === asset.id}
+                          onClick={() => {
+                            void handleDeleteAsset(asset);
+                          }}
+                        >
+                          {deletingId === asset.id ? "Deleting..." : "Confirm"}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setConfirmDeleteAssetId(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Delete ${asset.title}`}
+                        className="text-muted-foreground hover:text-destructive"
+                        onClick={() => setConfirmDeleteAssetId(asset.id)}
+                      >
+                        <Trash2Icon className="size-3.5" />
+                      </Button>
+                    )
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <Dialog open={shareFolderOpen} onOpenChange={setShareFolderOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Share folder &ldquo;{activeFolder}&rdquo;</DialogTitle>
+            <DialogDescription>
+              Create a review or presentation link for all client-visible assets in this folder.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleCreateFolderShare} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="folder-share-mode">Link mode</Label>
+              <Select
+                value={shareMode}
+                onValueChange={(val) => setShareMode(val as ShareLinkMode)}
+              >
+                <SelectTrigger id="folder-share-mode" className="min-h-10 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="review">Review (comments &amp; approvals)</SelectItem>
+                  <SelectItem value="presentation">Presentation (view-only)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {shareMode === "review" ? (
+              <div className="flex flex-wrap gap-4 text-xs">
+                <label className="inline-flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={shareCanComment}
+                    onChange={(e) => setShareCanComment(e.target.checked)}
+                  />
+                  Allow comments
+                </label>
+                <label className="inline-flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={shareCanApprove}
+                    onChange={(e) => setShareCanApprove(e.target.checked)}
+                  />
+                  Allow approvals
+                </label>
+              </div>
+            ) : null}
+
+            <label className="inline-flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={shareCanDownload}
+                onChange={(e) => setShareCanDownload(e.target.checked)}
+              />
+              Allow downloads
+            </label>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="folder-share-passcode">Passcode (optional)</Label>
+              <Input
+                id="folder-share-passcode"
+                value={sharePasscode}
+                onChange={(e) => setSharePasscode(e.target.value)}
+                placeholder="4-64 characters"
+                className="min-h-10 text-xs"
+              />
+            </div>
+
+            {generatedShareUrl ? (
+              <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 p-2.5">
+                <Input
+                  readOnly
+                  value={generatedShareUrl}
+                  className="h-8 text-xs font-mono"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(generatedShareUrl);
+                    toast.success("Folder share link copied.");
+                  }}
+                >
+                  <CopyIcon className="size-3.5" />
+                  Copy
+                </Button>
+              </div>
+            ) : null}
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setShareFolderOpen(false)}
+              >
+                Close
+              </Button>
+              <Button type="submit" disabled={creatingShare}>
+                {creatingShare ? "Creating..." : "Create share link"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

@@ -1,0 +1,17 @@
+node_modules
+.pnpm-store
+.turbo
+.next
+dist
+build
+out
+coverage
+*.tsbuildinfo
+.git
+.env*
+!.env.example
+*.log
+docs
+wesite
+.DS_Store
+Thumbs.db
