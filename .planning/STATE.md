@@ -1,7 +1,7 @@
 # Current Execution State
 
-**Active Phase:** Phase 4 — Round 1 & Round 2 Complete & Verified *(Awaiting Round 3 Approval)*  
-**Status:** Round 1 (strict payout RBAC, `/portal/videos/[versionId]`, home cleanup, assignment filter, admin link, committed on `round-1-portals-rbac`) and Round 2 (`@repo/ui` style tokens, `PriorityHeroCard`, `KpiTileCard`, `HatchedBarChart`, `DashboardListCard` wired into Editor Home & Client Portal) verified across all 13 workspace packages (`build`, `check-types`, `lint`, `turbo boundaries`, `test`, plus real RustFS + FFmpeg + client HLS playback). Ready for Round 3 on user approval.  
+**Active Phase:** Phase 5 Complete & Verified *(Ready for Phase 6 / Gate 3)*  
+**Status:** Completed bug fixes & RBAC hardening (`ALREADY_WORKSPACE_MEMBER` 409 on invite creation, `clientDownloadEnabled` per-version download toggle, tenant-scoped sign-in toast, dark `/share/[token]` states, `/admin` attention queue, `/team` cleanup), applied `.planning/DESIGN.md` layouts to Agency Owner, Project Manager, Scriptwriter, and Platform Admin, created root `AGENTS.md` and `CLAUDE.md`, and implemented Phase 5 (Socket.IO realtime chat, DM policy, hybrid notifications, activity feed, and Postgres FTS search). Verified across all 13 workspace packages (`turbo boundaries`, `build`, `check-types`, `lint`, `test`) and Playwright visual checks (`1440x900` & `390x844`).  
 **Framework Scaffolding Lock:** Phase 1 packages are implemented and verified (`next`, `react`, `tailwindcss`, `@tanstack/react-query`, `fastify`, `zod`, `drizzle-orm`, `better-auth`, `ioredis`, `bullmq`, `nodemailer`, `eslint`, `vitest`).
 
 ---
@@ -41,8 +41,20 @@
 - **Worker FFmpeg Pipeline (`@repo/worker`):** Enabled `ffmpeg` in `apps/worker/Dockerfile` and implemented `video/transcode.ts` + `video/video-worker.ts` (adaptive HLS `1080p`/`720p`/`480p`, poster frame, VTT thumbnail sprites).
 - **Control Room Video Review UI (`@repo/web`):** Added `ProjectVideosPanel` (`Videos` tab on `/projects/[projectId]`), `VideoReviewPlayer` (`hls.js` + lazy `ExcalidrawOverlay` + frame-stepping + share link dialog), `/projects/[projectId]/videos/[versionId]`, and public `/share/[token]`.
 
+## Completed in Phase 4 & Design Polish
+- Enforced strict 6-role RBAC across payouts, workload/CSV exports, invitations, and client portal isolation (`/portal/videos/[versionId]`, `clientDownloadEnabled` gate).
+- Applied `.planning/DESIGN.md` dark-obsidian visual hierarchy (`PriorityHeroCard`, `KpiTileCard`, `HatchedBarChart`, `DashboardListCard`, `LevelMeter`) across Editor, Agency Owner, Project Manager, Scriptwriter, Client Reviewer, and Platform Admin (`Workspaces needing attention`).
+- Authored root `AGENTS.md` and `CLAUDE.md` guides for future coding agents.
+
+## Completed in Phase 5 (Implemented & Verified)
+- **Shared Contracts (`@repo/shared`):** Added `phase5.ts` (`CHANNEL_KINDS`, `NOTIFICATION_TYPES`, Zod schemas, `canAccessWorkspaceChat`, `canSendDirectMessage` DM policy).
+- **Database Schema (`@repo/db`):** Added `channels`, `channel_members`, `messages`, `notifications`, and `notification_preferences`, plus `pg_trgm` and GIN `to_tsvector` FTS indexes (`messages_body_fts_idx`, `tasks_title_fts_idx`, `projects_name_fts_idx`, `video_assets_title_fts_idx`).
+- **Realtime Service (`@repo/realtime`):** Implemented Socket.IO (`/socket.io`) with `@socket.io/redis-adapter`, Better Auth session/membership auth middleware (rejecting `client_reviewer`), `channel:join`, `chat:typing`, and `chat:message`.
+- **Fastify API (`@repo/api`):** Added `routes/chat.ts`, `routes/notifications.ts`, and `routes/search.ts` (`/channels`, `/dms`, `/notifications`, `/notification-preferences`, `/activity`, `/search`, `/api/v1/notifications/unsubscribe/:token`) plus `phase5.integration.test.ts`.
+- **Control Room UI (`@repo/web`):** Added `/chat` (Socket.IO live messaging + DM starter), `Chat` nav rail item (internal roles only), and top-bar `Search workspace` dialog.
+
 ## Immediate Next Step
-1. Complete Round 2 (Control Room / reference style tokens, Priority Hero, KPI Tile, chart & list widgets, Editor Home & Client Portal visual verification) after Round 1 approval.
+1. Proceed to Phase 6 (Billing & Plan Enforcement) or Phase 7 (Production Hardening & Launch) per `.planning/ROADMAP.md`.
 
 ## Blockers
 - None (`minio/minio:latest` pull denied on Docker Hub in Compose; MinIO is not used until Phase 3).

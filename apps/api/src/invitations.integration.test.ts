@@ -357,7 +357,7 @@ describe("apps/api Invitation role & security integration tests", () => {
     expect(firstAccept.statusCode).toBe(200);
     const memberId = firstAccept.json<{ memberId: string }>().memberId;
 
-    // Re-invite the existing member as editor -> accepting must be rejected (409) and role unchanged
+    // Re-inviting an existing member must be rejected at creation (409)
     const secondCreate = await app.inject({
       method: "POST",
       url: "/api/v1/workspace/invitations",
@@ -371,9 +371,22 @@ describe("apps/api Invitation role & security integration tests", () => {
         employmentType: "freelancer",
       },
     });
-    expect(secondCreate.statusCode).toBe(201);
-    const secondInvId =
-      secondCreate.json<{ invitation: { id: string } }>().invitation.id;
+    expect(secondCreate.statusCode).toBe(409);
+    expect(secondCreate.json<{ code: string }>().code).toBe(
+      "ALREADY_WORKSPACE_MEMBER",
+    );
+
+    // Even if a pending invite exists in DB, accepting it as an existing member is also rejected (409)
+    const secondInvId = generateId();
+    await dbHandle.db.insert(invitations).values({
+      id: secondInvId,
+      workspaceId,
+      email: existingEmail,
+      role: "editor",
+      status: "pending",
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      inviterId: ownerUserId,
+    });
 
     const signInRes = await app.inject({
       method: "POST",

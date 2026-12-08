@@ -260,7 +260,7 @@ export function SignInForm({
         return;
       }
 
-      toast.success("Signed in to Codec Studio.");
+      toast.success(workspaceSlug ? "Signed in." : "Signed in to Codec Studio.");
       await navigateAfterAuth();
     } catch (err) {
       setErrorMsg(
@@ -330,7 +330,7 @@ export function SignInForm({
         return;
       }
 
-      toast.success("Signed in to Codec Studio.");
+      toast.success(workspaceSlug ? "Signed in." : "Signed in to Codec Studio.");
       await navigateAfterAuth();
     } catch (err) {
       setErrorMsg(

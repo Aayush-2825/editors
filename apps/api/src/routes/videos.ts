@@ -1012,6 +1012,16 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
         const storage = requireStorage(deps.storage);
         const row = await assertVersionAccess(ctx, request.params.versionId);
+        if (
+          ctx.role === "client_reviewer" &&
+          !row.version.clientDownloadEnabled
+        ) {
+          throw new ApiHttpError(
+            403,
+            "CLIENT_DOWNLOAD_DISABLED",
+            "Client downloads are disabled for this video.",
+          );
+        }
         const origName =
           row.version.originalObjectKey.split("/").pop() ??
           `${row.asset.title}-v${row.version.versionNumber}.mp4`;
@@ -1021,6 +1031,44 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           origName,
         );
         return { downloadUrl };
+      },
+    );
+
+    app.patch(
+      "/api/v1/workspace/videos/versions/:versionId/download-access",
+      {
+        schema: {
+          params: z.object({ versionId: z.string().min(1) }),
+          body: z.object({ clientDownloadEnabled: z.boolean() }),
+        },
+      },
+      async (request) => {
+        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
+        const ctx = await resolveVerifiedTenantContext(
+          deps.db,
+          request,
+          actor,
+          deps.domainConfig,
+        );
+        requireActiveWritableWorkspace(ctx, [
+          "platform_admin",
+          "agency_owner",
+          "project_manager",
+        ]);
+
+        const row = await assertVersionAccess(ctx, request.params.versionId);
+        const [updated] = await deps.db
+          .update(videoVersions)
+          .set({ clientDownloadEnabled: request.body.clientDownloadEnabled })
+          .where(
+            and(
+              eq(videoVersions.id, row.version.id),
+              eq(videoVersions.workspaceId, ctx.workspaceId),
+            ),
+          )
+          .returning();
+
+        return { version: updated };
       },
     );
 

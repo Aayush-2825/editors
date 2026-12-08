@@ -24,6 +24,8 @@ import {
   type WorkspacePlanConfig,
   type WorkspaceStatus,
   type CommentVisibility,
+  type ChannelKind,
+  type NotificationType,
 } from "@repo/shared";
 import { sql } from "drizzle-orm";
 import {
@@ -584,6 +586,7 @@ export const videoVersions = pgTable(
       .default("uploading"),
     transcodeError: text("transcode_error"),
     isClientVisible: boolean("is_client_visible").notNull().default(false),
+    clientDownloadEnabled: boolean("client_download_enabled").notNull().default(false),
     createdById: text("created_by_id").references(() => users.id, {
       onDelete: "set null",
     }),
@@ -895,6 +898,137 @@ export const dashboardLayouts = pgTable(
   },
   (table) => [
     uniqueIndex("dashboard_layouts_ws_user_uidx").on(
+      table.workspaceId,
+      table.userId,
+    ),
+  ],
+);
+
+export const channels = pgTable(
+  "channels",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<ChannelKind>().notNull(),
+    name: text("name").notNull(),
+    projectId: text("project_id").references(() => projects.id, {
+      onDelete: "cascade",
+    }),
+    createdById: text("created_by_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("channels_ws_kind_idx").on(table.workspaceId, table.kind),
+    index("channels_ws_project_idx").on(table.workspaceId, table.projectId),
+  ],
+);
+
+export const channelMembers = pgTable(
+  "channel_members",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    channelId: text("channel_id")
+      .notNull()
+      .references(() => channels.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    lastReadAt: timestamp("last_read_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("channel_members_channel_user_uidx").on(
+      table.channelId,
+      table.userId,
+    ),
+  ],
+);
+
+export const messages = pgTable(
+  "messages",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    channelId: text("channel_id")
+      .notNull()
+      .references(() => channels.id, { onDelete: "cascade" }),
+    authorUserId: text("author_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    threadParentId: text("thread_parent_id"),
+    body: text("body").notNull(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("messages_channel_created_idx").on(
+      table.channelId,
+      table.createdAt,
+    ),
+    index("messages_ws_created_idx").on(table.workspaceId, table.createdAt),
+  ],
+);
+
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    type: text("type").$type<NotificationType>().notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    linkUrl: text("link_url"),
+    isRead: boolean("is_read").notNull().default(false),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    emailSentAt: timestamp("email_sent_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("notifications_ws_user_read_idx").on(
+      table.workspaceId,
+      table.userId,
+      table.isRead,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const notificationPreferences = pgTable(
+  "notification_preferences",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    emailApprovals: boolean("email_approvals").notNull().default(true),
+    emailMentions: boolean("email_mentions").notNull().default(true),
+    emailDailyDigest: boolean("email_daily_digest").notNull().default(true),
+    quietHoursStart: integer("quiet_hours_start"),
+    quietHoursEnd: integer("quiet_hours_end"),
+    unsubscribeToken: text("unsubscribe_token").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("notification_prefs_ws_user_uidx").on(
       table.workspaceId,
       table.userId,
     ),

@@ -352,6 +352,26 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           throw new ApiHttpError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
         }
 
+        const [existingMember] = await deps.db
+          .select({ id: workspaceMembers.id })
+          .from(workspaceMembers)
+          .innerJoin(users, eq(workspaceMembers.userId, users.id))
+          .where(
+            and(
+              eq(workspaceMembers.workspaceId, ctx.workspaceId),
+              sql`lower(${users.email}) = lower(${body.email})`,
+            ),
+          )
+          .limit(1);
+
+        if (existingMember) {
+          throw new ApiHttpError(
+            409,
+            "ALREADY_WORKSPACE_MEMBER",
+            "User is already a member of this workspace. Manage role changes in Team & Clients.",
+          );
+        }
+
         const invitationId = generateId();
         const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
         const ipAddress = getClientIp(request);

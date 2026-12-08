@@ -93,7 +93,7 @@ export default function PortalVideoReviewPage() {
             approvals={detail.approvals}
             canToggleVisibility={false}
             canChooseVisibility={false}
-            canDownload={detail.version.isClientVisible}
+            canDownload={Boolean(detail.version.clientDownloadEnabled)}
             onDownload={async () => {
               const res = await api.getVideoDownloadUrl(detail.version.id);
               window.open(res.downloadUrl, "_blank", "noopener,noreferrer");

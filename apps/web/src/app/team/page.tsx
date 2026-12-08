@@ -616,9 +616,6 @@ export default function TeamManagementPage() {
             <CardDescription>{errorMsg}</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-3">
-            <Button variant="brand" asChild>
-              <Link href="/sign-in?redirect=/team">Sign in</Link>
-            </Button>
             <Button variant="outline" asChild>
               <Link href="/">Studio home</Link>
             </Button>

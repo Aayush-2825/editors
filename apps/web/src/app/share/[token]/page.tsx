@@ -89,7 +89,7 @@ export default function PublicShareReviewPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-background p-6">
+      <div className="flex min-h-dvh items-center justify-center bg-[#0B0B0D] p-6 text-foreground">
         <RenderBar label="Loading review" />
       </div>
     );
@@ -97,8 +97,8 @@ export default function PublicShareReviewPage() {
 
   if (error || !share) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-background p-6">
-        <div className="max-w-md rounded-md border border-border bg-card p-6 text-sm text-muted-foreground">
+      <div className="flex min-h-dvh items-center justify-center bg-[#0B0B0D] p-6 text-foreground">
+        <div className="max-w-md rounded-2xl border border-border bg-[#141417] p-6 text-sm text-muted-foreground">
           {error ?? "Share link unavailable."}
         </div>
       </div>

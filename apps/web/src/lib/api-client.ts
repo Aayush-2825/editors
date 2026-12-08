@@ -214,6 +214,7 @@ export interface VideoVersionRow {
   transcodeStatus: VideoTranscodeStatus;
   transcodeError: string | null;
   isClientVisible: boolean;
+  clientDownloadEnabled?: boolean;
   createdById: string | null;
   createdAt: string;
 }
@@ -226,6 +227,7 @@ export interface VideoAssetRow {
   folderName: string | null;
   assetKind: VideoAssetKind;
   isClientVisible: boolean;
+  clientDownloadEnabled?: boolean;
   createdById: string | null;
   createdAt: string;
   updatedAt: string;
@@ -973,6 +975,19 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
+  setVideoClientDownload: (
+    versionId: string,
+    clientDownloadEnabled: boolean,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ version: VideoVersionRow }>(
+      `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/download-access`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ clientDownloadEnabled }),
+        workspaceSlug: slug,
+      },
+    ),
   getVideoVersionDetail: (versionId: string, slug?: string | null) =>
     apiRequest<VideoVersionDetailResponse>(
       `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}`,
@@ -1312,4 +1327,95 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
+
+  // Phase 5: Realtime Chat, Notifications & Postgres FTS
+  listChannels: (slug?: string | null) =>
+    apiRequest<{
+      channels: Array<{
+        id: string;
+        kind: "workspace" | "project" | "dm";
+        name: string;
+        projectId: string | null;
+      }>;
+    }>("/api/v1/workspace/channels", { workspaceSlug: slug }),
+  createChannel: (
+    input: { kind: "workspace" | "project"; name: string; projectId?: string },
+    slug?: string | null,
+  ) =>
+    apiRequest<{ channel: { id: string; kind: string; name: string } }>(
+      "/api/v1/workspace/channels",
+      { method: "POST", body: JSON.stringify(input), workspaceSlug: slug },
+    ),
+  createDm: (recipientUserId: string, slug?: string | null) =>
+    apiRequest<{ channel: { id: string; kind: string; name: string } }>(
+      "/api/v1/workspace/dms",
+      {
+        method: "POST",
+        body: JSON.stringify({ recipientUserId }),
+        workspaceSlug: slug,
+      },
+    ),
+  listChannelMessages: (channelId: string, slug?: string | null) =>
+    apiRequest<{
+      channel: { id: string; kind: string; name: string };
+      messages: Array<{
+        id: string;
+        channelId: string;
+        authorUserId: string;
+        authorName: string;
+        threadParentId: string | null;
+        body: string;
+        createdAt: string;
+      }>;
+    }>(`/api/v1/workspace/channels/${encodeURIComponent(channelId)}/messages`, {
+      workspaceSlug: slug,
+    }),
+  sendChannelMessage: (
+    channelId: string,
+    body: string,
+    threadParentId?: string,
+    slug?: string | null,
+  ) =>
+    apiRequest<{
+      message: {
+        id: string;
+        channelId: string;
+        authorUserId: string;
+        authorName: string;
+        threadParentId: string | null;
+        body: string;
+        createdAt: string;
+      };
+    }>(`/api/v1/workspace/channels/${encodeURIComponent(channelId)}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ body, threadParentId }),
+      workspaceSlug: slug,
+    }),
+  listNotifications: (slug?: string | null) =>
+    apiRequest<{
+      notifications: Array<{
+        id: string;
+        type: string;
+        title: string;
+        body: string;
+        linkUrl: string | null;
+        isRead: boolean;
+        createdAt: string;
+      }>;
+      unreadCount: number;
+    }>("/api/v1/workspace/notifications", { workspaceSlug: slug }),
+  markNotificationRead: (notificationId: string, slug?: string | null) =>
+    apiRequest<{ ok?: boolean }>(
+      `/api/v1/workspace/notifications/${encodeURIComponent(notificationId)}/read`,
+      { method: "POST", body: "{}", workspaceSlug: slug },
+    ),
+  searchWorkspace: (q: string, slug?: string | null) =>
+    apiRequest<{
+      projects: Array<{ id: string; name: string; status: string }>;
+      tasks: Array<{ id: string; projectId: string; title: string; priority: string }>;
+      videos: Array<{ id: string; projectId: string; title: string }>;
+      messages: Array<{ id: string; channelId: string; body: string }>;
+    }>(`/api/v1/workspace/search?q=${encodeURIComponent(q)}`, {
+      workspaceSlug: slug,
+    }),
 };

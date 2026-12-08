@@ -11,6 +11,7 @@ import {
   SlidersHorizontalIcon,
   WalletIcon,
 } from "lucide-react";
+import type { AuditLogEntry } from "@repo/shared";
 import {
   BYTES_PER_GB,
   canViewPayouts,
@@ -27,6 +28,7 @@ import {
   LevelMeter,
   PriorityHeroCard,
   RenderBar,
+  formatAuditActionLabel,
   toast,
 } from "@repo/ui";
 import {
@@ -54,6 +56,7 @@ interface StudioPuckDashboardProps {
   role: WorkspaceRole | null;
   actorUserId: string;
   assignedProjects?: WorkspaceProjectRow[];
+  auditLogs?: AuditLogEntry[];
 }
 
 function formatCents(cents: number, currency = "USD"): string {
@@ -67,6 +70,7 @@ export function StudioPuckDashboard({
   role,
   actorUserId,
   assignedProjects = [],
+  auditLogs = [],
 }: StudioPuckDashboardProps) {
   const [myProjectsOnly, setMyProjectsOnly] = React.useState(false);
   const [customizing, setCustomizing] = React.useState(false);
@@ -623,9 +627,9 @@ export function StudioPuckDashboard({
             onPublish={handleSavePuckLayout}
           />
         </div>
-      ) : role === "editor" ? (
+      ) : role === "editor" || role === "scriptwriter" ? (
         <div className="space-y-6">
-          {/* Row 1: Hero (next item to fix) + 2 KPIs (Next deadline, Amount owed) */}
+          {/* Row 1: Hero (next item to fix) + 2 KPIs (Next deadline, Amount owed for editor only) */}
           <div className="grid gap-4 lg:grid-cols-12">
             <div className="min-w-0 lg:col-span-8">
               <PriorityHeroCard
@@ -649,7 +653,7 @@ export function StudioPuckDashboard({
                     ? `${nextRevision.projectName} · Changes requested`
                     : nextDeadlineTask
                       ? `${nextDeadlineTask.projectName} · ${nextDeadlineTask.statusLabel}`
-                      : "Your assigned cuts and tasks are on track."
+                      : "Your assigned work is on track."
                 }
                 mediaSlot={
                   nextRevision ? (
@@ -676,7 +680,13 @@ export function StudioPuckDashboard({
               />
             </div>
 
-            <div className="grid min-w-0 grid-cols-2 gap-4 lg:col-span-4 lg:grid-cols-1">
+            <div
+              className={
+                role === "editor"
+                  ? "grid min-w-0 grid-cols-2 gap-4 lg:col-span-4 lg:grid-cols-1"
+                  : "grid min-w-0 grid-cols-1 gap-4 lg:col-span-4"
+              }
+            >
               <KpiTileCard
                 label="Next deadline"
                 value={
@@ -698,23 +708,25 @@ export function StudioPuckDashboard({
                 deltaTone={overdueCount > 0 ? "urgent" : "neutral"}
               />
 
-              <Link href="/payouts" className="block">
-                <KpiTileCard
-                  label="Amount owed"
-                  value={formatCents(
-                    myPayout?.owedNowCents ?? 0,
-                    myPayout?.currency ?? "USD",
-                  )}
-                  accent={(myPayout?.owedNowCents ?? 0) > 0 ? "green" : "neutral"}
-                  deltaLabel={
-                    (myPayout?.owedNowCents ?? 0) > 0
-                      ? "Request payout"
-                      : "Settled"
-                  }
-                  deltaTone={(myPayout?.owedNowCents ?? 0) > 0 ? "green" : "neutral"}
-                  className="h-full transition-colors hover:border-foreground/20"
-                />
-              </Link>
+              {role === "editor" ? (
+                <Link href="/payouts" className="block">
+                  <KpiTileCard
+                    label="Amount owed"
+                    value={formatCents(
+                      myPayout?.owedNowCents ?? 0,
+                      myPayout?.currency ?? "USD",
+                    )}
+                    accent={(myPayout?.owedNowCents ?? 0) > 0 ? "green" : "neutral"}
+                    deltaLabel={
+                      (myPayout?.owedNowCents ?? 0) > 0
+                        ? "Request payout"
+                        : "Settled"
+                    }
+                    deltaTone={(myPayout?.owedNowCents ?? 0) > 0 ? "green" : "neutral"}
+                    className="h-full transition-colors hover:border-foreground/20"
+                  />
+                </Link>
+              ) : null}
             </div>
           </div>
 
@@ -725,7 +737,7 @@ export function StudioPuckDashboard({
                 title="My tasks"
                 count={myTasks.length}
                 emptyTitle="No assigned tasks"
-                emptyDescription="Assigned cuts and tasks will appear here."
+                emptyDescription="Assigned tasks will appear here."
                 items={myTasks.slice(0, 6).map((task) => ({
                   id: task.id,
                   title: task.title,
@@ -798,6 +810,192 @@ export function StudioPuckDashboard({
             }))}
           />
         </div>
+      ) : role === "agency_owner" || role === "project_manager" ? (
+        (() => {
+          const pendingRequests = (payouts?.requests ?? []).filter(
+            (r) => r.status === "pending",
+          );
+          const inactiveEditors = (workload?.editors ?? []).filter(
+            (e) => e.isInactive48h,
+          );
+          const inReviewCount = workload?.summary.inReview ?? 0;
+          const isOwner = role === "agency_owner";
+          const urgentCount = isOwner
+            ? pendingRequests.length + overdueCount + inactiveEditors.length
+            : overdueCount + inactiveEditors.length;
+
+          const usedGb = (workload?.storage.usedBytes ?? 0) / BYTES_PER_GB;
+          const quotaGb = Math.max(
+            1,
+            (workload?.storage.quotaBytes ?? BYTES_PER_GB) / BYTES_PER_GB,
+          );
+          const pct = Math.min(100, Math.round((usedGb / quotaGb) * 100));
+
+          return (
+            <div className="space-y-6">
+              {/* Row 1: Hero (most urgent queue) + 2 KPIs (Overdue, Inactive editors) */}
+              <div className="grid gap-4 lg:grid-cols-12">
+                <div className="min-w-0 lg:col-span-8">
+                  <PriorityHeroCard
+                    label={
+                      isOwner ? "Studio action queue" : "Delivery & review queue"
+                    }
+                    urgent={urgentCount > 0}
+                    metric={urgentCount}
+                    deltaLabel={
+                      isOwner
+                        ? `${pendingRequests.length} payouts · ${overdueCount} overdue · ${inactiveEditors.length} inactive`
+                        : `${overdueCount} overdue · ${inactiveEditors.length} inactive · ${inReviewCount} in review`
+                    }
+                    subtitle={
+                      urgentCount > 0
+                        ? isOwner
+                          ? "Pending payout requests, overdue tasks, or 48h inactive editors need review."
+                          : "Overdue tasks or 48h inactive editors need PM follow-up."
+                        : "All studio queues are clear and on schedule."
+                    }
+                    ctaSlot={
+                      <Link
+                        href={
+                          isOwner && pendingRequests.length > 0
+                            ? "/payouts"
+                            : "/projects"
+                        }
+                        className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-[#FACC15] px-4 py-2 text-xs font-semibold text-[#0A0A0A] transition-opacity hover:opacity-90"
+                      >
+                        {isOwner && pendingRequests.length > 0
+                          ? "Review payouts"
+                          : "Open projects"}
+                      </Link>
+                    }
+                    className="h-full"
+                  />
+                </div>
+
+                <div className="grid min-w-0 grid-cols-2 gap-4 lg:col-span-4 lg:grid-cols-1">
+                  <KpiTileCard
+                    label="Overdue"
+                    value={overdueCount}
+                    accent={overdueCount > 0 ? "urgent" : "neutral"}
+                    deltaLabel={overdueCount > 0 ? "Action needed" : "On track"}
+                    deltaTone={overdueCount > 0 ? "urgent" : "neutral"}
+                  />
+                  <KpiTileCard
+                    label="Inactive editors"
+                    value={inactiveEditors.length}
+                    accent={inactiveEditors.length > 0 ? "urgent" : "neutral"}
+                    deltaLabel={
+                      inactiveEditors.length > 0 ? "48h+ idle" : "Active"
+                    }
+                    deltaTone={inactiveEditors.length > 0 ? "urgent" : "neutral"}
+                  />
+                </div>
+              </div>
+
+              {/* Row 2: Team workload + Review queue */}
+              <div className="grid gap-4 lg:grid-cols-12">
+                <div className="min-w-0 lg:col-span-7">
+                  <DashboardListCard
+                    title="Team workload"
+                    count={(workload?.editors ?? []).length}
+                    emptyTitle="No team members yet"
+                    emptyDescription="Invite editors and scriptwriters on Team & Clients."
+                    items={(workload?.editors ?? []).slice(0, 6).map((ed) => ({
+                      id: ed.userId,
+                      title: ed.name,
+                      subtitle: `${ed.activeCount} active · ${ed.inReview} in review · ${ed.deliveredThisWeek} delivered`,
+                      badgeLabel:
+                        ed.overdue > 0
+                          ? `${ed.overdue} overdue`
+                          : ed.isInactive48h
+                            ? `${ed.inactiveBusinessHours}h idle`
+                            : "On track",
+                      badgeTone:
+                        ed.overdue > 0 || ed.isInactive48h
+                          ? ("urgent" as const)
+                          : ("green" as const),
+                    }))}
+                  />
+                </div>
+
+                <div className="min-w-0 lg:col-span-5">
+                  <DashboardListCard
+                    title="Review queue"
+                    count={inReviewCount}
+                    emptyTitle="Review queue clear"
+                    emptyDescription="Clips awaiting internal or client review appear here."
+                    items={(workload?.clipsNeedingRevision ?? [])
+                      .slice(0, 5)
+                      .map((clip) => ({
+                        id: clip.taskId,
+                        title: clip.title,
+                        subtitle: clip.projectName,
+                        badgeLabel: "Revision",
+                        badgeTone: "amber" as const,
+                        actionSlot: (
+                          <Link
+                            href={`/projects/${encodeURIComponent(clip.projectId)}`}
+                            className="text-xs font-medium text-[#FACC15] hover:underline"
+                          >
+                            Open
+                          </Link>
+                        ),
+                      }))}
+                  />
+                </div>
+              </div>
+
+              {/* Row 3: Storage | Activity | Upload cadence */}
+              <div className="grid gap-4 md:grid-cols-3">
+                <section className="flex min-w-0 flex-col justify-between rounded-2xl border border-border bg-[#141417] p-4 sm:p-6">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-medium text-foreground">
+                      Storage
+                    </h3>
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {pct}%
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    <div className="font-mono text-2xl font-semibold text-foreground">
+                      {usedGb.toFixed(2)} GB
+                    </div>
+                    <LevelMeter used={usedGb} total={quotaGb} unit="GB" />
+                    <p className="text-xs text-muted-foreground">
+                      of {quotaGb.toFixed(0)} GB plan quota
+                    </p>
+                  </div>
+                </section>
+
+                <DashboardListCard
+                  title="Activity"
+                  count={auditLogs.length}
+                  emptyTitle="No recent activity"
+                  emptyDescription="Workspace events will appear here."
+                  items={auditLogs.slice(0, 4).map((entry) => ({
+                    id: entry.id,
+                    title: formatAuditActionLabel(entry.action),
+                    subtitle: new Date(entry.createdAt).toLocaleDateString(
+                      "en-US",
+                      { month: "short", day: "numeric" },
+                    ),
+                  }))}
+                />
+
+                <HatchedBarChart
+                  title="Upload cadence"
+                  pillLabel={`${(workload?.uploadCadence ?? []).reduce((a, b) => a + b.count, 0)} uploads`}
+                  emptyText="No uploads in the last 14 days."
+                  items={(workload?.uploadCadence ?? []).slice(-6).map((d) => ({
+                    label: d.date.slice(5),
+                    value: d.count,
+                    tone: d.count > 0 ? ("amber" as const) : ("muted" as const),
+                  }))}
+                />
+              </div>
+            </div>
+          );
+        })()
       ) : (
         <div className="space-y-6">
           <Render config={config} data={layout as unknown as Data} />

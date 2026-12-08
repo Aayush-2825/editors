@@ -8,3 +8,4 @@ export * from "./contracts.js";
 export * from "./projects.js";
 export * from "./videos.js";
 export * from "./phase4.js";
+export * from "./phase5.js";

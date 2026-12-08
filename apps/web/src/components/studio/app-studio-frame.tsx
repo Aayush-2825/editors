@@ -7,13 +7,21 @@ import {
   Building2Icon,
   FolderKanbanIcon,
   HomeIcon,
+  MessageSquareIcon,
+  SearchIcon,
   ShieldCheckIcon,
   UsersIcon,
   WalletIcon,
 } from "lucide-react";
-import { canViewPayouts, type WorkspaceRole } from "@repo/shared";
+import { canAccessWorkspaceChat, canViewPayouts, type WorkspaceRole } from "@repo/shared";
 import { hasClientRoleHint } from "@repo/auth-client";
 import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  Input,
   StudioShell,
   type StudioBreadcrumb,
   type StudioNavItem,
@@ -70,6 +78,11 @@ export function AppStudioFrame({
   const [fetchedMemberships, setFetchedMemberships] = React.useState<
     MeResponse["memberships"]
   >([]);
+  const [searchOpen, setSearchOpen] = React.useState(false);
+  const [searchQuery, setSearchQuery] = React.useState("");
+  const [searchResults, setSearchResults] = React.useState<Awaited<
+    ReturnType<typeof api.searchWorkspace>
+  > | null>(null);
 
   React.useEffect(() => {
     if (!user || propMemberships !== undefined) return;
@@ -156,6 +169,18 @@ export function AppStudioFrame({
                 } satisfies StudioNavItem,
               ]
             : []),
+          ...(canAccessWorkspaceChat(role)
+            ? [
+                {
+                  id: "chat",
+                  label: "Chat",
+                  shortLabel: "Chat",
+                  href: "/chat",
+                  icon: MessageSquareIcon,
+                  active: pathname.startsWith("/chat"),
+                } satisfies StudioNavItem,
+              ]
+            : []),
           ...(canManageTeam
             ? [
                 {
@@ -235,7 +260,22 @@ export function AppStudioFrame({
           : undefined
       }
       notifications={notifications}
-      headerActions={headerActions}
+      headerActions={
+        <>
+          {mode === "tenant" && user ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              aria-label="Search workspace"
+              onClick={() => setSearchOpen(true)}
+            >
+              <SearchIcon className="size-3.5" />
+            </Button>
+          ) : null}
+          {headerActions}
+        </>
+      }
       inspector={inspector}
       banner={banner}
       onSignOut={user ? () => void handleSignOut() : undefined}
@@ -249,6 +289,92 @@ export function AppStudioFrame({
       )}
     >
       {children}
+      <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Search {workspaceName}</DialogTitle>
+          </DialogHeader>
+          <form
+            className="flex gap-2"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!searchQuery.trim()) return;
+              try {
+                const res = await api.searchWorkspace(searchQuery.trim());
+                setSearchResults(res);
+              } catch {
+                toast.error("Search failed.");
+              }
+            }}
+          >
+            <Input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search projects, tasks, videos, messages..."
+            />
+            <Button type="submit" variant="brand">
+              Search
+            </Button>
+          </form>
+          {searchResults ? (
+            <div className="max-h-72 space-y-3 overflow-y-auto text-xs">
+              {searchResults.projects.length > 0 ? (
+                <div className="space-y-1">
+                  <p className="font-medium text-muted-foreground">Projects</p>
+                  {searchResults.projects.map((p) => (
+                    <Link
+                      key={p.id}
+                      href={`/projects/${encodeURIComponent(p.id)}`}
+                      onClick={() => setSearchOpen(false)}
+                      className="block rounded-lg bg-[#1B1B1F] px-3 py-2 text-foreground hover:bg-muted"
+                    >
+                      {p.name}
+                    </Link>
+                  ))}
+                </div>
+              ) : null}
+              {searchResults.tasks.length > 0 ? (
+                <div className="space-y-1">
+                  <p className="font-medium text-muted-foreground">Tasks</p>
+                  {searchResults.tasks.map((t) => (
+                    <Link
+                      key={t.id}
+                      href={`/projects/${encodeURIComponent(t.projectId)}`}
+                      onClick={() => setSearchOpen(false)}
+                      className="block rounded-lg bg-[#1B1B1F] px-3 py-2 text-foreground hover:bg-muted"
+                    >
+                      {t.title}
+                    </Link>
+                  ))}
+                </div>
+              ) : null}
+              {searchResults.messages.length > 0 ? (
+                <div className="space-y-1">
+                  <p className="font-medium text-muted-foreground">Messages</p>
+                  {searchResults.messages.map((m) => (
+                    <Link
+                      key={m.id}
+                      href={`/chat?channelId=${encodeURIComponent(m.channelId)}`}
+                      onClick={() => setSearchOpen(false)}
+                      className="block truncate rounded-lg bg-[#1B1B1F] px-3 py-2 text-foreground hover:bg-muted"
+                    >
+                      {m.body}
+                    </Link>
+                  ))}
+                </div>
+              ) : null}
+              {searchResults.projects.length === 0 &&
+              searchResults.tasks.length === 0 &&
+              searchResults.videos.length === 0 &&
+              searchResults.messages.length === 0 ? (
+                <p className="py-4 text-center text-muted-foreground">
+                  No matching results found.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </StudioShell>
   );
 }

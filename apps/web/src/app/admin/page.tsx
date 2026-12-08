@@ -573,7 +573,7 @@ export default function PlatformAdminPage() {
 
             <Card className="lg:col-span-5">
               <CardHeader>
-                <CardTitle>Onboarding &amp; Boundary Posture</CardTitle>
+                <CardTitle>Onboarding &amp; Access</CardTitle>
                 <CardDescription>
                   Pending owner invitations and control-plane origin status.
                 </CardDescription>
@@ -647,6 +647,55 @@ export default function PlatformAdminPage() {
             </Empty>
           ) : (
             <>
+              {(() => {
+                const problemWorkspaces = workspaces.filter(
+                  (ws) =>
+                    ws.status === "suspended" ||
+                    ws.status === "read_only" ||
+                    ws.setupFeeStatus === "pending",
+                );
+                if (problemWorkspaces.length === 0) return null;
+                return (
+                  <Card className="border-[#FF7356]/40 bg-[#141417]">
+                    <CardHeader className="pb-2">
+                      <CardTitle className="flex items-center gap-2 text-sm">
+                        <AlertCircleIcon className="size-4 text-[#FF7356]" />
+                        Workspaces needing attention ({problemWorkspaces.length})
+                      </CardTitle>
+                      <CardDescription>
+                        Suspended, read-only, or pending setup fee agencies.
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {problemWorkspaces.slice(0, 6).map((ws) => (
+                        <div
+                          key={ws.id}
+                          className="flex items-center justify-between gap-3 rounded-xl bg-[#1B1B1F] px-3.5 py-2.5 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-foreground">
+                              {ws.name}
+                            </p>
+                            <p className="truncate text-[11px] text-muted-foreground">
+                              {ws.status} · fee {ws.setupFeeStatus}
+                            </p>
+                          </div>
+                          <Button variant="outline" size="sm" asChild>
+                            <a
+                              href={buildWorkspaceOrigin(ws.slug)}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Open
+                            </a>
+                          </Button>
+                        </div>
+                      ))}
+                    </CardContent>
+                  </Card>
+                );
+              })()}
+
               {/* Desktop Table */}
               <Card className="hidden md:block">
                 <CardContent className="pt-2">

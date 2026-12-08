@@ -23,14 +23,17 @@ import {
   registerBetterAuthRoutes,
   type BetterAuthHandlerLike,
 } from "./plugins/better-auth.js";
+import { createChatRoutes } from "./routes/chat.js";
 import { createDashboardRoutes } from "./routes/dashboards.js";
 import { createHealthRoutes } from "./routes/health.js";
 import { createInvitationRoutes } from "./routes/invitations.js";
 import { createMeRoutes } from "./routes/me.js";
+import { createNotificationRoutes } from "./routes/notifications.js";
 import { createPayoutRoutes } from "./routes/payouts.js";
 import { createPlatformRoutes } from "./routes/platform.js";
 import { createProjectFolderRoutes } from "./routes/project-folders.js";
 import { createProjectRoutes } from "./routes/projects.js";
+import { createSearchRoutes } from "./routes/search.js";
 import { createShareLinkRoutes } from "./routes/share-links.js";
 import { createTaskRoutes } from "./routes/tasks.js";
 import { createVideoRoutes } from "./routes/videos.js";
@@ -325,6 +328,30 @@ export async function buildApiServer(
 
   await app.register(
     createDashboardRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+    }),
+  );
+
+  await app.register(
+    createChatRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+    }),
+  );
+
+  await app.register(
+    createNotificationRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+    }),
+  );
+
+  await app.register(
+    createSearchRoutes({
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
