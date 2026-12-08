@@ -17,6 +17,7 @@ import {
   invitations,
   isNull,
   projects,
+  sql,
   tasks,
   users,
   videoAssets,
@@ -734,28 +735,49 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           }
         }
 
-        await deps.db
-          .delete(workspaceMembers)
-          .where(
-            and(
-              eq(workspaceMembers.id, target.id),
-              eq(workspaceMembers.workspaceId, ctx.workspaceId),
-            ),
-          );
+        const [targetUser] = await deps.db
+          .select({ email: users.email })
+          .from(users)
+          .where(eq(users.id, target.userId))
+          .limit(1);
 
-        await deps.db.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action: "member.removed",
-          targetType: "member",
-          targetId: target.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            removedUserId: target.userId,
-            removedRole: target.role,
-          },
+        await deps.db.transaction(async (tx) => {
+          await tx
+            .delete(workspaceMembers)
+            .where(
+              and(
+                eq(workspaceMembers.id, target.id),
+                eq(workspaceMembers.workspaceId, ctx.workspaceId),
+              ),
+            );
+
+          if (targetUser?.email) {
+            await tx
+              .update(invitations)
+              .set({ status: "canceled" })
+              .where(
+                and(
+                  eq(invitations.workspaceId, ctx.workspaceId),
+                  sql`lower(${invitations.email}) = lower(${targetUser.email})`,
+                  eq(invitations.status, "pending"),
+                ),
+              );
+          }
+
+          await tx.insert(auditLogs).values({
+            id: generateId(),
+            workspaceId: ctx.workspaceId,
+            actorUserId: actor.userId,
+            action: "member.removed",
+            targetType: "member",
+            targetId: target.id,
+            ipAddress: getClientIp(request),
+            userAgent: getUserAgent(request),
+            metadata: {
+              removedUserId: target.userId,
+              removedRole: target.role,
+            },
+          });
         });
 
         return { removed: true, memberId: target.id };

@@ -6,6 +6,8 @@ import {
   eq,
   generateId,
   invitations,
+  ne,
+  sql,
   workspaceMembers,
   workspaces,
   type Database,
@@ -137,19 +139,23 @@ export function createInvitationRoutes(deps: InvitationRoutesDeps): FastifyPlugi
             )
             .limit(1);
 
-          let memberId = existingMember?.id;
-
-          if (!memberId) {
-            memberId = generateId();
-            await tx.insert(workspaceMembers).values({
-              id: memberId,
-              workspaceId: invitation.workspaceId,
-              userId: actor.userId,
-              role: invitation.role,
-              employmentType: invitation.employmentType,
-              clientId: invitation.clientId,
-            });
+          if (existingMember) {
+            throw new ApiHttpError(
+              409,
+              "ALREADY_WORKSPACE_MEMBER",
+              "User is already a member of this workspace. Role changes must be performed in Team & Clients.",
+            );
           }
+
+          const memberId = generateId();
+          await tx.insert(workspaceMembers).values({
+            id: memberId,
+            workspaceId: invitation.workspaceId,
+            userId: actor.userId,
+            role: invitation.role,
+            employmentType: invitation.employmentType,
+            clientId: invitation.clientId,
+          });
 
           if (
             invitation.role === "client_reviewer" &&
@@ -175,6 +181,18 @@ export function createInvitationRoutes(deps: InvitationRoutesDeps): FastifyPlugi
             .update(invitations)
             .set({ status: "accepted" })
             .where(eq(invitations.id, invitation.id));
+
+          await tx
+            .update(invitations)
+            .set({ status: "canceled" })
+            .where(
+              and(
+                eq(invitations.workspaceId, invitation.workspaceId),
+                sql`lower(${invitations.email}) = lower(${invitation.email})`,
+                eq(invitations.status, "pending"),
+                ne(invitations.id, invitation.id),
+              ),
+            );
 
           await tx.insert(auditLogs).values({
             id: generateId(),

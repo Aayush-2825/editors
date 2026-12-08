@@ -33,6 +33,7 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { ApiHttpError } from "../lib/errors.js";
 import {
   requireAuthenticatedActor,
   resolveVerifiedTenantContext,
@@ -50,6 +51,11 @@ const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
 ];
 
 const TERMINAL_CATEGORIES = new Set(["approved", "delivered", "archived"]);
+
+const booleanQueryParam = z
+  .union([z.boolean(), z.enum(["true", "false", "1", "0"])])
+  .transform((v) => v === true || v === "true" || v === "1")
+  .default(false);
 
 export function createWorkloadRoutes(
   deps: WorkloadRoutesDeps,
@@ -69,7 +75,7 @@ export function createWorkloadRoutes(
       .where(eq(workspaces.id, workspaceId))
       .limit(1);
 
-    const members = await deps.db
+    const allMembers = await deps.db
       .select({
         id: workspaceMembers.id,
         userId: workspaceMembers.userId,
@@ -86,6 +92,10 @@ export function createWorkloadRoutes(
         ),
       )
       .orderBy(asc(users.name));
+
+    const members = isManager
+      ? allMembers
+      : allMembers.filter((m) => m.userId === actorUserId);
 
     let scopedProjectIds: string[] | null = null;
     if (myProjectsOnly) {
@@ -335,7 +345,7 @@ export function createWorkloadRoutes(
       {
         schema: {
           querystring: z.object({
-            myProjectsOnly: z.coerce.boolean().default(false),
+            myProjectsOnly: booleanQueryParam,
           }),
         },
       },
@@ -348,6 +358,17 @@ export function createWorkloadRoutes(
           deps.domainConfig,
         );
         requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
+
+        if (
+          !canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin) &&
+          !request.query.myProjectsOnly
+        ) {
+          throw new ApiHttpError(
+            403,
+            "FORBIDDEN",
+            "Studio-wide workload is restricted to owners and project managers.",
+          );
+        }
 
         return computeWorkloadData(
           ctx.workspaceId,
@@ -364,7 +385,7 @@ export function createWorkloadRoutes(
       {
         schema: {
           querystring: z.object({
-            myProjectsOnly: z.coerce.boolean().default(false),
+            myProjectsOnly: booleanQueryParam,
           }),
         },
       },
@@ -377,6 +398,14 @@ export function createWorkloadRoutes(
           deps.domainConfig,
         );
         requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
+
+        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
+          throw new ApiHttpError(
+            403,
+            "FORBIDDEN",
+            "Workload CSV export is restricted to owners and project managers.",
+          );
+        }
 
         const data = await computeWorkloadData(
           ctx.workspaceId,

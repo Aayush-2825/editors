@@ -1,7 +1,7 @@
 # Current Execution State
 
-**Active Phase:** Phase 4 — Workload, Editor Home, Puck Dashboards, Editor Payouts & CSV Export *(Complete & Verified — Gate 1 Ready)*  
-**Status:** Phase 4 implemented and verified across `@repo/shared` (30/30 tests), `@repo/db` (`0005_shiny_hammerhead.sql` applied, 2/2 tests), `@repo/api` (22/22 tests including `phase4.integration.test.ts`), `@repo/web` (Next.js production build + 9/9 tests), and `turbo boundaries`. Ready for Gate 1 / Phase 5.  
+**Active Phase:** Phase 4 — Round 1 & Round 2 Complete & Verified *(Awaiting Round 3 Approval)*  
+**Status:** Round 1 (strict payout RBAC, `/portal/videos/[versionId]`, home cleanup, assignment filter, admin link, committed on `round-1-portals-rbac`) and Round 2 (`@repo/ui` style tokens, `PriorityHeroCard`, `KpiTileCard`, `HatchedBarChart`, `DashboardListCard` wired into Editor Home & Client Portal) verified across all 13 workspace packages (`build`, `check-types`, `lint`, `turbo boundaries`, `test`, plus real RustFS + FFmpeg + client HLS playback). Ready for Round 3 on user approval.  
 **Framework Scaffolding Lock:** Phase 1 packages are implemented and verified (`next`, `react`, `tailwindcss`, `@tanstack/react-query`, `fastify`, `zod`, `drizzle-orm`, `better-auth`, `ioredis`, `bullmq`, `nodemailer`, `eslint`, `vitest`).
 
 ---

@@ -25,6 +25,7 @@ export type PayoutRequestStatus = (typeof PAYOUT_REQUEST_STATUSES)[number];
 export const payoutRequestStatusSchema = z.enum(PAYOUT_REQUEST_STATUSES);
 
 export const DASHBOARD_WIDGET_TYPES = [
+  "priority_hero",
   "kpi_summary",
   "workload_table",
   "inactivity_alerts",
@@ -243,6 +244,10 @@ export function getDefaultDashboardLayoutForRole(
       root: { props: { title: "Editor Home" } },
       content: [
         {
+          type: "priority_hero",
+          props: { id: "hero-editor", title: "Priority Action" },
+        },
+        {
           type: "kpi_summary",
           props: { id: "kpi-editor", title: "My Production KPIs" },
         },
@@ -251,12 +256,12 @@ export function getDefaultDashboardLayoutForRole(
           props: { id: "revisions-editor", title: "Clips Needing Revision" },
         },
         {
-          type: "editor_payouts",
-          props: { id: "payouts-editor", title: "Your Payouts & Tips" },
-        },
-        {
           type: "upload_cadence",
           props: { id: "cadence-editor", title: "Upload Cadence (14 Days)" },
+        },
+        {
+          type: "editor_payouts",
+          props: { id: "payouts-editor", title: "Your Payouts & Tips" },
         },
       ],
     };
@@ -266,6 +271,10 @@ export function getDefaultDashboardLayoutForRole(
     return {
       root: { props: { title: "Scriptwriter Home" } },
       content: [
+        {
+          type: "priority_hero",
+          props: { id: "hero-writer", title: "Assigned Work" },
+        },
         {
           type: "kpi_summary",
           props: { id: "kpi-writer", title: "My Script KPIs" },
@@ -281,6 +290,10 @@ export function getDefaultDashboardLayoutForRole(
   return {
     root: { props: { title: "Control Room Overview" } },
     content: [
+      {
+        type: "priority_hero",
+        props: { id: "hero-agency", title: "Studio Priority" },
+      },
       {
         type: "kpi_summary",
         props: { id: "kpi-agency", title: "Studio Workload KPIs" },

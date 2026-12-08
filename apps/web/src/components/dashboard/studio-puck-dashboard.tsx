@@ -5,7 +5,6 @@ import Link from "next/link";
 import { Puck, Render, type Config, type Data } from "@puckeditor/core";
 import "@puckeditor/core/puck.css";
 import {
-  AlertTriangleIcon,
   DownloadIcon,
   LayoutGridIcon,
   SlidersHorizontalIcon,
@@ -21,7 +20,11 @@ import {
 import {
   Button,
   CountNumeral,
+  DashboardListCard,
+  HatchedBarChart,
+  KpiTileCard,
   LevelMeter,
+  PriorityHeroCard,
   RenderBar,
   toast,
 } from "@repo/ui";
@@ -34,6 +37,7 @@ import {
 
 type WidgetProps = { title?: string };
 type DashboardPuckProps = {
+  priority_hero: WidgetProps;
   kpi_summary: WidgetProps;
   inactivity_alerts: WidgetProps;
   workload_table: WidgetProps;
@@ -72,18 +76,36 @@ export function StudioPuckDashboard({
   );
 
   const showPayouts = canViewPayouts(role);
+  const canViewStudioWorkload =
+    role === "agency_owner" || role === "project_manager";
 
   React.useEffect(() => {
     let active = true;
+    const scopedOnly = canViewStudioWorkload ? myProjectsOnly : true;
     Promise.all([
-      api.getWorkload(myProjectsOnly),
+      api.getWorkload(scopedOnly),
       api.getDashboardLayout(),
       showPayouts ? api.getPayoutSummary() : Promise.resolve(null),
     ])
       .then(([wl, lay, pay]) => {
         if (!active) return;
         setWorkload(wl);
-        setLayout(lay.layout);
+        const hasHero = lay.layout.content.some(
+          (item) => item.type === "priority_hero",
+        );
+        const migratedLayout: PuckDashboardLayout = hasHero
+          ? lay.layout
+          : {
+              ...lay.layout,
+              content: [
+                {
+                  type: "priority_hero",
+                  props: { id: "hero-migrated", title: "Priority Action" },
+                },
+                ...lay.layout.content,
+              ],
+            };
+        setLayout(migratedLayout);
         setPayouts(pay);
       })
       .catch((err) => {
@@ -101,7 +123,7 @@ export function StudioPuckDashboard({
     return () => {
       active = false;
     };
-  }, [myProjectsOnly, showPayouts]);
+  }, [myProjectsOnly, showPayouts, canViewStudioWorkload]);
 
   const myPayout = React.useMemo(() => {
     if (!payouts) return null;
@@ -115,6 +137,108 @@ export function StudioPuckDashboard({
   const config = React.useMemo<Config<DashboardPuckProps>>(
     () => ({
       components: {
+        priority_hero: {
+          label: "Priority Hero",
+          fields: {
+            title: { type: "text", label: "Hero Label" },
+          },
+          defaultProps: { title: "Priority Action" },
+          render: ({ title }: { title?: string }) => {
+            const pendingRequests = (payouts?.requests ?? []).filter(
+              (r) => r.status === "pending",
+            ).length;
+            const inactiveCount = workload?.summary.inactiveCount ?? 0;
+            const overdueCount = workload?.summary.overdue ?? 0;
+            const inReviewCount = workload?.summary.inReview ?? 0;
+            const revisionCount = (workload?.clipsNeedingRevision ?? []).length;
+            const activeCount = workload?.summary.activeCount ?? 0;
+            const cadencePoints = (workload?.uploadCadence ?? []).map((d) => ({
+              label: d.date.slice(5),
+              value: d.count,
+            }));
+
+            let label = title || "Priority Action";
+            let metric: string | number = 0;
+            let subtitle = "All studio queues are on track.";
+            let deltaLabel: string | undefined;
+            let urgent = false;
+            let ctaHref = "/projects";
+            let ctaLabel = "Open Projects";
+
+            if (role === "agency_owner") {
+              const attentionCount =
+                pendingRequests + inactiveCount + overdueCount;
+              urgent = attentionCount > 0;
+              label = title || "Studio Action Queue";
+              metric = attentionCount;
+              deltaLabel = `${pendingRequests} payouts · ${inactiveCount} inactive · ${overdueCount} overdue`;
+              subtitle = urgent
+                ? "Pending payouts, 48h inactivity, or overdue tasks need owner review."
+                : "No pending payouts, inactivity alerts, or overdue deliverables.";
+              ctaHref = pendingRequests > 0 ? "/payouts" : "/projects";
+              ctaLabel = pendingRequests > 0 ? "Review Payouts" : "Open Projects";
+            } else if (role === "project_manager") {
+              const attentionCount = overdueCount + inactiveCount;
+              urgent = attentionCount > 0;
+              label = title || "Delivery & Review Queue";
+              metric = urgent ? attentionCount : inReviewCount;
+              deltaLabel = `${overdueCount} overdue · ${inactiveCount} inactive · ${inReviewCount} in review`;
+              subtitle = urgent
+                ? "Overdue tasks or 48h inactive editors need PM follow-up."
+                : `${inReviewCount} deliverables currently in review.`;
+            } else if (role === "editor") {
+              urgent = revisionCount > 0 || overdueCount > 0;
+              label =
+                title ||
+                (revisionCount > 0
+                  ? "Clips Needing Revision"
+                  : "Owed Balance");
+              metric =
+                revisionCount > 0
+                  ? revisionCount
+                  : myPayout
+                    ? formatCents(myPayout.owedNowCents, myPayout.currency)
+                    : "$0.00";
+              deltaLabel = `${revisionCount} revisions · ${activeCount} active · ${
+                myPayout
+                  ? formatCents(myPayout.owedNowCents, myPayout.currency)
+                  : "$0.00"
+              } owed`;
+              subtitle = urgent
+                ? "Address requested clip revisions first to unblock client approval."
+                : "No pending revisions. Keep uploading cuts or request a payout.";
+              ctaHref = revisionCount > 0 ? "/projects" : "/payouts";
+              ctaLabel = revisionCount > 0 ? "Review Revisions" : "Open Payouts";
+            } else {
+              urgent = overdueCount > 0;
+              label = title || "Assigned Work";
+              metric = activeCount;
+              deltaLabel = `${overdueCount} overdue · ${inReviewCount} in review`;
+              subtitle = urgent
+                ? "Overdue assigned deliverables need attention."
+                : "Active assigned tasks and upcoming deadlines.";
+            }
+
+            return (
+              <PriorityHeroCard
+                label={label}
+                metric={metric}
+                subtitle={subtitle}
+                deltaLabel={deltaLabel}
+                urgent={urgent}
+                points={cadencePoints}
+                ctaSlot={
+                  <Link
+                    href={ctaHref}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-[#FACC15] px-4 py-2 text-xs font-semibold text-[#0A0A0A] transition-opacity hover:opacity-90"
+                  >
+                    {ctaLabel}
+                  </Link>
+                }
+              />
+            );
+          },
+        },
         kpi_summary: {
           label: "KPI Summary",
           fields: {
@@ -122,52 +246,42 @@ export function StudioPuckDashboard({
           },
           defaultProps: { title: "Studio Workload KPIs" },
           render: ({ title }: { title?: string }) => (
-            <section className="rounded-md border border-border bg-card p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-sm font-medium text-foreground">
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-medium text-muted-foreground">
                   {title || "Studio Workload KPIs"}
                 </h3>
               </div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-                <div className="rounded border border-border bg-background/50 p-3">
-                  <p className="text-[11px] text-muted-foreground">Active</p>
-                  <CountNumeral
-                    value={workload?.summary.activeCount ?? 0}
-                    className="mt-1 text-2xl font-medium"
-                  />
-                </div>
-                <div className="rounded border border-border bg-background/50 p-3">
-                  <p className="text-[11px] text-muted-foreground">Overdue</p>
-                  <CountNumeral
-                    value={workload?.summary.overdue ?? 0}
-                    className="mt-1 text-2xl font-medium text-destructive"
-                  />
-                </div>
-                <div className="rounded border border-border bg-background/50 p-3">
-                  <p className="text-[11px] text-muted-foreground">
-                    Due Soon (48h)
-                  </p>
-                  <CountNumeral
-                    value={workload?.summary.dueSoon ?? 0}
-                    className="mt-1 text-2xl font-medium"
-                  />
-                </div>
-                <div className="rounded border border-border bg-background/50 p-3">
-                  <p className="text-[11px] text-muted-foreground">In Review</p>
-                  <CountNumeral
-                    value={workload?.summary.inReview ?? 0}
-                    className="mt-1 text-2xl font-medium"
-                  />
-                </div>
-                <div className="rounded border border-border bg-background/50 p-3">
-                  <p className="text-[11px] text-muted-foreground">
-                    Delivered (7d)
-                  </p>
-                  <CountNumeral
-                    value={workload?.summary.deliveredThisWeek ?? 0}
-                    className="mt-1 text-2xl font-medium"
-                  />
-                </div>
+                <KpiTileCard
+                  label="Active"
+                  value={workload?.summary.activeCount ?? 0}
+                  accent="neutral"
+                />
+                <KpiTileCard
+                  label="Overdue"
+                  value={workload?.summary.overdue ?? 0}
+                  accent="urgent"
+                  deltaTone={
+                    (workload?.summary.overdue ?? 0) > 0 ? "urgent" : "neutral"
+                  }
+                />
+                <KpiTileCard
+                  label="Due Soon (48h)"
+                  value={workload?.summary.dueSoon ?? 0}
+                  accent="amber"
+                />
+                <KpiTileCard
+                  label="In Review"
+                  value={workload?.summary.inReview ?? 0}
+                  accent="neutral"
+                />
+                <KpiTileCard
+                  label="Delivered (7d)"
+                  value={workload?.summary.deliveredThisWeek ?? 0}
+                  accent="green"
+                  deltaTone="green"
+                />
               </div>
             </section>
           ),
@@ -183,37 +297,19 @@ export function StudioPuckDashboard({
               (e) => e.isInactive48h,
             );
             return (
-              <section className="rounded-md border border-border bg-card p-4">
-                <div className="mb-3 flex items-center justify-between">
-                  <h3 className="flex items-center gap-2 text-sm font-medium text-foreground">
-                    <AlertTriangleIcon className="size-4 text-amber-400" />
-                    {title || "48h Business-Hour Inactivity Alerts"}
-                  </h3>
-                  <CountNumeral value={inactive.length} className="text-xs" />
-                </div>
-                {inactive.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    All active editors have logged activity within the last 48 business hours.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-border rounded border border-border">
-                    {inactive.map((ed) => (
-                      <div
-                        key={ed.userId}
-                        className="flex items-center justify-between px-3 py-2 text-xs"
-                      >
-                        <span className="font-medium text-foreground">
-                          {ed.name}
-                        </span>
-                        <span className="font-mono text-amber-400">
-                          {ed.inactiveBusinessHours}h inactive ({ed.activeCount}{" "}
-                          active)
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
+              <DashboardListCard
+                title={title || "48h Business-Hour Inactivity Alerts"}
+                count={inactive.length}
+                emptyTitle="No inactivity alerts"
+                emptyDescription="All active editors logged activity within 48 business hours."
+                items={inactive.map((ed) => ({
+                  id: ed.userId,
+                  title: ed.name,
+                  subtitle: `${ed.activeCount} active task(s)`,
+                  badgeLabel: `${ed.inactiveBusinessHours}h inactive`,
+                  badgeTone: "amber",
+                }))}
+              />
             );
           },
         },
@@ -270,41 +366,49 @@ export function StudioPuckDashboard({
           ),
         },
         upload_cadence: {
-          label: "Upload Cadence (14d)",
+          label: "Upload Cadence (Hatched Chart)",
           fields: {
             title: { type: "text", label: "Widget Title" },
           },
-          defaultProps: { title: "Upload Cadence (14 Days)" },
+          defaultProps: { title: "Workload & Delivery Mix" },
           render: ({ title }: { title?: string }) => {
-            const days = workload?.uploadCadence ?? [];
-            const max = Math.max(1, ...days.map((d) => d.count));
+            const sum = workload?.summary;
+            const total = Math.max(
+              1,
+              (sum?.activeCount ?? 0) + (sum?.deliveredThisWeek ?? 0),
+            );
+            const items = [
+              {
+                label: "Overdue",
+                value: sum?.overdue ?? 0,
+                displayValue: `${Math.round(((sum?.overdue ?? 0) / total) * 100)}%`,
+                tone: "urgent" as const,
+              },
+              {
+                label: "In Review",
+                value: sum?.inReview ?? 0,
+                displayValue: `${Math.round(((sum?.inReview ?? 0) / total) * 100)}%`,
+                tone: "amber" as const,
+              },
+              {
+                label: "Active",
+                value: sum?.activeCount ?? 0,
+                displayValue: `${Math.round(((sum?.activeCount ?? 0) / total) * 100)}%`,
+                tone: "neutral" as const,
+              },
+              {
+                label: "Delivered",
+                value: sum?.deliveredThisWeek ?? 0,
+                displayValue: `${Math.round(((sum?.deliveredThisWeek ?? 0) / total) * 100)}%`,
+                tone: "green" as const,
+              },
+            ];
             return (
-              <section className="rounded-md border border-border bg-card p-4">
-                <h3 className="mb-3 text-sm font-medium text-foreground">
-                  {title || "Upload Cadence (14 Days)"}
-                </h3>
-                <div className="grid grid-cols-14 items-end gap-1.5 h-20">
-                  {days.map((d) => (
-                    <div
-                      key={d.date}
-                      title={`${d.date}: ${d.count} upload(s)`}
-                      className="flex h-full flex-col justify-end"
-                    >
-                      <div
-                        className="w-full rounded-sm bg-primary/80 transition-all"
-                        style={{
-                          height: `${Math.max(10, Math.round((d.count / max) * 100))}%`,
-                          opacity: d.count === 0 ? 0.2 : 1,
-                        }}
-                      />
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-2 flex justify-between text-[10px] font-mono text-muted-foreground">
-                  <span>{days[0]?.date ?? ""}</span>
-                  <span>{days[days.length - 1]?.date ?? ""}</span>
-                </div>
-              </section>
+              <HatchedBarChart
+                title={title || "Workload & Delivery Mix"}
+                pillLabel={myProjectsOnly ? "My Projects" : "Workspace"}
+                items={items}
+              />
             );
           },
         },
@@ -317,36 +421,27 @@ export function StudioPuckDashboard({
           render: ({ title }: { title?: string }) => {
             const items = workload?.clipsNeedingRevision ?? [];
             return (
-              <section className="rounded-md border border-border bg-card p-4">
-                <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-sm font-medium text-foreground">
-                    {title || "Clips Needing Revision"}
-                  </h3>
-                  <CountNumeral value={items.length} className="text-xs" />
-                </div>
-                {items.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    No clips currently flagged for revision.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-border rounded border border-border">
-                    {items.map((item) => (
-                      <Link
-                        key={item.taskId}
-                        href={`/projects/${encodeURIComponent(item.projectId)}`}
-                        className="flex items-center justify-between px-3 py-2 text-xs hover:bg-muted/40"
-                      >
-                        <span className="font-medium text-foreground">
-                          {item.title}
-                        </span>
-                        <span className="text-muted-foreground">
-                          {item.projectName}
-                        </span>
-                      </Link>
-                    ))}
-                  </div>
-                )}
-              </section>
+              <DashboardListCard
+                title={title || "Clips Needing Revision"}
+                count={items.length}
+                emptyTitle="No clips needing revision"
+                emptyDescription="All submitted cuts are approved or in review."
+                items={items.map((item) => ({
+                  id: item.taskId,
+                  title: item.title,
+                  subtitle: item.projectName,
+                  badgeLabel: "Revision",
+                  badgeTone: "urgent",
+                  actionSlot: (
+                    <Link
+                      href={`/projects/${encodeURIComponent(item.projectId)}`}
+                      className="rounded-full border border-border bg-[#141417] px-3 py-1 text-[11px] font-medium text-foreground hover:bg-accent"
+                    >
+                      Open
+                    </Link>
+                  ),
+                }))}
+              />
             );
           },
         },
@@ -466,33 +561,38 @@ export function StudioPuckDashboard({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant={myProjectsOnly ? "secondary" : "outline"}
-            onClick={() => setMyProjectsOnly((prev) => !prev)}
-          >
-            <SlidersHorizontalIcon className="size-3.5" />
-            {myProjectsOnly ? "My Projects Only: On" : "My Projects Only: Off"}
-          </Button>
-          <Button type="button" size="sm" variant="outline" asChild>
-            <a href={api.getWorkloadCsvUrl(myProjectsOnly)}>
-              <DownloadIcon className="size-3.5" />
-              Export Workload CSV
-            </a>
-          </Button>
-        </div>
+        {canViewStudioWorkload ? (
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant={myProjectsOnly ? "secondary" : "outline"}
+              onClick={() => setMyProjectsOnly((prev) => !prev)}
+            >
+              <SlidersHorizontalIcon className="size-3.5" />
+              {myProjectsOnly ? "My Projects Only: On" : "My Projects Only: Off"}
+            </Button>
+            <Button type="button" size="sm" variant="outline" asChild>
+              <a href={api.getWorkloadCsvUrl(myProjectsOnly)}>
+                <DownloadIcon className="size-3.5" />
+                Export Workload CSV
+              </a>
+            </Button>
+          </div>
+        ) : (
+          <div />
+        )}
 
         <Button
           type="button"
-          size="sm"
+          size="icon-sm"
           variant={customizing ? "secondary" : "outline"}
           disabled={savingLayout}
+          title={customizing ? "Exit Editor" : "Customize Dashboard"}
+          aria-label={customizing ? "Exit Editor" : "Customize Dashboard"}
           onClick={() => setCustomizing((prev) => !prev)}
         >
           <LayoutGridIcon className="size-3.5" />
-          {customizing ? "Exit Editor" : "Customize Dashboard"}
         </Button>
       </div>
 

@@ -1,0 +1,743 @@
+import { createAuth, createRedisClient } from "@repo/auth";
+import {
+  and,
+  auditLogs,
+  clients,
+  createDb,
+  eq,
+  generateId,
+  inArray,
+  invitations,
+  sessions,
+  users,
+  workspaceMembers,
+  workspaces,
+} from "@repo/db";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildApiServer } from "./app.js";
+import type { DomainConfig } from "./lib/domain.js";
+import { toAuthRedisAdapter } from "./services/redis-adapter.js";
+
+function extractCookies(setCookieHeader: string | string[] | undefined): string {
+  if (!setCookieHeader) return "";
+  const list = Array.isArray(setCookieHeader)
+    ? setCookieHeader
+    : [setCookieHeader];
+  return list
+    .map((c) => c.split(";")[0]?.trim() ?? "")
+    .filter(Boolean)
+    .join("; ");
+}
+
+describe("apps/api Invitation role & security integration tests", () => {
+  const databaseUrl =
+    process.env.DATABASE_URL ??
+    "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
+  const redisUrl = process.env.REDIS_URL ?? "redis://localhost:6379";
+
+  const dbHandle = createDb(databaseUrl);
+  const redis = createRedisClient(redisUrl);
+  const runTag = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+  const workspaceId = `ws-inv-${runTag}`;
+  const workspaceSlug = `inv-studio-${runTag}`;
+  const clientId = `client-inv-${runTag}`;
+  const password = "InviteTestPassword!123";
+
+  const ownerEmail = `inv-owner-${runTag}@example.com`;
+  const createdUserEmails: string[] = [ownerEmail];
+
+  const domainConfig: DomainConfig = {
+    nodeEnv: "test",
+    rootDomain: "localhost",
+    appDomain: "localhost",
+    apiDomain: "localhost",
+    realtimeDomain: "localhost",
+    appUrl: "http://localhost:3000",
+    apiUrl: "http://localhost:4000",
+  };
+
+  let app: Awaited<ReturnType<typeof buildApiServer>>;
+  let ownerUserId = "";
+  let ownerCookies = "";
+
+  beforeAll(async () => {
+    const auth = createAuth({
+      db: dbHandle.db,
+      redis: toAuthRedisAdapter(redis),
+      secret: "invitations-integration-test-secret-0123456789abcdef",
+      baseURL: "http://localhost:4000",
+      appURL: "http://localhost:3000",
+      rootDomain: "localhost",
+      sendEmail: async () => undefined,
+    });
+
+    app = await buildApiServer({
+      db: dbHandle.db,
+      auth,
+      domainConfig,
+      sendEmail: async () => undefined,
+      redis,
+      rateLimitMax: 500,
+      allowPublicSignUp: true,
+    });
+
+    await dbHandle.db.insert(workspaces).values({
+      id: workspaceId,
+      name: "Invite Test Studio",
+      slug: workspaceSlug,
+      status: "active",
+      payoutsEnabled: false,
+    });
+
+    await dbHandle.db.insert(clients).values({
+      id: clientId,
+      workspaceId,
+      name: "Invite Test Client",
+    });
+
+    ownerUserId = generateId();
+    await dbHandle.db.insert(users).values({
+      id: ownerUserId,
+      name: "Invite Owner",
+      email: ownerEmail,
+      emailVerified: true,
+    });
+
+    const ownerInviteId = generateId();
+    await dbHandle.db.insert(invitations).values({
+      id: ownerInviteId,
+      workspaceId,
+      email: ownerEmail,
+      role: "agency_owner",
+      status: "pending",
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      inviterId: ownerUserId,
+    });
+
+    // Give owner a credential account by signing up a fresh seed user or setting password via signUpEmail
+    // Wait: ownerUserId already exists in users, so create a second seed owner via signUpEmail + invite
+    const seedOwnerEmail = `inv-seed-owner-${runTag}@example.com`;
+    createdUserEmails.push(seedOwnerEmail);
+    await dbHandle.db.insert(invitations).values({
+      id: generateId(),
+      workspaceId,
+      email: seedOwnerEmail,
+      role: "agency_owner",
+      status: "pending",
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      inviterId: ownerUserId,
+    });
+
+    const signUpRes = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-up/email",
+      headers: { origin: "http://localhost:3000" },
+      payload: { email: seedOwnerEmail, password, name: "Seed Owner" },
+    });
+    expect(signUpRes.statusCode).toBe(200);
+    ownerCookies = extractCookies(signUpRes.headers["set-cookie"]);
+
+    const [seedUser] = await dbHandle.db
+      .select()
+      .from(users)
+      .where(eq(users.email, seedOwnerEmail))
+      .limit(1);
+    ownerUserId = seedUser!.id;
+
+    await dbHandle.db.insert(workspaceMembers).values({
+      id: generateId(),
+      workspaceId,
+      userId: ownerUserId,
+      role: "agency_owner",
+      employmentType: "in_house",
+    });
+  });
+
+  afterAll(async () => {
+    const userRows = await dbHandle.db
+      .select({ id: users.id })
+      .from(users)
+      .where(inArray(users.email, createdUserEmails));
+    const userIds = userRows.map((u) => u.id);
+
+    await dbHandle.db
+      .delete(workspaceMembers)
+      .where(eq(workspaceMembers.workspaceId, workspaceId));
+    await dbHandle.db
+      .delete(invitations)
+      .where(eq(invitations.workspaceId, workspaceId));
+    await dbHandle.db
+      .delete(clients)
+      .where(eq(clients.workspaceId, workspaceId));
+    await dbHandle.db
+      .delete(workspaces)
+      .where(eq(workspaces.id, workspaceId));
+    if (userIds.length > 0) {
+      await dbHandle.db
+        .delete(sessions)
+        .where(inArray(sessions.userId, userIds));
+      await dbHandle.db.delete(users).where(inArray(users.id, userIds));
+    }
+    await app.close();
+    await redis.quit();
+    await dbHandle.pool.end();
+  });
+
+  it("accepts invitations for every invitable role with the exact invited role", async () => {
+    const roles = [
+      "agency_owner",
+      "project_manager",
+      "editor",
+      "scriptwriter",
+      "client_reviewer",
+    ] as const;
+
+    for (const role of roles) {
+      const email = `inv-${role}-${runTag}@example.com`;
+      createdUserEmails.push(email);
+
+      const createRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/workspace/invitations",
+        headers: {
+          cookie: ownerCookies,
+          "x-workspace-slug": workspaceSlug,
+        },
+        payload: {
+          email,
+          role,
+          employmentType:
+            role === "client_reviewer" ? "client_contact" : "in_house",
+          ...(role === "client_reviewer" ? { clientId } : {}),
+        },
+      });
+      expect(createRes.statusCode).toBe(201);
+      const createdBody = createRes.json<{
+        invitation: { id: string; role: string };
+      }>();
+      expect(createdBody.invitation.role).toBe(role);
+
+      const signUpRes = await app.inject({
+        method: "POST",
+        url: "/api/auth/sign-up/email",
+        headers: { origin: "http://localhost:3000" },
+        payload: { email, password, name: `User ${role}` },
+      });
+      expect(signUpRes.statusCode).toBe(200);
+      const userCookies = extractCookies(signUpRes.headers["set-cookie"]);
+
+      const acceptRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/invitations/${createdBody.invitation.id}/accept`,
+        headers: { cookie: userCookies },
+        payload: {},
+      });
+      expect(acceptRes.statusCode).toBe(200);
+      expect(acceptRes.json<{ role: string }>().role).toBe(role);
+
+      const [userRow] = await dbHandle.db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.email, email))
+        .limit(1);
+      const [memberRow] = await dbHandle.db
+        .select()
+        .from(workspaceMembers)
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, workspaceId),
+            eq(workspaceMembers.userId, userRow!.id),
+          ),
+        )
+        .limit(1);
+      expect(memberRow?.role).toBe(role);
+
+      const currentRes = await app.inject({
+        method: "GET",
+        url: "/api/v1/workspace/current",
+        headers: {
+          cookie: userCookies,
+          "x-workspace-slug": workspaceSlug,
+        },
+      });
+      expect(currentRes.statusCode).toBe(200);
+      expect(
+        currentRes.json<{ actor: { role: string } }>().actor.role,
+      ).toBe(role);
+    }
+  });
+
+  it("rejects acceptance by a wrong signed-in user with 403 INVITATION_EMAIL_MISMATCH", async () => {
+    const targetEmail = `inv-wrong-target-${runTag}@example.com`;
+    createdUserEmails.push(targetEmail);
+
+    const createRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/invitations",
+      headers: {
+        cookie: ownerCookies,
+        "x-workspace-slug": workspaceSlug,
+      },
+      payload: {
+        email: targetEmail,
+        role: "editor",
+        employmentType: "in_house",
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const invId = createRes.json<{ invitation: { id: string } }>().invitation.id;
+
+    // Owner (different email) attempts to accept targetEmail's editor invitation
+    const acceptAsOwner = await app.inject({
+      method: "POST",
+      url: `/api/v1/invitations/${invId}/accept`,
+      headers: { cookie: ownerCookies },
+      payload: {},
+    });
+    expect(acceptAsOwner.statusCode).toBe(403);
+    expect(acceptAsOwner.json<{ code: string }>().code).toBe(
+      "INVITATION_EMAIL_MISMATCH",
+    );
+
+    const [invRow] = await dbHandle.db
+      .select()
+      .from(invitations)
+      .where(eq(invitations.id, invId))
+      .limit(1);
+    expect(invRow?.status).toBe("pending");
+  });
+
+  it("rejects invites for existing workspace members (role changes happen only on /team with audit log)", async () => {
+    const existingEmail = `inv-existing-${runTag}@example.com`;
+    createdUserEmails.push(existingEmail);
+
+    // First invite as project_manager and sign up
+    const firstCreate = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/invitations",
+      headers: {
+        cookie: ownerCookies,
+        "x-workspace-slug": workspaceSlug,
+      },
+      payload: {
+        email: existingEmail,
+        role: "project_manager",
+        employmentType: "in_house",
+      },
+    });
+    expect(firstCreate.statusCode).toBe(201);
+    const firstInvId =
+      firstCreate.json<{ invitation: { id: string } }>().invitation.id;
+
+    const signUpRes = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-up/email",
+      headers: { origin: "http://localhost:3000" },
+      payload: { email: existingEmail, password, name: "Existing User" },
+    });
+    expect(signUpRes.statusCode).toBe(200);
+    const existingCookies = extractCookies(signUpRes.headers["set-cookie"]);
+
+    const firstAccept = await app.inject({
+      method: "POST",
+      url: `/api/v1/invitations/${firstInvId}/accept`,
+      headers: { cookie: existingCookies },
+      payload: {},
+    });
+    expect(firstAccept.statusCode).toBe(200);
+    const memberId = firstAccept.json<{ memberId: string }>().memberId;
+
+    // Re-invite the existing member as editor -> accepting must be rejected (409) and role unchanged
+    const secondCreate = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/invitations",
+      headers: {
+        cookie: ownerCookies,
+        "x-workspace-slug": workspaceSlug,
+      },
+      payload: {
+        email: existingEmail,
+        role: "editor",
+        employmentType: "freelancer",
+      },
+    });
+    expect(secondCreate.statusCode).toBe(201);
+    const secondInvId =
+      secondCreate.json<{ invitation: { id: string } }>().invitation.id;
+
+    const signInRes = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-in/email",
+      headers: { origin: "http://localhost:3000" },
+      payload: { email: existingEmail, password },
+    });
+    expect(signInRes.statusCode).toBe(200);
+    const reSignInCookies = extractCookies(signInRes.headers["set-cookie"]);
+
+    const secondAccept = await app.inject({
+      method: "POST",
+      url: `/api/v1/invitations/${secondInvId}/accept`,
+      headers: { cookie: reSignInCookies },
+      payload: {},
+    });
+    expect(secondAccept.statusCode).toBe(409);
+    expect(secondAccept.json<{ code: string }>().code).toBe(
+      "ALREADY_WORKSPACE_MEMBER",
+    );
+
+    const currentRes = await app.inject({
+      method: "GET",
+      url: "/api/v1/workspace/current",
+      headers: {
+        cookie: reSignInCookies,
+        "x-workspace-slug": workspaceSlug,
+      },
+    });
+    expect(currentRes.statusCode).toBe(200);
+    expect(currentRes.json<{ actor: { role: string } }>().actor.role).toBe(
+      "project_manager",
+    );
+
+    // Role change happens only via /team (PATCH /members/:memberId/role) with audit log
+    const rolePatch = await app.inject({
+      method: "PATCH",
+      url: `/api/v1/workspace/members/${memberId}/role`,
+      headers: {
+        cookie: ownerCookies,
+        "x-workspace-slug": workspaceSlug,
+      },
+      payload: { role: "editor", employmentType: "freelancer" },
+    });
+    expect(rolePatch.statusCode).toBe(200);
+
+    const [auditRow] = await dbHandle.db
+      .select()
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.workspaceId, workspaceId),
+          eq(auditLogs.targetId, memberId),
+          eq(auditLogs.action, "member.role_updated"),
+        ),
+      )
+      .limit(1);
+    expect(auditRow).toBeDefined();
+  });
+
+  it("rejects reused invitations with 409 and expired invitations with 410", async () => {
+    const reuseEmail = `inv-reuse-${runTag}@example.com`;
+    const expiredEmail = `inv-expired-${runTag}@example.com`;
+    createdUserEmails.push(reuseEmail, expiredEmail);
+
+    const createReuse = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/invitations",
+      headers: {
+        cookie: ownerCookies,
+        "x-workspace-slug": workspaceSlug,
+      },
+      payload: {
+        email: reuseEmail,
+        role: "editor",
+        employmentType: "in_house",
+      },
+    });
+    expect(createReuse.statusCode).toBe(201);
+    const reuseInvId =
+      createReuse.json<{ invitation: { id: string } }>().invitation.id;
+
+    const signUpReuse = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-up/email",
+      headers: { origin: "http://localhost:3000" },
+      payload: { email: reuseEmail, password, name: "Reuse User" },
+    });
+    expect(signUpReuse.statusCode).toBe(200);
+    const reuseCookies = extractCookies(signUpReuse.headers["set-cookie"]);
+
+    const firstAccept = await app.inject({
+      method: "POST",
+      url: `/api/v1/invitations/${reuseInvId}/accept`,
+      headers: { cookie: reuseCookies },
+      payload: {},
+    });
+    expect(firstAccept.statusCode).toBe(200);
+
+    const secondAccept = await app.inject({
+      method: "POST",
+      url: `/api/v1/invitations/${reuseInvId}/accept`,
+      headers: { cookie: reuseCookies },
+      payload: {},
+    });
+    expect(secondAccept.statusCode).toBe(409);
+    expect(secondAccept.json<{ code: string }>().code).toBe(
+      "INVITATION_NOT_PENDING",
+    );
+
+    // Expired invite: insert an active invite to allow signUp, then expire it before accept
+    const expiredInvId = generateId();
+    await dbHandle.db.insert(invitations).values({
+      id: expiredInvId,
+      workspaceId,
+      email: expiredEmail,
+      role: "scriptwriter",
+      status: "pending",
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      inviterId: ownerUserId,
+    });
+
+    const signUpExpired = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-up/email",
+      headers: { origin: "http://localhost:3000" },
+      payload: { email: expiredEmail, password, name: "Expired User" },
+    });
+    expect(signUpExpired.statusCode).toBe(200);
+    const expiredCookies = extractCookies(signUpExpired.headers["set-cookie"]);
+
+    await dbHandle.db
+      .update(invitations)
+      .set({ expiresAt: new Date(Date.now() - 60 * 1000) })
+      .where(eq(invitations.id, expiredInvId));
+
+    const acceptExpired = await app.inject({
+      method: "POST",
+      url: `/api/v1/invitations/${expiredInvId}/accept`,
+      headers: { cookie: expiredCookies },
+      payload: {},
+    });
+    expect(acceptExpired.statusCode).toBe(410);
+    expect(acceptExpired.json<{ code: string }>().code).toBe(
+      "INVITATION_EXPIRED",
+    );
+  });
+
+  it("cancels other pending invites on accept and on member removal", async () => {
+    const multiEmail = `inv-multi-${runTag}@example.com`;
+    createdUserEmails.push(multiEmail);
+
+    const inv1Id = generateId();
+    const inv2Id = generateId();
+    const exp = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    await dbHandle.db.insert(invitations).values([
+      {
+        id: inv1Id,
+        workspaceId,
+        email: multiEmail,
+        role: "editor",
+        status: "pending",
+        expiresAt: exp,
+        inviterId: ownerUserId,
+      },
+      {
+        id: inv2Id,
+        workspaceId,
+        email: multiEmail,
+        role: "scriptwriter",
+        status: "pending",
+        expiresAt: exp,
+        inviterId: ownerUserId,
+      },
+    ]);
+
+    const signUpRes = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-up/email",
+      headers: { origin: "http://localhost:3000" },
+      payload: { email: multiEmail, password, name: "Multi Invite" },
+    });
+    expect(signUpRes.statusCode).toBe(200);
+    const multiCookies = extractCookies(signUpRes.headers["set-cookie"]);
+
+    const acceptRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/invitations/${inv1Id}/accept`,
+      headers: { cookie: multiCookies },
+      payload: {},
+    });
+    expect(acceptRes.statusCode).toBe(200);
+    const memberId = acceptRes.json<{ memberId: string }>().memberId;
+
+    const [inv2AfterAccept] = await dbHandle.db
+      .select()
+      .from(invitations)
+      .where(eq(invitations.id, inv2Id))
+      .limit(1);
+    expect(inv2AfterAccept?.status).toBe("canceled");
+
+    // Create a fresh pending invite for multiEmail, then remove the member -> must cancel pending invite
+    const inv3Id = generateId();
+    await dbHandle.db.insert(invitations).values({
+      id: inv3Id,
+      workspaceId,
+      email: multiEmail,
+      role: "editor",
+      status: "pending",
+      expiresAt: exp,
+      inviterId: ownerUserId,
+    });
+
+    const removeRes = await app.inject({
+      method: "DELETE",
+      url: `/api/v1/workspace/members/${memberId}`,
+      headers: {
+        cookie: ownerCookies,
+        "x-workspace-slug": workspaceSlug,
+      },
+    });
+    expect(removeRes.statusCode).toBe(200);
+
+    const [inv3AfterRemove] = await dbHandle.db
+      .select()
+      .from(invitations)
+      .where(eq(invitations.id, inv3Id))
+      .limit(1);
+    expect(inv3AfterRemove?.status).toBe("canceled");
+  });
+
+  it("prevents demoting or removing the last agency_owner of a workspace", async () => {
+    const isolatedWsId = `ws-last-owner-${runTag}`;
+    const isolatedSlug = `last-owner-${runTag}`;
+    const soloOwnerEmail = `solo-owner-${runTag}@example.com`;
+    createdUserEmails.push(soloOwnerEmail);
+
+    await dbHandle.db.insert(workspaces).values({
+      id: isolatedWsId,
+      name: "Solo Owner Studio",
+      slug: isolatedSlug,
+      status: "active",
+      payoutsEnabled: false,
+    });
+
+    await dbHandle.db.insert(invitations).values({
+      id: generateId(),
+      workspaceId: isolatedWsId,
+      email: soloOwnerEmail,
+      role: "agency_owner",
+      status: "pending",
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      inviterId: ownerUserId,
+    });
+
+    const signUpRes = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-up/email",
+      headers: { origin: "http://localhost:3000" },
+      payload: { email: soloOwnerEmail, password, name: "Solo Owner" },
+    });
+    expect(signUpRes.statusCode).toBe(200);
+    const soloCookies = extractCookies(signUpRes.headers["set-cookie"]);
+
+    const [soloUser] = await dbHandle.db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, soloOwnerEmail))
+      .limit(1);
+
+    const soloMemberId = generateId();
+    await dbHandle.db.insert(workspaceMembers).values({
+      id: soloMemberId,
+      workspaceId: isolatedWsId,
+      userId: soloUser!.id,
+      role: "agency_owner",
+      employmentType: "in_house",
+    });
+
+    const demoteRes = await app.inject({
+      method: "PATCH",
+      url: `/api/v1/workspace/members/${soloMemberId}/role`,
+      headers: { cookie: soloCookies, "x-workspace-slug": isolatedSlug },
+      payload: { role: "project_manager" },
+    });
+    expect(demoteRes.statusCode).toBe(409);
+    expect(demoteRes.json<{ code: string }>().code).toBe(
+      "LAST_OWNER_PROTECTED",
+    );
+
+    const deleteRes = await app.inject({
+      method: "DELETE",
+      url: `/api/v1/workspace/members/${soloMemberId}`,
+      headers: { cookie: soloCookies, "x-workspace-slug": isolatedSlug },
+    });
+    expect(deleteRes.statusCode).toBe(409);
+    expect(deleteRes.json<{ code: string }>().code).toBe(
+      "LAST_OWNER_PROTECTED",
+    );
+
+    await dbHandle.db
+      .delete(workspaceMembers)
+      .where(eq(workspaceMembers.workspaceId, isolatedWsId));
+    await dbHandle.db
+      .delete(invitations)
+      .where(eq(invitations.workspaceId, isolatedWsId));
+    await dbHandle.db
+      .delete(workspaces)
+      .where(eq(workspaces.id, isolatedWsId));
+  });
+
+  it("returns 403 for editor and scriptwriter on workload CSV export and studio-wide workload", async () => {
+    for (const role of ["editor", "scriptwriter"] as const) {
+      const email = `wl-rbac-${role}-${runTag}@example.com`;
+      createdUserEmails.push(email);
+
+      const createInv = await app.inject({
+        method: "POST",
+        url: "/api/v1/workspace/invitations",
+        headers: { cookie: ownerCookies, "x-workspace-slug": workspaceSlug },
+        payload: { email, role, employmentType: "in_house" },
+      });
+      expect(createInv.statusCode).toBe(201);
+      const invId = createInv.json<{ invitation: { id: string } }>().invitation.id;
+
+      const signUp = await app.inject({
+        method: "POST",
+        url: "/api/auth/sign-up/email",
+        headers: { origin: "http://localhost:3000" },
+        payload: { email, password, name: `WL ${role}` },
+      });
+      expect(signUp.statusCode).toBe(200);
+      const userCookies = extractCookies(signUp.headers["set-cookie"]);
+
+      const accept = await app.inject({
+        method: "POST",
+        url: `/api/v1/invitations/${invId}/accept`,
+        headers: { cookie: userCookies },
+        payload: {},
+      });
+      expect(accept.statusCode).toBe(200);
+
+      // Studio-wide workload (default & myProjectsOnly=false) -> 403
+      const studioWorkload = await app.inject({
+        method: "GET",
+        url: "/api/v1/workspace/workload",
+        headers: { cookie: userCookies, "x-workspace-slug": workspaceSlug },
+      });
+      expect(studioWorkload.statusCode).toBe(403);
+
+      const studioWorkloadExplicit = await app.inject({
+        method: "GET",
+        url: "/api/v1/workspace/workload?myProjectsOnly=false",
+        headers: { cookie: userCookies, "x-workspace-slug": workspaceSlug },
+      });
+      expect(studioWorkloadExplicit.statusCode).toBe(403);
+
+      // Workload CSV export -> 403
+      const csvExport = await app.inject({
+        method: "GET",
+        url: "/api/v1/workspace/workload/export.csv?myProjectsOnly=true",
+        headers: { cookie: userCookies, "x-workspace-slug": workspaceSlug },
+      });
+      expect(csvExport.statusCode).toBe(403);
+
+      // Scoped workload (myProjectsOnly=true) -> 200 and only includes self
+      const scopedWorkload = await app.inject({
+        method: "GET",
+        url: "/api/v1/workspace/workload?myProjectsOnly=true",
+        headers: { cookie: userCookies, "x-workspace-slug": workspaceSlug },
+      });
+      expect(scopedWorkload.statusCode).toBe(200);
+      const editorsList = scopedWorkload.json<{ editors: Array<{ email: string }> }>().editors;
+      expect(editorsList.every((e) => e.email === email)).toBe(true);
+    }
+  });
+});

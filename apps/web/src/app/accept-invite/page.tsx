@@ -372,18 +372,50 @@ function AcceptInviteContent() {
             )}
           </Button>
         </div>
+      ) : signedInEmail ? (
+        <div className="flex flex-col gap-3">
+          <Alert variant="warning">
+            <AlertCircleIcon />
+            <AlertTitle>Different account active ({signedInEmail})</AlertTitle>
+            <AlertDescription>
+              This invitation is for <span className="font-mono">{invite.email}</span>. Sign out of{" "}
+              <span className="font-mono">{signedInEmail}</span> first so the invited account can accept it.
+            </AlertDescription>
+          </Alert>
+          <Button
+            type="button"
+            variant="brand"
+            size="lg"
+            disabled={submitting}
+            onClick={async () => {
+              setSubmitting(true);
+              try {
+                await authClient.signOut();
+                setSignedInEmail(null);
+              } catch (err) {
+                toast.error(
+                  err instanceof Error ? err.message : "Failed to sign out.",
+                );
+              } finally {
+                setSubmitting(false);
+              }
+            }}
+          >
+            {submitting ? (
+              <>
+                <Spinner data-icon="inline-start" />
+                Signing out...
+              </>
+            ) : (
+              <>
+                Sign out ({signedInEmail}) to continue
+                <ArrowRightIcon data-icon="inline-end" />
+              </>
+            )}
+          </Button>
+        </div>
       ) : (
         <>
-          {signedInEmail ? (
-            <Alert variant="warning">
-              <AlertCircleIcon />
-              <AlertTitle>Different account active ({signedInEmail})</AlertTitle>
-              <AlertDescription>
-                Sign out first or sign in with <span className="font-mono">{invite.email}</span> to claim this invitation.
-              </AlertDescription>
-            </Alert>
-          ) : null}
-
           <Tabs
             value={modeTab}
             onValueChange={(v) => setModeTab(v as "register" | "sign-in")}
