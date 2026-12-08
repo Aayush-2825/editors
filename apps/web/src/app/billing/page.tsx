@@ -1,0 +1,188 @@
+"use client";
+
+import * as React from "react";
+import { AlertCircleIcon, CreditCardIcon, HardDriveIcon } from "lucide-react";
+import { BYTES_PER_GB_DECIMAL } from "@repo/shared";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Button,
+  LevelMeter,
+  Skeleton,
+  toast,
+} from "@repo/ui";
+import { AppStudioFrame } from "@/components/studio/app-studio-frame";
+import { api, ApiClientError } from "@/lib/api-client";
+
+type BillingData = Awaited<ReturnType<typeof api.getWorkspaceBilling>>;
+
+export default function BillingPage() {
+  const [data, setData] = React.useState<BillingData | null>(null);
+  const [loading, setLoading] = React.useState(true);
+  const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+
+  const loadBilling = React.useCallback(async () => {
+    const res = await api.getWorkspaceBilling();
+    setData(res);
+  }, []);
+
+  React.useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const res = await api.getWorkspaceBilling();
+        if (active) setData(res);
+      } catch (err) {
+        if (active) {
+          setErrorMsg(
+            err instanceof ApiClientError
+              ? err.message
+              : "Agency owner access required for billing.",
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleCheckout = async (provider: "stripe" | "razorpay" | "manual") => {
+    try {
+      const res = await api.createBillingInvoice({
+        amountCents: 9900,
+        currency: "USD",
+        provider,
+      });
+      await loadBilling();
+      toast.success(`Invoice created via ${provider}.`);
+      if (res.checkoutUrl) {
+        window.open(res.checkoutUrl, "_blank", "noopener,noreferrer");
+      }
+    } catch (err) {
+      toast.error(err instanceof ApiClientError ? err.message : "Could not create invoice.");
+    }
+  };
+
+  const billedGb = (data?.billedBytes ?? 0) / BYTES_PER_GB_DECIMAL;
+  const previewGb = (data?.previewBytes ?? 0) / BYTES_PER_GB_DECIMAL;
+  const quotaGb = Math.max(
+    1,
+    (data?.planConfig.storageQuotaBytes ?? 500_000_000_000) / BYTES_PER_GB_DECIMAL,
+  );
+
+  return (
+    <AppStudioFrame
+      mode="tenant"
+      workspaceName="Studio"
+      breadcrumbs={[{ label: "Billing & Storage" }]}
+      pageTitle="Billing & Storage Metering"
+    >
+      {loading ? (
+        <Skeleton className="h-64 w-full rounded-2xl" />
+      ) : errorMsg ? (
+        <Alert variant="warning">
+          <AlertCircleIcon />
+          <AlertTitle>Billing restricted</AlertTitle>
+          <AlertDescription>{errorMsg}</AlertDescription>
+        </Alert>
+      ) : data ? (
+        <div className="space-y-6">
+          <div className="grid gap-4 md:grid-cols-3">
+            <div className="rounded-2xl border border-border bg-[#141417] p-5 md:col-span-2">
+              <div className="mb-3 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <HardDriveIcon className="size-4 text-[#FACC15]" />
+                  <h2 className="text-sm font-medium text-foreground">
+                    Billed Storage ({data.planConfig.tierName})
+                  </h2>
+                </div>
+                <Badge
+                  variant={
+                    data.quotaState.level === "ok"
+                      ? "success"
+                      : data.quotaState.level === "blocked_110"
+                        ? "destructive"
+                        : "warning"
+                  }
+                >
+                  {data.quotaState.percentUsed}% used
+                </Badge>
+              </div>
+              <div className="space-y-2">
+                <p className="font-mono text-2xl font-semibold text-foreground">
+                  {billedGb.toFixed(2)} GB{" "}
+                  <span className="text-sm font-normal text-muted-foreground">
+                    / {quotaGb.toFixed(0)} GB
+                  </span>
+                </p>
+                <LevelMeter used={billedGb} total={quotaGb} unit="GB" />
+                <p className="text-xs text-muted-foreground">
+                  Derived HLS previews ({previewGb.toFixed(2)} GB) are excluded from billed storage.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-between rounded-2xl border border-border bg-[#141417] p-5">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <CreditCardIcon className="size-4 text-emerald-400" />
+                  <h2 className="text-sm font-medium text-foreground">Plan & Overage</h2>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Status: <span className="text-foreground">{data.workspaceStatus}</span>
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Burst cap: {100 + data.planConfig.burstPercent}% · Overage:{" "}
+                  {data.planConfig.overageEnabled ? "Enabled" : "Disabled"}
+                </p>
+              </div>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button size="sm" variant="brand" onClick={() => void handleCheckout("stripe")}>
+                  Pay via Stripe
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => void handleCheckout("razorpay")}>
+                  Razorpay
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-border bg-[#141417] p-5">
+            <h3 className="mb-3 text-sm font-medium text-foreground">
+              Invoices ({data.invoices.length})
+            </h3>
+            {data.invoices.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No invoices recorded yet.</p>
+            ) : (
+              <div className="space-y-2">
+                {data.invoices.map((inv) => (
+                  <div
+                    key={inv.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/40 px-4 py-2.5 text-xs"
+                  >
+                    <span className="font-mono text-foreground">
+                      ${(inv.amountCents / 100).toFixed(2)} {inv.currency} · {inv.provider}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <Badge variant={inv.status === "paid" ? "success" : "warning"}>
+                        {inv.status}
+                      </Badge>
+                      <span className="font-mono text-muted-foreground">
+                        Due {new Date(inv.dueAt).toLocaleDateString()}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </AppStudioFrame>
+  );
+}

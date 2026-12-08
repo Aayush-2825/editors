@@ -23,10 +23,14 @@ import {
   type WorkflowSystemCategory,
   type WorkspacePlanConfig,
   type WorkspaceStatus,
+  type BillingProviderName,
   type CommentVisibility,
   type ChannelKind,
+  type GuideCategory,
+  type InvoiceStatus,
   type MessageAttachment,
   type NotificationType,
+  type ResourceCategory,
   type ScriptApprovalStatus,
   type ScriptVersionReason,
   type ScriptVisibility,
@@ -1204,5 +1208,127 @@ export const outboxEvents = pgTable(
       table.workspaceId,
       table.idempotencyKey,
     ),
+  ],
+);
+
+export const storageUsageSnapshots = pgTable(
+  "storage_usage_snapshots",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    billedBytes: bigint("billed_bytes", { mode: "number" }).notNull().default(0),
+    previewBytes: bigint("preview_bytes", { mode: "number" }).notNull().default(0),
+    egressBytes: bigint("egress_bytes", { mode: "number" }).notNull().default(0),
+    snapshotDate: text("snapshot_date").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("storage_snapshots_ws_date_uidx").on(
+      table.workspaceId,
+      table.snapshotDate,
+    ),
+  ],
+);
+
+export const billingWebhookEvents = pgTable(
+  "billing_webhook_events",
+  {
+    id: text("id").primaryKey(),
+    provider: text("provider").$type<BillingProviderName>().notNull(),
+    eventId: text("event_id").notNull().unique(),
+    workspaceId: text("workspace_id").references(() => workspaces.id, {
+      onDelete: "set null",
+    }),
+    eventType: text("event_type").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    processedAt: timestamp("processed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+);
+
+export const workspaceInvoices = pgTable(
+  "workspace_invoices",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    provider: text("provider").$type<BillingProviderName>().notNull().default("manual"),
+    externalId: text("external_id"),
+    amountCents: integer("amount_cents").notNull(),
+    currency: text("currency").notNull().default("USD"),
+    status: text("status").$type<InvoiceStatus>().notNull().default("open"),
+    dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("workspace_invoices_ws_status_idx").on(table.workspaceId, table.status),
+  ],
+);
+
+export const workspaceResources = pgTable(
+  "workspace_resources",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    category: text("category").$type<ResourceCategory>().notNull().default("editing_kit"),
+    kind: text("kind").notNull().default("file"),
+    fileName: text("file_name").notNull(),
+    url: text("url").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull().default(0),
+    uploadedByUserId: text("uploaded_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("workspace_resources_ws_cat_idx").on(table.workspaceId, table.category),
+  ],
+);
+
+export const studioGuides = pgTable(
+  "studio_guides",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    category: text("category").$type<GuideCategory>().notNull().default("editing"),
+    isRequired: boolean("is_required").notNull().default(false),
+    bodyMarkdown: text("body_markdown").notNull().default(""),
+    authorUserId: text("author_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("studio_guides_ws_cat_idx").on(table.workspaceId, table.category),
+  ],
+);
+
+export const guideReads = pgTable(
+  "guide_reads",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    guideId: text("guide_id")
+      .notNull()
+      .references(() => studioGuides.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    readAt: timestamp("read_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("guide_reads_guide_user_uidx").on(table.guideId, table.userId),
   ],
 );

@@ -1,7 +1,7 @@
 # Current Execution State
 
-**Active Phase:** Phase 6 Complete & Verified *(Gate 2 Ready -> Next: Phase 7)*  
-**Status:** Fixed multi-tenant cross-host login handoff (`POST /api/v1/auth/handoff` + `GET /api/v1/auth/handoff/consume`) and control-plane `"Admin"` visibility, upgraded `/chat` with Discord-like features (categories, presence, threads, reactions, pins, edit/delete, `@mentions`, project attachments) and strict RBAC, and implemented Phase 6 (Collaborative Scripting with Yjs + Hocuspocus `/yjs`, 3-tier visibility, version history, block comments, approvals, and idempotent Idea → Project conversion). Verified across all 13 packages (`turbo boundaries`, `build`, `check-types`, `lint`, `test`: 10 API test files / 34 tests) and Playwright browser checks (`1440x900` & `390x844`).  
+**Active Phase:** Phase 7 Complete & Launch Ready *(All Gates 0–7 Verified)*  
+**Status:** Completed Phase 7 (Storage Metering, `BillingProvider` adapters for Stripe/Razorpay/Manual, idempotent `billing_webhook_events`, 80/100/110% quota thresholds, 7-day overdue grace → `read_only`), adapted all reference studio workflows (Quick Studio Chat drawer, `"Available to claim"` unassigned projects + `Claim`, `/review` Review Queue, `/library` Resource & Editing Kit Library, `/guides` Studio Guides & SOPs, `/billing`), and authored `docs/LAUNCH_RUNBOOK.md`. Verified across all 13 packages (`turbo boundaries`: 215 files / 0 issues; `build`, `check-types`, `lint`, `test`: 37/37 API tests, 15/15 Auth tests, 30/30 Shared tests, 10/10 Web tests, 8/8 Worker tests, 6/6 UI tests, 2/2 DB tests) and live browser checks (`1440x900` & `390x844`).  
 **Framework Scaffolding Lock:** Phase 1 packages are implemented and verified (`next`, `react`, `tailwindcss`, `@tanstack/react-query`, `fastify`, `zod`, `drizzle-orm`, `better-auth`, `ioredis`, `bullmq`, `nodemailer`, `eslint`, `vitest`).
 
 ---
@@ -57,6 +57,13 @@
 - **Multi-Tenant Login Handoff & Control-Plane UX:** Added Redis-backed single-use `POST /api/v1/auth/handoff` and `GET /api/v1/auth/handoff/consume` (`apps/api/src/routes/me.ts`), auto-handoff on sign-in for single-workspace non-admin users (`sign-in-form.tsx`), handoff on workspace switcher/cards (`AppStudioFrame`, `WorkspaceHomeClient`), and hid `"Admin"` from non-platform-admins.
 - **Discord-Like Chat & RBAC:** Added `message_reactions`, `channels.description`, `messages.attachments`, `isPinned`, `editedAt`, presence tracking (`presence:update`), `@mention` notifications, thread drawer, emoji reactions, and owner/PM channel/pin/moderation RBAC.
 - **Collaborative Scripting & Idea Conversion:** Added `scripts`, `script_versions`, `script_comments`, `script_approvals`, and `outbox_events` (`packages/db`), `Hocuspocus` `/yjs` server (`apps/realtime`), `/api/v1/workspace/scripts` + `convert-to-project` (`apps/api/src/routes/scripts.ts`), and `/scripts` + `/scripts/[scriptId]` UI (`apps/web`). Confirmed zero GPL-3.0 `@blocknote/xl-*` dependencies.
+
+## Completed in Phase 7 & Reference UI Adaptation (Launch Ready)
+- **Shared Contracts & Billing (`@repo/shared`, `@repo/billing`):** Added `phase7.ts` (`BYTES_PER_GB_DECIMAL`, `computeStorageQuotaState`, `isDerivedPreviewKey`, Zod schemas, and RBAC helpers `canManageBilling`, `canManageLibrary`, `canAuthorGuides`, `canClaimProject`) and `BillingProvider` adapters (`StripeBillingAdapter`, `RazorpayBillingAdapter`, `ManualBillingAdapter`, `verifyHmacSha256`).
+- **Database & Metering (`@repo/db`, `@repo/worker`):** Added `storage_usage_snapshots`, `billing_webhook_events`, `workspace_invoices`, `workspace_resources`, `studio_guides`, and `guide_reads`, plus `computeWorkspaceStorageUsage` (excluding `previews/`) and `enforceOverdueGracePeriods` (7-day overdue → `read_only`).
+- **Fastify API (`@repo/api`):** Added `routes/billing.ts` (`/api/v1/workspace/billing`, `/billing/invoices`, `/billing/run-grace-check`, `/api/v1/webhooks/billing/:provider`), `routes/library.ts`, `routes/guides.ts`, and `POST /api/v1/workspace/projects/:projectId/claim`, with `phase7.integration.test.ts`.
+- **Reference-Inspired Studio UI (`@repo/web`):** Added `/review` (Review Queue), `/library` (Resource & Editing Kit Library), `/guides` (Studio Guides & SOPs), `/billing` (Storage Quota & Invoices), `"Available to claim"` section on `/projects`, and the slide-over Quick Studio Chat drawer in `AppStudioFrame`.
+- **Pilot & Production Launch Runbook:** Authored `docs/LAUNCH_RUNBOOK.md`.
 
 ## Immediate Next Step
 1. Proceed to Phase 7 (Storage Metering, Automated Billing, Grace Period & Production Hardening) per `.planning/ROADMAP.md`.

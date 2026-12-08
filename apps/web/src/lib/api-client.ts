@@ -1662,4 +1662,120 @@ export const api = {
       `/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}/convert-to-project`,
       { method: "POST", body: JSON.stringify(input), workspaceSlug: slug },
     ),
+  claimProject: (projectId: string, slug?: string | null) =>
+    apiRequest<{ claimed: boolean; projectId: string }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/claim`,
+      { method: "POST", body: "{}", workspaceSlug: slug },
+    ),
+  // Phase 7: Billing, Library, Guides
+  getWorkspaceBilling: (slug?: string | null) =>
+    apiRequest<{
+      planConfig: {
+        tierName: string;
+        storageQuotaBytes: number;
+        burstPercent: number;
+        overageEnabled: boolean;
+      };
+      workspaceStatus: string;
+      billedBytes: number;
+      previewBytes: number;
+      quotaState: {
+        percentUsed: number;
+        level: "ok" | "warning_80" | "limit_100" | "blocked_110";
+        uploadsBlocked: boolean;
+      };
+      snapshots: Array<{
+        id: string;
+        billedBytes: number;
+        previewBytes: number;
+        snapshotDate: string;
+      }>;
+      invoices: Array<{
+        id: string;
+        provider: string;
+        amountCents: number;
+        currency: string;
+        status: string;
+        dueAt: string;
+        paidAt: string | null;
+      }>;
+    }>("/api/v1/workspace/billing", { workspaceSlug: slug }),
+  createBillingInvoice: (
+    input: {
+      amountCents: number;
+      currency?: string;
+      provider?: "stripe" | "razorpay" | "manual";
+    },
+    slug?: string | null,
+  ) =>
+    apiRequest<{ invoice: { id: string }; checkoutUrl: string }>(
+      "/api/v1/workspace/billing/invoices",
+      { method: "POST", body: JSON.stringify(input), workspaceSlug: slug },
+    ),
+  listLibraryResources: (slug?: string | null) =>
+    apiRequest<{
+      resources: Array<{
+        id: string;
+        title: string;
+        category: string;
+        kind: string;
+        fileName: string;
+        url: string;
+        sizeBytes: number;
+        createdAt: string;
+      }>;
+    }>("/api/v1/workspace/library", { workspaceSlug: slug }),
+  createLibraryResource: (
+    input: {
+      title: string;
+      category: string;
+      kind: string;
+      fileName: string;
+      url: string;
+      sizeBytes?: number;
+    },
+    slug?: string | null,
+  ) =>
+    apiRequest<{ resource: { id: string } }>("/api/v1/workspace/library", {
+      method: "POST",
+      body: JSON.stringify(input),
+      workspaceSlug: slug,
+    }),
+  deleteLibraryResource: (resourceId: string, slug?: string | null) =>
+    apiRequest<{ ok: boolean }>(
+      `/api/v1/workspace/library/${encodeURIComponent(resourceId)}`,
+      { method: "DELETE", workspaceSlug: slug },
+    ),
+  listStudioGuides: (slug?: string | null) =>
+    apiRequest<{
+      guides: Array<{
+        id: string;
+        title: string;
+        category: string;
+        isRequired: boolean;
+        bodyMarkdown: string;
+        isRead: boolean;
+        updatedAt: string;
+      }>;
+      unreadRequiredCount: number;
+    }>("/api/v1/workspace/guides", { workspaceSlug: slug }),
+  createStudioGuide: (
+    input: {
+      title: string;
+      category: "editing" | "compliance" | "onboarding";
+      isRequired: boolean;
+      bodyMarkdown: string;
+    },
+    slug?: string | null,
+  ) =>
+    apiRequest<{ guide: { id: string } }>("/api/v1/workspace/guides", {
+      method: "POST",
+      body: JSON.stringify(input),
+      workspaceSlug: slug,
+    }),
+  markStudioGuideRead: (guideId: string, slug?: string | null) =>
+    apiRequest<{ ok: boolean }>(
+      `/api/v1/workspace/guides/${encodeURIComponent(guideId)}/read`,
+      { method: "POST", body: "{}", workspaceSlug: slug },
+    ),
 };

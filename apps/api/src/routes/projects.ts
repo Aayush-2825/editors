@@ -19,6 +19,7 @@ import {
   type Database,
 } from "@repo/db";
 import {
+  canClaimProject,
   canManageProjectsAndWorkflow,
   createProjectSchema,
   INTERNAL_TENANT_ROLES,
@@ -459,6 +460,78 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         });
 
         return { deleted: true, projectId: deleted.id };
+      },
+    );
+
+    app.post(
+      "/api/v1/workspace/projects/:projectId/claim",
+      {
+        schema: {
+          params: z.object({ projectId: z.string().min(1) }),
+        },
+      },
+      async (request) => {
+        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
+        const ctx = await resolveVerifiedTenantContext(
+          deps.db,
+          request,
+          actor,
+          deps.domainConfig,
+        );
+        requireActiveWritableWorkspace(ctx, INTERNAL_OR_PLATFORM_ROLES);
+        if (!canClaimProject(ctx.role, ctx.isPlatformAdmin)) {
+          throw new ApiHttpError(403, "FORBIDDEN", "Cannot claim projects.");
+        }
+
+        const [proj] = await deps.db
+          .select({ id: projects.id })
+          .from(projects)
+          .where(
+            and(
+              eq(projects.id, request.params.projectId),
+              eq(projects.workspaceId, ctx.workspaceId),
+            ),
+          )
+          .limit(1);
+        if (!proj) {
+          throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
+        }
+
+        const [member] = await deps.db
+          .select({ id: workspaceMembers.id })
+          .from(workspaceMembers)
+          .where(
+            and(
+              eq(workspaceMembers.workspaceId, ctx.workspaceId),
+              eq(workspaceMembers.userId, actor.userId),
+            ),
+          )
+          .limit(1);
+        if (!member) {
+          throw new ApiHttpError(403, "FORBIDDEN", "Workspace membership required.");
+        }
+
+        const [existing] = await deps.db
+          .select({ id: projectMemberAssignments.id })
+          .from(projectMemberAssignments)
+          .where(
+            and(
+              eq(projectMemberAssignments.projectId, proj.id),
+              eq(projectMemberAssignments.memberId, member.id),
+            ),
+          )
+          .limit(1);
+
+        if (!existing) {
+          await deps.db.insert(projectMemberAssignments).values({
+            id: generateId(),
+            workspaceId: ctx.workspaceId,
+            projectId: proj.id,
+            memberId: member.id,
+          });
+        }
+
+        return { claimed: true, projectId: proj.id };
       },
     );
   };

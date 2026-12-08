@@ -554,7 +554,71 @@ export function ProjectsDirectoryClient() {
             ) : null}
           </Empty>
         ) : (
-          <div className="divide-y divide-border rounded-md border border-border bg-card">
+          <div className="space-y-6">
+            {!assignedOnly &&
+            projects.some((p) => p.status === "active" && !p.isAssignedToMe) ? (
+              <div className="space-y-3 rounded-2xl border border-border bg-[#141417] p-5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-medium text-foreground">
+                    Available to claim
+                  </h2>
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {
+                      projects.filter(
+                        (p) => p.status === "active" && !p.isAssignedToMe,
+                      ).length
+                    }{" "}
+                    open
+                  </span>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {projects
+                    .filter((p) => p.status === "active" && !p.isAssignedToMe)
+                    .slice(0, 6)
+                    .map((p) => (
+                      <div
+                        key={`claim-${p.id}`}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background/50 p-3.5"
+                      >
+                        <div className="min-w-0">
+                          <Link
+                            href={`/projects/${encodeURIComponent(p.id)}`}
+                            className="block truncate text-sm font-medium text-foreground hover:underline"
+                          >
+                            {p.name}
+                          </Link>
+                          <p className="text-xs text-muted-foreground">
+                            {p.openTasks} open task{p.openTasks === 1 ? "" : "s"}
+                          </p>
+                        </div>
+                        {!isReadOnly ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={async () => {
+                              try {
+                                await api.claimProject(p.id);
+                                toast.success(`Claimed "${p.name}".`);
+                                await loadDirectory();
+                              } catch (err) {
+                                toast.error(
+                                  err instanceof ApiClientError
+                                    ? err.message
+                                    : "Could not claim project.",
+                                );
+                              }
+                            }}
+                          >
+                            Claim
+                          </Button>
+                        ) : null}
+                      </div>
+                    ))}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="divide-y divide-border rounded-2xl border border-border bg-[#141417]">
             {filteredProjects.map((project) => {
               const clip = getClipColor(project.id);
               return (
@@ -605,6 +669,7 @@ export function ProjectsDirectoryClient() {
                 </Link>
               );
             })}
+          </div>
           </div>
         )}
       </div>

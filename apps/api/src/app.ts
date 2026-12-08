@@ -23,10 +23,13 @@ import {
   registerBetterAuthRoutes,
   type BetterAuthHandlerLike,
 } from "./plugins/better-auth.js";
+import { createBillingRoutes } from "./routes/billing.js";
 import { createChatRoutes } from "./routes/chat.js";
 import { createDashboardRoutes } from "./routes/dashboards.js";
+import { createGuideRoutes } from "./routes/guides.js";
 import { createHealthRoutes } from "./routes/health.js";
 import { createInvitationRoutes } from "./routes/invitations.js";
+import { createLibraryRoutes } from "./routes/library.js";
 import { createMeRoutes } from "./routes/me.js";
 import { createNotificationRoutes } from "./routes/notifications.js";
 import { createPayoutRoutes } from "./routes/payouts.js";
@@ -362,6 +365,30 @@ export async function buildApiServer(
 
   await app.register(
     createScriptRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+    }),
+  );
+
+  await app.register(
+    createBillingRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+    }),
+  );
+
+  await app.register(
+    createLibraryRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+    }),
+  );
+
+  await app.register(
+    createGuideRoutes({
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,

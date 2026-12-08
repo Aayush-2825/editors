@@ -4,19 +4,26 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  BookOpenIcon,
   Building2Icon,
+  ClapperboardIcon,
+  CreditCardIcon,
   FileTextIcon,
   FolderKanbanIcon,
   HomeIcon,
+  LayersIcon,
   MessageSquareIcon,
   SearchIcon,
+  SendIcon,
   ShieldCheckIcon,
   UsersIcon,
   WalletIcon,
+  XIcon,
 } from "lucide-react";
 import {
   canAccessScriptsArea,
   canAccessWorkspaceChat,
+  canManageBilling,
   canViewPayouts,
   type WorkspaceRole,
 } from "@repo/shared";
@@ -91,6 +98,12 @@ export function AppStudioFrame({
   const [searchResults, setSearchResults] = React.useState<Awaited<
     ReturnType<typeof api.searchWorkspace>
   > | null>(null);
+  const [quickChatOpen, setQuickChatOpen] = React.useState(false);
+  const [quickChatChannelId, setQuickChatChannelId] = React.useState("");
+  const [quickChatMessages, setQuickChatMessages] = React.useState<
+    Awaited<ReturnType<typeof api.listChannelMessages>>["messages"]
+  >([]);
+  const [quickChatDraft, setQuickChatDraft] = React.useState("");
 
   const effectiveWorkspaceName =
     mode === "tenant" &&
@@ -178,6 +191,19 @@ export function AppStudioFrame({
                 } satisfies StudioNavItem,
               ]
             : []),
+          ...(canManageBilling(role, effectiveIsPlatformAdmin)
+            ? [
+                {
+                  id: "billing",
+                  label: "Billing & Storage",
+                  shortLabel: "Billing",
+                  href: "/billing",
+                  icon: CreditCardIcon,
+                  active: pathname.startsWith("/billing"),
+                  section: "utility" as const,
+                } satisfies StudioNavItem,
+              ]
+            : []),
           {
             id: "security",
             label: "Security",
@@ -217,6 +243,30 @@ export function AppStudioFrame({
                 } satisfies StudioNavItem,
               ]
             : []),
+          {
+            id: "review",
+            label: "Review Queue",
+            shortLabel: "Review",
+            href: "/review",
+            icon: ClapperboardIcon,
+            active: pathname.startsWith("/review"),
+          },
+          {
+            id: "library",
+            label: "Resource Library",
+            shortLabel: "Library",
+            href: "/library",
+            icon: LayersIcon,
+            active: pathname.startsWith("/library"),
+          },
+          {
+            id: "guides",
+            label: "Guides & SOPs",
+            shortLabel: "Guides",
+            href: "/guides",
+            icon: BookOpenIcon,
+            active: pathname.startsWith("/guides"),
+          },
           ...(canAccessScriptsArea(role, effectiveIsPlatformAdmin)
             ? [
                 {
@@ -250,6 +300,19 @@ export function AppStudioFrame({
                   href: "/team",
                   icon: UsersIcon,
                   active: pathname.startsWith("/team"),
+                } satisfies StudioNavItem,
+              ]
+            : []),
+          ...(canManageBilling(role, effectiveIsPlatformAdmin)
+            ? [
+                {
+                  id: "billing",
+                  label: "Billing & Storage",
+                  shortLabel: "Billing",
+                  href: "/billing",
+                  icon: CreditCardIcon,
+                  active: pathname.startsWith("/billing"),
+                  section: "utility" as const,
                 } satisfies StudioNavItem,
               ]
             : []),
@@ -327,7 +390,31 @@ export function AppStudioFrame({
       notifications={notifications}
       headerActions={
         <>
-          {mode === "tenant" && user ? (
+          {mode === "tenant" && effectiveUser && canAccessWorkspaceChat(role) ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              aria-label="Quick chat drawer"
+              onClick={async () => {
+                setQuickChatOpen(true);
+                try {
+                  const chRes = await api.listChannels();
+                  const ch = chRes.channels[0];
+                  if (ch) {
+                    setQuickChatChannelId(ch.id);
+                    const msgRes = await api.listChannelMessages(ch.id);
+                    setQuickChatMessages(msgRes.messages.slice(-25));
+                  }
+                } catch {
+                  // Ignore quick chat load failure
+                }
+              }}
+            >
+              <MessageSquareIcon className="size-3.5" />
+            </Button>
+          ) : null}
+          {mode === "tenant" && effectiveUser ? (
             <Button
               type="button"
               variant="outline"
@@ -343,9 +430,9 @@ export function AppStudioFrame({
       }
       inspector={inspector}
       banner={banner}
-      onSignOut={user ? () => void handleSignOut() : undefined}
+      onSignOut={effectiveUser ? () => void handleSignOut() : undefined}
       onNavigateSecurity={
-        user ? () => router.push("/settings/security") : undefined
+        effectiveUser ? () => router.push("/settings/security") : undefined
       }
       renderLink={({ href, className, children: linkChildren, ...rest }) => (
         <Link href={href} className={className} {...rest}>
@@ -440,6 +527,91 @@ export function AppStudioFrame({
           ) : null}
         </DialogContent>
       </Dialog>
+
+      {/* Slide-over Quick Chat Drawer (ref-3 inspiration) */}
+      {quickChatOpen ? (
+        <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-sm flex-col justify-between border-l border-border bg-[#111114] p-4 shadow-2xl">
+          <div className="flex items-center justify-between border-b border-border pb-3">
+            <div className="flex items-center gap-2">
+              <MessageSquareIcon className="size-4 text-[#FACC15]" />
+              <span className="text-sm font-medium text-foreground">
+                Quick Studio Chat
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <Link
+                href="/chat"
+                onClick={() => setQuickChatOpen(false)}
+                className="rounded-md px-2 py-1 text-xs text-[#FACC15] hover:bg-secondary"
+              >
+                Full view
+              </Link>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Close quick chat"
+                onClick={() => setQuickChatOpen(false)}
+              >
+                <XIcon className="size-4" />
+              </Button>
+            </div>
+          </div>
+
+          <div className="my-3 flex-1 space-y-2.5 overflow-y-auto pr-1">
+            {quickChatMessages.length === 0 ? (
+              <p className="py-10 text-center text-xs text-muted-foreground">
+                No recent messages in #general.
+              </p>
+            ) : (
+              quickChatMessages.map((m) => (
+                <div
+                  key={m.id}
+                  className="rounded-xl border border-border/60 bg-background/50 p-2.5 text-xs"
+                >
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span className="font-medium text-foreground">{m.authorName}</span>
+                    <span>
+                      {new Date(m.createdAt).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-foreground/90">{m.body}</p>
+                </div>
+              ))
+            )}
+          </div>
+
+          <form
+            className="flex gap-2 border-t border-border pt-3"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!quickChatChannelId || !quickChatDraft.trim()) return;
+              try {
+                const res = await api.sendChannelMessage(
+                  quickChatChannelId,
+                  quickChatDraft.trim(),
+                );
+                setQuickChatMessages((prev) => [...prev, res.message]);
+                setQuickChatDraft("");
+              } catch {
+                toast.error("Could not send message.");
+              }
+            }}
+          >
+            <Input
+              value={quickChatDraft}
+              onChange={(e) => setQuickChatDraft(e.target.value)}
+              placeholder="Message #general..."
+              className="h-9 text-xs"
+            />
+            <Button type="submit" size="icon-sm" disabled={!quickChatDraft.trim()}>
+              <SendIcon className="size-3.5" />
+            </Button>
+          </form>
+        </div>
+      ) : null}
     </StudioShell>
   );
 }
