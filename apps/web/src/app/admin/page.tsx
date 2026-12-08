@@ -362,17 +362,31 @@ export default function PlatformAdminPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <AlertCircleIcon className="size-4 text-studio-red" />
-              Platform Admin Access Required
+              {me && !me.user.isPlatformAdmin
+                ? "Studio Access Only"
+                : "Platform Admin Access Required"}
             </CardTitle>
-            <CardDescription>{errorMsg}</CardDescription>
+            <CardDescription>
+              {me && !me.user.isPlatformAdmin
+                ? "Your account belongs to a studio workspace, not the platform admin console."
+                : errorMsg}
+            </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-3">
-            <Button variant="brand" asChild>
-              <Link href="/sign-in?redirect=/admin">Sign in as Platform Admin</Link>
-            </Button>
-            <Button variant="outline" asChild>
-              <Link href="/">Return to overview</Link>
-            </Button>
+            {me && !me.user.isPlatformAdmin ? (
+              <Button variant="brand" asChild>
+                <Link href="/">Go to My Studios</Link>
+              </Button>
+            ) : (
+              <>
+                <Button variant="brand" asChild>
+                  <Link href="/sign-in?redirect=/admin">Sign in as Platform Admin</Link>
+                </Button>
+                <Button variant="outline" asChild>
+                  <Link href="/">Return to overview</Link>
+                </Button>
+              </>
+            )}
           </CardContent>
         </Card>
       ) : (

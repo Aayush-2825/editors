@@ -15,9 +15,20 @@ export const NOTIFICATION_TYPES = [
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
+export const CHAT_REACTION_EMOJIS = ["👍", "❤️", "🔥", "🎬", "✅", "👀"] as const;
+
+export const messageAttachmentSchema = z.object({
+  kind: z.enum(["project", "video", "link"]),
+  id: z.string().trim().min(1).optional(),
+  title: z.string().trim().min(1).max(160),
+  url: z.string().trim().min(1).max(500),
+});
+export type MessageAttachment = z.infer<typeof messageAttachmentSchema>;
+
 export const createChannelSchema = z.object({
   kind: z.enum(CHANNEL_KINDS),
   name: z.string().trim().min(1).max(80),
+  description: z.string().trim().max(240).optional(),
   projectId: z.string().trim().min(1).optional(),
   memberUserIds: z.array(z.string().trim().min(1)).max(50).optional(),
 });
@@ -31,8 +42,21 @@ export type CreateDmInput = z.infer<typeof createDmSchema>;
 export const createMessageSchema = z.object({
   body: z.string().trim().min(1).max(4000),
   threadParentId: z.string().trim().min(1).optional(),
+  attachments: z.array(messageAttachmentSchema).max(5).optional(),
 });
 export type CreateMessageInput = z.infer<typeof createMessageSchema>;
+
+export const updateMessageSchema = z.object({
+  body: z.string().trim().min(1).max(4000),
+});
+
+export const toggleReactionSchema = z.object({
+  emoji: z.string().trim().min(1).max(16),
+});
+
+export const pinMessageSchema = z.object({
+  pinned: z.boolean(),
+});
 
 export const updateNotificationPreferencesSchema = z.object({
   emailApprovals: z.boolean().optional(),
@@ -56,6 +80,33 @@ export function canAccessWorkspaceChat(role: WorkspaceRole | null | undefined): 
     role === "project_manager" ||
     role === "editor" ||
     role === "scriptwriter"
+  );
+}
+
+export function canManageChannels(
+  role: WorkspaceRole | null | undefined,
+  isPlatformAdmin = false,
+): boolean {
+  return isPlatformAdmin || role === "agency_owner" || role === "project_manager";
+}
+
+export function canPinMessages(
+  role: WorkspaceRole | null | undefined,
+  isPlatformAdmin = false,
+): boolean {
+  return isPlatformAdmin || role === "agency_owner" || role === "project_manager";
+}
+
+export function canModerateMessage(
+  role: WorkspaceRole | null | undefined,
+  isPlatformAdmin: boolean,
+  isAuthor: boolean,
+): boolean {
+  return (
+    isAuthor ||
+    isPlatformAdmin ||
+    role === "agency_owner" ||
+    role === "project_manager"
   );
 }
 

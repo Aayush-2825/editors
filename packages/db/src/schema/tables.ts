@@ -25,7 +25,11 @@ import {
   type WorkspaceStatus,
   type CommentVisibility,
   type ChannelKind,
+  type MessageAttachment,
   type NotificationType,
+  type ScriptApprovalStatus,
+  type ScriptVersionReason,
+  type ScriptVisibility,
 } from "@repo/shared";
 import { sql } from "drizzle-orm";
 import {
@@ -913,6 +917,8 @@ export const channels = pgTable(
       .references(() => workspaces.id, { onDelete: "cascade" }),
     kind: text("kind").$type<ChannelKind>().notNull(),
     name: text("name").notNull(),
+    description: text("description"),
+    isArchived: boolean("is_archived").notNull().default(false),
     projectId: text("project_id").references(() => projects.id, {
       onDelete: "cascade",
     }),
@@ -967,6 +973,15 @@ export const messages = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     threadParentId: text("thread_parent_id"),
     body: text("body").notNull(),
+    attachments: jsonb("attachments")
+      .$type<MessageAttachment[]>()
+      .notNull()
+      .default([]),
+    isPinned: boolean("is_pinned").notNull().default(false),
+    pinnedByUserId: text("pinned_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    editedAt: timestamp("edited_at", { withTimezone: true }),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -1031,6 +1046,163 @@ export const notificationPreferences = pgTable(
     uniqueIndex("notification_prefs_ws_user_uidx").on(
       table.workspaceId,
       table.userId,
+    ),
+  ],
+);
+
+export const messageReactions = pgTable(
+  "message_reactions",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    messageId: text("message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    emoji: text("emoji").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("message_reactions_msg_user_emoji_uidx").on(
+      table.messageId,
+      table.userId,
+      table.emoji,
+    ),
+    index("message_reactions_msg_idx").on(table.messageId),
+  ],
+);
+
+export const scripts = pgTable(
+  "scripts",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: text("project_id").references(() => projects.id, {
+      onDelete: "set null",
+    }),
+    title: text("title").notNull(),
+    visibility: text("visibility").$type<ScriptVisibility>().notNull().default("workspace"),
+    approvalStatus: text("approval_status")
+      .$type<ScriptApprovalStatus>()
+      .notNull()
+      .default("draft"),
+    yjsState: text("yjs_state"),
+    plainText: text("plain_text").notNull().default(""),
+    allowedUserIds: jsonb("allowed_user_ids").$type<string[]>().notNull().default([]),
+    convertedProjectId: text("converted_project_id").references(() => projects.id, {
+      onDelete: "set null",
+    }),
+    createdByUserId: text("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("scripts_ws_visibility_idx").on(table.workspaceId, table.visibility),
+    index("scripts_ws_project_idx").on(table.workspaceId, table.projectId),
+  ],
+);
+
+export const scriptVersions = pgTable(
+  "script_versions",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    scriptId: text("script_id")
+      .notNull()
+      .references(() => scripts.id, { onDelete: "cascade" }),
+    versionNumber: integer("version_number").notNull(),
+    label: text("label").notNull(),
+    reason: text("reason").$type<ScriptVersionReason>().notNull().default("manual"),
+    yjsState: text("yjs_state"),
+    plainText: text("plain_text").notNull().default(""),
+    createdByUserId: text("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("script_versions_script_idx").on(table.scriptId, table.versionNumber),
+  ],
+);
+
+export const scriptComments = pgTable(
+  "script_comments",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    scriptId: text("script_id")
+      .notNull()
+      .references(() => scripts.id, { onDelete: "cascade" }),
+    blockId: text("block_id").notNull(),
+    authorUserId: text("author_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    body: text("body").notNull(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedByUserId: text("resolved_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("script_comments_script_block_idx").on(table.scriptId, table.blockId),
+  ],
+);
+
+export const scriptApprovals = pgTable(
+  "script_approvals",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    scriptId: text("script_id")
+      .notNull()
+      .references(() => scripts.id, { onDelete: "cascade" }),
+    versionId: text("version_id").references(() => scriptVersions.id, {
+      onDelete: "set null",
+    }),
+    actorUserId: text("actor_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    decision: text("decision").notNull(),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("script_approvals_script_idx").on(table.scriptId, table.createdAt),
+  ],
+);
+
+export const outboxEvents = pgTable(
+  "outbox_events",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    eventType: text("event_type").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("outbox_events_ws_idem_uidx").on(
+      table.workspaceId,
+      table.idempotencyKey,
     ),
   ],
 );

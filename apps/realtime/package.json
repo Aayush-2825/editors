@@ -15,17 +15,21 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@hocuspocus/server": "^4.10.0",
     "@repo/auth": "workspace:*",
     "@repo/db": "workspace:*",
     "@repo/shared": "workspace:*",
     "@socket.io/redis-adapter": "^8.3.0",
     "ioredis": "^6.1.0",
-    "socket.io": "^4.8.4"
+    "socket.io": "^4.8.4",
+    "ws": "^8.23.1",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
     "@repo/eslint-config": "workspace:*",
     "@repo/typescript-config": "workspace:*",
     "@types/node": "^22.0.0",
+    "@types/ws": "^8.18.2",
     "eslint": "^9.39.0",
     "typescript": "^5.8.0",
     "vitest": "^5.1.2"

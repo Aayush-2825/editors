@@ -6,12 +6,22 @@ import {
   channels,
   createDb,
   eq,
+  projectMemberAssignments,
+  scripts,
   workspaceMembers,
   workspaces,
 } from "@repo/db";
-import { canAccessWorkspaceChat, type WorkspaceRole } from "@repo/shared";
+import {
+  canAccessWorkspaceChat,
+  canEditScript,
+  canViewScriptByVisibility,
+  type WorkspaceRole,
+} from "@repo/shared";
+import { Hocuspocus } from "@hocuspocus/server";
 import { createAdapter } from "@socket.io/redis-adapter";
 import { Server, type Socket } from "socket.io";
+import { WebSocketServer } from "ws";
+import * as Y from "yjs";
 
 const port = Number(process.env.REALTIME_PORT ?? process.env.PORT ?? 4001);
 const host = process.env.HOST ?? "0.0.0.0";
@@ -142,10 +152,35 @@ export function createRealtimeServer(options?: {
     }
   });
 
+  const onlineByWorkspace = new Map<string, Map<string, number>>();
+  const emitPresence = (workspaceId: string) => {
+    const map = onlineByWorkspace.get(workspaceId);
+    const onlineUserIds = map ? Array.from(map.keys()) : [];
+    io.to(`ws:${workspaceId}`).emit("presence:update", { onlineUserIds });
+  };
+
   io.on("connection", (socket: Socket) => {
     const data = socket.data as RealtimeSocketData;
     const wsRoom = `ws:${data.workspaceId}`;
     void socket.join(wsRoom);
+
+    let wsOnline = onlineByWorkspace.get(data.workspaceId);
+    if (!wsOnline) {
+      wsOnline = new Map();
+      onlineByWorkspace.set(data.workspaceId, wsOnline);
+    }
+    wsOnline.set(data.userId, (wsOnline.get(data.userId) ?? 0) + 1);
+    emitPresence(data.workspaceId);
+
+    socket.on("disconnect", () => {
+      const map = onlineByWorkspace.get(data.workspaceId);
+      if (map) {
+        const next = (map.get(data.userId) ?? 1) - 1;
+        if (next <= 0) map.delete(data.userId);
+        else map.set(data.userId, next);
+      }
+      emitPresence(data.workspaceId);
+    });
 
     socket.on("channel:join", async (channelId: string) => {
       if (typeof channelId !== "string" || !channelId) return;
@@ -201,9 +236,152 @@ export function createRealtimeServer(options?: {
         });
       },
     );
+
+    socket.on("chat:refresh", (payload: { channelId: string }) => {
+      if (!payload?.channelId) return;
+      socket
+        .to(`${wsRoom}:channel:${payload.channelId}`)
+        .emit("chat:refresh", { channelId: payload.channelId });
+    });
+  });
+
+  // Phase 6: Hocuspocus /yjs collaborative scripting server
+  const hocuspocus = new Hocuspocus({
+    quiet: true,
+    async onAuthenticate(ctx) {
+      const cookieHeader = ctx.requestHeaders.get("cookie") ?? "";
+      const sessionResult = await auth.api.getSession({
+        headers: new Headers({ cookie: cookieHeader }),
+      });
+      if (!sessionResult?.user) {
+        throw new Error("UNAUTHORIZED");
+      }
+
+      const scriptId = ctx.documentName.replace(/^script:/, "");
+      const [script] = await dbHandle.db
+        .select()
+        .from(scripts)
+        .where(eq(scripts.id, scriptId))
+        .limit(1);
+      if (!script) {
+        throw new Error("SCRIPT_NOT_FOUND");
+      }
+
+      const [ws] = await dbHandle.db
+        .select({ status: workspaces.status })
+        .from(workspaces)
+        .where(eq(workspaces.id, script.workspaceId))
+        .limit(1);
+      if (!ws || ws.status === "suspended") {
+        throw new Error("WORKSPACE_UNAVAILABLE");
+      }
+
+      const [member] = await dbHandle.db
+        .select({ id: workspaceMembers.id, role: workspaceMembers.role })
+        .from(workspaceMembers)
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, script.workspaceId),
+            eq(workspaceMembers.userId, sessionResult.user.id),
+          ),
+        )
+        .limit(1);
+      if (!member) {
+        throw new Error("FORBIDDEN");
+      }
+
+      let isAssignedToProject = false;
+      if (script.projectId) {
+        const [assign] = await dbHandle.db
+          .select({ id: projectMemberAssignments.id })
+          .from(projectMemberAssignments)
+          .where(
+            and(
+              eq(projectMemberAssignments.projectId, script.projectId),
+              eq(projectMemberAssignments.memberId, member.id),
+            ),
+          )
+          .limit(1);
+        isAssignedToProject = Boolean(assign);
+      }
+
+      if (
+        !canViewScriptByVisibility({
+          role: member.role,
+          isPlatformAdmin: Boolean(sessionResult.user.isPlatformAdmin),
+          userId: sessionResult.user.id,
+          visibility: script.visibility,
+          createdByUserId: script.createdByUserId,
+          allowedUserIds: script.allowedUserIds ?? [],
+          isAssignedToProject,
+        })
+      ) {
+        throw new Error("FORBIDDEN");
+      }
+
+      if (
+        ws.status === "read_only" ||
+        !canEditScript(member.role, Boolean(sessionResult.user.isPlatformAdmin))
+      ) {
+        ctx.connectionConfig.readOnly = true;
+      }
+
+      return {
+        userId: sessionResult.user.id,
+        role: member.role,
+        scriptId: script.id,
+      };
+    },
+    async onLoadDocument(ctx) {
+      const scriptId = ctx.documentName.replace(/^script:/, "");
+      const [script] = await dbHandle.db
+        .select({ yjsState: scripts.yjsState })
+        .from(scripts)
+        .where(eq(scripts.id, scriptId))
+        .limit(1);
+      if (script?.yjsState) {
+        const update = Buffer.from(script.yjsState, "base64");
+        Y.applyUpdate(ctx.document, new Uint8Array(update));
+      }
+    },
+    async onStoreDocument(ctx) {
+      const scriptId = ctx.documentName.replace(/^script:/, "");
+      const encoded = Buffer.from(Y.encodeStateAsUpdate(ctx.document)).toString(
+        "base64",
+      );
+      await dbHandle.db
+        .update(scripts)
+        .set({ yjsState: encoded, updatedAt: new Date() })
+        .where(eq(scripts.id, scriptId));
+    },
+  });
+
+  const yjsWss = new WebSocketServer({ noServer: true });
+  yjsWss.on("connection", (ws, req) => {
+    const webHeaders = new Headers();
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (typeof v === "string") webHeaders.set(k, v);
+      else if (Array.isArray(v)) webHeaders.set(k, v.join(", "));
+    }
+    const webReq = new Request(
+      `http://${req.headers.host ?? "localhost"}${req.url ?? "/yjs"}`,
+      { headers: webHeaders },
+    );
+    hocuspocus.handleConnection(ws, webReq);
+  });
+
+  httpServer.on("upgrade", (req, socket, head) => {
+    const pathname = (req.url ?? "").split("?")[0] ?? "";
+    if (pathname === "/yjs" || pathname.startsWith("/yjs/")) {
+      yjsWss.handleUpgrade(req, socket, head, (ws) => {
+        yjsWss.emit("connection", ws, req);
+      });
+    }
   });
 
   async function close() {
+    yjsWss.close();
+    hocuspocus.closeConnections();
     await io.close();
     await pubClient.quit().catch(() => undefined);
     await subClient.quit().catch(() => undefined);

@@ -12,6 +12,7 @@ import {
   generateId,
   inArray,
   isNull,
+  messageReactions,
   messages,
   notifications,
   projectMemberAssignments,
@@ -22,12 +23,17 @@ import {
 } from "@repo/db";
 import {
   canAccessWorkspaceChat,
-  canManageProjectsAndWorkflow,
+  canManageChannels,
+  canModerateMessage,
+  canPinMessages,
   canSendDirectMessage,
   createChannelSchema,
   createDmSchema,
   createMessageSchema,
   INTERNAL_TENANT_ROLES,
+  pinMessageSchema,
+  toggleReactionSchema,
+  updateMessageSchema,
   type WorkspaceRole,
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
@@ -125,14 +131,11 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
         requireActiveWritableWorkspace(ctx, CHAT_ROLES);
 
         const body = request.body;
-        if (
-          body.kind === "workspace" &&
-          !canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)
-        ) {
+        if (!canManageChannels(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(
             403,
             "FORBIDDEN",
-            "Only owners and project managers can create workspace channels.",
+            "Only owners and project managers can create workspace or project channels.",
           );
         }
 
@@ -159,6 +162,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
             workspaceId: ctx.workspaceId,
             kind: body.kind,
             name: body.name,
+            description: body.description ?? null,
             projectId: body.projectId ?? null,
             createdById: actor.userId,
           })
@@ -357,6 +361,9 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
             authorName: users.name,
             threadParentId: messages.threadParentId,
             body: messages.body,
+            attachments: messages.attachments,
+            isPinned: messages.isPinned,
+            editedAt: messages.editedAt,
             createdAt: messages.createdAt,
           })
           .from(messages)
@@ -371,7 +378,65 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           .orderBy(asc(messages.createdAt))
           .limit(200);
 
-        return { channel: chan, messages: rows };
+        const messageIds = rows.map((r) => r.id);
+        const reactionRows =
+          messageIds.length > 0
+            ? await deps.db
+                .select({
+                  messageId: messageReactions.messageId,
+                  userId: messageReactions.userId,
+                  emoji: messageReactions.emoji,
+                })
+                .from(messageReactions)
+                .where(inArray(messageReactions.messageId, messageIds))
+            : [];
+
+        const reactionsByMsg = new Map<
+          string,
+          Map<string, { count: number; reactedByMe: boolean }>
+        >();
+        for (const r of reactionRows) {
+          let emojiMap = reactionsByMsg.get(r.messageId);
+          if (!emojiMap) {
+            emojiMap = new Map();
+            reactionsByMsg.set(r.messageId, emojiMap);
+          }
+          const existing = emojiMap.get(r.emoji) ?? {
+            count: 0,
+            reactedByMe: false,
+          };
+          existing.count += 1;
+          if (r.userId === actor.userId) existing.reactedByMe = true;
+          emojiMap.set(r.emoji, existing);
+        }
+
+        const replyCountByParent = new Map<string, number>();
+        for (const r of rows) {
+          if (r.threadParentId) {
+            replyCountByParent.set(
+              r.threadParentId,
+              (replyCountByParent.get(r.threadParentId) ?? 0) + 1,
+            );
+          }
+        }
+
+        const enriched = rows.map((r) => {
+          const emojiMap = reactionsByMsg.get(r.id);
+          const reactions = emojiMap
+            ? Array.from(emojiMap.entries()).map(([emoji, info]) => ({
+                emoji,
+                count: info.count,
+                reactedByMe: info.reactedByMe,
+              }))
+            : [];
+          return {
+            ...r,
+            reactions,
+            replyCount: replyCountByParent.get(r.id) ?? 0,
+          };
+        });
+
+        return { channel: chan, messages: enriched };
       },
     );
 
@@ -433,6 +498,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
             authorUserId: actor.userId,
             threadParentId: request.body.threadParentId ?? null,
             body: request.body.body,
+            attachments: request.body.attachments ?? [],
           })
           .returning();
 
@@ -454,14 +520,257 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
               linkUrl: `/chat?channelId=${encodeURIComponent(chan.id)}`,
             });
           }
+        } else if (request.body.body.includes("@")) {
+          const members = await deps.db
+            .select({
+              userId: workspaceMembers.userId,
+              role: workspaceMembers.role,
+              name: users.name,
+            })
+            .from(workspaceMembers)
+            .innerJoin(users, eq(workspaceMembers.userId, users.id))
+            .where(eq(workspaceMembers.workspaceId, ctx.workspaceId));
+
+          const lowerBody = request.body.body.toLowerCase();
+          for (const mem of members) {
+            if (mem.userId === actor.userId) continue;
+            if (!canAccessWorkspaceChat(mem.role)) continue;
+            const first = (mem.name.split(" ")[0] ?? mem.name).toLowerCase();
+            if (
+              lowerBody.includes(`@${mem.name.toLowerCase()}`) ||
+              (first.length >= 2 && lowerBody.includes(`@${first}`))
+            ) {
+              await deps.db.insert(notifications).values({
+                id: generateId(),
+                workspaceId: ctx.workspaceId,
+                userId: mem.userId,
+                type: "mention",
+                title: `${actor.name} mentioned you in #${chan.name}`,
+                body: request.body.body.slice(0, 140),
+                linkUrl: `/chat?channelId=${encodeURIComponent(chan.id)}`,
+              });
+            }
+          }
         }
 
         return reply.status(201).send({
           message: {
             ...created,
             authorName: actor.name,
+            reactions: [],
+            replyCount: 0,
           },
         });
+      },
+    );
+
+    app.patch(
+      "/api/v1/workspace/messages/:messageId",
+      {
+        schema: {
+          params: z.object({ messageId: z.string().min(1) }),
+          body: updateMessageSchema,
+        },
+      },
+      async (request) => {
+        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
+        const ctx = await resolveVerifiedTenantContext(
+          deps.db,
+          request,
+          actor,
+          deps.domainConfig,
+        );
+        requireActiveWritableWorkspace(ctx, CHAT_ROLES);
+
+        const [existing] = await deps.db
+          .select()
+          .from(messages)
+          .where(
+            and(
+              eq(messages.id, request.params.messageId),
+              eq(messages.workspaceId, ctx.workspaceId),
+              isNull(messages.deletedAt),
+            ),
+          )
+          .limit(1);
+        if (!existing) {
+          throw new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
+        }
+        if (existing.authorUserId !== actor.userId) {
+          throw new ApiHttpError(403, "FORBIDDEN", "You can only edit your own messages.");
+        }
+
+        const [updated] = await deps.db
+          .update(messages)
+          .set({
+            body: request.body.body,
+            editedAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .where(eq(messages.id, existing.id))
+          .returning();
+
+        return { message: updated };
+      },
+    );
+
+    app.delete(
+      "/api/v1/workspace/messages/:messageId",
+      {
+        schema: {
+          params: z.object({ messageId: z.string().min(1) }),
+        },
+      },
+      async (request) => {
+        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
+        const ctx = await resolveVerifiedTenantContext(
+          deps.db,
+          request,
+          actor,
+          deps.domainConfig,
+        );
+        requireActiveWritableWorkspace(ctx, CHAT_ROLES);
+
+        const [existing] = await deps.db
+          .select()
+          .from(messages)
+          .where(
+            and(
+              eq(messages.id, request.params.messageId),
+              eq(messages.workspaceId, ctx.workspaceId),
+              isNull(messages.deletedAt),
+            ),
+          )
+          .limit(1);
+        if (!existing) {
+          throw new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
+        }
+        if (
+          !canModerateMessage(
+            ctx.role,
+            ctx.isPlatformAdmin,
+            existing.authorUserId === actor.userId,
+          )
+        ) {
+          throw new ApiHttpError(403, "FORBIDDEN", "Cannot delete another member's message.");
+        }
+
+        await deps.db
+          .update(messages)
+          .set({ deletedAt: new Date(), updatedAt: new Date() })
+          .where(eq(messages.id, existing.id));
+
+        return { ok: true, id: existing.id };
+      },
+    );
+
+    app.post(
+      "/api/v1/workspace/messages/:messageId/reactions",
+      {
+        schema: {
+          params: z.object({ messageId: z.string().min(1) }),
+          body: toggleReactionSchema,
+        },
+      },
+      async (request) => {
+        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
+        const ctx = await resolveVerifiedTenantContext(
+          deps.db,
+          request,
+          actor,
+          deps.domainConfig,
+        );
+        requireActiveWritableWorkspace(ctx, CHAT_ROLES);
+
+        const [existingMsg] = await deps.db
+          .select({ id: messages.id })
+          .from(messages)
+          .where(
+            and(
+              eq(messages.id, request.params.messageId),
+              eq(messages.workspaceId, ctx.workspaceId),
+              isNull(messages.deletedAt),
+            ),
+          )
+          .limit(1);
+        if (!existingMsg) {
+          throw new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
+        }
+
+        const [existingReaction] = await deps.db
+          .select({ id: messageReactions.id })
+          .from(messageReactions)
+          .where(
+            and(
+              eq(messageReactions.messageId, existingMsg.id),
+              eq(messageReactions.userId, actor.userId),
+              eq(messageReactions.emoji, request.body.emoji),
+            ),
+          )
+          .limit(1);
+
+        if (existingReaction) {
+          await deps.db
+            .delete(messageReactions)
+            .where(eq(messageReactions.id, existingReaction.id));
+          return { added: false, emoji: request.body.emoji };
+        }
+
+        await deps.db.insert(messageReactions).values({
+          id: generateId(),
+          workspaceId: ctx.workspaceId,
+          messageId: existingMsg.id,
+          userId: actor.userId,
+          emoji: request.body.emoji,
+        });
+        return { added: true, emoji: request.body.emoji };
+      },
+    );
+
+    app.patch(
+      "/api/v1/workspace/messages/:messageId/pin",
+      {
+        schema: {
+          params: z.object({ messageId: z.string().min(1) }),
+          body: pinMessageSchema,
+        },
+      },
+      async (request) => {
+        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
+        const ctx = await resolveVerifiedTenantContext(
+          deps.db,
+          request,
+          actor,
+          deps.domainConfig,
+        );
+        requireActiveWritableWorkspace(ctx, CHAT_ROLES);
+        if (!canPinMessages(ctx.role, ctx.isPlatformAdmin)) {
+          throw new ApiHttpError(
+            403,
+            "FORBIDDEN",
+            "Only owners and project managers can pin messages.",
+          );
+        }
+
+        const [updated] = await deps.db
+          .update(messages)
+          .set({
+            isPinned: request.body.pinned,
+            pinnedByUserId: request.body.pinned ? actor.userId : null,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(messages.id, request.params.messageId),
+              eq(messages.workspaceId, ctx.workspaceId),
+              isNull(messages.deletedAt),
+            ),
+          )
+          .returning();
+        if (!updated) {
+          throw new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
+        }
+        return { message: updated };
       },
     );
   };

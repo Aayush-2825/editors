@@ -12,7 +12,11 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@blocknote/core": "^0.57.1",
+    "@blocknote/mantine": "^0.57.1",
+    "@blocknote/react": "^0.57.1",
     "@excalidraw/excalidraw": "^0.18.1",
+    "@hocuspocus/provider": "^4.10.0",
     "@puckeditor/core": "^0.24.2",
     "@repo/auth-client": "workspace:*",
     "@repo/shared": "workspace:*",
@@ -27,7 +31,8 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "socket.io-client": "^4.8.4",
-    "tailwind-merge": "^3.3.0"
+    "tailwind-merge": "^3.3.0",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
     "@repo/eslint-config": "workspace:*",

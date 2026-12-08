@@ -38,7 +38,7 @@ import {
 } from "@repo/ui";
 import { authClient } from "@/lib/auth-client";
 import { api, DEFAULT_AUTH_METHODS } from "@/lib/api-client";
-import { resolveHostContext } from "@/lib/tenant";
+import { buildWorkspaceOrigin, resolveHostContext } from "@/lib/tenant";
 
 type AuthMethodTab = "password" | "email-otp" | "magic-link";
 type SocialProvider = "google" | "github";
@@ -209,6 +209,20 @@ export function SignInForm({
       const me = await api.getMe();
       if (me.user.isPlatformAdmin) {
         router.push("/admin");
+      } else if (me.memberships.length === 1 && me.memberships[0]) {
+        const m = me.memberships[0];
+        const destPath = m.role === "client_reviewer" ? "/portal" : "/";
+        const targetOrigin = buildWorkspaceOrigin(
+          m.workspaceSlug,
+          window.location.origin,
+        );
+        try {
+          const { token } = await api.createAuthHandoff(m.workspaceSlug, destPath);
+          window.location.href = `${targetOrigin}/api/v1/auth/handoff/consume?token=${encodeURIComponent(token)}`;
+          return;
+        } catch {
+          router.push("/");
+        }
       } else {
         router.push("/");
       }

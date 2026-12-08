@@ -1335,29 +1335,53 @@ export const api = {
         id: string;
         kind: "workspace" | "project" | "dm";
         name: string;
+        description?: string | null;
         projectId: string | null;
       }>;
     }>("/api/v1/workspace/channels", { workspaceSlug: slug }),
   createChannel: (
-    input: { kind: "workspace" | "project"; name: string; projectId?: string },
+    input: {
+      kind: "workspace" | "project";
+      name: string;
+      description?: string;
+      projectId?: string;
+    },
     slug?: string | null,
   ) =>
-    apiRequest<{ channel: { id: string; kind: string; name: string } }>(
-      "/api/v1/workspace/channels",
-      { method: "POST", body: JSON.stringify(input), workspaceSlug: slug },
-    ),
+    apiRequest<{
+      channel: {
+        id: string;
+        kind: "workspace" | "project" | "dm";
+        name: string;
+        description?: string | null;
+        projectId: string | null;
+      };
+    }>("/api/v1/workspace/channels", {
+      method: "POST",
+      body: JSON.stringify(input),
+      workspaceSlug: slug,
+    }),
   createDm: (recipientUserId: string, slug?: string | null) =>
-    apiRequest<{ channel: { id: string; kind: string; name: string } }>(
-      "/api/v1/workspace/dms",
-      {
-        method: "POST",
-        body: JSON.stringify({ recipientUserId }),
-        workspaceSlug: slug,
-      },
-    ),
+    apiRequest<{
+      channel: {
+        id: string;
+        kind: "workspace" | "project" | "dm";
+        name: string;
+        projectId: string | null;
+      };
+    }>("/api/v1/workspace/dms", {
+      method: "POST",
+      body: JSON.stringify({ recipientUserId }),
+      workspaceSlug: slug,
+    }),
   listChannelMessages: (channelId: string, slug?: string | null) =>
     apiRequest<{
-      channel: { id: string; kind: string; name: string };
+      channel: {
+        id: string;
+        kind: "workspace" | "project" | "dm";
+        name: string;
+        description?: string | null;
+      };
       messages: Array<{
         id: string;
         channelId: string;
@@ -1365,7 +1389,21 @@ export const api = {
         authorName: string;
         threadParentId: string | null;
         body: string;
+        attachments: Array<{
+          kind: "project" | "video" | "link";
+          id?: string;
+          title: string;
+          url: string;
+        }>;
+        isPinned: boolean;
+        editedAt: string | null;
         createdAt: string;
+        reactions: Array<{
+          emoji: string;
+          count: number;
+          reactedByMe: boolean;
+        }>;
+        replyCount: number;
       }>;
     }>(`/api/v1/workspace/channels/${encodeURIComponent(channelId)}/messages`, {
       workspaceSlug: slug,
@@ -1374,6 +1412,12 @@ export const api = {
     channelId: string,
     body: string,
     threadParentId?: string,
+    attachments?: Array<{
+      kind: "project" | "video" | "link";
+      id?: string;
+      title: string;
+      url: string;
+    }>,
     slug?: string | null,
   ) =>
     apiRequest<{
@@ -1384,13 +1428,51 @@ export const api = {
         authorName: string;
         threadParentId: string | null;
         body: string;
+        attachments: Array<{
+          kind: "project" | "video" | "link";
+          id?: string;
+          title: string;
+          url: string;
+        }>;
+        isPinned: boolean;
+        editedAt: string | null;
         createdAt: string;
+        reactions: Array<{
+          emoji: string;
+          count: number;
+          reactedByMe: boolean;
+        }>;
+        replyCount: number;
       };
     }>(`/api/v1/workspace/channels/${encodeURIComponent(channelId)}/messages`, {
       method: "POST",
-      body: JSON.stringify({ body, threadParentId }),
+      body: JSON.stringify({ body, threadParentId, attachments }),
       workspaceSlug: slug,
     }),
+  updateChatMessage: (messageId: string, body: string, slug?: string | null) =>
+    apiRequest<{ message: { id: string; body: string; editedAt: string } }>(
+      `/api/v1/workspace/messages/${encodeURIComponent(messageId)}`,
+      { method: "PATCH", body: JSON.stringify({ body }), workspaceSlug: slug },
+    ),
+  deleteChatMessage: (messageId: string, slug?: string | null) =>
+    apiRequest<{ ok: boolean; id: string }>(
+      `/api/v1/workspace/messages/${encodeURIComponent(messageId)}`,
+      { method: "DELETE", workspaceSlug: slug },
+    ),
+  toggleMessageReaction: (
+    messageId: string,
+    emoji: string,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ added: boolean; emoji: string }>(
+      `/api/v1/workspace/messages/${encodeURIComponent(messageId)}/reactions`,
+      { method: "POST", body: JSON.stringify({ emoji }), workspaceSlug: slug },
+    ),
+  pinChatMessage: (messageId: string, pinned: boolean, slug?: string | null) =>
+    apiRequest<{ message: { id: string; isPinned: boolean } }>(
+      `/api/v1/workspace/messages/${encodeURIComponent(messageId)}/pin`,
+      { method: "PATCH", body: JSON.stringify({ pinned }), workspaceSlug: slug },
+    ),
   listNotifications: (slug?: string | null) =>
     apiRequest<{
       notifications: Array<{
@@ -1418,4 +1500,166 @@ export const api = {
     }>(`/api/v1/workspace/search?q=${encodeURIComponent(q)}`, {
       workspaceSlug: slug,
     }),
+  createAuthHandoff: (targetSlug: string, redirectPath?: string) =>
+    apiRequest<{ token: string; targetSlug: string }>("/api/v1/auth/handoff", {
+      method: "POST",
+      body: JSON.stringify({ targetSlug, redirectPath }),
+    }),
+  // Phase 6: Collaborative Scripting & Idea Conversion
+  listScripts: (slug?: string | null) =>
+    apiRequest<{
+      scripts: Array<{
+        id: string;
+        title: string;
+        projectId: string | null;
+        visibility: "workspace" | "project" | "restricted";
+        approvalStatus: "draft" | "in_review" | "approved";
+        convertedProjectId: string | null;
+        createdByUserId: string | null;
+        updatedAt: string;
+      }>;
+    }>("/api/v1/workspace/scripts", { workspaceSlug: slug }),
+  createScript: (
+    input: {
+      title: string;
+      projectId?: string | null;
+      visibility?: "workspace" | "project" | "restricted";
+      allowedUserIds?: string[];
+      plainText?: string;
+    },
+    slug?: string | null,
+  ) =>
+    apiRequest<{
+      script: {
+        id: string;
+        title: string;
+        visibility: "workspace" | "project" | "restricted";
+        approvalStatus: "draft" | "in_review" | "approved";
+      };
+    }>("/api/v1/workspace/scripts", {
+      method: "POST",
+      body: JSON.stringify(input),
+      workspaceSlug: slug,
+    }),
+  getScript: (scriptId: string, slug?: string | null) =>
+    apiRequest<{
+      script: {
+        id: string;
+        title: string;
+        projectId: string | null;
+        visibility: "workspace" | "project" | "restricted";
+        approvalStatus: "draft" | "in_review" | "approved";
+        yjsState: string | null;
+        plainText: string;
+        allowedUserIds: string[];
+        convertedProjectId: string | null;
+        createdByUserId: string | null;
+        updatedAt: string;
+      };
+      versions: Array<{
+        id: string;
+        versionNumber: number;
+        label: string;
+        reason: string;
+        createdAt: string;
+      }>;
+      comments: Array<{
+        id: string;
+        blockId: string;
+        authorUserId: string;
+        authorName: string;
+        body: string;
+        resolvedAt: string | null;
+        createdAt: string;
+      }>;
+      approvals: Array<{
+        id: string;
+        decision: string;
+        note: string | null;
+        createdAt: string;
+      }>;
+    }>(`/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}`, {
+      workspaceSlug: slug,
+    }),
+  updateScript: (
+    scriptId: string,
+    input: {
+      title?: string;
+      visibility?: "workspace" | "project" | "restricted";
+      allowedUserIds?: string[];
+      yjsState?: string;
+      plainText?: string;
+      approvalStatus?: "draft" | "in_review" | "approved";
+    },
+    slug?: string | null,
+  ) =>
+    apiRequest<{ script: { id: string; title: string; approvalStatus: string } }>(
+      `/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}`,
+      { method: "PATCH", body: JSON.stringify(input), workspaceSlug: slug },
+    ),
+  createScriptVersion: (
+    scriptId: string,
+    label: string,
+    reason: "manual" | "auto" | "approval" | "restore" = "manual",
+    slug?: string | null,
+  ) =>
+    apiRequest<{ version: { id: string; versionNumber: number; label: string } }>(
+      `/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}/versions`,
+      {
+        method: "POST",
+        body: JSON.stringify({ label, reason }),
+        workspaceSlug: slug,
+      },
+    ),
+  restoreScriptVersion: (
+    scriptId: string,
+    versionId: string,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ script: { id: string; plainText: string; yjsState: string | null } }>(
+      `/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}/versions/${encodeURIComponent(versionId)}/restore`,
+      { method: "POST", body: "{}", workspaceSlug: slug },
+    ),
+  createScriptComment: (
+    scriptId: string,
+    blockId: string,
+    body: string,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ comment: { id: string; blockId: string; body: string } }>(
+      `/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}/comments`,
+      { method: "POST", body: JSON.stringify({ blockId, body }), workspaceSlug: slug },
+    ),
+  resolveScriptComment: (
+    scriptId: string,
+    commentId: string,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ ok: boolean }>(
+      `/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}/comments/${encodeURIComponent(commentId)}/resolve`,
+      { method: "PATCH", body: "{}", workspaceSlug: slug },
+    ),
+  approveScript: (
+    scriptId: string,
+    decision: "approved" | "changes_requested",
+    note?: string,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ script: { id: string; approvalStatus: string } }>(
+      `/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}/approve`,
+      { method: "POST", body: JSON.stringify({ decision, note }), workspaceSlug: slug },
+    ),
+  convertScriptToProject: (
+    scriptId: string,
+    input: {
+      projectName?: string;
+      idempotencyKey: string;
+      sectionTitles?: string[];
+    },
+    slug?: string | null,
+  ) =>
+    apiRequest<{ project: { id: string; name: string }; tasksCreated: number }>(
+      `/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}/convert-to-project`,
+      { method: "POST", body: JSON.stringify(input), workspaceSlug: slug },
+    ),
 };

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { AppAuth } from "@repo/auth";
 import {
   and,
@@ -15,6 +16,8 @@ import {
 } from "@repo/db";
 import { consentRecordSchema } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import type { Redis } from "ioredis";
+import { z } from "zod";
 import {
   extractTenantSlugFromHost,
   extractTenantSlugFromOrigin,
@@ -31,6 +34,7 @@ export interface MeRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
+  redis?: Redis;
 }
 
 export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
@@ -244,6 +248,150 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
       async (request, reply) => {
         const record = await handleRecordConsent(request);
         return reply.status(201).send({ consent: record });
+      },
+    );
+
+    const memoryHandoffs = new Map<string, { payload: string; expiresAt: number }>();
+
+    app.post(
+      "/api/v1/auth/handoff",
+      {
+        schema: {
+          body: z.object({
+            targetSlug: z.string().min(1).max(64),
+            redirectPath: z.string().max(256).optional(),
+          }),
+        },
+      },
+      async (request) => {
+        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
+        const targetSlug = request.body.targetSlug.trim().toLowerCase();
+        const ws = await getWorkspaceBySlug(deps.db, targetSlug);
+        if (!ws) {
+          throw new ApiHttpError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
+        }
+
+        if (!actor.isPlatformAdmin) {
+          const [member] = await deps.db
+            .select({ id: workspaceMembers.id })
+            .from(workspaceMembers)
+            .where(
+              and(
+                eq(workspaceMembers.workspaceId, ws.id),
+                eq(workspaceMembers.userId, actor.userId),
+              ),
+            )
+            .limit(1);
+          if (!member) {
+            throw new ApiHttpError(403, "FORBIDDEN", "Not a member of this workspace.");
+          }
+        }
+
+        const rawCookie = request.headers.cookie ?? "";
+        const cookiePairs = rawCookie
+          .split(";")
+          .map((part) => part.trim())
+          .filter((part) => {
+            const eqIdx = part.indexOf("=");
+            if (eqIdx <= 0) return false;
+            const name = part.slice(0, eqIdx).trim();
+            return (
+              name === "better-auth.session_token" ||
+              name === "better-auth.session_data" ||
+              name === "__Secure-better-auth.session_token" ||
+              name === "__Secure-better-auth.session_data"
+            );
+          });
+
+        if (cookiePairs.length === 0) {
+          throw new ApiHttpError(401, "SESSION_COOKIE_MISSING", "Session cookie required for handoff.");
+        }
+
+        const safeRedirect =
+          request.body.redirectPath &&
+          request.body.redirectPath.startsWith("/") &&
+          !request.body.redirectPath.startsWith("//")
+            ? request.body.redirectPath
+            : "/";
+
+        const token = randomBytes(24).toString("hex");
+        const payload = JSON.stringify({
+          cookiePairs,
+          targetSlug,
+          redirectPath: safeRedirect,
+          userId: actor.userId,
+        });
+
+        if (deps.redis) {
+          await deps.redis.set(`auth:handoff:${token}`, payload, "EX", 60);
+        } else {
+          memoryHandoffs.set(token, { payload, expiresAt: Date.now() + 60_000 });
+        }
+
+        return { token, targetSlug };
+      },
+    );
+
+    app.get(
+      "/api/v1/auth/handoff/consume",
+      {
+        schema: {
+          querystring: z.object({
+            token: z.string().min(10).max(128),
+          }),
+        },
+      },
+      async (request, reply) => {
+        const key = `auth:handoff:${request.query.token}`;
+        let rawPayload: string | null = null;
+
+        if (deps.redis) {
+          rawPayload = await deps.redis.get(key);
+          if (rawPayload) {
+            await deps.redis.del(key);
+          }
+        } else {
+          const entry = memoryHandoffs.get(request.query.token);
+          memoryHandoffs.delete(request.query.token);
+          if (entry && entry.expiresAt > Date.now()) {
+            rawPayload = entry.payload;
+          }
+        }
+
+        if (!rawPayload) {
+          throw new ApiHttpError(401, "HANDOFF_EXPIRED", "Session handoff expired or already used.");
+        }
+
+        const parsed = JSON.parse(rawPayload) as {
+          cookiePairs: string[];
+          targetSlug: string;
+          redirectPath: string;
+        };
+
+        const forwardedHost = request.headers["x-forwarded-host"];
+        const hostHeader =
+          (typeof forwardedHost === "string"
+            ? forwardedHost.split(",")[0]?.trim()
+            : undefined) ?? request.headers.host;
+        const currentSlug = extractTenantSlugFromHost(hostHeader, deps.domainConfig.rootDomain);
+        if (currentSlug && currentSlug !== parsed.targetSlug) {
+          throw new ApiHttpError(403, "HANDOFF_HOST_MISMATCH", "Handoff token does not match workspace host.");
+        }
+
+        const forwardedProto = request.headers["x-forwarded-proto"];
+        const isHttps =
+          (typeof forwardedProto === "string" && forwardedProto.split(",")[0]?.trim() === "https") ||
+          request.protocol === "https";
+
+        const setCookies = parsed.cookiePairs.map(
+          (pair) =>
+            `${pair}; Path=/; HttpOnly; SameSite=Lax${isHttps ? "; Secure" : ""}`,
+        );
+        reply.header("set-cookie", setCookies);
+        return reply
+          .status(302)
+          .header("location", parsed.redirectPath || "/")
+          .send();
       },
     );
   };

@@ -33,6 +33,7 @@ import { createPayoutRoutes } from "./routes/payouts.js";
 import { createPlatformRoutes } from "./routes/platform.js";
 import { createProjectFolderRoutes } from "./routes/project-folders.js";
 import { createProjectRoutes } from "./routes/projects.js";
+import { createScriptRoutes } from "./routes/scripts.js";
 import { createSearchRoutes } from "./routes/search.js";
 import { createShareLinkRoutes } from "./routes/share-links.js";
 import { createTaskRoutes } from "./routes/tasks.js";
@@ -252,6 +253,7 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
+      redis: deps.redis,
     }),
   );
 
@@ -352,6 +354,14 @@ export async function buildApiServer(
 
   await app.register(
     createSearchRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+    }),
+  );
+
+  await app.register(
+    createScriptRoutes({
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,

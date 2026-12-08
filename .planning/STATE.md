@@ -1,7 +1,7 @@
 # Current Execution State
 
-**Active Phase:** Phase 5 Complete & Verified *(Ready for Phase 6 / Gate 3)*  
-**Status:** Completed bug fixes & RBAC hardening (`ALREADY_WORKSPACE_MEMBER` 409 on invite creation, `clientDownloadEnabled` per-version download toggle, tenant-scoped sign-in toast, dark `/share/[token]` states, `/admin` attention queue, `/team` cleanup), applied `.planning/DESIGN.md` layouts to Agency Owner, Project Manager, Scriptwriter, and Platform Admin, created root `AGENTS.md` and `CLAUDE.md`, and implemented Phase 5 (Socket.IO realtime chat, DM policy, hybrid notifications, activity feed, and Postgres FTS search). Verified across all 13 workspace packages (`turbo boundaries`, `build`, `check-types`, `lint`, `test`) and Playwright visual checks (`1440x900` & `390x844`).  
+**Active Phase:** Phase 6 Complete & Verified *(Gate 2 Ready -> Next: Phase 7)*  
+**Status:** Fixed multi-tenant cross-host login handoff (`POST /api/v1/auth/handoff` + `GET /api/v1/auth/handoff/consume`) and control-plane `"Admin"` visibility, upgraded `/chat` with Discord-like features (categories, presence, threads, reactions, pins, edit/delete, `@mentions`, project attachments) and strict RBAC, and implemented Phase 6 (Collaborative Scripting with Yjs + Hocuspocus `/yjs`, 3-tier visibility, version history, block comments, approvals, and idempotent Idea → Project conversion). Verified across all 13 packages (`turbo boundaries`, `build`, `check-types`, `lint`, `test`: 10 API test files / 34 tests) and Playwright browser checks (`1440x900` & `390x844`).  
 **Framework Scaffolding Lock:** Phase 1 packages are implemented and verified (`next`, `react`, `tailwindcss`, `@tanstack/react-query`, `fastify`, `zod`, `drizzle-orm`, `better-auth`, `ioredis`, `bullmq`, `nodemailer`, `eslint`, `vitest`).
 
 ---
@@ -53,8 +53,13 @@
 - **Fastify API (`@repo/api`):** Added `routes/chat.ts`, `routes/notifications.ts`, and `routes/search.ts` (`/channels`, `/dms`, `/notifications`, `/notification-preferences`, `/activity`, `/search`, `/api/v1/notifications/unsubscribe/:token`) plus `phase5.integration.test.ts`.
 - **Control Room UI (`@repo/web`):** Added `/chat` (Socket.IO live messaging + DM starter), `Chat` nav rail item (internal roles only), and top-bar `Search workspace` dialog.
 
+## Completed in Phase 6 (Implemented & Verified)
+- **Multi-Tenant Login Handoff & Control-Plane UX:** Added Redis-backed single-use `POST /api/v1/auth/handoff` and `GET /api/v1/auth/handoff/consume` (`apps/api/src/routes/me.ts`), auto-handoff on sign-in for single-workspace non-admin users (`sign-in-form.tsx`), handoff on workspace switcher/cards (`AppStudioFrame`, `WorkspaceHomeClient`), and hid `"Admin"` from non-platform-admins.
+- **Discord-Like Chat & RBAC:** Added `message_reactions`, `channels.description`, `messages.attachments`, `isPinned`, `editedAt`, presence tracking (`presence:update`), `@mention` notifications, thread drawer, emoji reactions, and owner/PM channel/pin/moderation RBAC.
+- **Collaborative Scripting & Idea Conversion:** Added `scripts`, `script_versions`, `script_comments`, `script_approvals`, and `outbox_events` (`packages/db`), `Hocuspocus` `/yjs` server (`apps/realtime`), `/api/v1/workspace/scripts` + `convert-to-project` (`apps/api/src/routes/scripts.ts`), and `/scripts` + `/scripts/[scriptId]` UI (`apps/web`). Confirmed zero GPL-3.0 `@blocknote/xl-*` dependencies.
+
 ## Immediate Next Step
-1. Proceed to Phase 6 (Billing & Plan Enforcement) or Phase 7 (Production Hardening & Launch) per `.planning/ROADMAP.md`.
+1. Proceed to Phase 7 (Storage Metering, Automated Billing, Grace Period & Production Hardening) per `.planning/ROADMAP.md`.
 
 ## Blockers
 - None (`minio/minio:latest` pull denied on Docker Hub in Compose; MinIO is not used until Phase 3).

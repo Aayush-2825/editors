@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Building2Icon,
+  FileTextIcon,
   FolderKanbanIcon,
   HomeIcon,
   MessageSquareIcon,
@@ -13,7 +14,12 @@ import {
   UsersIcon,
   WalletIcon,
 } from "lucide-react";
-import { canAccessWorkspaceChat, canViewPayouts, type WorkspaceRole } from "@repo/shared";
+import {
+  canAccessScriptsArea,
+  canAccessWorkspaceChat,
+  canViewPayouts,
+  type WorkspaceRole,
+} from "@repo/shared";
 import { hasClientRoleHint } from "@repo/auth-client";
 import {
   Button,
@@ -122,14 +128,18 @@ export function AppStudioFrame({
             icon: HomeIcon,
             active: pathname === "/",
           },
-          {
-            id: "admin",
-            label: "Admin",
-            shortLabel: "Admin",
-            href: "/admin",
-            icon: Building2Icon,
-            active: pathname.startsWith("/admin"),
-          },
+          ...(isPlatformAdmin || role === "platform_admin"
+            ? [
+                {
+                  id: "admin",
+                  label: "Admin",
+                  shortLabel: "Admin",
+                  href: "/admin",
+                  icon: Building2Icon,
+                  active: pathname.startsWith("/admin"),
+                } satisfies StudioNavItem,
+              ]
+            : []),
           {
             id: "security",
             label: "Security",
@@ -166,6 +176,18 @@ export function AppStudioFrame({
                   href: "/payouts",
                   icon: WalletIcon,
                   active: pathname.startsWith("/payouts"),
+                } satisfies StudioNavItem,
+              ]
+            : []),
+          ...(canAccessScriptsArea(role, isPlatformAdmin)
+            ? [
+                {
+                  id: "scripts",
+                  label: "Scripts",
+                  shortLabel: "Scripts",
+                  href: "/scripts",
+                  icon: FileTextIcon,
+                  active: pathname.startsWith("/scripts"),
                 } satisfies StudioNavItem,
               ]
             : []),
@@ -222,13 +244,18 @@ export function AppStudioFrame({
     name: m.workspaceName,
     slug: m.workspaceSlug,
     active: m.workspaceName === workspaceName,
-    onSelect: () => {
+    onSelect: async () => {
       const targetOrigin = buildWorkspaceOrigin(
         m.workspaceSlug,
         window.location.origin,
       );
       const destPath = m.role === "client_reviewer" ? "/portal" : "/";
-      window.location.href = `${targetOrigin}${destPath}`;
+      try {
+        const { token } = await api.createAuthHandoff(m.workspaceSlug, destPath);
+        window.location.href = `${targetOrigin}/api/v1/auth/handoff/consume?token=${encodeURIComponent(token)}`;
+      } catch {
+        window.location.href = `${targetOrigin}${destPath}`;
+      }
     },
   }));
 

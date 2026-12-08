@@ -175,6 +175,20 @@ export function WorkspaceHomeClient({
     day: "numeric",
   }).format(new Date());
 
+  const openWorkspaceWithHandoff = React.useCallback(
+    async (slug: string, destPath = "/") => {
+      if (typeof window === "undefined") return;
+      const targetOrigin = buildWorkspaceOrigin(slug, window.location.origin);
+      try {
+        const { token } = await api.createAuthHandoff(slug, destPath);
+        window.location.href = `${targetOrigin}/api/v1/auth/handoff/consume?token=${encodeURIComponent(token)}`;
+      } catch {
+        window.location.href = `${targetOrigin}${destPath}`;
+      }
+    },
+    [],
+  );
+
   // Tenant Studio Home
   if (mode === "tenant" && tenantSlug) {
     if (loading) {
@@ -417,21 +431,18 @@ export function WorkspaceHomeClient({
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {platformWorkspaces.map((ws) => {
               const clip = getClipColor(ws.id);
-              const targetOrigin =
-                typeof window !== "undefined"
-                  ? buildWorkspaceOrigin(ws.slug, window.location.origin)
-                  : `https://${ws.slug}`;
               return (
-                <a
+                <button
+                  type="button"
                   key={ws.id}
-                  href={`${targetOrigin}/`}
+                  onClick={() => void openWorkspaceWithHandoff(ws.slug, "/")}
                   style={{
                     borderLeftWidth: "3px",
                     borderLeftColor: clip.hex,
                   }}
-                  className="flex flex-col justify-between gap-5 rounded-lg border border-border bg-card p-6 transition-colors hover:bg-secondary/60"
+                  className="flex flex-col justify-between gap-5 rounded-lg border border-border bg-card p-6 text-left transition-colors hover:bg-secondary/60"
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex w-full items-start justify-between gap-2">
                     <h2 className="truncate text-heading text-foreground">
                       {ws.name}
                     </h2>
@@ -445,14 +456,14 @@ export function WorkspaceHomeClient({
                       }
                     />
                   </div>
-                  <div className="flex items-center justify-between text-caption text-muted-foreground">
+                  <div className="flex w-full items-center justify-between text-caption text-muted-foreground">
                     <span>
                       <CountNumeral value={ws.memberCount} className="text-foreground" />{" "}
                       {ws.memberCount === 1 ? "member" : "members"}
                     </span>
                     <ExternalLinkIcon className="size-4 stroke-[1.5]" />
                   </div>
-                </a>
+                </button>
               );
             })}
           </div>
@@ -479,21 +490,18 @@ export function WorkspaceHomeClient({
             {me.memberships.map((m) => {
               const clip = getClipColor(m.workspaceId);
               const path = m.role === "client_reviewer" ? "/portal" : "/";
-              const targetOrigin =
-                typeof window !== "undefined"
-                  ? buildWorkspaceOrigin(m.workspaceSlug, window.location.origin)
-                  : `https://${m.workspaceSlug}`;
               return (
-                <a
+                <button
+                  type="button"
                   key={m.id}
-                  href={`${targetOrigin}${path}`}
+                  onClick={() => void openWorkspaceWithHandoff(m.workspaceSlug, path)}
                   style={{
                     borderLeftWidth: "3px",
                     borderLeftColor: clip.hex,
                   }}
-                  className="flex flex-col justify-between gap-5 rounded-lg border border-border bg-card p-6 transition-colors hover:bg-secondary/60"
+                  className="flex flex-col justify-between gap-5 rounded-lg border border-border bg-card p-6 text-left transition-colors hover:bg-secondary/60"
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex w-full items-start justify-between gap-2">
                     <h2 className="truncate text-heading text-foreground">
                       {m.workspaceName}
                     </h2>
@@ -507,14 +515,14 @@ export function WorkspaceHomeClient({
                       }
                     />
                   </div>
-                  <div className="flex items-center justify-between text-caption text-muted-foreground">
+                  <div className="flex w-full items-center justify-between text-caption text-muted-foreground">
                     <span className="inline-flex items-center gap-2">
                       <RoleGlyph role={m.role} />
                       <span>{formatRoleLabel(m.role)}</span>
                     </span>
                     <ExternalLinkIcon className="size-4 stroke-[1.5]" />
                   </div>
-                </a>
+                </button>
               );
             })}
           </div>
