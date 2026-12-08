@@ -1,8 +1,77 @@
 "use client";
 
 import * as React from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import { Toaster } from "@repo/ui";
+import {
+  api,
+  type MeResponse,
+  type WorkspaceCurrentResponse,
+} from "@/lib/api-client";
+import { hasActiveSession } from "@/lib/auth-client";
+import { resolveHostContext } from "@/lib/tenant";
+
+interface WorkspaceSessionContextValue {
+  currentWorkspace: WorkspaceCurrentResponse | null;
+  me: MeResponse | null;
+}
+
+const WorkspaceSessionContext =
+  React.createContext<WorkspaceSessionContextValue | null>(null);
+
+export function useWorkspaceSession(): WorkspaceSessionContextValue | null {
+  return React.useContext(WorkspaceSessionContext);
+}
+
+function WorkspaceSessionProvider({ children }: { children: React.ReactNode }) {
+  const hostCtx = React.useMemo(() => {
+    if (typeof window === "undefined") {
+      return { mode: "control-plane" as const, slug: null };
+    }
+    return resolveHostContext(window.location.host);
+  }, []);
+
+  const { data: sessionActive } = useQuery({
+    queryKey: ["auth-session-active", hostCtx.slug ?? "control"],
+    queryFn: () => hasActiveSession(),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const { data: meData } = useQuery({
+    queryKey: ["me", hostCtx.slug ?? "control"],
+    queryFn: () => api.getMe(),
+    enabled: Boolean(sessionActive),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const { data: currentWs } = useQuery({
+    queryKey: ["workspace-current", hostCtx.slug],
+    queryFn: () => api.getCurrentWorkspace(hostCtx.slug!),
+    enabled: Boolean(sessionActive && hostCtx.mode === "tenant" && hostCtx.slug),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const value = React.useMemo<WorkspaceSessionContextValue>(
+    () => ({
+      currentWorkspace: currentWs ?? null,
+      me: meData ?? null,
+    }),
+    [currentWs, meData],
+  );
+
+  return (
+    <WorkspaceSessionContext.Provider value={value}>
+      {children}
+    </WorkspaceSessionContext.Provider>
+  );
+}
 
 export function AppProviders({ children }: { children: React.ReactNode }) {
   const [queryClient] = React.useState(
@@ -10,7 +79,8 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       new QueryClient({
         defaultOptions: {
           queries: {
-            staleTime: 20_000,
+            staleTime: 60_000,
+            gcTime: 5 * 60_000,
             retry: 1,
             refetchOnWindowFocus: false,
           },
@@ -20,13 +90,15 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      {children}
-      <Toaster
-        position="bottom-right"
-        offset={{ bottom: 24, right: 24 }}
-        mobileOffset={{ bottom: 88, left: 16, right: 16 }}
-        closeButton
-      />
+      <WorkspaceSessionProvider>
+        {children}
+        <Toaster
+          position="bottom-right"
+          offset={{ bottom: 24, right: 24 }}
+          mobileOffset={{ bottom: 88, left: 16, right: 16 }}
+          closeButton
+        />
+      </WorkspaceSessionProvider>
     </QueryClientProvider>
   );
 }

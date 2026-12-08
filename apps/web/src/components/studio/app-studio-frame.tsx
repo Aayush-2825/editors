@@ -39,6 +39,7 @@ import {
 } from "@repo/ui";
 import { api, type MeResponse } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
+import { useWorkspaceSession } from "@/components/providers";
 import { buildControlPlaneOrigin, buildWorkspaceOrigin } from "@/lib/tenant";
 
 export interface AppStudioFrameMembership {
@@ -81,6 +82,7 @@ export function AppStudioFrame({
 }: AppStudioFrameProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const sessionCtx = useWorkspaceSession();
   const [fetchedMemberships, setFetchedMemberships] = React.useState<
     MeResponse["memberships"]
   >([]);
@@ -90,8 +92,43 @@ export function AppStudioFrame({
     ReturnType<typeof api.searchWorkspace>
   > | null>(null);
 
+  const effectiveWorkspaceName =
+    mode === "tenant" &&
+    (!workspaceName ||
+      workspaceName === "Studio" ||
+      workspaceName === "Codec Studio")
+      ? (sessionCtx?.currentWorkspace?.workspace.name ?? workspaceName)
+      : workspaceName;
+  const effectiveWorkspaceStatus =
+    workspaceStatus ?? sessionCtx?.currentWorkspace?.workspace.status;
+  const effectiveUser =
+    user ??
+    (mode === "tenant" && sessionCtx?.currentWorkspace
+      ? {
+          name: sessionCtx.currentWorkspace.actor.name,
+          email: sessionCtx.currentWorkspace.actor.email,
+          role: sessionCtx.currentWorkspace.actor.role ?? undefined,
+        }
+      : sessionCtx?.me
+        ? {
+            name: sessionCtx.me.user.name,
+            email: sessionCtx.me.user.email,
+            role: sessionCtx.me.user.isPlatformAdmin
+              ? ("platform_admin" as const)
+              : undefined,
+          }
+        : null);
+  const effectiveIsPlatformAdmin =
+    isPlatformAdmin ||
+    Boolean(
+      sessionCtx?.currentWorkspace?.actor.isPlatformAdmin ||
+        sessionCtx?.me?.user.isPlatformAdmin,
+    );
+
   React.useEffect(() => {
-    if (!user || propMemberships !== undefined) return;
+    if (!effectiveUser || propMemberships !== undefined || sessionCtx?.me) {
+      return;
+    }
     let active = true;
     hasActiveSession()
       .then((signedIn) => {
@@ -106,11 +143,12 @@ export function AppStudioFrame({
     return () => {
       active = false;
     };
-  }, [user, propMemberships]);
+  }, [effectiveUser, propMemberships, sessionCtx?.me]);
 
-  const memberships = propMemberships ?? fetchedMemberships;
+  const memberships =
+    propMemberships ?? sessionCtx?.me?.memberships ?? fetchedMemberships;
 
-  const role: WorkspaceRole | null = user?.role ?? null;
+  const role: WorkspaceRole | null = effectiveUser?.role ?? null;
   const canManageTeam = hasClientRoleHint(role, [
     "platform_admin",
     "agency_owner",
@@ -128,7 +166,7 @@ export function AppStudioFrame({
             icon: HomeIcon,
             active: pathname === "/",
           },
-          ...(isPlatformAdmin || role === "platform_admin"
+          ...(effectiveIsPlatformAdmin || role === "platform_admin"
             ? [
                 {
                   id: "admin",
@@ -179,7 +217,7 @@ export function AppStudioFrame({
                 } satisfies StudioNavItem,
               ]
             : []),
-          ...(canAccessScriptsArea(role, isPlatformAdmin)
+          ...(canAccessScriptsArea(role, effectiveIsPlatformAdmin)
             ? [
                 {
                   id: "scripts",
@@ -224,7 +262,7 @@ export function AppStudioFrame({
             active: pathname.startsWith("/settings"),
             section: "utility",
           },
-          ...(isPlatformAdmin || role === "platform_admin"
+          ...(effectiveIsPlatformAdmin || role === "platform_admin"
             ? [
                 {
                   id: "platform-admin",
@@ -243,7 +281,7 @@ export function AppStudioFrame({
     id: m.id,
     name: m.workspaceName,
     slug: m.workspaceSlug,
-    active: m.workspaceName === workspaceName,
+    active: m.workspaceName === effectiveWorkspaceName,
     onSelect: async () => {
       const targetOrigin = buildWorkspaceOrigin(
         m.workspaceSlug,
@@ -272,12 +310,12 @@ export function AppStudioFrame({
 
   return (
     <StudioShell
-      workspaceName={workspaceName}
-      workspaceStatus={workspaceStatus}
+      workspaceName={effectiveWorkspaceName}
+      workspaceStatus={effectiveWorkspaceStatus}
       pageTitle={pageTitle}
       navItems={navItems}
       breadcrumbs={breadcrumbs}
-      user={user}
+      user={effectiveUser}
       workspaceOptions={workspaceOptions}
       onSwitchControlPlane={
         mode === "tenant"

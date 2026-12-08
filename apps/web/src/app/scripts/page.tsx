@@ -2,7 +2,16 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { FileTextIcon, LockIcon, PlusIcon, UsersIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  CheckCircle2Icon,
+  FileTextIcon,
+  FolderKanbanIcon,
+  GlobeIcon,
+  LockIcon,
+  PlusIcon,
+  SearchIcon,
+} from "lucide-react";
 import { canCreateScript, type ScriptVisibility } from "@repo/shared";
 import {
   Badge,
@@ -12,6 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
+  Skeleton,
   toast,
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
@@ -23,12 +33,15 @@ import {
 } from "@/lib/api-client";
 
 type ScriptRow = Awaited<ReturnType<typeof api.listScripts>>["scripts"][number];
+type FilterTab = "all" | "workspace" | "project" | "restricted" | "approved";
 
 export default function ScriptsPage() {
   const [current, setCurrent] = React.useState<WorkspaceCurrentResponse | null>(null);
   const [scripts, setScripts] = React.useState<ScriptRow[]>([]);
   const [projects, setProjects] = React.useState<WorkspaceProjectRow[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const [filter, setFilter] = React.useState<FilterTab>("all");
+  const [search, setSearch] = React.useState("");
 
   const [createOpen, setCreateOpen] = React.useState(false);
   const [title, setTitle] = React.useState("");
@@ -100,6 +113,23 @@ export default function ScriptsPage() {
     }
   };
 
+  const filteredScripts = scripts.filter((s) => {
+    if (filter === "approved" && s.approvalStatus !== "approved") return false;
+    if (
+      (filter === "workspace" || filter === "project" || filter === "restricted") &&
+      s.visibility !== filter
+    ) {
+      return false;
+    }
+    if (search.trim()) {
+      return s.title.toLowerCase().includes(search.trim().toLowerCase());
+    }
+    return true;
+  });
+
+  const approvedCount = scripts.filter((s) => s.approvalStatus === "approved").length;
+  const convertedCount = scripts.filter((s) => Boolean(s.convertedProjectId)).length;
+
   return (
     <AppStudioFrame
       mode="tenant"
@@ -127,61 +157,143 @@ export default function ScriptsPage() {
       }
     >
       <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-sm text-muted-foreground">
-            Collaborative scripts, outlines, and ideas with 3-tier visibility.
-          </p>
-          <Badge variant="secondary">{scripts.length} scripts</Badge>
+        {/* Studio Summary & Controls */}
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div className="rounded-2xl border border-border bg-[#141417] p-4">
+            <p className="text-xs text-muted-foreground">Total scripts</p>
+            <p className="mt-1 font-mono text-2xl font-semibold text-foreground">
+              {scripts.length}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-border bg-[#141417] p-4">
+            <p className="text-xs text-muted-foreground">Approved scripts</p>
+            <p className="mt-1 font-mono text-2xl font-semibold text-emerald-400">
+              {approvedCount}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-border bg-[#141417] p-4">
+            <p className="text-xs text-muted-foreground">Converted to projects</p>
+            <p className="mt-1 font-mono text-2xl font-semibold text-[#FACC15]">
+              {convertedCount}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: "all", label: "All" },
+                { id: "workspace", label: "Workspace" },
+                { id: "project", label: "Project" },
+                { id: "restricted", label: "Restricted" },
+                { id: "approved", label: "Approved" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilter(tab.id)}
+                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                  filter === tab.id
+                    ? "border-[#FACC15]/50 bg-[#FACC15]/15 text-[#FACC15]"
+                    : "border-border bg-[#141417] text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter scripts..."
+              className="h-9 pl-8 text-xs"
+            />
+          </div>
         </div>
 
         {loading ? (
-          <p className="text-sm text-muted-foreground">Loading scripts…</p>
-        ) : scripts.length === 0 ? (
-          <div className="rounded-2xl border border-border bg-[#141417] p-8 text-center">
-            <FileTextIcon className="mx-auto mb-3 size-8 text-muted-foreground" />
-            <p className="text-sm font-medium text-foreground">No scripts yet</p>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <Skeleton className="h-36 rounded-2xl" />
+            <Skeleton className="h-36 rounded-2xl" />
+            <Skeleton className="h-36 rounded-2xl" />
+          </div>
+        ) : filteredScripts.length === 0 ? (
+          <div className="rounded-2xl border border-border bg-[#141417] p-10 text-center">
+            <FileTextIcon className="mx-auto mb-3 size-9 text-muted-foreground" />
+            <p className="text-sm font-medium text-foreground">
+              {scripts.length === 0 ? "No scripts yet" : "No matching scripts"}
+            </p>
             <p className="mt-1 text-xs text-muted-foreground">
               {canCreate
-                ? "Create your first collaborative script or video idea."
-                : "Scripts shared with you or your projects will appear here."}
+                ? "Start a collaborative BlockNote script with production sections, video embeds, and real-time Yjs sync."
+                : "Scripts shared with you or your assigned projects will appear here."}
             </p>
+            {canCreate ? (
+              <Button
+                variant="brand"
+                size="sm"
+                className="mt-4"
+                onClick={() => setCreateOpen(true)}
+              >
+                <PlusIcon className="size-4" />
+                <span>Create first script</span>
+              </Button>
+            ) : null}
           </div>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {scripts.map((s) => (
+            {filteredScripts.map((s) => (
               <Link
                 key={s.id}
                 href={`/scripts/${encodeURIComponent(s.id)}`}
-                className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-[#141417] p-5 transition-colors hover:bg-secondary/40"
+                className="group flex flex-col justify-between gap-4 rounded-2xl border border-border bg-[#141417] p-5 transition-colors hover:border-zinc-700 hover:bg-[#19191D]"
               >
-                <div className="space-y-2">
+                <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
-                    <h2 className="truncate text-base font-medium text-foreground">
+                    <h2 className="line-clamp-2 text-base font-medium text-foreground group-hover:text-white">
                       {s.title}
                     </h2>
+                    <ArrowUpRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#FACC15]" />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge
-                      variant={
-                        s.approvalStatus === "approved" ? "success" : "secondary"
-                      }
+                      variant={s.approvalStatus === "approved" ? "success" : "secondary"}
                     >
+                      {s.approvalStatus === "approved" ? (
+                        <CheckCircle2Icon className="mr-1 size-3" />
+                      ) : null}
                       {s.approvalStatus}
                     </Badge>
-                  </div>
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    {s.visibility === "restricted" ? (
-                      <LockIcon className="size-3.5" />
-                    ) : (
-                      <UsersIcon className="size-3.5" />
-                    )}
-                    <span className="capitalize">{s.visibility}</span>
-                    {s.convertedProjectId ? (
-                      <span className="text-emerald-400">· Converted to project</span>
-                    ) : null}
+
+                    <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
+                      {s.visibility === "restricted" ? (
+                        <LockIcon className="size-3" />
+                      ) : s.visibility === "project" ? (
+                        <FolderKanbanIcon className="size-3" />
+                      ) : (
+                        <GlobeIcon className="size-3" />
+                      )}
+                      <span className="capitalize">{s.visibility}</span>
+                    </span>
                   </div>
                 </div>
-                <p className="font-mono text-[11px] text-muted-foreground">
-                  Updated {new Date(s.updatedAt).toLocaleDateString()}
-                </p>
+
+                <div className="flex items-center justify-between border-t border-border/60 pt-3 text-[11px] text-muted-foreground">
+                  <span className="font-mono">
+                    Updated {new Date(s.updatedAt).toLocaleDateString()}
+                  </span>
+                  {s.convertedProjectId ? (
+                    <span className="font-medium text-emerald-400">
+                      Project linked
+                    </span>
+                  ) : null}
+                </div>
               </Link>
             ))}
           </div>
