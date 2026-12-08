@@ -72,7 +72,23 @@ function AcceptInviteContent() {
       meRes,
     }: Awaited<ReturnType<typeof fetchInviteAndSession>>) => {
       if (inviteRes.status === "fulfilled") {
-        setInvite(inviteRes.value.invitation);
+        const loadedInvite = inviteRes.value.invitation;
+        const currentCtx = resolveHostContext(window.location.host);
+        if (
+          loadedInvite.workspaceSlug &&
+          (currentCtx.mode !== "tenant" ||
+            currentCtx.slug !== loadedInvite.workspaceSlug)
+        ) {
+          const targetOrigin = buildWorkspaceOrigin(
+            loadedInvite.workspaceSlug,
+            window.location.origin,
+          );
+          window.location.replace(
+            `${targetOrigin}/accept-invite?id=${encodeURIComponent(loadedInvite.id)}`,
+          );
+          return;
+        }
+        setInvite(loadedInvite);
         setErrorMsg(null);
       } else {
         setInvite(null);

@@ -37,7 +37,10 @@ import {
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import type { DomainConfig } from "../lib/domain.js";
+import {
+  buildWorkspaceAppUrl,
+  type DomainConfig,
+} from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
   getClientIp,
@@ -402,7 +405,11 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           return inserted;
         });
 
-        const inviteUrl = `${deps.domainConfig.appUrl.replace(/\/+$/, "")}/accept-invite?id=${encodeURIComponent(invitationId)}`;
+        const inviteOrigin = buildWorkspaceAppUrl(
+          workspace.slug,
+          deps.domainConfig,
+        );
+        const inviteUrl = `${inviteOrigin}/accept-invite?id=${encodeURIComponent(invitationId)}`;
         await deps.sendEmail({
           type: "workspace_invitation",
           to: body.email,

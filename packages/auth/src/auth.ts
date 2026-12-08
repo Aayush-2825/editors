@@ -605,7 +605,16 @@ export function createAuth(options: CreateAuthOptions) {
         ac: workspaceAc,
         roles: workspaceOrganizationRoles,
         sendInvitationEmail: async (data) => {
-          const inviteUrl = `${appURL.replace(/\/+$/, "")}/accept-invite?id=${encodeURIComponent(data.id)}`;
+          let inviteOrigin = appURL.replace(/\/+$/, "");
+          try {
+            const parsed = new URL(appURL);
+            const portPart = parsed.port ? `:${parsed.port}` : "";
+            const cleanRoot = rootDomain.trim().toLowerCase().split(":")[0] || "localhost";
+            inviteOrigin = `${parsed.protocol}//${data.organization.slug}.${cleanRoot}${portPart}`;
+          } catch {
+            // keep fallback appURL
+          }
+          const inviteUrl = `${inviteOrigin}/accept-invite?id=${encodeURIComponent(data.id)}`;
           await sendEmail({
             type: "workspace_invitation",
             to: data.email,

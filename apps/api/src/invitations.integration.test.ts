@@ -59,6 +59,7 @@ describe("apps/api Invitation role & security integration tests", () => {
   let app: Awaited<ReturnType<typeof buildApiServer>>;
   let ownerUserId = "";
   let ownerCookies = "";
+  const sentEmails: Array<{ to: string; url?: string }> = [];
 
   beforeAll(async () => {
     const auth = createAuth({
@@ -68,14 +69,18 @@ describe("apps/api Invitation role & security integration tests", () => {
       baseURL: "http://localhost:4000",
       appURL: "http://localhost:3000",
       rootDomain: "localhost",
-      sendEmail: async () => undefined,
+      sendEmail: async (payload) => {
+        sentEmails.push({ to: payload.to, url: "url" in payload ? payload.url : undefined });
+      },
     });
 
     app = await buildApiServer({
       db: dbHandle.db,
       auth,
       domainConfig,
-      sendEmail: async () => undefined,
+      sendEmail: async (payload) => {
+        sentEmails.push({ to: payload.to, url: "url" in payload ? payload.url : undefined });
+      },
       redis,
       rateLimitMax: 500,
       allowPublicSignUp: true,
@@ -216,6 +221,11 @@ describe("apps/api Invitation role & security integration tests", () => {
         invitation: { id: string; role: string };
       }>();
       expect(createdBody.invitation.role).toBe(role);
+
+      const inviteEmail = sentEmails.find((e) => e.to === email);
+      expect(inviteEmail?.url).toBe(
+        `http://${workspaceSlug}.localhost:3000/accept-invite?id=${createdBody.invitation.id}`,
+      );
 
       const signUpRes = await app.inject({
         method: "POST",

@@ -20,6 +20,22 @@ export function stripPort(hostOrAuthority: string): string {
   return normalizeHostname(hostOrAuthority);
 }
 
+export function buildWorkspaceAppUrl(
+  slug: string,
+  config: Pick<DomainConfig, "appUrl" | "rootDomain">,
+): string {
+  const root = stripPort(config.rootDomain) || "localhost";
+  try {
+    const parsed = new URL(config.appUrl);
+    const portPart = parsed.port ? `:${parsed.port}` : "";
+    return `${parsed.protocol}//${slug}.${root}${portPart}`;
+  } catch {
+    const protocol = root === "localhost" ? "http" : "https";
+    const portPart = root === "localhost" ? ":3000" : "";
+    return `${protocol}://${slug}.${root}${portPart}`;
+  }
+}
+
 export function isValidTenantSlug(slug: string): boolean {
   return isValidWorkspaceSlug(slug.trim().toLowerCase());
 }

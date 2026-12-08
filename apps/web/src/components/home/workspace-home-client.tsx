@@ -91,7 +91,9 @@ export function WorkspaceHomeClient({
       setLoading(true);
       try {
         const signedIn = await hasActiveSession();
-        if (!active || !signedIn) {
+        if (!active) return;
+        if (!signedIn) {
+          router.replace("/sign-in");
           return;
         }
 
@@ -145,7 +147,9 @@ export function WorkspaceHomeClient({
           }
         }
       } catch {
-        // Signed out or forbidden on this host; render sign-in gateway cleanly.
+        if (active) {
+          router.replace("/sign-in");
+        }
       } finally {
         if (active) setLoading(false);
       }

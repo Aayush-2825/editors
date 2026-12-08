@@ -157,4 +157,48 @@ describe("tenant host & proxy resolution", () => {
     ]);
     fetchSpy.mockRestore();
   });
+
+  it("redirects signed-out users to /sign-in on every protected route and allows public/authenticated routes", () => {
+    for (const path of ["/", "/projects", "/team", "/payouts", "/portal", "/settings/security"]) {
+      const req = new NextRequest(`http://acme.localhost:3000${path}`, {
+        headers: { host: "acme.localhost:3000" },
+      });
+      const res = proxy(req);
+      expect(res.status).toBe(307);
+      const expectedRedirect =
+        path === "/"
+          ? "http://acme.localhost:3000/sign-in"
+          : `http://acme.localhost:3000/sign-in?redirect=${encodeURIComponent(path)}`;
+      expect(res.headers.get("location")).toBe(expectedRedirect);
+    }
+
+    const adminSignedOut = proxy(
+      new NextRequest("http://localhost:3000/admin", {
+        headers: { host: "localhost:3000" },
+      }),
+    );
+    expect(adminSignedOut.status).toBe(307);
+    expect(adminSignedOut.headers.get("location")).toBe(
+      "http://localhost:3000/sign-in?redirect=%2Fadmin",
+    );
+
+    for (const pub of ["/sign-in", "/accept-invite?id=123", "/share/tok1", "/forgot-password"]) {
+      const res = proxy(
+        new NextRequest(`http://acme.localhost:3000${pub}`, {
+          headers: { host: "acme.localhost:3000" },
+        }),
+      );
+      expect(res.status).toBe(200);
+    }
+
+    const authedRes = proxy(
+      new NextRequest("http://acme.localhost:3000/projects", {
+        headers: {
+          host: "acme.localhost:3000",
+          cookie: "better-auth.session_token=valid-token",
+        },
+      }),
+    );
+    expect(authedRes.status).toBe(200);
+  });
 });
