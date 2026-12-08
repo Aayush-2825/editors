@@ -42,6 +42,7 @@ import {
   type MeResponse,
   type PlatformWorkspaceRow,
   type WorkspaceCurrentResponse,
+  type WorkspaceProjectRow,
 } from "@/lib/api-client";
 import { hasActiveSession } from "@/lib/auth-client";
 import { buildWorkspaceOrigin } from "@/lib/tenant";
@@ -80,13 +81,7 @@ export function WorkspaceHomeClient({
   const [tenantCurrent, setTenantCurrent] =
     React.useState<WorkspaceCurrentResponse | null>(null);
   const [assignedProjects, setAssignedProjects] = React.useState<
-    Array<{
-      id: string;
-      name: string;
-      openTasks: number;
-      assignedFolders?: string[];
-      isAssignedToMe?: boolean;
-    }>
+    WorkspaceProjectRow[]
   >([]);
   const [auditLogs, setAuditLogs] = React.useState<AuditLogEntry[]>([]);
 
@@ -277,7 +272,7 @@ export function WorkspaceHomeClient({
           ) : null
         }
       >
-        <div className="flex flex-col gap-8">
+        <div className="flex flex-col gap-6">
           {/* Header: 40px Geist Greeting + Caption Date + Actions */}
           <header className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div className="flex flex-col gap-1.5">
@@ -302,10 +297,14 @@ export function WorkspaceHomeClient({
           </header>
 
           {actor.role !== "client_reviewer" ? (
-            <StudioPuckDashboard role={actor.role} actorUserId={actor.userId} />
+            <StudioPuckDashboard
+              role={actor.role}
+              actorUserId={actor.userId}
+              assignedProjects={assignedProjects}
+            />
           ) : null}
 
-          {!canManageTeam && assignedProjects.length > 0 ? (
+          {!canManageTeam && actor.role !== "editor" && assignedProjects.length > 0 ? (
             <section
               aria-label="Assigned projects"
               className="flex flex-col gap-3"

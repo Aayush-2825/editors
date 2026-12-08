@@ -20,11 +20,13 @@ export interface PriorityHeroPoint {
 
 export interface PriorityHeroCardProps {
   label: string;
-  metric: string | number;
+  metric?: string | number;
+  headline?: string;
   subtitle?: string;
   deltaLabel?: string;
   urgent?: boolean;
   points?: readonly PriorityHeroPoint[];
+  mediaSlot?: React.ReactNode;
   ctaLabel?: string;
   onCtaClick?: () => void;
   ctaSlot?: React.ReactNode;
@@ -36,10 +38,11 @@ export interface PriorityHeroCardProps {
 export function PriorityHeroCard({
   label,
   metric,
+  headline,
   subtitle,
   deltaLabel,
   urgent = false,
-  points = [],
+  mediaSlot,
   ctaLabel,
   onCtaClick,
   ctaSlot,
@@ -47,34 +50,15 @@ export function PriorityHeroCard({
   error = null,
   className,
 }: PriorityHeroCardProps) {
-  const uid = React.useId().replace(/:/g, "");
-  const width = 460;
-  const height = 112;
-
-  const safePoints = points.length >= 2 ? points : [
-    { label: "Start", value: 0 },
-    { label: "Now", value: 0 },
-  ];
-  const maxVal = Math.max(1, ...safePoints.map((p) => p.value));
-  const coords = safePoints.map((p, idx) => {
-    const x = (idx / Math.max(1, safePoints.length - 1)) * width;
-    const y = height - 12 - (p.value / maxVal) * (height - 26);
-    return { x, y };
-  });
-  const linePath = coords
-    .map((pt, i) => `${i === 0 ? "M" : "L"}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
-    .join(" ");
-  const areaPath = `${linePath} L${width},${height} L0,${height} Z`;
-
   if (loading) {
-    return <Skeleton className={cn("h-56 w-full rounded-[20px]", className)} />;
+    return <Skeleton className={cn("h-44 w-full rounded-2xl", className)} />;
   }
 
   if (error) {
     return (
       <div
         className={cn(
-          "rounded-[20px] border border-destructive/40 bg-[#141417] p-6 text-xs text-destructive",
+          "rounded-2xl border border-destructive/40 bg-[#141417] p-6 text-xs text-destructive",
           className,
         )}
       >
@@ -86,59 +70,86 @@ export function PriorityHeroCard({
   return (
     <section
       className={cn(
-        "relative overflow-hidden rounded-[20px] border p-6 transition-colors",
+        "relative flex min-w-0 flex-col justify-between overflow-hidden rounded-2xl border p-4 transition-colors sm:p-6",
         urgent
           ? "border-[#FF7356]/40 bg-gradient-to-br from-[#EB4323] to-[#C83115] text-white"
           : "border-border bg-[#141417] text-foreground",
         className,
       )}
     >
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            {urgent ? (
-              <FlameIcon className="size-4 shrink-0 text-white" />
-            ) : (
-              <CheckCircle2Icon className="size-4 shrink-0 text-[#34D399]" />
-            )}
-            <span
-              className={cn(
-                "text-xs font-medium",
-                urgent ? "text-white/90" : "text-muted-foreground",
-              )}
-            >
-              {label}
-            </span>
-          </div>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-center">
+          {mediaSlot ? (
+            <div className="shrink-0">{mediaSlot}</div>
+          ) : null}
 
-          <div className="flex flex-wrap items-baseline gap-3">
-            <span className="font-mono text-4xl font-semibold tracking-tight tabular-nums">
-              {metric}
-            </span>
-            {deltaLabel ? (
+          <div className="min-w-0 space-y-2">
+            <div className="flex items-center gap-2">
+              {urgent ? (
+                <FlameIcon className="size-4 shrink-0 text-white" />
+              ) : (
+                <CheckCircle2Icon className="size-4 shrink-0 text-[#34D399]" />
+              )}
               <span
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium",
-                  urgent
-                    ? "bg-white text-[#141417]"
-                    : "bg-[#34D399]/15 text-[#34D399]",
+                  "text-xs font-medium",
+                  urgent ? "text-white/90" : "text-muted-foreground",
                 )}
               >
-                {deltaLabel}
+                {label}
               </span>
+            </div>
+
+            {headline ? (
+              <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">
+                {headline}
+              </h2>
+            ) : null}
+
+            {metric !== undefined ? (
+              <div className="flex flex-wrap items-baseline gap-3">
+                <span className="font-mono text-4xl font-semibold tracking-tight tabular-nums">
+                  {metric}
+                </span>
+                {deltaLabel ? (
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium",
+                      urgent
+                        ? "bg-white text-[#141417]"
+                        : "bg-[#34D399]/15 text-[#34D399]",
+                    )}
+                  >
+                    {deltaLabel}
+                  </span>
+                ) : null}
+              </div>
+            ) : deltaLabel ? (
+              <div>
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium",
+                    urgent
+                      ? "bg-white text-[#141417]"
+                      : "bg-[#34D399]/15 text-[#34D399]",
+                  )}
+                >
+                  {deltaLabel}
+                </span>
+              </div>
+            ) : null}
+
+            {subtitle ? (
+              <p
+                className={cn(
+                  "text-xs",
+                  urgent ? "text-white/85" : "text-muted-foreground",
+                )}
+              >
+                {subtitle}
+              </p>
             ) : null}
           </div>
-
-          {subtitle ? (
-            <p
-              className={cn(
-                "text-xs",
-                urgent ? "text-white/80" : "text-muted-foreground",
-              )}
-            >
-              {subtitle}
-            </p>
-          ) : null}
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
@@ -153,52 +164,6 @@ export function PriorityHeroCard({
               <ArrowUpRightIcon className="size-3.5" />
             </button>
           ) : null}
-        </div>
-      </div>
-
-      <div className="mt-4">
-        <svg
-          viewBox={`0 0 ${width} ${height}`}
-          className="h-24 w-full overflow-visible"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <defs>
-            <pattern
-              id={`hero-hatch-${uid}`}
-              width="6"
-              height="6"
-              patternTransform="rotate(45 0 0)"
-              patternUnits="userSpaceOnUse"
-            >
-              <line
-                x1="0"
-                y1="0"
-                x2="0"
-                y2="6"
-                stroke={urgent ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.12)"}
-                strokeWidth="1.5"
-              />
-            </pattern>
-          </defs>
-          <path d={areaPath} fill={`url(#hero-hatch-${uid})`} />
-          <path
-            d={linePath}
-            fill="none"
-            stroke={urgent ? "#FACC15" : "#34D399"}
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-        <div
-          className={cn(
-            "mt-1 flex justify-between font-mono text-[10px]",
-            urgent ? "text-white/75" : "text-muted-foreground",
-          )}
-        >
-          <span>{safePoints[0]?.label ?? ""}</span>
-          <span>{safePoints[safePoints.length - 1]?.label ?? ""}</span>
         </div>
       </div>
     </section>
@@ -231,22 +196,27 @@ export function KpiTileCard({
   return (
     <div
       className={cn(
-        "flex flex-col justify-between rounded-2xl border border-border bg-[#141417] p-4",
+        "flex min-w-0 flex-col justify-between rounded-2xl border border-border bg-[#141417] p-4 sm:p-6",
         className,
       )}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-          <span
-            aria-hidden="true"
-            className={cn("h-3 w-0.5 rounded-full", ACCENT_BAR_CLASSES[accent])}
-          />
+      <div className="flex items-center gap-2">
+        <span
+          aria-hidden="true"
+          className={cn("h-3 w-0.5 shrink-0 rounded-full", ACCENT_BAR_CLASSES[accent])}
+        />
+        <span className="truncate text-xs text-muted-foreground">
           {label}
+        </span>
+      </div>
+      <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2">
+        <span className="font-mono text-2xl font-semibold tracking-tight tabular-nums text-foreground">
+          {value}
         </span>
         {deltaLabel ? (
           <span
             className={cn(
-              "rounded-full px-2 py-0.5 text-[10px] font-medium",
+              "max-w-full truncate rounded-full px-2 py-0.5 text-[10px] font-medium",
               deltaTone === "green"
                 ? "bg-[#34D399]/15 text-[#34D399]"
                 : deltaTone === "urgent"
@@ -257,9 +227,6 @@ export function KpiTileCard({
             {deltaLabel}
           </span>
         ) : null}
-      </div>
-      <div className="mt-3 font-mono text-2xl font-semibold tracking-tight tabular-nums text-foreground">
-        {value}
       </div>
     </div>
   );
@@ -298,7 +265,7 @@ export function HatchedBarChart({
   className,
 }: HatchedBarChartProps) {
   if (loading) {
-    return <Skeleton className={cn("h-64 w-full rounded-[20px]", className)} />;
+    return <Skeleton className={cn("h-64 w-full rounded-2xl", className)} />;
   }
 
   const maxVal = Math.max(1, ...items.map((i) => i.value));
@@ -306,26 +273,26 @@ export function HatchedBarChart({
   return (
     <section
       className={cn(
-        "rounded-[20px] border border-border bg-[#141417] p-5",
+        "min-w-0 rounded-2xl border border-border bg-[#141417] p-4 sm:p-6",
         className,
       )}
     >
-      <div className="mb-4 flex items-center justify-between gap-2">
+      <div className="mb-2 flex items-center justify-between gap-2">
         <h3 className="text-sm font-medium text-foreground">{title}</h3>
         {pillLabel ? (
-          <span className="rounded-full border border-border bg-[#1B1B1F] px-3 py-1 text-[11px] text-muted-foreground">
+          <span className="rounded-full bg-[#1B1B1F] px-3 py-1 text-[11px] text-muted-foreground">
             {pillLabel}
           </span>
         ) : null}
       </div>
 
       {items.length === 0 ? (
-        <p className="py-10 text-center text-xs text-muted-foreground">
+        <p className="py-8 text-center text-xs text-muted-foreground">
           {emptyText}
         </p>
       ) : (
         <div
-          className="grid gap-3"
+          className="mt-4 grid gap-3"
           style={{
             gridTemplateColumns: `repeat(${Math.min(items.length, 6)}, minmax(0, 1fr))`,
           }}
@@ -335,7 +302,7 @@ export function HatchedBarChart({
             const tone = item.tone ?? "neutral";
             return (
               <div key={item.label} className="flex flex-col items-center gap-2">
-                <div className="studio-hatch relative flex h-36 w-full items-end overflow-hidden rounded-xl border border-border/70 bg-[#1B1B1F] p-1">
+                <div className="studio-hatch relative flex h-32 w-full items-end overflow-hidden rounded-xl bg-[#1B1B1F] p-1">
                   <div
                     className={cn(
                       "flex min-h-7 w-full items-start justify-center rounded-lg px-1.5 py-1.5 font-mono text-[11px] font-semibold transition-all",
@@ -399,17 +366,17 @@ export function DashboardListCard({
   className,
 }: DashboardListCardProps) {
   if (loading) {
-    return <Skeleton className={cn("h-56 w-full rounded-[20px]", className)} />;
+    return <Skeleton className={cn("h-56 w-full rounded-2xl", className)} />;
   }
 
   return (
     <section
       className={cn(
-        "rounded-[20px] border border-border bg-[#141417] p-5",
+        "min-w-0 rounded-2xl border border-border bg-[#141417] p-4 sm:p-6",
         className,
       )}
     >
-      <div className="mb-3 flex items-center justify-between gap-2">
+      <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <h3 className="text-sm font-medium text-foreground">{title}</h3>
           {typeof count === "number" ? (
@@ -422,18 +389,18 @@ export function DashboardListCard({
       </div>
 
       {error ? (
-        <p className="rounded-xl border border-destructive/40 p-3 text-xs text-destructive">
+        <p className="rounded-xl bg-destructive/10 p-3 text-xs text-destructive">
           {error}
         </p>
       ) : items.length === 0 ? (
-        <div className="rounded-xl border border-border/60 bg-[#1B1B1F] px-4 py-6 text-center">
+        <div className="rounded-xl bg-[#1B1B1F] px-4 py-6 text-center">
           <p className="text-xs font-medium text-foreground">{emptyTitle}</p>
           <p className="mt-1 text-[11px] text-muted-foreground">
             {emptyDescription}
           </p>
         </div>
       ) : (
-        <div className="divide-y divide-border overflow-hidden rounded-xl border border-border/70 bg-[#1B1B1F]">
+        <div className="divide-y divide-border/60 overflow-hidden rounded-xl bg-[#1B1B1F]">
           {items.map((item) => (
             <div
               key={item.id}

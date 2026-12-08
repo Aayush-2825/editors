@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FilmIcon, LockIcon, LogOutIcon, ShieldCheckIcon } from "lucide-react";
+import { FilmIcon, LogOutIcon, ShieldCheckIcon } from "lucide-react";
 import {
   Avatar,
   AvatarFallback,
@@ -67,34 +67,31 @@ export function ClientPortalShell({
 
   return (
     <div className="flex min-h-dvh w-full max-w-full flex-col overflow-x-hidden bg-background text-foreground">
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border bg-background px-4 md:px-8">
-        <div className="flex min-w-0 items-center gap-3">
-          <Link
-            href="/portal"
-            className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-studio-red text-studio-red-foreground"
-            aria-label="Client portal home"
-          >
-            <FilmIcon className="size-4" />
-          </Link>
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-semibold tracking-tight">
-              {workspaceName}
-            </span>
-            {clientName ? (
-              <Badge variant="outline" className="hidden sm:inline-flex truncate">
-                {clientName}
-              </Badge>
-            ) : null}
+      <header className="sticky top-0 z-30 border-b border-border bg-background">
+        <div className="mx-auto flex h-14 w-full max-w-7xl items-center justify-between gap-3 px-4 md:px-8">
+          <div className="flex min-w-0 items-center gap-3">
+            <Link
+              href="/portal"
+              className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-studio-red text-studio-red-foreground"
+              aria-label="Client portal home"
+            >
+              <FilmIcon className="size-4" />
+            </Link>
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-sm font-semibold tracking-tight">
+                {workspaceName}
+              </span>
+              {clientName ? (
+                <Badge variant="outline" className="hidden sm:inline-flex truncate">
+                  {clientName}
+                </Badge>
+              ) : null}
+            </div>
           </div>
-        </div>
 
-        <div className="flex shrink-0 items-center gap-2.5">
-          <Badge variant="secondary" className="hidden md:inline-flex gap-1.5">
-            <LockIcon />
-            Client Review Theater
-          </Badge>
-          {workspaceStatus ? <StatusBadge status={workspaceStatus} /> : null}
-          <RoleBadge role="client_reviewer" className="hidden sm:inline-flex" />
+          <div className="flex shrink-0 items-center gap-2.5">
+            {workspaceStatus ? <StatusBadge status={workspaceStatus} /> : null}
+            <RoleBadge role="client_reviewer" className="hidden sm:inline-flex" />
 
           {user ? (
             <DropdownMenu>
@@ -135,10 +132,11 @@ export function ClientPortalShell({
               </DropdownMenuContent>
             </DropdownMenu>
           ) : null}
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 py-6 md:px-8 md:py-7">
+      <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 py-6 md:px-8">
         {children}
       </main>
     </div>

@@ -6,6 +6,7 @@ import { Puck, Render, type Config, type Data } from "@puckeditor/core";
 import "@puckeditor/core/puck.css";
 import {
   DownloadIcon,
+  FilmIcon,
   LayoutGridIcon,
   SlidersHorizontalIcon,
   WalletIcon,
@@ -33,6 +34,8 @@ import {
   ApiClientError,
   type PayoutSummaryResponse,
   type WorkloadResponse,
+  type WorkspaceProjectRow,
+  type WorkspaceTaskRow,
 } from "@/lib/api-client";
 
 type WidgetProps = { title?: string };
@@ -50,6 +53,7 @@ type DashboardPuckProps = {
 interface StudioPuckDashboardProps {
   role: WorkspaceRole | null;
   actorUserId: string;
+  assignedProjects?: WorkspaceProjectRow[];
 }
 
 function formatCents(cents: number, currency = "USD"): string {
@@ -62,6 +66,7 @@ function formatCents(cents: number, currency = "USD"): string {
 export function StudioPuckDashboard({
   role,
   actorUserId,
+  assignedProjects = [],
 }: StudioPuckDashboardProps) {
   const [myProjectsOnly, setMyProjectsOnly] = React.useState(false);
   const [customizing, setCustomizing] = React.useState(false);
@@ -71,6 +76,7 @@ export function StudioPuckDashboard({
   const [payouts, setPayouts] = React.useState<PayoutSummaryResponse | null>(
     null,
   );
+  const [myTasks, setMyTasks] = React.useState<WorkspaceTaskRow[]>([]);
   const [layout, setLayout] = React.useState<PuckDashboardLayout>(() =>
     getDefaultDashboardLayoutForRole(role),
   );
@@ -86,10 +92,16 @@ export function StudioPuckDashboard({
       api.getWorkload(scopedOnly),
       api.getDashboardLayout(),
       showPayouts ? api.getPayoutSummary() : Promise.resolve(null),
+      role === "editor" || role === "scriptwriter"
+        ? api.listTasks({ assigneeId: actorUserId, limit: 8 }).catch(() => null)
+        : Promise.resolve(null),
     ])
-      .then(([wl, lay, pay]) => {
+      .then(([wl, lay, pay, tasksRes]) => {
         if (!active) return;
         setWorkload(wl);
+        if (tasksRes) {
+          setMyTasks(tasksRes.tasks);
+        }
         const hasHero = lay.layout.content.some(
           (item) => item.type === "priority_hero",
         );
@@ -123,7 +135,7 @@ export function StudioPuckDashboard({
     return () => {
       active = false;
     };
-  }, [myProjectsOnly, showPayouts, canViewStudioWorkload]);
+  }, [myProjectsOnly, showPayouts, canViewStudioWorkload, role, actorUserId]);
 
   const myPayout = React.useMemo(() => {
     if (!payouts) return null;
@@ -555,11 +567,18 @@ export function StudioPuckDashboard({
   };
 
   if (loading) {
-    return <RenderBar label="Loading Control Room widgets" />;
+    return <RenderBar label="Loading studio workspace" />;
   }
 
+  const nextRevision = workload?.clipsNeedingRevision[0] ?? null;
+  const upcomingDeadlines = myTasks
+    .filter((t) => t.dueAt && t.systemCategory !== "approved" && t.systemCategory !== "delivered")
+    .sort((a, b) => new Date(a.dueAt!).getTime() - new Date(b.dueAt!).getTime());
+  const nextDeadlineTask = upcomingDeadlines[0] ?? null;
+  const overdueCount = workload?.summary.overdue ?? 0;
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {canViewStudioWorkload ? (
           <div className="flex items-center gap-2">
@@ -597,15 +616,190 @@ export function StudioPuckDashboard({
       </div>
 
       {customizing ? (
-        <div className="overflow-hidden rounded-md border border-border">
+        <div className="overflow-hidden rounded-2xl border border-border">
           <Puck
             config={config}
             data={layout as unknown as Data}
             onPublish={handleSavePuckLayout}
           />
         </div>
+      ) : role === "editor" ? (
+        <div className="space-y-6">
+          {/* Row 1: Hero (next item to fix) + 2 KPIs (Next deadline, Amount owed) */}
+          <div className="grid gap-4 lg:grid-cols-12">
+            <div className="min-w-0 lg:col-span-8">
+              <PriorityHeroCard
+                label={
+                  nextRevision
+                    ? "Revision requested"
+                    : overdueCount > 0
+                      ? "Overdue deliverable"
+                      : "Up next"
+                }
+                urgent={Boolean(nextRevision) || overdueCount > 0}
+                headline={
+                  nextRevision
+                    ? nextRevision.title
+                    : nextDeadlineTask
+                      ? nextDeadlineTask.title
+                      : "All caught up — no revisions waiting"
+                }
+                subtitle={
+                  nextRevision
+                    ? `${nextRevision.projectName} · Changes requested`
+                    : nextDeadlineTask
+                      ? `${nextDeadlineTask.projectName} · ${nextDeadlineTask.statusLabel}`
+                      : "Your assigned cuts and tasks are on track."
+                }
+                mediaSlot={
+                  nextRevision ? (
+                    <div className="flex h-20 w-36 items-center justify-center rounded-xl bg-black/30">
+                      <FilmIcon className="size-6 text-white/80" />
+                    </div>
+                  ) : undefined
+                }
+                ctaSlot={
+                  <Link
+                    href={
+                      nextRevision
+                        ? `/projects/${encodeURIComponent(nextRevision.projectId)}`
+                        : nextDeadlineTask
+                          ? `/projects/${encodeURIComponent(nextDeadlineTask.projectId)}`
+                          : "/projects"
+                    }
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-[#FACC15] px-4 py-2 text-xs font-semibold text-[#0A0A0A] transition-opacity hover:opacity-90"
+                  >
+                    {nextRevision ? "Open revision" : "Open projects"}
+                  </Link>
+                }
+                className="h-full"
+              />
+            </div>
+
+            <div className="grid min-w-0 grid-cols-2 gap-4 lg:col-span-4 lg:grid-cols-1">
+              <KpiTileCard
+                label="Next deadline"
+                value={
+                  nextDeadlineTask?.dueAt
+                    ? new Date(nextDeadlineTask.dueAt).toLocaleDateString("en-US", {
+                        month: "short",
+                        day: "numeric",
+                      })
+                    : "None"
+                }
+                accent={overdueCount > 0 ? "urgent" : "neutral"}
+                deltaLabel={
+                  overdueCount > 0
+                    ? `${overdueCount} overdue`
+                    : nextDeadlineTask
+                      ? nextDeadlineTask.projectName
+                      : "Clear"
+                }
+                deltaTone={overdueCount > 0 ? "urgent" : "neutral"}
+              />
+
+              <Link href="/payouts" className="block">
+                <KpiTileCard
+                  label="Amount owed"
+                  value={formatCents(
+                    myPayout?.owedNowCents ?? 0,
+                    myPayout?.currency ?? "USD",
+                  )}
+                  accent={(myPayout?.owedNowCents ?? 0) > 0 ? "green" : "neutral"}
+                  deltaLabel={
+                    (myPayout?.owedNowCents ?? 0) > 0
+                      ? "Request payout"
+                      : "Settled"
+                  }
+                  deltaTone={(myPayout?.owedNowCents ?? 0) > 0 ? "green" : "neutral"}
+                  className="h-full transition-colors hover:border-foreground/20"
+                />
+              </Link>
+            </div>
+          </div>
+
+          {/* Row 2: My tasks + Assigned projects */}
+          <div className="grid gap-4 lg:grid-cols-12">
+            <div className="min-w-0 lg:col-span-7">
+              <DashboardListCard
+                title="My tasks"
+                count={myTasks.length}
+                emptyTitle="No assigned tasks"
+                emptyDescription="Assigned cuts and tasks will appear here."
+                items={myTasks.slice(0, 6).map((task) => ({
+                  id: task.id,
+                  title: task.title,
+                  subtitle: `${task.projectName}${
+                    task.dueAt
+                      ? ` · Due ${new Date(task.dueAt).toLocaleDateString("en-US", {
+                          month: "short",
+                          day: "numeric",
+                        })}`
+                      : ""
+                  }`,
+                  badgeLabel: task.statusLabel,
+                  badgeTone:
+                    task.systemCategory === "changes_requested"
+                      ? ("urgent" as const)
+                      : task.systemCategory === "approved" ||
+                          task.systemCategory === "delivered"
+                        ? ("green" as const)
+                        : ("neutral" as const),
+                  actionSlot: (
+                    <Link
+                      href={`/projects/${encodeURIComponent(task.projectId)}`}
+                      className="text-xs font-medium text-[#FACC15] hover:underline"
+                    >
+                      Open
+                    </Link>
+                  ),
+                }))}
+              />
+            </div>
+
+            <div className="min-w-0 lg:col-span-5">
+              <DashboardListCard
+                title="Assigned projects"
+                count={assignedProjects.length}
+                emptyTitle="No assigned projects"
+                emptyDescription="Projects assigned to you will appear here."
+                items={assignedProjects.slice(0, 6).map((proj) => ({
+                  id: proj.id,
+                  title: proj.name,
+                  subtitle: `${proj.openTasks} open task${proj.openTasks === 1 ? "" : "s"}${
+                    proj.assignedFolders?.length
+                      ? ` · ${proj.assignedFolders.length} folder${proj.assignedFolders.length === 1 ? "" : "s"}`
+                      : ""
+                  }`,
+                  badgeLabel: proj.status === "active" ? "Active" : proj.status,
+                  badgeTone: proj.status === "active" ? ("green" as const) : ("neutral" as const),
+                  actionSlot: (
+                    <Link
+                      href={`/projects/${encodeURIComponent(proj.id)}`}
+                      className="text-xs font-medium text-[#FACC15] hover:underline"
+                    >
+                      Open
+                    </Link>
+                  ),
+                }))}
+              />
+            </div>
+          </div>
+
+          {/* Row 3: Upload cadence (small) */}
+          <HatchedBarChart
+            title="Upload cadence (14 days)"
+            pillLabel={`${(workload?.uploadCadence ?? []).reduce((a, b) => a + b.count, 0)} uploads`}
+            emptyText="No uploads in the last 14 days."
+            items={(workload?.uploadCadence ?? []).slice(-6).map((d) => ({
+              label: d.date.slice(5),
+              value: d.count,
+              tone: d.count > 0 ? ("amber" as const) : ("muted" as const),
+            }))}
+          />
+        </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-6">
           <Render config={config} data={layout as unknown as Data} />
         </div>
       )}

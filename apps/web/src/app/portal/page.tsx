@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import {
   AlertCircleIcon,
-  LockIcon,
+  FilmIcon,
   PlayIcon,
 } from "lucide-react";
 import {
@@ -18,7 +18,6 @@ import {
   CardHeader,
   CardTitle,
   DashboardListCard,
-  KpiTileCard,
   PriorityHeroCard,
   Skeleton,
 } from "@repo/ui";
@@ -26,6 +25,7 @@ import { ClientPortalShell } from "@/components/portal/client-portal-shell";
 import {
   api,
   ApiClientError,
+  getApiBaseUrl,
   type MeResponse,
   type WorkspacePortalResponse,
 } from "@/lib/api-client";
@@ -133,120 +133,210 @@ export default function ClientPortalPage() {
         </Alert>
       ) : null}
 
-      <div className="space-y-5">
-        <PriorityHeroCard
-          label="Videos Waiting for Approval"
-          metric={portal.videos.length}
-          urgent={portal.videos.length > 0}
-          deltaLabel={
-            portal.videos.length > 0
-              ? `${portal.videos.length} deliverable(s) ready`
-              : "All caught up"
-          }
-          subtitle={
-            portal.videos.length > 0
-              ? "Review cuts, leave frame-accurate annotations, and approve or request changes."
-              : "Your agency has not published new cuts for review yet."
-          }
-          ctaSlot={
-            portal.videos[0] ? (
-              <Link
-                href={`/portal/videos/${encodeURIComponent(portal.videos[0].versionId)}`}
-                className="inline-flex min-h-11 items-center gap-2 rounded-full bg-[#FACC15] px-5 py-2.5 text-xs font-semibold text-[#0A0A0A] transition-opacity hover:opacity-90"
-              >
-                <PlayIcon className="size-4" />
-                Watch &amp; Review
-              </Link>
-            ) : null
-          }
-        />
+      <div className="space-y-6">
+        {(() => {
+          const featuredVideo = portal.videos[0] ?? null;
+          const otherVideos = portal.videos.slice(1);
+          const featuredProject = featuredVideo
+            ? portal.projects.find((p) => p.id === featuredVideo.projectId)
+            : null;
+          const apiBase = getApiBaseUrl().replace(/\/+$/, "");
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <KpiTileCard
-            label="Videos Ready"
-            value={portal.videos.length}
-            accent={portal.videos.length > 0 ? "amber" : "green"}
-          />
-          <KpiTileCard
-            label="Active Projects"
-            value={portal.projects.length}
-            accent="neutral"
-          />
-          <KpiTileCard
-            label="Deliverables"
-            value={portal.deliverables.length}
-            accent="green"
-          />
-        </div>
+          const approvedDeliverables = portal.deliverables.filter(
+            (d) =>
+              d.systemCategory === "approved" ||
+              d.systemCategory === "delivered",
+          );
 
-        <div className="grid gap-5 lg:grid-cols-12">
-          <div className="lg:col-span-7">
-            <DashboardListCard
-              title="Videos Ready for Review"
-              count={portal.videos.length}
-              emptyTitle="No client-visible videos yet"
-              emptyDescription="Published cuts will appear here for timestamped feedback and approval."
-              headerAction={
-                <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                  <LockIcon className="size-3.5 text-studio-success" />
-                  Client scope
-                </span>
-              }
-              items={portal.videos.map((vid) => {
-                const proj = portal.projects.find((p) => p.id === vid.projectId);
-                return {
-                  id: vid.versionId,
-                  title: vid.title,
-                  subtitle: `${proj?.name ?? "Project"}${vid.folderName ? ` · ${vid.folderName}` : ""}`,
-                  badgeLabel: `v${vid.versionNumber}`,
-                  badgeTone: "amber" as const,
-                  actionSlot: (
-                    <Button asChild size="sm" className="rounded-full">
-                      <Link
-                        href={`/portal/videos/${encodeURIComponent(vid.versionId)}`}
-                      >
-                        <PlayIcon className="size-3.5" />
-                        Watch &amp; Review
-                      </Link>
-                    </Button>
-                  ),
-                };
-              })}
-            />
-          </div>
+          return (
+            <>
+              <PriorityHeroCard
+                label={
+                  featuredVideo
+                    ? "Waiting for your approval"
+                    : "All caught up"
+                }
+                urgent={Boolean(featuredVideo)}
+                headline={
+                  featuredVideo
+                    ? featuredVideo.title
+                    : "No videos waiting for approval"
+                }
+                subtitle={
+                  featuredVideo
+                    ? `${featuredProject?.name ?? "Project"}${
+                        featuredProject?.dueAt
+                          ? ` · Due ${new Date(
+                              featuredProject.dueAt,
+                            ).toLocaleDateString("en-US", {
+                              month: "short",
+                              day: "numeric",
+                            })}`
+                          : ""
+                      }`
+                    : "Published cuts ready for your sign-off will appear here."
+                }
+                mediaSlot={
+                  featuredVideo ? (
+                    <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black/40 sm:w-72">
+                      <img
+                        src={`${apiBase}/api/v1/workspace/videos/versions/${encodeURIComponent(featuredVideo.versionId)}/thumbnail`}
+                        alt={featuredVideo.title}
+                        className="h-full w-full object-cover"
+                        onError={(e) => {
+                          e.currentTarget.style.display = "none";
+                        }}
+                      />
+                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                        <span className="flex size-10 items-center justify-center rounded-full bg-black/50 text-white">
+                          <FilmIcon className="size-5" />
+                        </span>
+                      </div>
+                    </div>
+                  ) : undefined
+                }
+                ctaSlot={
+                  featuredVideo ? (
+                    <Link
+                      href={`/portal/videos/${encodeURIComponent(featuredVideo.versionId)}`}
+                      className="inline-flex min-h-11 items-center gap-2 rounded-full bg-[#FACC15] px-5 py-2.5 text-xs font-semibold text-[#0A0A0A] transition-opacity hover:opacity-90"
+                    >
+                      <PlayIcon className="size-4" />
+                      Watch &amp; Review
+                    </Link>
+                  ) : null
+                }
+              />
 
-          <div className="lg:col-span-5">
-            <DashboardListCard
-              title="Deliverable Statuses"
-              count={portal.deliverables.length}
-              emptyTitle="No deliverables scheduled"
-              emptyDescription="Project milestones and deliverable statuses will appear here."
-              items={portal.deliverables.map((item) => {
-                const proj = portal.projects.find((p) => p.id === item.projectId);
-                return {
-                  id: item.id,
-                  title: item.title,
-                  subtitle: `${proj?.name ?? "Project"}${
-                    item.dueAt
-                      ? ` · Due ${new Date(item.dueAt).toLocaleDateString("en-US", {
-                          month: "short",
-                          day: "numeric",
-                        })}`
-                      : ""
-                  }`,
-                  badgeLabel: item.statusLabel,
-                  badgeTone:
-                    item.systemCategory === "approved" ||
-                    item.systemCategory === "delivered"
-                      ? ("green" as const)
-                      : item.systemCategory === "changes_requested"
-                        ? ("urgent" as const)
-                        : ("neutral" as const),
-                };
-              })}
-            />
-          </div>
-        </div>
+              {otherVideos.length > 0 ? (
+                <section className="space-y-2">
+                  <h2 className="text-sm font-medium text-foreground">
+                    Other videos waiting
+                  </h2>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {otherVideos.map((vid) => {
+                      const proj = portal.projects.find(
+                        (p) => p.id === vid.projectId,
+                      );
+                      return (
+                        <Link
+                          key={vid.versionId}
+                          href={`/portal/videos/${encodeURIComponent(vid.versionId)}`}
+                          className="group overflow-hidden rounded-2xl border border-border bg-[#141417] p-4 transition-colors hover:border-foreground/20"
+                        >
+                          <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black/40">
+                            <img
+                              src={`${apiBase}/api/v1/workspace/videos/versions/${encodeURIComponent(vid.versionId)}/thumbnail`}
+                              alt={vid.title}
+                              className="h-full w-full object-cover"
+                              onError={(e) => {
+                                e.currentTarget.style.display = "none";
+                              }}
+                            />
+                            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                              <span className="flex size-9 items-center justify-center rounded-full bg-black/50 text-white">
+                                <PlayIcon className="size-4" />
+                              </span>
+                            </div>
+                          </div>
+                          <div className="mt-3 space-y-1">
+                            <p className="truncate text-sm font-medium text-foreground">
+                              {vid.title}
+                            </p>
+                            <p className="truncate text-xs text-muted-foreground">
+                              {proj?.name ?? "Project"}
+                            </p>
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </section>
+              ) : null}
+
+              <section className="rounded-2xl border border-border bg-[#141417] p-6">
+                <h2 className="mb-2 text-sm font-medium text-foreground">
+                  Project progress
+                </h2>
+                {portal.projects.length === 0 ? (
+                  <div className="rounded-xl bg-[#1B1B1F] px-4 py-6 text-center">
+                    <p className="text-xs font-medium text-foreground">
+                      No active projects
+                    </p>
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      Assigned projects and milestones will appear here.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-4 pt-2">
+                    {portal.projects.map((proj) => {
+                      const projItems = portal.deliverables.filter(
+                        (d) => d.projectId === proj.id,
+                      );
+                      const doneCount = projItems.filter(
+                        (d) =>
+                          d.systemCategory === "approved" ||
+                          d.systemCategory === "delivered",
+                      ).length;
+                      const totalCount = projItems.length;
+                      const pct =
+                        totalCount > 0
+                          ? Math.round((doneCount / totalCount) * 100)
+                          : 0;
+
+                      return (
+                        <div key={proj.id} className="space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="truncate font-medium text-foreground">
+                              {proj.name}
+                            </span>
+                            <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                              {totalCount > 0
+                                ? `${doneCount}/${totalCount} approved`
+                                : "In progress"}
+                            </span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-[#1B1B1F]">
+                            <div
+                              className="h-full rounded-full bg-[#34D399] transition-all"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              <DashboardListCard
+                title="Approved and delivered"
+                count={approvedDeliverables.length}
+                emptyTitle="No approved deliverables yet"
+                emptyDescription="Deliverables you approve will be listed here."
+                items={approvedDeliverables.map((item) => {
+                  const proj = portal.projects.find(
+                    (p) => p.id === item.projectId,
+                  );
+                  return {
+                    id: item.id,
+                    title: item.title,
+                    subtitle: `${proj?.name ?? "Project"}${
+                      item.dueAt
+                        ? ` · ${new Date(item.dueAt).toLocaleDateString(
+                            "en-US",
+                            { month: "short", day: "numeric" },
+                          )}`
+                        : ""
+                    }`,
+                    badgeLabel: item.statusLabel,
+                    badgeTone: "green" as const,
+                  };
+                })}
+              />
+            </>
+          );
+        })()}
       </div>
     </ClientPortalShell>
   );
