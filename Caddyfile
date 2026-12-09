@@ -4,6 +4,9 @@
 # --- Control Plane & Tenant Portal (App Router) ---
 {$APP_DOMAIN:app.yourdomain.com} {
 	encode zstd gzip
+	handle /socket.io* {
+		reverse_proxy realtime:4001
+	}
 	reverse_proxy web:3000
 }
 
@@ -27,6 +30,9 @@
 #   OR build Caddy with caddy-dns/cloudflare for DNS-01 automatic wildcard TLS:
 #   *.{$ROOT_DOMAIN:yourdomain.com} {
 #   	encode zstd gzip
+#   	handle /socket.io* {
+#   		reverse_proxy realtime:4001
+#   	}
 #   	reverse_proxy web:3000
 #   }
 #
@@ -45,5 +51,8 @@
 #   		on_demand
 #   	}
 #   	encode zstd gzip
+#   	handle /socket.io* {
+#   		reverse_proxy realtime:4001
+#   	}
 #   	reverse_proxy web:3000
 #   }
