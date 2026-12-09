@@ -197,7 +197,53 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
     });
     expect(clientChans.statusCode).toBe(403);
 
-    // 2. Editor cannot cold-DM Scriptwriter without a shared active project -> 403 DM_POLICY_BLOCKED
+    const projectChannelResponse = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/channels",
+      headers: { cookie: ownerCookies, "x-workspace-slug": workspaceSlug },
+      payload: { kind: "project", name: "private-cuts", projectId },
+    });
+    expect(projectChannelResponse.statusCode).toBe(201);
+    const projectChannelId =
+      projectChannelResponse.json<{ channel: { id: string } }>().channel.id;
+
+    const privateMessage = await app.inject({
+      method: "POST",
+      url: `/api/v1/workspace/channels/${projectChannelId}/messages`,
+      headers: { cookie: ownerCookies, "x-workspace-slug": workspaceSlug },
+      payload: { body: "Secret project cut review notes." },
+    });
+    expect(privateMessage.statusCode).toBe(201);
+
+    const editorChannelsBeforeAssignment = await app.inject({
+      method: "GET",
+      url: "/api/v1/workspace/channels",
+      headers: { cookie: editorCookies, "x-workspace-slug": workspaceSlug },
+    });
+    expect(
+      editorChannelsBeforeAssignment
+        .json<{ channels: Array<{ id: string }> }>()
+        .channels.some((channel) => channel.id === projectChannelId),
+    ).toBe(false);
+
+    const editorProjectMessagesBeforeAssignment = await app.inject({
+      method: "GET",
+      url: `/api/v1/workspace/channels/${projectChannelId}/messages`,
+      headers: { cookie: editorCookies, "x-workspace-slug": workspaceSlug },
+    });
+    expect(editorProjectMessagesBeforeAssignment.statusCode).toBe(403);
+
+    const editorSearchBeforeAssignment = await app.inject({
+      method: "GET",
+      url: "/api/v1/workspace/search?q=Secret%20project%20cut",
+      headers: { cookie: editorCookies, "x-workspace-slug": workspaceSlug },
+    });
+    expect(editorSearchBeforeAssignment.statusCode).toBe(200);
+    expect(
+      editorSearchBeforeAssignment.json<{ messages: unknown[] }>().messages,
+    ).toHaveLength(0);
+
+    // Editor cannot cold-DM Scriptwriter without a shared active project.
     const blockedDm = await app.inject({
       method: "POST",
       url: "/api/v1/workspace/dms",
@@ -212,6 +258,33 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
       { id: generateId(), workspaceId, projectId, memberId: editorMemberId },
       { id: generateId(), workspaceId, projectId, memberId: scriptMemberId },
     ]);
+
+    const editorChannelsAfterAssignment = await app.inject({
+      method: "GET",
+      url: "/api/v1/workspace/channels",
+      headers: { cookie: editorCookies, "x-workspace-slug": workspaceSlug },
+    });
+    expect(
+      editorChannelsAfterAssignment
+        .json<{ channels: Array<{ id: string }> }>()
+        .channels.some((channel) => channel.id === projectChannelId),
+    ).toBe(true);
+
+    const editorProjectMessagesAfterAssignment = await app.inject({
+      method: "GET",
+      url: `/api/v1/workspace/channels/${projectChannelId}/messages`,
+      headers: { cookie: editorCookies, "x-workspace-slug": workspaceSlug },
+    });
+    expect(editorProjectMessagesAfterAssignment.statusCode).toBe(200);
+
+    const editorSearchAfterAssignment = await app.inject({
+      method: "GET",
+      url: "/api/v1/workspace/search?q=Secret%20project%20cut",
+      headers: { cookie: editorCookies, "x-workspace-slug": workspaceSlug },
+    });
+    expect(
+      editorSearchAfterAssignment.json<{ messages: unknown[] }>().messages,
+    ).toHaveLength(1);
 
     const allowedDm = await app.inject({
       method: "POST",

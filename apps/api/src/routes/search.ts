@@ -4,8 +4,8 @@ import {
 } from "@repo/auth";
 import {
   and,
-  channelMembers,
   channels,
+  canUserAccessChatChannel,
   desc,
   eq,
   inArray,
@@ -158,28 +158,30 @@ export function createSearchRoutes(
         }> = [];
         if (ctx.role !== "client_reviewer") {
           const allWsChans = await deps.db
-            .select({ id: channels.id, kind: channels.kind })
+            .select({
+              id: channels.id,
+              workspaceId: channels.workspaceId,
+              kind: channels.kind,
+              projectId: channels.projectId,
+            })
             .from(channels)
             .where(eq(channels.workspaceId, ctx.workspaceId));
-          const dmIds = allWsChans
-            .filter((c) => c.kind === "dm")
-            .map((c) => c.id);
-          const myDms = new Set<string>();
-          if (dmIds.length > 0) {
-            const mems = await deps.db
-              .select({ channelId: channelMembers.channelId })
-              .from(channelMembers)
-              .where(
-                and(
-                  eq(channelMembers.userId, actor.userId),
-                  inArray(channelMembers.channelId, dmIds),
-                ),
-              );
-            for (const m of mems) myDms.add(m.channelId);
+          const allowedChanIds: string[] = [];
+          for (const channel of allWsChans) {
+            if (
+              await canUserAccessChatChannel(
+                deps.db,
+                {
+                  userId: actor.userId,
+                  role: ctx.role,
+                  isPlatformAdmin: ctx.isPlatformAdmin,
+                },
+                channel,
+              )
+            ) {
+              allowedChanIds.push(channel.id);
+            }
           }
-          const allowedChanIds = allWsChans
-            .filter((c) => c.kind !== "dm" || myDms.has(c.id))
-            .map((c) => c.id);
 
           if (allowedChanIds.length > 0) {
             matchedMessages = await deps.db

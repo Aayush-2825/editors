@@ -2,8 +2,8 @@ import { createServer } from "node:http";
 import { createAuth, createRedisClient, hasRole } from "@repo/auth";
 import {
   and,
-  channelMembers,
   channels,
+  canUserAccessChatChannel,
   createDb,
   eq,
   projectMemberAssignments,
@@ -15,6 +15,8 @@ import {
   canAccessWorkspaceChat,
   canEditScript,
   canViewScriptByVisibility,
+  chatChannelEventSchema,
+  chatTypingEventSchema,
   type WorkspaceRole,
 } from "@repo/shared";
 import { Hocuspocus } from "@hocuspocus/server";
@@ -182,66 +184,110 @@ export function createRealtimeServer(options?: {
       emitPresence(data.workspaceId);
     });
 
-    socket.on("channel:join", async (channelId: string) => {
-      if (typeof channelId !== "string" || !channelId) return;
-      const [chan] = await dbHandle.db
-        .select({ id: channels.id, kind: channels.kind })
+    const resolveAccessibleChannel = async (channelId: unknown) => {
+      if (typeof channelId !== "string") return null;
+      const [channel] = await dbHandle.db
+        .select({
+          id: channels.id,
+          workspaceId: channels.workspaceId,
+          kind: channels.kind,
+          projectId: channels.projectId,
+        })
         .from(channels)
         .where(
           and(
             eq(channels.id, channelId),
             eq(channels.workspaceId, data.workspaceId),
+            eq(channels.isArchived, false),
           ),
         )
         .limit(1);
-      if (!chan) return;
-
-      if (chan.kind === "dm") {
-        const [mem] = await dbHandle.db
-          .select({ id: channelMembers.id })
-          .from(channelMembers)
-          .where(
-            and(
-              eq(channelMembers.channelId, chan.id),
-              eq(channelMembers.userId, data.userId),
-            ),
-          )
-          .limit(1);
-        if (!mem) return;
+      if (
+        !channel ||
+        !(await canUserAccessChatChannel(
+          dbHandle.db,
+          {
+            userId: data.userId,
+            role: data.role,
+          },
+          channel,
+        ))
+      ) {
+        return null;
       }
+      return channel;
+    };
 
-      await socket.join(`${wsRoom}:channel:${chan.id}`);
+    socket.on(
+      "channel:join",
+      async (
+        channelId: unknown,
+        acknowledge?: (result: { ok: boolean; code?: string }) => void,
+      ) => {
+        try {
+          const channel = await resolveAccessibleChannel(channelId);
+          if (!channel) {
+            acknowledge?.({ ok: false, code: "FORBIDDEN" });
+            return;
+          }
+          await socket.join(`${wsRoom}:channel:${channel.id}`);
+          acknowledge?.({ ok: true });
+        } catch (error) {
+          console.error("Could not authorize chat channel join.", error);
+          acknowledge?.({ ok: false, code: "SERVER_ERROR" });
+        }
+      },
+    );
+
+    socket.on("channel:leave", (channelId: unknown) => {
+      if (typeof channelId === "string" && channelId) {
+        void socket.leave(`${wsRoom}:channel:${channelId}`);
+      }
     });
 
-    socket.on(
-      "chat:typing",
-      (payload: { channelId: string; isTyping: boolean }) => {
-        if (!payload?.channelId) return;
-        socket.to(`${wsRoom}:channel:${payload.channelId}`).emit("chat:typing", {
-          channelId: payload.channelId,
+    socket.on("chat:typing", async (payload: unknown) => {
+      const parsed = chatTypingEventSchema.safeParse(payload);
+      if (!parsed.success) {
+        socket.emit("chat:error", { code: "INVALID_EVENT" });
+        return;
+      }
+      try {
+        const channel = await resolveAccessibleChannel(parsed.data.channelId);
+        const room = `${wsRoom}:channel:${parsed.data.channelId}`;
+        if (!channel || !socket.rooms.has(room)) {
+          socket.emit("chat:error", { code: "FORBIDDEN" });
+          return;
+        }
+        socket.to(room).emit("chat:typing", {
+          channelId: channel.id,
           userId: data.userId,
           userName: data.userName,
-          isTyping: Boolean(payload.isTyping),
+          isTyping: parsed.data.isTyping,
         });
-      },
-    );
+      } catch (error) {
+        console.error("Could not authorize chat typing event.", error);
+        socket.emit("chat:error", { code: "SERVER_ERROR" });
+      }
+    });
 
-    socket.on(
-      "chat:message",
-      (payload: { channelId: string; message: unknown }) => {
-        if (!payload?.channelId || !payload?.message) return;
-        io.to(`${wsRoom}:channel:${payload.channelId}`).emit("chat:message", {
-          channelId: payload.channelId,
-          message: payload.message,
-        });
-      },
-    );
-
-    socket.on("chat:refresh", (payload: { channelId: string }) => {
-      if (!payload?.channelId) return;
-      socket
-        .to(`${wsRoom}:channel:${payload.channelId}`)
-        .emit("chat:refresh", { channelId: payload.channelId });
+    socket.on("chat:refresh", async (payload: unknown) => {
+      const parsed = chatChannelEventSchema.safeParse(payload);
+      if (!parsed.success) {
+        socket.emit("chat:error", { code: "INVALID_EVENT" });
+        return;
+      }
+      try {
+        const channel = await resolveAccessibleChannel(parsed.data.channelId);
+        const room = `${wsRoom}:channel:${parsed.data.channelId}`;
+        if (!channel || !socket.rooms.has(room)) {
+          socket.emit("chat:error", { code: "FORBIDDEN" });
+          return;
+        }
+        socket.to(room).emit("chat:refresh", { channelId: channel.id });
+      } catch (error) {
+        console.error("Could not authorize chat refresh event.", error);
+        socket.emit("chat:error", { code: "SERVER_ERROR" });
+      }
     });
   });
 
