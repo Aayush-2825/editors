@@ -149,6 +149,14 @@
   line-height: 1.5;
 }
 
+.heroActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 24px;
+}
+
 .workflow {
   overflow: hidden;
   border: 1px solid #262626;
@@ -754,95 +762,13 @@
   justify-content: center;
 }
 
-.demoForm {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
-
-.demoForm label {
-  display: grid;
-  gap: 8px;
-  color: #c9c9c9;
-  font-size: 13px;
-}
-
-.demoForm label:nth-child(3),
-.formRow,
-.demoForm > button {
-  grid-column: 1 / -1;
-}
-
-.demoForm input,
-.demoForm select {
-  width: 100%;
-  min-height: 44px;
-  border: 1px solid #262626;
-  border-radius: 6px;
-  padding: 0 12px;
-  background: #181818;
-  color: #ededed;
-  font: inherit;
-  font-size: 14px;
-}
-
-.demoForm input:hover,
-.demoForm select:hover {
-  border-color: #3a3a3a;
-}
-
-.demoForm input:focus-visible,
-.demoForm select:focus-visible,
 .workflowStep:focus-visible,
 .capabilityButton:focus-visible,
 .roleButton:focus-visible,
 .buyingButton:focus-visible,
-.copyButton:focus-visible,
 .faqList summary:focus-visible {
   outline: 2px solid #ededed;
   outline-offset: 2px;
-}
-
-.formRow {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
-
-.demoForm > button {
-  justify-self: start;
-  cursor: pointer;
-}
-
-.requestPreview {
-  margin-top: 24px;
-  padding: 20px;
-  border: 1px solid #383838;
-  border-radius: 8px;
-  background: #111;
-}
-
-.requestPreview pre {
-  overflow-x: auto;
-  margin: 12px 0 16px;
-  color: #c9c9c9;
-  font-family: var(--font-geist-mono), monospace;
-  font-size: 12px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.copyButton {
-  min-height: 40px;
-  border: 1px solid #383838;
-  border-radius: 6px;
-  padding: 0 12px;
-  background: #181818;
-  color: #ededed;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
 }
 
 .copyStatus {
@@ -1092,16 +1018,6 @@
     padding-bottom: 48px;
   }
 
-  .demoForm,
-  .formRow {
-    grid-template-columns: 1fr;
-  }
-
-  .demoForm label:nth-child(3),
-  .formRow,
-  .demoForm > button {
-    grid-column: auto;
-  }
 
   .footer {
     min-height: 0;

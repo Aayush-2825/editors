@@ -12,7 +12,9 @@ describe("MarketingLanding", () => {
       }),
     ).toBeTruthy();
     expect(screen.getByText("Sample project · synthetic data")).toBeTruthy();
-    expect(screen.getAllByRole("link", { name: /request a demo/i })).toHaveLength(2);
+    expect(screen.getAllByRole("link", { name: /request access/i }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("link", { name: "Accept invitation" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /prepare demo request/i })).toBeNull();
     expect(screen.queryByText(/time tracking/i)).toBeNull();
     expect(screen.queryByText(/trusted by/i)).toBeNull();
   });
@@ -52,31 +54,13 @@ describe("MarketingLanding", () => {
     ).toBeTruthy();
   });
 
-  it("prepares a demo request draft without claiming it was sent", () => {
+  it("routes public signup to the access request flow without fake submission UI", () => {
     render(<MarketingLanding />);
 
-    fireEvent.change(screen.getByLabelText("Name"), {
-      target: { value: "Avery Example" },
-    });
-    fireEvent.change(screen.getByLabelText("Work email"), {
-      target: { value: "avery@example.test" },
-    });
-    fireEvent.change(screen.getByLabelText("Agency"), {
-      target: { value: "North Coast Studio" },
-    });
-    fireEvent.change(screen.getByLabelText("Buying route"), {
-      target: { value: "enterprise" },
-    });
-    const submitButton = screen.getByRole("button", {
-      name: /prepare demo request/i,
-    });
-    const form = submitButton.closest("form");
-    if (!form) throw new Error("Demo request form is missing.");
-    fireEvent.submit(form);
-
-    expect(
-      screen.getByText(/Codec Studio demo request[\s\S]*Buying route: Enterprise/),
-    ).toBeTruthy();
-    expect(screen.getByText(/No email has been sent/i)).toBeTruthy();
+    const accessLinks = screen.getAllByRole("link", { name: /request access/i });
+    expect(accessLinks.every((link) => link.getAttribute("href") === "/request-access")).toBe(true);
+    expect(screen.getByRole("link", { name: "Accept an invitation" })).toBeTruthy();
+    expect(screen.getByText(/No public pricing or checkout is available/i)).toBeTruthy();
+    expect(screen.queryByText(/No email has been sent/i)).toBeNull();
   });
 });

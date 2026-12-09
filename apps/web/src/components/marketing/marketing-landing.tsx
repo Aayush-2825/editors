@@ -136,7 +136,6 @@ const buyingRoutes: Array<{
   label: string;
   title: string;
   description: string;
-  action: string;
 }> = [
   {
     id: "pilot",
@@ -144,7 +143,6 @@ const buyingRoutes: Array<{
     title: "Start with a focused pilot.",
     description:
       "For an agency validating its workflow with a small set of active projects. Setup and invoicing are coordinated directly.",
-    action: "Discuss a pilot",
   },
   {
     id: "agency",
@@ -152,7 +150,6 @@ const buyingRoutes: Array<{
     title: "Fit the workspace to your team.",
     description:
       "Talk through your editors, client review process, storage needs, and how the team hands work off.",
-    action: "Request an agency demo",
   },
   {
     id: "enterprise",
@@ -160,7 +157,6 @@ const buyingRoutes: Array<{
     title: "Plan a broader rollout.",
     description:
       "Review team structure, client access, workspace needs, and billing with a Codec Studio representative.",
-    action: "Discuss enterprise",
   },
 ];
 
@@ -220,6 +216,15 @@ export function MarketingLanding() {
             Move from the first client brief to the approved final cut without
             losing the feedback, version, or person behind it.
           </p>
+          <div className={styles.heroActions}>
+            <Link className={styles.primaryButton} href="/request-access">
+              Request access
+              <ArrowRightIcon aria-hidden="true" size={16} />
+            </Link>
+            <a className={styles.secondaryButton} href="#product">
+              See the product
+            </a>
+          </div>
         </section>
 
         <section
@@ -403,8 +408,8 @@ export function MarketingLanding() {
             <div className={styles.roleDetail} aria-live="polite">
               <h3>{selectedRole.title}</h3>
               <p>{selectedRole.description}</p>
-              <Link href="#demo" className={styles.textLink}>
-                See it in a demo <ArrowRightIcon aria-hidden="true" size={16} />
+              <Link href="/request-access" className={styles.textLink}>
+                Request access <ArrowRightIcon aria-hidden="true" size={16} />
               </Link>
             </div>
           </div>
@@ -418,10 +423,14 @@ export function MarketingLanding() {
               video versions. Their portal stays separate from team workload,
               internal notes, and payouts.
             </p>
-            <a className={styles.secondaryButton} href="#demo">
-              Explore client access
+            <Link className={styles.secondaryButton} href="/request-access">
+              Request studio access
               <ArrowRightIcon aria-hidden="true" size={16} />
-            </a>
+            </Link>
+            <Link className={styles.textLink} href="/request-access">
+              Request access
+              <ArrowRightIcon aria-hidden="true" size={16} />
+            </Link>
           </div>
           <div className={styles.portalPreview} aria-label="Synthetic client portal preview">
             <div className={styles.portalHeader}>
@@ -469,10 +478,10 @@ export function MarketingLanding() {
             <div className={styles.buyingDetail} aria-live="polite">
               <h3>{selectedBuyingRoute.title}</h3>
               <p>{selectedBuyingRoute.description}</p>
-              <a className={styles.secondaryButton} href="#demo">
-                {selectedBuyingRoute.action}
+              <Link className={styles.secondaryButton} href="/request-access">
+                Request access
                 <ArrowRightIcon aria-hidden="true" size={16} />
-              </a>
+              </Link>
             </div>
           </div>
           <p className={styles.pricingNote}>
@@ -513,35 +522,35 @@ export function MarketingLanding() {
           </div>
         </section>
 
-        <section className={styles.demoSection} id="demo" aria-labelledby="demo-title">
+        <section className={styles.demoSection} id="access" aria-labelledby="access-title">
           <div className={styles.demoCopy}>
-            <h2 id="demo-title">Bring one real workflow to the conversation.</h2>
+            <h2 id="access-title">Bring your workflow to Codec Studio.</h2>
             <p>
-              Tell us what your agency delivers and where client review slows
-              things down. We will shape the walkthrough around that.
+              Tell us about your agency, team, and client review process in the
+              access request. The team reviews requests before creating a
+              workspace.
             </p>
             <p className={styles.noSendNote}>
-              Access is reviewed manually. Requests are stored for the Codec
-              Studio team; nothing is charged and no workspace is created until
-              you are approved.
+              No public pricing or checkout is available. Nothing is charged
+              and no workspace is created before approval.
             </p>
           </div>
           <div className={styles.demoFormWrap}>
             <div className={styles.accessCtas}>
               <Link className={styles.primaryButton} href="/request-access">
-                Request access
+                Request studio access
                 <ArrowRightIcon aria-hidden="true" size={16} />
               </Link>
               <Link className={styles.secondaryButton} href="/accept-invite">
-                Accept invitation
+                Accept an invitation
               </Link>
               <Link className={styles.secondaryButton} href="/sign-in">
                 Sign in
               </Link>
             </div>
             <p className={styles.copyStatus}>
-              Invited by an agency already? Use the invitation link you
-              received. New agencies can request a workspace review.
+              Already invited by an agency? Open the workspace using the link in
+              your invitation email.
             </p>
           </div>
         </section>
