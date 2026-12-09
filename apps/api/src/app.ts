@@ -33,6 +33,7 @@ import { createInvitationRoutes } from "./routes/invitations.js";
 import { createLibraryRoutes } from "./routes/library.js";
 import { createMeRoutes } from "./routes/me.js";
 import { createNotificationRoutes } from "./routes/notifications.js";
+import { createOnboardingRoutes } from "./routes/onboarding.js";
 import { createPayoutRoutes } from "./routes/payouts.js";
 import { createPlatformRoutes } from "./routes/platform.js";
 import { createProjectFolderRoutes } from "./routes/project-folders.js";
@@ -349,6 +350,13 @@ export async function buildApiServer(
         if (!deps.redis) return;
         await deps.redis.publish(CHAT_EVENTS_CHANNEL, JSON.stringify(event));
       },
+    }),
+  );
+
+  await app.register(
+    createOnboardingRoutes({
+      db: deps.db,
+      auth: deps.auth,
     }),
   );
 

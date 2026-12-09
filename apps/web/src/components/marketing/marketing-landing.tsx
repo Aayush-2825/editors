@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { ArrowRightIcon, CheckIcon, ChevronRightIcon } from "lucide-react";
 import { BrandMark } from "@repo/ui";
@@ -164,18 +164,12 @@ const buyingRoutes: Array<{
   },
 ];
 
-function isBuyingRoute(value: string): value is BuyingRoute {
-  return buyingRoutes.some((route) => route.id === value);
-}
-
 export function MarketingLanding() {
   const [activeStage, setActiveStage] = useState<WorkflowStage>("review");
   const [activeCapability, setActiveCapability] =
     useState<Capability>("review");
   const [activeRole, setActiveRole] = useState<AudienceRole>("owner");
   const [buyingRoute, setBuyingRoute] = useState<BuyingRoute>("agency");
-  const [requestDraft, setRequestDraft] = useState("");
-  const [copyStatus, setCopyStatus] = useState("");
 
   const selectedCapability = capabilities.find(
     (item) => item.id === activeCapability,
@@ -187,50 +181,6 @@ export function MarketingLanding() {
 
   if (!selectedCapability || !selectedRole || !selectedBuyingRoute) {
     throw new Error("The selected landing-page option is not available.");
-  }
-
-  function prepareRequest(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const formData = new FormData(event.currentTarget);
-    const requestRoute = buyingRoutes.find((route) => route.id === buyingRoute);
-    if (!requestRoute) {
-      throw new Error("The selected buying route is not available.");
-    }
-
-    const name = String(formData.get("name") ?? "").trim();
-    const email = String(formData.get("email") ?? "").trim();
-    const agency = String(formData.get("agency") ?? "").trim();
-    const teamSize = String(formData.get("teamSize") ?? "").trim();
-
-    setRequestDraft(
-      [
-        "Codec Studio demo request",
-        `Buying route: ${requestRoute.label}`,
-        `Name: ${name}`,
-        `Work email: ${email}`,
-        `Agency: ${agency}`,
-        `Team size: ${teamSize}`,
-      ].join("\n"),
-    );
-    setCopyStatus("");
-  }
-
-  async function copyRequestDraft() {
-    if (!navigator.clipboard?.writeText) {
-      setCopyStatus(
-        "Clipboard access is unavailable. Select the draft text and copy it manually.",
-      );
-      return;
-    }
-
-    try {
-      await navigator.clipboard.writeText(requestDraft);
-      setCopyStatus("Request draft copied. No email has been sent.");
-    } catch {
-      setCopyStatus(
-        "The draft could not be copied. Select the draft text and copy it manually.",
-      );
-    }
   }
 
   return (
@@ -249,13 +199,16 @@ export function MarketingLanding() {
             <a href="#plans">Plans</a>
           </nav>
           <div className={styles.headerActions}>
+            <Link className={styles.signIn} href="/accept-invite">
+              Accept invitation
+            </Link>
             <Link className={styles.signIn} href="/sign-in">
               Sign in
             </Link>
-            <a className={styles.primaryButton} href="#demo">
-              Request a demo
+            <Link className={styles.primaryButton} href="/request-access">
+              Request access
               <ArrowRightIcon aria-hidden="true" size={16} />
-            </a>
+            </Link>
           </div>
         </div>
       </header>
@@ -568,74 +521,28 @@ export function MarketingLanding() {
               things down. We will shape the walkthrough around that.
             </p>
             <p className={styles.noSendNote}>
-              This preview has no sales inbox or lead API configured. Preparing
-              a request below does not send or store your details.
+              Access is reviewed manually. Requests are stored for the Codec
+              Studio team; nothing is charged and no workspace is created until
+              you are approved.
             </p>
           </div>
           <div className={styles.demoFormWrap}>
-            <form className={styles.demoForm} onSubmit={prepareRequest}>
-              <label>
-                Name
-                <input autoComplete="name" name="name" required />
-              </label>
-              <label>
-                Work email
-                <input autoComplete="email" name="email" required type="email" />
-              </label>
-              <label>
-                Agency
-                <input autoComplete="organization" name="agency" required />
-              </label>
-              <div className={styles.formRow}>
-                <label>
-                  Team size
-                  <select defaultValue="2-10" name="teamSize">
-                    <option value="1">Just me</option>
-                    <option value="2-10">2-10</option>
-                    <option value="11-50">11-50</option>
-                    <option value="51+">51+</option>
-                  </select>
-                </label>
-                <label>
-                  Buying route
-                  <select
-                    name="buyingRoute"
-                    onChange={(event) => {
-                      const value = event.currentTarget.value;
-                      if (isBuyingRoute(value)) setBuyingRoute(value);
-                    }}
-                    value={buyingRoute}
-                  >
-                    {buyingRoutes.map((route) => (
-                      <option key={route.id} value={route.id}>
-                        {route.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <button className={styles.primaryButton} type="submit">
-                Prepare demo request
+            <div className={styles.accessCtas}>
+              <Link className={styles.primaryButton} href="/request-access">
+                Request access
                 <ArrowRightIcon aria-hidden="true" size={16} />
-              </button>
-            </form>
-            {requestDraft ? (
-              <div className={styles.requestPreview}>
-                <p className={styles.columnLabel}>Request draft</p>
-                <pre>{requestDraft}</pre>
-                <button
-                  className={styles.copyButton}
-                  onClick={() => void copyRequestDraft()}
-                  type="button"
-                >
-                  Copy request draft
-                </button>
-                <p aria-live="polite" className={styles.copyStatus}>
-                  {copyStatus ||
-                    "Draft created in this browser only. No email has been sent."}
-                </p>
-              </div>
-            ) : null}
+              </Link>
+              <Link className={styles.secondaryButton} href="/accept-invite">
+                Accept invitation
+              </Link>
+              <Link className={styles.secondaryButton} href="/sign-in">
+                Sign in
+              </Link>
+            </div>
+            <p className={styles.copyStatus}>
+              Invited by an agency already? Use the invitation link you
+              received. New agencies can request a workspace review.
+            </p>
           </div>
         </section>
       </div>
@@ -649,9 +556,10 @@ export function MarketingLanding() {
         </Link>
         <span>From client brief to final video delivery.</span>
         <div>
+          <Link href="/accept-invite">Accept invitation</Link>
           <Link href="/sign-in">Sign in</Link>
           <a href="#plans">Plans</a>
-          <a href="#demo">Request a demo</a>
+          <Link href="/request-access">Request access</Link>
         </div>
       </footer>
     </main>

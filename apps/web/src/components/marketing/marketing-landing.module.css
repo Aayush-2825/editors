@@ -744,6 +744,16 @@
   min-width: 0;
 }
 
+.accessCtas {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.accessCtas > a {
+  justify-content: center;
+}
+
 .demoForm {
   display: grid;
   grid-template-columns: 1fr 1fr;

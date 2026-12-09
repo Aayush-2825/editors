@@ -7,6 +7,7 @@ import {
   Building2Icon,
   CopyIcon,
   ExternalLinkIcon,
+  MailOpenIcon,
   PlusIcon,
   RefreshCwIcon,
 } from "lucide-react";
@@ -78,6 +79,7 @@ import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import {
   api,
   ApiClientError,
+  type AccessRequestRow,
   type MeResponse,
   type PlatformWorkspaceRow,
 } from "@/lib/api-client";
@@ -89,6 +91,11 @@ export default function PlatformAdminPage() {
   const [workspaces, setWorkspaces] = React.useState<PlatformWorkspaceRow[]>(
     [],
   );
+  const [accessRequests, setAccessRequests] = React.useState<
+    AccessRequestRow[]
+  >([]);
+  const [updatingAccessRequestId, setUpdatingAccessRequestId] =
+    React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 
@@ -120,20 +127,22 @@ export default function PlatformAdminPage() {
         "Sign in with a Platform Admin account to manage agency workspaces.",
       );
     }
-    const [meData, wsData] = await Promise.all([
+    const [meData, wsData, arData] = await Promise.all([
       api.getMe(),
       api.listPlatformWorkspaces(),
+      api.listAccessRequests().catch(() => ({ accessRequests: [] })),
     ]);
-    return { meData, wsData };
+    return { meData, wsData, arData };
   }, []);
 
   const loadAll = React.useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const { meData, wsData } = await fetchAll();
+      const { meData, wsData, arData } = await fetchAll();
       setMe(meData);
       setWorkspaces(wsData.workspaces);
+      setAccessRequests(arData.accessRequests);
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError || err instanceof Error
@@ -148,10 +157,11 @@ export default function PlatformAdminPage() {
   React.useEffect(() => {
     let active = true;
     fetchAll()
-      .then(({ meData, wsData }) => {
+      .then(({ meData, wsData, arData }) => {
         if (!active) return;
         setMe(meData);
         setWorkspaces(wsData.workspaces);
+        setAccessRequests(arData.accessRequests);
       })
       .catch((err) => {
         if (!active) return;
@@ -261,11 +271,32 @@ export default function PlatformAdminPage() {
     }
   };
 
+  const handleUpdateAccessRequest = async (
+    request: AccessRequestRow,
+    status: AccessRequestRow["status"],
+  ) => {
+    setUpdatingAccessRequestId(request.id);
+    try {
+      await api.updateAccessRequest(request.id, { status });
+      toast.success(
+        status === "approved"
+          ? `Approved ${request.agencyName}. Provision the workspace when ready.`
+          : `Marked ${request.agencyName} as ${status}.`,
+      );
+      await loadAll();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Could not update access request.",
+      );
+    } finally {
+      setUpdatingAccessRequestId(null);
+    }
+  };
+
   const handleToggleSetupFee = async (
     workspace: PlatformWorkspaceRow,
     nextSetupFeeStatus: SetupFeeStatus,
-  ) => {
-    setUpdatingId(workspace.id);
+  ) => {    setUpdatingId(workspace.id);
     try {
       await api.updateWorkspaceSettings(workspace.id, {
         setupFeeStatus: nextSetupFeeStatus,
@@ -618,6 +649,121 @@ export default function PlatformAdminPage() {
               </CardContent>
             </Card>
           </div>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                Access requests
+                <Badge variant="warning">
+                  {accessRequests.filter((item) => item.status === "pending").length}{" "}
+                  pending
+                </Badge>
+              </CardTitle>
+              <CardDescription>
+                Public onboarding requests from the marketing site. Approving a
+                request records the decision; provision the workspace separately.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {accessRequests.length === 0 ? (
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <MailOpenIcon />
+                    </EmptyMedia>
+                    <EmptyTitle>No access requests yet</EmptyTitle>
+                    <EmptyDescription>
+                      Requests submitted from the marketing site or
+                      /request-access will appear here for review.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Agency</TableHead>
+                      <TableHead>Contact</TableHead>
+                      <TableHead>Route</TableHead>
+                      <TableHead>Team</TableHead>
+                      <TableHead>Received</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {accessRequests.map((item) => (
+                      <TableRow key={item.id}>
+                        <TableCell className="font-medium">
+                          {item.agencyName}
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-col">
+                            <span>{item.name}</span>
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {item.email}
+                            </span>
+                          </div>
+                        </TableCell>
+                        <TableCell className="capitalize">
+                          {item.buyingRoute}
+                        </TableCell>
+                        <TableCell>{item.teamSize}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {new Date(item.createdAt).toLocaleDateString()}
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant={
+                              item.status === "approved"
+                                ? "brand"
+                                : item.status === "rejected"
+                                  ? "destructive"
+                                  : item.status === "archived"
+                                    ? "outline"
+                                    : "secondary"
+                            }
+                          >
+                            {item.status}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {item.status === "pending" ? (
+                            <div className="flex justify-end gap-2">
+                              <Button
+                                size="sm"
+                                variant="brand"
+                                disabled={updatingAccessRequestId === item.id}
+                                onClick={() =>
+                                  void handleUpdateAccessRequest(item, "approved")
+                                }
+                              >
+                                Approve
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={updatingAccessRequestId === item.id}
+                                onClick={() =>
+                                  void handleUpdateAccessRequest(item, "rejected")
+                                }
+                              >
+                                Reject
+                              </Button>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">
+                              Reviewed
+                            </span>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
 
           {lastCreatedInviteUrl ? (
             <Alert variant="success">

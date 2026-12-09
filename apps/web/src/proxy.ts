@@ -9,6 +9,7 @@ const PUBLIC_PREFIXES = [
   "/reset-password",
   "/verify-email",
   "/share",
+  "/request-access",
   "/api",
   "/_next",
   "/favicon.ico",
@@ -42,7 +43,10 @@ export function proxy(request: NextRequest) {
   const context = resolveHostContext(hostHeader);
 
   // Prevent tenant-scoped subdomains from accessing control-plane /admin routes directly.
-  if (context.mode === "tenant" && pathname.startsWith("/admin")) {
+  if (
+    context.mode === "tenant" &&
+    (pathname.startsWith("/admin") || pathname.startsWith("/request-access"))
+  ) {
     const controlOrigin = buildControlPlaneOrigin(currentOrigin);
     const target = new URL(`${pathname}${request.nextUrl.search}`, controlOrigin);
 

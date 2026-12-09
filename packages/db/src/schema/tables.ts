@@ -1,6 +1,7 @@
 import {
   DEFAULT_BURST_PERCENT,
   DEFAULT_STORAGE_QUOTA_BYTES,
+  type AccessRequestStatus,
   type ConsentType,
   type CustomFieldType,
   type EmploymentType,
@@ -272,6 +273,35 @@ export const invitations = pgTable(
   (table) => [
     index("invitations_workspace_email_idx").on(table.workspaceId, table.email),
     index("invitations_status_idx").on(table.status),
+  ],
+);
+
+export const accessRequests = pgTable(
+  "access_requests",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    email: text("email").notNull(),
+    agencyName: text("agency_name").notNull(),
+    teamSize: text("team_size").notNull().default("2-10"),
+    buyingRoute: text("buying_route").notNull().default("agency"),
+    status: text("status").$type<AccessRequestStatus>().notNull().default("pending"),
+    message: text("message"),
+    reviewNote: text("review_note"),
+    reviewedByUserId: text("reviewed_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    workspaceId: text("workspace_id").references(() => workspaces.id, {
+      onDelete: "set null",
+    }),
+    source: text("source").notNull().default("marketing"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("access_requests_status_created_idx").on(table.status, table.createdAt),
+    index("access_requests_email_idx").on(table.email),
   ],
 );
 

@@ -1,9 +1,14 @@
 import type {
+  AccessRequestBuyingRoute,
+  AccessRequestSource,
+  AccessRequestStatus,
+  AccessRequestTeamSize,
   AuditLogEntry,
   AuthMethodsSummary,
   CommentVisibility,
   ConsentRecordInput,
   ConsentType,
+  CreateAccessRequestInput,
   CreateClientInput,
   CreateLedgerAdjustmentInput,
   CreatePayoutRequestInput,
@@ -37,6 +42,7 @@ import type {
   UpdateTaskInput,
   UpdateWorkflowStatusInput,
   UpsertCompensationProfileInput,
+  UpdateAccessRequestInput,
   VideoAssetKind,
   VideoTranscodeStatus,
   WorkflowSystemCategory,
@@ -64,6 +70,24 @@ export class ApiClientError extends Error {
 export interface PlatformWorkspaceRow extends WorkspaceSummary {
   memberCount: number;
   pendingInvitationCount: number;
+}
+
+export interface AccessRequestRow {
+  id: string;
+  name: string;
+  email: string;
+  agencyName: string;
+  teamSize: AccessRequestTeamSize;
+  buyingRoute: AccessRequestBuyingRoute;
+  status: AccessRequestStatus;
+  message: string | null;
+  reviewNote: string | null;
+  reviewedByUserId: string | null;
+  reviewedAt: string | null;
+  workspaceId: string | null;
+  source: AccessRequestSource;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface MeResponse {
@@ -605,6 +629,16 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
+  // Public onboarding requests (Gate 1 manual review)
+  submitAccessRequest: (input: CreateAccessRequestInput) =>
+    apiRequest<{ ok: boolean; duplicate?: boolean }>(
+      "/api/v1/public/access-requests",
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    ),
+
   // Platform Admin
   listPlatformWorkspaces: () =>
     apiRequest<{ workspaces: PlatformWorkspaceRow[] }>(
@@ -639,6 +673,23 @@ export const api = {
       {
         method: "PATCH",
         body: JSON.stringify(payload),
+      },
+    ),
+  listAccessRequests: (status?: AccessRequestStatus) =>
+    apiRequest<{ accessRequests: AccessRequestRow[] }>(
+      status
+        ? `/api/v1/platform/access-requests?status=${encodeURIComponent(status)}`
+        : "/api/v1/platform/access-requests",
+    ),
+  updateAccessRequest: (
+    requestId: string,
+    input: UpdateAccessRequestInput,
+  ) =>
+    apiRequest<{ accessRequest: AccessRequestRow }>(
+      `/api/v1/platform/access-requests/${encodeURIComponent(requestId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(input),
       },
     ),
 
