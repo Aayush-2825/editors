@@ -14,6 +14,8 @@ import {
 } from "@/lib/api-client";
 import { hasActiveSession } from "@/lib/auth-client";
 import { resolveHostContext } from "@/lib/tenant";
+import { canAccessWorkspaceChat } from "@repo/shared";
+import { ChatRealtimeProvider } from "@/components/chat/chat-realtime-provider";
 
 interface WorkspaceSessionContextValue {
   currentWorkspace: WorkspaceCurrentResponse | null;
@@ -68,8 +70,21 @@ function WorkspaceSessionProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <WorkspaceSessionContext.Provider value={value}>
-      {children}
+      <WorkspaceChatRealtime>{children}</WorkspaceChatRealtime>
     </WorkspaceSessionContext.Provider>
+  );
+}
+
+function WorkspaceChatRealtime({ children }: { children: React.ReactNode }) {
+  const session = useWorkspaceSession();
+  const workspaceSlug = session?.currentWorkspace?.workspace.slug ?? null;
+  const role = session?.currentWorkspace?.actor.role ?? null;
+  const enabled = Boolean(workspaceSlug) && canAccessWorkspaceChat(role);
+
+  return (
+    <ChatRealtimeProvider enabled={enabled} workspaceSlug={workspaceSlug}>
+      {children}
+    </ChatRealtimeProvider>
   );
 }
 

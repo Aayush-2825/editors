@@ -20,7 +20,6 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { io, type Socket } from "socket.io-client";
 import {
   CHAT_REACTION_EMOJIS,
   canManageChannels,
@@ -38,7 +37,7 @@ import {
   toast,
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
-import { getRealtimeSocketOrigin } from "@/lib/realtime-url";
+import { useChatRealtime } from "@/components/chat/chat-realtime-provider";
 import {
   api,
   ApiClientError,
@@ -88,12 +87,13 @@ export default function ChatPage() {
     id: string;
   } | null>(null);
   const [messageError, setMessageError] = React.useState<string | null>(null);
-  const [connectionState, setConnectionState] = React.useState<
-    "connecting" | "connected" | "reconnecting" | "offline"
-  >("connecting");
-  const [connectionError, setConnectionError] = React.useState<string | null>(
-    null,
-  );
+  const {
+    socket,
+    connectionState,
+    connectionError,
+    reconnect: reconnectSocket,
+    joinChannel,
+  } = useChatRealtime();
   const [mobilePane, setMobilePane] = React.useState<"channels" | "messages">(
     "channels",
   );
@@ -115,9 +115,7 @@ export default function ChatPage() {
   const [attachedProjectId, setAttachedProjectId] = React.useState<string>("");
   const [mentionQuery, setMentionQuery] = React.useState<string | null>(null);
 
-  const socketRef = React.useRef<Socket | null>(null);
   const activeChannelIdRef = React.useRef(activeChannelId);
-  const joinedChannelIdRef = React.useRef("");
   const refreshMessagesRef = React.useRef<(channelId: string) => Promise<void>>(
     async () => undefined,
   );
@@ -192,71 +190,42 @@ export default function ChatPage() {
     };
   }, []);
 
-  React.useEffect(() => {
-    if (!current) return;
-    const socket = io(getRealtimeSocketOrigin(), {
-      path: "/socket.io",
-      withCredentials: true,
-      auth: { workspaceSlug: current.workspace.slug },
-    });
-    socketRef.current = socket;
-
-    const joinActiveChannel = () => {
-      const channelId = activeChannelIdRef.current;
-      if (!channelId) return;
-      joinedChannelIdRef.current = channelId;
-      socket.emit(
-        "channel:join",
-        channelId,
-        (result?: { ok: boolean; code?: string }) => {
-          if (!result?.ok) {
-            setConnectionError("You no longer have access to this chat channel.");
-          }
-        },
-      );
-      void refreshMessagesRef.current(channelId).catch((error: unknown) => {
-        setMessageError(
-          error instanceof ApiClientError
-            ? error.message
-            : "Could not refresh chat after reconnecting.",
+  const markChannelRead = React.useCallback((channelId: string) => {
+    if (!channelId) return;
+    void api
+      .markChannelRead(channelId)
+      .then(() => {
+        setChannels((prev) =>
+          prev.map((channel) =>
+            channel.id === channelId
+              ? { ...channel, unreadCount: 0 }
+              : channel,
+          ),
         );
-      });
-    };
-    socket.on("presence:update", (payload: { onlineUserIds?: string[] }) => {
-      if (Array.isArray(payload?.onlineUserIds)) {
+      })
+      .catch(() => undefined);
+  }, []);
+
+  React.useEffect(() => {
+    if (!socket) return;
+
+    const handlePresence = (payload: { onlineUserIds?: string[] }) => {      if (Array.isArray(payload?.onlineUserIds)) {
         setOnlineUserIds(payload.onlineUserIds);
       }
-    });
-    socket.on("connect", () => {
-      setConnectionState("connected");
-      setConnectionError(null);
-      joinActiveChannel();
-    });
-    socket.on("disconnect", () => {
-      joinedChannelIdRef.current = "";
-      setConnectionState("reconnecting");
-    });
-    socket.on("connect_error", () => {
-      setConnectionState("offline");
-      setConnectionError("Live chat is reconnecting. Messages still send safely.");
-    });
-    socket.on("chat:error", () => {
-      setConnectionError("Live chat could not authorize an update. Refresh the channel.");
-    });
-
-    socket.on(
-      "chat:typing",
-      (payload: { channelId: string; userName: string; isTyping: boolean }) => {
-        if (payload.channelId !== activeChannelIdRef.current) return;
-        setTypingUsers((prev) =>
-          payload.isTyping
-            ? Array.from(new Set([...prev, payload.userName]))
-            : prev.filter((n) => n !== payload.userName),
-        );
-      },
-    );
-
-    socket.on("chat:refresh", (payload: { channelId?: string }) => {
+    };
+    const handleTyping = (payload: {
+      channelId: string;
+      userName: string;
+      isTyping: boolean;
+    }) => {
+      if (payload.channelId !== activeChannelIdRef.current) return;
+      setTypingUsers((prev) =>
+        payload.isTyping
+          ? Array.from(new Set([...prev, payload.userName]))
+          : prev.filter((name) => name !== payload.userName),
+      );
+    };
+    const handleRefresh = (payload: { channelId?: string }) => {
       if (payload.channelId && payload.channelId === activeChannelIdRef.current) {
         void refreshMessagesRef.current(payload.channelId).catch((error: unknown) => {
           setMessageError(
@@ -266,25 +235,60 @@ export default function ChatPage() {
           );
         });
       }
-    });
+    };
+    const handleServerEvent = (event: { type?: string; channelId?: string }) => {
+      if (!event?.channelId || event.channelId !== activeChannelIdRef.current) {
+        return;
+      }
+      void refreshMessagesRef.current(event.channelId).catch((error: unknown) => {
+        setMessageError(
+          error instanceof ApiClientError
+            ? error.message
+            : "Could not refresh this conversation.",
+        );
+      });
+      markChannelRead(event.channelId);
+    };
+    const handleConnect = () => {
+      const channelId = activeChannelIdRef.current;
+      if (!channelId) return;
+      void refreshMessagesRef.current(channelId).catch((error: unknown) => {
+        setMessageError(
+          error instanceof ApiClientError
+            ? error.message
+            : "Could not refresh chat after reconnecting.",
+        );
+      });
+    };
+
+    socket.on("presence:update", handlePresence);
+    socket.on("chat:typing", handleTyping);
+    socket.on("chat:refresh", handleRefresh);
+    socket.on("chat:event", handleServerEvent);
+    socket.on("connect", handleConnect);
 
     return () => {
-      const channelId = activeChannelIdRef.current;
-      if (channelId) socket.emit("channel:leave", channelId);
-      socket.disconnect();
-      socketRef.current = null;
-      joinedChannelIdRef.current = "";
+      socket.off("presence:update", handlePresence);
+      socket.off("chat:typing", handleTyping);
+      socket.off("chat:refresh", handleRefresh);
+      socket.off("chat:event", handleServerEvent);
+      socket.off("connect", handleConnect);
     };
-  }, [current]);
+  }, [markChannelRead, socket]);
+
+  React.useEffect(() => {
+    if (!activeChannelId) return;
+    return joinChannel(activeChannelId);
+  }, [activeChannelId, joinChannel]);
+
+  React.useEffect(() => {
+    if (!activeChannelId) return;
+    markChannelRead(activeChannelId);
+  }, [activeChannelId, markChannelRead]);
 
   React.useEffect(() => {
     if (!activeChannelId) return;
     let active = true;
-    const previousChannelId = joinedChannelIdRef.current;
-    if (previousChannelId && previousChannelId !== activeChannelId) {
-      socketRef.current?.emit("channel:leave", previousChannelId);
-      joinedChannelIdRef.current = "";
-    }
     activeChannelIdRef.current = activeChannelId;
     const messageKey = `${activeChannelId}:${messageQuery}`;
     void api
@@ -299,22 +303,6 @@ export default function ChatPage() {
         setHasMoreMessages(res.hasMore);
         setMessageError(null);
         setLoadedMessageKey(messageKey);
-        const socket = socketRef.current;
-        if (
-          socket?.connected &&
-          joinedChannelIdRef.current !== activeChannelId
-        ) {
-          joinedChannelIdRef.current = activeChannelId;
-          socket.emit(
-            "channel:join",
-            activeChannelId,
-            (result?: { ok: boolean; code?: string }) => {
-              if (!result?.ok) {
-                setConnectionError("You no longer have access to this chat channel.");
-              }
-            },
-          );
-        }
       })
       .catch((error: unknown) => {
         if (active) {
@@ -341,7 +329,7 @@ export default function ChatPage() {
     const match = val.match(/@([a-zA-Z0-9_]*)$/);
     setMentionQuery(match ? match[1]!.toLowerCase() : null);
     if (activeChannelId) {
-      socketRef.current?.emit("chat:typing", {
+      socket?.emit("chat:typing", {
         channelId: activeChannelId,
         isTyping: val.length > 0,
       });
@@ -386,8 +374,7 @@ export default function ChatPage() {
       setMessages((prev) =>
         mergeChatMessages(prev, [res.message]),
       );
-      socketRef.current?.emit("chat:refresh", { channelId: activeChannelId });
-      socketRef.current?.emit("chat:typing", {
+      socket?.emit("chat:typing", {
         channelId: activeChannelId,
         isTyping: false,
       });
@@ -456,7 +443,6 @@ export default function ChatPage() {
       setReactPickerMsgId(null);
       if (activeChannelId) {
         await refreshMessages(activeChannelId);
-        socketRef.current?.emit("chat:refresh", { channelId: activeChannelId });
       }
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Reaction failed.");
@@ -471,7 +457,6 @@ export default function ChatPage() {
       setEditingBody("");
       if (activeChannelId) {
         await refreshMessages(activeChannelId);
-        socketRef.current?.emit("chat:refresh", { channelId: activeChannelId });
       }
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Could not edit message.");
@@ -483,7 +468,6 @@ export default function ChatPage() {
       await api.deleteChatMessage(messageId);
       if (activeChannelId) {
         await refreshMessages(activeChannelId);
-        socketRef.current?.emit("chat:refresh", { channelId: activeChannelId });
       }
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Could not delete message.");
@@ -495,7 +479,6 @@ export default function ChatPage() {
       await api.pinChatMessage(msg.id, !msg.isPinned);
       if (activeChannelId) {
         await refreshMessages(activeChannelId);
-        socketRef.current?.emit("chat:refresh", { channelId: activeChannelId });
       }
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Could not update pin.");
@@ -546,9 +529,7 @@ export default function ChatPage() {
   };
 
   const reconnect = () => {
-    setConnectionState("connecting");
-    setConnectionError(null);
-    socketRef.current?.connect();
+    reconnectSocket();
   };
 
   const activeChannel = channels.find((c) => c.id === activeChannelId);
@@ -668,6 +649,11 @@ export default function ChatPage() {
                   >
                     <HashIcon className="size-3.5 shrink-0" />
                     <span className="truncate">{c.name}</span>
+                    {c.unreadCount && c.id !== activeChannelId ? (
+                      <span className="ml-auto rounded-full bg-[#FACC15] px-1.5 py-0.5 text-[10px] font-semibold text-black">
+                        {c.unreadCount > 99 ? "99+" : c.unreadCount}
+                      </span>
+                    ) : null}
                   </button>
                 ))}
               </div>
@@ -692,6 +678,11 @@ export default function ChatPage() {
                     >
                       <HashIcon className="size-3.5 shrink-0" />
                       <span className="truncate">{c.name}</span>
+                    {c.unreadCount && c.id !== activeChannelId ? (
+                      <span className="ml-auto rounded-full bg-[#FACC15] px-1.5 py-0.5 text-[10px] font-semibold text-black">
+                        {c.unreadCount > 99 ? "99+" : c.unreadCount}
+                      </span>
+                    ) : null}
                     </button>
                   ))}
                 </div>
@@ -716,6 +707,11 @@ export default function ChatPage() {
                   >
                     <AtSignIcon className="size-3.5 shrink-0" />
                     <span className="truncate">{c.name}</span>
+                    {c.unreadCount && c.id !== activeChannelId ? (
+                      <span className="ml-auto rounded-full bg-[#FACC15] px-1.5 py-0.5 text-[10px] font-semibold text-black">
+                        {c.unreadCount > 99 ? "99+" : c.unreadCount}
+                      </span>
+                    ) : null}
                   </button>
                 ))}
               </div>

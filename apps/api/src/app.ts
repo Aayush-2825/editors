@@ -9,6 +9,7 @@ import {
 } from "@repo/auth";
 import { and, eq, gt, invitations, sql, type Database } from "@repo/db";
 import type { AuthMethodsSummary } from "@repo/shared";
+import { CHAT_EVENTS_CHANNEL } from "@repo/shared";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import {
   hasZodFastifySchemaValidationErrors,
@@ -344,6 +345,10 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
+      publishChatEvent: async (event) => {
+        if (!deps.redis) return;
+        await deps.redis.publish(CHAT_EVENTS_CHANNEL, JSON.stringify(event));
+      },
     }),
   );
 

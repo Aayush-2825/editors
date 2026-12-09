@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   canAccessChatChannel,
+  chatServerEventSchema,
   createChannelSchema,
 } from "./phase5.js";
 
@@ -54,6 +55,27 @@ describe("chat channel access", () => {
         kind: "workspace",
         name: "Announcements",
         projectId: "project-1",
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("chat server events", () => {
+  it("validates authoritative message events", () => {
+    expect(
+      chatServerEventSchema.safeParse({
+        type: "message.created",
+        workspaceId: "ws-1",
+        channelId: "chan-1",
+        messageId: "msg-1",
+        message: { id: "msg-1", body: "Hello" },
+      }).success,
+    ).toBe(true);
+    expect(
+      chatServerEventSchema.safeParse({
+        type: "unknown",
+        workspaceId: "ws-1",
+        channelId: "chan-1",
       }).success,
     ).toBe(false);
   });

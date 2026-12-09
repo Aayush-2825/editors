@@ -45,7 +45,6 @@ import {
 import { api, type MeResponse } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
 import { useWorkspaceSession } from "@/components/providers";
-import { ChatRealtimeProvider } from "@/components/chat/chat-realtime-provider";
 import { QuickChatDrawer } from "@/components/chat/quick-chat-drawer";
 import { buildControlPlaneOrigin, buildWorkspaceOrigin } from "@/lib/tenant";
 
@@ -366,19 +365,8 @@ export function AppStudioFrame({
     }
   };
 
-  const realtimeWorkspaceSlug =
-    sessionCtx?.currentWorkspace?.workspace.slug ?? null;
-
   return (
-    <ChatRealtimeProvider
-      enabled={
-        mode === "tenant" &&
-        Boolean(realtimeWorkspaceSlug) &&
-        quickChatOpen
-      }
-      workspaceSlug={realtimeWorkspaceSlug}
-    >
-      <StudioShell
+    <StudioShell
       workspaceName={effectiveWorkspaceName}
       workspaceStatus={effectiveWorkspaceStatus}
       pageTitle={pageTitle}
@@ -525,7 +513,6 @@ export function AppStudioFrame({
         open={quickChatOpen}
         onClose={() => setQuickChatOpen(false)}
       />
-      </StudioShell>
-    </ChatRealtimeProvider>
+    </StudioShell>
   );
 }

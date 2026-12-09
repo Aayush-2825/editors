@@ -1337,6 +1337,7 @@ export const api = {
         name: string;
         description?: string | null;
         projectId: string | null;
+        unreadCount?: number;
       }>;
     }>("/api/v1/workspace/channels", { workspaceSlug: slug }),
   createChannel: (
@@ -1382,8 +1383,7 @@ export const api = {
       limit?: number;
       before?: { createdAt: string; id: string };
     },
-  ) => {
-    const query = new URLSearchParams();
+  ) => {    const query = new URLSearchParams();
     if (options?.q) query.set("q", options.q);
     if (options?.limit) query.set("limit", String(options.limit));
     if (options?.before) {
@@ -1430,6 +1430,11 @@ export const api = {
       { workspaceSlug: slug },
     );
   },
+  markChannelRead: (channelId: string, slug?: string | null) =>
+    apiRequest<{ ok: boolean; lastReadAt: string }>(
+      `/api/v1/workspace/channels/${encodeURIComponent(channelId)}/read`,
+      { method: "POST", workspaceSlug: slug },
+    ),
   sendChannelMessage: (
     channelId: string,
     body: string,

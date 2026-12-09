@@ -46,9 +46,12 @@ export function ChatRealtimeProvider({
       withCredentials: true,
       auth: { workspaceSlug },
     });
-    setSocket(client);
-    setConnectionState("connecting");
-    setConnectionError(null);
+    // Defer state writes so the effect body does not trigger cascading renders.
+    queueMicrotask(() => {
+      setSocket(client);
+      setConnectionState("connecting");
+      setConnectionError(null);
+    });
 
     const joinRoom = (channelId: string) => {
       client.emit(

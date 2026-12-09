@@ -15,7 +15,9 @@ import {
   canAccessWorkspaceChat,
   canEditScript,
   canViewScriptByVisibility,
+  CHAT_EVENTS_CHANNEL,
   chatChannelEventSchema,
+  chatServerEventSchema,
   chatTypingEventSchema,
   type WorkspaceRole,
 } from "@repo/shared";
@@ -62,6 +64,7 @@ export function createRealtimeServer(options?: {
   const dbHandle = createDb(databaseUrl);
   const pubClient = createRedisClient(redisUrl);
   const subClient = pubClient.duplicate();
+  const chatEventsClient = pubClient.duplicate();
 
   const auth = createAuth({
     db: dbHandle.db,
@@ -95,6 +98,25 @@ export function createRealtimeServer(options?: {
   });
 
   io.adapter(createAdapter(pubClient, subClient));
+
+  // Server-authoritative chat events published by the API.
+  void chatEventsClient.subscribe(CHAT_EVENTS_CHANNEL);
+  chatEventsClient.on("message", (channel, raw) => {
+    if (channel !== CHAT_EVENTS_CHANNEL) return;
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const parsed = chatServerEventSchema.safeParse(parsedJson);
+    if (!parsed.success) return;
+    const event = parsed.data;
+    io.to(`ws:${event.workspaceId}:channel:${event.channelId}`).emit(
+      "chat:event",
+      event,
+    );
+  });
 
   io.use(async (socket, next) => {
     try {
@@ -431,6 +453,7 @@ export function createRealtimeServer(options?: {
     await io.close();
     await pubClient.quit().catch(() => undefined);
     await subClient.quit().catch(() => undefined);
+    await chatEventsClient.quit().catch(() => undefined);
     await dbHandle.pool.end().catch(() => undefined);
   }
 

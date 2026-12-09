@@ -97,7 +97,7 @@ export function QuickChatDrawer({
           setError(null);
           setLoadedMessageKey(activeChannelId);
         }
-      });
+      })
       .catch((cause) => {
         if (active) {
           setError(
@@ -118,23 +118,24 @@ export function QuickChatDrawer({
 
   React.useEffect(() => {
     if (!open || !activeChannelId || !socket) return;
-    const handleRefresh = (payload: { channelId?: string }) => {
-      if (payload.channelId === activeChannelId) {
-        void refreshMessages(activeChannelId).catch(() =>
-          setError("Could not refresh the latest messages."),
-        );
-      }
-    };
-    const handleConnect = () => {
+    const refresh = () => {
       void refreshMessages(activeChannelId).catch(() =>
         setError("Could not refresh the latest messages."),
       );
     };
-    socket.on("chat:refresh", handleRefresh);
+    const handleServerEvent = (event: { channelId?: string }) => {
+      if (event.channelId === activeChannelId) refresh();
+    };
+    const handleConnect = () => {
+      refresh();
+    };
+    socket.on("chat:refresh", handleServerEvent);
+    socket.on("chat:event", handleServerEvent);
     socket.on("connect", handleConnect);
     if (socket.connected) handleConnect();
     return () => {
-      socket.off("chat:refresh", handleRefresh);
+      socket.off("chat:refresh", handleServerEvent);
+      socket.off("chat:event", handleServerEvent);
       socket.off("connect", handleConnect);
     };
   }, [activeChannelId, open, refreshMessages, socket]);
@@ -143,6 +144,11 @@ export function QuickChatDrawer({
     if (!open || !activeChannelId) return;
     return joinChannel(activeChannelId);
   }, [activeChannelId, joinChannel, open]);
+
+  React.useEffect(() => {
+    if (!open || !activeChannelId) return;
+    void api.markChannelRead(activeChannelId).catch(() => undefined);
+  }, [activeChannelId, open]);
 
   const handleSend = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -154,7 +160,6 @@ export function QuickChatDrawer({
       const response = await api.sendChannelMessage(activeChannelId, body);
       setMessages((current) => mergeMessages(current, [response.message]));
       setDraft("");
-      socket?.emit("chat:refresh", { channelId: activeChannelId });
     } catch (cause) {
       setError(
         cause instanceof ApiClientError

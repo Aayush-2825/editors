@@ -81,6 +81,29 @@ export const chatTypingEventSchema = chatChannelEventSchema.extend({
   isTyping: z.boolean(),
 });
 
+/** Redis pub/sub channel the API publishes chat mutations to. */
+export const CHAT_EVENTS_CHANNEL = "codec:chat-events";
+
+export const CHAT_SERVER_EVENT_TYPES = [
+  "message.created",
+  "message.updated",
+  "message.deleted",
+  "message.reaction",
+  "message.pinned",
+] as const;
+export type ChatServerEventType = (typeof CHAT_SERVER_EVENT_TYPES)[number];
+
+export const chatServerEventSchema = z.object({
+  type: z.enum(CHAT_SERVER_EVENT_TYPES),
+  workspaceId: z.string().trim().min(1),
+  channelId: z.string().trim().min(1),
+  messageId: z.string().trim().min(1).optional(),
+  threadParentId: z.string().trim().min(1).nullable().optional(),
+  /** Authoritative message payload for created/updated events. */
+  message: z.record(z.string(), z.unknown()).optional(),
+});
+export type ChatServerEvent = z.infer<typeof chatServerEventSchema>;
+
 export const updateNotificationPreferencesSchema = z.object({
   emailApprovals: z.boolean().optional(),
   emailMentions: z.boolean().optional(),

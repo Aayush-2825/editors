@@ -17,10 +17,12 @@ import {
   lt,
   messageReactions,
   messages,
+  ne,
   notifications,
   or,
   projectMemberAssignments,
   projects,
+  sql,
   users,
   workspaceMembers,
   canUserAccessChatChannel,
@@ -40,6 +42,7 @@ import {
   pinMessageSchema,
   toggleReactionSchema,
   updateMessageSchema,
+  type ChatServerEvent,
   type WorkspaceRole,
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
@@ -55,6 +58,7 @@ export interface ChatRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
+  publishChatEvent?: (event: ChatServerEvent) => void | Promise<void>;
 }
 
 const CHAT_ROLES: readonly WorkspaceRole[] = [
@@ -107,6 +111,16 @@ const requireMessageChannelAccess = async (
 
 export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
   return async (app) => {
+    const publishChatEvent = (event: ChatServerEvent) => {
+      if (!deps.publishChatEvent) return;
+      try {
+        void Promise.resolve(deps.publishChatEvent(event)).catch((error) => {
+          app.log.error({ err: error }, "Failed to publish chat event.");
+        });
+      } catch (error) {
+        app.log.error({ err: error }, "Failed to publish chat event.");
+      }
+    };
     app.get("/api/v1/workspace/channels", async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
       const ctx = await resolveVerifiedTenantContext(
@@ -162,7 +176,42 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           visible.push(channel);
         }
       }
-      return { channels: visible };
+
+      const unreadByChannel = new Map<string, number>();
+      if (visible.length > 0) {
+        const unreadRows = await deps.db
+          .select({
+            channelId: messages.channelId,
+            unreadCount: sql<number>`count(*)::int`,
+          })
+          .from(messages)
+          .leftJoin(
+            channelMembers,
+            and(
+              eq(channelMembers.channelId, messages.channelId),
+              eq(channelMembers.userId, actor.userId),
+            ),
+          )
+          .where(
+            and(
+              eq(messages.workspaceId, ctx.workspaceId),
+              isNull(messages.deletedAt),
+              ne(messages.authorUserId, actor.userId),
+              sql`${messages.createdAt} > coalesce(${channelMembers.lastReadAt}, to_timestamp(0))`,
+            ),
+          )
+          .groupBy(messages.channelId);
+        for (const row of unreadRows) {
+          unreadByChannel.set(row.channelId, Number(row.unreadCount));
+        }
+      }
+
+      return {
+        channels: visible.map((channel) => ({
+          ...channel,
+          unreadCount: unreadByChannel.get(channel.id) ?? 0,
+        })),
+      };
     });
 
     app.post(
@@ -483,12 +532,27 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
         }
 
         const replyCountByParent = new Map<string, number>();
-        for (const r of pageRows) {
-          if (r.threadParentId) {
-            replyCountByParent.set(
-              r.threadParentId,
-              (replyCountByParent.get(r.threadParentId) ?? 0) + 1,
-            );
+        const parentIds = pageRows.map((r) => r.id);
+        if (parentIds.length > 0) {
+          const replyRows = await deps.db
+            .select({
+              threadParentId: messages.threadParentId,
+              replyCount: sql<number>`count(*)::int`,
+            })
+            .from(messages)
+            .where(
+              and(
+                eq(messages.workspaceId, ctx.workspaceId),
+                eq(messages.channelId, chan.id),
+                inArray(messages.threadParentId, parentIds),
+                isNull(messages.deletedAt),
+              ),
+            )
+            .groupBy(messages.threadParentId);
+          for (const row of replyRows) {
+            if (row.threadParentId) {
+              replyCountByParent.set(row.threadParentId, Number(row.replyCount));
+            }
           }
         }
 
@@ -520,6 +584,57 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
               }
             : null,
         };
+      },
+    );
+
+    app.post(
+      "/api/v1/workspace/channels/:channelId/read",
+      {
+        schema: {
+          params: z.object({ channelId: z.string().min(1) }),
+        },
+      },
+      async (request) => {
+        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
+        const ctx = await resolveVerifiedTenantContext(
+          deps.db,
+          request,
+          actor,
+          deps.domainConfig,
+        );
+        requireWorkspaceMember(ctx, CHAT_ROLES);
+
+        const [chan] = await deps.db
+          .select()
+          .from(channels)
+          .where(
+            and(
+              eq(channels.id, request.params.channelId),
+              eq(channels.workspaceId, ctx.workspaceId),
+            ),
+          )
+          .limit(1);
+        if (!chan) {
+          throw new ApiHttpError(404, "CHANNEL_NOT_FOUND", "Channel not found.");
+        }
+        await requireChatChannelAccess(deps.db, actor.userId, ctx, chan);
+
+        const now = new Date();
+        await deps.db
+          .insert(channelMembers)
+          .values({
+            id: generateId(),
+            workspaceId: ctx.workspaceId,
+            channelId: chan.id,
+            userId: actor.userId,
+            lastReadAt: now,
+          })
+          .onConflictDoUpdate({
+            target: [channelMembers.channelId, channelMembers.userId],
+            set: { lastReadAt: now },
+          });
+
+        return { ok: true, lastReadAt: now.toISOString() };
       },
     );
 
@@ -592,6 +707,9 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
             attachments: request.body.attachments ?? [],
           })
           .returning();
+        if (!created) {
+          throw new ApiHttpError(500, "MESSAGE_CREATE_FAILED", "Could not send message.");
+        }
 
         // Notify DM recipients or @mentioned workspace members
         if (chan.kind === "dm") {
@@ -644,17 +762,24 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           }
         }
 
-        return reply.status(201).send({
-          message: {
-            ...created,
-            authorName: actor.name,
-            reactions: [],
-            replyCount: 0,
-          },
+        const responseMessage = {
+          ...created,
+          authorName: actor.name,
+          reactions: [],
+          replyCount: 0,
+        };
+        publishChatEvent({
+          type: "message.created",
+          workspaceId: ctx.workspaceId,
+          channelId: chan.id,
+          messageId: created.id,
+          threadParentId: created.threadParentId ?? null,
+          message: responseMessage as unknown as Record<string, unknown>,
         });
+
+        return reply.status(201).send({ message: responseMessage });
       },
     );
-
     app.patch(
       "/api/v1/workspace/messages/:messageId",
       {
@@ -706,6 +831,17 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           })
           .where(eq(messages.id, existing.id))
           .returning();
+
+        if (!updated) {
+          throw new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
+        }
+
+        publishChatEvent({
+          type: "message.updated",
+          workspaceId: ctx.workspaceId,
+          channelId: existing.channelId,
+          messageId: updated.id,
+        });
 
         return { message: updated };
       },
@@ -762,6 +898,13 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           .update(messages)
           .set({ deletedAt: new Date(), updatedAt: new Date() })
           .where(eq(messages.id, existing.id));
+
+        publishChatEvent({
+          type: "message.deleted",
+          workspaceId: ctx.workspaceId,
+          channelId: existing.channelId,
+          messageId: existing.id,
+        });
 
         return { ok: true, id: existing.id };
       },
@@ -822,6 +965,12 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           await deps.db
             .delete(messageReactions)
             .where(eq(messageReactions.id, existingReaction.id));
+          publishChatEvent({
+            type: "message.reaction",
+            workspaceId: ctx.workspaceId,
+            channelId: existingMsg.channelId,
+            messageId: existingMsg.id,
+          });
           return { added: false, emoji: request.body.emoji };
         }
 
@@ -831,6 +980,12 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           messageId: existingMsg.id,
           userId: actor.userId,
           emoji: request.body.emoji,
+        });
+        publishChatEvent({
+          type: "message.reaction",
+          workspaceId: ctx.workspaceId,
+          channelId: existingMsg.channelId,
+          messageId: existingMsg.id,
         });
         return { added: true, emoji: request.body.emoji };
       },
@@ -900,6 +1055,12 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
         if (!updated) {
           throw new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
         }
+        publishChatEvent({
+          type: "message.pinned",
+          workspaceId: ctx.workspaceId,
+          channelId: existing.channelId,
+          messageId: updated.id,
+        });
         return { message: updated };
       },
     );
