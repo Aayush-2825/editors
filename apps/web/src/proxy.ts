@@ -56,8 +56,11 @@ export function proxy(request: NextRequest) {
     });
   }
 
+  const isPublicControlPlaneLanding =
+    context.mode === "control-plane" && pathname === "/";
+
   // Redirect signed-out visitors on protected routes to /sign-in on the same origin.
-  if (!isPublicPath(pathname)) {
+  if (!isPublicPath(pathname) && !isPublicControlPlaneLanding) {
     const hasSessionCookie = Boolean(
       request.cookies.get("better-auth.session_token")?.value ||
         request.cookies.get("__Secure-better-auth.session_token")?.value,

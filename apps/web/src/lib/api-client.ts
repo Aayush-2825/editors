@@ -1374,8 +1374,24 @@ export const api = {
       body: JSON.stringify({ recipientUserId }),
       workspaceSlug: slug,
     }),
-  listChannelMessages: (channelId: string, slug?: string | null) =>
-    apiRequest<{
+  listChannelMessages: (
+    channelId: string,
+    slug?: string | null,
+    options?: {
+      q?: string;
+      limit?: number;
+      before?: { createdAt: string; id: string };
+    },
+  ) => {
+    const query = new URLSearchParams();
+    if (options?.q) query.set("q", options.q);
+    if (options?.limit) query.set("limit", String(options.limit));
+    if (options?.before) {
+      query.set("beforeCreatedAt", options.before.createdAt);
+      query.set("beforeId", options.before.id);
+    }
+    const queryString = query.toString();
+    return apiRequest<{
       channel: {
         id: string;
         kind: "workspace" | "project" | "dm";
@@ -1405,9 +1421,15 @@ export const api = {
         }>;
         replyCount: number;
       }>;
-    }>(`/api/v1/workspace/channels/${encodeURIComponent(channelId)}/messages`, {
-      workspaceSlug: slug,
-    }),
+      hasMore: boolean;
+      nextCursor: { createdAt: string; id: string } | null;
+    }>(
+      `/api/v1/workspace/channels/${encodeURIComponent(channelId)}/messages${
+        queryString ? `?${queryString}` : ""
+      }`,
+      { workspaceSlug: slug },
+    );
+  },
   sendChannelMessage: (
     channelId: string,
     body: string,

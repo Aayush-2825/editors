@@ -14,11 +14,9 @@ import {
   LayersIcon,
   MessageSquareIcon,
   SearchIcon,
-  SendIcon,
   ShieldCheckIcon,
   UsersIcon,
   WalletIcon,
-  XIcon,
 } from "lucide-react";
 import {
   canAccessScriptsArea,
@@ -47,6 +45,8 @@ import {
 import { api, type MeResponse } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
 import { useWorkspaceSession } from "@/components/providers";
+import { ChatRealtimeProvider } from "@/components/chat/chat-realtime-provider";
+import { QuickChatDrawer } from "@/components/chat/quick-chat-drawer";
 import { buildControlPlaneOrigin, buildWorkspaceOrigin } from "@/lib/tenant";
 
 export interface AppStudioFrameMembership {
@@ -99,11 +99,6 @@ export function AppStudioFrame({
     ReturnType<typeof api.searchWorkspace>
   > | null>(null);
   const [quickChatOpen, setQuickChatOpen] = React.useState(false);
-  const [quickChatChannelId, setQuickChatChannelId] = React.useState("");
-  const [quickChatMessages, setQuickChatMessages] = React.useState<
-    Awaited<ReturnType<typeof api.listChannelMessages>>["messages"]
-  >([]);
-  const [quickChatDraft, setQuickChatDraft] = React.useState("");
 
   const effectiveWorkspaceName =
     mode === "tenant" &&
@@ -371,8 +366,19 @@ export function AppStudioFrame({
     }
   };
 
+  const realtimeWorkspaceSlug =
+    sessionCtx?.currentWorkspace?.workspace.slug ?? null;
+
   return (
-    <StudioShell
+    <ChatRealtimeProvider
+      enabled={
+        mode === "tenant" &&
+        Boolean(realtimeWorkspaceSlug) &&
+        quickChatOpen
+      }
+      workspaceSlug={realtimeWorkspaceSlug}
+    >
+      <StudioShell
       workspaceName={effectiveWorkspaceName}
       workspaceStatus={effectiveWorkspaceStatus}
       pageTitle={pageTitle}
@@ -396,20 +402,7 @@ export function AppStudioFrame({
               variant="outline"
               size="icon-sm"
               aria-label="Quick chat drawer"
-              onClick={async () => {
-                setQuickChatOpen(true);
-                try {
-                  const chRes = await api.listChannels();
-                  const ch = chRes.channels[0];
-                  if (ch) {
-                    setQuickChatChannelId(ch.id);
-                    const msgRes = await api.listChannelMessages(ch.id);
-                    setQuickChatMessages(msgRes.messages.slice(-25));
-                  }
-                } catch {
-                  // Ignore quick chat load failure
-                }
-              }}
+              onClick={() => setQuickChatOpen(true)}
             >
               <MessageSquareIcon className="size-3.5" />
             </Button>
@@ -528,90 +521,11 @@ export function AppStudioFrame({
         </DialogContent>
       </Dialog>
 
-      {/* Slide-over Quick Chat Drawer (ref-3 inspiration) */}
-      {quickChatOpen ? (
-        <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-sm flex-col justify-between border-l border-border bg-[#111114] p-4 shadow-2xl">
-          <div className="flex items-center justify-between border-b border-border pb-3">
-            <div className="flex items-center gap-2">
-              <MessageSquareIcon className="size-4 text-[#FACC15]" />
-              <span className="text-sm font-medium text-foreground">
-                Quick Studio Chat
-              </span>
-            </div>
-            <div className="flex items-center gap-1">
-              <Link
-                href="/chat"
-                onClick={() => setQuickChatOpen(false)}
-                className="rounded-md px-2 py-1 text-xs text-[#FACC15] hover:bg-secondary"
-              >
-                Full view
-              </Link>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Close quick chat"
-                onClick={() => setQuickChatOpen(false)}
-              >
-                <XIcon className="size-4" />
-              </Button>
-            </div>
-          </div>
-
-          <div className="my-3 flex-1 space-y-2.5 overflow-y-auto pr-1">
-            {quickChatMessages.length === 0 ? (
-              <p className="py-10 text-center text-xs text-muted-foreground">
-                No recent messages in #general.
-              </p>
-            ) : (
-              quickChatMessages.map((m) => (
-                <div
-                  key={m.id}
-                  className="rounded-xl border border-border/60 bg-background/50 p-2.5 text-xs"
-                >
-                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                    <span className="font-medium text-foreground">{m.authorName}</span>
-                    <span>
-                      {new Date(m.createdAt).toLocaleTimeString([], {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-foreground/90">{m.body}</p>
-                </div>
-              ))
-            )}
-          </div>
-
-          <form
-            className="flex gap-2 border-t border-border pt-3"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (!quickChatChannelId || !quickChatDraft.trim()) return;
-              try {
-                const res = await api.sendChannelMessage(
-                  quickChatChannelId,
-                  quickChatDraft.trim(),
-                );
-                setQuickChatMessages((prev) => [...prev, res.message]);
-                setQuickChatDraft("");
-              } catch {
-                toast.error("Could not send message.");
-              }
-            }}
-          >
-            <Input
-              value={quickChatDraft}
-              onChange={(e) => setQuickChatDraft(e.target.value)}
-              placeholder="Message #general..."
-              className="h-9 text-xs"
-            />
-            <Button type="submit" size="icon-sm" disabled={!quickChatDraft.trim()}>
-              <SendIcon className="size-3.5" />
-            </Button>
-          </form>
-        </div>
-      ) : null}
-    </StudioShell>
+      <QuickChatDrawer
+        open={quickChatOpen}
+        onClose={() => setQuickChatOpen(false)}
+      />
+      </StudioShell>
+    </ChatRealtimeProvider>
   );
 }

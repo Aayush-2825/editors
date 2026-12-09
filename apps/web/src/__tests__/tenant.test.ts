@@ -159,6 +159,14 @@ describe("tenant host & proxy resolution", () => {
   });
 
   it("redirects signed-out users to /sign-in on every protected route and allows public/authenticated routes", () => {
+    const controlPlaneRoot = proxy(
+      new NextRequest("http://localhost:3000/", {
+        headers: { host: "localhost:3000" },
+      }),
+    );
+    expect(controlPlaneRoot.status).toBe(200);
+    expect(controlPlaneRoot.headers.get("location")).toBeNull();
+
     for (const path of ["/", "/projects", "/team", "/payouts", "/portal", "/settings/security"]) {
       const req = new NextRequest(`http://acme.localhost:3000${path}`, {
         headers: { host: "acme.localhost:3000" },

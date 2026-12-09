@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import {
   AtSignIcon,
+  ArrowLeftIcon,
   CheckIcon,
   Edit2Icon,
   HashIcon,
@@ -13,6 +14,7 @@ import {
   PinIcon,
   PlusIcon,
   ReplyIcon,
+  SearchIcon,
   SendIcon,
   SmilePlusIcon,
   Trash2Icon,
@@ -36,6 +38,7 @@ import {
   toast,
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
+import { getRealtimeSocketOrigin } from "@/lib/realtime-url";
 import {
   api,
   ApiClientError,
@@ -49,12 +52,18 @@ type ChatMessage = Awaited<
   ReturnType<typeof api.listChannelMessages>
 >["messages"][number];
 
-function getRealtimeOrigin(): string {
-  if (typeof window === "undefined") return "http://localhost:4001";
-  const envUrl = process.env.NEXT_PUBLIC_REALTIME_URL;
-  if (envUrl) return envUrl;
-  return `${window.location.protocol}//${window.location.hostname}:4001`;
-}
+const mergeChatMessages = (
+  current: ChatMessage[],
+  incoming: ChatMessage[],
+) =>
+  Array.from(
+    new Map(
+      [...current, ...incoming].map((message) => [message.id, message] as const),
+    ).values(),
+  ).sort(
+    (left, right) =>
+      new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime(),
+  );
 
 export default function ChatPage() {
   const [current, setCurrent] = React.useState<WorkspaceCurrentResponse | null>(null);
@@ -66,8 +75,28 @@ export default function ChatPage() {
   const [onlineUserIds, setOnlineUserIds] = React.useState<string[]>([]);
   const [typingUsers, setTypingUsers] = React.useState<string[]>([]);
   const [draft, setDraft] = React.useState("");
+  const [channelQuery, setChannelQuery] = React.useState("");
+  const [messageSearchInput, setMessageSearchInput] = React.useState("");
+  const [messageQuery, setMessageQuery] = React.useState("");
   const [dmUserId, setDmUserId] = React.useState("");
   const [loading, setLoading] = React.useState(true);
+  const [loadingOlder, setLoadingOlder] = React.useState(false);
+  const [loadedMessageKey, setLoadedMessageKey] = React.useState("");
+  const [hasMoreMessages, setHasMoreMessages] = React.useState(false);
+  const [nextMessageCursor, setNextMessageCursor] = React.useState<{
+    createdAt: string;
+    id: string;
+  } | null>(null);
+  const [messageError, setMessageError] = React.useState<string | null>(null);
+  const [connectionState, setConnectionState] = React.useState<
+    "connecting" | "connected" | "reconnecting" | "offline"
+  >("connecting");
+  const [connectionError, setConnectionError] = React.useState<string | null>(
+    null,
+  );
+  const [mobilePane, setMobilePane] = React.useState<"channels" | "messages">(
+    "channels",
+  );
   const [sending, setSending] = React.useState(false);
 
   // Discord-like UI states
@@ -87,16 +116,41 @@ export default function ChatPage() {
   const [mentionQuery, setMentionQuery] = React.useState<string | null>(null);
 
   const socketRef = React.useRef<Socket | null>(null);
+  const activeChannelIdRef = React.useRef(activeChannelId);
+  const joinedChannelIdRef = React.useRef("");
+  const refreshMessagesRef = React.useRef<(channelId: string) => Promise<void>>(
+    async () => undefined,
+  );
 
   const refreshChannels = React.useCallback(async () => {
     const chRes = await api.listChannels();
     setChannels(chRes.channels);
   }, []);
 
-  const refreshMessages = React.useCallback(async (channelId: string) => {
-    const res = await api.listChannelMessages(channelId);
-    setMessages(res.messages);
-  }, []);
+  const refreshMessages = React.useCallback(
+    async (channelId: string) => {
+      const res = await api.listChannelMessages(channelId, undefined, {
+        limit: 50,
+        q: messageQuery || undefined,
+      });
+      if (channelId !== activeChannelIdRef.current) return;
+      setMessages((currentMessages) =>
+        messageQuery
+          ? res.messages
+          : mergeChatMessages(currentMessages, res.messages),
+      );
+      setHasMoreMessages(res.hasMore);
+    },
+    [messageQuery],
+  );
+
+  React.useEffect(() => {
+    activeChannelIdRef.current = activeChannelId;
+  }, [activeChannelId]);
+
+  React.useEffect(() => {
+    refreshMessagesRef.current = refreshMessages;
+  }, [refreshMessages]);
 
   React.useEffect(() => {
     let active = true;
@@ -113,8 +167,17 @@ export default function ChatPage() {
         setChannels(chRes.channels);
         setMembers(memRes.members);
         setProjects(projRes.projects);
-        if (chRes.channels[0]) {
-          setActiveChannelId((prev) => prev || chRes.channels[0]!.id);
+        const requestedChannelId =
+          typeof window === "undefined"
+            ? null
+            : new URLSearchParams(window.location.search).get("channelId");
+        const initialChannelId = chRes.channels.some(
+          (channel) => channel.id === requestedChannelId,
+        )
+          ? requestedChannelId
+          : chRes.channels[0]?.id;
+        if (initialChannelId) {
+          setActiveChannelId((prev) => prev || initialChannelId);
         }
       } catch (err) {
         if (active) {
@@ -131,23 +194,60 @@ export default function ChatPage() {
 
   React.useEffect(() => {
     if (!current) return;
-    const socket = io(getRealtimeOrigin(), {
+    const socket = io(getRealtimeSocketOrigin(), {
       path: "/socket.io",
       withCredentials: true,
       auth: { workspaceSlug: current.workspace.slug },
     });
     socketRef.current = socket;
 
+    const joinActiveChannel = () => {
+      const channelId = activeChannelIdRef.current;
+      if (!channelId) return;
+      joinedChannelIdRef.current = channelId;
+      socket.emit(
+        "channel:join",
+        channelId,
+        (result?: { ok: boolean; code?: string }) => {
+          if (!result?.ok) {
+            setConnectionError("You no longer have access to this chat channel.");
+          }
+        },
+      );
+      void refreshMessagesRef.current(channelId).catch((error: unknown) => {
+        setMessageError(
+          error instanceof ApiClientError
+            ? error.message
+            : "Could not refresh chat after reconnecting.",
+        );
+      });
+    };
     socket.on("presence:update", (payload: { onlineUserIds?: string[] }) => {
       if (Array.isArray(payload?.onlineUserIds)) {
         setOnlineUserIds(payload.onlineUserIds);
       }
     });
+    socket.on("connect", () => {
+      setConnectionState("connected");
+      setConnectionError(null);
+      joinActiveChannel();
+    });
+    socket.on("disconnect", () => {
+      joinedChannelIdRef.current = "";
+      setConnectionState("reconnecting");
+    });
+    socket.on("connect_error", () => {
+      setConnectionState("offline");
+      setConnectionError("Live chat is reconnecting. Messages still send safely.");
+    });
+    socket.on("chat:error", () => {
+      setConnectionError("Live chat could not authorize an update. Refresh the channel.");
+    });
 
     socket.on(
       "chat:typing",
       (payload: { channelId: string; userName: string; isTyping: boolean }) => {
-        if (payload.channelId !== activeChannelId) return;
+        if (payload.channelId !== activeChannelIdRef.current) return;
         setTypingUsers((prev) =>
           payload.isTyping
             ? Array.from(new Set([...prev, payload.userName]))
@@ -156,50 +256,80 @@ export default function ChatPage() {
       },
     );
 
-    socket.on(
-      "chat:message",
-      (payload: { channelId: string; message: ChatMessage }) => {
-        if (payload?.message?.channelId) {
-          setMessages((prev) =>
-            prev.some((m) => m.id === payload.message.id)
-              ? prev
-              : [...prev, payload.message],
+    socket.on("chat:refresh", (payload: { channelId?: string }) => {
+      if (payload.channelId && payload.channelId === activeChannelIdRef.current) {
+        void refreshMessagesRef.current(payload.channelId).catch((error: unknown) => {
+          setMessageError(
+            error instanceof ApiClientError
+              ? error.message
+              : "Could not refresh this conversation.",
           );
-        }
-      },
-    );
-
-    socket.on("chat:refresh", (payload: { channelId: string }) => {
-      if (payload?.channelId && payload.channelId === activeChannelId) {
-        void refreshMessages(payload.channelId);
+        });
       }
     });
 
     return () => {
+      const channelId = activeChannelIdRef.current;
+      if (channelId) socket.emit("channel:leave", channelId);
       socket.disconnect();
       socketRef.current = null;
+      joinedChannelIdRef.current = "";
     };
-  }, [current, activeChannelId, refreshMessages]);
+  }, [current]);
 
   React.useEffect(() => {
     if (!activeChannelId) return;
     let active = true;
-    api
-      .listChannelMessages(activeChannelId)
+    const previousChannelId = joinedChannelIdRef.current;
+    if (previousChannelId && previousChannelId !== activeChannelId) {
+      socketRef.current?.emit("channel:leave", previousChannelId);
+      joinedChannelIdRef.current = "";
+    }
+    activeChannelIdRef.current = activeChannelId;
+    const messageKey = `${activeChannelId}:${messageQuery}`;
+    void api
+      .listChannelMessages(activeChannelId, undefined, {
+        limit: 50,
+        q: messageQuery || undefined,
+      })
       .then((res) => {
         if (!active) return;
-        setThreadParentId(null);
-        setShowPinnedOnly(false);
-        setTypingUsers([]);
         setMessages(res.messages);
+        setNextMessageCursor(res.nextCursor);
+        setHasMoreMessages(res.hasMore);
+        setMessageError(null);
+        setLoadedMessageKey(messageKey);
+        const socket = socketRef.current;
+        if (
+          socket?.connected &&
+          joinedChannelIdRef.current !== activeChannelId
+        ) {
+          joinedChannelIdRef.current = activeChannelId;
+          socket.emit(
+            "channel:join",
+            activeChannelId,
+            (result?: { ok: boolean; code?: string }) => {
+              if (!result?.ok) {
+                setConnectionError("You no longer have access to this chat channel.");
+              }
+            },
+          );
+        }
       })
-      .catch(() => undefined);
-
-    socketRef.current?.emit("channel:join", activeChannelId);
+      .catch((error: unknown) => {
+        if (active) {
+          setMessageError(
+            error instanceof ApiClientError
+              ? error.message
+              : "Could not load messages for this channel.",
+          );
+          setLoadedMessageKey(messageKey);
+        }
+      });
     return () => {
       active = false;
     };
-  }, [activeChannelId]);
+  }, [activeChannelId, messageQuery]);
 
   const role = current?.actor.role ?? null;
   const isPlatformAdmin = Boolean(current?.actor.isPlatformAdmin);
@@ -254,12 +384,9 @@ export default function ChatPage() {
         attachments,
       );
       setMessages((prev) =>
-        prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message],
+        mergeChatMessages(prev, [res.message]),
       );
-      socketRef.current?.emit("chat:message", {
-        channelId: activeChannelId,
-        message: res.message,
-      });
+      socketRef.current?.emit("chat:refresh", { channelId: activeChannelId });
       socketRef.current?.emit("chat:typing", {
         channelId: activeChannelId,
         isTyping: false,
@@ -280,7 +407,12 @@ export default function ChatPage() {
 
   const handleCreateChannel = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newChannelName.trim()) return;
+    if (
+      !newChannelName.trim() ||
+      (newChannelKind === "project" && !newChannelProjectId)
+    ) {
+      return;
+    }
     try {
       const res = await api.createChannel({
         kind: newChannelKind,
@@ -295,6 +427,9 @@ export default function ChatPage() {
       setCreateOpen(false);
       await refreshChannels();
       setActiveChannelId(res.channel.id);
+      setMobilePane("messages");
+      setThreadParentId(null);
+      setShowPinnedOnly(false);
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Failed to create channel.");
     }
@@ -307,6 +442,9 @@ export default function ChatPage() {
       await refreshChannels();
       setActiveChannelId(res.channel.id);
       setDmUserId("");
+      setMobilePane("messages");
+      setThreadParentId(null);
+      setShowPinnedOnly(false);
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "DM blocked by policy.");
     }
@@ -364,10 +502,71 @@ export default function ChatPage() {
     }
   };
 
+  const handleMessageSearch = (event: React.FormEvent) => {
+    event.preventDefault();
+    setMessageQuery(messageSearchInput.trim());
+  };
+
+  const handleLoadOlder = async () => {
+    if (!activeChannelId || !nextMessageCursor || loadingOlder) return;
+    setLoadingOlder(true);
+    setMessageError(null);
+    try {
+      const response = await api.listChannelMessages(
+        activeChannelId,
+        undefined,
+        {
+          limit: 50,
+          q: messageQuery || undefined,
+          before: nextMessageCursor,
+        },
+      );
+      setMessages((currentMessages) =>
+        mergeChatMessages(response.messages, currentMessages),
+      );
+      setNextMessageCursor(response.nextCursor);
+      setHasMoreMessages(response.hasMore);
+    } catch (error) {
+      setMessageError(
+        error instanceof ApiClientError
+          ? error.message
+          : "Could not load older messages.",
+      );
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
+  const selectChannel = (channelId: string) => {
+    setActiveChannelId(channelId);
+    setMobilePane("messages");
+    setThreadParentId(null);
+    setShowPinnedOnly(false);
+    setTypingUsers([]);
+  };
+
+  const reconnect = () => {
+    setConnectionState("connecting");
+    setConnectionError(null);
+    socketRef.current?.connect();
+  };
+
   const activeChannel = channels.find((c) => c.id === activeChannelId);
-  const workspaceChannels = channels.filter((c) => c.kind === "workspace");
-  const projectChannels = channels.filter((c) => c.kind === "project");
-  const dmChannels = channels.filter((c) => c.kind === "dm");
+  const messagesLoading = Boolean(
+    activeChannelId && loadedMessageKey !== `${activeChannelId}:${messageQuery}`,
+  );
+  const filteredChannels = channels.filter((channel) =>
+    `${channel.name} ${channel.description ?? ""}`
+      .toLowerCase()
+      .includes(channelQuery.trim().toLowerCase()),
+  );
+  const workspaceChannels = filteredChannels.filter(
+    (c) => c.kind === "workspace",
+  );
+  const projectChannels = filteredChannels.filter(
+    (c) => c.kind === "project",
+  );
+  const dmChannels = filteredChannels.filter((c) => c.kind === "dm");
 
   const rootMessages = messages.filter((m) => !m.threadParentId);
   const pinnedCount = rootMessages.filter((m) => m.isPinned).length;
@@ -413,12 +612,19 @@ export default function ChatPage() {
       }
     >
       <div className="grid gap-4 lg:grid-cols-12">
-        {/* Discord-style grouped channel sidebar */}
-        <aside className="flex flex-col gap-4 rounded-2xl border border-border bg-[#141417] p-4 lg:col-span-3">
+        <aside
+          className={`${mobilePane === "messages" ? "hidden" : "flex"} min-h-[560px] flex-col gap-4 rounded-2xl border border-border bg-[#141417] p-4 lg:col-span-3 lg:flex`}
+        >
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-medium text-foreground">Channels</h2>
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">
+                Conversations
+              </h2>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {loading ? "Loading channels…" : `${channels.length} available`}
+              </p>
+            </div>
             <div className="flex items-center gap-1.5">
-              <Badge variant="secondary">{channels.length}</Badge>
               {canCreateCh ? (
                 <Button
                   size="icon-sm"
@@ -432,7 +638,18 @@ export default function ChatPage() {
             </div>
           </div>
 
-          <div className="space-y-3">
+          <label className="relative block">
+            <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={channelQuery}
+              onChange={(event) => setChannelQuery(event.target.value)}
+              placeholder="Find a conversation"
+              aria-label="Filter conversations"
+              className="h-9 pl-9 text-xs"
+            />
+          </label>
+
+          <div className="flex-1 space-y-4 overflow-y-auto">
             <div>
               <p className="mb-1 px-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 General
@@ -442,7 +659,7 @@ export default function ChatPage() {
                   <button
                     key={c.id}
                     type="button"
-                    onClick={() => setActiveChannelId(c.id)}
+                    onClick={() => selectChannel(c.id)}
                     className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors ${
                       c.id === activeChannelId
                         ? "bg-secondary text-foreground"
@@ -466,7 +683,7 @@ export default function ChatPage() {
                     <button
                       key={c.id}
                       type="button"
-                      onClick={() => setActiveChannelId(c.id)}
+                      onClick={() => selectChannel(c.id)}
                       className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors ${
                         c.id === activeChannelId
                           ? "bg-secondary text-foreground"
@@ -490,7 +707,7 @@ export default function ChatPage() {
                   <button
                     key={c.id}
                     type="button"
-                    onClick={() => setActiveChannelId(c.id)}
+                    onClick={() => selectChannel(c.id)}
                     className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors ${
                       c.id === activeChannelId
                         ? "bg-secondary text-foreground"
@@ -503,11 +720,16 @@ export default function ChatPage() {
                 ))}
               </div>
             </div>
+            {filteredChannels.length === 0 ? (
+              <p className="rounded-lg px-2 py-4 text-xs text-muted-foreground">
+                No conversations match “{channelQuery}”.
+              </p>
+            ) : null}
           </div>
 
           <div className="border-t border-border pt-3">
             <p className="mb-2 text-xs font-medium text-muted-foreground">
-              Start DM ({onlineUserIds.length} online)
+              Start a direct message · {onlineUserIds.length} online
             </p>
             <div className="flex gap-2">
               <select
@@ -532,7 +754,7 @@ export default function ChatPage() {
               <Button
                 size="sm"
                 variant="outline"
-                onClick={handleStartDm}
+                onClick={() => void handleStartDm()}
                 disabled={!dmUserId}
               >
                 DM
@@ -541,20 +763,28 @@ export default function ChatPage() {
           </div>
         </aside>
 
-        {/* Main channel feed */}
         <section
-          className={`flex min-h-[560px] flex-col justify-between rounded-2xl border border-border bg-[#141417] p-4 ${
+          className={`${mobilePane === "channels" ? "hidden" : "flex"} min-h-[560px] flex-col justify-between rounded-2xl border border-border bg-[#141417] p-4 lg:flex ${
             threadParent ? "lg:col-span-6" : "lg:col-span-9"
           }`}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Back to conversations"
+                className="lg:hidden"
+                onClick={() => setMobilePane("channels")}
+              >
+                <ArrowLeftIcon className="size-4" />
+              </Button>
               {activeChannel?.kind === "dm" ? (
                 <AtSignIcon className="size-4 text-muted-foreground" />
               ) : (
                 <HashIcon className="size-4 text-muted-foreground" />
               )}
-              <h3 className="text-sm font-medium text-foreground">
+              <h3 className="truncate text-sm font-semibold text-foreground">
                 {activeChannel?.name ?? "Select a channel"}
               </h3>
               {activeChannel?.description ? (
@@ -563,25 +793,132 @@ export default function ChatPage() {
                 </span>
               ) : null}
             </div>
-            <Button
-              size="sm"
-              variant={showPinnedOnly ? "brand" : "ghost"}
-              onClick={() => setShowPinnedOnly((p) => !p)}
-              disabled={pinnedCount === 0}
-            >
-              <PinIcon className="size-3.5" />
-              <span>Pinned ({pinnedCount})</span>
-            </Button>
+            <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-end">
+              <Badge
+                variant={connectionState === "connected" ? "secondary" : "outline"}
+                className="gap-1.5"
+              >
+                <span
+                  className={`size-1.5 rounded-full ${
+                    connectionState === "connected"
+                      ? "bg-emerald-400"
+                      : connectionState === "connecting" ||
+                          connectionState === "reconnecting"
+                        ? "animate-pulse bg-amber-400"
+                        : "bg-red-400"
+                  }`}
+                />
+                {connectionState === "connected"
+                  ? "Live"
+                  : connectionState === "connecting"
+                    ? "Connecting"
+                    : connectionState === "reconnecting"
+                      ? "Reconnecting"
+                      : "Offline"}
+              </Badge>
+              <form
+                className="flex min-w-0 flex-1 gap-1 sm:flex-initial"
+                onSubmit={handleMessageSearch}
+              >
+                <Input
+                  value={messageSearchInput}
+                  onChange={(event) => setMessageSearchInput(event.target.value)}
+                  placeholder="Search messages"
+                  aria-label="Search messages in this channel"
+                  className="h-8 min-w-0 sm:w-40"
+                />
+                <Button
+                  type="submit"
+                  size="icon-sm"
+                  variant="outline"
+                  aria-label="Search channel messages"
+                >
+                  <SearchIcon className="size-3.5" />
+                </Button>
+                {messageQuery ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setMessageSearchInput("");
+                      setMessageQuery("");
+                    }}
+                  >
+                    Clear
+                  </Button>
+                ) : null}
+              </form>
+              <Button
+                size="sm"
+                variant={showPinnedOnly ? "brand" : "ghost"}
+                onClick={() => setShowPinnedOnly((p) => !p)}
+                disabled={pinnedCount === 0}
+              >
+                <PinIcon className="size-3.5" />
+                <span>Pinned ({pinnedCount})</span>
+              </Button>
+            </div>
           </div>
 
+          {connectionError ? (
+            <div
+              role="alert"
+              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
+            >
+              <span>{connectionError}</span>
+              <Button size="sm" variant="outline" onClick={reconnect}>
+                Reconnect
+              </Button>
+            </div>
+          ) : null}
+
           <div className="my-4 flex-1 space-y-3 overflow-y-auto pr-1">
-            {loading ? (
-              <p className="text-sm text-muted-foreground">Loading messages…</p>
+            {hasMoreMessages ? (
+              <div className="flex justify-center">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={loadingOlder}
+                  onClick={() => void handleLoadOlder()}
+                >
+                  {loadingOlder ? "Loading older messages…" : "Load older messages"}
+                </Button>
+              </div>
+            ) : null}
+            {messageError ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              >
+                <span>{messageError}</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    if (activeChannelId) {
+                      void refreshMessages(activeChannelId).catch(() =>
+                        setMessageError("Could not reload this conversation."),
+                      );
+                    }
+                  }}
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : null}
+            {messagesLoading ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">
+                Loading messages…
+              </p>
             ) : displayedMessages.length === 0 ? (
               <p className="py-12 text-center text-sm text-muted-foreground">
                 {showPinnedOnly
                   ? "No pinned messages in this channel."
-                  : "No messages yet. Start the conversation below."}
+                  : messageQuery
+                    ? "No messages match your search."
+                    : "No messages yet. Start the conversation below."}
               </p>
             ) : (
               displayedMessages.map((msg) => {
@@ -590,10 +927,10 @@ export default function ChatPage() {
                 return (
                   <div
                     key={msg.id}
-                    className={`group rounded-xl border p-3 transition-colors ${
+                    className={`group rounded-lg border-l-2 px-3 py-2.5 transition-colors ${
                       msg.isPinned
-                        ? "border-amber-500/30 bg-amber-500/5"
-                        : "border-border/60 bg-background/40 hover:bg-background/70"
+                        ? "border-amber-400 bg-amber-500/5"
+                        : "border-transparent hover:bg-background/50"
                     }`}
                   >
                     <div className="mb-1 flex items-center justify-between gap-2">
