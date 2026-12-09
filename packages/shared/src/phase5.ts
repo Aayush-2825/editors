@@ -26,11 +26,26 @@ export const messageAttachmentSchema = z.object({
 export type MessageAttachment = z.infer<typeof messageAttachmentSchema>;
 
 export const createChannelSchema = z.object({
-  kind: z.enum(CHANNEL_KINDS),
+  kind: z.enum(["workspace", "project"]),
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().max(240).optional(),
   projectId: z.string().trim().min(1).optional(),
   memberUserIds: z.array(z.string().trim().min(1)).max(50).optional(),
+}).superRefine((channel, context) => {
+  if (channel.kind === "project" && !channel.projectId) {
+    context.addIssue({
+      code: "custom",
+      path: ["projectId"],
+      message: "Project channels require a project.",
+    });
+  }
+  if (channel.kind === "workspace" && channel.projectId) {
+    context.addIssue({
+      code: "custom",
+      path: ["projectId"],
+      message: "Workspace channels cannot be tied to a project.",
+    });
+  }
 });
 export type CreateChannelInput = z.infer<typeof createChannelSchema>;
 
@@ -58,6 +73,14 @@ export const pinMessageSchema = z.object({
   pinned: z.boolean(),
 });
 
+export const chatChannelEventSchema = z.object({
+  channelId: z.string().trim().min(1).max(200),
+});
+
+export const chatTypingEventSchema = chatChannelEventSchema.extend({
+  isTyping: z.boolean(),
+});
+
 export const updateNotificationPreferencesSchema = z.object({
   emailApprovals: z.boolean().optional(),
   emailMentions: z.boolean().optional(),
@@ -81,6 +104,25 @@ export function canAccessWorkspaceChat(role: WorkspaceRole | null | undefined): 
     role === "editor" ||
     role === "scriptwriter"
   );
+}
+
+export function canAccessChatChannel(input: {
+  role: WorkspaceRole | null | undefined;
+  isPlatformAdmin?: boolean;
+  kind: ChannelKind;
+  hasProject?: boolean;
+  isProjectMember?: boolean;
+  isDmMember?: boolean;
+}): boolean {
+  if (input.isPlatformAdmin) return true;
+  if (!canAccessWorkspaceChat(input.role)) return false;
+  if (input.kind === "workspace") return true;
+  if (input.kind === "dm") return input.isDmMember === true;
+  if (!input.hasProject) return false;
+  if (input.role === "agency_owner" || input.role === "project_manager") {
+    return true;
+  }
+  return input.isProjectMember === true;
 }
 
 export function canManageChannels(

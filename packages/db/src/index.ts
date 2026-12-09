@@ -1,5 +1,6 @@
 export * from "./schema/index.js";
 export * from "./client.js";
+export * from "./chat-access.js";
 export * from "./helpers.js";
 export {
   and,
