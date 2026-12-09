@@ -33,7 +33,7 @@ export function QuickChatDrawer({
   open: boolean;
   onClose: () => void;
 }) {
-  const { socket, connectionState, joinChannel } = useChatRealtime();
+  const { socket, connectionState, joinChannel, onChannelJoined } = useChatRealtime();
   const [channels, setChannels] = React.useState<QuickChatChannel[]>([]);
   const [activeChannelId, setActiveChannelId] = React.useState("");
   const [messages, setMessages] = React.useState<QuickChatMessage[]>([]);
@@ -107,7 +107,7 @@ export function QuickChatDrawer({
           );
           setLoadedMessageKey(activeChannelId);
         }
-      })
+      });
     return () => {
       active = false;
     };
@@ -123,22 +123,35 @@ export function QuickChatDrawer({
         setError("Could not refresh the latest messages."),
       );
     };
-    const handleServerEvent = (event: { channelId?: string }) => {
-      if (event.channelId === activeChannelId) refresh();
-    };
-    const handleConnect = () => {
+    const handleServerEvent = (event: {
+      channelId?: string;
+      type?: string;
+      messageId?: string;
+      message?: Partial<QuickChatMessage>;
+    }) => {
+      if (event.channelId !== activeChannelId) return;
+      if (event.type === "message.deleted" && event.messageId) {
+        setMessages((current) =>
+          current.filter((message) => message.id !== event.messageId),
+        );
+      } else if (event.message?.id) {
+        setMessages((current) =>
+          mergeMessages(current, [event.message as QuickChatMessage]),
+        );
+      }
       refresh();
     };
+    const unsubscribeJoined = onChannelJoined((joinedChannelId) => {
+      if (joinedChannelId === activeChannelId) refresh();
+    });
     socket.on("chat:refresh", handleServerEvent);
     socket.on("chat:event", handleServerEvent);
-    socket.on("connect", handleConnect);
-    if (socket.connected) handleConnect();
     return () => {
       socket.off("chat:refresh", handleServerEvent);
       socket.off("chat:event", handleServerEvent);
-      socket.off("connect", handleConnect);
+      unsubscribeJoined();
     };
-  }, [activeChannelId, open, refreshMessages, socket]);
+  }, [activeChannelId, onChannelJoined, open, refreshMessages, socket]);
 
   React.useEffect(() => {
     if (!open || !activeChannelId) return;

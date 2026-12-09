@@ -12,13 +12,15 @@ import {
   workspaces,
 } from "@repo/db";
 import {
-  canAccessWorkspaceChat,
+  canConnectToWorkspaceRealtime,
   canEditScript,
   canViewScriptByVisibility,
   CHAT_EVENTS_CHANNEL,
+  NOTIFICATIONS_CHANNEL,
   chatChannelEventSchema,
   chatServerEventSchema,
   chatTypingEventSchema,
+  notificationServerEventSchema,
   type WorkspaceRole,
 } from "@repo/shared";
 import { Hocuspocus } from "@hocuspocus/server";
@@ -26,6 +28,9 @@ import { createAdapter } from "@socket.io/redis-adapter";
 import { Server, type Socket } from "socket.io";
 import { WebSocketServer } from "ws";
 import * as Y from "yjs";
+
+import { canWriteWorkspaceRealtime } from "./realtime-policy.js";
+import { validateRealtimeEnv } from "./env.js";
 
 const port = Number(process.env.REALTIME_PORT ?? process.env.PORT ?? 4001);
 const host = process.env.HOST ?? "0.0.0.0";
@@ -44,6 +49,7 @@ export interface RealtimeSocketData {
   workspaceId: string;
   workspaceSlug: string;
   role: WorkspaceRole;
+  workspaceStatus: string;
 }
 
 export function createRealtimeServer(options?: {
@@ -54,27 +60,31 @@ export function createRealtimeServer(options?: {
   baseUrl?: string;
   rootDomain?: string;
 }) {
-  const databaseUrl =
-    options?.databaseUrl ??
-    process.env.DATABASE_URL ??
-    "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
-  const redisUrl =
-    options?.redisUrl ?? process.env.REDIS_URL ?? "redis://localhost:6379";
+  const effectiveEnv = {
+    ...process.env,
+    DATABASE_URL: options?.databaseUrl ?? process.env.DATABASE_URL,
+    REDIS_URL: options?.redisUrl ?? process.env.REDIS_URL,
+    BETTER_AUTH_SECRET: options?.authSecret ?? process.env.BETTER_AUTH_SECRET,
+    API_URL: options?.baseUrl ?? process.env.API_URL,
+    APP_URL: options?.appUrl ?? process.env.APP_URL,
+    ROOT_DOMAIN: options?.rootDomain ?? process.env.ROOT_DOMAIN,
+  };
+  validateRealtimeEnv(effectiveEnv);
+  const databaseUrl = effectiveEnv.DATABASE_URL!;
+  const redisUrl = effectiveEnv.REDIS_URL!;
 
   const dbHandle = createDb(databaseUrl);
   const pubClient = createRedisClient(redisUrl);
   const subClient = pubClient.duplicate();
   const chatEventsClient = pubClient.duplicate();
+  const notificationEventsClient = pubClient.duplicate();
 
   const auth = createAuth({
     db: dbHandle.db,
-    secret:
-      options?.authSecret ??
-      process.env.BETTER_AUTH_SECRET ??
-      "dev-realtime-secret-0123456789abcdef",
-    baseURL: options?.baseUrl ?? process.env.API_URL ?? "http://localhost:4000",
-    appURL: options?.appUrl ?? process.env.APP_URL ?? "http://localhost:3000",
-    rootDomain: options?.rootDomain ?? process.env.ROOT_DOMAIN ?? "localhost",
+    secret: options?.authSecret ?? process.env.BETTER_AUTH_SECRET!,
+    baseURL: options?.baseUrl ?? process.env.API_URL!,
+    appURL: options?.appUrl ?? process.env.APP_URL!,
+    rootDomain: options?.rootDomain ?? process.env.ROOT_DOMAIN!,
     sendEmail: async () => undefined,
   });
 
@@ -99,6 +109,24 @@ export function createRealtimeServer(options?: {
 
   io.adapter(createAdapter(pubClient, subClient));
 
+  // Server-authoritative notification events published by the API.
+  void notificationEventsClient.subscribe(NOTIFICATIONS_CHANNEL);
+  notificationEventsClient.on("message", (channel, raw) => {
+    if (channel !== NOTIFICATIONS_CHANNEL) return;
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const parsed = notificationServerEventSchema.safeParse(parsedJson);
+    if (!parsed.success) return;
+    const event = parsed.data;
+    io.local
+      .to(`ws:${event.workspaceId}:user:${event.userId}`)
+      .emit("notification:new", event.notification);
+  });
+
   // Server-authoritative chat events published by the API.
   void chatEventsClient.subscribe(CHAT_EVENTS_CHANNEL);
   chatEventsClient.on("message", (channel, raw) => {
@@ -112,7 +140,9 @@ export function createRealtimeServer(options?: {
     const parsed = chatServerEventSchema.safeParse(parsedJson);
     if (!parsed.success) return;
     const event = parsed.data;
-    io.to(`ws:${event.workspaceId}:channel:${event.channelId}`).emit(
+    // Every realtime node consumes the API Redis event. Emit only to local
+    // sockets so the Redis adapter does not rebroadcast it from every node.
+    io.local.to(`ws:${event.workspaceId}:channel:${event.channelId}`).emit(
       "chat:event",
       event,
     );
@@ -159,7 +189,7 @@ export function createRealtimeServer(options?: {
         )
         .limit(1);
 
-      if (!member || !canAccessWorkspaceChat(member.role)) {
+      if (!member || !canConnectToWorkspaceRealtime(member.role)) {
         return next(new Error("FORBIDDEN"));
       }
 
@@ -169,6 +199,7 @@ export function createRealtimeServer(options?: {
         workspaceId: ws.id,
         workspaceSlug: ws.slug,
         role: member.role,
+        workspaceStatus: ws.status,
       };
       return next();
     } catch (err) {
@@ -187,6 +218,7 @@ export function createRealtimeServer(options?: {
     const data = socket.data as RealtimeSocketData;
     const wsRoom = `ws:${data.workspaceId}`;
     void socket.join(wsRoom);
+    void socket.join(`${wsRoom}:user:${data.userId}`);
 
     let wsOnline = onlineByWorkspace.get(data.workspaceId);
     if (!wsOnline) {
@@ -205,6 +237,15 @@ export function createRealtimeServer(options?: {
       }
       emitPresence(data.workspaceId);
     });
+
+    const resolveWorkspaceStatus = async () => {
+      const [workspace] = await dbHandle.db
+        .select({ status: workspaces.status })
+        .from(workspaces)
+        .where(eq(workspaces.id, data.workspaceId))
+        .limit(1);
+      return workspace?.status ?? "suspended";
+    };
 
     const resolveAccessibleChannel = async (channelId: unknown) => {
       if (typeof channelId !== "string") return null;
@@ -253,6 +294,7 @@ export function createRealtimeServer(options?: {
             return;
           }
           await socket.join(`${wsRoom}:channel:${channel.id}`);
+          socket.emit("channel:joined", { channelId: channel.id });
           acknowledge?.({ ok: true });
         } catch (error) {
           console.error("Could not authorize chat channel join.", error);
@@ -268,6 +310,10 @@ export function createRealtimeServer(options?: {
     });
 
     socket.on("chat:typing", async (payload: unknown) => {
+      if (!canWriteWorkspaceRealtime(await resolveWorkspaceStatus())) {
+        socket.emit("chat:error", { code: "WORKSPACE_READ_ONLY" });
+        return;
+      }
       const parsed = chatTypingEventSchema.safeParse(payload);
       if (!parsed.success) {
         socket.emit("chat:error", { code: "INVALID_EVENT" });
@@ -293,6 +339,10 @@ export function createRealtimeServer(options?: {
     });
 
     socket.on("chat:refresh", async (payload: unknown) => {
+      if (!canWriteWorkspaceRealtime(await resolveWorkspaceStatus())) {
+        socket.emit("chat:error", { code: "WORKSPACE_READ_ONLY" });
+        return;
+      }
       const parsed = chatChannelEventSchema.safeParse(payload);
       if (!parsed.success) {
         socket.emit("chat:error", { code: "INVALID_EVENT" });
@@ -454,6 +504,7 @@ export function createRealtimeServer(options?: {
     await pubClient.quit().catch(() => undefined);
     await subClient.quit().catch(() => undefined);
     await chatEventsClient.quit().catch(() => undefined);
+    await notificationEventsClient.quit().catch(() => undefined);
     await dbHandle.pool.end().catch(() => undefined);
   }
 

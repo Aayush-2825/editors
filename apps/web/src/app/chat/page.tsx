@@ -93,6 +93,7 @@ export default function ChatPage() {
     connectionError,
     reconnect: reconnectSocket,
     joinChannel,
+    onChannelJoined,
   } = useChatRealtime();
   const [mobilePane, setMobilePane] = React.useState<"channels" | "messages">(
     "channels",
@@ -236,9 +237,24 @@ export default function ChatPage() {
         });
       }
     };
-    const handleServerEvent = (event: { type?: string; channelId?: string }) => {
+    const handleServerEvent = (event: {
+      type?: string;
+      channelId?: string;
+      messageId?: string;
+      message?: Partial<ChatMessage>;
+      mutation?: Record<string, unknown>;
+    }) => {
       if (!event?.channelId || event.channelId !== activeChannelIdRef.current) {
         return;
+      }
+      if (event.type === "message.deleted" && event.messageId) {
+        setMessages((currentMessages) =>
+          currentMessages.filter((message) => message.id !== event.messageId),
+        );
+      } else if (event.message?.id) {
+        setMessages((currentMessages) =>
+          mergeChatMessages(currentMessages, [event.message as ChatMessage]),
+        );
       }
       void refreshMessagesRef.current(event.channelId).catch((error: unknown) => {
         setMessageError(
@@ -249,9 +265,8 @@ export default function ChatPage() {
       });
       markChannelRead(event.channelId);
     };
-    const handleConnect = () => {
-      const channelId = activeChannelIdRef.current;
-      if (!channelId) return;
+    const unsubscribeJoined = onChannelJoined((channelId) => {
+      if (channelId !== activeChannelIdRef.current) return;
       void refreshMessagesRef.current(channelId).catch((error: unknown) => {
         setMessageError(
           error instanceof ApiClientError
@@ -259,22 +274,21 @@ export default function ChatPage() {
             : "Could not refresh chat after reconnecting.",
         );
       });
-    };
+    });
 
     socket.on("presence:update", handlePresence);
     socket.on("chat:typing", handleTyping);
     socket.on("chat:refresh", handleRefresh);
     socket.on("chat:event", handleServerEvent);
-    socket.on("connect", handleConnect);
 
     return () => {
       socket.off("presence:update", handlePresence);
       socket.off("chat:typing", handleTyping);
       socket.off("chat:refresh", handleRefresh);
       socket.off("chat:event", handleServerEvent);
-      socket.off("connect", handleConnect);
+      unsubscribeJoined();
     };
-  }, [markChannelRead, socket]);
+  }, [markChannelRead, onChannelJoined, socket]);
 
   React.useEffect(() => {
     if (!activeChannelId) return;

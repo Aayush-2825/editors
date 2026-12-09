@@ -25,6 +25,29 @@ describe("getRealtimeSocketOrigin", () => {
     ).toBe("http://agency.localhost:4002");
   });
 
+  it("uses the configured realtime port for loopback and LAN development hosts", () => {
+    expect(
+      getRealtimeSocketOrigin(
+        {
+          hostname: "127.0.0.1",
+          origin: "http://127.0.0.1:3000",
+          protocol: "http:",
+        },
+        "http://localhost:4002",
+      ),
+    ).toBe("http://127.0.0.1:4002");
+    expect(
+      getRealtimeSocketOrigin(
+        {
+          hostname: "192.168.1.20",
+          origin: "http://192.168.1.20:3000",
+          protocol: "http:",
+        },
+        "http://localhost:4001",
+      ),
+    ).toBe("http://192.168.1.20:4001");
+  });
+
   it("uses the app origin behind production same-origin proxying", () => {
     expect(
       getRealtimeSocketOrigin({

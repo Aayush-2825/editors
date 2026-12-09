@@ -12,8 +12,41 @@ export const NOTIFICATION_TYPES = [
   "video_comment",
   "deadline_digest",
   "payout",
+  "task_assigned",
+  "task_updated",
+  "client_change_request",
+  "storage_alert",
+  "payment_overdue",
+  "billing",
+  "workspace_update",
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
+/**
+ * Notification types that may be delivered by email. Everything else stays
+ * in-app so that a busy agency is not spammed with low-signal mail.
+ */
+export const EMAILABLE_NOTIFICATION_TYPES = [
+  "approval",
+  "changes_requested",
+  "mention",
+  "dm",
+  "video_comment",
+  "payout",
+  "task_assigned",
+  "client_change_request",
+  "storage_alert",
+  "payment_overdue",
+  "billing",
+] as const satisfies readonly NotificationType[];
+
+export type EmailableNotificationType =
+  (typeof EMAILABLE_NOTIFICATION_TYPES)[number];
+
+export const isEmailableNotificationType = (
+  type: NotificationType,
+): type is EmailableNotificationType =>
+  (EMAILABLE_NOTIFICATION_TYPES as readonly NotificationType[]).includes(type);
 
 export const CHAT_REACTION_EMOJIS = ["👍", "❤️", "🔥", "🎬", "✅", "👀"] as const;
 
@@ -99,10 +132,29 @@ export const chatServerEventSchema = z.object({
   channelId: z.string().trim().min(1),
   messageId: z.string().trim().min(1).optional(),
   threadParentId: z.string().trim().min(1).nullable().optional(),
-  /** Authoritative message payload for created/updated events. */
+  /** Canonical state produced by the REST mutation that triggered this event. */
   message: z.record(z.string(), z.unknown()).optional(),
+  mutation: z.record(z.string(), z.unknown()).optional(),
 });
 export type ChatServerEvent = z.infer<typeof chatServerEventSchema>;
+
+/** Redis pub/sub channel the API publishes notification events to. */
+export const NOTIFICATIONS_CHANNEL = "codec:notifications";
+
+export const notificationServerEventSchema = z.object({
+  workspaceId: z.string().trim().min(1),
+  userId: z.string().trim().min(1),
+  notification: z.object({
+    id: z.string().trim().min(1),
+    type: z.enum(NOTIFICATION_TYPES),
+    title: z.string().trim().min(1),
+    body: z.string().trim().min(1),
+    linkUrl: z.string().trim().min(1).nullable(),
+    isRead: z.boolean(),
+    createdAt: z.string().trim().min(1),
+  }),
+});
+export type NotificationServerEvent = z.infer<typeof notificationServerEventSchema>;
 
 export const updateNotificationPreferencesSchema = z.object({
   emailApprovals: z.boolean().optional(),
@@ -127,6 +179,19 @@ export function canAccessWorkspaceChat(role: WorkspaceRole | null | undefined): 
     role === "editor" ||
     role === "scriptwriter"
   );
+}
+
+/**
+ * Roles that may open a realtime connection for a workspace.
+ *
+ * Chat stays restricted to internal roles, but client reviewers also need the
+ * socket for review notifications and approvals, so they are allowed to
+ * connect and are still blocked from every chat channel.
+ */
+export function canConnectToWorkspaceRealtime(
+  role: WorkspaceRole | null | undefined,
+): boolean {
+  return canAccessWorkspaceChat(role) || role === "client_reviewer";
 }
 
 export function canAccessChatChannel(input: {

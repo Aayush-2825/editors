@@ -22,7 +22,37 @@ export interface WorkerEnv {
   transcodeTmpDir: string;
 }
 
+export function validateWorkerEnv(source: NodeJS.ProcessEnv = process.env): void {
+  const required = [
+    "DATABASE_URL",
+    "REDIS_URL",
+    "SMTP_HOST",
+    "SMTP_PORT",
+    "EMAIL_FROM",
+    "S3_ENDPOINT",
+    "S3_REGION",
+    "S3_BUCKET",
+    "S3_ACCESS_KEY_ID",
+    "S3_SECRET_ACCESS_KEY",
+  ] as const;
+  const missing = required.filter((key) => !source[key]?.trim());
+  if (missing.length > 0) {
+    throw new Error(
+      `Worker startup configuration is incomplete. Missing required environment variables: ${missing.join(", ")}. Load the repository .env file (pnpm dev does this automatically).`,
+    );
+  }
+
+  for (const key of ["DATABASE_URL", "REDIS_URL", "S3_ENDPOINT"] as const) {
+    try {
+      new URL(source[key]!);
+    } catch {
+      throw new Error(`${key} must be a valid absolute URL.`);
+    }
+  }
+}
+
 export function loadWorkerEnv(source: NodeJS.ProcessEnv = process.env): WorkerEnv {
+  validateWorkerEnv(source);
   const healthPortRaw = Number(source.WORKER_HEALTH_PORT ?? 4002);
   const smtpPortRaw = Number(source.SMTP_PORT ?? 1025);
   const concurrencyRaw = Number(source.EMAIL_QUEUE_CONCURRENCY ?? 5);

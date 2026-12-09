@@ -63,6 +63,7 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
   };
 
   let app: Awaited<ReturnType<typeof buildApiServer>>;
+  const publishedChatEvents: Array<Record<string, unknown>> = [];
   let ownerCookies = "";
   let editorCookies = "";
   let scriptCookies = "";
@@ -90,6 +91,9 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
       redis,
       rateLimitMax: 500,
       allowPublicSignUp: true,
+      publishChatEvent: async (event) => {
+        publishedChatEvents.push(event as unknown as Record<string, unknown>);
+      },
     });
 
     await dbHandle.db.insert(workspaces).values({
@@ -214,6 +218,10 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
       payload: { body: "Secret project cut review notes." },
     });
     expect(privateMessage.statusCode).toBe(201);
+    expect(publishedChatEvents.at(-1)).toMatchObject({
+      type: "message.created",
+      message: { body: "Secret project cut review notes." },
+    });
 
     const editorChannelsBeforeAssignment = await app.inject({
       method: "GET",
@@ -303,6 +311,7 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
       payload: { body: "Check the Nebula audio stem timing." },
     });
     expect(sendMsg.statusCode).toBe(201);
+    const sentMessageId = sendMsg.json<{ message: { id: string } }>().message.id;
 
     const scriptNotifs = await app.inject({
       method: "GET",
@@ -320,6 +329,42 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
       payload: {},
     });
     expect(markRead.statusCode).toBe(200);
+
+    const edited = await app.inject({
+      method: "PATCH",
+      url: `/api/v1/workspace/messages/${sentMessageId}`,
+      headers: { cookie: editorCookies, "x-workspace-slug": workspaceSlug },
+      payload: { body: "Updated Nebula audio stem timing." },
+    });
+    expect(edited.statusCode).toBe(200);
+    expect(publishedChatEvents.at(-1)).toMatchObject({
+      type: "message.updated",
+      message: { id: sentMessageId, body: "Updated Nebula audio stem timing." },
+    });
+
+    const reacted = await app.inject({
+      method: "POST",
+      url: `/api/v1/workspace/messages/${sentMessageId}/reactions`,
+      headers: { cookie: scriptCookies, "x-workspace-slug": workspaceSlug },
+      payload: { emoji: "🔥" },
+    });
+    expect(reacted.statusCode).toBe(200);
+    expect(publishedChatEvents.at(-1)).toMatchObject({
+      type: "message.reaction",
+      mutation: { emoji: "🔥", added: true },
+    });
+
+    const pinned = await app.inject({
+      method: "PATCH",
+      url: `/api/v1/workspace/messages/${privateMessage.json<{ message: { id: string } }>().message.id}/pin`,
+      headers: { cookie: ownerCookies, "x-workspace-slug": workspaceSlug },
+      payload: { pinned: true },
+    });
+    expect(pinned.statusCode, JSON.stringify(pinned.json())).toBe(200);
+    expect(publishedChatEvents.at(-1)).toMatchObject({
+      type: "message.pinned",
+      mutation: { isPinned: true },
+    });
 
     // 5. FTS search: Owner & Editor find Nebula project + message; Client sees zero internal messages
     const ownerSearch = await app.inject({

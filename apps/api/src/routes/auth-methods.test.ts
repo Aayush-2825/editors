@@ -2,7 +2,7 @@ import { getConfiguredAuthMethods } from "@repo/auth";
 import Fastify from "fastify";
 import { serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
 import { describe, expect, it } from "vitest";
-import { loadApiEnv } from "../env.js";
+import { loadApiEnv, validateApiEnv } from "../env.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { mapAuthEmailToWorkerJob } from "../services/email-queue.js";
 import { createHealthRoutes } from "./health.js";
@@ -54,6 +54,48 @@ describe("auth methods discovery & email job mapping", () => {
     });
 
     await app.close();
+  });
+
+  it("fails fast when required API configuration is missing or malformed", () => {
+    expect(() => validateApiEnv({})).toThrow(/DATABASE_URL, REDIS_URL/);
+    expect(() =>
+      validateApiEnv({
+        DATABASE_URL: "postgresql://localhost/db",
+        REDIS_URL: "redis://localhost",
+        ROOT_DOMAIN: "localhost",
+        APP_URL: "http://localhost:3000",
+        API_URL: "http://localhost:4000",
+        BETTER_AUTH_SECRET: "too-short",
+        EMAIL_FROM: "noreply@example.test",
+        S3_ENDPOINT: "http://localhost:9000",
+        S3_REGION: "auto",
+        S3_BUCKET: "agency-media",
+        S3_ACCESS_KEY_ID: "local",
+        S3_SECRET_ACCESS_KEY: "local-secret",
+      }),
+    ).toThrow(/BETTER_AUTH_SECRET must be at least 32 characters/);
+    expect(() =>
+      validateApiEnv({
+        DATABASE_URL: "postgresql://localhost/db",
+        REDIS_URL: "redis://localhost",
+        ROOT_DOMAIN: "localhost",
+        APP_URL: "http://localhost:3000",
+        API_URL: "http://localhost:4000",
+        BETTER_AUTH_SECRET: "0123456789abcdef0123456789abcdef",
+        EMAIL_FROM: "noreply@example.test",
+        S3_ENDPOINT: "http://localhost:9000",
+        S3_REGION: "auto",
+        S3_BUCKET: "agency-media",
+        S3_ACCESS_KEY_ID: "local",
+        S3_SECRET_ACCESS_KEY: "local-secret",
+      }),
+    ).not.toThrow();
+  });
+
+  it("fails fast and names all missing required API environment variables", () => {
+    expect(() => validateApiEnv({})).toThrow(
+      /Missing required environment variables: DATABASE_URL, REDIS_URL, ROOT_DOMAIN, APP_URL, API_URL, BETTER_AUTH_SECRET, EMAIL_FROM, S3_ENDPOINT, S3_REGION, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY/,
+    );
   });
 
   it("parses optional OAuth env vars in loadApiEnv", () => {

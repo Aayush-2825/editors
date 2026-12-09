@@ -26,6 +26,44 @@ export interface ApiEnv {
   s3SecretAccessKey: string;
 }
 
+export function validateApiEnv(source: NodeJS.ProcessEnv = process.env): void {
+  const required = [
+    "DATABASE_URL",
+    "REDIS_URL",
+    "ROOT_DOMAIN",
+    "APP_URL",
+    "API_URL",
+    "BETTER_AUTH_SECRET",
+    "EMAIL_FROM",
+    "S3_ENDPOINT",
+    "S3_REGION",
+    "S3_BUCKET",
+    "S3_ACCESS_KEY_ID",
+    "S3_SECRET_ACCESS_KEY",
+  ] as const;
+  const missing = required.filter((key) => !source[key]?.trim());
+  if (missing.length > 0) {
+    throw new Error(
+      `API startup configuration is incomplete. Missing required environment variables: ${missing.join(", ")}. Load the repository .env file (pnpm dev does this automatically).`,
+    );
+  }
+
+  const secret = source.BETTER_AUTH_SECRET?.trim() ?? "";
+  if (secret.length < 32) {
+    throw new Error(
+      "BETTER_AUTH_SECRET must be at least 32 characters long. Generate one with: node -e \"console.log(require('node:crypto').randomBytes(32).toString('base64url'))\"",
+    );
+  }
+
+  for (const key of ["DATABASE_URL", "REDIS_URL", "APP_URL", "API_URL", "S3_ENDPOINT"] as const) {
+    try {
+      new URL(source[key]!);
+    } catch {
+      throw new Error(`${key} must be a valid absolute URL.`);
+    }
+  }
+}
+
 export function loadApiEnv(source: NodeJS.ProcessEnv = process.env): ApiEnv {
   const portRaw = Number(source.PORT ?? 4000);
   const rateLimitMaxRaw = Number(source.RATE_LIMIT_MAX ?? 120);

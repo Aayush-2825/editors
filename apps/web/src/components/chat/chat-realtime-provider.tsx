@@ -16,6 +16,7 @@ interface ChatRealtimeContextValue {
   connectionError: string | null;
   reconnect: () => void;
   joinChannel: (channelId: string) => () => void;
+  onChannelJoined: (listener: (channelId: string) => void) => () => void;
 }
 
 const ChatRealtimeContext =
@@ -37,6 +38,10 @@ export function ChatRealtimeProvider({
     null,
   );
   const channelRefCounts = React.useRef(new Map<string, number>());
+  const joinedChannels = React.useRef(new Set<string>());
+  const joiningChannels = React.useRef(new Set<string>());
+  const requestJoinRef = React.useRef<((channelId: string) => void) | null>(null);
+  const joinedListeners = React.useRef(new Set<(channelId: string) => void>());
 
   React.useEffect(() => {
     if (!enabled || !workspaceSlug) return;
@@ -46,38 +51,81 @@ export function ChatRealtimeProvider({
       withCredentials: true,
       auth: { workspaceSlug },
     });
-    // Defer state writes so the effect body does not trigger cascading renders.
-    queueMicrotask(() => {
-      setSocket(client);
-      setConnectionState("connecting");
-      setConnectionError(null);
-    });
+    setSocket(client);
+    setConnectionState("connecting");
+    setConnectionError(null);
 
     const joinRoom = (channelId: string) => {
-      client.emit(
+      if (
+        !client.connected ||
+        (channelRefCounts.current.get(channelId) ?? 0) === 0 ||
+        joinedChannels.current.has(channelId) ||
+        joiningChannels.current.has(channelId)
+      ) {
+        return;
+      }
+      joiningChannels.current.add(channelId);
+      client.timeout(5_000).emit(
         "channel:join",
         channelId,
-        (result?: { ok: boolean; code?: string }) => {
-          if (!result?.ok) {
-            setConnectionError("You no longer have access to that chat channel.");
+        (error: Error | null, result?: { ok: boolean; code?: string }) => {
+          joiningChannels.current.delete(channelId);
+          if ((channelRefCounts.current.get(channelId) ?? 0) === 0) {
+            client.emit("channel:leave", channelId);
+            return;
+          }
+          if (!error && result?.ok) {
+            joinedChannels.current.add(channelId);
+            for (const listener of joinedListeners.current) listener(channelId);
+            setConnectionError(null);
+          } else {
+            joinedChannels.current.delete(channelId);
+            setConnectionError(
+              result?.code === "FORBIDDEN"
+                ? "You no longer have access to that chat channel."
+                : "Could not join this chat channel. Reconnect to retry.",
+            );
           }
         },
       );
     };
+    requestJoinRef.current = joinRoom;
+    let disconnectedTimer: ReturnType<typeof setTimeout> | null = null;
     const handleConnect = () => {
+      if (disconnectedTimer) {
+        clearTimeout(disconnectedTimer);
+        disconnectedTimer = null;
+      }
+      joinedChannels.current.clear();
+      joiningChannels.current.clear();
       setConnectionState("connected");
       setConnectionError(null);
       for (const [channelId, referenceCount] of channelRefCounts.current) {
         if (referenceCount > 0) joinRoom(channelId);
       }
     };
-    const handleDisconnect = () => setConnectionState("reconnecting");
-    const handleConnectError = () => {
-      setConnectionState("offline");
-      setConnectionError("Live chat is reconnecting. Messages still send safely.");
+    const handleDisconnect = () => {
+      joinedChannels.current.clear();
+      joiningChannels.current.clear();
+      setConnectionState("reconnecting");
+      if (disconnectedTimer) clearTimeout(disconnectedTimer);
+      disconnectedTimer = setTimeout(() => {
+        setConnectionState("offline");
+        setConnectionError("Live chat is offline. Reconnecting automatically…");
+      }, 4_000);
     };
-    const handleChatError = () => {
-      setConnectionError("Live chat could not authorize an update. Refresh the channel.");
+    const handleConnectError = (error: Error) => {
+      setConnectionState("offline");
+      const code = error.message || "connection failed";
+      setConnectionError(`Live chat connection failed (${code}). Check access and reconnect.`);
+    };
+    const handleChatError = (payload?: { code?: string }) => {
+      const code = payload?.code ?? "UNKNOWN";
+      setConnectionError(
+        code === "WORKSPACE_READ_ONLY"
+          ? "This workspace is read-only. Live chat updates are disabled."
+          : `Live chat could not authorize an update (${code}). Refresh the channel.`,
+      );
     };
 
     client.on("connect", handleConnect);
@@ -90,38 +138,43 @@ export function ChatRealtimeProvider({
       client.off("disconnect", handleDisconnect);
       client.off("connect_error", handleConnectError);
       client.off("chat:error", handleChatError);
+      if (disconnectedTimer) clearTimeout(disconnectedTimer);
+      joinedChannels.current.clear();
+      joiningChannels.current.clear();
+      requestJoinRef.current = null;
       client.disconnect();
     };
   }, [enabled, workspaceSlug]);
 
   const reconnect = React.useCallback(() => {
-    if (socket) {
-      setConnectionState("connecting");
-      setConnectionError(null);
-      socket.connect();
+    if (!socket) return;
+    setConnectionState("connecting");
+    setConnectionError(null);
+    if (socket.connected) {
+      for (const [channelId, referenceCount] of channelRefCounts.current) {
+        if (referenceCount > 0) {
+          joinedChannels.current.delete(channelId);
+          joiningChannels.current.delete(channelId);
+          requestJoinRef.current?.(channelId);
+        }
+      }
+      return;
     }
+    socket.connect();
   }, [socket]);
 
   const joinChannel = React.useCallback(
     (channelId: string) => {
       const currentCount = channelRefCounts.current.get(channelId) ?? 0;
       channelRefCounts.current.set(channelId, currentCount + 1);
-      if (currentCount === 0 && socket?.connected) {
-        socket.emit(
-          "channel:join",
-          channelId,
-          (result?: { ok: boolean; code?: string }) => {
-            if (!result?.ok) {
-              setConnectionError("You no longer have access to that chat channel.");
-            }
-          },
-        );
-      }
+      if (currentCount === 0) requestJoinRef.current?.(channelId);
 
       return () => {
         const referenceCount = channelRefCounts.current.get(channelId) ?? 0;
         if (referenceCount <= 1) {
           channelRefCounts.current.delete(channelId);
+          joinedChannels.current.delete(channelId);
+          joiningChannels.current.delete(channelId);
           socket?.emit("channel:leave", channelId);
         } else {
           channelRefCounts.current.set(channelId, referenceCount - 1);
@@ -131,6 +184,14 @@ export function ChatRealtimeProvider({
     [socket],
   );
 
+  const onChannelJoined = React.useCallback(
+    (listener: (channelId: string) => void) => {
+      joinedListeners.current.add(listener);
+      return () => joinedListeners.current.delete(listener);
+    },
+    [],
+  );
+
   const value = React.useMemo(
     () => ({
       socket,
@@ -138,8 +199,9 @@ export function ChatRealtimeProvider({
       connectionError: enabled ? connectionError : null,
       reconnect,
       joinChannel,
+      onChannelJoined,
     }),
-    [socket, enabled, connectionState, connectionError, reconnect, joinChannel],
+    [socket, enabled, connectionState, connectionError, reconnect, joinChannel, onChannelJoined],
   );
 
   return (
