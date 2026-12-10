@@ -63,7 +63,8 @@
 
 .navigation a,
 .signIn,
-.footer a {
+.footer a,
+.footerColumn a {
   color: #a3a3a3;
   font-size: 13px;
   text-decoration: none;
@@ -72,7 +73,127 @@
 
 .navigation a:hover,
 .signIn:hover,
-.footer a:hover {
+.footer a:hover,
+.footerColumn a:hover {
+  color: #ededed;
+}
+
+.navLink {
+  color: #a3a3a3;
+  font-size: 13px;
+  text-decoration: none;
+  transition: color 150ms ease;
+}
+
+.navLink:hover {
+  color: #ededed;
+}
+
+.mobileMenuButton {
+  display: none;
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: #ededed;
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 6px;
+}
+
+.mobileMenuButton:hover {
+  background: #181818;
+}
+
+.mobileSheet {
+  width: min(100%, 320px);
+}
+
+.mobileMenuList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 24px 16px;
+  border-bottom: 1px solid #262626;
+}
+
+.mobileNavLink {
+  display: block;
+  padding: 10px 0;
+  color: #ededed;
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.mobileNavLink:hover {
+  color: #facc15;
+}
+
+.mobileMenuActions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 24px 24px;
+}
+
+.mobilePrimaryButton {
+  width: 100%;
+}
+
+.ctaSection {
+  margin-top: 64px;
+  padding: 40px 24px;
+  border: 1px solid #262626;
+  border-radius: 12px;
+  background: #111;
+  text-align: center;
+}
+
+.ctaCopy h2 {
+  margin: 0 0 16px;
+  font-size: clamp(24px, 3vw, 32px);
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: #ededed;
+}
+
+.ctaCopy .primaryButton {
+  min-height: 48px;
+  padding: 0 24px;
+  font-size: 15px;
+}
+
+.footer {
+  min-height: 80px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-top: 1px solid #262626;
+  color: #8a8a8a;
+  font-size: 12px;
+  padding-block: 24px;
+}
+
+.footerLinks {
+  display: flex;
+  gap: 32px;
+}
+
+.footerColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.footerColumn a {
+  color: #a3a3a3;
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.footerColumn a:hover {
   color: #ededed;
 }
 
@@ -838,6 +959,10 @@
 
   .navigation {
     display: none;
+  }
+
+  .mobileMenuButton {
+    display: flex;
   }
 
   .headerActions {

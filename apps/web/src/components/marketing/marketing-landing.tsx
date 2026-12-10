@@ -2,8 +2,23 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowRightIcon, CheckIcon, ChevronRightIcon } from "lucide-react";
-import { BrandMark } from "@repo/ui";
+import {
+  ArrowRightIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  MenuIcon,
+  XIcon,
+} from "lucide-react";
+import {
+  BrandMark,
+  Button,
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@repo/ui";
 import styles from "./marketing-landing.module.css";
 
 type WorkflowStage = "brief" | "edit" | "review" | "delivery";
@@ -160,12 +175,21 @@ const buyingRoutes: Array<{
   },
 ];
 
+const NAV_LINKS: Array<{ label: string; href: string }> = [
+  { label: "Product", href: "#product" },
+  { label: "Features", href: "#product" },
+  { label: "Workflow", href: "#workflow" },
+  { label: "For Agencies", href: "#access" },
+  { label: "Pricing", href: "#plans" },
+];
+
 export function MarketingLanding() {
   const [activeStage, setActiveStage] = useState<WorkflowStage>("review");
   const [activeCapability, setActiveCapability] =
     useState<Capability>("review");
   const [activeRole, setActiveRole] = useState<AudienceRole>("owner");
   const [buyingRoute, setBuyingRoute] = useState<BuyingRoute>("agency");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const selectedCapability = capabilities.find(
     (item) => item.id === activeCapability,
@@ -190,24 +214,77 @@ export function MarketingLanding() {
             <span>Codec Studio</span>
           </Link>
           <nav className={styles.navigation} aria-label="Main navigation">
-            <a href="#workflow">How it works</a>
-            <a href="#product">Product</a>
-            <a href="#plans">Plans</a>
+            {NAV_LINKS.map((link) => (
+              <Link
+                key={link.label}
+                href={link.href}
+                className={styles.navLink}
+              >
+                {link.label}
+              </Link>
+            ))}
           </nav>
           <div className={styles.headerActions}>
-            <Link className={styles.signIn} href="/accept-invite">
-              Accept invitation
-            </Link>
             <Link className={styles.signIn} href="/sign-in">
               Sign in
             </Link>
             <Link className={styles.primaryButton} href="/request-access">
-              Request access
+              Get Started
               <ArrowRightIcon aria-hidden="true" size={16} />
             </Link>
+            <button
+              className={styles.mobileMenuButton}
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation"
+            >
+              <MenuIcon size={20} />
+            </button>
           </div>
         </div>
       </header>
+
+      <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+        <SheetTrigger asChild>
+          <button className="hidden" />
+        </SheetTrigger>
+        <SheetContent
+          side="right"
+          className={styles.mobileSheet}
+        >
+          <SheetHeader>
+            <SheetTitle>Navigation</SheetTitle>
+            <SheetDescription>Explore Codec Studio</SheetDescription>
+          </SheetHeader>
+          <div className={styles.mobileMenuList}>
+            {NAV_LINKS.map((link) => (
+              <Link
+                key={link.label}
+                href={link.href}
+                onClick={() => setMobileMenuOpen(false)}
+                className={styles.mobileNavLink}
+              >
+                {link.label}
+              </Link>
+            ))}
+            <div className={styles.mobileMenuActions}>
+              <Link
+                href="/sign-in"
+                className={styles.mobileNavLink}
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                Sign in
+              </Link>
+              <Link
+                href="/request-access"
+                className={styles.mobilePrimaryButton}
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                Get Started
+              </Link>
+            </div>
+          </div>
+        </SheetContent>
+      </Sheet>
 
       <div className={styles.content}>
         <section className={styles.hero} aria-labelledby="landing-title">
@@ -554,6 +631,19 @@ export function MarketingLanding() {
             </p>
           </div>
         </section>
+
+        <section className={styles.ctaSection} id="cta" aria-labelledby="cta-title">
+          <div className={styles.ctaCopy}>
+            <h2 id="cta-title">
+              Everything your video agency needs to deliver better work,
+              together.
+            </h2>
+            <Link className={styles.primaryButton} href="/request-access">
+              Create Your Agency Workspace
+              <ArrowRightIcon aria-hidden="true" size={16} />
+            </Link>
+          </div>
+        </section>
       </div>
 
       <footer className={styles.footer}>
@@ -563,12 +653,20 @@ export function MarketingLanding() {
           </span>
           <span>Codec Studio</span>
         </Link>
-        <span>From client brief to final video delivery.</span>
-        <div>
-          <Link href="/accept-invite">Accept invitation</Link>
-          <Link href="/sign-in">Sign in</Link>
-          <a href="#plans">Plans</a>
-          <Link href="/request-access">Request access</Link>
+        <div className={styles.footerLinks}>
+          <div className={styles.footerColumn}>
+            <Link href="#product">Product</Link>
+            <Link href="#product">Features</Link>
+            <Link href="#plans">Pricing</Link>
+          </div>
+          <div className={styles.footerColumn}>
+            <Link href="/contact">Contact</Link>
+            <Link href="/terms">Terms</Link>
+            <Link href="/privacy">Privacy</Link>
+          </div>
+          <div className={styles.footerColumn}>
+            <Link href="/sign-in">Sign in</Link>
+          </div>
         </div>
       </footer>
     </main>
