@@ -288,18 +288,19 @@ export function MarketingLanding() {
 
       <div className={styles.content}>
         <section className={styles.hero} aria-labelledby="landing-title">
-          <h1 id="landing-title">One project. Every decision, in context.</h1>
+          <h1 id="landing-title">Run your video-editing agency from brief to final delivery.</h1>
           <p>
-            Move from the first client brief to the approved final cut without
-            losing the feedback, version, or person behind it.
+            Manage client projects, assign production work, review videos frame by
+            frame, collect approvals and coordinate your entire agency from one
+            connected workspace.
           </p>
           <div className={styles.heroActions}>
             <Link className={styles.primaryButton} href="/request-access">
               Request access
               <ArrowRightIcon aria-hidden="true" size={16} />
             </Link>
-            <a className={styles.secondaryButton} href="#product">
-              See the product
+            <a className={styles.secondaryButton} href="#workflow">
+              Explore the Workflow
             </a>
           </div>
         </section>
