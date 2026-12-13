@@ -1,9 +1,11 @@
 import {
   APPROVAL_RULES,
+  COMMENT_AUDIENCES,
   DECIDED_BY_KINDS,
   DEFAULT_BURST_PERCENT,
   DEFAULT_STORAGE_QUOTA_BYTES,
   IDEMPOTENCY_KEY_STATUSES,
+  PAYOUT_RATE_MODES,
   PAYOUT_REQUEST_STATUSES,
   PROCESSING_STATUSES,
   PROJECT_FILE_KINDS,
@@ -13,6 +15,7 @@ import {
   REVIEW_STAGES,
   REVIEW_STATUSES,
   REVIEWER_STATES,
+  SHARE_LINK_SCOPE_TYPES,
   SHARE_LINK_STORED_STATUSES,
   UPLOAD_SESSION_INTENTS,
   UPLOAD_SESSION_STATUSES,
@@ -29,6 +32,7 @@ import {
   type ReviewRequestStatusBefore,
   type ReviewStageValue,
   type ReviewStatus,
+  type ShareLinkScopeType,
   type ShareLinkStoredStatus,
   type UploadSessionIntent,
   type UploadSessionStatus,
@@ -43,20 +47,16 @@ import {
   type PayoutRequestStatus,
   type ProjectStatus,
   type PuckDashboardLayout,
-  type ReviewDecision,
   type SetupFeeStatus,
   type ShareLinkMode,
-  type ShareLinkScope,
   type TaskPriority,
   type TenantRole,
   type UploadReservationStatus,
-  type VideoAssetKind,
-  type VideoTranscodeStatus,
   type WorkflowSystemCategory,
   type WorkspacePlanConfig,
   type WorkspaceStatus,
   type BillingProviderName,
-  type CommentVisibility,
+  type CommentAudience,
   type ChannelKind,
   type GuideCategory,
   type InvoiceStatus,
@@ -72,6 +72,7 @@ import {
   bigint,
   boolean,
   check,
+  customType,
   foreignKey,
   index,
   integer,
@@ -96,6 +97,14 @@ const versionColumns = () => ({
 /** `column IN (...)` over a shared status list, so the database and the domain agree. */
 const oneOf = (values: readonly string[]) =>
   sql.raw(values.map((value) => `'${value.replace(/'/g, "''")}'`).join(", "));
+
+/**
+ * A fractional-indexing order key (`a0`, `a1`, ..., `b00`). Keys compare by byte,
+ * so the column uses the "C" collation; Drizzle has no collation option for text.
+ */
+const orderKey = customType<{ data: string }>({
+  dataType: () => 'text COLLATE "C"',
+});
 
 export const DEFAULT_PLAN_CONFIG: WorkspacePlanConfig = {
   tierName: "standard",
@@ -506,7 +515,8 @@ export const tasks = pgTable(
     description: text("description"),
     priority: text("priority").$type<TaskPriority>().notNull().default("medium"),
     dueAt: timestamp("due_at", { withTimezone: true }),
-    position: integer("position").notNull().default(0),
+    /** Kanban order within a status column: a fractional-indexing key. */
+    position: orderKey("position").notNull().default("a0"),
     ...versionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -674,8 +684,8 @@ export const projectMemberAssignments = pgTable(
   ],
 );
 
-export const videoAssets = pgTable(
-  "video_assets",
+export const deliverables = pgTable(
+  "deliverables",
   {
     id: text("id").primaryKey(),
     workspaceId: text("workspace_id")
@@ -685,13 +695,8 @@ export const videoAssets = pgTable(
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
     taskId: text("task_id").references(() => tasks.id, { onDelete: "set null" }),
-    title: text("title").notNull(),
-    assetKind: text("asset_kind")
-      .$type<VideoAssetKind>()
-      .notNull()
-      .default("edit"),
+    name: text("name").notNull(),
     folderName: text("folder_name"),
-    isClientVisible: boolean("is_client_visible").notNull().default(false),
     createdById: text("created_by_id").references(() => users.id, {
       onDelete: "set null",
     }),
@@ -712,47 +717,42 @@ export const videoAssets = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    unique("video_assets_ws_id_key").on(table.workspaceId, table.id),
+    unique("deliverables_ws_id_key").on(table.workspaceId, table.id),
     unique("deliverables_ws_proj_id").on(table.workspaceId, table.projectId, table.id),
     foreignKey({
-      name: "video_assets_ws_project_fk",
+      name: "deliverables_ws_project_fk",
       columns: [table.workspaceId, table.projectId],
       foreignColumns: [projects.workspaceId, projects.id],
     }).onDelete("cascade"),
-    // video_assets_ws_task_fk: ON DELETE SET NULL (task_id), raw SQL in 0008.
+    // deliverables_ws_task_fk: ON DELETE SET NULL (task_id), raw SQL in 0008.
+    // deliverables_name_fts_idx: GIN full-text index on name, raw SQL (0007, renamed in 0011).
     check("deliverables_status_check", sql`${table.status} IN (${oneOf(REVIEW_STATUSES)})`),
-    index("video_assets_workspace_project_updated_idx").on(
+    index("deliverables_workspace_project_updated_idx").on(
       table.workspaceId,
       table.projectId,
       table.updatedAt,
     ),
-    index("video_assets_workspace_folder_idx").on(
-      table.workspaceId,
-      table.folderName,
-    ),
+    index("deliverables_workspace_folder_idx").on(table.workspaceId, table.folderName),
   ],
 );
 
-export const videoVersions = pgTable(
-  "video_versions",
+export const versions = pgTable(
+  "versions",
   {
     id: text("id").primaryKey(),
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
-    assetId: text("asset_id")
+    deliverableId: text("deliverable_id")
       .notNull()
-      .references(() => videoAssets.id, { onDelete: "cascade" }),
+      .references(() => deliverables.id, { onDelete: "cascade" }),
+    /** Display only (Invariant 2); code and URLs use `id`. */
     versionNumber: integer("version_number").notNull(),
-    originalObjectKey: text("original_object_key").notNull(),
+    originalKey: text("original_key").notNull(),
     hlsMasterKey: text("hls_master_key"),
     posterKey: text("poster_key"),
     vttSpriteKey: text("vtt_sprite_key"),
-    fileSizeBytes: bigint("file_size_bytes", { mode: "number" })
-      .notNull()
-      .default(0),
-    durationMs: integer("duration_ms"),
-    fps: integer("fps"),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull().default(0),
     fpsNum: integer("fps_num"),
     fpsDen: integer("fps_den"),
     durationFrames: integer("duration_frames"),
@@ -760,10 +760,6 @@ export const videoVersions = pgTable(
     width: integer("width"),
     height: integer("height"),
     contentSha256Partial: text("content_sha256_partial"),
-    transcodeStatus: text("transcode_status")
-      .$type<VideoTranscodeStatus>()
-      .notNull()
-      .default("uploading"),
     processingStatus: text("processing_status")
       .$type<ProcessingStatus>()
       .notNull()
@@ -772,36 +768,34 @@ export const videoVersions = pgTable(
     transcodeError: text("transcode_error"),
     isClientVisible: boolean("is_client_visible").notNull().default(false),
     clientDownloadEnabled: boolean("client_download_enabled").notNull().default(false),
-    createdById: text("created_by_id").references(() => users.id, {
-      onDelete: "set null",
-    }),
+    /** Who uploaded it; a version keeps its uploader, so users with versions are not hard-deleted. */
+    uploadedBy: text("uploaded_by")
+      .notNull()
+      .references(() => users.id),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...versionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    unique("video_versions_ws_id_key").on(table.workspaceId, table.id),
-    unique("versions_ws_deliv_id").on(table.workspaceId, table.assetId, table.id),
+    unique("versions_ws_id_key").on(table.workspaceId, table.id),
+    unique("versions_ws_deliv_id").on(table.workspaceId, table.deliverableId, table.id),
     foreignKey({
-      name: "video_versions_ws_asset_fk",
-      columns: [table.workspaceId, table.assetId],
-      foreignColumns: [videoAssets.workspaceId, videoAssets.id],
+      name: "versions_ws_deliverable_fk",
+      columns: [table.workspaceId, table.deliverableId],
+      foreignColumns: [deliverables.workspaceId, deliverables.id],
     }).onDelete("cascade"),
     check(
       "versions_processing_status_check",
       sql`${table.processingStatus} IN (${oneOf(PROCESSING_STATUSES)})`,
     ),
     check("versions_review_status_check", sql`${table.reviewStatus} IN (${oneOf(REVIEW_STATUSES)})`),
-    uniqueIndex("video_versions_asset_version_uidx").on(
+    uniqueIndex("versions_deliverable_version_uidx").on(
       table.workspaceId,
-      table.assetId,
+      table.deliverableId,
       table.versionNumber,
     ),
-    index("video_versions_workspace_status_idx").on(
-      table.workspaceId,
-      table.transcodeStatus,
-    ),
+    index("versions_workspace_processing_idx").on(table.workspaceId, table.processingStatus),
   ],
 );
 
@@ -812,12 +806,12 @@ export const uploadReservations = pgTable(
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
-    assetId: text("asset_id")
-      .notNull()
-      .references(() => videoAssets.id, { onDelete: "cascade" }),
-    versionId: text("version_id")
-      .notNull()
-      .references(() => videoVersions.id, { onDelete: "cascade" }),
+    /** Unknown until the upload completes for a new deliverable (§7.1, upload_sessions). */
+    deliverableId: text("deliverable_id").references(() => deliverables.id, {
+      onDelete: "cascade",
+    }),
+    /** Set on completion. */
+    versionId: text("version_id").references(() => versions.id, { onDelete: "cascade" }),
     uploadId: text("upload_id").notNull(),
     objectKey: text("object_key").notNull(),
     reservedBytes: bigint("reserved_bytes", { mode: "number" }).notNull(),
@@ -836,14 +830,14 @@ export const uploadReservations = pgTable(
   (table) => [
     unique("upload_reservations_ws_id_key").on(table.workspaceId, table.id),
     foreignKey({
-      name: "upload_reservations_ws_asset_fk",
-      columns: [table.workspaceId, table.assetId],
-      foreignColumns: [videoAssets.workspaceId, videoAssets.id],
+      name: "upload_reservations_ws_deliverable_fk",
+      columns: [table.workspaceId, table.deliverableId],
+      foreignColumns: [deliverables.workspaceId, deliverables.id],
     }).onDelete("cascade"),
     foreignKey({
       name: "upload_reservations_ws_version_fk",
       columns: [table.workspaceId, table.versionId],
-      foreignColumns: [videoVersions.workspaceId, videoVersions.id],
+      foreignColumns: [versions.workspaceId, versions.id],
     }).onDelete("cascade"),
     index("upload_reservations_workspace_status_idx").on(
       table.workspaceId,
@@ -853,8 +847,8 @@ export const uploadReservations = pgTable(
   ],
 );
 
-export const videoComments = pgTable(
-  "video_comments",
+export const comments = pgTable(
+  "comments",
   {
     id: text("id").primaryKey(),
     workspaceId: text("workspace_id")
@@ -862,39 +856,35 @@ export const videoComments = pgTable(
       .references(() => workspaces.id, { onDelete: "cascade" }),
     versionId: text("version_id")
       .notNull()
-      .references(() => videoVersions.id, { onDelete: "cascade" }),
+      .references(() => versions.id, { onDelete: "cascade" }),
     parentId: text("parent_id"),
-    authorUserId: text("author_user_id").references(() => users.id, {
-      onDelete: "set null",
-    }),
-    guestName: text("guest_name"),
-    guestEmail: text("guest_email"),
-    /** Replaces guest_name/guest_email in A4.2 (CHECK exactly one author). */
+    /** Exactly one of `author_user_id` / `guest_identity_id` is set (`comments_one_author`). */
+    /** History keeps its author, so users with comments are not hard-deleted. */
+    authorUserId: text("author_user_id").references(() => users.id),
     guestIdentityId: text("guest_identity_id"),
-    timestampMs: integer("timestamp_ms").notNull().default(0),
-    frameNumber: integer("frame_number").notNull().default(0),
+    /** Frame on the version's timeline; null for a general comment. */
     frame: integer("frame"),
     frameEnd: integer("frame_end"),
-    body: text("body").notNull(),
-    visibility: text("visibility")
-      .$type<CommentVisibility>()
-      .notNull()
-      .default("internal"),
+    /** Rich-text document (TipTap JSON); `plain_text` is its text for search and email. */
+    body: jsonb("body").$type<Record<string, unknown>>().notNull(),
+    plainText: text("plain_text").notNull(),
+    /** D9: set by the command (staff top level internal, client/guest client, replies inherit). */
+    audience: text("audience").$type<CommentAudience>().notNull(),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    unique("video_comments_ws_id_key").on(table.workspaceId, table.id),
-    unique("video_comments_ws_version_id_id_key").on(table.workspaceId, table.versionId, table.id),
+    unique("comments_ws_id_key").on(table.workspaceId, table.id),
+    unique("comments_ws_version_id_id_key").on(table.workspaceId, table.versionId, table.id),
     foreignKey({
-      name: "video_comments_ws_version_fk",
+      name: "comments_ws_version_fk",
       columns: [table.workspaceId, table.versionId],
-      foreignColumns: [videoVersions.workspaceId, videoVersions.id],
+      foreignColumns: [versions.workspaceId, versions.id],
     }).onDelete("cascade"),
     foreignKey({
-      name: "video_comments_ws_parent_fk",
+      name: "comments_ws_parent_fk",
       columns: [table.workspaceId, table.versionId, table.parentId],
       foreignColumns: [table.workspaceId, table.versionId, table.id],
     }),
@@ -904,10 +894,15 @@ export const videoComments = pgTable(
       columns: [table.workspaceId, table.guestIdentityId],
       foreignColumns: [guestIdentities.workspaceId, guestIdentities.id],
     }),
-    index("video_comments_workspace_version_ts_idx").on(
+    check(
+      "comments_one_author",
+      sql`(${table.authorUserId} IS NULL) <> (${table.guestIdentityId} IS NULL)`,
+    ),
+    check("comments_audience_check", sql`${table.audience} IN (${oneOf(COMMENT_AUDIENCES)})`),
+    index("comments_workspace_version_frame_idx").on(
       table.workspaceId,
       table.versionId,
-      table.timestampMs,
+      table.frame,
     ),
   ],
 );
@@ -921,8 +916,8 @@ export const videoAnnotations = pgTable(
       .references(() => workspaces.id, { onDelete: "cascade" }),
     versionId: text("version_id")
       .notNull()
-      .references(() => videoVersions.id, { onDelete: "cascade" }),
-    commentId: text("comment_id").references(() => videoComments.id, {
+      .references(() => versions.id, { onDelete: "cascade" }),
+    commentId: text("comment_id").references(() => comments.id, {
       onDelete: "cascade",
     }),
     authorUserId: text("author_user_id").references(() => users.id, {
@@ -941,58 +936,17 @@ export const videoAnnotations = pgTable(
     foreignKey({
       name: "video_annotations_ws_version_fk",
       columns: [table.workspaceId, table.versionId],
-      foreignColumns: [videoVersions.workspaceId, videoVersions.id],
+      foreignColumns: [versions.workspaceId, versions.id],
     }).onDelete("cascade"),
     foreignKey({
       name: "video_annotations_ws_comment_fk",
       columns: [table.workspaceId, table.commentId],
-      foreignColumns: [videoComments.workspaceId, videoComments.id],
+      foreignColumns: [comments.workspaceId, comments.id],
     }).onDelete("cascade"),
     index("video_annotations_workspace_version_ts_idx").on(
       table.workspaceId,
       table.versionId,
       table.timestampMs,
-    ),
-  ],
-);
-
-export const videoApprovals = pgTable(
-  "video_approvals",
-  {
-    id: text("id").primaryKey(),
-    workspaceId: text("workspace_id")
-      .notNull()
-      .references(() => workspaces.id, { onDelete: "cascade" }),
-    versionId: text("version_id")
-      .notNull()
-      .references(() => videoVersions.id, { onDelete: "cascade" }),
-    projectId: text("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
-    actorUserId: text("actor_user_id").references(() => users.id, {
-      onDelete: "set null",
-    }),
-    guestName: text("guest_name"),
-    guestEmail: text("guest_email"),
-    decision: text("decision").$type<ReviewDecision>().notNull(),
-    note: text("note"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    foreignKey({
-      name: "video_approvals_ws_version_fk",
-      columns: [table.workspaceId, table.versionId],
-      foreignColumns: [videoVersions.workspaceId, videoVersions.id],
-    }).onDelete("cascade"),
-    foreignKey({
-      name: "video_approvals_ws_project_fk",
-      columns: [table.workspaceId, table.projectId],
-      foreignColumns: [projects.workspaceId, projects.id],
-    }).onDelete("cascade"),
-    index("video_approvals_workspace_version_idx").on(
-      table.workspaceId,
-      table.versionId,
-      table.createdAt,
     ),
   ],
 );
@@ -1005,9 +959,10 @@ export const shareLinks = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull().unique(),
-    scope: text("scope").$type<ShareLinkScope>().notNull(),
+    /** Which typed columns hold the scope: see `share_links_scope_check`. */
+    scopeType: text("scope_type").$type<ShareLinkScopeType>().notNull(),
     mode: text("mode").$type<ShareLinkMode>().notNull().default("review"),
-    assetId: text("asset_id").references(() => videoAssets.id, {
+    deliverableId: text("deliverable_id").references(() => deliverables.id, {
       onDelete: "cascade",
     }),
     projectId: text("project_id").references(() => projects.id, {
@@ -1034,9 +989,9 @@ export const shareLinks = pgTable(
   (table) => [
     unique("share_links_ws_id_key").on(table.workspaceId, table.id),
     foreignKey({
-      name: "share_links_ws_asset_fk",
-      columns: [table.workspaceId, table.assetId],
-      foreignColumns: [videoAssets.workspaceId, videoAssets.id],
+      name: "share_links_ws_deliverable_fk",
+      columns: [table.workspaceId, table.deliverableId],
+      foreignColumns: [deliverables.workspaceId, deliverables.id],
     }).onDelete("cascade"),
     foreignKey({
       name: "share_links_ws_project_fk",
@@ -1047,7 +1002,20 @@ export const shareLinks = pgTable(
       "share_links_status_check",
       sql`${table.status} IN (${oneOf(SHARE_LINK_STORED_STATUSES)})`,
     ),
-    index("share_links_workspace_asset_idx").on(table.workspaceId, table.assetId),
+    check(
+      "share_links_scope_type_check",
+      sql`${table.scopeType} IN (${oneOf(SHARE_LINK_SCOPE_TYPES)})`,
+    ),
+    // A deliverable link may also name its project; folder and project links never name a deliverable.
+    check(
+      "share_links_scope_check",
+      sql`CASE ${table.scopeType}
+        WHEN 'deliverable' THEN ${table.deliverableId} IS NOT NULL AND ${table.folderName} IS NULL
+        WHEN 'folder' THEN ${table.projectId} IS NOT NULL AND ${table.folderName} IS NOT NULL AND ${table.deliverableId} IS NULL
+        WHEN 'project' THEN ${table.projectId} IS NOT NULL AND ${table.folderName} IS NULL AND ${table.deliverableId} IS NULL
+        ELSE false END`,
+    ),
+    index("share_links_workspace_deliverable_idx").on(table.workspaceId, table.deliverableId),
     index("share_links_workspace_project_idx").on(
       table.workspaceId,
       table.projectId,
@@ -1068,7 +1036,7 @@ export const editorCompensationProfiles = pgTable(
     rateMode: text("rate_mode")
       .$type<PayoutRateMode>()
       .notNull()
-      .default("per_approved_task"),
+      .default("per_deliverable"),
     rateCents: integer("rate_cents").notNull().default(0),
     currency: text("currency").notNull().default("USD"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -1078,6 +1046,10 @@ export const editorCompensationProfiles = pgTable(
     uniqueIndex("editor_comp_profiles_ws_user_uidx").on(
       table.workspaceId,
       table.userId,
+    ),
+    check(
+      "editor_comp_profiles_rate_mode_check",
+      sql`${table.rateMode} IN (${oneOf(PAYOUT_RATE_MODES)})`,
     ),
   ],
 );
@@ -1098,11 +1070,13 @@ export const editorLedgerEntries = pgTable(
     taskId: text("task_id").references(() => tasks.id, {
       onDelete: "set null",
     }),
-    /** D6 per-deliverable earning; composite FK ON DELETE SET NULL (deliverable_id), raw SQL. */
+    /** D6 per-deliverable earning. The ledger is append-only (Invariant 14), so NO ACTION. */
     deliverableId: text("deliverable_id"),
     /** Final request that triggered the earning; history, so NO ACTION. */
     reviewRequestId: text("review_request_id"),
     entryType: text("entry_type").$type<LedgerEntryType>().notNull(),
+    /** Rate mode an automatic earning accrued under; null for manual entries. */
+    accrualMode: text("accrual_mode").$type<PayoutRateMode>(),
     amountCents: integer("amount_cents").notNull(),
     currency: text("currency").notNull().default("USD"),
     note: text("note").notNull(),
@@ -1112,16 +1086,31 @@ export const editorLedgerEntries = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    // editor_ledger_entries_ws_project_fk, editor_ledger_entries_ws_task_fk and
-    // editor_ledger_entries_ws_deliverable_fk: ON DELETE SET NULL (col), raw SQL.
+    // editor_ledger_entries_ws_project_fk, editor_ledger_entries_ws_task_fk:
+    // ON DELETE SET NULL (col), raw SQL in 0008.
+    foreignKey({
+      name: "editor_ledger_entries_ws_deliverable_fk",
+      columns: [table.workspaceId, table.deliverableId],
+      foreignColumns: [deliverables.workspaceId, deliverables.id],
+    }),
     foreignKey({
       name: "editor_ledger_entries_ws_review_request_fk",
       columns: [table.workspaceId, table.reviewRequestId],
       foreignColumns: [reviewRequests.workspaceId, reviewRequests.id],
     }),
+    check(
+      "editor_ledger_accrual_mode_check",
+      sql`${table.accrualMode} IN (${oneOf(PAYOUT_RATE_MODES)})`,
+    ),
+    // D6 / §6.7: one automatic earning per deliverable, or per (task, editor).
+    uniqueIndex("editor_ledger_earning_deliverable_uidx")
+      .on(table.workspaceId, table.deliverableId)
+      .where(
+        sql`${table.entryType} = 'earning' AND ${table.accrualMode} = 'per_deliverable'`,
+      ),
     uniqueIndex("editor_ledger_earning_task_uidx")
       .on(table.workspaceId, table.taskId, table.editorUserId)
-      .where(sql`${table.entryType} = 'earning' AND ${table.taskId} IS NOT NULL`),
+      .where(sql`${table.entryType} = 'earning' AND ${table.accrualMode} = 'per_task'`),
     index("editor_ledger_ws_editor_created_idx").on(
       table.workspaceId,
       table.editorUserId,
@@ -1327,7 +1316,7 @@ export const notifications = pgTable(
     targetUrl: text("target_url"),
     action: text("action"),
     groupKey: text("group_key"),
-    isRead: boolean("is_read").notNull().default(false),
+    /** Unread while null. */
     readAt: timestamp("read_at", { withTimezone: true }),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     emailSentAt: timestamp("email_sent_at", { withTimezone: true }),
@@ -1342,7 +1331,7 @@ export const notifications = pgTable(
     index("notifications_ws_user_read_idx").on(
       table.workspaceId,
       table.userId,
-      table.isRead,
+      table.readAt,
       table.createdAt,
     ),
   ],
@@ -1689,8 +1678,7 @@ export const guideReads = pgTable(
  * Ids are text UUIDs with a CHECK (D18). Every parent reference is a composite
  * (workspace_id, x_id) key. History tables (review_requests, reviewers,
  * decisions) never cascade from their parents; the workspace FK still
- * cascades so a tenant can be removed. Their parents are `video_assets` /
- * `video_versions` until A4.2 renames them; the constraints follow the rename.
+ * cascades so a tenant can be removed.
  * ---------------------------------------------------------------------------
  */
 
@@ -1732,12 +1720,12 @@ export const reviewRequests = pgTable(
     foreignKey({
       name: "rr_version_consistent",
       columns: [table.workspaceId, table.deliverableId, table.versionId],
-      foreignColumns: [videoVersions.workspaceId, videoVersions.assetId, videoVersions.id],
+      foreignColumns: [versions.workspaceId, versions.deliverableId, versions.id],
     }),
     foreignKey({
       name: "rr_deliverable_project_consistent",
       columns: [table.workspaceId, table.projectId, table.deliverableId],
-      foreignColumns: [videoAssets.workspaceId, videoAssets.projectId, videoAssets.id],
+      foreignColumns: [deliverables.workspaceId, deliverables.projectId, deliverables.id],
     }),
     check("review_requests_stage_check", sql`${table.stage} IN (${oneOf(REVIEW_STAGES)})`),
     check("review_requests_rule_check", sql`${table.rule} IN (${oneOf(APPROVAL_RULES)})`),
@@ -1937,7 +1925,7 @@ export const uploadSessions = pgTable(
     foreignKey({
       name: "upload_sessions_ws_target_deliverable_fk",
       columns: [table.workspaceId, table.targetDeliverableId],
-      foreignColumns: [videoAssets.workspaceId, videoAssets.id],
+      foreignColumns: [deliverables.workspaceId, deliverables.id],
     }).onDelete("cascade"),
     foreignKey({
       name: "upload_sessions_ws_reservation_fk",
@@ -1947,7 +1935,7 @@ export const uploadSessions = pgTable(
     foreignKey({
       name: "upload_sessions_ws_result_version_fk",
       columns: [table.workspaceId, table.resultVersionId],
-      foreignColumns: [videoVersions.workspaceId, videoVersions.id],
+      foreignColumns: [versions.workspaceId, versions.id],
     }).onDelete("cascade"),
     check(
       "upload_sessions_intent_check",

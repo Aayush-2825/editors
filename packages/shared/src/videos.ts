@@ -236,7 +236,8 @@ export const createVideoCommentSchema = z.object({
   frameNumber: z.number().int().min(0).default(0),
   body: z.string().trim().min(1).max(4000),
   parentId: z.string().trim().min(1).nullable().optional(),
-  visibility: commentVisibilitySchema.default("internal"),
+  // No default: the comment command sets the audience (D9).
+  visibility: commentVisibilitySchema.optional(),
   annotation: z
     .object({
       aspectRatio: z.string().trim().min(1).max(20).default("16:9"),

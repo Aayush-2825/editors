@@ -15,7 +15,8 @@ import {
   projectMemberAssignments,
   projects,
   users,
-  videoAssets,
+  deliverables,
+  versions,
   workspaceMembers,
   createRepository,
   type Database,
@@ -34,6 +35,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
+import { toAssetWire } from "../lib/media-wire.js";
 import {
   getClientIp,
   getUserAgent,
@@ -210,13 +212,13 @@ export function createProjectFolderRoutes(
         }
 
         await repo
-          .update(videoAssets)
+          .update(deliverables)
           .set({ folderName: null, updatedAt: new Date() })
           .where(
             and(
-              eq(videoAssets.workspaceId, ctx.workspaceId),
-              eq(videoAssets.projectId, request.params.projectId),
-              eq(videoAssets.folderName, deleted.name),
+              eq(deliverables.workspaceId, ctx.workspaceId),
+              eq(deliverables.projectId, request.params.projectId),
+              eq(deliverables.folderName, deleted.name),
             ),
           );
 
@@ -249,11 +251,11 @@ export function createProjectFolderRoutes(
 
         const [existing] = await repo
           .select()
-          .from(videoAssets)
+          .from(deliverables)
           .where(
             and(
-              eq(videoAssets.id, request.params.assetId),
-              eq(videoAssets.workspaceId, ctx.workspaceId),
+              eq(deliverables.id, request.params.assetId),
+              eq(deliverables.workspaceId, ctx.workspaceId),
             ),
           )
           .limit(1);
@@ -263,19 +265,31 @@ export function createProjectFolderRoutes(
         }
 
         const [updated] = await repo
-          .update(videoAssets)
+          .update(deliverables)
           .set({
-            title: request.body.title ?? existing.title,
+            name: request.body.title ?? existing.name,
             folderName:
               request.body.folderName === undefined
                 ? existing.folderName
                 : request.body.folderName,
             updatedAt: new Date(),
           })
-          .where(eq(videoAssets.id, existing.id))
+          .where(eq(deliverables.id, existing.id))
           .returning();
 
-        return { asset: updated };
+        const [visible] = await repo
+          .select({ id: versions.id })
+          .from(versions)
+          .where(
+            and(
+              eq(versions.deliverableId, existing.id),
+              eq(versions.isClientVisible, true),
+              isNull(versions.deletedAt),
+            ),
+          )
+          .limit(1);
+
+        return { asset: toAssetWire(updated!, { isClientVisible: Boolean(visible) }) };
       },
     );
 

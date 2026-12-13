@@ -247,16 +247,6 @@ export default function PublicShareReviewPage() {
                 await api.postShareComment(token, activeVersion.id, input);
                 await loadShare();
               }}
-              onSubmitReview={async (decision, note) => {
-                await api.submitShareReview(
-                  token,
-                  activeVersion.id,
-                  decision,
-                  note,
-                );
-                toast.success("Decision recorded.");
-                await loadShare();
-              }}
             />
           </div>
         ) : (

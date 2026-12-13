@@ -2,6 +2,7 @@ import { createAuth, createRedisClient, type SendAuthEmailFn } from "@repo/auth"
 import {
   clients,
   createDb,
+  editorLedgerEntries,
   eq,
   generateId,
   inArray,
@@ -38,6 +39,8 @@ function extractCookies(setCookieHeader: string | string[] | undefined): string 
     .join("; ");
 }
 
+const deletedKeys: string[] = [];
+
 function createMockStorage(): StorageClient {
   return {
     bucket: "test-bucket",
@@ -66,7 +69,9 @@ function createMockStorage(): StorageClient {
     async headObject() {
       return { contentLength: 10_000_000 };
     },
-    async deleteObjects() {},
+    async deleteObjects(keys) {
+      deletedKeys.push(...keys);
+    },
     async *listObjects() {},
     async ensureBucketCors() {},
   };
@@ -438,7 +443,34 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       headers: { cookie: guestCookie },
       payload: { decision: "approved", note: "Looks great" },
     });
-    expect(guestApproveRes.statusCode).toBe(201);
+    expect(guestApproveRes.statusCode).toBe(410);
+
+    // A guest writes to the client audience, under one identity per link and email,
+    // and never receives the studio's internal comment or its drawings.
+    const guestComment = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "POST",
+        url: `/api/v1/share/${token}/versions/${initBody.versionId}/comments`,
+        headers: { cookie: guestCookie },
+        payload: { timestampMs: 1000, visibility: "internal", ...payload },
+      });
+    const first = await guestComment({ body: "Tighten the intro" });
+    expect(first.statusCode).toBe(201);
+    const { comment } = first.json() as { comment: { id: string } };
+    const reply = await guestComment({ body: "And the outro", parentId: comment.id });
+    expect(reply.statusCode).toBe(201);
+    expect(reply.json()).toMatchObject({ comment: { visibility: "client" } });
+
+    const guestView = await app.inject({
+      method: "GET",
+      url: `/api/v1/share/${token}`,
+      headers: { cookie: guestCookie },
+    });
+    expect(guestView.statusCode).toBe(200);
+    const seen = (guestView.json() as { comments: Array<{ body: string; guestName: string }> })
+      .comments;
+    expect(seen.map((c) => c.body).sort()).toEqual(["And the outro", "Tighten the intro"]);
+    expect(new Set(seen.map((c) => c.guestName)).size).toBe(1);
 
     // RBAC: client_reviewer cannot upload or delete assets; agency_owner can delete
     const reviewerHeaders = {
@@ -630,5 +662,69 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       headers: reviewerHeaders,
     });
     expect(v2DownloadRes.statusCode).toBe(403);
+  });
+
+  it("keeps a video that the payout ledger points at, and its files", async () => {
+    const headers = { cookie: ownerCookies, "x-workspace-slug": workspaceSlug };
+    const upload = (extra: Record<string, unknown>) =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/workspace/videos/upload/initiate",
+        headers,
+        payload: { projectId, title: "Paid Cut", fileName: "paid.mp4", fileSizeBytes: 2048, ...extra },
+      });
+
+    const reference = await upload({ assetKind: "reference" });
+    expect(reference.statusCode).toBe(409);
+    expect(reference.json()).toMatchObject({
+      message: "project files return with the new upload flow in A7",
+    });
+
+    const init = await upload({});
+    expect(init.statusCode).toBe(201);
+    const { assetId, versionId } = init.json() as { assetId: string; versionId: string };
+
+    const [owner] = await dbHandle.db
+      .select({ id: users.id })
+      .from(users)
+      .where(inArray(users.email, [ownerEmail]));
+    await dbHandle.db.insert(editorLedgerEntries).values({
+      id: generateId(),
+      workspaceId,
+      editorUserId: owner!.id,
+      projectId,
+      deliverableId: assetId,
+      entryType: "adjustment",
+      amountCents: 500,
+      note: "Revision fee",
+    });
+
+    deletedKeys.length = 0;
+    for (const url of [
+      `/api/v1/workspace/videos/assets/${assetId}`,
+      // Its only version, so this would delete the deliverable too.
+      `/api/v1/workspace/videos/versions/${versionId}`,
+    ]) {
+      const res = await app.inject({ method: "DELETE", url, headers });
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ code: "DELIVERABLE_HAS_LEDGER_ENTRIES" });
+    }
+    expect(deletedKeys).toEqual([]);
+
+    // Deleting the project would take the video with it, so it is refused too.
+    const projectDelete = await app.inject({
+      method: "DELETE",
+      url: `/api/v1/workspace/projects/${projectId}`,
+      headers,
+    });
+    expect(projectDelete.statusCode, projectDelete.body).toBe(409);
+    expect(projectDelete.json()).toMatchObject({ code: "PROJECT_HAS_LEDGER_ENTRIES" });
+
+    const detail = await app.inject({
+      method: "GET",
+      url: `/api/v1/workspace/videos/versions/${versionId}`,
+      headers,
+    });
+    expect(detail.statusCode).toBe(200);
   });
 });

@@ -7,7 +7,10 @@ const execFileAsync = promisify(execFile);
 
 export interface VideoMetadata {
   durationMs: number;
+  /** Rounded rate, for encoder settings only; `fpsNum/fpsDen` is what is stored. */
   fps: number;
+  fpsNum: number;
+  fpsDen: number;
   width: number;
   height: number;
   hasAudio: boolean;
@@ -20,18 +23,13 @@ export interface TranscodeOutputs {
   files: Array<{ localPath: string; relativeKey: string; contentType: string }>;
 }
 
-function parseFrameRate(raw: string | undefined): number {
-  if (!raw) return 24;
-  const parts = raw.split("/");
-  if (parts.length === 2) {
-    const num = Number(parts[0]);
-    const den = Number(parts[1]);
-    if (Number.isFinite(num) && Number.isFinite(den) && den > 0) {
-      return Math.max(1, Math.round(num / den));
-    }
+/** ffprobe rates are `num/den` (e.g. `30000/1001`); unusable values fall back to 24/1. */
+export function parseFrameRate(raw: string | undefined): { num: number; den: number } {
+  const [num, den = 1] = (raw ?? "").split("/").map(Number);
+  if (Number.isInteger(num) && Number.isInteger(den) && num! > 0 && den > 0) {
+    return { num: num!, den };
   }
-  const single = Number(raw);
-  return Number.isFinite(single) && single > 0 ? Math.round(single) : 24;
+  return { num: 24, den: 1 };
 }
 
 export async function probeVideoMetadata(
@@ -61,14 +59,15 @@ export async function probeVideoMetadata(
   const videoStream = parsed.streams?.find((s) => s.codec_type === "video");
   const audioStream = parsed.streams?.find((s) => s.codec_type === "audio");
   const durationSec = Number(parsed.format?.duration ?? 0);
+  const rate = parseFrameRate(videoStream?.avg_frame_rate ?? videoStream?.r_frame_rate);
 
   return {
     durationMs: Number.isFinite(durationSec)
       ? Math.max(0, Math.round(durationSec * 1000))
       : 0,
-    fps: parseFrameRate(
-      videoStream?.avg_frame_rate ?? videoStream?.r_frame_rate,
-    ),
+    fps: Math.max(1, Math.round(rate.num / rate.den)),
+    fpsNum: rate.num,
+    fpsDen: rate.den,
     width: videoStream?.width ?? 1920,
     height: videoStream?.height ?? 1080,
     hasAudio: Boolean(audioStream),

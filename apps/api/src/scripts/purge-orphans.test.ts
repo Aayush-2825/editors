@@ -9,9 +9,9 @@ import {
 const version: VersionKeyRow = {
   id: "ver-1",
   workspaceId: "ws-1",
-  assetId: "asset-1",
+  deliverableId: "asset-1",
   versionNumber: 2,
-  originalObjectKey: "workspaces/ws-1/originals/asset-1/v2/hero_v2.mp4",
+  originalKey: "workspaces/ws-1/originals/asset-1/v2/hero_v2.mp4",
   hlsMasterKey: "workspaces/ws-1/previews/asset-1/v2/master.m3u8",
   posterKey: "workspaces/ws-1/previews/asset-1/v2/poster.jpg",
   vttSpriteKey: "workspaces/ws-1/previews/asset-1/v2/sprites.vtt",
@@ -24,7 +24,7 @@ describe("findOrphans", () => {
 
   it("keeps legacy originals, previews and in-flight uploads", () => {
     const kept = [
-      obj(version.originalObjectKey),
+      obj(version.originalKey),
       obj("workspaces/ws-1/previews/asset-1/v2/master.m3u8"),
       obj("workspaces/ws-1/previews/asset-1/v2/720p/seg-0001.ts"),
       obj("workspaces/ws-1/originals/asset-9/v1/uploading.mp4"),
@@ -34,7 +34,7 @@ describe("findOrphans", () => {
 
   it("keeps v1.3 derived objects of a known version and the referenced upload key", () => {
     const v13 = buildReferences(
-      [{ ...version, originalObjectKey: "workspaces/ws-1/uploads/sess-1/original" }],
+      [{ ...version, originalKey: "workspaces/ws-1/uploads/sess-1/original" }],
       [],
     );
     expect(

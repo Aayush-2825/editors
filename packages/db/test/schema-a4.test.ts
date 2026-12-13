@@ -28,11 +28,11 @@ async function seedWorkspace(ws: string) {
   await insert("projects", { id: `${ws}-p`, workspace_id: ws, name: "Spring Launch" });
   await insert("projects", { id: `${ws}-p2`, workspace_id: ws, name: "Other" });
   for (const asset of ["d1", "d2"]) {
-    await insert("video_assets", {
+    await insert("deliverables", {
       id: `${ws}-${asset}`,
       workspace_id: ws,
       project_id: `${ws}-p`,
-      title: asset,
+      name: asset,
     });
   }
   const versions: [string, string, number][] = [
@@ -41,12 +41,13 @@ async function seedWorkspace(ws: string) {
     ["x1", "d2", 1],
   ];
   for (const [id, asset, n] of versions) {
-    await insert("video_versions", {
+    await insert("versions", {
       id: `${ws}-${id}`,
       workspace_id: ws,
-      asset_id: `${ws}-${asset}`,
+      deliverable_id: `${ws}-${asset}`,
       version_number: n,
-      original_object_key: `${ws}/${id}`,
+      original_key: `${ws}/${id}`,
+      uploaded_by: "pm",
     });
   }
 }
@@ -148,7 +149,7 @@ describe("review_requests", () => {
   });
 
   it("keeps history: a reviewed version cannot be deleted", async () => {
-    await expect(query("delete from video_versions where id = 'a-v1'")).rejects.toMatchObject({
+    await expect(query("delete from versions where id = 'a-v1'")).rejects.toMatchObject({
       constraint: "rr_version_consistent",
     });
   });
@@ -229,22 +230,22 @@ describe("deliverables.current_version_id", () => {
 
   const newDeliverable = (asset: string, currentVersion: string) =>
     [
-      `insert into video_assets (id, workspace_id, project_id, title, current_version_id)
+      `insert into deliverables (id, workspace_id, project_id, name, current_version_id)
        values ($1, 'a', 'a-p', $1, $2)`,
       [asset, currentVersion],
     ] as [string, unknown[]];
 
   const newVersion = (id: string, asset: string) =>
     [
-      `insert into video_versions (id, workspace_id, asset_id, version_number, original_object_key)
-       values ($1, 'a', $2, 1, $1)`,
+      `insert into versions (id, workspace_id, deliverable_id, version_number, original_key, uploaded_by)
+       values ($1, 'a', $2, 1, $1, 'pm')`,
       [id, asset],
     ] as [string, unknown[]];
 
   it("accepts a deliverable and its first version in one transaction (deferred)", async () => {
     await inTransaction([newDeliverable("a-d3", "a-d3-v1"), newVersion("a-d3-v1", "a-d3")]);
     const [row] = await query<{ current: string }>(
-      "select current_version_id as current from video_assets where id = 'a-d3'",
+      "select current_version_id as current from deliverables where id = 'a-d3'",
     );
     expect(row?.current).toBe("a-d3-v1");
   });
@@ -265,8 +266,8 @@ describe("guest identities and comments", () => {
       id: linkId,
       workspace_id: "a",
       token_hash: "hash-a",
-      scope: "video",
-      asset_id: "a-d1",
+      scope_type: "deliverable",
+      deliverable_id: "a-d1",
     });
     guestId = randomUUID();
     await insert("guest_identities", {
@@ -305,12 +306,13 @@ describe("guest identities and comments", () => {
 
   it("ties a guest comment to an identity in the same workspace", async () => {
     const comment = (ws: string, version: string) =>
-      insert("video_comments", {
+      insert("comments", {
         id: randomUUID(),
         workspace_id: ws,
         version_id: version,
-        body: "Logo is too small",
-        visibility: "client",
+        body: JSON.stringify({ type: "doc" }),
+        plain_text: "Logo is too small",
+        audience: "client",
         guest_identity_id: guestId,
       });
     await comment("a", "a-v1");
@@ -329,7 +331,7 @@ describe("upload sessions", () => {
       await insert("upload_reservations", {
         id,
         workspace_id: "a",
-        asset_id: "a-d1",
+        deliverable_id: "a-d1",
         version_id: "a-v2",
         upload_id: `mpu-${id}`,
         object_key: `a/${id}`,
@@ -412,12 +414,12 @@ describe("project files and ledger references", () => {
     ).toEqual([{ workspace_id: "a", task_id: null }]);
   });
 
-  it("clears a ledger entry's deliverable_id when the deliverable is deleted", async () => {
-    await insert("video_assets", {
+  it("refuses to delete a deliverable the ledger points at (Invariant 14)", async () => {
+    await insert("deliverables", {
       id: "a-d5",
       workspace_id: "a",
       project_id: "a-p",
-      title: "Reel 1 – 9:16",
+      name: "Reel 1 – 9:16",
     });
     await insert("editor_ledger_entries", {
       id: "a-earning",
@@ -428,10 +430,9 @@ describe("project files and ledger references", () => {
       amount_cents: 500,
       note: "Rush fee",
     });
-    await query("delete from video_assets where id = 'a-d5'");
-    expect(
-      await query("select workspace_id, deliverable_id from editor_ledger_entries where id = 'a-earning'"),
-    ).toEqual([{ workspace_id: "a", deliverable_id: null }]);
+    await expect(query("delete from deliverables where id = 'a-d5'")).rejects.toMatchObject({
+      constraint: "editor_ledger_entries_ws_deliverable_fk",
+    });
   });
 });
 

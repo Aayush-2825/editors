@@ -1,4 +1,5 @@
 /** The worker jobs that visit every workspace must keep each one to itself. */
+import { tmpdir } from "node:os";
 import {
   createDb,
   notificationPreferences,
@@ -7,17 +8,32 @@ import {
   storageUsageSnapshots,
   tasks,
   users,
-  videoAssets,
-  videoVersions,
+  deliverables,
+  versions,
   workflowStatuses,
   workspaceInvoices,
   workspaces,
   eq,
   type DbClientHandle,
 } from "@repo/db/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { computeWorkspaceStorageUsage, enforceOverdueGracePeriods } from "./billing/metering.js";
 import { collectDailyDigests } from "./digest/digest-service.js";
+import { createVideoTranscodeProcessor } from "./video/video-worker.js";
+
+// ffmpeg itself is covered by transcode.test.ts; here only the status writes matter.
+vi.mock("./video/transcode.js", () => ({
+  probeVideoMetadata: async () => ({
+    durationMs: 10_010,
+    fps: 30,
+    fpsNum: 30_000,
+    fpsDen: 1_001,
+    width: 1920,
+    height: 1080,
+    hasAudio: false,
+  }),
+  transcodeToHlsAndAssets: async () => ({ files: [] }),
+}));
 
 const serverUrl =
   process.env.DATABASE_URL ??
@@ -59,15 +75,16 @@ beforeAll(async () => {
       dueAt: new Date(now.getTime() + 3_600_000),
     });
     await db
-      .insert(videoAssets)
-      .values({ id: `as-${ws}`, workspaceId: ws, projectId: `p-${ws}`, title: "Cut" });
-    await db.insert(videoVersions).values({
+      .insert(deliverables)
+      .values({ id: `as-${ws}`, workspaceId: ws, projectId: `p-${ws}`, name: "Cut" });
+    await db.insert(versions).values({
       id: `v-${ws}`,
       workspaceId: ws,
-      assetId: `as-${ws}`,
+      deliverableId: `as-${ws}`,
       versionNumber: 1,
-      originalObjectKey: `${ws}/cut.mp4`,
-      fileSizeBytes: ws === "a" ? 100 : 7,
+      originalKey: `${ws}/cut.mp4`,
+      sizeBytes: ws === "a" ? 100 : 7,
+      uploadedBy: "u1",
     });
   }
   // Only workspace A has the digest switched on for this person.
@@ -114,5 +131,48 @@ describe("billing jobs", () => {
     expect(await enforceOverdueGracePeriods(handle.db)).toEqual(["a"]);
     const [other] = await handle.db.select().from(workspaces).where(eq(workspaces.id, "b"));
     expect(other!.status).toBe("active");
+  });
+});
+
+describe("video transcode job", () => {
+  const run = (getObjectToFile: () => Promise<void>) =>
+    createVideoTranscodeProcessor({
+      db: handle.db,
+      storage: { getObjectToFile, putObjectFromFile: async () => undefined } as never,
+      tmpRootDir: tmpdir(),
+    })({
+      id: "job-1",
+      data: {
+        workspaceId: "a",
+        assetId: "as-a",
+        versionId: "v-a",
+        originalObjectKey: "a/cut.mp4",
+        previewPrefix: "a/preview",
+      },
+    });
+  const version = async () =>
+    (await handle.db.select().from(versions).where(eq(versions.id, "v-a")))[0]!;
+
+  it("records a failure, then a retry stores the rational frame rate", async () => {
+    await expect(run(() => Promise.reject(new Error("no such object")))).rejects.toThrow();
+    expect(await version()).toMatchObject({
+      processingStatus: "failed",
+      transcodeError: "no such object",
+    });
+
+    await run(async () => undefined);
+    expect(await version()).toMatchObject({
+      processingStatus: "ready",
+      transcodeError: null,
+      fpsNum: 30_000,
+      fpsDen: 1_001,
+      durationFrames: 300,
+    });
+  });
+
+  it("leaves a finished version alone when the job is delivered again", async () => {
+    const before = await version();
+    expect(await run(() => Promise.reject(new Error("unused")))).toMatchObject({ skipped: true });
+    expect((await version()).rowVersion).toBe(before.rowVersion);
   });
 });

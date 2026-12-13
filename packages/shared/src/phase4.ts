@@ -4,11 +4,12 @@ import { expectedRowVersionSchema } from "./statuses.js";
 
 export const DEFAULT_INACTIVITY_BUSINESS_HOURS = 48;
 
-export const PAYOUT_RATE_MODES = [
-  "per_approved_clip",
-  "per_approved_task",
-  "fixed_project",
-] as const;
+/**
+ * D6: `per_deliverable` pays once per deliverable on final approval; `per_task`
+ * once per (task, editor) when the task reaches `approved`; `fixed_project`
+ * never accrues automatically. Also the values of `editor_ledger_entries.accrual_mode`.
+ */
+export const PAYOUT_RATE_MODES = ["per_deliverable", "per_task", "fixed_project"] as const;
 export type PayoutRateMode = (typeof PAYOUT_RATE_MODES)[number];
 export const payoutRateModeSchema = z.enum(PAYOUT_RATE_MODES);
 
@@ -174,7 +175,7 @@ export function canRequestPayout(role: WorkspaceRole | null): boolean {
 }
 
 export const upsertCompensationProfileSchema = z.object({
-  rateMode: payoutRateModeSchema.default("per_approved_task"),
+  rateMode: payoutRateModeSchema.default("per_deliverable"),
   rateCents: z.number().int().min(0).max(100_000_000),
   currency: z.string().trim().length(3).toUpperCase().default("USD"),
 });

@@ -14,7 +14,8 @@ import {
   projectMemberAssignments,
   projects,
   tasks,
-  videoAssets,
+  deliverables,
+  versions,
   workspaceMembers,
   createRepository,
   type Database,
@@ -135,25 +136,30 @@ export function createSearchRoutes(
                 .limit(limit);
 
         const videoConds = [
-          eq(videoAssets.workspaceId, ctx.workspaceId),
-          isNull(videoAssets.deletedAt),
-          ilike(videoAssets.title, likePattern),
+          eq(deliverables.workspaceId, ctx.workspaceId),
+          isNull(deliverables.deletedAt),
+          ilike(deliverables.name, likePattern),
         ];
         if (allowedProjectIds) {
-          videoConds.push(inArray(videoAssets.projectId, allowedProjectIds));
+          videoConds.push(inArray(deliverables.projectId, allowedProjectIds));
         }
         if (ctx.role === "client_reviewer") {
-          videoConds.push(eq(videoAssets.isClientVisible, true));
+          // Clients find a deliverable only through a version shared with them.
+          const visible = await repo
+            .select({ deliverableId: versions.deliverableId })
+            .from(versions)
+            .where(and(eq(versions.isClientVisible, true), isNull(versions.deletedAt)));
+          videoConds.push(inArray(deliverables.id, visible.map((v) => v.deliverableId)));
         }
         const matchedVideos = await repo
           .select({
-            id: videoAssets.id,
-            projectId: videoAssets.projectId,
-            title: videoAssets.title,
+            id: deliverables.id,
+            projectId: deliverables.projectId,
+            title: deliverables.name,
           })
-          .from(videoAssets)
+          .from(deliverables)
           .where(and(...videoConds))
-          .orderBy(desc(videoAssets.updatedAt))
+          .orderBy(desc(deliverables.updatedAt))
           .limit(limit);
 
         let matchedMessages: Array<{

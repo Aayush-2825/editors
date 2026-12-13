@@ -27,8 +27,8 @@ import {
   projects,
   tasks,
   users,
-  videoAssets,
-  videoVersions,
+  deliverables,
+  versions,
   workspaceMembers,
   type Database,
   type ScopedRepository,
@@ -57,6 +57,7 @@ import {
   type SeedProfile,
   type SeedUserKey,
 } from "./seed-data.js";
+import { generateNKeysBetween } from "fractional-indexing";
 import { seedObjectKeys } from "./seed-object-keys.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -202,6 +203,7 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
 
   const taskIds = new Map<string, string>();
   if (include.tasks) {
+    const positions = generateNKeysBetween(null, null, SEED_TASKS.length);
     for (const [index, task] of SEED_TASKS.entries()) {
       const id = generateId();
       taskIds.set(task.title, id);
@@ -216,7 +218,7 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
         description: task.description,
         priority: task.priority,
         dueAt: new Date(now.getTime() + task.dueInDays * DAY_MS),
-        position: index,
+        position: positions[index]!,
       });
     }
   }
@@ -226,14 +228,12 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
     const assetId = generateId();
     const uploaderId = userIds[SEED_DELIVERABLE.uploadedBy];
     const oldest = Math.max(...SEED_DELIVERABLE.versions.map((v) => v.daysAgo));
-    await repo.insert(videoAssets).values({
+    await repo.insert(deliverables).values({
       id: assetId,
       workspaceId,
       projectId,
       taskId: taskIds.get(SEED_DELIVERABLE.taskTitle) ?? null,
-      title: SEED_DELIVERABLE.title,
-      assetKind: "edit",
-      isClientVisible: false,
+      name: SEED_DELIVERABLE.title,
       createdById: uploaderId,
       createdAt: new Date(now.getTime() - oldest * DAY_MS),
     });
@@ -254,16 +254,16 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
 
         await deps.storage!.putObjectFromFile(keys.originalKey, clipPath, "video/mp4");
         const createdAt = new Date(now.getTime() - version.daysAgo * DAY_MS);
-        await repo.insert(videoVersions).values({
+        await repo.insert(versions).values({
           id: versionId,
           workspaceId,
-          assetId,
+          deliverableId: assetId,
           versionNumber: version.versionNumber,
-          originalObjectKey: keys.originalKey,
-          fileSizeBytes: size,
-          transcodeStatus: "queued",
+          originalKey: keys.originalKey,
+          sizeBytes: size,
+          processingStatus: "processing",
           isClientVisible: false,
-          createdById: uploaderId,
+          uploadedBy: uploaderId,
           createdAt,
           updatedAt: createdAt,
         });
@@ -347,9 +347,9 @@ export async function waitForVersionsReady(
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const rows = await repo
-      .select({ id: videoVersions.id, status: videoVersions.transcodeStatus })
-      .from(videoVersions)
-      .where(and(inArray(videoVersions.id, [...versionIds])));
+      .select({ id: versions.id, status: versions.processingStatus })
+      .from(versions)
+      .where(and(inArray(versions.id, [...versionIds])));
     const failed = rows.filter((r) => r.status === "failed");
     if (failed.length > 0) {
       throw new Error(`Transcode failed for ${failed.length} seeded version(s). Check the worker log.`);

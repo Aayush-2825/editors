@@ -205,9 +205,9 @@ describe("§6.6 concurrent commands: exactly one wins", () => {
       id: "c-link-race",
       workspaceId: "a",
       tokenHash: createHash("sha256").update("c-link-race").digest("hex"),
-      scope: "video",
+      scopeType: "deliverable",
       mode: "review",
-      assetId: "asset-a",
+      deliverableId: "asset-a",
     });
     const responses = await Promise.all([
       asOwnerA("DELETE", "/share-links/c-link-race", { expectedRowVersion: 0 }),
@@ -319,7 +319,8 @@ describe("409 contracts for task moves (F9)", () => {
       expectedRowVersion: 99,
     });
     expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toMatchObject({ task: { position: 4, rowVersion: 0 } });
+    expect(response.json()).toMatchObject({ task: { position: expect.any(String), rowVersion: 0 } });
+    expect((response.json() as { task: { position: string } }).task.position).not.toBe("a0");
   });
 
   it("PATCH with statusId needs expectedRowVersion and goes through the task machine", async () => {
@@ -467,9 +468,9 @@ describe("§5.7 read-only allowlist", () => {
       id: "c-link-ro",
       workspaceId: "a",
       tokenHash: createHash("sha256").update("c-link-ro").digest("hex"),
-      scope: "video",
+      scopeType: "deliverable",
       mode: "review",
-      assetId: "asset-a",
+      deliverableId: "asset-a",
     });
     const taskId = await makeTask(STATUS.backlog);
     await setWorkspaceStatus("read_only");

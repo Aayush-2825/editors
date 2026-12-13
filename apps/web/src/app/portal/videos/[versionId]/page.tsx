@@ -105,15 +105,6 @@ export default function PortalVideoReviewPage() {
               await api.createVideoComment(detail.version.id, input);
               await refreshDetail();
             }}
-            onSubmitReview={async (decision, note) => {
-              await api.submitVideoReview(detail.version.id, decision, note);
-              toast.success(
-                decision === "approved"
-                  ? "Cut approved."
-                  : "Changes requested.",
-              );
-              await refreshDetail();
-            }}
           />
         )}
       </div>

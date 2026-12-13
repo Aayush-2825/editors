@@ -33,7 +33,7 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
-import { ApiHttpError } from "../lib/errors.js";
+import { ApiHttpError, isForeignKeyViolation } from "../lib/errors.js";
 import {
   getClientIp,
   getUserAgent,
@@ -51,6 +51,11 @@ export interface ProjectRoutesDeps {
 const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
   "platform_admin",
   ...INTERNAL_TENANT_ROLES,
+];
+
+const LEDGER_FOREIGN_KEYS = [
+  "editor_ledger_entries_ws_deliverable_fk",
+  "editor_ledger_entries_ws_review_request_fk",
 ];
 
 export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsyncZod {
@@ -451,7 +456,18 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
               eq(projects.workspaceId, ctx.workspaceId),
             ),
           )
-          .returning({ id: projects.id, name: projects.name });
+          .returning({ id: projects.id, name: projects.name })
+          .catch((error: unknown) => {
+            // The ledger is append-only (Invariant 14), so its rows block the delete.
+            if (isForeignKeyViolation(error, LEDGER_FOREIGN_KEYS)) {
+              throw new ApiHttpError(
+                409,
+                "PROJECT_HAS_LEDGER_ENTRIES",
+                "This project has payout ledger entries, which are permanent, so it cannot be deleted. Archive it instead.",
+              );
+            }
+            throw error;
+          });
 
         if (!deleted) {
           throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");

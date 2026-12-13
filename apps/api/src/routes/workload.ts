@@ -14,8 +14,8 @@ import {
   tasks,
   uploadReservations,
   users,
-  videoAssets,
-  videoVersions,
+  deliverables,
+  versions,
   workflowStatuses,
   workspaces,
   workspaceMembers,
@@ -171,24 +171,24 @@ export function createWorkloadRoutes(
     const fourteenDaysAgo = new Date(now.getTime() - 13 * 24 * 60 * 60 * 1000);
     const versionRows = await repo
       .select({
-        id: videoVersions.id,
-        createdById: videoVersions.createdById,
-        createdAt: videoVersions.createdAt,
-        assetId: videoAssets.id,
-        assetTitle: videoAssets.title,
-        projectId: videoAssets.projectId,
+        id: versions.id,
+        createdById: versions.uploadedBy,
+        createdAt: versions.createdAt,
+        assetId: deliverables.id,
+        assetTitle: deliverables.name,
+        projectId: deliverables.projectId,
       })
-      .from(videoVersions)
-      .innerJoin(videoAssets, eq(videoVersions.assetId, videoAssets.id))
+      .from(versions)
+      .innerJoin(deliverables, eq(versions.deliverableId, deliverables.id))
       .where(
         and(
-          eq(videoVersions.workspaceId, workspaceId),
-          isNull(videoVersions.deletedAt),
-          isNull(videoAssets.deletedAt),
-          ...(!isManager ? [eq(videoVersions.createdById, actorUserId)] : []),
+          eq(versions.workspaceId, workspaceId),
+          isNull(versions.deletedAt),
+          isNull(deliverables.deletedAt),
+          ...(!isManager ? [eq(versions.uploadedBy, actorUserId)] : []),
         ),
       )
-      .orderBy(desc(videoVersions.createdAt));
+      .orderBy(desc(versions.createdAt));
 
     const lastUploadByUser = new Map<string, Date>();
     const cadenceMap = new Map<string, number>();
@@ -304,10 +304,10 @@ export function createWorkloadRoutes(
 
     const [billedRow] = await repo
       .select({
-        total: sumOrZero(videoVersions.fileSizeBytes),
+        total: sumOrZero(versions.sizeBytes),
       })
-      .from(videoVersions)
-      .where(eq(videoVersions.workspaceId, workspaceId));
+      .from(versions)
+      .where(eq(versions.workspaceId, workspaceId));
 
     const [reservedRow] = await repo
       .select({

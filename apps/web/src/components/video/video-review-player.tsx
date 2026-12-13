@@ -18,7 +18,6 @@ import {
   formatTimecodeMs,
   type CommentVisibility,
   type NormalizedAnnotationElement,
-  type ReviewDecision,
 } from "@repo/shared";
 import {
   Button,
@@ -72,6 +71,8 @@ export interface VideoReviewPlayerProps {
   isPresentationMode?: boolean;
   canToggleVisibility?: boolean;
   canChooseVisibility?: boolean;
+  /** PM and owner only (D9): everyone else on staff posts top-level notes internally. */
+  canShareWithClient?: boolean;
   onSelectVersion?: (versionId: string) => void;
   onDownload?: () => Promise<void>;
   onToggleClientVisible?: (next: boolean) => Promise<void>;
@@ -91,7 +92,6 @@ export interface VideoReviewPlayerProps {
       elements: NormalizedAnnotationElement[];
     };
   }) => Promise<void>;
-  onSubmitReview: (decision: ReviewDecision, note?: string) => Promise<void>;
 }
 
 export function VideoReviewPlayer({
@@ -109,12 +109,12 @@ export function VideoReviewPlayer({
   isPresentationMode = false,
   canToggleVisibility = false,
   canChooseVisibility = false,
+  canShareWithClient = false,
   onSelectVersion,
   onDownload,
   onToggleClientVisible,
   onCreateShareLink,
   onPostComment,
-  onSubmitReview,
 }: VideoReviewPlayerProps) {
   const videoRef = React.useRef<HTMLVideoElement | null>(null);
   const stageRef = React.useRef<HTMLDivElement | null>(null);
@@ -128,7 +128,7 @@ export function VideoReviewPlayer({
 
   const [commentBody, setCommentBody] = React.useState("");
   const [commentVisibility, setCommentVisibility] =
-    React.useState<CommentVisibility>("client");
+    React.useState<CommentVisibility>("internal");
   const [submittingComment, setSubmittingComment] = React.useState(false);
 
   const [shareOpen, setShareOpen] = React.useState(false);
@@ -484,28 +484,16 @@ export function VideoReviewPlayer({
               ) : null}
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                className="min-h-11"
-                onClick={() => {
-                  void onSubmitReview("changes_requested");
-                }}
-              >
+              <Button type="button" variant="outline" className="min-h-11" disabled>
                 <MessageSquareIcon className="size-4" />
                 Request changes
               </Button>
-              <Button
-                type="button"
-                className="min-h-11"
-                onClick={() => {
-                  void onSubmitReview("approved");
-                }}
-              >
+              <Button type="button" className="min-h-11" disabled>
                 <CheckCircle2Icon className="size-4" />
                 Approve cut
               </Button>
             </div>
+            <p className="text-xs text-muted-foreground">Review is being rebuilt</p>
           </div>
         ) : null}
 
@@ -563,7 +551,9 @@ export function VideoReviewPlayer({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="client">Client</SelectItem>
+                      {canShareWithClient ? (
+                        <SelectItem value="client">Client</SelectItem>
+                      ) : null}
                       <SelectItem value="internal">Internal</SelectItem>
                     </SelectContent>
                   </Select>

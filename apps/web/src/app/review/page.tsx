@@ -65,7 +65,8 @@ export default function ReviewQueuePage() {
               projectName: entry.project.name,
               title: asset.title,
               versionNumber: ver.versionNumber,
-              status: ver.transcodeStatus,
+              // Versions queued before the rename are processing.
+              status: ver.transcodeStatus === "queued" ? "processing" : ver.transcodeStatus,
               durationSeconds: ver.durationMs ? Math.round(ver.durationMs / 1000) : null,
               createdAt: ver.createdAt,
             });
@@ -86,16 +87,11 @@ export default function ReviewQueuePage() {
   }, []);
 
   const readyCount = items.filter((i) => i.status === "ready").length;
-  const processingCount = items.filter(
-    (i) => i.status === "queued" || i.status === "processing",
-  ).length;
+  const processingCount = items.filter((i) => i.status === "processing").length;
   const failedCount = items.filter((i) => i.status === "failed").length;
 
   const filtered = items.filter((i) => {
     if (statusFilter === "all") return true;
-    if (statusFilter === "processing") {
-      return i.status === "queued" || i.status === "processing";
-    }
     return i.status === statusFilter;
   });
 

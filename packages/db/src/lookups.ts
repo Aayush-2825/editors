@@ -14,7 +14,7 @@ import {
   notificationPreferences,
   scripts,
   shareLinks,
-  videoVersions,
+  versions as versionsTable,
   workspaceMembers,
   workspaces,
 } from "./schema/tables.js";
@@ -143,11 +143,11 @@ export async function sumBilledStorageByWorkspace(
 ): Promise<{ workspaceId: string; billedBytes: number }[]> {
   const versions = await rawDatabase(db)
     .select({
-      workspaceId: videoVersions.workspaceId,
-      sizeBytes: videoVersions.fileSizeBytes,
-      sourceKey: videoVersions.originalObjectKey,
+      workspaceId: versionsTable.workspaceId,
+      sizeBytes: versionsTable.sizeBytes,
+      sourceKey: versionsTable.originalKey,
     })
-    .from(videoVersions);
+    .from(versionsTable);
 
   const totals = new Map<string, number>();
   for (const version of versions) {

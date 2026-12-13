@@ -8,7 +8,7 @@ import {
   generateId,
   lt,
   storageUsageSnapshots,
-  videoVersions,
+  versions as versionsTable,
   workspaceInvoices,
   workspaceMembers,
   workspaceResources,
@@ -115,11 +115,11 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
           .limit(1),
         repo
           .select({
-            sizeBytes: videoVersions.fileSizeBytes,
-            sourceKey: videoVersions.originalObjectKey,
+            sizeBytes: versionsTable.sizeBytes,
+            sourceKey: versionsTable.originalKey,
           })
-          .from(videoVersions)
-          .where(eq(videoVersions.workspaceId, ctx.workspaceId)),
+          .from(versionsTable)
+          .where(eq(versionsTable.workspaceId, ctx.workspaceId)),
         repo
           .select({ sizeBytes: workspaceResources.sizeBytes })
           .from(workspaceResources)
