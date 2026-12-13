@@ -16,7 +16,6 @@ import {
   lt,
   or,
   projects,
-  sql,
   tasks,
   users,
   workflowStatuses,
@@ -24,6 +23,8 @@ import {
   workspaces,
   createRepository,
   type Database,
+  maxOr,
+  count,
 } from "@repo/db";
 import {
   canMutateTasks,
@@ -317,7 +318,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
             const colWhere = and(...baseFilters, eq(tasks.statusId, status.id));
 
             const [countRow] = await repo
-              .select({ count: sql<number>`count(*)::int` })
+              .select({ count: count() })
               .from(tasks)
               .where(colWhere);
 
@@ -440,7 +441,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         }
 
         const [maxPosRow] = await repo
-          .select({ maxPos: sql<number>`coalesce(max(${tasks.position}), -1)::int` })
+          .select({ maxPos: maxOr(tasks.position, -1) })
           .from(tasks)
           .where(
             and(

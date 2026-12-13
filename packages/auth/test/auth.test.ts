@@ -7,7 +7,7 @@ import {
   users,
   workspaces,
   type TenantContext,
-} from "@repo/db";
+} from "@repo/db/testing";
 import type { AuthEmailPayload, WorkspaceRole } from "@repo/shared";
 import { afterAll, describe, expect, it } from "vitest";
 import {

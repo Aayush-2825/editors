@@ -1,6 +1,7 @@
 import { getTableName } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
-import type { Database } from "../client.js";
+import type { Database as RawDatabase } from "../client.js";
+import { rawDatabase, type Database } from "../handle.js";
 import { createQueries, type Executor, type Queries, type ScopePolicy } from "./queries.js";
 import { tenancyOf, tenantPredicate, TenantScopeError } from "./tenancy.js";
 
@@ -53,7 +54,7 @@ function scopePolicy(workspaceId: string): ScopePolicy {
 }
 
 function buildScope(
-  executor: Executor & Pick<Database, "transaction">,
+  executor: Executor & Pick<RawDatabase, "transaction">,
   workspaceId: string,
 ): ScopedRepository {
   return {
@@ -71,7 +72,8 @@ function requireText(value: string, name: string): string {
 }
 
 /** Workspace-scoped data access (ARCHITECTURE §5.3). */
-export function createRepository(db: Database) {
+export function createRepository(handle: Database) {
+  const db = rawDatabase(handle);
   return {
     /** For requests: the workspace comes from the verified tenant context. */
     scoped: (ctx: ScopeContext): ScopedRepository =>

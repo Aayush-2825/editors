@@ -1,6 +1,6 @@
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
-import { eq, videoVersions, type Database } from "@repo/db";
+import { createRepository, eq, videoVersions, type Database } from "@repo/db";
 import type { StorageClient } from "@repo/storage";
 import { Worker, type ConnectionOptions, type Job } from "bullmq";
 import { probeVideoMetadata, transcodeToHlsAndAssets } from "./transcode.js";
@@ -36,8 +36,10 @@ export function createVideoTranscodeProcessor(deps: {
     const inputPath = path.join(workDir, "input.mp4");
     const outDir = path.join(workDir, "out");
 
+    const repo = createRepository(deps.db).systemScope(workspaceId, "video transcode");
+
     await mkdir(workDir, { recursive: true });
-    await deps.db
+    await repo
       .update(videoVersions)
       .set({ transcodeStatus: "processing", updatedAt: new Date() })
       .where(eq(videoVersions.id, versionId));
@@ -55,7 +57,7 @@ export function createVideoTranscodeProcessor(deps: {
         );
       }
 
-      await deps.db
+      await repo
         .update(videoVersions)
         .set({
           transcodeStatus: "ready",
@@ -78,7 +80,7 @@ export function createVideoTranscodeProcessor(deps: {
         durationMs: metadata.durationMs,
       };
     } catch (err) {
-      await deps.db
+      await repo
         .update(videoVersions)
         .set({
           transcodeStatus: "failed",

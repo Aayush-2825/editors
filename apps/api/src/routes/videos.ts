@@ -15,7 +15,6 @@ import {
   gt,
   isNull,
   projects,
-  sql,
   tasks,
   uploadReservations,
   users,
@@ -27,6 +26,8 @@ import {
   workspaces,
   type Database,
   type ScopedRepository,
+  sumOrZero,
+  maxOr,
 } from "@repo/db";
 import {
   canDeleteVideoAsset,
@@ -413,14 +414,14 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
           const [billedRow] = await tx
             .select({
-              total: sql<number>`coalesce(sum(${videoVersions.fileSizeBytes}), 0)::bigint`,
+              total: sumOrZero(videoVersions.fileSizeBytes),
             })
             .from(videoVersions)
             .where(eq(videoVersions.workspaceId, ctx.workspaceId));
 
           const [reservedRow] = await tx
             .select({
-              total: sql<number>`coalesce(sum(${uploadReservations.reservedBytes}), 0)::bigint`,
+              total: sumOrZero(uploadReservations.reservedBytes),
             })
             .from(uploadReservations)
             .where(
@@ -491,7 +492,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
             const [maxVer] = await tx
               .select({
-                maxV: sql<number>`coalesce(max(${videoVersions.versionNumber}), 0)::int`,
+                maxV: maxOr(videoVersions.versionNumber, 0),
               })
               .from(videoVersions)
               .where(eq(videoVersions.assetId, assetId));

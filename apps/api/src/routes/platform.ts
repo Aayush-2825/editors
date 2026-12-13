@@ -6,19 +6,18 @@ import {
   eq,
   generateId,
   invitations,
-  sql,
-  videoVersions,
   workspaceInvoices,
   workspaceMembers,
   workspaces,
   type Database,
   createRepository,
+  count,
 } from "@repo/db";
 import { createGlobalRepo, provisionWorkspace } from "@repo/db/global";
+import { sumBilledStorageByWorkspace } from "@repo/db/lookups";
 import {
   computeStorageQuotaState,
   createWorkspaceSchema,
-  isDerivedPreviewKey,
   setupFeeStatusSchema,
   updateWorkspaceStatusSchema,
 } from "@repo/shared";
@@ -180,9 +179,9 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
           rows.map(async (ws) => {
             const repo = repository.systemScope(ws.id, "platform workspace counts");
             const [[members], [pendingInvites]] = await Promise.all([
-              repo.select({ count: sql<number>`count(*)::int` }).from(workspaceMembers),
+              repo.select({ count: count() }).from(workspaceMembers),
               repo
-                .select({ count: sql<number>`count(*)::int` })
+                .select({ count: count() })
                 .from(invitations)
                 .where(eq(invitations.status, "pending")),
             ]);
@@ -201,13 +200,11 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
      * payment status so the platform owner can act without checking each
      * workspace.
      */
-    // Not on the scoped repository yet: it reads video_versions, which D17 keeps
-    // away from platform routes. Awaiting a decision (see the A2.2c PR).
     app.get("/api/v1/platform/billing", async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
       requirePlatformAdmin(actor);
 
-      const wsRows = await deps.db
+      const wsRows = await globalRepo
         .select({
           id: workspaces.id,
           name: workspaces.name,
@@ -220,32 +217,30 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
         .from(workspaces)
         .orderBy(desc(workspaces.createdAt));
 
-      const versionRows = await deps.db
-        .select({
-          workspaceId: videoVersions.workspaceId,
-          sizeBytes: videoVersions.fileSizeBytes,
-          sourceKey: videoVersions.originalObjectKey,
-        })
-        .from(videoVersions);
+      // Invoices belong to a workspace, so each one is read in its own scope.
+      const invoiceRows = (
+        await Promise.all(
+          wsRows.map((ws) =>
+            repository
+              .systemScope(ws.id, "platform billing console")
+              .select({
+                workspaceId: workspaceInvoices.workspaceId,
+                status: workspaceInvoices.status,
+                amountCents: workspaceInvoices.amountCents,
+                currency: workspaceInvoices.currency,
+              })
+              .from(workspaceInvoices),
+          ),
+        )
+      ).flat();
 
-      const invoiceRows = await deps.db
-        .select({
-          workspaceId: workspaceInvoices.workspaceId,
-          status: workspaceInvoices.status,
-          amountCents: workspaceInvoices.amountCents,
-          currency: workspaceInvoices.currency,
-        })
-        .from(workspaceInvoices);
-
-      const usageByWorkspace = new Map<string, number>();
-      for (const version of versionRows) {
-        const size = Number(version.sizeBytes ?? 0);
-        if (version.sourceKey && isDerivedPreviewKey(version.sourceKey)) continue;
-        usageByWorkspace.set(
-          version.workspaceId,
-          (usageByWorkspace.get(version.workspaceId) ?? 0) + size,
-        );
-      }
+      // Totals only: platform routes never read the video rows (D17).
+      const usageByWorkspace = new Map(
+        (await sumBilledStorageByWorkspace(deps.db)).map((row) => [
+          row.workspaceId,
+          row.billedBytes,
+        ]),
+      );
 
       const invoicesByWorkspace = new Map<
         string,

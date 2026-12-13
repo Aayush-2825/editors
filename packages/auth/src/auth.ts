@@ -2,9 +2,9 @@ import {
   and,
   betterAuthDrizzleSchema,
   clientProjectAccess,
+  createRepository,
   eq,
   generateId,
-  gt,
   invitations,
   isNull,
   isWorkspaceSlugActive,
@@ -13,6 +13,8 @@ import {
   writeAuditLog,
   type Database,
 } from "@repo/db";
+import { createGlobalRepo } from "@repo/db/global";
+import { findPendingInvitationByEmail } from "@repo/db/lookups";
 import {
   buildControlPlaneOrigin,
   isLocalhostHost,
@@ -374,6 +376,7 @@ export function createAuth(options: CreateAuthOptions) {
     requireEmailVerification = false,
     additionalTrustedOrigins = [],
   } = options;
+  const globalRepo = createGlobalRepo(db);
 
   const isProd = nodeEnv === "production";
   const useSecureCookies = isProd || !isLocalhostHost(rootDomain);
@@ -447,20 +450,7 @@ export function createAuth(options: CreateAuthOptions) {
           };
         }
 
-        const now = new Date();
-        const [pendingInvite] = await db
-          .select({ id: invitations.id })
-          .from(invitations)
-          .where(
-            and(
-              eq(invitations.email, email),
-              eq(invitations.status, "pending"),
-              gt(invitations.expiresAt, now),
-            ),
-          )
-          .limit(1);
-
-        if (!pendingInvite) {
+        if (!(await findPendingInvitationByEmail(db, email))) {
           return {
             error: "INVITE_REQUIRED",
             errorDescription:
@@ -492,7 +482,7 @@ export function createAuth(options: CreateAuthOptions) {
         // once it is verified, so sessions removed at that point die at once.
         version: async (_session, user) => {
           if (user.emailVerified) return "1";
-          const [row] = await db
+          const [row] = await globalRepo
             .select({ emailVerified: users.emailVerified })
             .from(users)
             .where(eq(users.id, user.id))
@@ -726,7 +716,8 @@ export function createAuth(options: CreateAuthOptions) {
             user,
             organization: org,
           }) => {
-            const [invRow] = await db
+            const repo = createRepository(db).systemScope(org.id, "accept invitation");
+            const [invRow] = await repo
               .select({
                 employmentType: invitations.employmentType,
                 clientId: invitations.clientId,
@@ -737,7 +728,7 @@ export function createAuth(options: CreateAuthOptions) {
               .limit(1);
 
             if (invRow) {
-              await db
+              await repo
                 .update(workspaceMembers)
                 .set({
                   employmentType: invRow.employmentType,
@@ -751,7 +742,7 @@ export function createAuth(options: CreateAuthOptions) {
                 invRow.projectIds.length > 0
               ) {
                 for (const projectId of invRow.projectIds) {
-                  await db
+                  await repo
                     .insert(clientProjectAccess)
                     .values({
                       id: generateId(),
@@ -861,7 +852,7 @@ export function createAuth(options: CreateAuthOptions) {
         sendMagicLink: async ({ email, url, token }, ctx) => {
           const normalized = email.trim().toLowerCase();
           if (!allowPublicSignUp) {
-            const [existingUser] = await db
+            const [existingUser] = await globalRepo
               .select({ id: users.id })
               .from(users)
               .where(and(eq(users.email, normalized), isNull(users.deletedAt)))
@@ -890,7 +881,7 @@ export function createAuth(options: CreateAuthOptions) {
         sendVerificationOTP: async ({ email, otp, type }) => {
           const normalized = email.trim().toLowerCase();
           if (!allowPublicSignUp) {
-            const [existingUser] = await db
+            const [existingUser] = await globalRepo
               .select({ id: users.id })
               .from(users)
               .where(and(eq(users.email, normalized), isNull(users.deletedAt)))

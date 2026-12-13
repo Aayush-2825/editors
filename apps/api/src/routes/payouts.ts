@@ -14,12 +14,14 @@ import {
   generateId,
   inArray,
   payoutRequests,
-  sql,
   users,
   workspaceMembers,
   workspaces,
   type Database,
+  type ScopedRepository,
   createRepository,
+  sumOrZero,
+  gte,
 } from "@repo/db";
 import {
   canManagePayouts,
@@ -60,13 +62,13 @@ export function createPayoutRoutes(
   deps: PayoutRoutesDeps,
 ): FastifyPluginAsyncZod {
   async function computeEditorBalance(
-    txOrDb: Pick<Database, "select">,
+    txOrDb: Pick<ScopedRepository, "select">,
     workspaceId: string,
     editorUserId: string,
   ) {
     const [earnedRow] = await txOrDb
       .select({
-        total: sql<number>`coalesce(sum(${editorLedgerEntries.amountCents}), 0)::int`,
+        total: sumOrZero(editorLedgerEntries.amountCents),
       })
       .from(editorLedgerEntries)
       .where(
@@ -78,7 +80,7 @@ export function createPayoutRoutes(
 
     const [tipsRow] = await txOrDb
       .select({
-        total: sql<number>`coalesce(sum(${editorLedgerEntries.amountCents}), 0)::int`,
+        total: sumOrZero(editorLedgerEntries.amountCents),
       })
       .from(editorLedgerEntries)
       .where(
@@ -91,7 +93,7 @@ export function createPayoutRoutes(
 
     const [claimedRow] = await txOrDb
       .select({
-        total: sql<number>`coalesce(sum(${payoutRequests.amountCents}), 0)::int`,
+        total: sumOrZero(payoutRequests.amountCents),
       })
       .from(payoutRequests)
       .where(
@@ -108,14 +110,14 @@ export function createPayoutRoutes(
 
     const [monthRow] = await txOrDb
       .select({
-        total: sql<number>`coalesce(sum(${editorLedgerEntries.amountCents}), 0)::int`,
+        total: sumOrZero(editorLedgerEntries.amountCents),
       })
       .from(editorLedgerEntries)
       .where(
         and(
           eq(editorLedgerEntries.workspaceId, workspaceId),
           eq(editorLedgerEntries.editorUserId, editorUserId),
-          sql`${editorLedgerEntries.createdAt} >= ${monthStart}`,
+          gte(editorLedgerEntries.createdAt, monthStart),
         ),
       );
 

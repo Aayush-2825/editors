@@ -2,7 +2,6 @@ import { requireWorkspaceMember, type AppAuth } from "@repo/auth";
 import { getBillingProvider, verifyHmacSha256 } from "@repo/billing";
 import {
   and,
-  billingWebhookEvents,
   desc,
   eq,
   generateId,
@@ -17,7 +16,7 @@ import {
   type Database,
   createRepository,
 } from "@repo/db";
-import { createGlobalRepo } from "@repo/db/global";
+import { findBillingWebhookEvent, recordBillingWebhookEvent } from "@repo/db/lookups";
 import {
   BILLING_PROVIDERS,
   billingWebhookSchema,
@@ -52,7 +51,6 @@ const BILLING_ROLES: readonly WorkspaceRole[] = ["platform_admin", "agency_owner
 
 export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsyncZod {
   const repository = createRepository(deps.db);
-  const globalRepo = createGlobalRepo(deps.db);
 
   const notifyWorkspaceOwners = async (
     workspaceId: string,
@@ -457,11 +455,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
         // The delivery log is checked across workspaces; everything else stays
         // inside the workspace the event names.
         const repo = repository.systemScope(workspaceId, "billing webhook");
-        const [existingEvent] = await globalRepo
-          .select({ id: billingWebhookEvents.id })
-          .from(billingWebhookEvents)
-          .where(eq(billingWebhookEvents.eventId, eventId))
-          .limit(1);
+        const existingEvent = await findBillingWebhookEvent(deps.db, eventId);
 
         if (existingEvent) {
           return { ok: true, deduplicated: true };
@@ -479,8 +473,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
           }
         }
 
-        await globalRepo.insert(billingWebhookEvents).values({
-          id: generateId(),
+        await recordBillingWebhookEvent(deps.db, {
           provider: request.params.provider as BillingProviderName,
           eventId,
           workspaceId,

@@ -17,11 +17,9 @@ import {
   lt,
   messageReactions,
   messages,
-  ne,
   or,
   projectMemberAssignments,
   projects,
-  sql,
   users,
   workspaceMembers,
   canUserAccessChatChannel,
@@ -29,6 +27,9 @@ import {
   type Database,
   createRepository,
   type ScopedRepository,
+  newerThan,
+  count,
+  not,
 } from "@repo/db";
 import {
   canAccessWorkspaceChat,
@@ -189,7 +190,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
         const unreadRows = await repo
           .select({
             channelId: messages.channelId,
-            unreadCount: sql<number>`count(*)::int`,
+            unreadCount: count(),
           })
           .from(messages)
           .leftJoin(
@@ -203,8 +204,8 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
             and(
               eq(messages.workspaceId, ctx.workspaceId),
               isNull(messages.deletedAt),
-              ne(messages.authorUserId, actor.userId),
-              sql`${messages.createdAt} > coalesce(${channelMembers.lastReadAt}, to_timestamp(0))`,
+              not(eq(messages.authorUserId, actor.userId)),
+              newerThan(messages.createdAt, channelMembers.lastReadAt),
             ),
           )
           .groupBy(messages.channelId);
@@ -547,7 +548,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           const replyRows = await repo
             .select({
               threadParentId: messages.threadParentId,
-              replyCount: sql<number>`count(*)::int`,
+              replyCount: count(),
             })
             .from(messages)
             .where(

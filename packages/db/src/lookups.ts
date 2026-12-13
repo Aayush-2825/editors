@@ -4,12 +4,17 @@
  * returns the smallest result and always includes `workspaceId`, so that the
  * caller continues inside `scoped()` or `systemScope()`.
  */
+import { isDerivedPreviewKey } from "@repo/shared";
 import { and, eq, gt } from "drizzle-orm";
-import type { Database } from "./client.js";
+import { generateId } from "./helpers.js";
+import { rawDatabase, type Database } from "./handle.js";
 import {
+  billingWebhookEvents,
   invitations,
   notificationPreferences,
+  scripts,
   shareLinks,
+  videoVersions,
   workspaceMembers,
   workspaces,
 } from "./schema/tables.js";
@@ -19,7 +24,7 @@ export async function findPendingInvitationByEmail(
   db: Database,
   email: string,
 ): Promise<{ workspaceId: string } | null> {
-  const [invitation] = await db
+  const [invitation] = await rawDatabase(db)
     .select({ workspaceId: invitations.workspaceId })
     .from(invitations)
     .where(
@@ -38,7 +43,7 @@ export async function findWorkspaceBySlug(
   db: Database,
   slug: string,
 ): Promise<{ workspaceId: string; status: string } | null> {
-  const [workspace] = await db
+  const [workspace] = await rawDatabase(db)
     .select({ workspaceId: workspaces.id, status: workspaces.status })
     .from(workspaces)
     .where(eq(workspaces.slug, slug.trim().toLowerCase()))
@@ -54,7 +59,7 @@ export async function findShareLinkByTokenHash(
   db: Database,
   tokenHash: string,
 ): Promise<{ id: string; workspaceId: string } | null> {
-  const [link] = await db
+  const [link] = await rawDatabase(db)
     .select({ id: shareLinks.id, workspaceId: shareLinks.workspaceId })
     .from(shareLinks)
     .where(eq(shareLinks.tokenHash, tokenHash))
@@ -67,7 +72,7 @@ export async function findInvitationById(
   db: Database,
   invitationId: string,
 ): Promise<{ workspaceId: string } | null> {
-  const [invitation] = await db
+  const [invitation] = await rawDatabase(db)
     .select({ workspaceId: invitations.workspaceId })
     .from(invitations)
     .where(eq(invitations.id, invitationId))
@@ -80,7 +85,7 @@ export async function findNotificationPreferencesByToken(
   db: Database,
   unsubscribeToken: string,
 ): Promise<{ id: string; workspaceId: string } | null> {
-  const [preferences] = await db
+  const [preferences] = await rawDatabase(db)
     .select({
       id: notificationPreferences.id,
       workspaceId: notificationPreferences.workspaceId,
@@ -93,7 +98,7 @@ export async function findNotificationPreferencesByToken(
 
 /** Exempt: a signed-in person's own memberships, which span workspaces. */
 export async function listMembershipsForUser(db: Database, userId: string) {
-  return db
+  return rawDatabase(db)
     .select({
       id: workspaceMembers.id,
       workspaceId: workspaceMembers.workspaceId,
@@ -108,4 +113,72 @@ export async function listMembershipsForUser(db: Database, userId: string) {
     .from(workspaceMembers)
     .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
     .where(eq(workspaceMembers.userId, userId));
+}
+
+/** Exempt: background jobs walk every workspace and then work inside each one. */
+export async function listWorkspaceIds(db: Database): Promise<{ workspaceId: string }[]> {
+  return rawDatabase(db).select({ workspaceId: workspaces.id }).from(workspaces);
+}
+
+/** Exempt: a collaboration connection names only the script it wants to open. */
+export async function findScriptWorkspace(
+  db: Database,
+  scriptId: string,
+): Promise<{ workspaceId: string } | null> {
+  const [script] = await rawDatabase(db)
+    .select({ workspaceId: scripts.workspaceId })
+    .from(scripts)
+    .where(eq(scripts.id, scriptId))
+    .limit(1);
+  return script ?? null;
+}
+
+/**
+ * Exempt: the platform billing console shows storage used per workspace, and
+ * platform code may not read tenant content (D17). Returns totals only.
+ * Derived preview files are not billed.
+ */
+export async function sumBilledStorageByWorkspace(
+  db: Database,
+): Promise<{ workspaceId: string; billedBytes: number }[]> {
+  const versions = await rawDatabase(db)
+    .select({
+      workspaceId: videoVersions.workspaceId,
+      sizeBytes: videoVersions.fileSizeBytes,
+      sourceKey: videoVersions.originalObjectKey,
+    })
+    .from(videoVersions);
+
+  const totals = new Map<string, number>();
+  for (const version of versions) {
+    if (version.sourceKey && isDerivedPreviewKey(version.sourceKey)) continue;
+    totals.set(
+      version.workspaceId,
+      (totals.get(version.workspaceId) ?? 0) + Number(version.sizeBytes ?? 0),
+    );
+  }
+  return Array.from(totals, ([workspaceId, billedBytes]) => ({ workspaceId, billedBytes }));
+}
+
+/** Exempt: provider deliveries are de-duplicated before any workspace is trusted. */
+export async function findBillingWebhookEvent(
+  db: Database,
+  eventId: string,
+): Promise<{ workspaceId: string | null } | null> {
+  const [event] = await rawDatabase(db)
+    .select({ workspaceId: billingWebhookEvents.workspaceId })
+    .from(billingWebhookEvents)
+    .where(eq(billingWebhookEvents.eventId, eventId))
+    .limit(1);
+  return event ?? null;
+}
+
+/** Exempt: the event log is infrastructure, written by the public webhook route. */
+export async function recordBillingWebhookEvent(
+  db: Database,
+  event: Omit<typeof billingWebhookEvents.$inferInsert, "id">,
+): Promise<void> {
+  await rawDatabase(db)
+    .insert(billingWebhookEvents)
+    .values({ id: generateId(), ...event });
 }

@@ -17,7 +17,6 @@ import {
   invitations,
   isNull,
   projects,
-  sql,
   tasks,
   users,
   videoAssets,
@@ -27,6 +26,7 @@ import {
   workspaces,
   type Database,
   createRepository,
+  equalsIgnoreCase,
 } from "@repo/db";
 import {
   canInviteRole,
@@ -367,7 +367,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           .where(
             and(
               eq(workspaceMembers.workspaceId, ctx.workspaceId),
-              sql`lower(${users.email}) = lower(${body.email})`,
+              equalsIgnoreCase(users.email, body.email),
             ),
           )
           .limit(1);
@@ -799,7 +799,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
               .where(
                 and(
                   eq(invitations.workspaceId, ctx.workspaceId),
-                  sql`lower(${invitations.email}) = lower(${targetUser.email})`,
+                  equalsIgnoreCase(invitations.email, targetUser.email),
                   eq(invitations.status, "pending"),
                 ),
               );

@@ -10,7 +10,7 @@ import {
   users,
   workspaceMembers,
   workspaces,
-} from "@repo/db";
+} from "@repo/db/testing";
 
 const databaseUrl = process.env.DATABASE_URL ?? "";
 const dbUrl = new URL(databaseUrl);
