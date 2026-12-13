@@ -15,7 +15,9 @@ import {
   workspaces,
   writeAuditLog,
   type Database,
+  createRepository,
 } from "@repo/db";
+import { createGlobalRepo } from "@repo/db/global";
 import {
   BILLING_PROVIDERS,
   billingWebhookSchema,
@@ -49,6 +51,9 @@ export interface BillingRoutesDeps {
 const BILLING_ROLES: readonly WorkspaceRole[] = ["platform_admin", "agency_owner"];
 
 export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+  const globalRepo = createGlobalRepo(deps.db);
+
   const notifyWorkspaceOwners = async (
     workspaceId: string,
     input: {
@@ -60,7 +65,8 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
     },
   ) => {
     if (!deps.notificationService) return;
-    const owners = await deps.db
+    const owners = await repository
+      .systemScope(workspaceId, "notify workspace owners")
       .select({ userId: workspaceMembers.userId })
       .from(workspaceMembers)
       .where(
@@ -91,6 +97,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, BILLING_ROLES);
       if (!canManageBilling(ctx.role, ctx.isPlatformAdmin)) {
         throw new ApiHttpError(
@@ -101,29 +108,29 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
       }
 
       const [ws, versions, resources, snapshots, invoices] = await Promise.all([
-        deps.db
+        repo
           .select({ planConfig: workspaces.planConfig, status: workspaces.status })
           .from(workspaces)
           .where(eq(workspaces.id, ctx.workspaceId))
           .limit(1),
-        deps.db
+        repo
           .select({
             sizeBytes: videoVersions.fileSizeBytes,
             sourceKey: videoVersions.originalObjectKey,
           })
           .from(videoVersions)
           .where(eq(videoVersions.workspaceId, ctx.workspaceId)),
-        deps.db
+        repo
           .select({ sizeBytes: workspaceResources.sizeBytes })
           .from(workspaceResources)
           .where(eq(workspaceResources.workspaceId, ctx.workspaceId)),
-        deps.db
+        repo
           .select()
           .from(storageUsageSnapshots)
           .where(eq(storageUsageSnapshots.workspaceId, ctx.workspaceId))
           .orderBy(desc(storageUsageSnapshots.snapshotDate))
           .limit(30),
-        deps.db
+        repo
           .select()
           .from(workspaceInvoices)
           .where(eq(workspaceInvoices.workspaceId, ctx.workspaceId))
@@ -219,12 +226,13 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, BILLING_ROLES);
         if (!canManageBilling(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(403, "FORBIDDEN", "Billing access denied.");
         }
 
-        const [ws] = await deps.db
+        const [ws] = await repo
           .select({ name: workspaces.name })
           .from(workspaces)
           .where(eq(workspaces.id, ctx.workspaceId))
@@ -240,7 +248,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
           cancelUrl: `${deps.domainConfig.appUrl}/billing`,
         });
 
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(workspaceInvoices)
           .values({
             id: generateId(),
@@ -275,12 +283,13 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, BILLING_ROLES);
         if (!canManageBilling(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(403, "FORBIDDEN", "Billing access denied.");
         }
 
-        const [ws] = await deps.db
+        const [ws] = await repo
           .select({ name: workspaces.name })
           .from(workspaces)
           .where(eq(workspaces.id, ctx.workspaceId))
@@ -297,7 +306,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
         });
 
         // Capacity is only granted by the confirmed payment webhook.
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(workspaceInvoices)
           .values({
             id: generateId(),
@@ -311,7 +320,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
           })
           .returning();
 
-        await writeAuditLog(deps.db, {
+        await writeAuditLog(repo, {
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
           action: "billing.storage_purchase_requested",
@@ -340,13 +349,14 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, BILLING_ROLES);
       if (!canManageBilling(ctx.role, ctx.isPlatformAdmin)) {
         throw new ApiHttpError(403, "FORBIDDEN", "Billing access denied.");
       }
 
       const cutoff = new Date(Date.now() - GRACE_PERIOD_DAYS * 86_400_000);
-      const overdue = await deps.db
+      const overdue = await repo
         .select({ id: workspaceInvoices.id, dueAt: workspaceInvoices.dueAt })
         .from(workspaceInvoices)
         .where(
@@ -358,7 +368,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
         );
 
       // Remind the owner while the grace period is still running.
-      const openInvoices = await deps.db
+      const openInvoices = await repo
         .select({
           id: workspaceInvoices.id,
           dueAt: workspaceInvoices.dueAt,
@@ -393,17 +403,17 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
 
       if (overdue.length > 0) {
         for (const inv of overdue) {
-          await deps.db
+          await repo
             .update(workspaceInvoices)
             .set({ status: "overdue" })
             .where(eq(workspaceInvoices.id, inv.id));
         }
-        await deps.db
+        await repo
           .update(workspaces)
           .set({ status: "read_only", updatedAt: new Date() })
           .where(eq(workspaces.id, ctx.workspaceId));
 
-        await writeAuditLog(deps.db, {
+        await writeAuditLog(repo, {
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
           action: "workspace.grace_read_only",
@@ -444,7 +454,10 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
         }
 
         const { eventId, eventType, workspaceId, invoiceId } = request.body;
-        const [existingEvent] = await deps.db
+        // The delivery log is checked across workspaces; everything else stays
+        // inside the workspace the event names.
+        const repo = repository.systemScope(workspaceId, "billing webhook");
+        const [existingEvent] = await globalRepo
           .select({ id: billingWebhookEvents.id })
           .from(billingWebhookEvents)
           .where(eq(billingWebhookEvents.eventId, eventId))
@@ -454,7 +467,19 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
           return { ok: true, deduplicated: true };
         }
 
-        await deps.db.insert(billingWebhookEvents).values({
+        // Checked before the event is recorded, so a rejected delivery can be retried.
+        if ((eventType === "invoice.paid" || eventType === "invoice.payment_failed") && invoiceId) {
+          const [invoice] = await repo
+            .select({ id: workspaceInvoices.id })
+            .from(workspaceInvoices)
+            .where(eq(workspaceInvoices.id, invoiceId))
+            .limit(1);
+          if (!invoice) {
+            throw new ApiHttpError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
+          }
+        }
+
+        await globalRepo.insert(billingWebhookEvents).values({
           id: generateId(),
           provider: request.params.provider as BillingProviderName,
           eventId,
@@ -463,7 +488,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
           payload: request.body as unknown as Record<string, unknown>,
         });
 
-        const [ws] = await deps.db
+        const [ws] = await repo
           .select()
           .from(workspaces)
           .where(eq(workspaces.id, workspaceId))
@@ -474,14 +499,14 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
 
         if (eventType === "invoice.paid") {
           if (invoiceId) {
-            await deps.db
+            await repo
               .update(workspaceInvoices)
               .set({ status: "paid", paidAt: new Date() })
               .where(eq(workspaceInvoices.id, invoiceId));
           }
           const restored = ws.status === "read_only";
           if (restored) {
-            await deps.db
+            await repo
               .update(workspaces)
               .set({ status: "active", updatedAt: new Date() })
               .where(eq(workspaces.id, workspaceId));
@@ -498,7 +523,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
             dedupeKey: `billing-paid:${eventId}`,
           });
         } else if (eventType === "invoice.payment_failed" && invoiceId) {
-          await deps.db
+          await repo
             .update(workspaceInvoices)
             .set({ status: "overdue" })
             .where(eq(workspaceInvoices.id, invoiceId));
@@ -510,7 +535,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
             dedupeKey: `billing-failed:${eventId}`,
           });
         } else if (eventType === "subscription.overage_enabled") {
-          await deps.db
+          await repo
             .update(workspaces)
             .set({
               planConfig: { ...ws.planConfig, overageEnabled: true },
@@ -518,7 +543,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
             })
             .where(eq(workspaces.id, workspaceId));
         } else if (eventType === "subscription.overage_disabled") {
-          await deps.db
+          await repo
             .update(workspaces)
             .set({
               planConfig: { ...ws.planConfig, overageEnabled: false },
@@ -529,7 +554,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
           const extraBytes =
             (request.body.gigabytes ?? 0) * 1_000_000_000;
           if (extraBytes > 0) {
-            await deps.db
+            await repo
               .update(workspaces)
               .set({
                 planConfig: {

@@ -4,6 +4,11 @@ import {
   clientProjectAccess,
   clients,
   createDb,
+  editorCompensationProfiles,
+  editorLedgerEntries,
+  payoutRequests,
+  uploadReservations,
+  workspaceInvoices,
   eq,
   guideReads,
   invitations,
@@ -34,6 +39,7 @@ import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
+import { loadMediaRows } from "./scripts/purge-orphans.js";
 
 /**
  * Signed in as the owner of workspace A, every id belonging to workspace B must
@@ -163,6 +169,40 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     title: `${mark} task`,
     body: `${mark} body`,
   });
+  await db.insert(editorCompensationProfiles).values({ id: `profile-${ws}`, workspaceId: ws, userId });
+  await db.insert(editorLedgerEntries).values({
+    id: `entry-${ws}`,
+    workspaceId: ws,
+    editorUserId: userId,
+    entryType: "tip",
+    amountCents: 500,
+    note: `${mark} tip`,
+  });
+  await db.insert(payoutRequests).values({
+    id: `payout-${ws}`,
+    workspaceId: ws,
+    editorUserId: userId,
+    amountCents: 100,
+    payoutMethod: "bank_transfer",
+    payoutDetails: `${mark} account`,
+  });
+  await db.insert(workspaceInvoices).values({
+    id: `invoice-${ws}`,
+    workspaceId: ws,
+    amountCents: 1000,
+    dueAt: new Date(Date.now() + 86_400_000),
+  });
+  await db.insert(uploadReservations).values({
+    id: `reservation-${ws}`,
+    workspaceId: ws,
+    createdById: userId,
+    assetId: `asset-${ws}`,
+    versionId: `version-${ws}`,
+    uploadId: `upload-${ws}`,
+    objectKey: `${ws}/uploading.mp4`,
+    reservedBytes: 1,
+    expiresAt: new Date(Date.now() + 86_400_000),
+  });
 }
 
 /** Every row of workspace B that these routes could read or write. */
@@ -191,6 +231,10 @@ async function snapshotB() {
       shareLinks,
       invitations,
       notifications,
+      editorCompensationProfiles,
+      editorLedgerEntries,
+      payoutRequests,
+      workspaceInvoices,
     ].map((table) => db.select().from(table).where(eq(table.workspaceId, "b"))),
   );
 }
@@ -316,6 +360,7 @@ describe("cross-tenant access", () => {
     ["DELETE", "/members/member-b"],
     ["PUT", "/members/member-b/client-access", { projectIds: [] }],
     ["POST", "/notifications/notification-b/read"],
+    ["PATCH", "/payouts/requests/payout-b", { status: "approved" }],
   ];
 
   it.each(cases)("%s %s returns 404 and leaves workspace B unchanged", async (method, url, body) => {
@@ -362,6 +407,8 @@ describe("cross-tenant access", () => {
     "/notifications",
     "/activity",
     "/audit-logs",
+    "/billing",
+    "/payouts/summary",
   ])("GET %s returns nothing from workspace B", async (url) => {
     const response = await asOwnerA("GET", url);
     expect(response.statusCode, response.body).toBe(200);
@@ -438,5 +485,99 @@ describe("references to things that are gone or hidden", () => {
     expect(response.statusCode, response.body).toBe(200);
     const access = await handle.db.select().from(clientProjectAccess);
     expect(access.map((row) => row.projectId)).toEqual(["kept"]);
+  });
+});
+
+describe("billing, payouts and platform routes", () => {
+  async function expectUnchanged(run: () => ReturnType<typeof asOwnerA>, status: number) {
+    const before = await snapshotB();
+    const response = await run();
+    expect(response.statusCode, response.body).toBe(status);
+    expect(await snapshotB()).toEqual(before);
+  }
+
+  const userIdOf = async (memberId: string) =>
+    (await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.id, memberId)))[0]!
+      .userId;
+
+  it("refuses payout writes that name another workspace's people or work", async () => {
+    const theirs = await userIdOf("member-b");
+    const mine = await userIdOf("member-a");
+    await expectUnchanged(
+      () => asOwnerA("PUT", `/payouts/profiles/${theirs}`, { rateMode: "per_approved_task", rateCents: 1, currency: "USD" }),
+      404,
+    );
+    const entry = { editorUserId: mine, entryType: "tip", amountCents: 100, currency: "USD", note: "Thanks" };
+    for (const override of [{ editorUserId: theirs }, { projectId: "project-b" }, { taskId: "task-b" }]) {
+      await expectUnchanged(() => asOwnerA("POST", "/payouts/ledger", { ...entry, ...override }), 404);
+    }
+  });
+
+  it.each(["invoice.paid", "invoice.payment_failed"])(
+    "does not apply %s to another workspace's invoice",
+    async (eventType) => {
+      await expectUnchanged(
+        () =>
+          app.inject({
+            method: "POST",
+            url: "/api/v1/webhooks/billing/manual",
+            payload: { eventId: `evt-${eventType}`, eventType, workspaceId: "a", invoiceId: "invoice-b" },
+          }),
+        404,
+      );
+    },
+  );
+
+  it("does not hand a session to a workspace the person is not in", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/handoff",
+      headers: { cookie },
+      payload: { targetSlug: "studio-b" },
+    });
+    expect(response.statusCode, response.body).toBe(403);
+  });
+
+  it("keeps platform routes to platform admins, who see metadata and counts", async () => {
+    const platform = (headers: Record<string, string>) =>
+      app.inject({ method: "GET", url: "/api/v1/platform/workspaces", headers });
+    expect((await platform({ cookie })).statusCode).toBe(403);
+
+    await handle.db.update(users).set({ isPlatformAdmin: true }).where(eq(users.email, "maya@starship.test"));
+    const listed = await platform({ cookie });
+    expect(listed.statusCode, listed.body).toBe(200);
+    const rows = (listed.json() as { workspaces: { id: string; memberCount: number; pendingInvitationCount: number }[] })
+      .workspaces;
+    expect(rows.find((row) => row.id === "b")).toMatchObject({ memberCount: 1, pendingInvitationCount: 1 });
+
+    for (const [path, payload] of [
+      ["status", { status: "read_only" }],
+      ["settings", { payoutsEnabled: true }],
+    ] as const) {
+      const response = await app.inject({
+        method: "PATCH",
+        url: `/api/v1/platform/workspaces/missing/${path}`,
+        headers: { cookie },
+        payload,
+      });
+      expect(response.statusCode, response.body).toBe(404);
+    }
+
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/platform/workspaces",
+      headers: { cookie },
+      payload: { name: "Cirrus", slug: "cirrus", ownerEmail: "owner@cirrus.test", ownerName: "Kit" },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    await handle.db.update(users).set({ isPlatformAdmin: false }).where(eq(users.email, "maya@starship.test"));
+  });
+});
+
+describe("orphan purge references", () => {
+  it("collects the media of every workspace, so none of it is deleted", async () => {
+    const { versions, reservationKeys } = await loadMediaRows(handle.db);
+    expect(versions.map((v) => v.id).sort()).toEqual(["version-a", "version-b"]);
+    expect(reservationKeys.sort()).toEqual(["a/uploading.mp4", "b/uploading.mp4"]);
   });
 });

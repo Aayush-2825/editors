@@ -19,6 +19,7 @@ import {
   workspaceMembers,
   workspaces,
   type Database,
+  createRepository,
 } from "@repo/db";
 import {
   canManagePayouts,
@@ -33,6 +34,7 @@ import {
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
@@ -132,6 +134,8 @@ export function createPayoutRoutes(
     };
   }
 
+  const repository = createRepository(deps.db);
+
   return async (app) => {
     app.get(
       "/api/v1/workspace/payouts/summary",
@@ -150,6 +154,7 @@ export function createPayoutRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, PAYOUT_VIEW_ROLES);
 
         if (!canViewPayouts(ctx.role) || ctx.isPlatformAdmin) {
@@ -160,7 +165,7 @@ export function createPayoutRoutes(
           );
         }
 
-        const [ws] = await deps.db
+        const [ws] = await repo
           .select({ payoutsEnabled: workspaces.payoutsEnabled })
           .from(workspaces)
           .where(eq(workspaces.id, ctx.workspaceId))
@@ -173,7 +178,7 @@ export function createPayoutRoutes(
           ? request.query.editorUserId
           : actor.userId;
 
-        const editorMembers = await deps.db
+        const editorMembers = await repo
           .select({
             userId: workspaceMembers.userId,
             name: users.name,
@@ -191,7 +196,7 @@ export function createPayoutRoutes(
           )
           .orderBy(asc(users.name));
 
-        const profiles = await deps.db
+        const profiles = await repo
           .select()
           .from(editorCompensationProfiles)
           .where(eq(editorCompensationProfiles.workspaceId, ctx.workspaceId));
@@ -201,7 +206,7 @@ export function createPayoutRoutes(
         const editors = await Promise.all(
           editorMembers.map(async (m) => {
             const balance = await computeEditorBalance(
-              deps.db,
+              repo,
               ctx.workspaceId,
               m.userId,
             );
@@ -228,7 +233,7 @@ export function createPayoutRoutes(
           );
         }
 
-        const ledgerEntries = await deps.db
+        const ledgerEntries = await repo
           .select({
             id: editorLedgerEntries.id,
             editorUserId: editorLedgerEntries.editorUserId,
@@ -256,7 +261,7 @@ export function createPayoutRoutes(
           );
         }
 
-        const requests = await deps.db
+        const requests = await repo
           .select({
             id: payoutRequests.id,
             editorUserId: payoutRequests.editorUserId,
@@ -301,6 +306,7 @@ export function createPayoutRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canManagePayouts(ctx.role) || ctx.isPlatformAdmin) {
@@ -311,7 +317,7 @@ export function createPayoutRoutes(
           );
         }
 
-        await deps.db
+        await repo
           .update(workspaces)
           .set({
             payoutsEnabled: request.body.payoutsEnabled,
@@ -339,6 +345,7 @@ export function createPayoutRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canManagePayouts(ctx.role) || ctx.isPlatformAdmin) {
@@ -349,7 +356,7 @@ export function createPayoutRoutes(
           );
         }
 
-        const [member] = await deps.db
+        const [member] = await repo
           .select({ id: workspaceMembers.id })
           .from(workspaceMembers)
           .where(
@@ -368,7 +375,7 @@ export function createPayoutRoutes(
           );
         }
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select({ id: editorCompensationProfiles.id })
           .from(editorCompensationProfiles)
           .where(
@@ -382,7 +389,7 @@ export function createPayoutRoutes(
         const now = new Date();
         let profile;
         if (existing) {
-          const [updated] = await deps.db
+          const [updated] = await repo
             .update(editorCompensationProfiles)
             .set({
               rateMode: request.body.rateMode,
@@ -394,7 +401,7 @@ export function createPayoutRoutes(
             .returning();
           profile = updated!;
         } else {
-          const [created] = await deps.db
+          const [created] = await repo
             .insert(editorCompensationProfiles)
             .values({
               id: generateId(),
@@ -410,7 +417,7 @@ export function createPayoutRoutes(
           profile = created!;
         }
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
@@ -446,6 +453,7 @@ export function createPayoutRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canSendEditorTip(ctx.role) || ctx.isPlatformAdmin) {
@@ -467,7 +475,7 @@ export function createPayoutRoutes(
           );
         }
 
-        const [member] = await deps.db
+        const [member] = await repo
           .select({ id: workspaceMembers.id })
           .from(workspaceMembers)
           .where(
@@ -486,7 +494,10 @@ export function createPayoutRoutes(
           );
         }
 
-        const [entry] = await deps.db
+        await assertInWorkspace(repo, "project", request.body.projectId);
+        await assertInWorkspace(repo, "task", request.body.taskId);
+
+        const [entry] = await repo
           .insert(editorLedgerEntries)
           .values({
             id: generateId(),
@@ -502,7 +513,7 @@ export function createPayoutRoutes(
           })
           .returning();
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
@@ -540,6 +551,7 @@ export function createPayoutRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canRequestPayout(ctx.role) || ctx.isPlatformAdmin) {
@@ -550,13 +562,20 @@ export function createPayoutRoutes(
           );
         }
 
-        const created = await deps.db.transaction(async (tx) => {
+        const created = await repo.transaction(async (tx) => {
           // Transactional row lock on workspace_members prevents concurrent requests
           // from reading the same owed balance and overdrawing.
-          const lockRes = await tx.execute(
-            sql`SELECT id FROM workspace_members WHERE workspace_id = ${ctx.workspaceId} AND user_id = ${actor.userId} FOR UPDATE`,
-          );
-          if (lockRes.rows.length === 0) {
+          const locked = await tx
+            .select({ id: workspaceMembers.id })
+            .from(workspaceMembers)
+            .where(
+              and(
+                eq(workspaceMembers.workspaceId, ctx.workspaceId),
+                eq(workspaceMembers.userId, actor.userId),
+              ),
+            )
+            .for("update");
+          if (locked.length === 0) {
             throw new ApiHttpError(
               403,
               "FORBIDDEN",
@@ -607,7 +626,7 @@ export function createPayoutRoutes(
           return reqRow!;
         });
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
@@ -642,6 +661,7 @@ export function createPayoutRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canManagePayouts(ctx.role) || ctx.isPlatformAdmin) {
@@ -652,7 +672,7 @@ export function createPayoutRoutes(
           );
         }
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select()
           .from(payoutRequests)
           .where(
@@ -672,7 +692,7 @@ export function createPayoutRoutes(
         }
 
         const now = new Date();
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(payoutRequests)
           .set({
             status: request.body.status,
@@ -686,7 +706,7 @@ export function createPayoutRoutes(
           .where(eq(payoutRequests.id, existing.id))
           .returning();
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,

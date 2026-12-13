@@ -7,11 +7,17 @@
  *    `workspaces/{ws}/previews/{asset}/v{n}/...`
  *  - v1.3 (F2/§9.3): `workspaces/{ws}/uploads/{sessionId}/original` and
  *    `workspaces/{ws}/derived/{versionId}/{pipelineVersion}/...`
- *
- * Raw-client access is the same approved A1 exception as the seed; A2 ports it.
  */
 import { pathToFileURL } from "node:url";
-import { createDb, uploadReservations, videoVersions } from "@repo/db";
+import {
+  createDb,
+  createRepository,
+  uploadReservations,
+  videoVersions,
+  workspaces,
+  type Database,
+} from "@repo/db";
+import { createGlobalRepo } from "@repo/db/global";
 import {
   buildPreviewPrefix,
   createStorageClient,
@@ -110,6 +116,39 @@ function formatBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
+/** Every object key any workspace's rows point at. Anything else gets deleted. */
+export async function loadMediaRows(
+  db: Database,
+): Promise<{ versions: VersionKeyRow[]; reservationKeys: string[] }> {
+  const repository = createRepository(db);
+  const owners = await createGlobalRepo(db).select({ id: workspaces.id }).from(workspaces);
+
+  const versions: VersionKeyRow[] = [];
+  const reservationKeys: string[] = [];
+  for (const { id } of owners) {
+    const repo = repository.systemScope(id, "find referenced media");
+    versions.push(
+      ...(await repo
+        .select({
+          id: videoVersions.id,
+          workspaceId: videoVersions.workspaceId,
+          assetId: videoVersions.assetId,
+          versionNumber: videoVersions.versionNumber,
+          originalObjectKey: videoVersions.originalObjectKey,
+          hlsMasterKey: videoVersions.hlsMasterKey,
+          posterKey: videoVersions.posterKey,
+          vttSpriteKey: videoVersions.vttSpriteKey,
+        })
+        .from(videoVersions)),
+    );
+    const reservations = await repo
+      .select({ objectKey: uploadReservations.objectKey })
+      .from(uploadReservations);
+    reservationKeys.push(...reservations.map((r) => r.objectKey));
+  }
+  return { versions, reservationKeys };
+}
+
 async function main(): Promise<void> {
   const env = loadApiEnv();
   const apply = process.argv.includes("--apply");
@@ -130,24 +169,10 @@ async function main(): Promise<void> {
   const handle = createDb(env.databaseUrl);
 
   try {
-    const versions = await handle.db
-      .select({
-        id: videoVersions.id,
-        workspaceId: videoVersions.workspaceId,
-        assetId: videoVersions.assetId,
-        versionNumber: videoVersions.versionNumber,
-        originalObjectKey: videoVersions.originalObjectKey,
-        hlsMasterKey: videoVersions.hlsMasterKey,
-        posterKey: videoVersions.posterKey,
-        vttSpriteKey: videoVersions.vttSpriteKey,
-      })
-      .from(videoVersions);
-    const reservations = await handle.db
-      .select({ objectKey: uploadReservations.objectKey })
-      .from(uploadReservations);
+    const { versions, reservationKeys } = await loadMediaRows(handle.db);
 
     const objects = await collectObjects(storage);
-    const refs = buildReferences(versions, reservations.map((r) => r.objectKey));
+    const refs = buildReferences(versions, reservationKeys);
     const orphans = findOrphans(objects, refs);
     const orphanBytes = orphans.reduce((sum, o) => sum + o.sizeBytes, 0);
     const totalBytes = objects.reduce((sum, o) => sum + o.sizeBytes, 0);

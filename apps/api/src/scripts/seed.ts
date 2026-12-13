@@ -1,10 +1,9 @@
 /**
  * `pnpm db:seed` — demo workspace for local development (ARCHITECTURE §7.4, D14).
  *
- * PHASE 4.5 EXCEPTION (approved for A1): this seed writes rows and status
- * columns directly through the raw client, because the scoped repository
- * (A2) and `@repo/domain` (A3) do not exist yet. A2 ports it to
- * `systemScope(...)`; A3 routes its state changes through domain commands.
+ * PHASE 4.5 EXCEPTION (approved for A1): this seed writes status columns
+ * directly, because `@repo/domain` (A3) does not exist yet. A3 routes its
+ * state changes through domain commands.
  * Do not copy this pattern into application code.
  */
 import { execFile } from "node:child_process";
@@ -31,9 +30,15 @@ import {
   videoAssets,
   videoVersions,
   workspaceMembers,
-  workspaces,
   type Database,
+  type ScopedRepository,
+  workspaces,
 } from "@repo/db";
+import {
+  createGlobalRepo,
+  provisionWorkspace,
+  type GlobalRepository,
+} from "@repo/db/global";
 import type { StorageClient } from "@repo/storage";
 import { createStorageClient } from "@repo/storage";
 import { loadApiEnv } from "../env.js";
@@ -85,7 +90,9 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
   const now = deps.now ?? new Date();
   const include = profileIncludes(deps.profile);
 
-  const [existing] = await deps.db
+  const globalRepo = createGlobalRepo(deps.db);
+
+  const [existing] = await globalRepo
     .select({ id: workspaces.id })
     .from(workspaces)
     .where(eq(workspaces.slug, SEED_WORKSPACE.slug))
@@ -95,7 +102,7 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
     return {
       created: false,
       workspaceId: existing.id,
-      userIds: await existingUserIds(deps.db),
+      userIds: await existingUserIds(globalRepo),
       versionIds: [],
     };
   }
@@ -113,7 +120,7 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
       password: deps.password,
     });
   }
-  await deps.db
+  await globalRepo
     .update(users)
     .set({ emailVerified: true, updatedAt: now })
     .where(inArray(users.id, Object.values(userIds)));
@@ -123,16 +130,16 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
   const projectId = generateId();
   const memberIds = {} as Record<SeedUserKey, string>;
 
-  await deps.db.transaction(async (tx) => {
-    await tx.insert(workspaces).values({
-      id: workspaceId,
-      name: SEED_WORKSPACE.name,
-      slug: SEED_WORKSPACE.slug,
-      status: "active",
-      setupFeeStatus: "waived",
-      payoutsEnabled: false,
-    });
+  const workspaceRow = {
+    id: workspaceId,
+    name: SEED_WORKSPACE.name,
+    slug: SEED_WORKSPACE.slug,
+    status: "active" as const,
+    setupFeeStatus: "waived" as const,
+    payoutsEnabled: false,
+  };
 
+  await provisionWorkspace(deps.db, workspaceRow, async (tx) => {
     const clientUser = SEED_USERS.find((u) => u.key === "client")!;
     await tx.insert(clients).values({
       id: clientId,
@@ -184,9 +191,8 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
     });
   });
 
-  const statuses = await ensureWorkspaceWorkflowStatuses(
-    createRepository(deps.db).systemScope(workspaceId, "seed demo workspace"),
-  );
+  const repo = createRepository(deps.db).systemScope(workspaceId, "seed demo workspace");
+  const statuses = await ensureWorkspaceWorkflowStatuses(repo);
   const statusIdFor = (category: string) => {
     // §4.3: the lowest-position status in the category.
     const status = statuses.find((s) => s.systemCategory === category);
@@ -199,7 +205,7 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
     for (const [index, task] of SEED_TASKS.entries()) {
       const id = generateId();
       taskIds.set(task.title, id);
-      await deps.db.insert(tasks).values({
+      await repo.insert(tasks).values({
         id,
         workspaceId,
         projectId,
@@ -220,7 +226,7 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
     const assetId = generateId();
     const uploaderId = userIds[SEED_DELIVERABLE.uploadedBy];
     const oldest = Math.max(...SEED_DELIVERABLE.versions.map((v) => v.daysAgo));
-    await deps.db.insert(videoAssets).values({
+    await repo.insert(videoAssets).values({
       id: assetId,
       workspaceId,
       projectId,
@@ -248,7 +254,7 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
 
         await deps.storage!.putObjectFromFile(keys.originalKey, clipPath, "video/mp4");
         const createdAt = new Date(now.getTime() - version.daysAgo * DAY_MS);
-        await deps.db.insert(videoVersions).values({
+        await repo.insert(videoVersions).values({
           id: versionId,
           workspaceId,
           assetId,
@@ -276,7 +282,7 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
     }
   }
 
-  await deps.db.insert(auditLogs).values({
+  await repo.insert(auditLogs).values({
     id: generateId(),
     workspaceId,
     actorUserId: null,
@@ -290,7 +296,7 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
   return { created: true, workspaceId, userIds, versionIds };
 }
 
-async function existingUserIds(db: Database): Promise<Record<SeedUserKey, string>> {
+async function existingUserIds(db: GlobalRepository): Promise<Record<SeedUserKey, string>> {
   const rows = await db
     .select({ id: users.id, email: users.email })
     .from(users)
@@ -333,14 +339,14 @@ export function createFfmpegClipMaker(ffmpegPath = process.env.FFMPEG_PATH ?? "f
 }
 
 export async function waitForVersionsReady(
-  db: Database,
+  repo: ScopedRepository,
   versionIds: readonly string[],
   timeoutMs: number,
   log: (message: string) => void,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const rows = await db
+    const rows = await repo
       .select({ id: videoVersions.id, status: videoVersions.transcodeStatus })
       .from(videoVersions)
       .where(and(inArray(videoVersions.id, [...versionIds])));
@@ -416,7 +422,8 @@ async function main(): Promise<void> {
       console.log(`Users (password from SEED_PASSWORD): ${SEED_USERS.map((u) => u.email).join(", ")}`);
       if (result.versionIds.length > 0) {
         if (wait) {
-          await waitForVersionsReady(handle.db, result.versionIds, 5 * 60_000, console.log);
+          const repo = createRepository(handle.db).systemScope(result.workspaceId, "wait for seed media");
+          await waitForVersionsReady(repo, result.versionIds, 5 * 60_000, console.log);
         } else {
           console.log("Start the worker (pnpm dev) to transcode the seeded versions, or re-run with --wait.");
         }

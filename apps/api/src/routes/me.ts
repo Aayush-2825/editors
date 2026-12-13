@@ -1,19 +1,19 @@
 import { randomBytes } from "node:crypto";
 import type { AppAuth } from "@repo/auth";
 import {
-  and,
   anonymizeUserPii,
   consentRecords,
   desc,
   eq,
   exportUserGdprData,
   generateId,
-  getWorkspaceBySlug,
-  workspaceMembers,
-  workspaces,
   writeAuditLog,
   type Database,
+  createRepository,
+  workspaceMembers,
 } from "@repo/db";
+import { createGlobalRepo } from "@repo/db/global";
+import { findWorkspaceBySlug, listMembershipsForUser } from "@repo/db/lookups";
 import { consentRecordSchema } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import type { Redis } from "ioredis";
@@ -38,27 +38,16 @@ export interface MeRoutesDeps {
 }
 
 export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+  const globalRepo = createGlobalRepo(deps.db);
+
   return async (app) => {
     app.get("/api/v1/me", async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
 
-      const memberships = await deps.db
-        .select({
-          id: workspaceMembers.id,
-          workspaceId: workspaceMembers.workspaceId,
-          workspaceName: workspaces.name,
-          workspaceSlug: workspaces.slug,
-          workspaceStatus: workspaces.status,
-          role: workspaceMembers.role,
-          employmentType: workspaceMembers.employmentType,
-          clientId: workspaceMembers.clientId,
-          createdAt: workspaceMembers.createdAt,
-        })
-        .from(workspaceMembers)
-        .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
-        .where(eq(workspaceMembers.userId, actor.userId));
+      const memberships = await listMembershipsForUser(deps.db, actor.userId);
 
-      const consents = await deps.db
+      const consents = await globalRepo
         .select()
         .from(consentRecords)
         .where(eq(consentRecords.userId, actor.userId))
@@ -84,7 +73,7 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
         throw new ApiHttpError(404, "USER_NOT_FOUND", "User record not found.");
       }
 
-      await writeAuditLog(deps.db, {
+      await writeAuditLog(globalRepo, {
         actorUserId: actor.userId,
         action: "user.gdpr_exported",
         targetType: "user",
@@ -99,29 +88,19 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
     app.delete("/api/v1/me", async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
 
-      const ownedMemberships = await deps.db
-        .select({
-          workspaceId: workspaceMembers.workspaceId,
-          workspaceSlug: workspaces.slug,
-        })
-        .from(workspaceMembers)
-        .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
-        .where(
-          and(
-            eq(workspaceMembers.userId, actor.userId),
-            eq(workspaceMembers.role, "agency_owner"),
-          ),
-        );
+      const ownedMemberships = (await listMembershipsForUser(deps.db, actor.userId)).filter(
+        (membership) => membership.role === "agency_owner",
+      );
 
       for (const owned of ownedMemberships) {
-        const allMembers = await deps.db
+        const allMembers = await repository
+          .systemScope(owned.workspaceId, "check owners before account deletion")
           .select({
             id: workspaceMembers.id,
             userId: workspaceMembers.userId,
             role: workspaceMembers.role,
           })
-          .from(workspaceMembers)
-          .where(eq(workspaceMembers.workspaceId, owned.workspaceId));
+          .from(workspaceMembers);
 
         const otherOwners = allMembers.filter(
           (m) => m.role === "agency_owner" && m.userId !== actor.userId,
@@ -148,7 +127,7 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
     app.get("/api/v1/me/consents", async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
 
-      const consents = await deps.db
+      const consents = await globalRepo
         .select()
         .from(consentRecords)
         .where(eq(consentRecords.userId, actor.userId))
@@ -186,14 +165,14 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
 
       let workspaceId: string | null = null;
       if (slugCandidate) {
-        const ws = await getWorkspaceBySlug(deps.db, slugCandidate);
-        workspaceId = ws?.id ?? null;
+        const ws = await findWorkspaceBySlug(deps.db, slugCandidate);
+        workspaceId = ws?.workspaceId ?? null;
       }
 
       const ipAddress = getClientIp(request);
       const userAgent = getUserAgent(request);
 
-      const [record] = await deps.db
+      const [record] = await globalRepo
         .insert(consentRecords)
         .values({
           id: generateId(),
@@ -207,7 +186,7 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
         })
         .returning();
 
-      await writeAuditLog(deps.db, {
+      await writeAuditLog(globalRepo, {
         workspaceId,
         actorUserId: actor.userId,
         action: "user.consent_recorded",
@@ -266,20 +245,18 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
       async (request) => {
         const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
         const targetSlug = request.body.targetSlug.trim().toLowerCase();
-        const ws = await getWorkspaceBySlug(deps.db, targetSlug);
+        const ws = await findWorkspaceBySlug(deps.db, targetSlug);
         if (!ws) {
           throw new ApiHttpError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
         }
 
         if (!actor.isPlatformAdmin) {
-          const [member] = await deps.db
+          const [member] = await repository
+            .systemScope(ws.workspaceId, "check membership for session handoff")
             .select({ id: workspaceMembers.id })
             .from(workspaceMembers)
             .where(
-              and(
-                eq(workspaceMembers.workspaceId, ws.id),
-                eq(workspaceMembers.userId, actor.userId),
-              ),
+              eq(workspaceMembers.userId, actor.userId),
             )
             .limit(1);
           if (!member) {

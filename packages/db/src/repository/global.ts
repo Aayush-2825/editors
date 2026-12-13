@@ -5,6 +5,8 @@
 import { getTableName } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import type { Database } from "../client.js";
+import { workspaces } from "../schema/tables.js";
+import { createRepository, type ScopedRepository } from "./scoped.js";
 import { createQueries, type Executor, type Queries, type ScopePolicy } from "./queries.js";
 import { tenancyOf, TenantScopeError } from "./tenancy.js";
 
@@ -37,4 +39,23 @@ function build(executor: Executor & Pick<Database, "transaction">): GlobalReposi
 
 export function createGlobalRepo(db: Database): GlobalRepository {
   return build(db);
+}
+
+/**
+ * Creates a workspace and, in the same transaction, the first rows inside it.
+ * The one case a scope cannot cover: its workspace does not exist yet.
+ */
+export function provisionWorkspace<T>(
+  db: Database,
+  workspace: typeof workspaces.$inferInsert,
+  work: (tx: ScopedRepository, created: typeof workspaces.$inferSelect) => Promise<T>,
+): Promise<T> {
+  return db.transaction(async (tx) => {
+    const [created] = await tx.insert(workspaces).values(workspace).returning();
+    const scope = createRepository(tx as unknown as Database).systemScope(
+      created!.id,
+      "provision workspace",
+    );
+    return work(scope, created!);
+  });
 }
