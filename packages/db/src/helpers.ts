@@ -1,5 +1,6 @@
 import type { ScopedRepository } from "./repository/scoped.js";
 import {
+  isWorkspaceReadable,
   type GdprDeleteResult,
   type GdprExportPayload,
   type WorkspaceRole,
@@ -64,7 +65,7 @@ export async function getWorkspaceBySlug(handle: Database, slug: string) {
 export async function isWorkspaceSlugActive(handle: Database, slug: string): Promise<boolean> {
   const workspace = await getWorkspaceBySlug(handle, slug);
   if (!workspace) return false;
-  return workspace.status === "active" || workspace.status === "read_only";
+  return isWorkspaceReadable(workspace.status);
 }
 
 export interface ResolveTenantContextInput {

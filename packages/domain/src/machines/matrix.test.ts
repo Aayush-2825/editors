@@ -135,6 +135,7 @@ describe("read-only allowlist (§5.7)", () => {
         "notification.mark_read",
         "notification.mark_unread",
         "shareLink.revoke",
+        "workspaceBilling.admin_lock",
         "workspaceBilling.lock",
         "workspaceBilling.mark_past_due",
         "workspaceBilling.record_payment",

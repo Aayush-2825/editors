@@ -9,6 +9,13 @@ export * from "./helpers.js";
 export { createDb, type Database, type DbClientHandle } from "./handle.js";
 export * from "./repository/scoped.js";
 export { TenantScopeError } from "./repository/tenancy.js";
+export {
+  StaleRowError,
+  type UpdateVersioned,
+  type VersionedSet,
+  type VersionedTable,
+  type VersionedUpdate,
+} from "./repository/versioned.js";
 export type { Queries, ScopedInsert } from "./repository/queries.js";
 export {
   and,

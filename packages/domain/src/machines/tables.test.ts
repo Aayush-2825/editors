@@ -129,6 +129,7 @@ describe("transition tables", () => {
         "past_due -> suspended : suspend [platform_admin]",
         "read_only -> suspended : suspend [platform_admin]",
         "suspended -> active : unsuspend [platform_admin]",
+        "active -> read_only : admin_lock [platform_admin]",
       ]),
     );
   });
@@ -142,5 +143,6 @@ describe("transition tables", () => {
     expect(audited(MACHINES.reviewRequest, "amend_reviewers")).toBe(true);
     expect(audited(MACHINES.payoutRequest, "approve")).toBe(true);
     expect(audited(MACHINES.payoutRequest, "mark_paid")).toBe(true);
+    expect(audited(MACHINES.workspaceBilling, "admin_lock")).toBe(true);
   });
 });

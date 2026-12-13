@@ -1,6 +1,8 @@
 import {
   DEFAULT_BURST_PERCENT,
   DEFAULT_STORAGE_QUOTA_BYTES,
+  PAYOUT_REQUEST_STATUSES,
+  WORKSPACE_STATUSES,
   type AccessRequestStatus,
   type ConsentType,
   type CustomFieldType,
@@ -40,6 +42,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -48,6 +51,19 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+
+/**
+ * Optimistic locking and per-resource event order (ARCHITECTURE §6.6) for every
+ * stateful table. Only `updateVersioned` in the scoped repository bumps them.
+ */
+const versionColumns = () => ({
+  rowVersion: integer("row_version").notNull().default(0),
+  eventSeq: integer("event_seq").notNull().default(0),
+});
+
+/** `column IN (...)` over a shared status list, so the database and the domain agree. */
+const oneOf = (values: readonly string[]) =>
+  sql.raw(values.map((value) => `'${value.replace(/'/g, "''")}'`).join(", "));
 
 export const DEFAULT_PLAN_CONFIG: WorkspacePlanConfig = {
   tierName: "standard",
@@ -169,10 +185,14 @@ export const workspaces = pgTable(
       .notNull()
       .default("pending"),
     payoutsEnabled: boolean("payouts_enabled").notNull().default(false),
+    ...versionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index("workspaces_status_idx").on(table.status)],
+  (table) => [
+    index("workspaces_status_idx").on(table.status),
+    check("workspaces_status_check", sql`${table.status} IN (${oneOf(WORKSPACE_STATUSES)})`),
+  ],
 );
 
 export const clients = pgTable(
@@ -429,6 +449,7 @@ export const tasks = pgTable(
     priority: text("priority").$type<TaskPriority>().notNull().default("medium"),
     dueAt: timestamp("due_at", { withTimezone: true }),
     position: integer("position").notNull().default(0),
+    ...versionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -580,6 +601,7 @@ export const videoAssets = pgTable(
       onDelete: "set null",
     }),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    ...versionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -629,6 +651,7 @@ export const videoVersions = pgTable(
       onDelete: "set null",
     }),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    ...versionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -809,6 +832,7 @@ export const shareLinks = pgTable(
     createdById: text("created_by_id").references(() => users.id, {
       onDelete: "set null",
     }),
+    ...versionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -908,6 +932,9 @@ export const payoutRequests = pgTable(
       onDelete: "set null",
     }),
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    /** D13: settled by the requester as the workspace's only owner (audited). */
+    selfSettled: boolean("self_settled").notNull().default(false),
+    ...versionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -916,6 +943,10 @@ export const payoutRequests = pgTable(
       table.workspaceId,
       table.editorUserId,
       table.status,
+    ),
+    check(
+      "payout_requests_status_check",
+      sql`${table.status} IN (${oneOf(PAYOUT_REQUEST_STATUSES)})`,
     ),
   ],
 );

@@ -66,6 +66,13 @@ export type TransitionInput<S extends string, C extends string, Ctx> = {
   readonly actor: Actor;
 } & (undefined extends Ctx ? { readonly context?: Ctx } : { readonly context: Ctx });
 
+/** A request that names the target state rather than the command (Kanban drop, status select). */
+export type TransitionToInput<S extends string, Ctx> = {
+  readonly from: S;
+  readonly to: S;
+  readonly actor: Actor;
+} & (undefined extends Ctx ? { readonly context?: Ctx } : { readonly context: Ctx });
+
 export interface TransitionResult<S extends string, C extends string> {
   readonly from: S;
   readonly to: S;
@@ -82,6 +89,13 @@ export interface Machine<S extends string, C extends string, Ctx> {
   readonly transitions: readonly Transition<S, C, Ctx>[];
   /** Applies one command, or throws `InvalidTransitionError` / `SystemTransitionError`. */
   transition(input: TransitionInput<S, C, Ctx>): TransitionResult<S, C>;
+  /**
+   * Applies the row that moves `from` to `to`:
+   * - a row this actor may run → `transition()` with that row's command;
+   * - only system rows, asked by a person → `SystemTransitionError` (with the row's `flow`);
+   * - no row → `InvalidTransitionError` with `command: "move"` and `to`.
+   */
+  transitionTo(input: TransitionToInput<S, Ctx>): TransitionResult<S, C>;
   /** Commands this actor may run from `state`, sorted. Guards are not evaluated. */
   allowedCommands(state: S, actor: Actor): C[];
   /** Rows that move `from` to `to` (Kanban maps a column drop to a command this way). */
@@ -237,6 +251,31 @@ export function defineMachine<S extends string, C extends string, Ctx = undefine
         if (verdict.effects?.length) effects = [...new Set([...effects, ...verdict.effects])];
       }
       return { from, to: row.to, command, effects };
+    },
+
+    transitionTo(input) {
+      const { from, to, actor } = input;
+      const context = (input as { context?: Ctx }).context;
+      const candidates = rows.filter((row) => row.from === from && row.to === to);
+      const details = { machine: name, from, to, allowed: allowedCommands(from, actor) };
+
+      if (candidates.length === 0) throw new InvalidTransitionError({ ...details, command: "move" });
+
+      const runnable = candidates.find((row) => actorMatches(actor, row.actors));
+      if (runnable) {
+        return machine.transition({ from, command: runnable.command, actor, context } as TransitionInput<
+          S,
+          C,
+          Ctx
+        >);
+      }
+
+      const [first] = candidates as [Transition<S, C, Ctx>, ...Transition<S, C, Ctx>[]];
+      const command = candidates.length === 1 ? first.command : "move";
+      if (actor.kind === "user" && candidates.every((row) => sameMembers(row.actors, ["system"]))) {
+        throw new SystemTransitionError({ ...details, command: first.command, flow: first.flow });
+      }
+      throw new InvalidTransitionError({ ...details, command, reason: "actor_not_allowed" });
     },
 
     allowedCommands,

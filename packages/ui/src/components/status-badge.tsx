@@ -4,6 +4,7 @@ import { cn } from "../lib/utils";
 
 export type StudioStatusKind =
   | "active"
+  | "past_due"
   | "read_only"
   | "suspended"
   | "pending"
@@ -25,6 +26,11 @@ const STATUS_META: Record<
     label: "Active",
     variant: "success",
     dotClass: "bg-studio-success",
+  },
+  past_due: {
+    label: "Past due",
+    variant: "warning",
+    dotClass: "bg-studio-warning",
   },
   read_only: {
     label: "Read-only",

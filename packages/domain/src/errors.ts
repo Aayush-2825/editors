@@ -13,7 +13,13 @@ export abstract class DomainError extends Error {
 export interface InvalidTransitionDetails {
   readonly machine: string;
   readonly from: string;
+  /**
+   * The command asked for. A request that names a target state instead
+   * (`transitionTo`, a Kanban drop) and matches no row uses `"move"`.
+   */
   readonly command: string;
+  /** The target state, when the request named one. */
+  readonly to?: string;
   /** Commands this actor may run from `from`, sorted. Guards are not evaluated. */
   readonly allowed: readonly string[];
   /** Set when a guard refused the transition, or the actor is not in the row. */
@@ -26,18 +32,21 @@ export class InvalidTransitionError extends DomainError {
   readonly machine: string;
   readonly from: string;
   readonly command: string;
+  readonly to: string | undefined;
   readonly allowed: readonly string[];
   readonly reason: string | undefined;
 
   constructor(details: InvalidTransitionDetails) {
     super(
       `${details.machine}: "${details.command}" is not allowed from "${details.from}"` +
+        (details.to !== undefined ? ` to "${details.to}"` : "") +
         (details.reason ? ` (${details.reason})` : ""),
     );
     this.name = "InvalidTransitionError";
     this.machine = details.machine;
     this.from = details.from;
     this.command = details.command;
+    this.to = details.to;
     this.allowed = details.allowed;
     this.reason = details.reason;
   }

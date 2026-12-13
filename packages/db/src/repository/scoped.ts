@@ -4,6 +4,7 @@ import type { Database as RawDatabase } from "../client.js";
 import { rawDatabase, type Database } from "../handle.js";
 import { createQueries, type Executor, type Queries, type ScopePolicy } from "./queries.js";
 import { tenancyOf, tenantPredicate, TenantScopeError } from "./tenancy.js";
+import { createUpdateVersioned, type UpdateVersioned } from "./versioned.js";
 
 export interface ScopeContext {
   workspaceId: string;
@@ -11,6 +12,12 @@ export interface ScopeContext {
 
 export interface ScopedRepository extends Queries {
   readonly workspaceId: string;
+  /**
+   * State change with optimistic locking (§6.6): bumps `row_version` and
+   * `event_seq`, or throws `StaleRowError` when the row is not at
+   * `expectedRowVersion` in this workspace.
+   */
+  updateVersioned: UpdateVersioned;
   /** Runs `work` in one transaction with the same workspace scope. */
   transaction: <T>(work: (tx: ScopedRepository) => Promise<T>) => Promise<T>;
 }
@@ -57,9 +64,11 @@ function buildScope(
   executor: Executor & Pick<RawDatabase, "transaction">,
   workspaceId: string,
 ): ScopedRepository {
+  const queries = createQueries(executor, scopePolicy(workspaceId));
   return {
     workspaceId,
-    ...createQueries(executor, scopePolicy(workspaceId)),
+    ...queries,
+    updateVersioned: createUpdateVersioned(queries),
     transaction: (work) => executor.transaction((tx) => work(buildScope(tx, workspaceId))),
   };
 }

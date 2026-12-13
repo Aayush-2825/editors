@@ -4,6 +4,7 @@ import { InvalidTransitionError } from "../errors.js";
 import {
   WORKSPACE_BILLING_STATES,
   isBillingWritable,
+  overdueLockPath,
   workspaceBillingMachine,
 } from "./workspace-billing.js";
 
@@ -51,6 +52,63 @@ describe("workspace billing", () => {
   it("workspace members cannot change billing state", () => {
     for (const state of WORKSPACE_BILLING_STATES) {
       expect(workspaceBillingMachine.allowedCommands(state, owner)).toEqual([]);
+    }
+  });
+
+  it("admin_lock locks an active workspace directly, platform admin only, with a reason", () => {
+    expect(
+      workspaceBillingMachine.transition({
+        from: "active",
+        command: "admin_lock",
+        actor: admin,
+        context: { reason: "Chargeback" },
+      }),
+    ).toEqual({ from: "active", to: "read_only", command: "admin_lock", effects: ["audit"] });
+
+    for (const context of [undefined, {}, { reason: "   " }]) {
+      expect(() =>
+        workspaceBillingMachine.transition({ from: "active", command: "admin_lock", actor: admin, context }),
+      ).toThrow(expect.objectContaining({ code: "INVALID_TRANSITION", reason: "reason_required" }));
+    }
+    for (const actor of [SYSTEM_ACTOR, owner]) {
+      expect(() =>
+        workspaceBillingMachine.transition({
+          from: "active",
+          command: "admin_lock",
+          actor,
+          context: { reason: "Chargeback" },
+        }),
+      ).toThrow(expect.objectContaining({ code: "INVALID_TRANSITION", reason: "actor_not_allowed" }));
+    }
+    for (const from of ["past_due", "read_only", "suspended"] as const) {
+      expect(workspaceBillingMachine.allowedCommands(from, admin)).not.toContain("admin_lock");
+    }
+  });
+
+  it("the platform console reaches read_only from active in one step only through admin_lock", () => {
+    expect(
+      workspaceBillingMachine.transitionTo({ from: "active", to: "read_only", actor: admin, context: { reason: "x" } })
+        .command,
+    ).toBe("admin_lock");
+    expect(() =>
+      workspaceBillingMachine.transitionTo({ from: "active", to: "read_only", actor: SYSTEM_ACTOR }),
+    ).toThrow(expect.objectContaining({ code: "INVALID_TRANSITION", reason: "actor_not_allowed" }));
+  });
+
+  it("overdueLockPath walks the system to read_only in audited steps", () => {
+    expect(overdueLockPath("active")).toEqual(["mark_past_due", "lock"]);
+    expect(overdueLockPath("past_due")).toEqual(["lock"]);
+    expect(overdueLockPath("read_only")).toEqual([]);
+    expect(overdueLockPath("suspended")).toEqual([]);
+
+    for (const start of WORKSPACE_BILLING_STATES) {
+      let state = start;
+      for (const command of overdueLockPath(start)) {
+        const result = workspaceBillingMachine.transition({ from: state, command, actor: SYSTEM_ACTOR });
+        expect(result.effects).toContain("audit");
+        state = result.to;
+      }
+      expect(state).toBe(start === "active" || start === "past_due" ? "read_only" : start);
     }
   });
 });
