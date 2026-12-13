@@ -353,6 +353,10 @@ function getHeaderFromContext(
   return ctx?.headers?.get(name) ?? ctx?.request?.headers.get(name) ?? null;
 }
 
+interface VerificationContext {
+  revokeUnprovenAccess: (userId: string, request: Request | undefined) => Promise<void>;
+}
+
 export function createAuth(options: CreateAuthOptions) {
   const {
     db,
@@ -398,7 +402,11 @@ export function createAuth(options: CreateAuthOptions) {
     configuredSocialProviders.google || configuredSocialProviders.github,
   );
 
-  return betterAuth({
+  // The verification hook below needs the finished instance; TypeScript cannot
+  // infer `auth` from options that refer back to it.
+  const verification: { context?: VerificationContext } = {};
+
+  const auth = betterAuth({
     appName,
     baseURL,
     secret,
@@ -487,6 +495,17 @@ export function createAuth(options: CreateAuthOptions) {
         enabled: true,
         maxAge: 60 * 5,
         strategy: "compact",
+        // A cookie cached while the account was unverified stops being trusted
+        // once it is verified, so sessions removed at that point die at once.
+        version: async (_session, user) => {
+          if (user.emailVerified) return "1";
+          const [row] = await db
+            .select({ emailVerified: users.emailVerified })
+            .from(users)
+            .where(eq(users.id, user.id))
+            .limit(1);
+          return row?.emailVerified ? "2" : "1";
+        },
       },
     },
     account: {
@@ -532,6 +551,12 @@ export function createAuth(options: CreateAuthOptions) {
       sendOnSignUp: true,
       sendOnSignIn: false,
       autoSignInAfterVerification: true,
+      // Public sign-up lets anyone create an account for an invited address. If
+      // the mailbox owner verifies it from a browser that is not signed in to
+      // that account, whoever created it loses the password and sessions.
+      beforeEmailVerification: async (user, request) => {
+        await verification.context!.revokeUnprovenAccess(user.id, request);
+      },
       sendVerificationEmail: async ({ user, url, token }, request) => {
         const rewrittenUrl = await rewriteAuthUrlToPlatformOrigin(
           url,
@@ -974,6 +999,26 @@ export function createAuth(options: CreateAuthOptions) {
       },
     },
   });
+
+  verification.context = {
+    async revokeUnprovenAccess(userId, request) {
+      const current = request
+        ? await auth.api.getSession({
+            headers: request.headers,
+            query: { disableCookieCache: true },
+          })
+        : null;
+      if (current?.user.id === userId) return;
+
+      const { internalAdapter } = await auth.$context;
+      for (const account of await internalAdapter.findAccounts(userId)) {
+        await internalAdapter.deleteAccount(account.id);
+      }
+      await internalAdapter.deleteUserSessions(userId);
+    },
+  };
+
+  return auth;
 }
 
 export type AppAuth = ReturnType<typeof createAuth>;

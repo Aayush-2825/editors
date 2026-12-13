@@ -123,6 +123,15 @@ export function createInvitationRoutes(deps: InvitationRoutesDeps): FastifyPlugi
             "Signed-in account email does not match this invitation.",
           );
         }
+        // Anyone holding the invite link can read its email and sign up with it,
+        // so a matching address proves nothing until the mailbox is verified.
+        if (!actor.emailVerified) {
+          throw new ApiHttpError(
+            403,
+            "EMAIL_UNVERIFIED",
+            "Verify your email address before accepting this invitation.",
+          );
+        }
 
         const ipAddress = getClientIp(request);
         const userAgent = getUserAgent(request);

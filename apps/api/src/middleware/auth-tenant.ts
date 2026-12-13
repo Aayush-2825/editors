@@ -18,6 +18,7 @@ import { ApiHttpError } from "../lib/errors.js";
 export interface AuthenticatedActor {
   userId: string;
   email: string;
+  emailVerified: boolean;
   name: string;
   isPlatformAdmin: boolean;
   twoFactorEnabled: boolean;
@@ -74,6 +75,7 @@ export async function requireAuthenticatedActor(
       isPlatformAdmin: users.isPlatformAdmin,
       twoFactorEnabled: users.twoFactorEnabled,
       deletedAt: users.deletedAt,
+      emailVerified: users.emailVerified,
     })
     .from(users)
     .where(eq(users.id, sessionResult.user.id))
@@ -92,6 +94,7 @@ export async function requireAuthenticatedActor(
   return {
     userId: userRow.id,
     email: userRow.email,
+    emailVerified: userRow.emailVerified,
     name: userRow.name,
     isPlatformAdmin: userRow.isPlatformAdmin,
     twoFactorEnabled: userRow.twoFactorEnabled,
