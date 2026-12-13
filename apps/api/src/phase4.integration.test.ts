@@ -69,7 +69,6 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
   let reviewerCookies = "";
   let editorUserId = "";
   let inProgressStatusId = "";
-  let changesRequestedStatusId = "";
   let approvedStatusId = "";
 
   beforeAll(async () => {
@@ -233,9 +232,6 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
         isDefault: tpl.isDefault,
       });
       if (tpl.systemCategory === "in_progress") inProgressStatusId = id;
-      if (tpl.systemCategory === "changes_requested") {
-        changesRequestedStatusId = id;
-      }
       if (tpl.systemCategory === "approved") approvedStatusId = id;
     }
 
