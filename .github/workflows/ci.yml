@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [phase-4.5/setup]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: agency_workspace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d agency_workspace"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://postgres:ci_only_password@localhost:5432/agency_workspace
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Version comes from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm check-types
+
+      - run: pnpm lint
+
+      - name: Build packages under test
+        run: pnpm turbo run build --filter=@repo/db... --filter=@repo/domain...
+
+      - name: Migrate the test database
+        run: pnpm --filter @repo/db db:migrate:run
+
+      # pnpm, not turbo: turbo's strict env mode would drop DATABASE_URL.
+      - name: Unit tests
+        run: pnpm --filter @repo/db --filter @repo/domain --filter @repo/eslint-config test

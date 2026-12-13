@@ -14,7 +14,7 @@ describe("MarketingLanding", () => {
 
     expect(
       screen.getByRole("heading", {
-        name: "One project. Every decision, in context.",
+        name: "Run your video-editing agency from brief to final delivery.",
       }),
     ).toBeTruthy();
     expect(screen.getByText("Sample project · synthetic data")).toBeTruthy();

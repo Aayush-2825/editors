@@ -51,9 +51,14 @@ export function ChatRealtimeProvider({
       withCredentials: true,
       auth: { workspaceSlug },
     });
-    setSocket(client);
-    setConnectionState("connecting");
-    setConnectionError(null);
+    // Publish the new client after the effect body; socket events arrive later still.
+    let disposed = false;
+    queueMicrotask(() => {
+      if (disposed) return;
+      setSocket(client);
+      setConnectionState("connecting");
+      setConnectionError(null);
+    });
 
     const joinRoom = (channelId: string) => {
       if (
@@ -134,6 +139,7 @@ export function ChatRealtimeProvider({
     client.on("chat:error", handleChatError);
 
     return () => {
+      disposed = true;
       client.off("connect", handleConnect);
       client.off("disconnect", handleDisconnect);
       client.off("connect_error", handleConnectError);

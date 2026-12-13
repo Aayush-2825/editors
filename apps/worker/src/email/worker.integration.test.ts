@@ -6,7 +6,8 @@ import { EMAIL_QUEUE_NAME, type EmailJobPayload } from "./types.js";
 import { createEmailWorker } from "./worker.js";
 
 const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
-const SMTP_HOST = process.env.SMTP_HOST ?? "localhost";
+// An IP, not "localhost": nodemailer resolves names over DNS, which can time out locally.
+const SMTP_HOST = process.env.SMTP_HOST ?? "127.0.0.1";
 const SMTP_PORT = Number(process.env.SMTP_PORT ?? 1025);
 const MAILPIT_API_URL = process.env.MAILPIT_API_URL ?? "http://localhost:8025";
 
