@@ -9,6 +9,7 @@ import {
   consentTypeSchema,
   DEFAULT_BURST_PERCENT,
   DEFAULT_STORAGE_QUOTA_BYTES,
+  expectedRowVersionSchema,
   invitationStatusSchema,
   setupFeeStatusSchema,
   workspaceStatusSchema,
@@ -38,6 +39,8 @@ export type CreateWorkspaceInput = z.infer<typeof createWorkspaceSchema>;
 
 export const updateWorkspaceStatusSchema = z.object({
   status: workspaceStatusSchema,
+  expectedRowVersion: expectedRowVersionSchema,
+  /** Required for a direct lock (`admin_lock`); audited for every change. */
   reason: z.string().trim().max(500).optional(),
 });
 

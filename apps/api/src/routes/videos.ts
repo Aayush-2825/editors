@@ -4,6 +4,7 @@ import {
   requireWorkspaceMember,
   type AppAuth,
 } from "@repo/auth";
+import { InvalidTransitionError, StaleResourceError, SYSTEM_ACTOR } from "@repo/domain";
 import {
   and,
   asc,
@@ -16,6 +17,7 @@ import {
   isNull,
   projects,
   tasks,
+  workflowStatuses,
   uploadReservations,
   users,
   videoAnnotations,
@@ -32,7 +34,6 @@ import {
 import {
   canDeleteVideoAsset,
   canManageProjectsAndWorkflow,
-  canTransitionTaskCategory,
   canUploadVideoAsset,
   completeVideoUploadSchema,
   createVideoCommentSchema,
@@ -53,6 +54,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
+import { statusForCategory, tasks as taskCommands } from "../commands/index.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
   getClientIp,
@@ -1388,69 +1390,57 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             ctx.isPlatformAdmin;
 
           if (actorMayMoveTask) {
-            const statuses = await ensureWorkspaceWorkflowStatuses(
-              repo,
-            );
-            const targetStatus = statuses.find(
-              (status) => status.systemCategory === targetCategory,
-            );
+            await ensureWorkspaceWorkflowStatuses(repo);
             const [linkedTask] = await repo
               .select({
                 id: tasks.id,
                 statusId: tasks.statusId,
+                rowVersion: tasks.rowVersion,
+                category: workflowStatuses.systemCategory,
               })
               .from(tasks)
-              .where(
-                and(
-                  eq(tasks.id, row.asset.taskId),
-                  eq(tasks.workspaceId, ctx.workspaceId),
-                ),
-              )
+              .innerJoin(workflowStatuses, eq(tasks.statusId, workflowStatuses.id))
+              .where(eq(tasks.id, row.asset.taskId))
               .limit(1);
 
-            const currentStatus = statuses.find(
-              (status) => status.id === linkedTask?.statusId,
-            );
+            const targetStatusId = linkedTask
+              ? await statusForCategory(
+                  repo,
+                  { statusId: linkedTask.statusId, category: linkedTask.category },
+                  targetCategory,
+                )
+              : null;
 
-            if (
-              linkedTask &&
-              targetStatus &&
-              currentStatus &&
-              currentStatus.id !== targetStatus.id &&
-              canTransitionTaskCategory(
-                ctx.role,
-                currentStatus.systemCategory,
-                targetStatus.systemCategory,
-                // A client reviewer cannot edit tasks directly, but their
-                // approval is the authoritative business decision and moves
-                // the linked task through the workflow.
-                ctx.isPlatformAdmin || ctx.role === "client_reviewer",
-              )
-            ) {
-              await repo
-                .update(tasks)
-                .set({
-                  statusId: targetStatus.id,
-                  updatedAt: new Date(),
-                })
-                .where(eq(tasks.id, linkedTask.id));
-
-              await repo.insert(auditLogs).values({
-                id: generateId(),
-                workspaceId: ctx.workspaceId,
-                actorUserId: actor.userId,
-                action: `task.status_changed_from_review`,
-                targetType: "task",
-                targetId: linkedTask.id,
-                ipAddress: getClientIp(request),
-                userAgent: getUserAgent(request),
-                metadata: {
-                  fromStatus: currentStatus.systemCategory,
-                  toStatus: targetStatus.systemCategory,
-                  decision: request.body.decision,
-                  versionId: row.version.id,
-                },
-              });
+            if (linkedTask && targetStatusId) {
+              // The decision is a system move (§4.3): the task machine decides,
+              // and a move it does not allow is skipped, as before. There are no
+              // review requests until A4, so none is counted as open.
+              try {
+                await taskCommands.transition(repo, {
+                  taskId: linkedTask.id,
+                  toStatusId: targetStatusId,
+                  expectedRowVersion: linkedTask.rowVersion,
+                  actor: SYSTEM_ACTOR,
+                  workspaceStatus: ctx.workspaceStatus,
+                  otherOpenRequests: 0,
+                  audit: {
+                    actorUserId: actor.userId,
+                    ipAddress: getClientIp(request),
+                    userAgent: getUserAgent(request),
+                    action: "task.status_changed_from_review",
+                    metadata: {
+                      fromStatus: linkedTask.category,
+                      toStatus: targetCategory,
+                      decision: request.body.decision,
+                      versionId: row.version.id,
+                    },
+                  },
+                });
+              } catch (error) {
+                if (!(error instanceof InvalidTransitionError || error instanceof StaleResourceError)) {
+                  throw error;
+                }
+              }
             }
           }
         }

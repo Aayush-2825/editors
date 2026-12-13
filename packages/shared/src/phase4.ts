@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { WorkspaceRole } from "./roles.js";
+import { expectedRowVersionSchema } from "./statuses.js";
 
 export const DEFAULT_INACTIVITY_BUSINESS_HOURS = 48;
 
@@ -209,6 +210,7 @@ export type CreatePayoutRequestInput = z.infer<
 
 export const reviewPayoutRequestSchema = z.object({
   status: z.enum(["approved", "paid", "rejected"]),
+  expectedRowVersion: expectedRowVersionSchema,
   externalReference: z.string().trim().max(160).optional(),
   note: z.string().trim().max(500).optional(),
 });

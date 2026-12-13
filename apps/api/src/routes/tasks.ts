@@ -1,15 +1,15 @@
 import {
   requireActiveWritableWorkspace,
   requireWorkspaceMember,
+  resolveActorClasses,
   type AppAuth,
 } from "@repo/auth";
+import { userActor } from "@repo/domain";
 import {
   and,
   asc,
   auditLogs,
   desc,
-  editorCompensationProfiles,
-  editorLedgerEntries,
   eq,
   generateId,
   ilike,
@@ -20,7 +20,6 @@ import {
   users,
   workflowStatuses,
   workspaceMembers,
-  workspaces,
   createRepository,
   type Database,
   maxOr,
@@ -40,6 +39,7 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { tasks as taskCommands } from "../commands/index.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
   getClientIp,
@@ -136,56 +136,6 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
     return conditions;
   }
 
-  async function accrueEditorEarningIfApproved(
-    workspaceId: string,
-    task: {
-      id: string;
-      projectId: string;
-      title: string;
-      assigneeId: string | null;
-    },
-    toCategory: string,
-    actorUserId: string,
-  ) {
-    if (toCategory !== "approved" || !task.assigneeId) return;
-    const repo = repository.scoped({ workspaceId });
-
-    const [ws] = await repo
-      .select({ payoutsEnabled: workspaces.payoutsEnabled })
-      .from(workspaces)
-      .where(eq(workspaces.id, workspaceId))
-      .limit(1);
-    if (!ws?.payoutsEnabled) return;
-
-    const [prof] = await repo
-      .select()
-      .from(editorCompensationProfiles)
-      .where(
-        and(
-          eq(editorCompensationProfiles.workspaceId, workspaceId),
-          eq(editorCompensationProfiles.userId, task.assigneeId),
-        ),
-      )
-      .limit(1);
-    if (!prof || prof.rateCents <= 0) return;
-
-    await repo
-      .insert(editorLedgerEntries)
-      .values({
-        id: generateId(),
-        workspaceId,
-        editorUserId: task.assigneeId,
-        projectId: task.projectId,
-        taskId: task.id,
-        entryType: "earning",
-        amountCents: prof.rateCents,
-        currency: prof.currency,
-        note: `Approved: ${task.title}`,
-        createdById: actorUserId,
-      })
-      .onConflictDoNothing();
-  }
-
   return async (app) => {
     app.get(
       "/api/v1/workspace/tasks",
@@ -235,6 +185,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
             priority: tasks.priority,
             dueAt: tasks.dueAt,
             position: tasks.position,
+            rowVersion: tasks.rowVersion,
             createdAt: tasks.createdAt,
             updatedAt: tasks.updatedAt,
           })
@@ -339,6 +290,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
                 priority: tasks.priority,
                 dueAt: tasks.dueAt,
                 position: tasks.position,
+                rowVersion: tasks.rowVersion,
                 createdAt: tasks.createdAt,
                 updatedAt: tasks.updatedAt,
               })
@@ -558,73 +510,50 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
         }
 
-        let nextStatusId = existing.task.statusId;
-        let nextCategory = existing.fromCategory;
-        if (
-          request.body.statusId &&
-          request.body.statusId !== existing.task.statusId
-        ) {
-          const [targetStatus] = await repo
-            .select()
-            .from(workflowStatuses)
-            .where(
-              and(
-                eq(workflowStatuses.id, request.body.statusId),
-                eq(workflowStatuses.workspaceId, ctx.workspaceId),
-              ),
-            )
-            .limit(1);
-
-          if (!targetStatus) {
-            throw new ApiHttpError(
-              404,
-              "STATUS_NOT_FOUND",
-              "Workflow status not found in this workspace.",
-            );
-          }
-
-          if (
-            !canTransitionTaskCategory(
-              ctx.role,
-              existing.fromCategory,
-              targetStatus.systemCategory,
-              ctx.isPlatformAdmin,
-            )
-          ) {
-            throw new ApiHttpError(
-              403,
-              "WORKFLOW_TRANSITION_FORBIDDEN",
-              "Your role cannot move tasks into or out of approved, delivered, or archived states.",
-            );
-          }
-          nextStatusId = targetStatus.id;
-          nextCategory = targetStatus.systemCategory;
-        }
-
         if (request.body.assigneeId) {
           await assertValidAssignee(ctx.workspaceId, request.body.assigneeId);
+        }
+
+        const edits = {
+          ...(request.body.title !== undefined ? { title: request.body.title } : {}),
+          ...(request.body.description !== undefined
+            ? { description: request.body.description }
+            : {}),
+          ...(request.body.assigneeId !== undefined ? { assigneeId: request.body.assigneeId } : {}),
+          ...(request.body.priority !== undefined ? { priority: request.body.priority } : {}),
+          ...(request.body.dueAt !== undefined
+            ? { dueAt: request.body.dueAt ? new Date(request.body.dueAt) : null }
+            : {}),
+        };
+
+        // A status change is a state command (§4.3, §6.6); never accrues (D6).
+        if (request.body.statusId && request.body.statusId !== existing.task.statusId) {
+          const result = await taskCommands.transition(repo, {
+            taskId: existing.task.id,
+            toStatusId: request.body.statusId,
+            expectedRowVersion: request.body.expectedRowVersion!,
+            position: request.body.position,
+            reason: request.body.reason,
+            edits,
+            actor: userActor(
+              actor.userId,
+              resolveActorClasses(ctx, { assigneeId: existing.task.assigneeId }),
+            ),
+            workspaceStatus: ctx.workspaceStatus,
+            audit: {
+              actorUserId: actor.userId,
+              ipAddress: getClientIp(request),
+              userAgent: getUserAgent(request),
+              action: "task.updated",
+            },
+          });
+          return { task: result.task };
         }
 
         const [updated] = await repo
           .update(tasks)
           .set({
-            title: request.body.title ?? existing.task.title,
-            description:
-              request.body.description === undefined
-                ? existing.task.description
-                : request.body.description,
-            statusId: nextStatusId,
-            assigneeId:
-              request.body.assigneeId === undefined
-                ? existing.task.assigneeId
-                : request.body.assigneeId,
-            priority: request.body.priority ?? existing.task.priority,
-            dueAt:
-              request.body.dueAt === undefined
-                ? existing.task.dueAt
-                : request.body.dueAt
-                  ? new Date(request.body.dueAt)
-                  : null,
+            ...edits,
             position: request.body.position ?? existing.task.position,
             updatedAt: new Date(),
           })
@@ -636,13 +565,6 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           )
           .returning();
 
-        await accrueEditorEarningIfApproved(
-          ctx.workspaceId,
-          updated!,
-          nextCategory,
-          actor.userId,
-        );
-
         await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
@@ -652,7 +574,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           targetId: existing.task.id,
           ipAddress: getClientIp(request),
           userAgent: getUserAgent(request),
-          metadata: { statusId: nextStatusId },
+          metadata: { statusId: existing.task.statusId },
         });
 
         return { task: updated };
@@ -687,94 +609,31 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         }
 
         const [existing] = await repo
-          .select({
-            task: tasks,
-            fromCategory: workflowStatuses.systemCategory,
-          })
+          .select({ assigneeId: tasks.assigneeId })
           .from(tasks)
-          .innerJoin(workflowStatuses, eq(tasks.statusId, workflowStatuses.id))
-          .where(
-            and(
-              eq(tasks.id, request.params.taskId),
-              eq(tasks.workspaceId, ctx.workspaceId),
-            ),
-          )
+          .where(eq(tasks.id, request.params.taskId))
           .limit(1);
-
         if (!existing) {
           throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
         }
 
-        const [targetStatus] = await repo
-          .select()
-          .from(workflowStatuses)
-          .where(
-            and(
-              eq(workflowStatuses.id, request.body.statusId),
-              eq(workflowStatuses.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-
-        if (!targetStatus) {
-          throw new ApiHttpError(
-            404,
-            "STATUS_NOT_FOUND",
-            "Workflow status not found in this workspace.",
-          );
-        }
-
-        if (
-          !canTransitionTaskCategory(
-            ctx.role,
-            existing.fromCategory,
-            targetStatus.systemCategory,
-            ctx.isPlatformAdmin,
-          )
-        ) {
-          throw new ApiHttpError(
-            403,
-            "WORKFLOW_TRANSITION_FORBIDDEN",
-            "Your role cannot move tasks into or out of approved, delivered, or archived states.",
-          );
-        }
-
-        const [updated] = await repo
-          .update(tasks)
-          .set({
-            statusId: targetStatus.id,
-            position: request.body.position,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(tasks.id, existing.task.id),
-              eq(tasks.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .returning();
-
-        await accrueEditorEarningIfApproved(
-          ctx.workspaceId,
-          updated!,
-          targetStatus.systemCategory,
-          actor.userId,
-        );
-
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action: "task.moved",
-          targetType: "task",
-          targetId: existing.task.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            fromStatusId: existing.task.statusId,
-            toStatusId: targetStatus.id,
-            fromCategory: existing.fromCategory,
-            toCategory: targetStatus.systemCategory,
+        // §4.3, §6.6: a drop in the same column is a reorder (no version check);
+        // anything else is a versioned state command. Never accrues (D6).
+        const { task: updated } = await taskCommands.transition(repo, {
+          taskId: request.params.taskId,
+          toStatusId: request.body.statusId,
+          expectedRowVersion: request.body.expectedRowVersion,
+          position: request.body.position,
+          reason: request.body.reason,
+          actor: userActor(
+            actor.userId,
+            resolveActorClasses(ctx, { assigneeId: existing.assigneeId }),
+          ),
+          workspaceStatus: ctx.workspaceStatus,
+          audit: {
+            actorUserId: actor.userId,
+            ipAddress: getClientIp(request),
+            userAgent: getUserAgent(request),
           },
         });
 

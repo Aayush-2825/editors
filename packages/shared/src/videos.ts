@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { canManageProjectsAndWorkflow } from "./projects.js";
 import type { WorkspaceRole } from "./roles.js";
-import { BYTES_PER_GB } from "./statuses.js";
+import { BYTES_PER_GB, expectedRowVersionSchema } from "./statuses.js";
 
 /** Maximum single video upload size (20 GB decimal, matching R2 billing). */
 export const MAX_VIDEO_UPLOAD_BYTES = 20 * BYTES_PER_GB;
@@ -256,6 +256,11 @@ export const createShareLinkSchema = z.object({
   canComment: z.boolean().default(true),
   canApprove: z.boolean().default(true),
   canDownload: z.boolean().default(false),
+});
+
+/** `DELETE /share-links/:id` body: revoking is a state change (§6.6). */
+export const revokeShareLinkSchema = z.object({
+  expectedRowVersion: expectedRowVersionSchema,
 });
 
 export const guestSessionSchema = z.object({

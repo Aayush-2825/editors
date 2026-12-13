@@ -2,6 +2,7 @@ import { createAuth, createRedisClient } from "@repo/auth";
 import {
   clients,
   createDb,
+  editorLedgerEntries,
   eq,
   generateId,
   inArray,
@@ -68,7 +69,6 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
   let reviewerCookies = "";
   let editorUserId = "";
   let inProgressStatusId = "";
-  let changesRequestedStatusId = "";
   let approvedStatusId = "";
 
   beforeAll(async () => {
@@ -232,9 +232,6 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
         isDefault: tpl.isDefault,
       });
       if (tpl.systemCategory === "in_progress") inProgressStatusId = id;
-      if (tpl.systemCategory === "changes_requested") {
-        changesRequestedStatusId = id;
-      }
       if (tpl.systemCategory === "approved") approvedStatusId = id;
     }
 
@@ -279,7 +276,7 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
     await dbHandle.close();
   });
 
-  it("enforces workload RBAC, CSV formula escaping, idempotent payout accrual, tips, and concurrent payout locks", async () => {
+  it("enforces workload RBAC, CSV formula escaping, no earning on task moves (D6), tips, and concurrent payout locks", async () => {
     const ownerHeaders = {
       cookie: ownerCookies,
       "x-workspace-slug": workspaceSlug,
@@ -351,26 +348,34 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
     });
     expect(rateRes.statusCode).toBe(200);
 
-    // 5. Approve task -> accrues 5000 cents once; revision loop does NOT double-credit
-    const approve1 = await app.inject({
+    // 5. D6: earnings accrue only on final review approval (A8). Dragging to
+    //    approved is a system move: 409 SYSTEM_TRANSITION, and no earning.
+    const dragApprove = await app.inject({
       method: "POST",
       url: `/api/v1/workspace/tasks/${taskId}/move`,
       headers: ownerHeaders,
-      payload: { statusId: approvedStatusId, position: 0 },
+      payload: { statusId: approvedStatusId, position: 0, expectedRowVersion: 0 },
     });
-    expect(approve1.statusCode).toBe(200);
+    expect(dragApprove.statusCode).toBe(409);
+    expect(dragApprove.json()).toMatchObject({ code: "SYSTEM_TRANSITION" });
+    const dragEarnings = await dbHandle.db
+      .select({ id: editorLedgerEntries.id })
+      .from(editorLedgerEntries)
+      .where(eq(editorLedgerEntries.taskId, taskId));
+    expect(dragEarnings).toHaveLength(0);
 
-    await app.inject({
-      method: "POST",
-      url: `/api/v1/workspace/tasks/${taskId}/move`,
-      headers: ownerHeaders,
-      payload: { statusId: changesRequestedStatusId, position: 0 },
-    });
-    await app.inject({
-      method: "POST",
-      url: `/api/v1/workspace/tasks/${taskId}/move`,
-      headers: ownerHeaders,
-      payload: { statusId: approvedStatusId, position: 0 },
+    // Until A8 accrues on final approval, a fixture stands in for that earning
+    // so the balance and payout-lock checks below keep their meaning.
+    await dbHandle.db.insert(editorLedgerEntries).values({
+      id: generateId(),
+      workspaceId,
+      editorUserId,
+      projectId,
+      taskId,
+      entryType: "earning",
+      amountCents: 5000,
+      currency: "USD",
+      note: "Fixture: final approval earning (A8)",
     });
 
     // 6. Send a $25 (2500 cents) tip
@@ -527,4 +532,8 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
       (getLayout.json() as { isCustom: boolean }).isCustom,
     ).toBe(true);
   });
+
+  // D6: implemented by A8 (earnings accrue on final review approval only).
+  it.todo("earning created once on final approval");
+  it.todo("later approvals of newer versions do not pay again");
 });

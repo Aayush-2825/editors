@@ -1,5 +1,6 @@
 import { requireWorkspaceMember, type AppAuth } from "@repo/auth";
 import { getBillingProvider, verifyHmacSha256 } from "@repo/billing";
+import { overdueLockPath } from "@repo/domain";
 import {
   and,
   desc,
@@ -32,6 +33,7 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { workspaces as workspaceCommands } from "../commands/index.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
   requireAuthenticatedActor,
@@ -406,19 +408,17 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
             .set({ status: "overdue" })
             .where(eq(workspaceInvoices.id, inv.id));
         }
-        await repo
-          .update(workspaces)
-          .set({ status: "read_only", updatedAt: new Date() })
-          .where(eq(workspaces.id, ctx.workspaceId));
-
-        await writeAuditLog(repo, {
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action: "workspace.grace_read_only",
-          targetType: "workspace",
-          targetId: ctx.workspaceId,
-          metadata: { overdueCount: overdue.length },
-        });
+        // Stepped lock (§4.4): active → past_due → read_only, each step a
+        // versioned, audited system move in one transaction.
+        await workspaceCommands.runSystemBillingCommands(
+          repo,
+          (row) => overdueLockPath(row.status),
+          {
+            actorUserId: actor.userId,
+            action: "workspace.grace_read_only",
+            metadata: { overdueCount: overdue.length },
+          },
+        );
 
         await notifyWorkspaceOwners(ctx.workspaceId, {
           type: "payment_overdue",
@@ -497,13 +497,12 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
               .set({ status: "paid", paidAt: new Date() })
               .where(eq(workspaceInvoices.id, invoiceId));
           }
-          const restored = ws.status === "read_only";
-          if (restored) {
-            await repo
-              .update(workspaces)
-              .set({ status: "active", updatedAt: new Date() })
-              .where(eq(workspaces.id, workspaceId));
-          }
+          const { before } = await workspaceCommands.runSystemBillingCommands(
+            repo,
+            (row) => (row.status === "past_due" || row.status === "read_only" ? ["record_payment"] : []),
+            { actorUserId: null, action: "workspace.payment_recorded", metadata: { eventId } },
+          );
+          const restored = before.status === "read_only";
           await notifyWorkspaceOwners(workspaceId, {
             type: "billing",
             title: restored
@@ -520,6 +519,12 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
             .update(workspaceInvoices)
             .set({ status: "overdue" })
             .where(eq(workspaceInvoices.id, invoiceId));
+          // Stays writable while past due; the grace check locks it later.
+          await workspaceCommands.runSystemBillingCommands(
+            repo,
+            (row) => (row.status === "active" ? ["mark_past_due"] : []),
+            { actorUserId: null, action: "workspace.past_due", metadata: { eventId, invoiceId } },
+          );
           await notifyWorkspaceOwners(workspaceId, {
             type: "payment_overdue",
             title: "Payment failed",

@@ -13,6 +13,7 @@ import {
   type Database,
 } from "@repo/db";
 import { listWorkspaceIds } from "@repo/db/lookups";
+import { overdueLockPath, SYSTEM_ACTOR, workspaceBillingMachine } from "@repo/domain";
 import {
   computeStorageQuotaState,
   GRACE_PERIOD_DAYS,
@@ -120,27 +121,47 @@ export async function enforceOverdueGracePeriods(db: Database): Promise<string[]
         .set({ status: "overdue" })
         .where(eq(workspaceInvoices.id, row.invoiceId));
 
-      const [ws] = await repo
-        .select({ status: workspaces.status })
-        .from(workspaces)
-        .where(eq(workspaces.id, workspaceId))
-        .limit(1);
-
-      if (ws && ws.status === "active") {
-        await repo
-          .update(workspaces)
-          .set({ status: "read_only", updatedAt: new Date() })
-          .where(eq(workspaces.id, workspaceId));
-
-        await writeAuditLog(repo, {
-          workspaceId,
-          action: "workspace.grace_read_only",
-          targetType: "workspace",
-          targetId: workspaceId,
-          metadata: { invoiceId: row.invoiceId, graceDays: GRACE_PERIOD_DAYS },
-        });
-        transitioned.push(workspaceId);
-      }
+      // Stepped lock (§4.4), the same moves as the api grace check: each
+      // step is judged by the billing machine as the system, versioned and
+      // audited, all in one transaction.
+      const locked = await repo.transaction(async (tx) => {
+        const [ws] = await tx
+          .select()
+          .from(workspaces)
+          .where(eq(workspaces.id, workspaceId))
+          .limit(1)
+          .for("update");
+        if (!ws) return false;
+        const path = overdueLockPath(ws.status);
+        let current = ws;
+        for (const command of path) {
+          const result = workspaceBillingMachine.transition({
+            from: current.status,
+            command,
+            actor: SYSTEM_ACTOR,
+          });
+          current = await tx.updateVersioned(workspaces, {
+            id: workspaceId,
+            expectedRowVersion: current.rowVersion,
+            set: { status: result.to, updatedAt: new Date() },
+          });
+          await writeAuditLog(tx, {
+            workspaceId,
+            action: "workspace.grace_read_only",
+            targetType: "workspace",
+            targetId: workspaceId,
+            metadata: {
+              invoiceId: row.invoiceId,
+              graceDays: GRACE_PERIOD_DAYS,
+              command,
+              previousStatus: result.from,
+              nextStatus: result.to,
+            },
+          });
+        }
+        return path.length > 0;
+      });
+      if (locked) transitioned.push(workspaceId);
     }
   }
 

@@ -7,6 +7,7 @@ import {
   createTaskSchema,
   moveTaskSchema,
   taskListQuerySchema,
+  updateTaskSchema,
 } from "./projects.js";
 
 describe("Phase 2 RBAC transition guards & schemas", () => {
@@ -56,7 +57,12 @@ describe("Phase 2 RBAC transition guards & schemas", () => {
     });
     expect(task.priority).toBe("high");
 
-    const move = moveTaskSchema.parse({ statusId: "st-2", position: 3 });
+    const move = moveTaskSchema.parse({ statusId: "st-2", position: 3, expectedRowVersion: 4 });
+    expect(move.expectedRowVersion).toBe(4);
+    expect(moveTaskSchema.safeParse({ statusId: "st-2", position: 3 }).success).toBe(false);
+    expect(updateTaskSchema.safeParse({ statusId: "st-2" }).success).toBe(false);
+    expect(updateTaskSchema.safeParse({ statusId: "st-2", expectedRowVersion: 0 }).success).toBe(true);
+    expect(updateTaskSchema.safeParse({ title: "Renamed" }).success).toBe(true);
     expect(move.position).toBe(3);
 
     const query = taskListQuerySchema.parse({ limit: "25" });

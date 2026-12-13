@@ -1,5 +1,5 @@
 import type { TenantContext } from "@repo/db";
-import type { WorkspaceRole } from "@repo/shared";
+import { isWorkspaceWritable, type WorkspaceRole } from "@repo/shared";
 
 export type AuthPolicyErrorCode =
   | "UNAUTHORIZED"
@@ -81,14 +81,16 @@ export function requireWorkspaceMember(
 }
 
 /**
- * Requires the workspace to be `active` (rejects `read_only` and `suspended` workspaces on mutations).
+ * Requires a writable workspace (`active` or `past_due`); rejects `read_only`
+ * and `suspended` workspaces on mutations. Commands on the §5.7 allowlist
+ * (for example share-link revoke) check the domain flag instead.
  */
 export function requireActiveWritableWorkspace(
   context: TenantContext | null | undefined,
   allowed?: readonly WorkspaceRole[],
 ): asserts context is TenantContext {
   requireWorkspaceMember(context, allowed);
-  if (context.workspaceStatus === "read_only") {
+  if (!isWorkspaceWritable(context.workspaceStatus)) {
     throw new AuthPolicyError(
       403,
       "WORKSPACE_READ_ONLY",
@@ -147,4 +149,37 @@ export function assertClientScope(
       );
     }
   }
+}
+
+/**
+ * Actor classes the `@repo/domain` transition tables name (§4), for a person
+ * acting on one resource. Structurally the domain's `UserActorClass`.
+ */
+export type ResourceActorClass = "owner" | "pm" | "assignee" | "requester" | "platform_admin";
+
+/** The classes a platform admin holds in the platform console (F11). */
+export const PLATFORM_CONSOLE_CLASSES: readonly ResourceActorClass[] = Object.freeze([
+  "platform_admin",
+]);
+
+/**
+ * Which domain actor classes the caller holds for one resource. Until
+ * `@repo/authz` lands (A5) this is the single place that maps workspace roles
+ * to actor classes, so no handler checks a role itself:
+ * - `agency_owner` → `owner`, `project_manager` → `pm`;
+ * - the task's assignee → `assignee`; the payout's editor → `requester`;
+ * - a platform admin acting inside a tenant → `platform_admin`, which no
+ *   task or payout row accepts (D17).
+ */
+export function resolveActorClasses(
+  context: Pick<TenantContext, "userId" | "role" | "isPlatformAdmin">,
+  resource: { readonly assigneeId?: string | null; readonly requesterId?: string | null } = {},
+): ResourceActorClass[] {
+  const classes: ResourceActorClass[] = [];
+  if (context.role === "agency_owner") classes.push("owner");
+  if (context.role === "project_manager") classes.push("pm");
+  if (resource.assigneeId && resource.assigneeId === context.userId) classes.push("assignee");
+  if (resource.requesterId && resource.requesterId === context.userId) classes.push("requester");
+  if (context.isPlatformAdmin || context.role === "platform_admin") classes.push("platform_admin");
+  return classes;
 }

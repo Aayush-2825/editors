@@ -39,6 +39,7 @@ import {
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { TaskInspectorPanel } from "@/components/projects/task-inspector-panel";
+import { taskMoveErrorMessage } from "@/components/projects/task-move-errors";
 import {
   TaskKanbanBoard,
   TaskListView,
@@ -253,6 +254,15 @@ export function ProjectsDirectoryClient() {
     }
   };
 
+  const findBoardTask = (taskId: string): WorkspaceTaskRow | null => {
+    if (!board) return null;
+    for (const col of Object.values(board.columns)) {
+      const found = col.tasks.find((t) => t.id === taskId);
+      if (found) return found;
+    }
+    return null;
+  };
+
   const handleMoveTask = async (taskId: string, targetStatusId: string) => {
     if (!board || isReadOnly) return;
 
@@ -304,7 +314,11 @@ export function ProjectsDirectoryClient() {
     }
 
     try {
-      await api.moveTask(taskId, { statusId: targetStatusId, position: 0 });
+      await api.moveTask(taskId, {
+        statusId: targetStatusId,
+        position: 0,
+        expectedRowVersion: movingTask.rowVersion,
+      });
       toast.success(`Moved to ${targetStatus.label}.`);
       await loadDirectory();
     } catch (err) {
@@ -312,11 +326,10 @@ export function ProjectsDirectoryClient() {
       if (selectedTask?.id === taskId) {
         setSelectedTask(movingTask);
       }
-      toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Transition not allowed for your role.",
-      );
+      toast.error(taskMoveErrorMessage(err));
+      if (err instanceof ApiClientError && err.code === "STALE_RESOURCE") {
+        await loadDirectory();
+      }
     }
   };
 
@@ -332,7 +345,12 @@ export function ProjectsDirectoryClient() {
     },
   ) => {
     try {
-      await api.updateTask(taskId, patch);
+      // A status change is versioned (§6.6); other edits are not.
+      const expectedRowVersion = patch.statusId ? findBoardTask(taskId)?.rowVersion : undefined;
+      await api.updateTask(
+        taskId,
+        expectedRowVersion === undefined ? patch : { ...patch, expectedRowVersion },
+      );
       toast.success("Task updated.");
       await loadDirectory();
       setSelectedTask((prev) =>
@@ -340,7 +358,12 @@ export function ProjectsDirectoryClient() {
       );
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not update task.",
+        err instanceof ApiClientError &&
+          (err.code === "SYSTEM_TRANSITION" || err.code === "STALE_RESOURCE")
+          ? taskMoveErrorMessage(err)
+          : err instanceof ApiClientError
+            ? err.message
+            : "Could not update task.",
       );
     }
   };

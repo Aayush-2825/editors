@@ -240,6 +240,7 @@ export function PayoutsWorkspaceClient() {
 
   const handleReviewRequest = async (
     requestId: string,
+    expectedRowVersion: number,
     status: "approved" | "paid" | "rejected",
   ) => {
     try {
@@ -248,7 +249,11 @@ export function PayoutsWorkspaceClient() {
           ? window.prompt("Optional external transfer reference (e.g. Wise/UPI ID):") ??
             undefined
           : undefined;
-      await api.reviewPayoutRequest(requestId, { status, externalReference });
+      await api.reviewPayoutRequest(requestId, {
+        status,
+        expectedRowVersion,
+        externalReference,
+      });
       toast.success(`Payout request marked ${status}.`);
       await loadData();
     } catch (err) {
@@ -552,31 +557,36 @@ export function PayoutsWorkspaceClient() {
                             size="sm"
                             variant="outline"
                             onClick={() => {
-                              void handleReviewRequest(req.id, "approved");
+                              void handleReviewRequest(req.id, req.rowVersion, "approved");
                             }}
                           >
                             Approve
                           </Button>
                         ) : null}
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => {
-                            void handleReviewRequest(req.id, "paid");
-                          }}
-                        >
-                          Mark Paid
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="text-destructive"
-                          onClick={() => {
-                            void handleReviewRequest(req.id, "rejected");
-                          }}
-                        >
-                          Reject
-                        </Button>
+                        {/* mark_paid runs from approved only (§4.4). */}
+                        {req.status === "approved" ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => {
+                              void handleReviewRequest(req.id, req.rowVersion, "paid");
+                            }}
+                          >
+                            Mark Paid
+                          </Button>
+                        ) : null}
+                        {req.status === "pending" ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-destructive"
+                            onClick={() => {
+                              void handleReviewRequest(req.id, req.rowVersion, "rejected");
+                            }}
+                          >
+                            Reject
+                          </Button>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
