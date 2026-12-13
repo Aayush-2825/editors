@@ -8,6 +8,7 @@ import {
   comments,
   eq,
   generateId,
+  guestIdentities,
   isNull,
   videoAnnotations,
   type ScopedRepository,
@@ -19,7 +20,7 @@ import { frameFromMs } from "../lib/media-wire.js";
 export type CommentAuthor =
   | { kind: "staff"; userId: string; mayChooseAudience: boolean }
   | { kind: "client"; userId: string }
-  | { kind: "guest"; guestIdentityId: string };
+  | { kind: "guest"; shareLinkId: string; email: string; name: string };
 
 export interface CreateCommentInput {
   readonly version: {
@@ -43,6 +44,31 @@ const toRichText = (text: string) => ({
   type: "doc",
   content: [{ type: "paragraph", content: [{ type: "text", text }] }],
 });
+
+/** One identity per (share link, email); the first name given stays on it. */
+async function guestIdentityFor(
+  tx: ScopedRepository,
+  workspaceId: string,
+  guest: { shareLinkId: string; email: string; name: string },
+) {
+  const email = guest.email.toLowerCase();
+  await tx
+    .insert(guestIdentities)
+    .values({
+      id: generateId(),
+      workspaceId,
+      shareLinkId: guest.shareLinkId,
+      email,
+      displayName: guest.name,
+    })
+    .onConflictDoNothing();
+  const [identity] = await tx
+    .select({ id: guestIdentities.id, name: guestIdentities.displayName })
+    .from(guestIdentities)
+    .where(and(eq(guestIdentities.shareLinkId, guest.shareLinkId), eq(guestIdentities.email, email)))
+    .limit(1);
+  return identity!;
+}
 
 export async function createComment(repo: ScopedRepository, input: CreateCommentInput) {
   const { version, author } = input;
@@ -77,6 +103,9 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
           ? (input.requestedAudience ?? "internal")
           : "internal");
 
+    const guest =
+      author.kind === "guest" ? await guestIdentityFor(tx, version.workspaceId, author) : null;
+
     const [comment] = await tx
       .insert(comments)
       .values({
@@ -85,7 +114,7 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         versionId: version.id,
         parentId: input.parentId ?? null,
         authorUserId,
-        guestIdentityId: author.kind === "guest" ? author.guestIdentityId : null,
+        guestIdentityId: guest?.id ?? null,
         frame: frameFromMs(input.timestampMs, version),
         body: toRichText(input.body),
         plainText: input.body,
@@ -112,6 +141,6 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       annotation = row ?? null;
     }
 
-    return { comment: comment!, annotation };
+    return { comment: comment!, annotation, guestName: guest?.name ?? null };
   });
 }

@@ -445,6 +445,33 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
     });
     expect(guestApproveRes.statusCode).toBe(410);
 
+    // A guest writes to the client audience, under one identity per link and email,
+    // and never receives the studio's internal comment or its drawings.
+    const guestComment = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "POST",
+        url: `/api/v1/share/${token}/versions/${initBody.versionId}/comments`,
+        headers: { cookie: guestCookie },
+        payload: { timestampMs: 1000, visibility: "internal", ...payload },
+      });
+    const first = await guestComment({ body: "Tighten the intro" });
+    expect(first.statusCode).toBe(201);
+    const { comment } = first.json() as { comment: { id: string } };
+    const reply = await guestComment({ body: "And the outro", parentId: comment.id });
+    expect(reply.statusCode).toBe(201);
+    expect(reply.json()).toMatchObject({ comment: { visibility: "client" } });
+
+    const guestView = await app.inject({
+      method: "GET",
+      url: `/api/v1/share/${token}`,
+      headers: { cookie: guestCookie },
+    });
+    expect(guestView.statusCode).toBe(200);
+    const seen = (guestView.json() as { comments: Array<{ body: string; guestName: string }> })
+      .comments;
+    expect(seen.map((c) => c.body).sort()).toEqual(["And the outro", "Tighten the intro"]);
+    expect(new Set(seen.map((c) => c.guestName)).size).toBe(1);
+
     // RBAC: client_reviewer cannot upload or delete assets; agency_owner can delete
     const reviewerHeaders = {
       cookie: reviewerCookies,
