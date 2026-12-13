@@ -4,32 +4,30 @@ import {
   requireWorkspaceMember,
   type AppAuth,
 } from "@repo/auth";
-import { InvalidTransitionError, StaleResourceError, SYSTEM_ACTOR } from "@repo/domain";
 import {
   and,
   asc,
   auditLogs,
+  comments,
+  createRepository,
+  deliverables,
   desc,
   eq,
-  createRepository,
   generateId,
   gt,
+  guestIdentities,
+  inArray,
   isNull,
+  maxOr,
   projects,
-  tasks,
-  workflowStatuses,
+  sumOrZero,
   uploadReservations,
   users,
+  versions,
   videoAnnotations,
-  videoApprovals,
-  videoAssets,
-  videoComments,
-  videoVersions,
   workspaces,
   type Database,
   type ScopedRepository,
-  sumOrZero,
-  maxOr,
 } from "@repo/db";
 import {
   canDeleteVideoAsset,
@@ -40,7 +38,6 @@ import {
   DEFAULT_MULTIPART_CHUNK_BYTES,
   initiateVideoUploadSchema,
   presignUploadPartsSchema,
-  submitReviewDecisionSchema,
   updateVideoVisibilitySchema,
   WORKSPACE_ROLES,
 } from "@repo/shared";
@@ -54,8 +51,10 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
-import { statusForCategory, tasks as taskCommands } from "../commands/index.js";
-import { ApiHttpError } from "../lib/errors.js";
+import { createComment } from "../commands/comments.js";
+import { moveProcessing } from "../commands/versions.js";
+import { ApiHttpError, isForeignKeyViolation } from "../lib/errors.js";
+import { toAssetWire, toCommentWire, toVersionWire } from "../lib/media-wire.js";
 import {
   getClientIp,
   getUserAgent,
@@ -69,7 +68,6 @@ import {
 } from "../services/hls-rewriter.js";
 import type { VideoQueueHandle } from "../services/video-queue.js";
 import type { NotificationService } from "../services/notifications.js";
-import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
 
 export interface VideoRoutesDeps {
   db: Database;
@@ -81,6 +79,27 @@ export interface VideoRoutesDeps {
 }
 
 const RESERVATION_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Append-only ledger rows that keep what they paid for from being deleted (Invariant 14). */
+const LEDGER_FOREIGN_KEYS = [
+  "editor_ledger_entries_ws_deliverable_fk",
+  "editor_ledger_entries_ws_review_request_fk",
+];
+
+function refuseLedgerDelete(error: unknown): never {
+  if (isForeignKeyViolation(error, LEDGER_FOREIGN_KEYS)) {
+    throw new ApiHttpError(
+      409,
+      "DELIVERABLE_HAS_LEDGER_ENTRIES",
+      "This video has payout ledger entries, which are permanent, so it cannot be deleted.",
+    );
+  }
+  throw error;
+}
+
+/** The ids of the deliverables a client may see: those with a version shared with them. */
+const sharedDeliverableIds = (rows: { deliverableId: string; isClientVisible: boolean }[]) =>
+  new Set(rows.filter((row) => row.isClientVisible).map((row) => row.deliverableId));
 
 function requireStorage(storage?: StorageClient): StorageClient {
   if (!storage) {
@@ -101,19 +120,19 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
   ) {
     const [row] = await repo
       .select({
-        version: videoVersions,
-        asset: videoAssets,
+        version: versions,
+        asset: deliverables,
         projectClientId: projects.clientId,
       })
-      .from(videoVersions)
-      .innerJoin(videoAssets, eq(videoVersions.assetId, videoAssets.id))
-      .innerJoin(projects, eq(videoAssets.projectId, projects.id))
+      .from(versions)
+      .innerJoin(deliverables, eq(versions.deliverableId, deliverables.id))
+      .innerJoin(projects, eq(deliverables.projectId, projects.id))
       .where(
         and(
-          eq(videoVersions.id, versionId),
-          eq(videoVersions.workspaceId, ctx.workspaceId),
-          isNull(videoVersions.deletedAt),
-          isNull(videoAssets.deletedAt),
+          eq(versions.id, versionId),
+          eq(versions.workspaceId, ctx.workspaceId),
+          isNull(versions.deletedAt),
+          isNull(deliverables.deletedAt),
         ),
       )
       .limit(1);
@@ -127,7 +146,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         clientId: row.projectClientId,
         projectId: row.asset.projectId,
       });
-      if (!row.asset.isClientVisible || !row.version.isClientVisible) {
+      if (!row.version.isClientVisible) {
         throw new ApiHttpError(
           403,
           "FORBIDDEN",
@@ -140,6 +159,18 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
   }
 
   const repository = createRepository(deps.db);
+
+  async function deleteStoredFiles(rows: (typeof versions.$inferSelect)[]) {
+    const keys = rows
+      .flatMap((v) => [v.originalKey, v.hlsMasterKey, v.posterKey, v.vttSpriteKey])
+      .filter((key): key is string => Boolean(key));
+    if (!deps.storage || keys.length === 0) return;
+    try {
+      await deps.storage.deleteObjects(keys);
+    } catch {
+      // The rows are already gone; the orphan purge picks up what is left.
+    }
+  }
 
   return async (app) => {
     app.get(
@@ -182,47 +213,45 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           });
         }
 
-        const assetConditions = [
-          eq(videoAssets.workspaceId, ctx.workspaceId),
-          eq(videoAssets.projectId, project.id),
-          isNull(videoAssets.deletedAt),
-        ];
-        if (ctx.role === "client_reviewer") {
-          assetConditions.push(eq(videoAssets.isClientVisible, true));
-        }
-
         const assets = await repo
           .select()
-          .from(videoAssets)
-          .where(and(...assetConditions))
-          .orderBy(desc(videoAssets.updatedAt));
+          .from(deliverables)
+          .where(
+            and(
+              eq(deliverables.workspaceId, ctx.workspaceId),
+              eq(deliverables.projectId, project.id),
+              isNull(deliverables.deletedAt),
+            ),
+          )
+          .orderBy(desc(deliverables.updatedAt));
 
-        const versionConditions = [
-          eq(videoVersions.workspaceId, ctx.workspaceId),
-          isNull(videoVersions.deletedAt),
-        ];
-        if (ctx.role === "client_reviewer") {
-          versionConditions.push(eq(videoVersions.isClientVisible, true));
-        }
-
-        const versions = await repo
+        const versionRows = await repo
           .select()
-          .from(videoVersions)
-          .where(and(...versionConditions))
-          .orderBy(desc(videoVersions.versionNumber));
+          .from(versions)
+          .where(
+            and(
+              eq(versions.workspaceId, ctx.workspaceId),
+              isNull(versions.deletedAt),
+              ...(ctx.role === "client_reviewer" ? [eq(versions.isClientVisible, true)] : []),
+            ),
+          )
+          .orderBy(desc(versions.versionNumber));
 
-        const versionsByAsset = new Map<string, typeof versions>();
-        for (const v of versions) {
-          const list = versionsByAsset.get(v.assetId) ?? [];
-          list.push(v);
-          versionsByAsset.set(v.assetId, list);
+        const shared = sharedDeliverableIds(versionRows);
+        const versionsByAsset = new Map<string, ReturnType<typeof toVersionWire>[]>();
+        for (const v of versionRows) {
+          const list = versionsByAsset.get(v.deliverableId) ?? [];
+          list.push(toVersionWire(v));
+          versionsByAsset.set(v.deliverableId, list);
         }
 
         return {
-          assets: assets.map((asset) => ({
-            ...asset,
-            versions: versionsByAsset.get(asset.id) ?? [],
-          })),
+          assets: assets
+            .filter((asset) => ctx.role !== "client_reviewer" || shared.has(asset.id))
+            .map((asset) => ({
+              ...toAssetWire(asset, { isClientVisible: shared.has(asset.id) }),
+              versions: versionsByAsset.get(asset.id) ?? [],
+            })),
         };
       },
     );
@@ -274,49 +303,43 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         }
 
         const assetConditions = [
-          eq(videoAssets.workspaceId, ctx.workspaceId),
-          eq(videoAssets.projectId, project.id),
-          isNull(videoAssets.deletedAt),
+          eq(deliverables.workspaceId, ctx.workspaceId),
+          eq(deliverables.projectId, project.id),
+          isNull(deliverables.deletedAt),
         ];
         if (request.query.folderName) {
-          assetConditions.push(
-            eq(videoAssets.folderName, request.query.folderName),
-          );
+          assetConditions.push(eq(deliverables.folderName, request.query.folderName));
         } else if (request.query.unfiled) {
-          assetConditions.push(isNull(videoAssets.folderName));
-        }
-        if (ctx.role === "client_reviewer") {
-          assetConditions.push(eq(videoAssets.isClientVisible, true));
+          assetConditions.push(isNull(deliverables.folderName));
         }
 
         const assets = await repo
           .select()
-          .from(videoAssets)
+          .from(deliverables)
           .where(and(...assetConditions))
-          .orderBy(asc(videoAssets.title));
+          .orderBy(asc(deliverables.name));
 
         if (assets.length === 0) {
           return { files: [] };
         }
 
-        const versionConditions = [
-          eq(videoVersions.workspaceId, ctx.workspaceId),
-          isNull(videoVersions.deletedAt),
-        ];
-        if (ctx.role === "client_reviewer") {
-          versionConditions.push(eq(videoVersions.isClientVisible, true));
-        }
-
-        const versions = await repo
+        const versionRows = await repo
           .select()
-          .from(videoVersions)
-          .where(and(...versionConditions))
-          .orderBy(desc(videoVersions.versionNumber));
+          .from(versions)
+          .where(
+            and(
+              eq(versions.workspaceId, ctx.workspaceId),
+              isNull(versions.deletedAt),
+              ...(ctx.role === "client_reviewer" ? [eq(versions.isClientVisible, true)] : []),
+            ),
+          )
+          .orderBy(desc(versions.versionNumber));
 
-        const latestByAsset = new Map<string, (typeof versions)[number]>();
-        for (const v of versions) {
-          if (!latestByAsset.has(v.assetId)) {
-            latestByAsset.set(v.assetId, v);
+        // Clients get only what is shared: hidden versions were never selected above.
+        const latestByAsset = new Map<string, (typeof versionRows)[number]>();
+        for (const v of versionRows) {
+          if (!latestByAsset.has(v.deliverableId)) {
+            latestByAsset.set(v.deliverableId, v);
           }
         }
 
@@ -331,17 +354,16 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         for (const asset of assets) {
           const latest = latestByAsset.get(asset.id);
           if (!latest) continue;
-          const fileName =
-            latest.originalObjectKey.split("/").pop() || asset.title;
+          const fileName = latest.originalKey.split("/").pop() || asset.name;
           const downloadUrl = await storage.presignGetObject(
-            latest.originalObjectKey,
+            latest.originalKey,
             900,
             fileName,
           );
           files.push({
             assetId: asset.id,
             versionId: latest.id,
-            title: asset.title,
+            title: asset.name,
             fileName,
             downloadUrl,
           });
@@ -385,6 +407,14 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           );
         }
 
+        if (request.body.assetKind === "reference") {
+          throw new ApiHttpError(
+            409,
+            "PROJECT_FILES_UNAVAILABLE",
+            "project files return with the new upload flow in A7",
+          );
+        }
+
         const storage = requireStorage(deps.storage);
         const body = request.body;
 
@@ -416,10 +446,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
           const [billedRow] = await tx
             .select({
-              total: sumOrZero(videoVersions.fileSizeBytes),
+              total: sumOrZero(versions.sizeBytes),
             })
-            .from(videoVersions)
-            .where(eq(videoVersions.workspaceId, ctx.workspaceId));
+            .from(versions)
+            .where(eq(versions.workspaceId, ctx.workspaceId));
 
           const [reservedRow] = await tx
             .select({
@@ -457,15 +487,12 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
           if (assetId) {
             const [existingAsset] = await tx
-              .select({
-                id: videoAssets.id,
-                assetKind: videoAssets.assetKind,
-              })
-              .from(videoAssets)
+              .select({ id: deliverables.id })
+              .from(deliverables)
               .where(
                 and(
-                  eq(videoAssets.id, assetId),
-                  eq(videoAssets.workspaceId, ctx.workspaceId),
+                  eq(deliverables.id, assetId),
+                  eq(deliverables.workspaceId, ctx.workspaceId),
                 ),
               )
               .limit(1);
@@ -478,40 +505,22 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
               );
             }
 
-            if (
-              !canUploadVideoAsset(
-                ctx.role,
-                existingAsset.assetKind,
-                ctx.isPlatformAdmin,
-              )
-            ) {
-              throw new ApiHttpError(
-                403,
-                "FORBIDDEN",
-                "Your role cannot upload new versions to this asset.",
-              );
-            }
-
             const [maxVer] = await tx
-              .select({
-                maxV: maxOr(videoVersions.versionNumber, 0),
-              })
-              .from(videoVersions)
-              .where(eq(videoVersions.assetId, assetId));
+              .select({ maxV: maxOr(versions.versionNumber, 0) })
+              .from(versions)
+              .where(eq(versions.deliverableId, assetId));
 
             nextVersionNumber = (maxVer?.maxV ?? 0) + 1;
           } else {
             await assertInWorkspace(tx, "task", body.taskId);
             assetId = generateId();
-            await tx.insert(videoAssets).values({
+            await tx.insert(deliverables).values({
               id: assetId,
               workspaceId: ctx.workspaceId,
               projectId: project.id,
               taskId: body.taskId ?? null,
-              title: body.title,
-              assetKind: body.assetKind,
+              name: body.title,
               folderName: body.folderName ?? null,
-              isClientVisible: body.isClientVisible,
               createdById: actor.userId,
             });
           }
@@ -539,16 +548,14 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             );
           }
 
-          await tx.insert(videoVersions).values({
+          await tx.insert(versions).values({
             id: versionId,
             workspaceId: ctx.workspaceId,
-            assetId,
+            deliverableId: assetId,
             versionNumber: nextVersionNumber,
-            originalObjectKey: objectKey,
-            fileSizeBytes: 0,
-            transcodeStatus: "uploading",
+            originalKey: objectKey,
             isClientVisible: body.isClientVisible,
-            createdById: actor.userId,
+            uploadedBy: actor.userId,
           });
 
           const reservationId = generateId();
@@ -557,7 +564,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             .values({
               id: reservationId,
               workspaceId: ctx.workspaceId,
-              assetId,
+              deliverableId: assetId,
               versionId,
               uploadId,
               objectKey,
@@ -690,6 +697,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           );
         }
 
+        const { deliverableId, versionId } = reservation;
+        if (!deliverableId || !versionId) {
+          throw new ApiHttpError(404, "RESERVATION_NOT_FOUND", "Active upload reservation not found.");
+        }
+
         await storage.completeMultipartUpload(
           reservation.objectKey,
           reservation.uploadId,
@@ -701,23 +713,25 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           head.contentLength > 0 ? head.contentLength : reservation.reservedBytes;
 
         const [version] = await repo
-          .select({ versionNumber: videoVersions.versionNumber })
-          .from(videoVersions)
-          .where(eq(videoVersions.id, reservation.versionId))
+          .select()
+          .from(versions)
+          .where(eq(versions.id, versionId))
           .limit(1);
+        if (!version) {
+          throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
+        }
 
         const previewPrefix = buildPreviewPrefix(
           ctx.workspaceId,
-          reservation.assetId,
-          version?.versionNumber ?? 1,
+          deliverableId,
+          version.versionNumber,
         );
 
         const isVideoFile = /\.(mp4|mov|mkv|webm|avi|m4v|mts|m2ts)$/i.test(
           reservation.objectKey,
         );
-        const nextTranscodeStatus = isVideoFile ? "queued" : "ready";
 
-        await repo.transaction(async (tx) => {
+        const completed = await repo.transaction(async (tx) => {
           await tx
             .update(uploadReservations)
             .set({
@@ -727,19 +741,18 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             })
             .where(eq(uploadReservations.id, reservation.id));
 
-          await tx
-            .update(videoVersions)
-            .set({
-              fileSizeBytes: actualBytes,
-              transcodeStatus: nextTranscodeStatus,
-              updatedAt: new Date(),
-            })
-            .where(eq(videoVersions.id, reservation.versionId));
+          // A video waits in `processing` for the worker; anything else has nothing to encode.
+          const updated = await moveProcessing(
+            tx,
+            version,
+            isVideoFile ? ["start_processing"] : ["start_processing", "mark_ready"],
+            { sizeBytes: actualBytes },
+          );
 
           await tx
-            .update(videoAssets)
+            .update(deliverables)
             .set({ updatedAt: new Date() })
-            .where(eq(videoAssets.id, reservation.assetId));
+            .where(eq(deliverables.id, deliverableId));
 
           await tx.insert(auditLogs).values({
             id: generateId(),
@@ -747,21 +760,23 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             actorUserId: actor.userId,
             action: "video.uploaded",
             targetType: "video_version",
-            targetId: reservation.versionId,
+            targetId: versionId,
             ipAddress: getClientIp(request),
             userAgent: getUserAgent(request),
             metadata: {
-              assetId: reservation.assetId,
+              assetId: deliverableId,
               actualBytes,
             },
           });
+
+          return updated;
         });
 
         if (isVideoFile) {
           await deps.videoQueue?.enqueueTranscode({
             workspaceId: ctx.workspaceId,
-            assetId: reservation.assetId,
-            versionId: reservation.versionId,
+            assetId: deliverableId,
+            versionId,
             originalObjectKey: reservation.objectKey,
             previewPrefix,
           });
@@ -769,10 +784,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
         return {
           completed: true,
-          assetId: reservation.assetId,
-          versionId: reservation.versionId,
+          assetId: deliverableId,
+          versionId,
           actualBytes,
-          transcodeStatus: nextTranscodeStatus,
+          transcodeStatus: completed.processingStatus,
         };
       },
     );
@@ -821,15 +836,24 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           reservation.uploadId,
         );
 
-        await repo
-          .update(uploadReservations)
-          .set({ status: "aborted", updatedAt: new Date() })
-          .where(eq(uploadReservations.id, reservation.id));
+        await repo.transaction(async (tx) => {
+          await tx
+            .update(uploadReservations)
+            .set({ status: "aborted", updatedAt: new Date() })
+            .where(eq(uploadReservations.id, reservation.id));
 
-        await repo
-          .update(videoVersions)
-          .set({ transcodeStatus: "failed", transcodeError: "Upload aborted", updatedAt: new Date() })
-          .where(eq(videoVersions.id, reservation.versionId));
+          if (!reservation.versionId) return;
+          const [version] = await tx
+            .select()
+            .from(versions)
+            .where(eq(versions.id, reservation.versionId))
+            .limit(1);
+          if (version?.processingStatus === "uploading") {
+            await moveProcessing(tx, version, ["start_processing", "mark_failed"], {
+              transcodeError: "Upload aborted",
+            });
+          }
+        });
 
         return { aborted: true, reservationId: reservation.id };
       },
@@ -864,11 +888,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
         const [version] = await repo
           .select()
-          .from(videoVersions)
+          .from(versions)
           .where(
             and(
-              eq(videoVersions.id, request.params.versionId),
-              eq(videoVersions.workspaceId, ctx.workspaceId),
+              eq(versions.id, request.params.versionId),
+              eq(versions.workspaceId, ctx.workspaceId),
             ),
           )
           .limit(1);
@@ -878,22 +902,15 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         }
 
         const [updated] = await repo
-          .update(videoVersions)
+          .update(versions)
           .set({
             isClientVisible: request.body.isClientVisible,
             updatedAt: new Date(),
           })
-          .where(eq(videoVersions.id, version.id))
+          .where(eq(versions.id, version.id))
           .returning();
 
-        if (request.body.isClientVisible) {
-          await repo
-            .update(videoAssets)
-            .set({ isClientVisible: true, updatedAt: new Date() })
-            .where(eq(videoAssets.id, version.assetId));
-        }
-
-        return { version: updated };
+        return { version: toVersionWire(updated!) };
       },
     );
 
@@ -919,46 +936,40 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
         const allVersions = await repo
           .select()
-          .from(videoVersions)
+          .from(versions)
           .where(
             and(
-              eq(videoVersions.assetId, row.asset.id),
-              eq(videoVersions.workspaceId, ctx.workspaceId),
-              isNull(videoVersions.deletedAt),
-              ...(ctx.role === "client_reviewer"
-                ? [eq(videoVersions.isClientVisible, true)]
-                : []),
+              eq(versions.deliverableId, row.asset.id),
+              eq(versions.workspaceId, ctx.workspaceId),
+              isNull(versions.deletedAt),
+              ...(ctx.role === "client_reviewer" ? [eq(versions.isClientVisible, true)] : []),
             ),
           )
-          .orderBy(desc(videoVersions.versionNumber));
+          .orderBy(desc(versions.versionNumber));
 
-        const commentConditions = [
-          eq(videoComments.versionId, row.version.id),
-          eq(videoComments.workspaceId, ctx.workspaceId),
-        ];
-        if (ctx.role === "client_reviewer") {
-          commentConditions.push(eq(videoComments.visibility, "client"));
-        }
+        const commentRows = await repo
+          .select({ comment: comments, authorName: users.name })
+          .from(comments)
+          .leftJoin(users, eq(comments.authorUserId, users.id))
+          .where(
+            and(
+              eq(comments.versionId, row.version.id),
+              eq(comments.workspaceId, ctx.workspaceId),
+              isNull(comments.deletedAt),
+              ...(ctx.role === "client_reviewer" ? [eq(comments.audience, "client")] : []),
+            ),
+          )
+          .orderBy(asc(comments.frame), asc(comments.createdAt));
 
-        const comments = await repo
-          .select({
-            id: videoComments.id,
-            versionId: videoComments.versionId,
-            parentId: videoComments.parentId,
-            authorUserId: videoComments.authorUserId,
-            authorName: users.name,
-            guestName: videoComments.guestName,
-            timestampMs: videoComments.timestampMs,
-            frameNumber: videoComments.frameNumber,
-            body: videoComments.body,
-            visibility: videoComments.visibility,
-            resolvedAt: videoComments.resolvedAt,
-            createdAt: videoComments.createdAt,
-          })
-          .from(videoComments)
-          .leftJoin(users, eq(videoComments.authorUserId, users.id))
-          .where(and(...commentConditions))
-          .orderBy(asc(videoComments.timestampMs), asc(videoComments.createdAt));
+        const guestIds = commentRows.flatMap((c) => c.comment.guestIdentityId ?? []);
+        const guests =
+          guestIds.length > 0
+            ? await repo
+                .select({ id: guestIdentities.id, name: guestIdentities.displayName })
+                .from(guestIdentities)
+                .where(inArray(guestIdentities.id, guestIds))
+            : [];
+        const guestNames = new Map(guests.map((g) => [g.id, g.name]));
 
         const allAnnotations = await repo
           .select()
@@ -971,24 +982,13 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           )
           .orderBy(asc(videoAnnotations.timestampMs));
 
-        const visibleCommentIds = new Set(comments.map((c) => c.id));
+        const visibleCommentIds = new Set(commentRows.map((c) => c.comment.id));
         const annotations =
           ctx.role === "client_reviewer"
             ? allAnnotations.filter(
                 (ann) => !ann.commentId || visibleCommentIds.has(ann.commentId),
               )
             : allAnnotations;
-
-        const approvals = await repo
-          .select()
-          .from(videoApprovals)
-          .where(
-            and(
-              eq(videoApprovals.versionId, row.version.id),
-              eq(videoApprovals.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .orderBy(desc(videoApprovals.createdAt));
 
         const posterUrl =
           row.version.posterKey && deps.storage
@@ -999,19 +999,28 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             : null;
 
         return {
-          asset: row.asset,
-          version: row.version,
-          versions: allVersions,
+          asset: toAssetWire(row.asset, {
+            isClientVisible: allVersions.some((v) => v.isClientVisible),
+          }),
+          version: toVersionWire(row.version),
+          versions: allVersions.map(toVersionWire),
           posterUrl,
-          comments: comments.map((c) => ({
-            ...c,
-            authorDisplayName:
-              ctx.role === "client_reviewer" && c.authorUserId
-                ? "Studio Team"
-                : (c.authorName ?? c.guestName ?? "Reviewer"),
-          })),
+          comments: commentRows.map(({ comment, authorName }) => {
+            const guestName = comment.guestIdentityId
+              ? (guestNames.get(comment.guestIdentityId) ?? null)
+              : null;
+            return {
+              ...toCommentWire(comment, row.version, guestName),
+              authorName,
+              authorDisplayName:
+                ctx.role === "client_reviewer" && comment.authorUserId
+                  ? "Studio Team"
+                  : (authorName ?? guestName ?? "Reviewer"),
+            };
+          }),
           annotations,
-          approvals,
+          // Review is being rebuilt; the field stays so the screen keeps its shape.
+          approvals: [],
         };
       },
     );
@@ -1047,10 +1056,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           );
         }
         const origName =
-          row.version.originalObjectKey.split("/").pop() ??
-          `${row.asset.title}-v${row.version.versionNumber}.mp4`;
+          row.version.originalKey.split("/").pop() ??
+          `${row.asset.name}-v${row.version.versionNumber}.mp4`;
         const downloadUrl = await storage.presignGetObject(
-          row.version.originalObjectKey,
+          row.version.originalKey,
           900,
           origName,
         );
@@ -1083,17 +1092,17 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
         const row = await assertVersionAccess(repo, ctx, request.params.versionId);
         const [updated] = await repo
-          .update(videoVersions)
+          .update(versions)
           .set({ clientDownloadEnabled: request.body.clientDownloadEnabled })
           .where(
             and(
-              eq(videoVersions.id, row.version.id),
-              eq(videoVersions.workspaceId, ctx.workspaceId),
+              eq(versions.id, row.version.id),
+              eq(versions.workspaceId, ctx.workspaceId),
             ),
           )
           .returning();
 
-        return { version: updated };
+        return { version: toVersionWire(updated!) };
       },
     );
 
@@ -1240,65 +1249,29 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         requireActiveWritableWorkspace(ctx);
 
         const row = await assertVersionAccess(repo, ctx, request.params.versionId);
-        const visibility =
-          ctx.role === "client_reviewer" ? "client" : request.body.visibility;
-
-        const commentId = generateId();
-        if (request.body.parentId) {
-          const [parent] = await repo
-            .select({ visibility: videoComments.visibility })
-            .from(videoComments)
-            .where(
-              and(
-                eq(videoComments.id, request.body.parentId),
-                eq(videoComments.versionId, row.version.id),
-              ),
-            )
-            .limit(1);
-          // A client cannot see internal comments, so cannot reply to one.
-          if (!parent || (ctx.role === "client_reviewer" && parent.visibility !== "client")) {
-            throw new ApiHttpError(404, "COMMENT_NOT_FOUND", "Parent comment not found.");
-          }
-        }
-
-        const [comment] = await repo
-          .insert(videoComments)
-          .values({
-            id: commentId,
-            workspaceId: ctx.workspaceId,
-            versionId: row.version.id,
-            parentId: request.body.parentId ?? null,
-            authorUserId: actor.userId,
-            timestampMs: request.body.timestampMs,
-            frameNumber: request.body.frameNumber,
-            body: request.body.body,
-            visibility,
-          })
-          .returning();
-
-        let annotation = null;
-        if (request.body.annotation) {
-          const [ann] = await repo
-            .insert(videoAnnotations)
-            .values({
-              id: generateId(),
-              workspaceId: ctx.workspaceId,
-              versionId: row.version.id,
-              commentId,
-              authorUserId: actor.userId,
-              timestampMs: request.body.timestampMs,
-              frameNumber: request.body.frameNumber,
-              aspectRatio: request.body.annotation.aspectRatio,
-              elements: request.body.annotation.elements,
-            })
-            .returning();
-          annotation = ann ?? null;
-        }
+        const { comment, annotation } = await createComment(repo, {
+          version: row.version,
+          author:
+            ctx.role === "client_reviewer"
+              ? { kind: "client", userId: actor.userId }
+              : {
+                  kind: "staff",
+                  userId: actor.userId,
+                  mayChooseAudience: canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin),
+                },
+          body: request.body.body,
+          timestampMs: request.body.timestampMs,
+          frameNumber: request.body.frameNumber,
+          parentId: request.body.parentId,
+          requestedAudience: request.body.visibility,
+          annotation: request.body.annotation,
+        });
+        const commentId = comment.id;
 
         // The uploader and the project team need to know that feedback landed.
         const reviewerRecipients = new Set<string>();
-        if (row.version.createdById && row.version.createdById !== actor.userId) {
-          reviewerRecipients.add(row.version.createdById);
+        if (row.version.uploadedBy !== actor.userId) {
+          reviewerRecipients.add(row.version.uploadedBy);
         }
         if (row.asset.createdById && row.asset.createdById !== actor.userId) {
           reviewerRecipients.add(row.asset.createdById);
@@ -1307,16 +1280,16 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           // users is global, so read it through the asset that named this person.
           const [recipient] = await repo
             .select({ id: users.id, name: users.name, email: users.email })
-            .from(videoAssets)
+            .from(deliverables)
             .innerJoin(users, eq(users.id, userId))
-            .where(eq(videoAssets.id, row.asset.id))
+            .where(eq(deliverables.id, row.asset.id))
             .limit(1);
           if (!recipient) continue;
           await deps.notificationService?.notify({
             workspaceId: ctx.workspaceId,
             userId: recipient.id,
             type: "video_comment",
-            title: `${actor.name} commented on ${row.asset.title}`,
+            title: `${actor.name} commented on ${row.asset.name}`,
             body: request.body.body.slice(0, 140),
             linkUrl: `/projects/${encodeURIComponent(row.asset.projectId)}/videos/${encodeURIComponent(row.version.id)}`,
             recipientEmail: recipient.email,
@@ -1325,164 +1298,20 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           });
         }
 
-        return reply.status(201).send({ comment, annotation });
+        return reply
+          .status(201)
+          .send({ comment: toCommentWire(comment, row.version), annotation });
       },
     );
 
-    app.post(
-      "/api/v1/workspace/videos/versions/:versionId/review",
-      {
-        schema: {
-          params: z.object({ versionId: z.string().min(1) }),
-          body: submitReviewDecisionSchema,
-        },
-      },
-      async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        const row = await assertVersionAccess(repo, ctx, request.params.versionId);
-        const [approval] = await repo
-          .insert(videoApprovals)
-          .values({
-            id: generateId(),
-            workspaceId: ctx.workspaceId,
-            versionId: row.version.id,
-            projectId: row.asset.projectId,
-            actorUserId: actor.userId,
-            decision: request.body.decision,
-            note: request.body.note ?? null,
-          })
-          .returning();
-
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action: `video.${request.body.decision}`,
-          targetType: "video_version",
-          targetId: row.version.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: { projectId: row.asset.projectId },
-        });
-
-        const approved = request.body.decision === "approved";
-
-        // PRD module 4: approving or requesting changes updates the linked
-        // task status automatically. Editors and scriptwriters may record
-        // feedback, but they may not move a task into or out of a restricted
-        // status, so the task only follows a decision made by an owner, a
-        // project manager, or a client reviewer.
-        if (row.asset.taskId) {
-          const targetCategory = approved ? "approved" : "changes_requested";
-          const actorMayMoveTask =
-            ctx.role === "agency_owner" ||
-            ctx.role === "project_manager" ||
-            ctx.role === "client_reviewer" ||
-            ctx.isPlatformAdmin;
-
-          if (actorMayMoveTask) {
-            await ensureWorkspaceWorkflowStatuses(repo);
-            const [linkedTask] = await repo
-              .select({
-                id: tasks.id,
-                statusId: tasks.statusId,
-                rowVersion: tasks.rowVersion,
-                category: workflowStatuses.systemCategory,
-              })
-              .from(tasks)
-              .innerJoin(workflowStatuses, eq(tasks.statusId, workflowStatuses.id))
-              .where(eq(tasks.id, row.asset.taskId))
-              .limit(1);
-
-            const targetStatusId = linkedTask
-              ? await statusForCategory(
-                  repo,
-                  { statusId: linkedTask.statusId, category: linkedTask.category },
-                  targetCategory,
-                )
-              : null;
-
-            if (linkedTask && targetStatusId) {
-              // The decision is a system move (§4.3): the task machine decides,
-              // and a move it does not allow is skipped, as before. There are no
-              // review requests until A4, so none is counted as open.
-              try {
-                await taskCommands.transition(repo, {
-                  taskId: linkedTask.id,
-                  toStatusId: targetStatusId,
-                  expectedRowVersion: linkedTask.rowVersion,
-                  actor: SYSTEM_ACTOR,
-                  workspaceStatus: ctx.workspaceStatus,
-                  otherOpenRequests: 0,
-                  audit: {
-                    actorUserId: actor.userId,
-                    ipAddress: getClientIp(request),
-                    userAgent: getUserAgent(request),
-                    action: "task.status_changed_from_review",
-                    metadata: {
-                      fromStatus: linkedTask.category,
-                      toStatus: targetCategory,
-                      decision: request.body.decision,
-                      versionId: row.version.id,
-                    },
-                  },
-                });
-              } catch (error) {
-                if (!(error instanceof InvalidTransitionError || error instanceof StaleResourceError)) {
-                  throw error;
-                }
-              }
-            }
-          }
-        }
-
-        const reviewRecipients = new Set<string>();
-        if (row.version.createdById && row.version.createdById !== actor.userId) {
-          reviewRecipients.add(row.version.createdById);
-        }
-        if (row.asset.createdById && row.asset.createdById !== actor.userId) {
-          reviewRecipients.add(row.asset.createdById);
-        }
-        for (const userId of reviewRecipients) {
-          // users is global, so read it through the asset that named this person.
-          const [recipient] = await repo
-            .select({ id: users.id, name: users.name, email: users.email })
-            .from(videoAssets)
-            .innerJoin(users, eq(users.id, userId))
-            .where(eq(videoAssets.id, row.asset.id))
-            .limit(1);
-          if (!recipient) continue;
-          await deps.notificationService?.notify({
-            workspaceId: ctx.workspaceId,
-            userId: recipient.id,
-            type: approved ? "approval" : "changes_requested",
-            title: approved
-              ? `${actor.name} approved ${row.asset.title}`
-              : `${actor.name} requested changes on ${row.asset.title}`,
-            body:
-              request.body.note?.slice(0, 140) ??
-              (approved
-                ? "The cut is approved and ready to deliver."
-                : "The cut needs another pass before delivery."),
-            linkUrl: `/projects/${encodeURIComponent(row.asset.projectId)}/videos/${encodeURIComponent(row.version.id)}`,
-            recipientEmail: recipient.email,
-            recipientName: recipient.name,
-            dedupeKey: `video-review:${approval?.id ?? row.version.id}:${recipient.id}`,
-          });
-        }
-
-        return reply.status(201).send({ approval });
-      },
-    );
+    // Decisions come back with review requests (§4.3, F5).
+    app.post("/api/v1/workspace/videos/versions/:versionId/review", async () => {
+      throw new ApiHttpError(
+        410,
+        "REVIEW_REBUILDING",
+        "Review is being rebuilt, so approvals are not available yet.",
+      );
+    });
 
     app.delete(
       "/api/v1/workspace/videos/assets/:assetId",
@@ -1504,11 +1333,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
         const [asset] = await repo
           .select()
-          .from(videoAssets)
+          .from(deliverables)
           .where(
             and(
-              eq(videoAssets.id, request.params.assetId),
-              eq(videoAssets.workspaceId, ctx.workspaceId),
+              eq(deliverables.id, request.params.assetId),
+              eq(deliverables.workspaceId, ctx.workspaceId),
             ),
           )
           .limit(1);
@@ -1532,58 +1361,35 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           );
         }
 
-        const versions = await repo
-          .select({
-            originalObjectKey: videoVersions.originalObjectKey,
-            hlsMasterKey: videoVersions.hlsMasterKey,
-            posterKey: videoVersions.posterKey,
-            vttSpriteKey: videoVersions.vttSpriteKey,
-          })
-          .from(videoVersions)
+        const versionRows = await repo
+          .select()
+          .from(versions)
           .where(
             and(
-              eq(videoVersions.assetId, asset.id),
-              eq(videoVersions.workspaceId, ctx.workspaceId),
+              eq(versions.deliverableId, asset.id),
+              eq(versions.workspaceId, ctx.workspaceId),
             ),
           );
-
-        const keysToDelete = versions
-          .flatMap((v) => [
-            v.originalObjectKey,
-            v.hlsMasterKey,
-            v.posterKey,
-            v.vttSpriteKey,
-          ])
-          .filter((k): k is string => Boolean(k));
-
-        if (deps.storage && keysToDelete.length > 0) {
-          try {
-            await deps.storage.deleteObjects(keysToDelete);
-          } catch {
-            // Storage cleanup failure should not block DB deletion.
-          }
-        }
 
         await repo
-          .delete(videoAssets)
-          .where(
-            and(
-              eq(videoAssets.id, asset.id),
-              eq(videoAssets.workspaceId, ctx.workspaceId),
-            ),
-          );
+          .transaction(async (tx) => {
+            await tx.delete(deliverables).where(eq(deliverables.id, asset.id));
+            await tx.insert(auditLogs).values({
+              id: generateId(),
+              workspaceId: ctx.workspaceId,
+              actorUserId: actor.userId,
+              action: "video.asset_deleted",
+              targetType: "video_asset",
+              targetId: asset.id,
+              ipAddress: getClientIp(request),
+              userAgent: getUserAgent(request),
+              metadata: { projectId: asset.projectId, title: asset.name },
+            });
+          })
+          .catch(refuseLedgerDelete);
 
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action: "video.asset_deleted",
-          targetType: "video_asset",
-          targetId: asset.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: { projectId: asset.projectId, title: asset.title },
-        });
+        // Only once the rows are gone: a refused delete must keep its files.
+        await deleteStoredFiles(versionRows);
 
         return { deleted: true, assetId: asset.id };
       },
@@ -1609,15 +1415,16 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
         const [row] = await repo
           .select({
-            version: videoVersions,
-            assetProjectId: videoAssets.projectId,
+            version: versions,
+            assetProjectId: deliverables.projectId,
+            currentVersionId: deliverables.currentVersionId,
           })
-          .from(videoVersions)
-          .innerJoin(videoAssets, eq(videoVersions.assetId, videoAssets.id))
+          .from(versions)
+          .innerJoin(deliverables, eq(versions.deliverableId, deliverables.id))
           .where(
             and(
-              eq(videoVersions.id, request.params.versionId),
-              eq(videoVersions.workspaceId, ctx.workspaceId),
+              eq(versions.id, request.params.versionId),
+              eq(versions.workspaceId, ctx.workspaceId),
             ),
           )
           .limit(1);
@@ -1629,7 +1436,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         if (
           !canDeleteVideoAsset(
             ctx.role,
-            row.version.createdById,
+            row.version.uploadedBy,
             actor.userId,
             ctx.isPlatformAdmin,
           )
@@ -1641,68 +1448,47 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           );
         }
 
-        const keysToDelete = [
-          row.version.originalObjectKey,
-          row.version.hlsMasterKey,
-          row.version.posterKey,
-          row.version.vttSpriteKey,
-        ].filter((k): k is string => Boolean(k));
+        const assetDeleted = await repo
+          .transaction(async (tx) => {
+            const siblings = await tx
+              .select({ id: versions.id })
+              .from(versions)
+              .where(eq(versions.deliverableId, row.version.deliverableId));
+            const isLast = siblings.length <= 1;
 
-        if (deps.storage && keysToDelete.length > 0) {
-          try {
-            await deps.storage.deleteObjects(keysToDelete);
-          } catch {
-            // Storage cleanup failure should not block DB deletion.
-          }
-        }
+            if (isLast) {
+              await tx.delete(deliverables).where(eq(deliverables.id, row.version.deliverableId));
+            } else {
+              // `current_version_id` must not point at a version that is gone.
+              if (row.currentVersionId === row.version.id) {
+                await tx
+                  .update(deliverables)
+                  .set({ currentVersionId: null, updatedAt: new Date() })
+                  .where(eq(deliverables.id, row.version.deliverableId));
+              }
+              await tx.delete(versions).where(eq(versions.id, row.version.id));
+            }
 
-        const siblingVersions = await repo
-          .select({ id: videoVersions.id })
-          .from(videoVersions)
-          .where(
-            and(
-              eq(videoVersions.assetId, row.version.assetId),
-              eq(videoVersions.workspaceId, ctx.workspaceId),
-            ),
-          );
+            await tx.insert(auditLogs).values({
+              id: generateId(),
+              workspaceId: ctx.workspaceId,
+              actorUserId: actor.userId,
+              action: "video.version_deleted",
+              targetType: "video_version",
+              targetId: row.version.id,
+              ipAddress: getClientIp(request),
+              userAgent: getUserAgent(request),
+              metadata: {
+                projectId: row.assetProjectId,
+                assetId: row.version.deliverableId,
+                assetDeleted: isLast,
+              },
+            });
+            return isLast;
+          })
+          .catch(refuseLedgerDelete);
 
-        let assetDeleted = false;
-        if (siblingVersions.length <= 1) {
-          await repo
-            .delete(videoAssets)
-            .where(
-              and(
-                eq(videoAssets.id, row.version.assetId),
-                eq(videoAssets.workspaceId, ctx.workspaceId),
-              ),
-            );
-          assetDeleted = true;
-        } else {
-          await repo
-            .delete(videoVersions)
-            .where(
-              and(
-                eq(videoVersions.id, row.version.id),
-                eq(videoVersions.workspaceId, ctx.workspaceId),
-              ),
-            );
-        }
-
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action: "video.version_deleted",
-          targetType: "video_version",
-          targetId: row.version.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            projectId: row.assetProjectId,
-            assetId: row.version.assetId,
-            assetDeleted,
-          },
-        });
+        await deleteStoredFiles([row.version]);
 
         return {
           deleted: true,
