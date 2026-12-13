@@ -476,6 +476,7 @@ describe("references to things that are gone or hidden", () => {
       .flat()
       .map((entry) => entry.split(";")[0])
       .join("; ");
+    await handle.db.update(users).set({ emailVerified: true }).where(eq(users.email, "rae@client.test"));
 
     const response = await app.inject({
       method: "POST",
