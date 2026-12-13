@@ -673,13 +673,38 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
   });
 
   it("blocks mutations in read_only workspaces while allowing reads, and blocks all access when suspended", async () => {
+    const [before] = await dbHandle.db
+      .select({ rowVersion: workspaces.rowVersion })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceAId));
+
+    // A direct lock is admin_lock (§4.4): refused without a reason.
+    const lockWithoutReason = await app.inject({
+      method: "PATCH",
+      url: `/api/v1/platform/workspaces/${workspaceAId}/status`,
+      headers: { cookie: platformCookie },
+      payload: { status: "read_only", expectedRowVersion: before!.rowVersion },
+    });
+    expect(lockWithoutReason.statusCode).toBe(409);
+    expect(lockWithoutReason.json()).toMatchObject({
+      code: "INVALID_TRANSITION",
+      command: "admin_lock",
+      reason: "reason_required",
+    });
+
     const toReadOnly = await app.inject({
       method: "PATCH",
       url: `/api/v1/platform/workspaces/${workspaceAId}/status`,
       headers: { cookie: platformCookie },
-      payload: { status: "read_only", reason: "Overdue invoice > 7 days" },
+      payload: {
+        status: "read_only",
+        reason: "Overdue invoice > 7 days",
+        expectedRowVersion: before!.rowVersion,
+      },
     });
     expect(toReadOnly.statusCode).toBe(200);
+    const locked = (toReadOnly.json() as { workspace: { rowVersion: number } }).workspace;
+    expect(locked.rowVersion).toBe(before!.rowVersion + 1);
 
     // Reads & Caddy TLS remain allowed
     const readCurrent = await app.inject({
@@ -715,12 +740,14 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
     expect(blockedRoleUpdate.json()).toMatchObject({ code: "WORKSPACE_READ_ONLY" });
 
     // Suspended blocks even reads and Caddy TLS
-    await app.inject({
+    const toSuspended = await app.inject({
       method: "PATCH",
       url: `/api/v1/platform/workspaces/${workspaceAId}/status`,
       headers: { cookie: platformCookie },
-      payload: { status: "suspended" },
+      payload: { status: "suspended", expectedRowVersion: locked.rowVersion },
     });
+    expect(toSuspended.statusCode).toBe(200);
+    const suspended = (toSuspended.json() as { workspace: { rowVersion: number } }).workspace;
 
     const suspendedRead = await app.inject({
       method: "GET",
@@ -741,7 +768,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       method: "PATCH",
       url: `/api/v1/platform/workspaces/${workspaceAId}/status`,
       headers: { cookie: platformCookie },
-      payload: { status: "active" },
+      payload: { status: "active", expectedRowVersion: suspended.rowVersion },
     });
     expect(restore.statusCode).toBe(200);
   });

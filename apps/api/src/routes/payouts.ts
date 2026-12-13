@@ -1,8 +1,10 @@
 import {
   requireActiveWritableWorkspace,
   requireWorkspaceMember,
+  resolveActorClasses,
   type AppAuth,
 } from "@repo/auth";
+import { userActor } from "@repo/domain";
 import {
   and,
   asc,
@@ -36,6 +38,7 @@ import {
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { payouts as payoutCommands } from "../commands/index.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
@@ -276,6 +279,8 @@ export function createPayoutRoutes(
             externalReference: payoutRequests.externalReference,
             note: payoutRequests.note,
             reviewedAt: payoutRequests.reviewedAt,
+            selfSettled: payoutRequests.selfSettled,
+            rowVersion: payoutRequests.rowVersion,
             createdAt: payoutRequests.createdAt,
           })
           .from(payoutRequests)
@@ -675,16 +680,10 @@ export function createPayoutRoutes(
         }
 
         const [existing] = await repo
-          .select()
+          .select({ editorUserId: payoutRequests.editorUserId })
           .from(payoutRequests)
-          .where(
-            and(
-              eq(payoutRequests.id, request.params.requestId),
-              eq(payoutRequests.workspaceId, ctx.workspaceId),
-            ),
-          )
+          .where(eq(payoutRequests.id, request.params.requestId))
           .limit(1);
-
         if (!existing) {
           throw new ApiHttpError(
             404,
@@ -693,34 +692,22 @@ export function createPayoutRoutes(
           );
         }
 
-        const now = new Date();
-        const [updated] = await repo
-          .update(payoutRequests)
-          .set({
-            status: request.body.status,
-            externalReference:
-              request.body.externalReference ?? existing.externalReference,
-            note: request.body.note ?? existing.note,
-            reviewedById: actor.userId,
-            reviewedAt: now,
-            updatedAt: now,
-          })
-          .where(eq(payoutRequests.id, existing.id))
-          .returning();
-
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action: `payout.request_${request.body.status}`,
-          targetType: "payout_request",
-          targetId: existing.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            editorUserId: existing.editorUserId,
-            amountCents: existing.amountCents,
-            externalReference: request.body.externalReference ?? null,
+        // §4.4, D13: the payout machine decides; audited in the same transaction.
+        const updated = await payoutCommands.review(repo, {
+          requestId: request.params.requestId,
+          to: request.body.status,
+          expectedRowVersion: request.body.expectedRowVersion,
+          externalReference: request.body.externalReference,
+          note: request.body.note,
+          actor: userActor(
+            actor.userId,
+            resolveActorClasses(ctx, { requesterId: existing.editorUserId }),
+          ),
+          workspaceStatus: ctx.workspaceStatus,
+          audit: {
+            actorUserId: actor.userId,
+            ipAddress: getClientIp(request),
+            userAgent: getUserAgent(request),
           },
         });
 

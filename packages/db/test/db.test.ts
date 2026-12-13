@@ -1,10 +1,9 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   anonymizeUserPii,
   clientProjectAccess,
   clients,
   consentRecords,
-  createDb,
   eq,
   exportUserGdprData,
   generateId,
@@ -16,12 +15,17 @@ import {
   workspaceMembers,
   workspaces,
 } from "../src/index.js";
+import type { DbClientHandle } from "../src/client.js";
+import { createTempDatabase } from "./temp-database.js";
 
-const databaseUrl =
-  process.env.DATABASE_URL ??
-  "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
+// A migrated throwaway database of its own, never the database DATABASE_URL names.
+let database: Awaited<ReturnType<typeof createTempDatabase>>;
+let handle: DbClientHandle;
 
-const handle = createDb(databaseUrl);
+beforeAll(async () => {
+  database = await createTempDatabase("db");
+  handle = database.handle;
+}, 60_000);
 
 describe("@repo/db tenant resolution and GDPR helpers", () => {
   const createdWorkspaceIds: string[] = [];
@@ -34,7 +38,7 @@ describe("@repo/db tenant resolution and GDPR helpers", () => {
     for (const userId of createdUserIds) {
       await handle.db.delete(users).where(eq(users.id, userId));
     }
-    await handle.close();
+    await database?.drop();
   });
 
   it("builds explicit tenant predicate via tenantWhere", () => {

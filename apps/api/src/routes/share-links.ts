@@ -2,8 +2,10 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import {
   requireActiveWritableWorkspace,
   requireWorkspaceMember,
+  resolveActorClasses,
   type AppAuth,
 } from "@repo/auth";
+import { userActor } from "@repo/domain";
 import {
   and,
   asc,
@@ -30,6 +32,8 @@ import {
   createShareLinkSchema,
   createVideoCommentSchema,
   guestSessionSchema,
+  isWorkspaceWritable,
+  revokeShareLinkSchema,
   submitReviewDecisionSchema,
 } from "@repo/shared";
 import {
@@ -42,6 +46,7 @@ import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
+import { shareLinks as shareLinkCommands } from "../commands/index.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
   getClientIp,
@@ -289,6 +294,7 @@ export function createShareLinkRoutes(
             canApprove: shareLinks.canApprove,
             canDownload: shareLinks.canDownload,
             revokedAt: shareLinks.revokedAt,
+            rowVersion: shareLinks.rowVersion,
             createdAt: shareLinks.createdAt,
           })
           .from(shareLinks)
@@ -386,6 +392,7 @@ export function createShareLinkRoutes(
             canApprove: created!.canApprove,
             canDownload: created!.canDownload,
             expiresAt: created!.expiresAt,
+            rowVersion: created!.rowVersion,
           },
           token: rawToken,
         });
@@ -397,6 +404,7 @@ export function createShareLinkRoutes(
       {
         schema: {
           params: z.object({ shareLinkId: z.string().min(1) }),
+          body: revokeShareLinkSchema,
         },
       },
       async (request) => {
@@ -408,28 +416,27 @@ export function createShareLinkRoutes(
           deps.domainConfig,
         );
         const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
+        // Revoke is on the §5.7 read-only allowlist: the command checks the
+        // workspace status against the share-link machine, not this route.
+        requireWorkspaceMember(ctx);
 
         if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(403, "FORBIDDEN", "Permission denied.");
         }
 
-        const [revoked] = await repo
-          .update(shareLinks)
-          .set({ revokedAt: new Date() })
-          .where(
-            and(
-              eq(shareLinks.id, request.params.shareLinkId),
-              eq(shareLinks.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .returning({ id: shareLinks.id });
+        const shareLink = await shareLinkCommands.revoke(repo, {
+          shareLinkId: request.params.shareLinkId,
+          expectedRowVersion: request.body.expectedRowVersion,
+          actor: userActor(actor.userId, resolveActorClasses(ctx)),
+          workspaceStatus: ctx.workspaceStatus,
+          audit: {
+            actorUserId: actor.userId,
+            ipAddress: getClientIp(request),
+            userAgent: getUserAgent(request),
+          },
+        });
 
-        if (!revoked) {
-          throw new ApiHttpError(404, "SHARE_LINK_NOT_FOUND", "Share link not found.");
-        }
-
-        return { revoked: true, shareLinkId: revoked.id };
+        return { revoked: true, shareLinkId: shareLink.id, shareLink };
       },
     );
 
@@ -694,7 +701,7 @@ export function createShareLinkRoutes(
         const { link, workspace, repo } = await resolveActiveShareLink(
           request.params.token,
         );
-        if (workspace.status !== "active") {
+        if (!isWorkspaceWritable(workspace.status)) {
           throw new ApiHttpError(403, "WORKSPACE_READ_ONLY", "Workspace is read-only.");
         }
         if (!link.canComment) {
@@ -779,7 +786,7 @@ export function createShareLinkRoutes(
         const { link, workspace, repo } = await resolveActiveShareLink(
           request.params.token,
         );
-        if (workspace.status !== "active") {
+        if (!isWorkspaceWritable(workspace.status)) {
           throw new ApiHttpError(403, "WORKSPACE_READ_ONLY", "Workspace is read-only.");
         }
         if (!link.canApprove) {

@@ -242,9 +242,16 @@ export default function PlatformAdminPage() {
       return;
     }
 
+    // A direct lock from active is admin_lock (§4.4): a reason is required and audited.
+    let reason: string | undefined;
+    if (nextStatus === "read_only" && workspace.status === "active") {
+      reason = window.prompt("Reason for locking this workspace (required):")?.trim();
+      if (!reason) return;
+    }
+
     setUpdatingId(workspace.id);
     try {
-      await api.updateWorkspaceStatus(workspace.id, nextStatus);
+      await api.updateWorkspaceStatus(workspace.id, nextStatus, workspace.rowVersion, reason);
       toast.success(`${workspace.name} is now ${nextStatus}.`);
       await loadAll();
     } catch (err) {
@@ -263,6 +270,7 @@ export default function PlatformAdminPage() {
       await api.updateWorkspaceStatus(
         suspendTarget.id,
         "suspended",
+        suspendTarget.rowVersion,
         "Suspended via Platform Admin console",
       );
       toast.success(`${suspendTarget.name} suspended.`);

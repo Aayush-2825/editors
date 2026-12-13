@@ -157,9 +157,9 @@ export function ProjectSharesPanel({
     }
   };
 
-  const handleRevoke = async (id: string) => {
+  const handleRevoke = async (id: string, expectedRowVersion: number) => {
     try {
-      await api.revokeShareLink(id);
+      await api.revokeShareLink(id, expectedRowVersion);
       toast.success("Share link revoked.");
       await loadData();
     } catch (err) {
@@ -248,7 +248,7 @@ export function ProjectSharesPanel({
                     variant="ghost"
                     className="text-muted-foreground hover:text-destructive"
                     onClick={() => {
-                      void handleRevoke(link.id);
+                      void handleRevoke(link.id, link.rowVersion);
                     }}
                   >
                     <Trash2Icon className="size-3.5" />

@@ -54,9 +54,9 @@ describe("cross-tenant access", () => {
     ["POST", "/tasks", { projectId: "project-b", title: "Planted" }],
     ["POST", "/tasks", { projectId: "project-a", statusId: "status-b", title: "Planted" }],
     ["PATCH", "/tasks/task-b", { title: "Taken" }],
-    ["PATCH", "/tasks/task-a", { statusId: "status-b" }],
-    ["POST", "/tasks/task-b/move", { statusId: "status-a" }],
-    ["POST", "/tasks/task-a/move", { statusId: "status-b" }],
+    ["PATCH", "/tasks/task-a", { statusId: "status-b", expectedRowVersion: 0 }],
+    ["POST", "/tasks/task-b/move", { statusId: "status-a", expectedRowVersion: 0 }],
+    ["POST", "/tasks/task-a/move", { statusId: "status-b", expectedRowVersion: 0 }],
     ["DELETE", "/tasks/task-b"],
     ["GET", "/projects/project-b/videos"],
     ["GET", "/videos/versions/version-b"],
@@ -73,7 +73,7 @@ describe("cross-tenant access", () => {
     ],
     ["POST", "/share-links", { scope: "video", mode: "review", assetId: "asset-b" }],
     ["POST", "/share-links", { scope: "folder", mode: "review", projectId: "project-b" }],
-    ["DELETE", "/share-links/link-b"],
+    ["DELETE", "/share-links/link-b", { expectedRowVersion: 0 }],
     ["POST", "/scripts", { title: "Planted", projectId: "project-b" }],
     ["GET", "/scripts/script-b"],
     ["PATCH", "/scripts/script-b", { title: "Taken" }],
@@ -88,7 +88,7 @@ describe("cross-tenant access", () => {
     ["DELETE", "/members/member-b"],
     ["PUT", "/members/member-b/client-access", { projectIds: [] }],
     ["POST", "/notifications/notification-b/read"],
-    ["PATCH", "/payouts/requests/payout-b", { status: "approved" }],
+    ["PATCH", "/payouts/requests/payout-b", { status: "approved", expectedRowVersion: 0 }],
   ];
 
   it.each(cases)("%s %s returns 404 and leaves workspace B unchanged", async (method, url, body) => {
@@ -313,7 +313,7 @@ describe("billing, payouts and platform routes", () => {
     expect(rows.find((row) => row.id === "b")).toMatchObject({ memberCount: 1, pendingInvitationCount: 1 });
 
     for (const [path, payload] of [
-      ["status", { status: "read_only" }],
+      ["status", { status: "read_only", expectedRowVersion: 0, reason: "Probe" }],
       ["settings", { payoutsEnabled: true }],
     ] as const) {
       const response = await app.inject({

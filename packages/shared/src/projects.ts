@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { WorkspaceRole } from "./roles.js";
+import { expectedRowVersionSchema } from "./statuses.js";
 
 export const WORKFLOW_SYSTEM_CATEGORIES = [
   "backlog",
@@ -238,10 +239,20 @@ export const createTaskSchema = z.object({
 
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;
 
-export const updateTaskSchema = z.object({
+/** Required by `reopen` (delivered → in progress); audited. */
+const transitionReasonSchema = z.string().trim().min(1).max(500).optional();
+
+/**
+ * A `statusId` here is a state change (§6.6): it needs `expectedRowVersion`.
+ * Other fields are plain edits and are not versioned in A3.2.
+ */
+export const updateTaskSchema = z
+  .object({
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(10000).nullable().optional(),
   statusId: z.string().trim().min(1).optional(),
+  expectedRowVersion: expectedRowVersionSchema.optional(),
+  reason: transitionReasonSchema,
   assigneeId: z.string().trim().min(1).nullable().optional(),
   priority: taskPrioritySchema.optional(),
   dueAt: isoDatetimeNullableSchema,
@@ -249,13 +260,23 @@ export const updateTaskSchema = z.object({
   customFields: z
     .record(z.string().trim().min(1), z.union([z.string(), z.number(), z.boolean(), z.null()]))
     .optional(),
-});
+  })
+  .refine((body) => body.statusId === undefined || body.expectedRowVersion !== undefined, {
+    message: "expectedRowVersion is required when statusId is set.",
+    path: ["expectedRowVersion"],
+  });
 
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>;
 
+/**
+ * Kanban drop. A drop into the task's current status is a position-only
+ * reorder: `expectedRowVersion` is not checked and the version is not bumped.
+ */
 export const moveTaskSchema = z.object({
   statusId: z.string().trim().min(1),
   position: z.number().int().min(0).default(0),
+  expectedRowVersion: expectedRowVersionSchema,
+  reason: transitionReasonSchema,
 });
 
 export type MoveTaskInput = z.infer<typeof moveTaskSchema>;

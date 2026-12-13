@@ -1,4 +1,10 @@
-import { requirePlatformAdmin, type AppAuth, type SendAuthEmailFn } from "@repo/auth";
+import {
+  PLATFORM_CONSOLE_CLASSES,
+  requirePlatformAdmin,
+  type AppAuth,
+  type SendAuthEmailFn,
+} from "@repo/auth";
+import { userActor } from "@repo/domain";
 import {
   auditLogs,
   DEFAULT_PLAN_CONFIG,
@@ -24,6 +30,7 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { workspaces as workspaceCommands } from "../commands/index.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
   getClientIp,
@@ -210,6 +217,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
           name: workspaces.name,
           slug: workspaces.slug,
           status: workspaces.status,
+          rowVersion: workspaces.rowVersion,
           setupFeeStatus: workspaces.setupFeeStatus,
           planConfig: workspaces.planConfig,
           createdAt: workspaces.createdAt,
@@ -277,6 +285,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
             name: ws.name,
             slug: ws.slug,
             status: ws.status,
+            rowVersion: ws.rowVersion,
             setupFeeStatus: ws.setupFeeStatus,
             planName: ws.planConfig.tierName,
             storageQuotaBytes: ws.planConfig.storageQuotaBytes,
@@ -305,10 +314,10 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
         requirePlatformAdmin(actor);
 
         const { workspaceId } = request.params;
-        const { status, reason } = request.body;
+        const { status, reason, expectedRowVersion } = request.body;
 
         const [existing] = await globalRepo
-          .select()
+          .select({ slug: workspaces.slug })
           .from(workspaces)
           .where(eq(workspaces.id, workspaceId))
           .limit(1);
@@ -317,32 +326,24 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
           throw new ApiHttpError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
         }
 
-        const [updated] = await globalRepo
-          .update(workspaces)
-          .set({
-            status,
-            updatedAt: new Date(),
-          })
-          .where(eq(workspaces.id, workspaceId))
-          .returning();
+        // §4.4, F11: one legal billing move per request; a direct lock is
+        // `admin_lock` (reason required). Versioned and audited in one transaction.
+        const updated = await workspaceCommands.setBillingStatus(
+          repository.systemScope(workspaceId, "platform workspace status change"),
+          {
+            to: status,
+            expectedRowVersion,
+            reason,
+            actor: userActor(actor.userId, PLATFORM_CONSOLE_CLASSES),
+            audit: {
+              actorUserId: actor.userId,
+              ipAddress: getClientIp(request),
+              userAgent: getUserAgent(request),
+            },
+          },
+        );
 
         await deps.workspaceCache.invalidate(existing.slug);
-
-        await repository.systemScope(workspaceId, "platform workspace change").insert(auditLogs).values({
-          id: generateId(),
-          workspaceId,
-          actorUserId: actor.userId,
-          action: "workspace.status_updated",
-          targetType: "workspace",
-          targetId: workspaceId,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            previousStatus: existing.status,
-            nextStatus: status,
-            reason: reason ?? null,
-          },
-        });
 
         return { workspace: updated };
       },

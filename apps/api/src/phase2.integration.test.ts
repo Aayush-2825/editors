@@ -7,6 +7,7 @@ import {
   inArray,
   invitations,
   sessions,
+  tasks,
   users,
   workspaceMembers,
   workspaces,
@@ -281,11 +282,17 @@ describe("apps/api Phase 2 integration tests (Projects, Workflows & Flat Tasks)"
     const backlogStatus = statuses.find((s) => s.systemCategory === "backlog")!;
     const inProgressStatus = statuses.find((s) => s.systemCategory === "in_progress")!;
     const approvedStatus = statuses.find((s) => s.systemCategory === "approved")!;
+    const deliveredStatus = statuses.find((s) => s.systemCategory === "delivered")!;
+    expect(deliveredStatus).toBeDefined();
     expect(backlogStatus).toBeDefined();
     expect(inProgressStatus).toBeDefined();
     expect(approvedStatus).toBeDefined();
 
-    // 4. Owner creates 3 tasks in Acme Launch Film
+    // 4. Owner creates 3 tasks in Acme Launch Film, assigned to the editor
+    const [editorRow] = await dbHandle.db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, editorEmail));
     const taskIds: string[] = [];
     for (const title of ["Cut v1", "Color pass", "Sound mix"]) {
       const tRes = await app.inject({
@@ -296,6 +303,7 @@ describe("apps/api Phase 2 integration tests (Projects, Workflows & Flat Tasks)"
           projectId: acmeProjectId,
           title,
           statusId: backlogStatus.id,
+          assigneeId: editorRow!.id,
           priority: "high",
         },
       });
@@ -329,43 +337,74 @@ describe("apps/api Phase 2 integration tests (Projects, Workflows & Flat Tasks)"
     expect(page2.tasks).toHaveLength(1);
     expect(page2.hasMore).toBe(false);
 
-    // 6. Editor can move task backlog -> in_progress (200), but CANNOT move to approved (403)
+    // 6. The assigned editor starts the task (backlog -> in_progress, 200), but
+    //    approved is set by the review flow: 409 SYSTEM_TRANSITION (§4.3, F9).
     const targetTaskId = taskIds[0]!;
     const editorValidMove = await app.inject({
       method: "POST",
       url: `/api/v1/workspace/tasks/${targetTaskId}/move`,
       headers: { cookie: editorCookies, "x-workspace-slug": workspaceSlug },
-      payload: { statusId: inProgressStatus.id, position: 0 },
+      payload: { statusId: inProgressStatus.id, position: 0, expectedRowVersion: 0 },
     });
     expect(editorValidMove.statusCode).toBe(200);
+    const started = (editorValidMove.json() as { task: { rowVersion: number } }).task;
+    expect(started.rowVersion).toBe(1);
 
     const editorForbiddenMove = await app.inject({
       method: "POST",
       url: `/api/v1/workspace/tasks/${targetTaskId}/move`,
       headers: { cookie: editorCookies, "x-workspace-slug": workspaceSlug },
-      payload: { statusId: approvedStatus.id, position: 0 },
+      payload: { statusId: approvedStatus.id, position: 0, expectedRowVersion: started.rowVersion },
     });
-    expect(editorForbiddenMove.statusCode).toBe(403);
-    expect((editorForbiddenMove.json() as { code: string }).code).toBe(
-      "WORKFLOW_TRANSITION_FORBIDDEN",
-    );
+    expect(editorForbiddenMove.statusCode).toBe(409);
+    expect(editorForbiddenMove.json()).toMatchObject({ code: "SYSTEM_TRANSITION", to: "approved" });
 
-    // 7. Owner approves task (200), and editor CANNOT move it out of approved (403)
+    // 7. D6: the owner cannot drag to approved either (409 SYSTEM_TRANSITION).
     const ownerApprove = await app.inject({
       method: "POST",
       url: `/api/v1/workspace/tasks/${targetTaskId}/move`,
       headers: tenantHeader,
-      payload: { statusId: approvedStatus.id, position: 0 },
+      payload: { statusId: approvedStatus.id, position: 0, expectedRowVersion: started.rowVersion },
     });
-    expect(ownerApprove.statusCode).toBe(200);
+    expect(ownerApprove.statusCode).toBe(409);
+    expect(ownerApprove.json()).toMatchObject({ code: "SYSTEM_TRANSITION" });
 
+    // A fixture stands in for the review flow putting the task in approved.
+    const [approvedFixture] = await dbHandle.db
+      .update(tasks)
+      .set({ statusId: approvedStatus.id })
+      .where(eq(tasks.id, targetTaskId))
+      .returning({ rowVersion: tasks.rowVersion });
+
+    // The editor cannot move it out of approved (system-only return).
     const editorMoveOut = await app.inject({
       method: "POST",
       url: `/api/v1/workspace/tasks/${targetTaskId}/move`,
       headers: { cookie: editorCookies, "x-workspace-slug": workspaceSlug },
-      payload: { statusId: inProgressStatus.id, position: 0 },
+      payload: {
+        statusId: inProgressStatus.id,
+        position: 0,
+        expectedRowVersion: approvedFixture!.rowVersion,
+      },
     });
-    expect(editorMoveOut.statusCode).toBe(403);
+    expect(editorMoveOut.statusCode).toBe(409);
+    expect(editorMoveOut.json()).toMatchObject({ code: "SYSTEM_TRANSITION" });
+
+    // The owner delivers it (approved -> delivered, `deliver`).
+    const ownerDeliver = await app.inject({
+      method: "POST",
+      url: `/api/v1/workspace/tasks/${targetTaskId}/move`,
+      headers: tenantHeader,
+      payload: {
+        statusId: deliveredStatus.id,
+        position: 0,
+        expectedRowVersion: approvedFixture!.rowVersion,
+      },
+    });
+    expect(ownerDeliver.statusCode).toBe(200);
+    expect((ownerDeliver.json() as { task: { rowVersion: number } }).task.rowVersion).toBe(
+      approvedFixture!.rowVersion + 1,
+    );
 
     // 8. Client Reviewer is denied on internal /projects and /tasks (403)
     const reviewerInternalProj = await app.inject({

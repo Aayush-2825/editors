@@ -78,7 +78,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
     rateMode: "per_approved_clip",
     rateCents: 100,
   },
-  [`PATCH ${WORKSPACE}/payouts/requests/:requestId`]: { status: "approved" },
+  [`PATCH ${WORKSPACE}/payouts/requests/:requestId`]: { status: "approved", expectedRowVersion: 0 },
   [`GET ${WORKSPACE}/projects/:projectId/folders`]: undefined,
   [`POST ${WORKSPACE}/projects/:projectId/folders`]: { name: "Taken" },
   [`DELETE ${WORKSPACE}/projects/:projectId/folders/:folderId`]: undefined,
@@ -104,9 +104,9 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`PATCH ${WORKSPACE}/scripts/:scriptId/comments/:commentId/resolve`]: undefined,
   [`POST ${WORKSPACE}/scripts/:scriptId/approve`]: { decision: "approved" },
   [`POST ${WORKSPACE}/scripts/:scriptId/convert-to-project`]: { idempotencyKey: "tenant-fuzz-key" },
-  [`DELETE ${WORKSPACE}/share-links/:shareLinkId`]: undefined,
+  [`DELETE ${WORKSPACE}/share-links/:shareLinkId`]: { expectedRowVersion: 0 },
   [`PATCH ${WORKSPACE}/tasks/:taskId`]: { title: "Taken" },
-  [`POST ${WORKSPACE}/tasks/:taskId/move`]: { statusId: "status-a" },
+  [`POST ${WORKSPACE}/tasks/:taskId/move`]: { statusId: "status-a", expectedRowVersion: 0 },
   [`DELETE ${WORKSPACE}/tasks/:taskId`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/videos`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/folders/download`]: undefined,
@@ -306,7 +306,7 @@ describe("allowlisted routes", () => {
     const before = await snapshotB();
     const attempts: [string, object][] = [
       ["/api/v1/platform/access-requests/anything", { status: "approved" }],
-      ["/api/v1/platform/workspaces/b/status", { status: "suspended" }],
+      ["/api/v1/platform/workspaces/b/status", { status: "suspended", expectedRowVersion: 0 }],
       ["/api/v1/platform/workspaces/b/settings", { payoutsEnabled: true }],
     ];
     for (const [url, payload] of attempts) {

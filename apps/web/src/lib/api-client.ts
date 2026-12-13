@@ -69,6 +69,8 @@ export class ApiClientError extends Error {
 }
 
 export interface PlatformWorkspaceRow extends WorkspaceSummary {
+  /** §6.6: sent back as `expectedRowVersion` on a status change. */
+  rowVersion: number;
   memberCount: number;
   pendingInvitationCount: number;
 }
@@ -210,6 +212,8 @@ export interface WorkflowStatusRow {
 
 export interface WorkspaceTaskRow {
   id: string;
+  /** §6.6: sent back as `expectedRowVersion` on a state change. */
+  rowVersion: number;
   workspaceId: string;
   projectId: string;
   projectName: string;
@@ -324,6 +328,8 @@ export interface ProjectMemberRow {
 
 export interface ShareLinkRow {
   id: string;
+  /** §6.6: sent back as `expectedRowVersion` on a state change. */
+  rowVersion: number;
   scope: ShareLinkScope;
   mode: ShareLinkMode;
   assetId: string | null;
@@ -409,6 +415,8 @@ export interface PayoutLedgerEntryRow {
 
 export interface PayoutRequestRow {
   id: string;
+  /** §6.6: sent back as `expectedRowVersion` on a state change. */
+  rowVersion: number;
   editorUserId: string;
   editorName: string;
   amountCents: number;
@@ -670,13 +678,14 @@ export const api = {
   updateWorkspaceStatus: (
     workspaceId: string,
     status: WorkspaceStatus,
+    expectedRowVersion: number,
     reason?: string,
   ) =>
     apiRequest<{ workspace: WorkspaceSummary }>(
       `/api/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/status`,
       {
         method: "PATCH",
-        body: JSON.stringify({ status, reason }),
+        body: JSON.stringify({ status, expectedRowVersion, reason }),
       },
     ),
   updateWorkspaceSettings: (
@@ -1154,11 +1163,12 @@ export const api = {
       `/api/v1/workspace/share-links${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`,
       { workspaceSlug: slug },
     ),
-  revokeShareLink: (shareLinkId: string, slug?: string | null) =>
+  revokeShareLink: (shareLinkId: string, expectedRowVersion: number, slug?: string | null) =>
     apiRequest<{ revoked: boolean; shareLinkId: string }>(
       `/api/v1/workspace/share-links/${encodeURIComponent(shareLinkId)}`,
       {
         method: "DELETE",
+        body: JSON.stringify({ expectedRowVersion }),
         workspaceSlug: slug,
       },
     ),
