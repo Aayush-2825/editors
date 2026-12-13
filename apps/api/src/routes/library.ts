@@ -9,6 +9,7 @@ import {
   eq,
   generateId,
   workspaceResources,
+  createRepository,
   type Database,
 } from "@repo/db";
 import {
@@ -38,6 +39,8 @@ const LIBRARY_ROLES: readonly WorkspaceRole[] = [
 ];
 
 export function createLibraryRoutes(deps: LibraryRoutesDeps): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
   return async (app) => {
     app.get("/api/v1/workspace/library", async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
@@ -47,9 +50,10 @@ export function createLibraryRoutes(deps: LibraryRoutesDeps): FastifyPluginAsync
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, LIBRARY_ROLES);
 
-      const rows = await deps.db
+      const rows = await repo
         .select()
         .from(workspaceResources)
         .where(eq(workspaceResources.workspaceId, ctx.workspaceId))
@@ -73,6 +77,7 @@ export function createLibraryRoutes(deps: LibraryRoutesDeps): FastifyPluginAsync
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, LIBRARY_ROLES);
         if (!canManageLibrary(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(
@@ -82,7 +87,7 @@ export function createLibraryRoutes(deps: LibraryRoutesDeps): FastifyPluginAsync
           );
         }
 
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(workspaceResources)
           .values({
             id: generateId(),
@@ -116,6 +121,7 @@ export function createLibraryRoutes(deps: LibraryRoutesDeps): FastifyPluginAsync
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, LIBRARY_ROLES);
         if (!canManageLibrary(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(
@@ -125,14 +131,18 @@ export function createLibraryRoutes(deps: LibraryRoutesDeps): FastifyPluginAsync
           );
         }
 
-        await deps.db
+        const [deleted] = await repo
           .delete(workspaceResources)
           .where(
             and(
               eq(workspaceResources.id, request.params.resourceId),
               eq(workspaceResources.workspaceId, ctx.workspaceId),
             ),
-          );
+          )
+          .returning({ id: workspaceResources.id });
+        if (!deleted) {
+          throw new ApiHttpError(404, "RESOURCE_NOT_FOUND", "Resource not found.");
+        }
         return { ok: true };
       },
     );

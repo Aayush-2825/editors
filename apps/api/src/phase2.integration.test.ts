@@ -10,7 +10,7 @@ import {
   users,
   workspaceMembers,
   workspaces,
-} from "@repo/db";
+} from "@repo/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApiServer } from "./app.js";

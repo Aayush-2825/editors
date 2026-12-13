@@ -10,6 +10,7 @@ import {
   generateId,
   guideReads,
   studioGuides,
+  createRepository,
   type Database,
 } from "@repo/db";
 import {
@@ -40,6 +41,8 @@ const GUIDE_ROLES: readonly WorkspaceRole[] = [
 ];
 
 export function createGuideRoutes(deps: GuideRoutesDeps): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
   return async (app) => {
     app.get("/api/v1/workspace/guides", async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
@@ -49,15 +52,16 @@ export function createGuideRoutes(deps: GuideRoutesDeps): FastifyPluginAsyncZod 
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, GUIDE_ROLES);
 
       const [guides, reads] = await Promise.all([
-        deps.db
+        repo
           .select()
           .from(studioGuides)
           .where(eq(studioGuides.workspaceId, ctx.workspaceId))
           .orderBy(desc(studioGuides.updatedAt)),
-        deps.db
+        repo
           .select({ guideId: guideReads.guideId })
           .from(guideReads)
           .where(
@@ -94,6 +98,7 @@ export function createGuideRoutes(deps: GuideRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, GUIDE_ROLES);
         if (!canAuthorGuides(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(
@@ -103,7 +108,7 @@ export function createGuideRoutes(deps: GuideRoutesDeps): FastifyPluginAsyncZod 
           );
         }
 
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(studioGuides)
           .values({
             id: generateId(),
@@ -136,12 +141,13 @@ export function createGuideRoutes(deps: GuideRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, GUIDE_ROLES);
         if (!canAuthorGuides(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(403, "FORBIDDEN", "Cannot edit studio guides.");
         }
 
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(studioGuides)
           .set({
             ...(request.body.title !== undefined ? { title: request.body.title } : {}),
@@ -186,9 +192,19 @@ export function createGuideRoutes(deps: GuideRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, GUIDE_ROLES);
 
-        const [existing] = await deps.db
+        const [guide] = await repo
+          .select({ id: studioGuides.id })
+          .from(studioGuides)
+          .where(eq(studioGuides.id, request.params.guideId))
+          .limit(1);
+        if (!guide) {
+          throw new ApiHttpError(404, "GUIDE_NOT_FOUND", "Guide not found.");
+        }
+
+        const [existing] = await repo
           .select({ id: guideReads.id })
           .from(guideReads)
           .where(
@@ -200,7 +216,7 @@ export function createGuideRoutes(deps: GuideRoutesDeps): FastifyPluginAsyncZod 
           .limit(1);
 
         if (!existing) {
-          await deps.db.insert(guideReads).values({
+          await repo.insert(guideReads).values({
             id: generateId(),
             workspaceId: ctx.workspaceId,
             guideId: request.params.guideId,

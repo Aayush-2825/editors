@@ -22,6 +22,7 @@ import {
   workflowStatuses,
   workspaceMembers,
   workspaces,
+  createRepository,
   type Database,
 } from "@repo/db";
 import {
@@ -79,8 +80,11 @@ function formatTaskCursor(row: { updatedAt: Date; id: string }): string {
 }
 
 export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
   async function assertValidAssignee(workspaceId: string, assigneeId: string) {
-    const [member] = await deps.db
+    const repo = repository.scoped({ workspaceId });
+    const [member] = await repo
       .select({
         userId: workspaceMembers.userId,
         role: workspaceMembers.role,
@@ -143,15 +147,16 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
     actorUserId: string,
   ) {
     if (toCategory !== "approved" || !task.assigneeId) return;
+    const repo = repository.scoped({ workspaceId });
 
-    const [ws] = await deps.db
+    const [ws] = await repo
       .select({ payoutsEnabled: workspaces.payoutsEnabled })
       .from(workspaces)
       .where(eq(workspaces.id, workspaceId))
       .limit(1);
     if (!ws?.payoutsEnabled) return;
 
-    const [prof] = await deps.db
+    const [prof] = await repo
       .select()
       .from(editorCompensationProfiles)
       .where(
@@ -163,7 +168,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
       .limit(1);
     if (!prof || prof.rateCents <= 0) return;
 
-    await deps.db
+    await repo
       .insert(editorLedgerEntries)
       .values({
         id: generateId(),
@@ -196,6 +201,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
 
         const q = request.query;
@@ -210,7 +216,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           if (cursorCond) conditions.push(cursorCond);
         }
 
-        const rows = await deps.db
+        const rows = await repo
           .select({
             id: tasks.id,
             workspaceId: tasks.workspaceId,
@@ -266,13 +272,11 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
 
         const q = request.query;
-        const statuses = await ensureWorkspaceWorkflowStatuses(
-          deps.db,
-          ctx.workspaceId,
-        );
+        const statuses = await ensureWorkspaceWorkflowStatuses(repo);
 
         const baseFilters = buildTaskFilters(ctx.workspaceId, {
           projectId: q.projectId,
@@ -312,12 +316,12 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           statuses.map(async (status) => {
             const colWhere = and(...baseFilters, eq(tasks.statusId, status.id));
 
-            const [countRow] = await deps.db
+            const [countRow] = await repo
               .select({ count: sql<number>`count(*)::int` })
               .from(tasks)
               .where(colWhere);
 
-            const colRows = await deps.db
+            const colRows = await repo
               .select({
                 id: tasks.id,
                 workspaceId: tasks.workspaceId,
@@ -373,6 +377,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canMutateTasks(ctx.role, ctx.isPlatformAdmin)) {
@@ -383,7 +388,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           );
         }
 
-        const [project] = await deps.db
+        const [project] = await repo
           .select({ id: projects.id })
           .from(projects)
           .where(
@@ -402,10 +407,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           );
         }
 
-        const statuses = await ensureWorkspaceWorkflowStatuses(
-          deps.db,
-          ctx.workspaceId,
-        );
+        const statuses = await ensureWorkspaceWorkflowStatuses(repo);
         const targetStatus = request.body.statusId
           ? statuses.find((s) => s.id === request.body.statusId)
           : (statuses.find((s) => s.isDefault) ?? statuses[0]);
@@ -437,7 +439,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           await assertValidAssignee(ctx.workspaceId, request.body.assigneeId);
         }
 
-        const [maxPosRow] = await deps.db
+        const [maxPosRow] = await repo
           .select({ maxPos: sql<number>`coalesce(max(${tasks.position}), -1)::int` })
           .from(tasks)
           .where(
@@ -449,7 +451,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
 
         const now = new Date();
         const taskId = generateId();
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(tasks)
           .values({
             id: taskId,
@@ -468,7 +470,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           })
           .returning();
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
@@ -484,10 +486,11 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         });
 
         if (request.body.assigneeId && request.body.assigneeId !== actor.userId) {
-          const [assignee] = await deps.db
+          const [assignee] = await repo
             .select({ id: users.id, name: users.name, email: users.email })
-            .from(users)
-            .where(eq(users.id, request.body.assigneeId))
+            .from(workspaceMembers)
+            .innerJoin(users, eq(workspaceMembers.userId, users.id))
+            .where(eq(workspaceMembers.userId, request.body.assigneeId))
             .limit(1);
           if (assignee) {
             await deps.notificationService?.notify({
@@ -524,6 +527,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canMutateTasks(ctx.role, ctx.isPlatformAdmin)) {
@@ -534,7 +538,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           );
         }
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select({
             task: tasks,
             fromCategory: workflowStatuses.systemCategory,
@@ -559,7 +563,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           request.body.statusId &&
           request.body.statusId !== existing.task.statusId
         ) {
-          const [targetStatus] = await deps.db
+          const [targetStatus] = await repo
             .select()
             .from(workflowStatuses)
             .where(
@@ -600,7 +604,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           await assertValidAssignee(ctx.workspaceId, request.body.assigneeId);
         }
 
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(tasks)
           .set({
             title: request.body.title ?? existing.task.title,
@@ -638,7 +642,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           actor.userId,
         );
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
@@ -670,6 +674,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canMutateTasks(ctx.role, ctx.isPlatformAdmin)) {
@@ -680,7 +685,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           );
         }
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select({
             task: tasks,
             fromCategory: workflowStatuses.systemCategory,
@@ -699,7 +704,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
         }
 
-        const [targetStatus] = await deps.db
+        const [targetStatus] = await repo
           .select()
           .from(workflowStatuses)
           .where(
@@ -733,7 +738,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           );
         }
 
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(tasks)
           .set({
             statusId: targetStatus.id,
@@ -755,7 +760,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           actor.userId,
         );
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
@@ -791,6 +796,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canMutateTasks(ctx.role, ctx.isPlatformAdmin)) {
@@ -801,7 +807,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           );
         }
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select({
             id: tasks.id,
             title: tasks.title,
@@ -836,13 +842,13 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           );
         }
 
-        await deps.db
+        await repo
           .delete(tasks)
           .where(
             and(eq(tasks.id, existing.id), eq(tasks.workspaceId, ctx.workspaceId)),
           );
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,

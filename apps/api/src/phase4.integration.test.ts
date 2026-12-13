@@ -13,7 +13,7 @@ import {
   workflowStatuses,
   workspaceMembers,
   workspaces,
-} from "@repo/db";
+} from "@repo/db/testing";
 import { DEFAULT_WORKFLOW_STATUSES } from "@repo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApiServer } from "./app.js";

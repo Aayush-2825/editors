@@ -9,7 +9,7 @@ import {
   sessions,
   users,
   workspaces,
-} from "@repo/db";
+} from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";

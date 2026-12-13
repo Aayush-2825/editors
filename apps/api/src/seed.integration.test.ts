@@ -17,7 +17,7 @@ import {
   workspaceMembers,
   workspaces,
   type DbClientHandle,
-} from "@repo/db";
+} from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SEED_USERS, SEED_WORKSPACE } from "./scripts/seed-data.js";
 import { runSeed, type SeedDeps } from "./scripts/seed.js";

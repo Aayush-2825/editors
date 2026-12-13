@@ -12,7 +12,7 @@ import {
   workspaceInvoices,
   workspaceMembers,
   workspaces,
-} from "@repo/db";
+} from "@repo/db/testing";
 import { computeStorageQuotaState, isDerivedPreviewKey } from "@repo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApiServer } from "./app.js";

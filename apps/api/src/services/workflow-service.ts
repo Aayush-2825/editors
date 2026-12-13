@@ -3,7 +3,7 @@ import {
   eq,
   generateId,
   workflowStatuses,
-  type Database,
+  type ScopedRepository,
 } from "@repo/db";
 import { DEFAULT_WORKFLOW_STATUSES } from "@repo/shared";
 
@@ -12,13 +12,12 @@ import { DEFAULT_WORKFLOW_STATUSES } from "@repo/shared";
  * Idempotent: returns existing statuses ordered by `position` if already present.
  */
 export async function ensureWorkspaceWorkflowStatuses(
-  db: Database,
-  workspaceId: string,
+  repo: ScopedRepository,
 ) {
-  const existing = await db
+  const existing = await repo
     .select()
     .from(workflowStatuses)
-    .where(eq(workflowStatuses.workspaceId, workspaceId))
+    .where(eq(workflowStatuses.workspaceId, repo.workspaceId))
     .orderBy(asc(workflowStatuses.position));
 
   if (existing.length > 0) {
@@ -27,7 +26,7 @@ export async function ensureWorkspaceWorkflowStatuses(
 
   const rowsToInsert = DEFAULT_WORKFLOW_STATUSES.map((template) => ({
     id: generateId(),
-    workspaceId,
+    workspaceId: repo.workspaceId,
     label: template.label,
     systemCategory: template.systemCategory,
     color: template.color,
@@ -35,11 +34,11 @@ export async function ensureWorkspaceWorkflowStatuses(
     isDefault: template.isDefault,
   }));
 
-  await db.insert(workflowStatuses).values(rowsToInsert);
+  await repo.insert(workflowStatuses).values(rowsToInsert);
 
-  return db
+  return repo
     .select()
     .from(workflowStatuses)
-    .where(eq(workflowStatuses.workspaceId, workspaceId))
+    .where(eq(workflowStatuses.workspaceId, repo.workspaceId))
     .orderBy(asc(workflowStatuses.position));
 }
