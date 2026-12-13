@@ -57,6 +57,7 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
         user: {
           id: actor.userId,
           email: actor.email,
+          emailVerified: actor.emailVerified,
           name: actor.name,
           isPlatformAdmin: actor.isPlatformAdmin,
           twoFactorEnabled: actor.twoFactorEnabled,

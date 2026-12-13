@@ -1,0 +1,147 @@
+import * as React from "react";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import AcceptInvitePage from "@/app/accept-invite/page";
+
+const mocks = vi.hoisted(() => ({
+  hasActiveSession: vi.fn(),
+  signUp: vi.fn(),
+  sendVerificationEmail: vi.fn(),
+  getInvitation: vi.fn(),
+  getMe: vi.fn(),
+  acceptInvitation: vi.fn(),
+  recordConsent: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  useSearchParams: () => new URLSearchParams("id=inv-1"),
+}));
+
+vi.mock("@/lib/tenant", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/tenant")>()),
+  resolveHostContext: () => ({ mode: "tenant", slug: "acme" }),
+}));
+
+vi.mock("@/lib/auth-client", () => ({
+  hasActiveSession: mocks.hasActiveSession,
+  authClient: {
+    signUp: { email: mocks.signUp },
+    sendVerificationEmail: mocks.sendVerificationEmail,
+  },
+}));
+
+vi.mock("@/lib/api-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api-client")>();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      getInvitation: mocks.getInvitation,
+      getMe: mocks.getMe,
+      acceptInvitation: mocks.acceptInvitation,
+      recordConsent: mocks.recordConsent,
+    },
+  };
+});
+
+const email = "editor@acme.test";
+const me = (emailVerified: boolean) => ({ user: { email, emailVerified } });
+
+describe("accept-invite email verification", () => {
+  // The consent checkbox measures itself; jsdom has no ResizeObserver.
+  beforeAll(() => {
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getInvitation.mockResolvedValue({
+      invitation: {
+        id: "inv-1",
+        workspaceName: "Acme",
+        workspaceSlug: "acme",
+        email,
+        role: "editor",
+        status: "pending",
+        isExpired: false,
+      },
+    });
+    mocks.hasActiveSession.mockResolvedValue(true);
+    mocks.getMe.mockResolvedValue(me(false));
+    mocks.recordConsent.mockResolvedValue({});
+    mocks.acceptInvitation.mockResolvedValue({
+      role: "editor",
+      workspaceName: "Acme",
+      workspaceSlug: "acme",
+    });
+    mocks.sendVerificationEmail.mockResolvedValue({ error: null });
+  });
+
+  it("asks an unverified invitee to verify, and resends a link back to the invite", async () => {
+    render(<AcceptInvitePage />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /resend verification email/i }),
+    );
+
+    await waitFor(() => {
+      expect(mocks.sendVerificationEmail).toHaveBeenCalledWith({
+        email,
+        callbackURL: "/accept-invite?id=inv-1",
+      });
+    });
+    expect(screen.getByText("Verify your email to join")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /accept invitation/i })).toBeNull();
+    expect(mocks.acceptInvitation).not.toHaveBeenCalled();
+  });
+
+  it("does not accept while the email is still unverified", async () => {
+    render(<AcceptInvitePage />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /i've verified my email/i }),
+    );
+
+    expect(await screen.findByText(/not verified yet/i)).toBeTruthy();
+    expect(mocks.acceptInvitation).not.toHaveBeenCalled();
+  });
+
+  it("finishes joining once the invitee has verified", async () => {
+    render(<AcceptInvitePage />);
+    const done = await screen.findByRole("button", {
+      name: /i've verified my email/i,
+    });
+
+    mocks.getMe.mockResolvedValue(me(true));
+    fireEvent.click(done);
+
+    await waitFor(() => {
+      expect(mocks.acceptInvitation).toHaveBeenCalledWith("inv-1");
+    });
+  });
+
+  it("stops at verification after creating an account", async () => {
+    mocks.hasActiveSession.mockResolvedValueOnce(false);
+    mocks.signUp.mockResolvedValue({ error: null });
+    render(<AcceptInvitePage />);
+
+    fireEvent.change(await screen.findByLabelText("Full name"), {
+      target: { value: "Alex" },
+    });
+    fireEvent.change(screen.getByLabelText("Create password"), {
+      target: { value: "a-long-test-password" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /create account/i }));
+
+    expect(await screen.findByText("Verify your email to join")).toBeTruthy();
+    expect(mocks.signUp).toHaveBeenCalledWith(
+      expect.objectContaining({ callbackURL: "/accept-invite?id=inv-1" }),
+    );
+    expect(mocks.acceptInvitation).not.toHaveBeenCalled();
+  });
+});

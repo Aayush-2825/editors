@@ -95,6 +95,7 @@ export interface MeResponse {
   user: {
     id: string;
     email: string;
+    emailVerified: boolean;
     name: string;
     isPlatformAdmin: boolean;
     twoFactorEnabled: boolean;
