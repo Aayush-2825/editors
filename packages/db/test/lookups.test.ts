@@ -17,12 +17,12 @@ import { provisionWorkspace } from "../src/repository/global.js";
 import {
   invitations,
   notificationPreferences,
+  deliverables,
   projects,
   scripts,
   shareLinks,
   users,
-  videoAssets,
-  videoVersions,
+  versions as versionsTable,
   workspaceMembers,
   workspaces,
 } from "../src/testing.js";
@@ -58,9 +58,14 @@ beforeAll(async () => {
   await db
     .insert(workspaceMembers)
     .values({ id: "m1", workspaceId: "a", userId: "u1", role: "editor" });
-  await db
-    .insert(shareLinks)
-    .values({ id: "s1", workspaceId: "a", tokenHash: "hash-1", scope: "video" });
+  await db.insert(projects).values({ id: "p-shared", workspaceId: "a", name: "Shared" });
+  await db.insert(shareLinks).values({
+    id: "s1",
+    workspaceId: "a",
+    tokenHash: "hash-1",
+    scopeType: "project",
+    projectId: "p-shared",
+  });
   await db
     .insert(notificationPreferences)
     .values({ id: "p1", workspaceId: "a", userId: "u1", unsubscribeToken: "token-1" });
@@ -117,19 +122,20 @@ describe("lookups for jobs, collaboration and the platform console", () => {
     for (const ws of ["a", "b"]) {
       await db.insert(projects).values({ id: `p-${ws}`, workspaceId: ws, name: "Film" });
       await db
-        .insert(videoAssets)
-        .values({ id: `as-${ws}`, workspaceId: ws, projectId: `p-${ws}`, title: "Cut" });
+        .insert(deliverables)
+        .values({ id: `as-${ws}`, workspaceId: ws, projectId: `p-${ws}`, name: "Cut" });
     }
     const version = (ws: string, n: number, key: string, bytes: number) => ({
       id: `v-${ws}-${n}`,
       workspaceId: ws,
-      assetId: `as-${ws}`,
+      deliverableId: `as-${ws}`,
       versionNumber: n,
-      originalObjectKey: key,
-      fileSizeBytes: bytes,
+      originalKey: key,
+      sizeBytes: bytes,
+      uploadedBy: "u1",
     });
     await db
-      .insert(videoVersions)
+      .insert(versionsTable)
       .values([
         version("a", 1, "a/one.mp4", 100),
         version("a", 2, "a/two.mp4", 50),

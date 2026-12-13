@@ -32,8 +32,11 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "billing_webhook_events.event_id": "identifier issued by the billing provider",
   "channel_members.user_id": GLOBAL_USER,
   "channels.created_by_id": GLOBAL_USER,
+  "comments.author_user_id": GLOBAL_USER,
   "consent_records.user_id": GLOBAL_USER,
   "dashboard_layouts.user_id": GLOBAL_USER,
+  "deliverables.created_by_id": GLOBAL_USER,
+  "deliverables.payable_editor_id": GLOBAL_USER,
   "editor_compensation_profiles.user_id": GLOBAL_USER,
   "editor_ledger_entries.created_by_id": GLOBAL_USER,
   "editor_ledger_entries.editor_user_id": GLOBAL_USER,
@@ -71,11 +74,6 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "upload_sessions.s3_upload_id": "multipart upload id issued by object storage",
   "upload_sessions.user_id": GLOBAL_USER,
   "video_annotations.author_user_id": GLOBAL_USER,
-  "video_approvals.actor_user_id": GLOBAL_USER,
-  "video_assets.created_by_id": GLOBAL_USER,
-  "video_assets.payable_editor_id": GLOBAL_USER,
-  "video_comments.author_user_id": GLOBAL_USER,
-  "video_versions.created_by_id": GLOBAL_USER,
   "workspace_invoices.external_id": "identifier issued by the billing provider",
   "workspace_members.user_id": GLOBAL_USER,
   "workspace_resources.uploaded_by_user_id": GLOBAL_USER,
@@ -87,7 +85,7 @@ const EXEMPT_COLUMNS: Record<string, string> = {
  * and are checked here by name instead of by the schema snapshot.
  */
 const SET_NULL_COLUMN_FKS: Record<string, string> = {
-  editor_ledger_entries_ws_deliverable_fk: "deliverable_id",
+  deliverables_ws_task_fk: "task_id",
   editor_ledger_entries_ws_project_fk: "project_id",
   editor_ledger_entries_ws_task_fk: "task_id",
   invitations_ws_client_fk: "client_id",
@@ -96,7 +94,6 @@ const SET_NULL_COLUMN_FKS: Record<string, string> = {
   script_approvals_ws_version_fk: "version_id",
   scripts_ws_converted_project_fk: "converted_project_id",
   scripts_ws_project_fk: "project_id",
-  video_assets_ws_task_fk: "task_id",
   workspace_members_ws_client_fk: "client_id",
 };
 
@@ -215,6 +212,7 @@ describe("composite tenant foreign keys", () => {
     };
 
     beforeAll(async () => {
+      await insert("users", { id: "u1", name: "Priya Natarajan", email: "priya@starship.test" });
       for (const ws of ["a", "b"]) {
         await insert("workspaces", { id: ws, name: ws, slug: ws });
         await insert("projects", { id: `project-${ws}`, workspace_id: ws, name: "P" });
@@ -247,27 +245,34 @@ describe("composite tenant foreign keys", () => {
     });
 
     it("rejects a reply to a comment on another version", async () => {
-      await insert("video_assets", {
+      await insert("deliverables", {
         id: "asset-a",
         workspace_id: "a",
         project_id: "project-a",
-        title: "Cut",
+        name: "Cut",
       });
       for (const n of [1, 2]) {
-        await insert("video_versions", {
+        await insert("versions", {
           id: `version-${n}`,
           workspace_id: "a",
-          asset_id: "asset-a",
+          deliverable_id: "asset-a",
           version_number: n,
-          original_object_key: `k${n}`,
+          original_key: `k${n}`,
+          uploaded_by: "u1",
         });
       }
-      const comment = { workspace_id: "a", body: "Trim the intro" };
-      await insert("video_comments", { ...comment, id: "c1", version_id: "version-1" });
+      const comment = {
+        workspace_id: "a",
+        author_user_id: "u1",
+        body: JSON.stringify({ type: "doc" }),
+        plain_text: "Trim the intro",
+        audience: "internal",
+      };
+      await insert("comments", { ...comment, id: "c1", version_id: "version-1" });
       await expect(
-        insert("video_comments", { ...comment, id: "c2", version_id: "version-2", parent_id: "c1" }),
-      ).rejects.toMatchObject({ constraint: "video_comments_ws_parent_fk" });
-      await insert("video_comments", {
+        insert("comments", { ...comment, id: "c2", version_id: "version-2", parent_id: "c1" }),
+      ).rejects.toMatchObject({ constraint: "comments_ws_parent_fk" });
+      await insert("comments", {
         ...comment,
         id: "c3",
         version_id: "version-1",
@@ -277,16 +282,16 @@ describe("composite tenant foreign keys", () => {
 
     it("keeps workspace_id when a referenced row is deleted with SET NULL", async () => {
       await task("t-linked");
-      await insert("video_assets", {
+      await insert("deliverables", {
         id: "asset-linked",
         workspace_id: "a",
         project_id: "project-a",
         task_id: "t-linked",
-        title: "Linked",
+        name: "Linked",
       });
       await query("delete from tasks where id = 't-linked'");
       expect(
-        await query("select workspace_id, task_id from video_assets where id = 'asset-linked'"),
+        await query("select workspace_id, task_id from deliverables where id = 'asset-linked'"),
       ).toEqual([{ workspace_id: "a", task_id: null }]);
     });
 
@@ -296,7 +301,7 @@ describe("composite tenant foreign keys", () => {
       await query("delete from projects where id = 'project-a'");
       await query("delete from workspaces where id = 'a'");
       expect(await query("select 1 from tasks where workspace_id = 'a'")).toEqual([]);
-      expect(await query("select 1 from video_comments where workspace_id = 'a'")).toEqual([]);
+      expect(await query("select 1 from comments where workspace_id = 'a'")).toEqual([]);
     });
   });
 });

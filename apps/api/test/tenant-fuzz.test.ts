@@ -75,7 +75,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`DELETE ${WORKSPACE}/library/:resourceId`]: undefined,
   [`POST ${WORKSPACE}/notifications/:notificationId/read`]: undefined,
   [`PUT ${WORKSPACE}/payouts/profiles/:userId`]: {
-    rateMode: "per_approved_clip",
+    rateMode: "per_deliverable",
     rateCents: 100,
   },
   [`PATCH ${WORKSPACE}/payouts/requests/:requestId`]: { status: "approved", expectedRowVersion: 0 },
@@ -129,7 +129,6 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
     timestampMs: 0,
     frameNumber: 0,
   },
-  [`POST ${WORKSPACE}/videos/versions/:versionId/review`]: { decision: "approved" },
   [`DELETE ${WORKSPACE}/videos/assets/:assetId`]: undefined,
   [`DELETE ${WORKSPACE}/videos/versions/:versionId`]: undefined,
   [`PATCH ${WORKSPACE}/workflow-statuses/:statusId`]: { label: "Taken" },
@@ -177,6 +176,12 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
       "PATCH /api/v1/platform/workspaces/:workspaceId/status",
       "PATCH /api/v1/platform/workspaces/:workspaceId/settings",
     ],
+  },
+  {
+    reason:
+      "Review is being rebuilt: 410 for every id, before any lookup. " +
+      "Covered by the tenant isolation suite.",
+    routes: ["POST /api/v1/workspace/videos/versions/:versionId/review"],
   },
   {
     reason: "Public webhook; `:provider` is a provider name, not an id.",
@@ -274,7 +279,6 @@ describe("allowlisted routes", () => {
       ["GET", `${base}/hls/version-b/master.m3u8`],
       ["GET", `${base}/hls/version-b/720p.m3u8`],
       ["POST", `${base}/versions/version-b/comments`, { body: "x", timestampMs: 0, frameNumber: 0 }],
-      ["POST", `${base}/versions/version-b/review`, { decision: "approved" }],
       ["GET", `${base}/versions/version-b/download`],
     ];
     for (const [method, url, payload] of attempts) {

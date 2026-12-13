@@ -711,6 +711,15 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
     }
     expect(deletedKeys).toEqual([]);
 
+    // Deleting the project would take the video with it, so it is refused too.
+    const projectDelete = await app.inject({
+      method: "DELETE",
+      url: `/api/v1/workspace/projects/${projectId}`,
+      headers,
+    });
+    expect(projectDelete.statusCode, projectDelete.body).toBe(409);
+    expect(projectDelete.json()).toMatchObject({ code: "PROJECT_HAS_LEDGER_ENTRIES" });
+
     const detail = await app.inject({
       method: "GET",
       url: `/api/v1/workspace/videos/versions/${versionId}`,

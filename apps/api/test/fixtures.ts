@@ -6,13 +6,16 @@ import { createAuth } from "@repo/auth";
 import {
   channels,
   clients,
+  comments,
   createDb,
+  deliverables,
   editorCompensationProfiles,
   editorLedgerEntries,
   payoutRequests,
   uploadReservations,
   workspaceInvoices,
   eq,
+  guestIdentities,
   guideReads,
   invitations,
   messageReactions,
@@ -21,16 +24,13 @@ import {
   scriptComments,
   scripts,
   shareLinks,
-  videoApprovals,
-  videoComments,
-  videoVersions,
   projectFolders,
   projects,
   resetDatabase,
   studioGuides,
   tasks,
   users,
-  videoAssets,
+  versions,
   workflowStatuses,
   workspaceMembers,
   workspaceResources,
@@ -100,11 +100,11 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
   await db
     .insert(projectFolders)
     .values({ id: `folder-${ws}`, workspaceId: ws, projectId: `project-${ws}`, name: `${mark} raw` });
-  await db.insert(videoAssets).values({
+  await db.insert(deliverables).values({
     id: `asset-${ws}`,
     workspaceId: ws,
     projectId: `project-${ws}`,
-    title: `${mark} teaser`,
+    name: `${mark} teaser`,
   });
   await db
     .insert(studioGuides)
@@ -117,21 +117,24 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     url: "https://files.starship.test/luts.zip",
   });
   await db.insert(clients).values({ id: `client-${ws}`, workspaceId: ws, name: `${mark} client` });
-  await db.insert(videoVersions).values({
+  await db.insert(versions).values({
     id: `version-${ws}`,
     workspaceId: ws,
-    assetId: `asset-${ws}`,
+    deliverableId: `asset-${ws}`,
     versionNumber: 1,
-    originalObjectKey: `${ws}/cut.mp4`,
+    originalKey: `${ws}/cut.mp4`,
+    uploadedBy: userId,
     isClientVisible: true,
   });
-  await db.insert(videoComments).values(
-    (["client", "internal"] as const).map((visibility) => ({
-      id: `comment-${ws}-${visibility}`,
+  await db.insert(comments).values(
+    (["client", "internal"] as const).map((audience) => ({
+      id: `comment-${ws}-${audience}`,
       workspaceId: ws,
       versionId: `version-${ws}`,
-      body: `${mark} note`,
-      visibility,
+      authorUserId: userId,
+      body: { type: "doc" },
+      plainText: `${mark} note`,
+      audience,
     })),
   );
   await db.insert(scripts).values({ id: `script-${ws}`, workspaceId: ws, title: `${mark} script` });
@@ -149,9 +152,9 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     id: `link-${ws}`,
     workspaceId: ws,
     tokenHash: createHash("sha256").update(`token-${ws}`).digest("hex"),
-    scope: "video",
+    scopeType: "deliverable",
     mode: "review",
-    assetId: `asset-${ws}`,
+    deliverableId: `asset-${ws}`,
     canComment: true,
   });
   await db.insert(invitations).values({
@@ -212,7 +215,7 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     id: `reservation-${ws}`,
     workspaceId: ws,
     createdById: userId,
-    assetId: `asset-${ws}`,
+    deliverableId: `asset-${ws}`,
     versionId: `version-${ws}`,
     uploadId: `upload-${ws}`,
     objectKey: `${ws}/uploading.mp4`,
@@ -230,15 +233,15 @@ export async function snapshotB() {
       tasks,
       workflowStatuses,
       projectFolders,
-      videoAssets,
+      deliverables,
       studioGuides,
       workspaceResources,
       workspaceMembers,
       guideReads,
       clients,
-      videoVersions,
-      videoComments,
-      videoApprovals,
+      versions,
+      comments,
+      guestIdentities,
       scripts,
       scriptComments,
       scriptVersions,

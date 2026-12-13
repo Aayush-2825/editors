@@ -4,7 +4,6 @@ import {
   invitations,
   projects,
   users,
-  videoAssets,
   workspaceMembers,
   workspaces,
 } from "@repo/db/testing";
@@ -62,7 +61,6 @@ describe("cross-tenant access", () => {
     ["GET", "/videos/versions/version-b"],
     ["GET", "/videos/versions/version-b/comments"],
     ["POST", "/videos/versions/version-b/comments", { body: "Taken", timestampMs: 0, frameNumber: 0 }],
-    ["POST", "/videos/versions/version-b/review", { decision: "approved" }],
     ["PATCH", "/videos/versions/version-b/visibility", { isClientVisible: false }],
     ["DELETE", "/videos/assets/asset-b"],
     ["DELETE", "/videos/versions/version-b"],
@@ -95,6 +93,15 @@ describe("cross-tenant access", () => {
     const before = await snapshotB();
     const response = await asOwnerA(method, url, body);
     expect(response.statusCode, response.body).toBe(404);
+    expect(await snapshotB()).toEqual(before);
+  });
+
+  it("answers a decide call 410 before looking anything up, and changes nothing", async () => {
+    const before = await snapshotB();
+    const response = await asOwnerA("POST", "/videos/versions/version-b/review", {
+      decision: "approved",
+    });
+    expect(response.statusCode, response.body).toBe(410);
     expect(await snapshotB()).toEqual(before);
   });
 
@@ -157,10 +164,6 @@ describe("references to things that are gone or hidden", () => {
   const comment = { body: "Trim the intro", timestampMs: 0, frameNumber: 0 };
 
   it("lets a guest reply to a client comment but not to an internal or foreign one", async () => {
-    await handle.db
-      .update(videoAssets)
-      .set({ isClientVisible: true })
-      .where(eq(videoAssets.id, "asset-a"));
     const guest = await app.inject({
       method: "POST",
       url: "/api/v1/share/token-a/guest",
@@ -233,7 +236,7 @@ describe("billing, payouts and platform routes", () => {
     const theirs = await userIdOf("member-b");
     const mine = await userIdOf("member-a");
     await expectUnchanged(
-      () => asOwnerA("PUT", `/payouts/profiles/${theirs}`, { rateMode: "per_approved_task", rateCents: 1, currency: "USD" }),
+      () => asOwnerA("PUT", `/payouts/profiles/${theirs}`, { rateMode: "per_task", rateCents: 1, currency: "USD" }),
       404,
     );
     const entry = { editorUserId: mine, entryType: "tip", amountCents: 100, currency: "USD", note: "Thanks" };
