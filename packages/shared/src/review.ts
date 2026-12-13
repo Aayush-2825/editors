@@ -56,6 +56,14 @@ export type DecidedByKind = (typeof DECIDED_BY_KINDS)[number];
 export const SHARE_LINK_STORED_STATUSES = ["active", "revoked"] as const;
 export type ShareLinkStoredStatus = (typeof SHARE_LINK_STORED_STATUSES)[number];
 
+/** `share_links.scope_type`; each type has its own typed columns (§7.1). */
+export const SHARE_LINK_SCOPE_TYPES = ["deliverable", "folder", "project"] as const;
+export type ShareLinkScopeType = (typeof SHARE_LINK_SCOPE_TYPES)[number];
+
+/** `comments.audience` (D9). The API still names it `visibility` on the wire. */
+export const COMMENT_AUDIENCES = ["internal", "client"] as const;
+export type CommentAudience = (typeof COMMENT_AUDIENCES)[number];
+
 export const UPLOAD_SESSION_INTENTS = ["new_version", "new_deliverable", "project_file"] as const;
 export type UploadSessionIntent = (typeof UPLOAD_SESSION_INTENTS)[number];
 
