@@ -65,3 +65,41 @@ test("an allowed globalRepo module still cannot import Drizzle", async () => {
   const messages = await restricted("api", "src/routes/platform.ts", use("eq", "drizzle-orm"));
   assert.equal(messages.length, 1);
 });
+
+const packages = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+async function restrictedIn(cwd, file, code) {
+  const eslint = new ESLint({ cwd });
+  const [result] = await eslint.lintText(code, { filePath: path.join(cwd, file) });
+  assert.ok(result, `${cwd}/${file} is not linted`);
+  return result.messages.filter((message) => message.ruleId === "no-restricted-imports");
+}
+
+test("domain: database, service and I/O imports fail", async () => {
+  const domain = path.join(packages, "domain");
+  for (const [name, from] of [
+    ["createRepository", "@repo/db"],
+    ["createDb", "@repo/db/testing"],
+    ["createDb", "../../db/src/client.js"],
+    ["eq", "drizzle-orm"],
+    ["Pool", "pg"],
+    ["auth", "@repo/auth"],
+    ["putObject", "@repo/storage"],
+    ["charge", "@repo/billing"],
+    ["readFile", "node:fs"],
+  ]) {
+    const messages = await restrictedIn(domain, "src/example.ts", use(name, from));
+    assert.equal(messages.length, 1, `${name} from ${from}`);
+  }
+  assert.deepEqual(
+    await restrictedIn(domain, "src/example.ts", use("WORKFLOW_SYSTEM_CATEGORIES", "@repo/shared")),
+    [],
+  );
+});
+
+test("frontend: @repo/domain is server-only", async () => {
+  const web = path.join(apps, "web");
+  assert.equal((await restrictedIn(web, "src/example.ts", use("taskMachine", "@repo/domain"))).length, 1);
+  const ui = path.join(packages, "ui");
+  assert.equal((await restrictedIn(ui, "src/example.ts", use("taskMachine", "@repo/domain"))).length, 1);
+});

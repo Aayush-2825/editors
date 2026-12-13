@@ -9,7 +9,7 @@ export const config = [
         {
           patterns: [
             {
-              group: ["@repo/db", "@repo/db/*", "@repo/auth", "@repo/auth/*", "@repo/storage", "@repo/storage/*", "@repo/billing", "@repo/billing/*"],
+              group: ["@repo/db", "@repo/db/*", "@repo/auth", "@repo/auth/*", "@repo/storage", "@repo/storage/*", "@repo/billing", "@repo/billing/*", "@repo/domain", "@repo/domain/*"],
               message: "Frontend packages cannot import server-only workspace packages.",
             },
           ],
