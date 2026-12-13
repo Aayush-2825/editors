@@ -11,6 +11,10 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./dist/index.js"
+    },
+    "./global": {
+      "types": "./src/repository/global.ts",
+      "default": "./dist/repository/global.js"
     }
   },
   "scripts": {
