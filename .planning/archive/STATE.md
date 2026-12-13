@@ -1,7 +1,7 @@
 # Current Execution State
 
-**Active Phase:** Phase 7 Complete & Launch Ready *(All Gates 0–7 Verified)*  
-**Status:** Completed Phase 7 (Storage Metering, `BillingProvider` adapters for Stripe/Razorpay/Manual, idempotent `billing_webhook_events`, 80/100/110% quota thresholds, 7-day overdue grace → `read_only`), adapted all reference studio workflows (Quick Studio Chat drawer, `"Available to claim"` unassigned projects + `Claim`, `/review` Review Queue, `/library` Resource & Editing Kit Library, `/guides` Studio Guides & SOPs, `/billing`), and authored `docs/LAUNCH_RUNBOOK.md`. Verified across all 13 packages (`turbo boundaries`: 215 files / 0 issues; `build`, `check-types`, `lint`, `test`: 37/37 API tests, 15/15 Auth tests, 30/30 Shared tests, 10/10 Web tests, 8/8 Worker tests, 6/6 UI tests, 2/2 DB tests) and live browser checks (`1440x900` & `390x844`).  
+**Active Phase:** Post-Phase 7 Upgrade Cycle — *Upgrades, New Building & Bug Fixing* (in progress)  
+**Status:** Addressed the five reported product issues: (1) the marketing/agency-onboarding surface is no longer boilerplate (hero CTAs + a demo-request composer that formats, copies, and explicitly states that no email is sent, with the marketing landing spec test green); (2) the realtime service now actually starts in development (`apps/realtime` ran `tsc --watch` only, so the Socket.IO server never booted and chat websockets could never connect) — verified with a live websocket upgrade and the expected `UNAUTHORIZED` rejection for anonymous clients; (3) review decisions now move the linked task automatically (`Approved` / `Changes Requested`) with an audit trail; (4) the notification system is live end-to-end (DB-first `notifications`, Redis pub/sub → Socket.IO `notification:new`, per-user notification centre in the header bell, `/settings/notifications` preferences page, quiet hours, RFC-8058 unsubscribe, daily deadline digest job at 08:00 UTC); (5) billing/payments were completed for Gate 1 + Gate 3 (storage purchase flow, grace-period reminders, read-only enforcement with recovery, storage threshold alerts at 80/100/110%, and a platform-wide billing console). Verified across all 13 packages (`turbo boundaries`: 236 files / 0 issues; `build` 11/11, `check-types`, `lint` 0 errors, `test` 134/134: 41 API, 15 Auth, 40 Shared, 16 Web, 10 Worker, 6 UI, 4 Storage, 2 DB).  
 **Framework Scaffolding Lock:** Phase 1 packages are implemented and verified (`next`, `react`, `tailwindcss`, `@tanstack/react-query`, `fastify`, `zod`, `drizzle-orm`, `better-auth`, `ioredis`, `bullmq`, `nodemailer`, `eslint`, `vitest`).
 
 ---
@@ -65,8 +65,33 @@
 - **Reference-Inspired Studio UI (`@repo/web`):** Added `/review` (Review Queue), `/library` (Resource & Editing Kit Library), `/guides` (Studio Guides & SOPs), `/billing` (Storage Quota & Invoices), `"Available to claim"` section on `/projects`, and the slide-over Quick Studio Chat drawer in `AppStudioFrame`.
 - **Pilot & Production Launch Runbook:** Authored `docs/LAUNCH_RUNBOOK.md`.
 
+## Completed in the Post-Phase-7 Upgrade Cycle
+- **Realtime availability (bug fix):** `apps/realtime/package.json` now runs `scripts/dev-node-service.mjs` (with a new `apps/realtime/tsconfig.build.json`), so the Socket.IO + Hocuspocus server boots in development and after edits. Before this, `pnpm dev` only type-checked the package and the chat websocket could never connect.
+- **Notification pipeline (`@repo/api`, `@repo/worker`, `@repo/realtime`, `@repo/web`):**
+  - `apps/api/src/services/notifications.ts` — DB-first `notify()` / `notifyMany()` with Redis idempotency (`SET NX` dedupe key), realtime publish, preference-aware email decisions (approvals / mentions / digest / always) and quiet-hour suppression.
+  - `packages/shared/src/phase5.ts` — `NOTIFICATIONS_CHANNEL`, `notificationServerEventSchema`, new notification types, `EMAILABLE_NOTIFICATION_TYPES`, `canConnectToWorkspaceRealtime()` (client reviewers may connect for notifications but never join chat channels).
+  - `apps/realtime/src/index.ts` — subscribes to the notification channel and emits `notification:new` to `ws:{workspaceId}:user:{userId}` rooms.
+  - `apps/worker` — new `notification_email` job type, email template, validation, and a daily deadline digest (`apps/worker/src/digest/`) scheduled at 08:00 UTC with quiet-hour handling.
+  - `apps/web` — `NotificationProvider`, a live header bell with unread badge, mark-read / mark-all-read, notification settings page (`/settings/notifications`).
+  - Events that now notify: chat DMs, @mentions, task assignments, video comments, video approvals / change requests.
+- **Billing & payments (Gate 1 + Gate 3 completion):**
+  - `POST /api/v1/workspace/billing/storage` (storage purchase; capacity is granted only by the confirmed payment webhook `subscription.storage_purchased`).
+  - Grace-period reminders with days remaining, read-only transition notice, payment-failed and payment-recovered notifications, and access restoration on `invoice.paid`.
+  - Storage threshold alerts at 80% / 100% / 110% (once per threshold per day).
+  - `GET /api/v1/platform/billing` billing console (per-agency storage, quota, amount due, invoice counts) rendered in the platform admin console.
+  - `apps/web/src/app/billing/page.tsx` — read-only banner, payment status check, and storage purchase control.
+- **Video review flow (PRD module 4):** approving or requesting changes now updates the linked task status (`Approved` / `Changes Requested`) with an audit entry; editors and scriptwriters cannot drive restricted transitions, while a client reviewer decision moves the task as the authoritative business decision.
+- **Marketing & agency onboarding:** hero and client-section `Request a demo` CTAs, a demo-request composer (name, work email, agency, buying route) that produces a copyable request and states that no email is sent, and a passing `marketing-landing` spec test.
+
 ## Immediate Next Step
-1. Proceed to Phase 7 (Storage Metering, Automated Billing, Grace Period & Production Hardening) per `.planning/ROADMAP.md`.
+1. Continue the upgrade cycle against the remaining PRD gaps (ordered list below).
+
+## Remaining PRD Gaps (priority order)
+1. **Chat depth** — chat-to-task conversion, saved messages, decision log, unanswered-question tracking, and the client/team channel split from the communication spec.
+2. **Asset management** — the project `Files` tab (per-client/per-project folders, metadata, asset ownership) and the workload-driven project assignment flow.
+3. **Upload resilience** — persist multipart reservations and uploaded part ETags so an interrupted upload resumes after a refresh, plus side-by-side version comparison.
+4. **Billing commercial decisions** — published prices, plan tiers, and the 80/100/110% overage band still need product-owner answers (the PRD deliberately leaves them open).
+5. **Migration hygiene** — `notifications.dedupe_key` / `actor_id` columns were intentionally *not* added (schema changes need explicit authorization); idempotency currently uses Redis keys instead.
 
 ## Blockers
 - None (`minio/minio:latest` pull denied on Docker Hub in Compose; MinIO is not used until Phase 3).
