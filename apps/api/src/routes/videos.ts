@@ -15,6 +15,7 @@ import {
   isNull,
   projects,
   sql,
+  tasks,
   uploadReservations,
   users,
   videoAnnotations,
@@ -28,6 +29,7 @@ import {
 import {
   canDeleteVideoAsset,
   canManageProjectsAndWorkflow,
+  canTransitionTaskCategory,
   canUploadVideoAsset,
   completeVideoUploadSchema,
   createVideoCommentSchema,
@@ -60,6 +62,8 @@ import {
   rewriteVttSprite,
 } from "../services/hls-rewriter.js";
 import type { VideoQueueHandle } from "../services/video-queue.js";
+import type { NotificationService } from "../services/notifications.js";
+import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
 
 export interface VideoRoutesDeps {
   db: Database;
@@ -67,6 +71,7 @@ export interface VideoRoutesDeps {
   domainConfig: DomainConfig;
   storage?: StorageClient;
   videoQueue?: VideoQueueHandle;
+  notificationService?: NotificationService;
 }
 
 const RESERVATION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -1249,6 +1254,34 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           annotation = ann ?? null;
         }
 
+        // The uploader and the project team need to know that feedback landed.
+        const reviewerRecipients = new Set<string>();
+        if (row.version.createdById && row.version.createdById !== actor.userId) {
+          reviewerRecipients.add(row.version.createdById);
+        }
+        if (row.asset.createdById && row.asset.createdById !== actor.userId) {
+          reviewerRecipients.add(row.asset.createdById);
+        }
+        for (const userId of reviewerRecipients) {
+          const [recipient] = await deps.db
+            .select({ id: users.id, name: users.name, email: users.email })
+            .from(users)
+            .where(eq(users.id, userId))
+            .limit(1);
+          if (!recipient) continue;
+          await deps.notificationService?.notify({
+            workspaceId: ctx.workspaceId,
+            userId: recipient.id,
+            type: "video_comment",
+            title: `${actor.name} commented on ${row.asset.title}`,
+            body: request.body.body.slice(0, 140),
+            linkUrl: `/projects/${encodeURIComponent(row.asset.projectId)}/videos/${encodeURIComponent(row.version.id)}`,
+            recipientEmail: recipient.email,
+            recipientName: recipient.name,
+            dedupeKey: `video-comment:${commentId}:${recipient.id}`,
+          });
+        }
+
         return reply.status(201).send({ comment, annotation });
       },
     );
@@ -1296,6 +1329,123 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           userAgent: getUserAgent(request),
           metadata: { projectId: row.asset.projectId },
         });
+
+        const approved = request.body.decision === "approved";
+
+        // PRD module 4: approving or requesting changes updates the linked
+        // task status automatically. Editors and scriptwriters may record
+        // feedback, but they may not move a task into or out of a restricted
+        // status, so the task only follows a decision made by an owner, a
+        // project manager, or a client reviewer.
+        if (row.asset.taskId) {
+          const targetCategory = approved ? "approved" : "changes_requested";
+          const actorMayMoveTask =
+            ctx.role === "agency_owner" ||
+            ctx.role === "project_manager" ||
+            ctx.role === "client_reviewer" ||
+            ctx.isPlatformAdmin;
+
+          if (actorMayMoveTask) {
+            const statuses = await ensureWorkspaceWorkflowStatuses(
+              deps.db,
+              ctx.workspaceId,
+            );
+            const targetStatus = statuses.find(
+              (status) => status.systemCategory === targetCategory,
+            );
+            const [linkedTask] = await deps.db
+              .select({
+                id: tasks.id,
+                statusId: tasks.statusId,
+              })
+              .from(tasks)
+              .where(
+                and(
+                  eq(tasks.id, row.asset.taskId),
+                  eq(tasks.workspaceId, ctx.workspaceId),
+                ),
+              )
+              .limit(1);
+
+            const currentStatus = statuses.find(
+              (status) => status.id === linkedTask?.statusId,
+            );
+
+            if (
+              linkedTask &&
+              targetStatus &&
+              currentStatus &&
+              currentStatus.id !== targetStatus.id &&
+              canTransitionTaskCategory(
+                ctx.role,
+                currentStatus.systemCategory,
+                targetStatus.systemCategory,
+                // A client reviewer cannot edit tasks directly, but their
+                // approval is the authoritative business decision and moves
+                // the linked task through the workflow.
+                ctx.isPlatformAdmin || ctx.role === "client_reviewer",
+              )
+            ) {
+              await deps.db
+                .update(tasks)
+                .set({
+                  statusId: targetStatus.id,
+                  updatedAt: new Date(),
+                })
+                .where(eq(tasks.id, linkedTask.id));
+
+              await deps.db.insert(auditLogs).values({
+                id: generateId(),
+                workspaceId: ctx.workspaceId,
+                actorUserId: actor.userId,
+                action: `task.status_changed_from_review`,
+                targetType: "task",
+                targetId: linkedTask.id,
+                ipAddress: getClientIp(request),
+                userAgent: getUserAgent(request),
+                metadata: {
+                  fromStatus: currentStatus.systemCategory,
+                  toStatus: targetStatus.systemCategory,
+                  decision: request.body.decision,
+                  versionId: row.version.id,
+                },
+              });
+            }
+          }
+        }
+
+        const reviewRecipients = new Set<string>();
+        if (row.version.createdById && row.version.createdById !== actor.userId) {
+          reviewRecipients.add(row.version.createdById);
+        }
+        if (row.asset.createdById && row.asset.createdById !== actor.userId) {
+          reviewRecipients.add(row.asset.createdById);
+        }
+        for (const userId of reviewRecipients) {
+          const [recipient] = await deps.db
+            .select({ id: users.id, name: users.name, email: users.email })
+            .from(users)
+            .where(eq(users.id, userId))
+            .limit(1);
+          if (!recipient) continue;
+          await deps.notificationService?.notify({
+            workspaceId: ctx.workspaceId,
+            userId: recipient.id,
+            type: approved ? "approval" : "changes_requested",
+            title: approved
+              ? `${actor.name} approved ${row.asset.title}`
+              : `${actor.name} requested changes on ${row.asset.title}`,
+            body:
+              request.body.note?.slice(0, 140) ??
+              (approved
+                ? "The cut is approved and ready to deliver."
+                : "The cut needs another pass before delivery."),
+            linkUrl: `/projects/${encodeURIComponent(row.asset.projectId)}/videos/${encodeURIComponent(row.version.id)}`,
+            recipientEmail: recipient.email,
+            recipientName: recipient.name,
+            dedupeKey: `video-review:${approval?.id ?? row.version.id}:${recipient.id}`,
+          });
+        }
 
         return reply.status(201).send({ approval });
       },

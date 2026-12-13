@@ -14,8 +14,9 @@ import {
 } from "@/lib/api-client";
 import { hasActiveSession } from "@/lib/auth-client";
 import { resolveHostContext } from "@/lib/tenant";
-import { canAccessWorkspaceChat } from "@repo/shared";
+import { canConnectToWorkspaceRealtime } from "@repo/shared";
 import { ChatRealtimeProvider } from "@/components/chat/chat-realtime-provider";
+import { NotificationProvider } from "@/components/notifications/notification-provider";
 
 interface WorkspaceSessionContextValue {
   currentWorkspace: WorkspaceCurrentResponse | null;
@@ -79,11 +80,13 @@ function WorkspaceChatRealtime({ children }: { children: React.ReactNode }) {
   const session = useWorkspaceSession();
   const workspaceSlug = session?.currentWorkspace?.workspace.slug ?? null;
   const role = session?.currentWorkspace?.actor.role ?? null;
-  const enabled = Boolean(workspaceSlug) && canAccessWorkspaceChat(role);
+  // Client reviewers join the realtime connection for notifications only; the
+  // server still blocks every chat channel for them.
+  const enabled = Boolean(workspaceSlug) && canConnectToWorkspaceRealtime(role);
 
   return (
     <ChatRealtimeProvider enabled={enabled} workspaceSlug={workspaceSlug}>
-      {children}
+      <NotificationProvider>{children}</NotificationProvider>
     </ChatRealtimeProvider>
   );
 }

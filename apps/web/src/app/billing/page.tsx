@@ -1,14 +1,24 @@
 "use client";
 
 import * as React from "react";
-import { AlertCircleIcon, CreditCardIcon, HardDriveIcon } from "lucide-react";
-import { BYTES_PER_GB_DECIMAL } from "@repo/shared";
+import {
+  AlertCircleIcon,
+  CreditCardIcon,
+  HardDriveIcon,
+  ShieldAlertIcon,
+} from "lucide-react";
+import { BYTES_PER_GB_DECIMAL, GRACE_PERIOD_DAYS } from "@repo/shared";
 import {
   Alert,
   AlertDescription,
   AlertTitle,
   Badge,
   Button,
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldLabel,
+  Input,
   LevelMeter,
   Skeleton,
   toast,
@@ -22,6 +32,8 @@ export default function BillingPage() {
   const [data, setData] = React.useState<BillingData | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [storageGb, setStorageGb] = React.useState("100");
+  const [busy, setBusy] = React.useState(false);
 
   const loadBilling = React.useCallback(async () => {
     const res = await api.getWorkspaceBilling();
@@ -68,6 +80,57 @@ export default function BillingPage() {
     }
   };
 
+  const handlePurchaseStorage = async () => {
+    const gigabytes = Number(storageGb);
+    if (!Number.isFinite(gigabytes) || gigabytes < 1) {
+      toast.error("Enter at least 1 GB of extra storage.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.purchaseStorage({
+        gigabytes: Math.floor(gigabytes),
+        // Commercial pricing is not published, so the amount is agreed with the
+        // platform owner before the invoice is raised.
+        amountCents: Math.floor(gigabytes) * 500,
+        currency: "USD",
+        provider: "manual",
+      });
+      await loadBilling();
+      toast.success(`Storage purchase of ${res.gigabytes} GB recorded.`);
+      if (res.checkoutUrl) {
+        window.open(res.checkoutUrl, "_blank", "noopener,noreferrer");
+      }
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError ? err.message : "Could not purchase storage.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGraceCheck = async () => {
+    setBusy(true);
+    try {
+      const res = await api.runBillingGraceCheck();
+      await loadBilling();
+      toast.success(
+        res.transitionedToReadOnly
+          ? "An invoice is overdue — the workspace is now read-only."
+          : res.overdueCount > 0
+            ? `${res.overdueCount} invoice(s) are overdue.`
+            : "No overdue invoices.",
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError ? err.message : "Could not check invoices.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const billedGb = (data?.billedBytes ?? 0) / BYTES_PER_GB_DECIMAL;
   const previewGb = (data?.previewBytes ?? 0) / BYTES_PER_GB_DECIMAL;
   const quotaGb = Math.max(
@@ -92,6 +155,19 @@ export default function BillingPage() {
         </Alert>
       ) : data ? (
         <div className="space-y-6">
+          {data.workspaceStatus === "read_only" ? (
+            <Alert variant="warning">
+              <ShieldAlertIcon />
+              <AlertTitle>Workspace is read-only</AlertTitle>
+              <AlertDescription>
+                An invoice is past its grace period of {GRACE_PERIOD_DAYS} days.
+                Uploads, task changes and new comments are paused until the
+                payment is confirmed. Existing files and playback stay
+                available.
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
           <div className="grid gap-4 md:grid-cols-3">
             <div className="rounded-2xl border border-border bg-[#141417] p-5 md:col-span-2">
               <div className="mb-3 flex items-center justify-between">
@@ -148,8 +224,53 @@ export default function BillingPage() {
                 <Button size="sm" variant="outline" onClick={() => void handleCheckout("razorpay")}>
                   Razorpay
                 </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void handleGraceCheck()}
+                >
+                  Check payment status
+                </Button>
               </div>
             </div>
+          </div>
+
+          <div className="rounded-2xl border border-border bg-[#141417] p-5">
+            <div className="mb-3 flex items-center gap-2">
+              <HardDriveIcon className="size-4 text-[#FACC15]" />
+              <h3 className="text-sm font-medium text-foreground">
+                Add storage capacity
+              </h3>
+            </div>
+            <Field>
+              <FieldLabel htmlFor="storage-gb">Extra gigabytes</FieldLabel>
+              <FieldDescription>
+                Capacity is added to the workspace entitlement only after the
+                payment is confirmed by the provider webhook.
+              </FieldDescription>
+              <FieldContent>
+                <div className="flex flex-wrap items-center gap-3">
+                  <Input
+                    id="storage-gb"
+                    type="number"
+                    min={1}
+                    step={10}
+                    value={storageGb}
+                    onChange={(event) => setStorageGb(event.target.value)}
+                    className="w-32"
+                  />
+                  <Button
+                    size="sm"
+                    variant="brand"
+                    disabled={busy}
+                    onClick={() => void handlePurchaseStorage()}
+                  >
+                    Purchase storage
+                  </Button>
+                </div>
+              </FieldContent>
+            </Field>
           </div>
 
           <div className="rounded-2xl border border-border bg-[#141417] p-5">

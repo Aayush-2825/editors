@@ -25,7 +25,7 @@ Package boundaries are strictly enforced (`frontend` / `shared` / `server-only`)
 
 ## 3. Essential Commands
 Run from repo root:
-- `pnpm dev` — Start local web (`:3000`), api (`:4000`), realtime (`:4002`), worker, and package watches.
+- `pnpm dev` — Start local web (`:3000`), api (`:4000`), realtime (`:4001`, Socket.IO `/socket.io` + Hocuspocus `/yjs`), worker (health `:4002`), and package watches.
 - `pnpm turbo run build check-types lint test` — Full-workspace verification across all 13 packages.
 - `pnpm turbo boundaries` — Verify package boundary tags (`frontend`, `shared`, `server-only`).
 - `pnpm --filter @repo/db exec drizzle-kit push --force` — Push Drizzle schema changes to local Postgres.

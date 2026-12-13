@@ -1,4 +1,4 @@
-# Codec Studio — Architecture & Production Contract v1.2
+# Codec Studio — Architecture & Production Contract v1.3
 
 **Location:** `.planning/ARCHITECTURE.md` · **Status:** Approved for Phase 4.5 · **Replaces:** ARCHITECTURE v1.0, FLOWS.md, Codec-Studio-Agent-Prompts.md (now in `.planning/archive/`)
 
@@ -30,7 +30,7 @@
 
 ## 1. System invariants (never violated, by any module or agent)
 
-1. Every tenant row has `workspace_id`; every query runs through the workspace-scoped repository (§5.3). Cross-workspace references are structurally impossible (composite FKs, §7).
+1. Every tenant row has `workspace_id`; every query runs through the workspace-scoped repository (§5.3). Cross-workspace references are structurally impossible (composite FKs, §7). Non-tenant infrastructure tables (auth tables, `workspaces`, `processed_events`) are exempt and reachable only via `globalRepo`.
 2. A Deliverable has one immutable UUID. Every Version belongs to exactly one Deliverable and has its own immutable UUID; `version_number` is display-only.
 3. Media processing status, review status and (later) QC status are separate fields.
 4. Only Deliverable Versions can be reviewed. Project files are never reviewable.
@@ -58,7 +58,7 @@
 | D3 | Client-stage approval rule | **ANY** one assigned client reviewer. Internal stage default also ANY; PM may choose ALL per request. |
 | D4 | Blocking QC | **Nothing blocks in Phase 4.5** (QC is not built yet). When QC ships (Review Pro): resolution & aspect-ratio mismatches block *Request review*; everything else warns. QC profile is versioned. |
 | D5 | Share-link watermarks | **Opt-in per link, default ON for Presentation links.** Ships with Review Pro, not 4.5. Marketed as a deterrent/accountability overlay, never as DRM. |
-| D6 | Payout liability trigger | Ledger credit accrues when a Review Request flagged `is_final = true` completes **approved**. Client-stage requests are final. Internal requests are final only if the PM marks "Final approval — no client review". **One earning per deliverable:** payee = `deliverables.payable_editor_id` (set at deliverable creation to the task assignee if the task has one, else the uploader when that user is an editor; PM/owner may change it before final approval; if still null at final approval, no earning accrues and the PM gets an Inbox item to set it, after which accrual is triggered). Later approvals of newer versions never pay again; paid revision work is a manual `adjustment` ledger entry by the owner. |
+| D6 | Payout liability trigger | Ledger credit accrues when a Review Request flagged `is_final = true` completes **approved**. Client-stage requests are final. Internal requests are final only if the PM marks "Final approval — no client review". **One earning per deliverable:** payee = `deliverables.payable_editor_id` (set at deliverable creation to the task assignee if the task has one, else the uploader when that user is an editor; PM/owner may change it before final approval; if still null at final approval, no earning accrues and the PM gets an Inbox item to set it, after which accrual is triggered). Later approvals of newer versions never pay again; paid revision work is a manual `adjustment` ledger entry by the owner. **`rate_mode` is kept**: `per_deliverable` (the rule above; replaces `per_approved_clip`), `per_task` (one earning per `(task, editor)` created when the system moves the task to `approved`), `fixed_project` (no automatic accrual; the owner records entries manually). Ledger unique indexes are partial per mode. |
 | D7 | New version while a request is open | Allowed. When the new version reaches `processing_status = ready` (**not** at upload completion), in that same transaction the open request on the previous current version is closed `superseded`. If transcode fails nothing is superseded and the previous review continues. Comments and decisions are preserved. Uploads to a `delivered` deliverable are refused (`409 DELIVERABLE_DELIVERED`) until a PM/owner reopens it. |
 | D8 | Old comments on new versions | Never moved or re-timed. (A linked carry-over checklist is a Review Pro feature.) |
 | D9 | Comment audience defaults | Staff top-level comments: **internal**. Client/guest comments: **client**. Replies inherit the parent's audience. Only PM/owner can change audience. |
@@ -69,6 +69,8 @@
 | D14 | Existing dev data | **Wipe and re-seed** (§7.4). No merge tool in Phase 4.5. |
 | D15 | Chat & Docs in Gate 1 | **Not in Gate 1.** No auto-created conversations, no chat system posts, no task threads, no doc skeletons in templates until their phases. Inbox + activity cover Gate 1 communication. |
 | D16 | Frame precision claim | "Timecode within ±1 frame on supported browsers" for 4.5. "Frame-accurate" is not claimed until the Review Pro validation suite passes (§9). |
+| D17 | Platform admin in 4.5 | Platform admins may use only `/platform/*` (workspace metadata and the manual billing console, F11). They have **no** access to tenant content routes; `@repo/authz` denies them. Support grants arrive in Phase 7. |
+| D18 | Identifier type | All ids stay `text` holding UUID strings (matches existing tables and Better Auth `generateId`). New tables use `text` primary keys generated with `randomUUID()` plus `CHECK (id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')`. Wherever §7.2 shows `uuid(...)` read `text(...)`. Exceptions: `outbox_events.id` and `processed_events.event_id` are bigint. |
 
 ---
 
@@ -109,9 +111,9 @@ Every machine is a typed transition table `{ from, to, command, actors, guard, e
 
 **processing_status:** `uploading → processing → ready` | `processing → failed` | `failed → processing` (retry) | any → `trashed`
 
-**review_status:** `draft → in_review → changes_requested | internal_approved | approved` · `internal_approved → in_review` (client-stage request opened) · `in_review → draft` (request cancelled/expired) · `draft|in_review|changes_requested|internal_approved → superseded` (a newer **ready** version exists)
+**review_status:** `draft → in_review → changes_requested | internal_approved | approved` · `internal_approved → in_review` (client-stage request opened) · `in_review → draft` (internal-stage request cancelled/expired) · `in_review → internal_approved` (client-stage request cancelled/expired) · `draft|in_review|changes_requested|internal_approved → superseded` (a newer **ready** version exists)
 
-Rules: a version can enter `in_review` only if `processing_status = ready`. A non-final (`is_final=false`) internal approval sets `internal_approved`; **only a completed `is_final=true` approval sets terminal `approved`**. `approved` and `superseded` are terminal for review. An approved version stays approved when a newer version becomes ready (history preserved); the deliverable's status follows its current version.
+Rules: a version can enter `in_review` only if `processing_status = ready`. A non-final (`is_final=false`) internal approval sets `internal_approved`; **only a completed `is_final=true` approval sets terminal `approved`**. `approved` and `superseded` are terminal for review. An approved version stays approved when a newer version becomes ready (history preserved); the deliverable's status follows its current version. `changes_requested` has no exit except `superseded`: the fix is always a new version, and a version is never re-reviewed after changes were requested.
 
 ### 4.2 Review Request
 
@@ -144,7 +146,7 @@ Rules: a version can enter `in_review` only if `processing_status = ready`. A no
 | approved → delivered | PM/owner via Deliver command | yes (PM/owner) |
 | any → archived | PM/owner | yes |
 
-**`recomputeTaskStatus(task)`** runs in the same transaction after any request completion/cancel/supersede, version-ready, or deliverable add/remove. It never touches `backlog`, `delivered`, `archived`. Otherwise: (1) no deliverables → unchanged; (2) any deliverable has an open request → `in_review`; (3) else every deliverable's current version `approved` → `approved`; (4) else any current version `changes_requested` → `changes_requested`; (5) else `in_progress`. So approving deliverable A while B is still draft returns the task to `in_progress` rather than leaving it stuck in `in_review`.
+**`recomputeTaskStatus(task)`** runs in the same transaction after any request completion/cancel/supersede, version-ready, or deliverable add/remove. It never touches `backlog`, `delivered`, `archived`. Otherwise: (1) no deliverables → unchanged; (2) any deliverable has an open request → `in_review`; (3) else every deliverable's current version `approved` → `approved`; (4) else if the task is currently in category `in_review` or `approved` → `in_progress`; (5) else unchanged. `changes_requested` is set **only** by the completion of a request with `changes_requested` (when no other request is open), never by recompute, so a manual `changes_requested → in_progress` move by assignee/PM is not undone. **Status row choice:** system transitions target a category; if the task is already in that category its `status_id` is unchanged, otherwise the lowest-`position` workflow status in that category is used.
 
 Kanban drop into a system-only column opens the corresponding flow (e.g. *Request review* dialog) or snaps back with the reason.
 
@@ -152,7 +154,7 @@ Kanban drop into a system-only column opens the corresponding flow (e.g. *Reques
 - **ShareLink:** `active → revoked | expired`.
 - **Notification:** `unread ↔ read`, `→ archived`.
 - **PayoutRequest:** `pending → approved → paid` · `pending → rejected | cancelled`.
-- **Workspace billing:** `pilot | active → past_due → read_only → active`; `suspended` (platform admin only).
+- **Workspace billing:** `active → past_due → read_only → active`; `suspended` (platform admin only). `past_due` stays writable; `pilot` is not a state.
 
 ---
 
@@ -177,11 +179,11 @@ type Actor =
   | { kind: 'platform_admin'; userId: string; supportGrantId?: string } // no tenant data without an active, consented, read-only support grant
   | { kind: 'system'; service: 'worker'|'relay'|'billing'; workspaceId: string; reason: string };
 ```
-Project membership and client grants are **loaded**, not embedded (they change). `epoch` = `workspace_members.permission_epoch` (§5.8).
+Project membership and client grants are **loaded**, not embedded (they change). Clients remain Better Auth organization members with role `client_reviewer` (existing model); `loadActor` maps them to `kind:'client'` and loads their `client_project_access` grants. `epoch` = `workspace_members.permission_epoch` (§5.8).
 
 ### 5.3 Tenant isolation in Phase 4.5 (RLS deferred to Gate 3)
 
-- `@repo/db` exports **no** raw `db` to apps. Apps get `scoped(ctx)` which returns query builders that inject `where workspace_id = ctx.workspaceId` on every read and set `workspace_id` on every insert; updates/deletes require `workspace_id` in the predicate (enforced at runtime: throws if missing).
+- `@repo/db` exports **no** raw `db` to apps. Apps get `scoped(ctx)` which returns query builders that inject `where workspace_id = ctx.workspaceId` on every read and set `workspace_id` on every insert; the repository **injects** `workspace_id` into every read, update and delete predicate (including joins on tenant tables) and sets it on inserts, throwing if a caller supplies a different one. The `globalRepo` escape hatch (non-tenant tables only) is importable solely from `auth` and `platform` modules, enforced by lint. Apps may import only a fixed set of typed predicate helpers from `@repo/db` (`eq, and, or, not, inArray, isNull, isNotNull, gt, gte, lt, lte, like, ilike, asc, desc, count`); the raw `sql` template is **not** exported to apps.
 - Workers use `systemScope(workspaceId, reason)` — same helper, explicit tenant.
 - ESLint `no-restricted-imports` blocks `drizzle-orm` query construction and the raw client outside `packages/db`.
 - Composite FKs `(workspace_id, x_id) → x(workspace_id, id)` make cross-tenant links impossible regardless of code bugs.
@@ -338,7 +340,7 @@ Relay (in `apps/worker`): `SELECT … FROM outbox_events WHERE status='pending' 
 
 - Tables with state: `tasks`, `deliverables`, `versions`, `review_requests`, `share_links`, `payout_requests`, `workspaces` have `row_version int not null default 0` and `event_seq int not null default 0`.
 - Every state command includes `expectedRowVersion`; update uses `WHERE id=$1 AND workspace_id=$2 AND row_version=$3`, sets `row_version = row_version + 1`. 0 rows → `409 STALE_RESOURCE` with current resource in body.
-- **Concurrent decisions:** decide locks the request row (`SELECT … FOR UPDATE`), re-checks `status='open'` and reviewer eligibility, inserts the decision (unique `(request_id, reviewer_assignment_id)`), evaluates the rule. Second decider after closure → `409 REQUEST_CLOSED`.
+- **Concurrent decisions:** decide locks the request row (`SELECT … FOR UPDATE`), re-checks `status='open'` and reviewer eligibility, inserts the decision (unique `(request_id, reviewer_id)`, where `reviewer_id` is `review_request_reviewers.id`), evaluates the rule. Second decider after closure → `409 REQUEST_CLOSED`.
 - Kanban reorder (position only) does not bump `row_version` (no conflicts on simple reorders); status changes do.
 
 ### 6.7 Idempotency keys
@@ -348,7 +350,7 @@ Relay (in `apps/worker`): `SELECT … FROM outbox_events WHERE status='pending' 
 | All `POST` create commands | `Idempotency-Key` header (UUID, client-generated). Table `idempotency_keys(workspace_id, actor_id, key, request_hash, status, response_status, response_body, created_at)`. **Protocol:** (1) `INSERT … status='in_progress'` first; unique violation → if stored hash differs `422`, if `in_progress` → `409 IDEMPOTENCY_IN_PROGRESS` (+`Retry-After`), if `completed` → replay stored response. (2) The command transaction sets `status='completed'` and stores the response **in the same transaction** as the command. (3) On a 5xx/exception the claim is deleted; `in_progress` claims older than 60 s are reclaimable. `request_hash` = sha256(method + route template + path params + canonical JSON body). TTL 24 h. |
 | Upload completion | `upload_sessions.status` (`open → completing → completed`) under row lock; repeated completion returns the existing version |
 | Provider webhooks | `billing_webhook_events` unique `(provider, external_event_id)`; out-of-order protected by provider object timestamp |
-| Ledger | unique `(workspace_id, deliverable_id) WHERE entry_type='earning'` (entry also stores `review_request_id` for traceability) |
+| Ledger | partial unique indexes: `(workspace_id, deliverable_id) WHERE entry_type='earning' AND rate_mode='per_deliverable'` and `(workspace_id, task_id, editor_user_id) WHERE entry_type='earning' AND rate_mode='per_task'` (entries also store `review_request_id` for traceability) |
 | Send to client | reuses active link with identical scope + permissions |
 
 ---
@@ -365,17 +367,23 @@ Naming assumes existing `video_assets` / `video_versions` / `video_comments` / `
 | `video_versions` | **Rename → `versions`**; add `version_number`, `processing_status`, `review_status`, `uploaded_by`, `fps_num`, `fps_den`, `duration_frames`, `pts_offset_ms`, `content_sha256_partial`, `row_version`; drop any single `status` column |
 | `project_files` | **New** (non-reviewable files) |
 | `review_requests`, `review_request_reviewers`, `review_decisions` | **New** |
-| `video_comments` | **Rename → `comments`**; add `audience`, `frame`, `frame_end` (range, nullable, used later), `author_kind`, `guest_identity_id`, `deleted_at`; FK → `versions` |
+| `video_comments` | **Rename → `comments`**; add `audience` (replaces `visibility`), `frame` (replaces `timestamp_ms`/`frame_number`), `frame_end` (nullable), `author_user_id` + `guest_identity_id` (CHECK exactly one set; replace `guest_name`/`guest_email`), `body` jsonb + `plain_text`, `deleted_at`; FK → `versions` |
 | `video_annotations` | FK → `comments`, `versions` (UUIDs) |
-| `share_links` | add `label`, `mode`, `scope_type`, `scope_id`, `status`, `can_comment`, `can_approve`, `can_download`, `last_opened_at`, `row_version` |
+| `share_links` | `can_approve` default **false**; add `label`, `mode`, `scope_type`, `scope_id`, `status`, `can_comment`, `can_approve`, `can_download`, `last_opened_at`, `row_version` |
 | `guest_identities` | **New** (per link, email, verified_at) |
 | `upload_sessions` | **New** (server-side resumability) |
 | `notifications` | add `type`, `actor`, `target_type`, `target_id`, `target_url`, `project_id`, `action`, `group_key`, `read_at`, `archived_at` |
-| `outbox_events`, `processed_events`, `email_deliveries`, `idempotency_keys` | **New** |
+| `outbox_events` | **Replace** the existing table (text id, `event_type`, `idempotency_key`) with the §7.2 shape in A8: port `scripts.ts` to the new outbox, then drop the old shape |
+| `processed_events`, `email_deliveries`, `idempotency_keys` | **New** |
 | `tasks` | add `row_version`, `event_seq` |
 | `workspace_members` | add `permission_epoch` |
 | `editor_ledger_entries` | add `deliverable_id`, `review_request_id`; replace unique index (§6.7) |
 | `payout_requests` | add `self_settled`, `row_version` |
+| `workspaces` | add `row_version`, `event_seq`; status enum becomes `active \| past_due \| read_only \| suspended` |
+| `tasks` | `position` int → text (fractional-indexing key) |
+| `video_approvals` | **Drop** (superseded by `review_request_reviewers` + `review_decisions`) |
+| `notifications` | drop `is_read` (keep `read_at`) |
+| `upload_reservations` | keyed by `upload_sessions.id` (one source of truth); `upload_sessions.reservation_id` references it |
 
 ### 7.2 Core definitions
 
@@ -406,6 +414,7 @@ export const deliverables = pgTable('deliverables', {
   currentVersionId: uuid('current_version_id'),
   status: reviewStatus('status').notNull().default('draft'), // mirrors current version
   isArchived: boolean('is_archived').notNull().default(false),
+  deliveredAt: timestamp('delivered_at', { withTimezone: true }), // 'delivered' = not null; reopen clears it (audited)
   ...versioning, ...stamps,
 }, (t) => [
   unique('deliverables_ws_id').on(t.workspaceId, t.id),
@@ -490,8 +499,7 @@ export const comments = pgTable('comments', {
   audience: commentAudience('audience').notNull(),
   frame: integer('frame'), frameEnd: integer('frame_end'),
   body: jsonb('body').notNull(), plainText: text('plain_text').notNull(),
-  authorKind: text('author_kind', { enum: ['member', 'client', 'guest'] }).notNull(),
-  authorId: uuid('author_id').notNull(),
+  authorUserId: text('author_user_id'), guestIdentityId: text('guest_identity_id'), // CHECK: exactly one is set
   resolvedAt: timestamp('resolved_at', { withTimezone: true }), resolvedBy: uuid('resolved_by'),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
   ...stamps,
@@ -569,7 +577,7 @@ Every table in §7.1 also carries the `(workspace_id, x_id)` composite FKs to it
 (`projects`, `tasks` gain `unique(workspace_id, id)`; `share_links`, `guest_identities`, `project_files`, `notifications`, `email_deliveries` follow the same pattern.)
 
 ### 7.3 DB roles (Phase 4.5)
-`app_migrator` (DDL) and `app_runtime` (DML). `app_runtime` has no `UPDATE/DELETE` on `audit_logs`, `review_decisions`, `editor_ledger_entries`.
+`app_migrator` (DDL) and `app_runtime` (DML). `app_runtime` has no `UPDATE/DELETE` on `audit_logs`, `review_decisions`, `editor_ledger_entries`. Scheduled in **A4**; test helpers that must delete audit rows use the migrator connection.
 
 ### 7.4 Data migration decision
 
@@ -599,7 +607,7 @@ Universal: entry class rules (§5.1) · scoped repository · `authorize` · doma
 
 ### F2 Upload (intent → session → complete → process)
 - **Actors:** editor (assigned to project), PM, owner. **Preconditions:** project active; not read-only; intent chosen; for `new_version` the deliverable exists and is not archived.
-- **Initiate:** `POST /uploads` `{intent, projectId, targetDeliverableId?|newDeliverableName?, fileName, size, mime, partialHash}` → checks quota reservation, size cap, MIME/extension allowlist, deliverable not `delivered`/archived; returns `{sessionId, objectKey, duplicateSuggestion?}`. The **server fixes the object key** (`uploads/{workspaceId}/{sessionId}/original`); the client never chooses it. Duplicate suggestion when filename similarity ≥ 0.8 or identical `partialHash` within project.
+- **Initiate:** `POST /uploads` `{intent, projectId, targetDeliverableId?|newDeliverableName?, fileName, size, mime, partialHash}` → checks quota reservation, size cap, MIME/extension allowlist, deliverable not `delivered`/archived; returns `{sessionId, objectKey, duplicateSuggestion?}`. The **server fixes the object key** (`workspaces/{workspaceId}/uploads/{sessionId}/original`; object keys never contain version numbers or client file names, and versions store `original_key`); the client never chooses it. Duplicate suggestion when filename similarity ≥ 0.8 or identical `partialHash` within project.
 - **Transfer (Uppy 6, `signRequest` mode):** Uppy performs the S3 multipart calls itself against R2 using signed requests. `POST /uploads/{id}/sign` receives each request Uppy wants signed and **allowlists only multipart operations** (CreateMultipartUpload, UploadPart, ListParts, CompleteMultipartUpload, AbortMultipartUpload) for **that session's exact key**; any other key/bucket/operation, a non-`open` session, or parts beyond the reserved size → 403. The agent must read the Uppy 6 docs for the **installed minor** (Context7) before wiring this; if `signRequest` cannot meet the allowlist, fall back to a thin custom chunked uploader against the same session endpoints. The S3 `uploadId` is recorded on the session via `POST /uploads/{id}/started {uploadId}` (validated by `ListParts` on the session key). Resume after restart: `GET /uploads/{id}` returns session state plus `ListParts`; Golden Retriever is a convenience only.
 - **Complete:** after Uppy's CompleteMultipartUpload succeeds the client calls `POST /uploads/{id}/complete` (idempotent §6.7). Server locks the session (`open → completing`), verifies the finalized object with `HeadObject` (exists, size = declared), then creates the version (`version_number` under the deliverable lock), reconciles the reservation, closes the session, enqueues transcode, and moves the task `backlog|changes_requested → in_progress`. Object not finalized → `409 UPLOAD_NOT_FINALIZED`. A janitor job aborts multiparts of expired sessions (plus an R2 lifecycle rule). Completion does **not** supersede anything (D7).
 - **Processing:** worker sets `processing_status=ready` (or `failed`). On ready, one transaction: set `current_version_id`; supersede the open request on the previous current version and mark that version `superseded` unless it is `approved` (D7); `recomputeTaskStatus` (§4.3); outbox `version.ready` → uploader Inbox "v3 is ready — Request review". On failed: nothing is superseded, the previous review continues, uploader notified.
@@ -637,7 +645,7 @@ Universal: entry class rules (§5.1) · scoped repository · `authorize` · doma
 
 ### F8 Deliver
 - **Actors:** PM, owner. **Preconditions:** final request approved; task `approved`.
-- **Effects:** task `delivered`; deliverable delivered flag; optional enable original download on link/portal; audit; outbox → client notified "Final files ready". Download authorizations audited as `asset.download_authorized` (not "downloaded").
+- **Effects:** task `delivered`; `deliverables.delivered_at` set; optional enable original download on link/portal; audit; outbox → client notified "Final files ready". Download authorizations audited as `asset.download_authorized` (not "downloaded").
 
 ### F9 Kanban / task transitions
 - Drag between columns calls `POST /tasks/{id}/transition {toStatusId, expectedRowVersion}`; reorder calls `POST /tasks/{id}/reorder {beforeId?, afterId?}` (fractional index). System-only targets return `409 SYSTEM_TRANSITION` + `{flow: 'request_review'}` → UI opens that dialog or snaps back with reason. Optimistic UI with rollback on 4xx.
@@ -677,7 +685,7 @@ Universal: entry class rules (§5.1) · scoped repository · `authorize` · doma
 - Container runs as `node:node`, read-only root FS except `/tmp/transcode`; CPU/memory limits (CONTEXT); per-job timeout (e.g. 4× media duration, max 2 h); `ulimit` on file size.
 - FFmpeg invoked with `-protocol_whitelist file,pipe` (prevents crafted playlists/concat inputs from fetching URLs) and explicit demuxer selection after ffprobe validation; reject inputs whose probed format/codec is not on the allowlist (container: mp4, mov, mxf, mkv, webm; video: h264, hevc, prores, dnxhd, vp9, av1; audio: aac, pcm, mp3, opus).
 - Worker DB role limited to its tables; network egress only to Postgres, Redis, R2.
-- Idempotent jobs: output prefix `derived/{versionId}/{pipelineVersion}/`; re-runs overwrite the same prefix; DB writes keyed by `(version_id, pipeline_version)`.
+- Idempotent jobs: output prefix `workspaces/{workspaceId}/derived/{versionId}/{pipelineVersion}/`; re-runs overwrite the same prefix; DB writes keyed by `(version_id, pipeline_version)`.
 - Concurrency: max 1 transcode per CPU core allocated (CONTEXT `cpus: 1.5` → 1 concurrent job); queue priority: short files first.
 
 ---
@@ -685,7 +693,7 @@ Universal: entry class rules (§5.1) · scoped repository · `authorize` · doma
 ### 9.4 Playback authorization (HLS)
 - Playlists (`.m3u8`) and segments are **never public**. The browser requests playlists from `GET /playback/{versionId}/master.m3u8` on the API; the server runs `authorize(view)` and returns a playlist **rewritten at request time** so each segment/key URL is a short-lived (≤ 15 min) presigned R2 URL (or a token verified by an edge Worker, if CONTEXT.md already defines one — keep that scheme as long as it meets these rules). Media bytes are served by R2/CDN, **not proxied through Fastify**.
 - Live/ongoing playback re-requests the playlist before token expiry; revocation therefore takes effect within one token TTL (§5.8), and new authorizations are denied immediately.
-- Derived objects live under non-guessable prefixes (`derived/{versionId}/{pipelineVersion}/`) in a private bucket; no static `.m3u8` is ever served from a public path.
+- Derived objects live under non-guessable prefixes (`workspaces/{workspaceId}/derived/{versionId}/{pipelineVersion}/`) in a private bucket; no static `.m3u8` is ever served from a public path.
 
 ## 10. Technology stack (pin majors in pnpm `catalog:`)
 
@@ -712,7 +720,7 @@ Kept from CONTEXT: Turborepo, pnpm, Next.js App Router, Fastify, Drizzle, Postgr
 | Testing | **vitest**, **@playwright/test**, **testcontainers** | |
 
 ### 10.1 One TipTap/ProseMirror version across Chat, comments and Docs
-- BlockNote 0.39+ runs on TipTap v3. **Do not install BlockNote before Phase 6.** Instead read its declared dependencies without installing (`npm view @blocknote/core@<chosen 0.39+ version> dependencies peerDependencies`, and the same for `@blocknote/react`/`@blocknote/core`'s `@tiptap/*` and `prosemirror-*` ranges), choose the newest `@tiptap/core` minor that satisfies them, and pin **all** `@tiptap/*` packages to that exact minor in the pnpm catalog now. At Phase 6, after installing BlockNote, `pnpm why prosemirror-model` must still show a single version.
+- BlockNote **0.57.1 is already installed** (scripts editor, a Phase 6 feature). Keep it as-is: do not extend the scripts feature or add BlockNote surfaces before Phase 6. Derive the pin from it: pin all `@tiptap/*` packages to the minor BlockNote's lockfile resolves (currently 3.35.x) in the pnpm catalog. Before adding any TipTap surface (comment composer, chat), run `npm view @blocknote/core@0.57.1 dependencies peerDependencies`, confirm `@hocuspocus/provider` 4.x satisfies BlockNote's peer range, and report the result.
 - Add `pnpm.overrides` for `@tiptap/core`, `@tiptap/pm`, `prosemirror-model`, `prosemirror-state`, `prosemirror-view`, `prosemirror-transform`, `yjs`, `y-prosemirror` → single versions. CI check: `pnpm why prosemirror-model` must list one version.
 - `@hocuspocus/provider`: use the major allowed by the installed `@blocknote/core` peer range; do not force a newer major ahead of BlockNote.
 - Chat/comment composer is **non-collaborative** TipTap (keeps `UndoRedo`); collaborative docs use BlockNote's collaboration setup (no standalone undo extension).
@@ -790,5 +798,6 @@ Generated permission matrix (roles × actions × states) · tenant fuzz (cross-w
 ---
 
 ## Changelog
+- **v1.3:** resolved the agent's pre-flight questions: client-stage cancel returns to `internal_approved`; `changes_requested` is a dead end for that version; task recompute no longer re-enters `changes_requested`; status-row selection; `delivered_at`; D17 (platform admin locked out of tenant routes), D18 (text UUID ids); `rate_mode` handling; scoped-repository injection and allowed helpers; comments author columns; reviewer_id wording; workspace-prefixed object keys; DB roles scheduled in A4; BlockNote 0.57.1 kept as legacy; billing states match code.
 - **v1.2:** added `internal_approved` review status (internal→client path no longer deadlocks); supersede moved to version-ready; task `recomputeTaskStatus` and reopen transitions; one earning per deliverable with defined payee; Uppy 6 `signRequest` protocol rewritten with HeadObject finalization; composite FK additions (§7.2b); bigint outbox id + partial index; `last_seq` only for snapshots; idempotency in-progress claims; editor client-audience comments limited to replies; role-downgrade reviewer ineligibility; per-link guest cookies; tombstone projection rule; playback authorization (§9.4); layout `@theme` tokens; VFR detection/clamp; Chromium-only CI timing test; BlockNote not installed before Phase 6; reduced screenshot requirement.
 - **v1.1:** locked decisions D1–D16, 4.5A/4.5B split, scoped repository (RLS deferred), outbox split, schema, UI guardrails.

@@ -22,6 +22,13 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 | A8 | **Outbox relay + consumers + audit/ledger in-tx** (§6) | Crash-after-claim redelivered once; dead-letter alert; earning created once |
 | A9 | **Auth error pages** (F1): `/auth/link-expired`, magic-link failure, workspace picker | No auth error ever lands on the marketing site |
 
+**v1.3 clarifications**
+- A2 and A3 may run before A4's renames (constraints survive renames); A4 extends the seed with a closed review history.
+- A4 also: DB roles `app_migrator`/`app_runtime` (§7.3), `tasks.position` → text, drop `video_approvals`, text-UUID `CHECK`s (D18), `deliverables.delivered_at`.
+- A5 also: lock platform admins out of tenant routes (D17).
+- A8 also: replace the existing `outbox_events` and port `scripts.ts`.
+- Until A6/A8 land, task moves create **no** earnings (the old drag-to-approved accrual violates D6); say so in the A3 PR.
+
 **Exit criteria 4.5A:** API-level Playwright/Vitest run of §12.1 steps 1–12 passes with seeded users, using only HTTP (no UI), plus the §12.2 matrix subset (permissions, tenant fuzz, concurrency, idempotency, relay).
 
 ---

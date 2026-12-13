@@ -4,6 +4,7 @@ import { createStorageClient, type SignedUrlOptions } from "@repo/storage";
 import { Redis } from "ioredis";
 import { createSmtpTransport } from "./email/transport.js";
 import { createEmailWorker } from "./email/worker.js";
+import { createDigestWorker, scheduleDailyDigest } from "./digest/digest-worker.js";
 import { loadWorkerEnv } from "./env.js";
 import { createWorkerHealthServer } from "./health.js";
 import { createVideoTranscodeWorker } from "./video/video-worker.js";
@@ -46,6 +47,37 @@ const emailWorker = createEmailWorker({
 });
 
 const dbHandle = createDb(env.databaseUrl);
+
+const digestWorker = createDigestWorker({
+  connection: redis,
+  db: dbHandle.db,
+  transport: mailTransport,
+  fromAddress: env.emailFrom,
+});
+
+digestWorker.on("completed", (job, result) => {
+  console.log(
+    `[worker] Daily digest ${job.id ?? "unknown"} sent to ${result.emails} recipient(s)`,
+  );
+});
+
+digestWorker.on("failed", (job, err) => {
+  console.error(
+    `[worker] Daily digest ${job?.id ?? "unknown"} failed: ${err.message}`,
+  );
+});
+
+void scheduleDailyDigest(redis)
+  .then(() => {
+    console.log("[worker] Daily digest scheduled for 08:00 UTC");
+  })
+  .catch((err) => {
+    console.error(
+      "[worker] Could not schedule the daily digest:",
+      err instanceof Error ? err.message : String(err),
+    );
+  });
+
 const storage = createStorageClient({
   endpoint: env.s3Endpoint,
   region: env.s3Region,
@@ -112,6 +144,7 @@ async function shutdown(signal: string): Promise<void> {
   try {
     await emailWorker.close();
     await videoWorker.close();
+    await digestWorker.close();
   } catch (err) {
     console.error("[worker] Error closing workers:", err);
   }

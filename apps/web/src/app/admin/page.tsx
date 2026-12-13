@@ -6,6 +6,7 @@ import {
   AlertCircleIcon,
   Building2Icon,
   CopyIcon,
+  CreditCardIcon,
   ExternalLinkIcon,
   MailOpenIcon,
   PlusIcon,
@@ -91,6 +92,9 @@ export default function PlatformAdminPage() {
   const [workspaces, setWorkspaces] = React.useState<PlatformWorkspaceRow[]>(
     [],
   );
+  const [billingRows, setBillingRows] = React.useState<
+    Awaited<ReturnType<typeof api.getPlatformBilling>>["workspaces"]
+  >([]);
   const [accessRequests, setAccessRequests] = React.useState<
     AccessRequestRow[]
   >([]);
@@ -127,22 +131,24 @@ export default function PlatformAdminPage() {
         "Sign in with a Platform Admin account to manage agency workspaces.",
       );
     }
-    const [meData, wsData, arData] = await Promise.all([
+    const [meData, wsData, arData, billingData] = await Promise.all([
       api.getMe(),
       api.listPlatformWorkspaces(),
       api.listAccessRequests().catch(() => ({ accessRequests: [] })),
+      api.getPlatformBilling().catch(() => ({ workspaces: [] })),
     ]);
-    return { meData, wsData, arData };
+    return { meData, wsData, arData, billingData };
   }, []);
 
   const loadAll = React.useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const { meData, wsData, arData } = await fetchAll();
+      const { meData, wsData, arData, billingData } = await fetchAll();
       setMe(meData);
       setWorkspaces(wsData.workspaces);
       setAccessRequests(arData.accessRequests);
+      setBillingRows(billingData.workspaces);
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError || err instanceof Error
@@ -649,6 +655,93 @@ export default function PlatformAdminPage() {
               </CardContent>
             </Card>
           </div>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                Billing console
+                <Badge variant="warning">
+                  {billingRows.filter((row) => row.amountDueCents > 0).length}{" "}
+                  with outstanding invoices
+                </Badge>
+              </CardTitle>
+              <CardDescription>
+                Storage, quota, amount due and payment status for every agency
+                workspace.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {billingRows.length === 0 ? (
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <CreditCardIcon />
+                    </EmptyMedia>
+                    <EmptyTitle>No agency billing records yet</EmptyTitle>
+                    <EmptyDescription>
+                      Rows appear once agency workspaces exist and invoices or
+                      storage usage are recorded.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Agency</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Storage used</TableHead>
+                      <TableHead>Amount due</TableHead>
+                      <TableHead>Invoices</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {billingRows.map((row) => (
+                      <TableRow key={row.id}>
+                        <TableCell className="font-medium">
+                          <div className="truncate">{row.name}</div>
+                          <div className="font-mono text-xs text-muted-foreground">
+                            {row.slug}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant={
+                              row.status === "active"
+                                ? "success"
+                                : row.status === "read_only"
+                                  ? "warning"
+                                  : "destructive"
+                            }
+                          >
+                            {row.status}
+                          </Badge>
+                          <div className="mt-1 text-xs text-muted-foreground">
+                            setup fee: {row.setupFeeStatus}
+                          </div>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">
+                          {(row.billedBytes / 1_000_000_000).toFixed(1)} GB /{" "}
+                          {(row.storageQuotaBytes / 1_000_000_000).toFixed(0)} GB
+                          <div className="text-muted-foreground">
+                            {row.quotaState.percentUsed}% used
+                          </div>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">
+                          {(row.amountDueCents / 100).toFixed(2)}{" "}
+                          {row.currency}
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          {row.openInvoiceCount} open · {row.overdueInvoiceCount}{" "}
+                          overdue
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
 
           <Card>
             <CardHeader>

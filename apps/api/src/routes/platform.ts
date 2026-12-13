@@ -7,12 +7,16 @@ import {
   generateId,
   invitations,
   sql,
+  videoVersions,
+  workspaceInvoices,
   workspaceMembers,
   workspaces,
   type Database,
 } from "@repo/db";
 import {
+  computeStorageQuotaState,
   createWorkspaceSchema,
+  isDerivedPreviewKey,
   setupFeeStatusSchema,
   updateWorkspaceStatusSchema,
 } from "@repo/shared";
@@ -195,6 +199,105 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
           memberCount: memberMap.get(ws.id) ?? 0,
           pendingInvitationCount: inviteMap.get(ws.id) ?? 0,
         })),
+      };
+    });
+
+    /**
+     * Billing console: one row per agency with storage, quota, amount due and
+     * payment status so the platform owner can act without checking each
+     * workspace.
+     */
+    app.get("/api/v1/platform/billing", async (request) => {
+      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
+      requirePlatformAdmin(actor);
+
+      const wsRows = await deps.db
+        .select({
+          id: workspaces.id,
+          name: workspaces.name,
+          slug: workspaces.slug,
+          status: workspaces.status,
+          setupFeeStatus: workspaces.setupFeeStatus,
+          planConfig: workspaces.planConfig,
+          createdAt: workspaces.createdAt,
+        })
+        .from(workspaces)
+        .orderBy(desc(workspaces.createdAt));
+
+      const versionRows = await deps.db
+        .select({
+          workspaceId: videoVersions.workspaceId,
+          sizeBytes: videoVersions.fileSizeBytes,
+          sourceKey: videoVersions.originalObjectKey,
+        })
+        .from(videoVersions);
+
+      const invoiceRows = await deps.db
+        .select({
+          workspaceId: workspaceInvoices.workspaceId,
+          status: workspaceInvoices.status,
+          amountCents: workspaceInvoices.amountCents,
+          currency: workspaceInvoices.currency,
+        })
+        .from(workspaceInvoices);
+
+      const usageByWorkspace = new Map<string, number>();
+      for (const version of versionRows) {
+        const size = Number(version.sizeBytes ?? 0);
+        if (version.sourceKey && isDerivedPreviewKey(version.sourceKey)) continue;
+        usageByWorkspace.set(
+          version.workspaceId,
+          (usageByWorkspace.get(version.workspaceId) ?? 0) + size,
+        );
+      }
+
+      const invoicesByWorkspace = new Map<
+        string,
+        { dueCents: number; currency: string; overdue: number; open: number }
+      >();
+      for (const invoice of invoiceRows) {
+        const entry =
+          invoicesByWorkspace.get(invoice.workspaceId) ??
+          { dueCents: 0, currency: invoice.currency, overdue: 0, open: 0 };
+        if (invoice.status === "open" || invoice.status === "overdue") {
+          entry.dueCents += Number(invoice.amountCents ?? 0);
+          if (invoice.status === "overdue") entry.overdue += 1;
+          else entry.open += 1;
+        }
+        invoicesByWorkspace.set(invoice.workspaceId, entry);
+      }
+
+      return {
+        workspaces: wsRows.map((ws) => {
+          const billedBytes = usageByWorkspace.get(ws.id) ?? 0;
+          const quotaState = computeStorageQuotaState({
+            billedBytes,
+            quotaBytes: ws.planConfig.storageQuotaBytes,
+            overageEnabled: ws.planConfig.overageEnabled,
+          });
+          const invoices = invoicesByWorkspace.get(ws.id) ?? {
+            dueCents: 0,
+            currency: "USD",
+            overdue: 0,
+            open: 0,
+          };
+          return {
+            id: ws.id,
+            name: ws.name,
+            slug: ws.slug,
+            status: ws.status,
+            setupFeeStatus: ws.setupFeeStatus,
+            planName: ws.planConfig.tierName,
+            storageQuotaBytes: ws.planConfig.storageQuotaBytes,
+            billedBytes,
+            quotaState,
+            amountDueCents: invoices.dueCents,
+            currency: invoices.currency,
+            overdueInvoiceCount: invoices.overdue,
+            openInvoiceCount: invoices.open,
+            createdAt: ws.createdAt,
+          };
+        }),
       };
     });
 

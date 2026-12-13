@@ -10,6 +10,7 @@ import {
   storageUsageSnapshots,
   videoVersions,
   workspaceInvoices,
+  workspaceMembers,
   workspaceResources,
   workspaces,
   writeAuditLog,
@@ -23,6 +24,7 @@ import {
   createInvoiceSchema,
   GRACE_PERIOD_DAYS,
   isDerivedPreviewKey,
+  purchaseStorageSchema,
   type BillingProviderName,
   type WorkspaceRole,
 } from "@repo/shared";
@@ -34,17 +36,52 @@ import {
   requireAuthenticatedActor,
   resolveVerifiedTenantContext,
 } from "../middleware/auth-tenant.js";
+import type { NotificationService } from "../services/notifications.js";
 
 export interface BillingRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
   webhookSecret?: string;
+  notificationService?: NotificationService;
 }
 
 const BILLING_ROLES: readonly WorkspaceRole[] = ["platform_admin", "agency_owner"];
 
 export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsyncZod {
+  const notifyWorkspaceOwners = async (
+    workspaceId: string,
+    input: {
+      type: "payment_overdue" | "billing" | "storage_alert";
+      title: string;
+      body: string;
+      linkUrl?: string;
+      dedupeKey?: string;
+    },
+  ) => {
+    if (!deps.notificationService) return;
+    const owners = await deps.db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          eq(workspaceMembers.role, "agency_owner"),
+        ),
+      );
+    for (const owner of owners) {
+      await deps.notificationService.notify({
+        workspaceId,
+        userId: owner.userId,
+        type: input.type,
+        title: input.title,
+        body: input.body,
+        linkUrl: input.linkUrl,
+        dedupeKey: input.dedupeKey,
+      });
+    }
+  };
+
   return async (app) => {
     app.get("/api/v1/workspace/billing", async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
@@ -120,6 +157,42 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
         overageEnabled: planConfig.overageEnabled,
       });
 
+      // Storage threshold alerts (80% / 100% / 110%) reach the owner once per
+      // threshold per day so a busy workspace does not repeat the same alert.
+      const usagePercent =
+        planConfig.storageQuotaBytes > 0
+          ? (billedBytes / planConfig.storageQuotaBytes) * 100
+          : 0;
+      const thresholds: Array<{ percent: number; title: string; body: string }> =
+        [
+          {
+            percent: 110,
+            title: "Storage limit reached",
+            body: "Uploads are blocked until storage capacity is added or paid overage is enabled.",
+          },
+          {
+            percent: 100,
+            title: "Storage limit reached",
+            body: "The workspace is at its storage limit. Add capacity to keep uploading.",
+          },
+          {
+            percent: 80,
+            title: "Storage usage is high",
+            body: "The workspace has used 80% of its included storage.",
+          },
+        ];
+      const dayStamp = new Date().toISOString().slice(0, 10);
+      for (const threshold of thresholds) {
+        if (usagePercent < threshold.percent) continue;
+        await notifyWorkspaceOwners(ctx.workspaceId, {
+          type: "storage_alert",
+          title: threshold.title,
+          body: threshold.body,
+          linkUrl: "/billing",
+          dedupeKey: `storage-threshold:${threshold.percent}:${dayStamp}`,
+        });
+      }
+
       return {
         planConfig,
         workspaceStatus: ws[0]?.status ?? "active",
@@ -187,6 +260,78 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
       },
     );
 
+    app.post(
+      "/api/v1/workspace/billing/storage",
+      {
+        schema: {
+          body: purchaseStorageSchema,
+        },
+      },
+      async (request, reply) => {
+        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
+        const ctx = await resolveVerifiedTenantContext(
+          deps.db,
+          request,
+          actor,
+          deps.domainConfig,
+        );
+        requireWorkspaceMember(ctx, BILLING_ROLES);
+        if (!canManageBilling(ctx.role, ctx.isPlatformAdmin)) {
+          throw new ApiHttpError(403, "FORBIDDEN", "Billing access denied.");
+        }
+
+        const [ws] = await deps.db
+          .select({ name: workspaces.name })
+          .from(workspaces)
+          .where(eq(workspaces.id, ctx.workspaceId))
+          .limit(1);
+
+        const provider = getBillingProvider(request.body.provider);
+        const session = await provider.createCheckoutSession({
+          workspaceId: ctx.workspaceId,
+          workspaceName: ws?.name ?? ctx.workspaceSlug,
+          amountCents: request.body.amountCents,
+          currency: request.body.currency,
+          successUrl: `${deps.domainConfig.appUrl}/billing`,
+          cancelUrl: `${deps.domainConfig.appUrl}/billing`,
+        });
+
+        // Capacity is only granted by the confirmed payment webhook.
+        const [created] = await deps.db
+          .insert(workspaceInvoices)
+          .values({
+            id: generateId(),
+            workspaceId: ctx.workspaceId,
+            provider: request.body.provider,
+            externalId: session.externalId,
+            amountCents: request.body.amountCents,
+            currency: request.body.currency,
+            status: "open",
+            dueAt: new Date(Date.now() + 7 * 86_400_000),
+          })
+          .returning();
+
+        await writeAuditLog(deps.db, {
+          workspaceId: ctx.workspaceId,
+          actorUserId: actor.userId,
+          action: "billing.storage_purchase_requested",
+          targetType: "workspace",
+          targetId: ctx.workspaceId,
+          metadata: {
+            gigabytes: request.body.gigabytes,
+            amountCents: request.body.amountCents,
+            invoiceId: created?.id ?? null,
+          },
+        });
+
+        return reply.status(201).send({
+          invoice: created,
+          checkoutUrl: session.checkoutUrl,
+          gigabytes: request.body.gigabytes,
+        });
+      },
+    );
+
     app.post("/api/v1/workspace/billing/run-grace-check", async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
       const ctx = await resolveVerifiedTenantContext(
@@ -202,7 +347,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
 
       const cutoff = new Date(Date.now() - GRACE_PERIOD_DAYS * 86_400_000);
       const overdue = await deps.db
-        .select({ id: workspaceInvoices.id })
+        .select({ id: workspaceInvoices.id, dueAt: workspaceInvoices.dueAt })
         .from(workspaceInvoices)
         .where(
           and(
@@ -211,6 +356,40 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
             lt(workspaceInvoices.dueAt, cutoff),
           ),
         );
+
+      // Remind the owner while the grace period is still running.
+      const openInvoices = await deps.db
+        .select({
+          id: workspaceInvoices.id,
+          dueAt: workspaceInvoices.dueAt,
+          amountCents: workspaceInvoices.amountCents,
+        })
+        .from(workspaceInvoices)
+        .where(
+          and(
+            eq(workspaceInvoices.workspaceId, ctx.workspaceId),
+            eq(workspaceInvoices.status, "open"),
+          ),
+        );
+
+      for (const invoice of openInvoices) {
+        const daysRemaining = Math.max(
+          0,
+          Math.ceil((invoice.dueAt.getTime() - Date.now()) / 86_400_000),
+        );
+        await notifyWorkspaceOwners(ctx.workspaceId, {
+          type: "payment_overdue",
+          title: daysRemaining > 0
+            ? `Invoice due in ${daysRemaining} day${daysRemaining === 1 ? "" : "s"}`
+            : "Payment overdue — grace period running",
+          body:
+            daysRemaining > 0
+              ? `Payment for invoice ${invoice.id} is due in ${daysRemaining} day${daysRemaining === 1 ? "" : "s"}. The workspace stays writable until the grace period ends.`
+              : `Payment for invoice ${invoice.id} is overdue. After ${GRACE_PERIOD_DAYS} days the workspace becomes read-only until the payment is confirmed.`,
+          linkUrl: "/billing",
+          dedupeKey: `billing-reminder:${invoice.id}:${daysRemaining}`,
+        });
+      }
 
       if (overdue.length > 0) {
         for (const inv of overdue) {
@@ -231,6 +410,14 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
           targetType: "workspace",
           targetId: ctx.workspaceId,
           metadata: { overdueCount: overdue.length },
+        });
+
+        await notifyWorkspaceOwners(ctx.workspaceId, {
+          type: "payment_overdue",
+          title: "Workspace is now read-only",
+          body: `The grace period of ${GRACE_PERIOD_DAYS} days ended with ${overdue.length} unpaid invoice${overdue.length === 1 ? "" : "s"}. Uploads, edits and comments are paused until the payment is confirmed. Existing files and playback stay available.`,
+          linkUrl: "/billing",
+          dedupeKey: `billing-read-only:${overdue.map((i) => i.id).join("-")}`,
         });
       }
 
@@ -292,17 +479,36 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
               .set({ status: "paid", paidAt: new Date() })
               .where(eq(workspaceInvoices.id, invoiceId));
           }
-          if (ws.status === "read_only") {
+          const restored = ws.status === "read_only";
+          if (restored) {
             await deps.db
               .update(workspaces)
               .set({ status: "active", updatedAt: new Date() })
               .where(eq(workspaces.id, workspaceId));
           }
+          await notifyWorkspaceOwners(workspaceId, {
+            type: "billing",
+            title: restored
+              ? "Payment confirmed — workspace access restored"
+              : "Payment confirmed",
+            body: restored
+              ? "The outstanding invoice was paid. Uploads, edits and comments are available again."
+              : "The invoice was paid and recorded on your workspace account.",
+            linkUrl: "/billing",
+            dedupeKey: `billing-paid:${eventId}`,
+          });
         } else if (eventType === "invoice.payment_failed" && invoiceId) {
           await deps.db
             .update(workspaceInvoices)
             .set({ status: "overdue" })
             .where(eq(workspaceInvoices.id, invoiceId));
+          await notifyWorkspaceOwners(workspaceId, {
+            type: "payment_overdue",
+            title: "Payment failed",
+            body: `The payment for invoice ${invoiceId} did not go through. Update the payment method to keep the workspace writable during the grace period.`,
+            linkUrl: "/billing",
+            dedupeKey: `billing-failed:${eventId}`,
+          });
         } else if (eventType === "subscription.overage_enabled") {
           await deps.db
             .update(workspaces)
@@ -319,6 +525,28 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
               updatedAt: new Date(),
             })
             .where(eq(workspaces.id, workspaceId));
+        } else if (eventType === "subscription.storage_purchased") {
+          const extraBytes =
+            (request.body.gigabytes ?? 0) * 1_000_000_000;
+          if (extraBytes > 0) {
+            await deps.db
+              .update(workspaces)
+              .set({
+                planConfig: {
+                  ...ws.planConfig,
+                  storageQuotaBytes: ws.planConfig.storageQuotaBytes + extraBytes,
+                },
+                updatedAt: new Date(),
+              })
+              .where(eq(workspaces.id, workspaceId));
+            await notifyWorkspaceOwners(workspaceId, {
+              type: "storage_alert",
+              title: "Storage capacity added",
+              body: `${request.body.gigabytes} GB was added to the workspace storage entitlement.`,
+              linkUrl: "/billing",
+              dedupeKey: `billing-storage:${eventId}`,
+            });
+          }
         }
 
         return { ok: true, deduplicated: false };

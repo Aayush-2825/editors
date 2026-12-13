@@ -46,7 +46,23 @@ import { api, type MeResponse } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
 import { useWorkspaceSession } from "@/components/providers";
 import { QuickChatDrawer } from "@/components/chat/quick-chat-drawer";
+import { useWorkspaceNotifications } from "@/components/notifications/notification-provider";
 import { buildControlPlaneOrigin, buildWorkspaceOrigin } from "@/lib/tenant";
+
+function formatRelativeTime(value: string | null): string | undefined {
+  if (!value) return undefined;
+  const timestamp = Date.parse(value);
+  if (Number.isNaN(timestamp)) return undefined;
+  const diffMs = Date.now() - timestamp;
+  const minutes = Math.round(diffMs / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  return new Date(timestamp).toLocaleDateString();
+}
 
 export interface AppStudioFrameMembership {
   id: string;
@@ -80,7 +96,7 @@ export function AppStudioFrame({
   memberships: propMemberships,
   user,
   isPlatformAdmin = false,
-  notifications = [],
+  notifications: propNotifications = [],
   headerActions,
   inspector,
   banner,
@@ -98,6 +114,23 @@ export function AppStudioFrame({
     ReturnType<typeof api.searchWorkspace>
   > | null>(null);
   const [quickChatOpen, setQuickChatOpen] = React.useState(false);
+  const {
+    notifications: workspaceNotifications,
+    markRead: markNotificationRead,
+    markAllRead: markAllNotificationsRead,
+  } = useWorkspaceNotifications();
+
+  const notificationItems: StudioNotificationItem[] = React.useMemo(() => {
+    if (propNotifications.length > 0) return propNotifications;
+    return workspaceNotifications.map((note) => ({
+      id: note.id,
+      title: note.title,
+      detail: note.body,
+      time: formatRelativeTime(note.createdAt),
+      isRead: note.isRead,
+      href: note.linkUrl ?? undefined,
+    }));
+  }, [propNotifications, workspaceNotifications]);
 
   const effectiveWorkspaceName =
     mode === "tenant" &&
@@ -381,7 +414,17 @@ export function AppStudioFrame({
             }
           : undefined
       }
-      notifications={notifications}
+      notifications={notificationItems}
+      onNotificationSelect={(note) => {
+        void markNotificationRead(note.id);
+        if (note.href) router.push(note.href);
+      }}
+      onMarkAllNotificationsRead={() => {
+        void markAllNotificationsRead();
+      }}
+      onNavigateNotificationSettings={
+        effectiveUser ? () => router.push("/settings/notifications") : undefined
+      }
       headerActions={
         <>
           {mode === "tenant" && effectiveUser && canAccessWorkspaceChat(role) ? (

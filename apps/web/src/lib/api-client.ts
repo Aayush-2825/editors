@@ -41,6 +41,7 @@ import type {
   UpdateProjectInput,
   UpdateTaskInput,
   UpdateWorkflowStatusInput,
+  UpdateNotificationPreferencesInput,
   UpsertCompensationProfileInput,
   UpdateAccessRequestInput,
   VideoAssetKind,
@@ -466,6 +467,19 @@ export interface KanbanBoardResponse {
       totalCount: number;
     }
   >;
+}
+
+export interface NotificationPreferencesRow {
+  id: string;
+  workspaceId: string;
+  userId: string;
+  emailApprovals: boolean;
+  emailMentions: boolean;
+  emailDailyDigest: boolean;
+  quietHoursStart: number | null;
+  quietHoursEnd: number | null;
+  unsubscribeToken: string;
+  updatedAt: string;
 }
 
 export interface WorkspaceMemberRow {
@@ -1569,6 +1583,29 @@ export const api = {
       `/api/v1/workspace/notifications/${encodeURIComponent(notificationId)}/read`,
       { method: "POST", body: "{}", workspaceSlug: slug },
     ),
+  markAllNotificationsRead: (slug?: string | null) =>
+    apiRequest<{ ok?: boolean }>("/api/v1/workspace/notifications/read-all", {
+      method: "POST",
+      body: "{}",
+      workspaceSlug: slug,
+    }),
+  getNotificationPreferences: (slug?: string | null) =>
+    apiRequest<{ preferences: NotificationPreferencesRow }>(
+      "/api/v1/workspace/notification-preferences",
+      { workspaceSlug: slug },
+    ),
+  updateNotificationPreferences: (
+    input: UpdateNotificationPreferencesInput,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ preferences: NotificationPreferencesRow }>(
+      "/api/v1/workspace/notification-preferences",
+      {
+        method: "PATCH",
+        body: JSON.stringify(input),
+        workspaceSlug: slug,
+      },
+    ),
   searchWorkspace: (q: string, slug?: string | null) =>
     apiRequest<{
       projects: Array<{ id: string; name: string; status: string }>;
@@ -1790,6 +1827,52 @@ export const api = {
       "/api/v1/workspace/billing/invoices",
       { method: "POST", body: JSON.stringify(input), workspaceSlug: slug },
     ),
+  purchaseStorage: (
+    input: {
+      gigabytes: number;
+      amountCents: number;
+      currency?: string;
+      provider?: "stripe" | "razorpay" | "manual";
+    },
+    slug?: string | null,
+  ) =>
+    apiRequest<{
+      invoice: { id: string; status: string };
+      checkoutUrl: string;
+      gigabytes: number;
+    }>("/api/v1/workspace/billing/storage", {
+      method: "POST",
+      body: JSON.stringify(input),
+      workspaceSlug: slug,
+    }),
+  runBillingGraceCheck: (slug?: string | null) =>
+    apiRequest<{ transitionedToReadOnly: boolean; overdueCount: number }>(
+      "/api/v1/workspace/billing/run-grace-check",
+      { method: "POST", body: "{}", workspaceSlug: slug },
+    ),
+  getPlatformBilling: () =>
+    apiRequest<{
+      workspaces: Array<{
+        id: string;
+        name: string;
+        slug: string;
+        status: string;
+        setupFeeStatus: string;
+        planName: string;
+        storageQuotaBytes: number;
+        billedBytes: number;
+        quotaState: {
+          percentUsed: number;
+          level: "ok" | "warning_80" | "limit_100" | "blocked_110";
+          uploadsBlocked: boolean;
+        };
+        amountDueCents: number;
+        currency: string;
+        overdueInvoiceCount: number;
+        openInvoiceCount: number;
+        createdAt: string;
+      }>;
+    }>("/api/v1/platform/billing"),
   listLibraryResources: (slug?: string | null) =>
     apiRequest<{
       resources: Array<{

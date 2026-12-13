@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc",
     "check-types": "tsc --noEmit",
-    "dev": "tsc --watch",
+    "dev": "node ../../scripts/dev-node-service.mjs",
     "lint": "eslint .",
     "start": "node dist/index.js",
     "test": "vitest run --passWithNoTests"

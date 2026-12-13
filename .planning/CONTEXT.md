@@ -1,3 +1,14 @@
+> **Overrides (`ARCHITECTURE.md` §0):** `ARCHITECTURE.md` takes precedence over this file for product behaviour; this file takes precedence for infrastructure.
+
+| CONTEXT.md says | Now |
+|---|---|
+| Notifications/Activity ship with Chat in Phase 5 | Inbox + notifications ship in **4.5B**; Chat stays in Phase 5 |
+| Video assets carry versions `v1..vN` | Canonical model is **Deliverable → Version** with immutable UUIDs (§3) |
+| `video_annotations` linked to `video_comment_id + video_version_id` | Unchanged, but versions are identified by UUID, never by number |
+| Share links with `canApprove` | Link permissions are a **ceiling**; approval also requires reviewer assignment (§5.6) |
+| Excalidraw overlay for annotations | Unchanged |
+
+
 # Project Context & Finalized Architectural Decisions
 
 **Product:** Multi-Tenant SaaS Agency Workspace for Video Editing Teams  
