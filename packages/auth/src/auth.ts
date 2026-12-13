@@ -468,18 +468,11 @@ export function createAuth(options: CreateAuthOptions) {
           };
         }
       },
+      // Keep off. A verified account could move itself to an invited address: the
+      // mailbox owner's click then marks that address verified on that account,
+      // and `beforeEmailVerification` does not run for a change of email.
       changeEmail: {
-        enabled: true,
-        sendChangeEmailConfirmation: async ({ user, newEmail, url, token }) => {
-          await sendEmail({
-            type: "email_change_confirmation",
-            to: user.email,
-            subject: `Confirm email change to ${newEmail}`,
-            url,
-            token,
-            recipientName: user.name,
-          });
-        },
+        enabled: false,
       },
       deleteUser: {
         enabled: false,
