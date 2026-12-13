@@ -6,11 +6,13 @@ import {
   createRepository,
   eq,
   projects,
+  sql,
   tasks,
   TenantScopeError,
   users,
   workflowStatuses,
   workspaces,
+  type Database,
   type ScopedRepository,
 } from "../src/index.js";
 import { createGlobalRepo } from "../src/repository/global.js";
@@ -172,6 +174,77 @@ describe("scoped repository", () => {
     expect(() => a.select().from(projects).rightJoin(tasks, eq(tasks.id, projects.id))).toThrow(
       TenantScopeError,
     );
+  });
+});
+
+// A raw `x or true` must not bind looser than the injected workspace filter.
+describe.each([
+  ["a", "b"],
+  ["b", "a"],
+])("raw OR condition, scoped to %s (foreign: %s)", (own, other) => {
+  const orTrue = () => sql`true or true`; // true on either side of the filter
+  const ownRows = [{ task: `task-${own}`, project: `project-${own}` }];
+
+  /** Runs `work` in a transaction that is always rolled back, so writes do not persist. */
+  const rolledBack = async (work: (scope: ScopedRepository, raw: Database) => Promise<void>) => {
+    const undo = new Error("rollback");
+    await expect(
+      database.handle.db.transaction(async (tx) => {
+        const raw = tx as unknown as Database;
+        await work(createRepository(raw).scoped({ workspaceId: own }), raw);
+        throw undo;
+      }),
+    ).rejects.toBe(undo);
+  };
+  const foreignTask = (raw: Database) =>
+    raw.select().from(tasks).where(eq(tasks.id, `task-${other}`));
+
+  const scope = () => (own === "a" ? a : b);
+  const fields = { task: tasks.id, project: projects.id };
+
+  it("select returns no foreign rows", async () => {
+    const rows = await scope().select().from(tasks).where(orTrue());
+    expect(rows.map((t) => t.id)).toEqual([`task-${own}`]);
+  });
+
+  it("join returns no foreign rows, from the ON condition or the WHERE", async () => {
+    const from = () => scope().select(fields).from(tasks);
+    expect(await from().innerJoin(projects, orTrue())).toEqual(ownRows);
+    expect(await from().leftJoin(projects, orTrue())).toEqual(ownRows);
+    expect(
+      await from().innerJoin(projects, eq(projects.id, tasks.projectId)).where(orTrue()),
+    ).toEqual(ownRows);
+  });
+
+  it("update modifies no foreign rows", async () => {
+    await rolledBack(async (tx, raw) => {
+      const before = await foreignTask(raw);
+      const changed = await tx.update(tasks).set({ title: "taken" }).where(orTrue()).returning();
+      expect(changed.map((t) => t.id)).toEqual([`task-${own}`]);
+      expect(await foreignTask(raw)).toEqual(before);
+    });
+  });
+
+  it("delete removes no foreign rows", async () => {
+    await rolledBack(async (tx, raw) => {
+      const before = await foreignTask(raw);
+      const removed = await tx.delete(tasks).where(orTrue()).returning();
+      expect(removed.map((t) => t.id)).toEqual([`task-${own}`]);
+      expect(await foreignTask(raw)).toEqual(before);
+    });
+  });
+
+  it("upsert setWhere cannot reach a foreign row", async () => {
+    await rolledBack(async (tx, raw) => {
+      const changed = await tx
+        .insert(projects)
+        .values({ id: `project-${other}`, name: "Hijack" })
+        .onConflictDoUpdate({ target: projects.id, set: { name: "Hijack" }, setWhere: orTrue() })
+        .returning();
+      expect(changed).toEqual([]);
+      const [foreign] = await raw.select().from(projects).where(eq(projects.id, `project-${other}`));
+      expect(foreign?.name).toBe(`Project ${other}`);
+    });
   });
 });
 

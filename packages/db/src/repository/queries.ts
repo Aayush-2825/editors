@@ -1,4 +1,4 @@
-import { and, type InferInsertModel, type SQL } from "drizzle-orm";
+import { and, sql, type InferInsertModel, type SQL } from "drizzle-orm";
 import type { PgInsertBuilder, PgTable } from "drizzle-orm/pg-core";
 import type { NodePgQueryResultHKT } from "drizzle-orm/node-postgres";
 import type { Database } from "../client.js";
@@ -47,11 +47,16 @@ const forbidden = (method: string) => () => {
   throw new TenantScopeError(`${method}() is not available on a repository query.`);
 };
 
-function requireSql(condition: unknown): SQL | undefined {
+/**
+ * Every caller condition passes through here before it is combined with the
+ * workspace filter. The parentheses stop a raw `x or y` from binding looser than
+ * that filter: drizzle's `and()` does not add them around its operands.
+ */
+function callerCondition(condition: unknown): SQL | undefined {
   if (typeof condition === "function") {
     throw new TenantScopeError("Callback predicates are not supported; pass an expression.");
   }
-  return condition as SQL | undefined;
+  return condition === undefined ? undefined : sql`(${condition as SQL})`;
 }
 
 function guardSelect(builder: AnyBuilder, table: PgTable, policy: ScopePolicy): AnyBuilder {
@@ -62,11 +67,11 @@ function guardSelect(builder: AnyBuilder, table: PgTable, policy: ScopePolicy): 
     const joined = assertTable(source);
     policy.assertJoin(joined);
     // In ON, not WHERE, so a left join keeps unmatched base rows.
-    return builder[method]!(source, and(requireSql(on), policy.predicate(joined)));
+    return builder[method]!(source, and(callerCondition(on), policy.predicate(joined)));
   };
 
   return guardBuilder(builder, {
-    where: (condition: unknown) => builder.where!(and(base, requireSql(condition))),
+    where: (condition: unknown) => builder.where!(and(base, callerCondition(condition))),
     innerJoin: join("innerJoin"),
     leftJoin: join("leftJoin"),
     rightJoin: forbidden("rightJoin"),
@@ -88,7 +93,7 @@ function guardFiltered(builder: AnyBuilder, table: PgTable, policy: ScopePolicy)
   const base = policy.predicate(table);
   builder.where!(base);
   return guardBuilder(builder, {
-    where: (condition: unknown) => builder.where!(and(base, requireSql(condition))),
+    where: (condition: unknown) => builder.where!(and(base, callerCondition(condition))),
     from: forbidden("from"),
     innerJoin: forbidden("innerJoin"),
     leftJoin: forbidden("leftJoin"),
@@ -111,7 +116,7 @@ function guardInsert(builder: AnyBuilder, table: PgTable, policy: ScopePolicy): 
       policy.assertUpdate(table, config.set);
       return builder.onConflictDoUpdate!({
         ...config,
-        setWhere: and(policy.predicate(table), config.setWhere),
+        setWhere: and(policy.predicate(table), callerCondition(config.setWhere)),
       });
     },
   });
