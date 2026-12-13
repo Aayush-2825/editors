@@ -859,9 +859,8 @@ export const comments = pgTable(
       .references(() => versions.id, { onDelete: "cascade" }),
     parentId: text("parent_id"),
     /** Exactly one of `author_user_id` / `guest_identity_id` is set (`comments_one_author`). */
-    authorUserId: text("author_user_id").references(() => users.id, {
-      onDelete: "set null",
-    }),
+    /** History keeps its author, so users with comments are not hard-deleted. */
+    authorUserId: text("author_user_id").references(() => users.id),
     guestIdentityId: text("guest_identity_id"),
     /** Frame on the version's timeline; null for a general comment. */
     frame: integer("frame"),
