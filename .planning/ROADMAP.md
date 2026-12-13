@@ -20,7 +20,7 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 | A6 | **Review security fix**: decide / request-review / comment / share endpoints go through domain + authz only; old endpoints removed | E2E steps 3–4 and 9 of §12.1: editor/uploader decide → 403; guest needs verified assigned email |
 | A7 | **Upload sessions** (§8 F2): intent, Uppy 6 `signRequest`, server-side resume, idempotent complete, version numbering, supersede (D7) | Two uploads → one deliverable v1,v2; duplicate completion safe |
 | A8 | **Outbox relay + consumers + audit/ledger in-tx** (§6) | Crash-after-claim redelivered once; dead-letter alert; earning created once |
-| A9 | **Auth error pages** (F1): `/auth/link-expired`, magic-link failure, workspace picker. **Auth hardening (found in A2.2a review):** sign-up is bound to an invitation (invitation id + matching email required; uninvited, mismatched and expired all return the same generic 403, so invitation status can't be probed by email); accepting an invitation requires a verified email; strict per-IP rate limits on sign-up, OTP and magic-link endpoints | No auth error ever lands on the marketing site; a forwarded invitation link alone cannot join a workspace; anonymous callers cannot tell whether an email is invited |
+| A9 | **Auth error pages** (F1): `/auth/link-expired`, magic-link failure, workspace picker. **Auth hardening (found in A2.2a review):** sign-up is bound to an invitation (invitation id + matching email required; uninvited, mismatched and expired all return the same generic 403, so invitation status can't be probed by email); accepting an invitation requires a verified email; strict per-IP rate limits on sign-up, OTP and magic-link endpoints. **Billing webhook hardening (found in A2 review):** `BILLING_WEBHOOK_SECRET` is required in production (startup fails without it) and `/api/v1/webhooks/billing/:provider` refuses unsigned or badly signed deliveries; today an unset secret skips verification | No auth error ever lands on the marketing site; a forwarded invitation link alone cannot join a workspace; anonymous callers cannot tell whether an email is invited; an unsigned billing webhook gets 401 and changes nothing |
 
 **v1.3 clarifications**
 - A2 and A3 may run before A4's renames (constraints survive renames); A4 extends the seed with a closed review history.
@@ -62,6 +62,8 @@ Read `FUTURE_REVIEW_PRO.md` then: frame-accurate stepping validation, comparison
 
 ## Phase 6 — Docs & Scripts
 Read `FUTURE_CHAT_DOCS.md` §Docs then (BlockNote ≥ 0.39 on pinned TipTap 3). Gate 2 after this phase.
+
+**First item:** collaborative script editing does not sync, because `apps/realtime` hands the socket to Hocuspocus `handleConnection` but never forwards the socket's messages to it. Fix the forwarding and add an end-to-end test: two clients edit the same script and each sees the other's change.
 
 ## Phase 7 — Billing automation & hardening
 Stripe/Razorpay webhooks (idempotency per §6.7), metering, **Postgres RLS (defense in depth)**, support-grant tooling, load tests. Gate 3.
