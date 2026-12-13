@@ -63,13 +63,14 @@ describe("apps/api Invitation role & security integration tests", () => {
   let app: Awaited<ReturnType<typeof buildApiServer>>;
   let ownerUserId = "";
   let ownerCookies = "";
-  const sentEmails: Array<{ type: string; to: string; url?: string }> = [];
+  const sentEmails: Array<{ type: string; to: string; url?: string; otp?: string }> = [];
 
   const captureEmail: SendAuthEmailFn = async (payload) => {
     sentEmails.push({
       type: payload.type,
       to: payload.to,
       url: "url" in payload ? payload.url : undefined,
+      otp: "otp" in payload ? payload.otp : undefined,
     });
   };
 
@@ -127,6 +128,46 @@ describe("apps/api Invitation role & security integration tests", () => {
       headers: { origin: "http://localhost:3000" },
       payload: { email, password },
     });
+  }
+
+  function postAuth(path: string, payload: object, cookie?: string) {
+    return app.inject({
+      method: "POST",
+      url: `/api/auth${path}`,
+      headers: { origin: "http://localhost:3000", ...(cookie ? { cookie } : {}) },
+      payload,
+    });
+  }
+
+  function lastEmail(type: string, to: string) {
+    return [...sentEmails].reverse().find((e) => e.type === type && e.to === to);
+  }
+
+  /** The mailbox owner asks for an emailed code and reads it. */
+  async function requestCode(email: string, type: string) {
+    const res = await postAuth("/email-otp/send-verification-otp", { email, type });
+    expect(res.statusCode).toBe(200);
+    const otp = lastEmail("email_otp", email)?.otp;
+    expect(otp).toBeDefined();
+    return otp!;
+  }
+
+  /** Someone who only knows the invited address signs up with it first. */
+  async function squat(label: string) {
+    const email = `inv-${label}-${runTag}@example.com`;
+    const invitationId = await inviteEditor(email);
+    const squatterCookie = await signUp(email, "Squatter");
+    return { email, invitationId, squatterCookie };
+  }
+
+  /** The squatter keeps neither the session nor the password. */
+  async function expectSquatterLockedOut(
+    squatted: Awaited<ReturnType<typeof squat>>,
+  ) {
+    const { email, invitationId, squatterCookie } = squatted;
+    expect((await accept(invitationId, squatterCookie)).statusCode).toBe(401);
+    expect((await signIn(email)).statusCode).toBe(401);
+    expect(await membershipsOf(email)).toHaveLength(0);
   }
 
   async function inviteEditor(email: string) {
@@ -318,6 +359,123 @@ describe("apps/api Invitation role & security integration tests", () => {
 
     expect((await accept(invitationId, ownerOfMailbox)).statusCode).toBe(200);
     expect((await accept(invitationId, squatterCookie)).statusCode).toBe(401);
+  });
+
+  it("refuses change-email, so an account cannot move itself to an invited address", async () => {
+    const attackerEmail = `inv-mover-${runTag}@example.com`;
+    const victimEmail = `inv-target-${runTag}@example.com`;
+    createdUserEmails.push(attackerEmail);
+    await inviteEditor(attackerEmail);
+    const invitationId = await inviteEditor(victimEmail);
+    const attacker = await signUp(attackerEmail, "Mover");
+
+    const change = () =>
+      postAuth("/change-email", { newEmail: victimEmail }, attacker);
+    const expectRefused = async () => {
+      const mailBefore = sentEmails.length;
+      const res = await change();
+      expect(res.statusCode).toBe(400);
+      expect(res.json<{ code: string }>().code).toBe("CHANGE_EMAIL_DISABLED");
+      expect(sentEmails).toHaveLength(mailBefore);
+    };
+
+    await expectRefused(); // unverified account
+    await followVerificationLink(attackerEmail, attacker);
+    await expectRefused(); // verified account
+
+    expect((await accept(invitationId, attacker)).statusCode).toBe(403);
+    expect(await membershipsOf(victimEmail)).toHaveLength(0);
+  });
+
+  it("offers no other endpoint that changes an account's email or verified flag", async () => {
+    const { email, invitationId, squatterCookie } = await squat("no-edit");
+    const newEmail = `inv-no-edit-new-${runTag}@example.com`;
+
+    const update = await postAuth("/update-user", { email: newEmail }, squatterCookie);
+    expect(update.statusCode).toBe(400);
+    expect(update.json<{ code: string }>().code).toBe("EMAIL_CAN_NOT_BE_UPDATED");
+
+    // Accepted, but the flag is ignored.
+    await postAuth("/update-user", { name: "Renamed", emailVerified: true }, squatterCookie);
+
+    for (const [path, payload] of [
+      ["/email-otp/request-email-change", { newEmail }],
+      ["/email-otp/change-email", { newEmail, otp: "000000" }],
+    ] as const) {
+      expect((await postAuth(path, payload, squatterCookie)).statusCode).toBe(400);
+    }
+
+    const [row] = await dbHandle.db
+      .select({ verified: users.emailVerified })
+      .from(users)
+      .where(eq(users.email, email));
+    expect(row?.verified).toBe(false);
+
+    // Better Auth's own accept endpoint is mounted too.
+    const ownAccept = await postAuth(
+      "/organization/accept-invitation",
+      { invitationId },
+      squatterCookie,
+    );
+    expect(ownAccept.statusCode).toBe(403);
+    expect(await membershipsOf(email)).toHaveLength(0);
+  });
+
+  it("strips a squatter when the mailbox owner signs in with a magic link", async () => {
+    const squatted = await squat("magic");
+    const { email, invitationId } = squatted;
+
+    expect((await postAuth("/sign-in/magic-link", { email })).statusCode).toBe(200);
+    const url = new URL(lastEmail("magic_link", email)!.url!);
+    const opened = await app.inject({
+      method: "GET",
+      url: `${url.pathname}${url.search}`,
+    });
+    const owner = extractCookies(opened.headers["set-cookie"]);
+
+    await expectSquatterLockedOut(squatted);
+    expect((await accept(invitationId, owner)).statusCode).toBe(200);
+  });
+
+  it("strips a squatter when the mailbox owner signs in with an emailed code", async () => {
+    const squatted = await squat("otp-signin");
+    const { email, invitationId } = squatted;
+
+    const otp = await requestCode(email, "sign-in");
+    const res = await postAuth("/sign-in/email-otp", { email, otp });
+    expect(res.statusCode).toBe(200);
+
+    await expectSquatterLockedOut(squatted);
+    const owner = extractCookies(res.headers["set-cookie"]);
+    expect((await accept(invitationId, owner)).statusCode).toBe(200);
+  });
+
+  it("strips a squatter when the mailbox owner verifies with an emailed code", async () => {
+    const squatted = await squat("otp-verify");
+    const { email, invitationId } = squatted;
+
+    const otp = await requestCode(email, "email-verification");
+    const res = await postAuth("/email-otp/verify-email", { email, otp });
+    expect(res.statusCode).toBe(200);
+
+    await expectSquatterLockedOut(squatted);
+    const owner = extractCookies(res.headers["set-cookie"]);
+    expect((await accept(invitationId, owner)).statusCode).toBe(200);
+  });
+
+  it("strips a squatter when the mailbox owner resets the password with an emailed code", async () => {
+    const squatted = await squat("otp-reset");
+    const { email } = squatted;
+
+    const otp = await requestCode(email, "forget-password");
+    const res = await postAuth("/email-otp/reset-password", {
+      email,
+      otp,
+      password: "OwnerChosenPassword!456",
+    });
+    expect(res.statusCode).toBe(200);
+
+    await expectSquatterLockedOut(squatted);
   });
 
   it("accepts invitations for every invitable role with the exact invited role", async () => {
