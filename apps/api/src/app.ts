@@ -73,6 +73,8 @@ export interface BuildApiServerDeps {
   notificationService?: NotificationService;
   publishChatEvent?: (event: import("@repo/shared").ChatServerEvent) => void | Promise<void>;
   cookieSecret?: string;
+  /** Sees every route as it is registered; the tenant fuzz suite collects them. */
+  onRoute?: (route: { method: string | string[]; url: string }) => void;
 }
 
 function extractEmailFromSignUpBody(request: FastifyRequest): string | null {
@@ -90,6 +92,8 @@ export async function buildApiServer(
     trustProxy: true,
     logger: deps.logger ?? false,
   });
+
+  if (deps.onRoute) app.addHook("onRoute", deps.onRoute);
 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);

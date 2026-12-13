@@ -1,5 +1,6 @@
 import {
   and,
+  createRepository,
   eq,
   gt,
   lt,
@@ -10,6 +11,7 @@ import {
   workflowStatuses,
   type Database,
 } from "@repo/db";
+import { listWorkspaceIds } from "@repo/db/lookups";
 
 export const DIGEST_QUEUE_NAME = "notification-digests" as const;
 
@@ -71,36 +73,44 @@ export async function collectDailyDigests(
 ): Promise<DigestRecipient[]> {
   const windowEnd = new Date(now.getTime() + DIGEST_WINDOW_HOURS * 3_600_000);
 
-  const rows = await db
-    .select({
-      userId: users.id,
-      email: users.email,
-      name: users.name,
-      workspaceId: notificationPreferences.workspaceId,
-      emailDailyDigest: notificationPreferences.emailDailyDigest,
-      quietHoursStart: notificationPreferences.quietHoursStart,
-      quietHoursEnd: notificationPreferences.quietHoursEnd,
-      taskId: tasks.id,
-      taskTitle: tasks.title,
-      taskDueAt: tasks.dueAt,
-      projectName: projects.name,
-      statusCategory: workflowStatuses.systemCategory,
-    })
-    .from(notificationPreferences)
-    .innerJoin(users, eq(notificationPreferences.userId, users.id))
-    .innerJoin(tasks, eq(tasks.assigneeId, users.id))
-    .innerJoin(projects, eq(tasks.projectId, projects.id))
-    .innerJoin(
-      workflowStatuses,
-      eq(tasks.statusId, workflowStatuses.id),
-    )
-    .where(
-      and(
-        eq(notificationPreferences.emailDailyDigest, true),
-        lt(tasks.dueAt, windowEnd),
-        gt(tasks.dueAt, new Date(now.getTime() - 30 * 86_400_000)),
-      ),
-    );
+  const repository = createRepository(db);
+  const queryWorkspace = (workspaceId: string) => {
+    const repo = repository.systemScope(workspaceId, "daily digest");
+    return repo
+      .select({
+        userId: users.id,
+        email: users.email,
+        name: users.name,
+        workspaceId: notificationPreferences.workspaceId,
+        emailDailyDigest: notificationPreferences.emailDailyDigest,
+        quietHoursStart: notificationPreferences.quietHoursStart,
+        quietHoursEnd: notificationPreferences.quietHoursEnd,
+        taskId: tasks.id,
+        taskTitle: tasks.title,
+        taskDueAt: tasks.dueAt,
+        projectName: projects.name,
+        statusCategory: workflowStatuses.systemCategory,
+      })
+      .from(notificationPreferences)
+      .innerJoin(users, eq(notificationPreferences.userId, users.id))
+      .innerJoin(tasks, eq(tasks.assigneeId, users.id))
+      .innerJoin(projects, eq(tasks.projectId, projects.id))
+      .innerJoin(
+        workflowStatuses,
+        eq(tasks.statusId, workflowStatuses.id),
+      )
+      .where(
+        and(
+          eq(notificationPreferences.emailDailyDigest, true),
+          lt(tasks.dueAt, windowEnd),
+          gt(tasks.dueAt, new Date(now.getTime() - 30 * 86_400_000)),
+        ),
+      );
+  };
+  const rows: Awaited<ReturnType<typeof queryWorkspace>> = [];
+  for (const { workspaceId } of await listWorkspaceIds(db)) {
+    rows.push(...(await queryWorkspace(workspaceId)));
+  }
 
   const byRecipient = new Map<string, DigestRecipient>();
 

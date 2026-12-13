@@ -12,12 +12,15 @@ import {
   generateId,
   projectMemberAssignments,
   projects,
-  sql,
   tasks,
   workflowStatuses,
   workspaceMembers,
   createRepository,
   type Database,
+  countWhere,
+  count,
+  not,
+  inArray,
 } from "@repo/db";
 import {
   canClaimProject,
@@ -94,8 +97,10 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
       const countsRows = await repo
         .select({
           projectId: tasks.projectId,
-          totalCount: sql<number>`count(*)::int`,
-          openCount: sql<number>`count(*) filter (where ${workflowStatuses.systemCategory} not in ('approved', 'delivered', 'archived'))::int`,
+          totalCount: count(),
+          openCount: countWhere(
+            not(inArray(workflowStatuses.systemCategory, ["approved", "delivered", "archived"])),
+          ),
         })
         .from(tasks)
         .innerJoin(workflowStatuses, eq(tasks.statusId, workflowStatuses.id))

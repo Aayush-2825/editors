@@ -27,7 +27,7 @@ if not TAG.startswith("e2e-chat-"):
 
 def load_fixture() -> dict:
     result = subprocess.run(
-        ["node", "--env-file-if-exists=../../.env", "scripts/realtime-browser-fixtures.mjs"],
+        ["node", "--env-file-if-exists=../../.env", "test/realtime-browser-fixtures.mjs"],
         cwd=API_DIR,
         env={**os.environ, "REALTIME_E2E_TAG": TAG},
         text=True,
@@ -42,7 +42,7 @@ def cleanup_fixture() -> None:
     if os.environ.get("REALTIME_E2E_KEEP_FIXTURES") == "1":
         return
     subprocess.run(
-        ["node", "--env-file-if-exists=../../.env", "scripts/realtime-browser-fixtures.mjs", "cleanup"],
+        ["node", "--env-file-if-exists=../../.env", "test/realtime-browser-fixtures.mjs", "cleanup"],
         cwd=API_DIR,
         env={**os.environ, "REALTIME_E2E_TAG": TAG},
         check=True,

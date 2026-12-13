@@ -6,14 +6,14 @@ import {
   eq,
   generateId,
   invitations,
-  ne,
-  sql,
   workspaceMembers,
   workspaces,
   type Database,
   createRepository,
   inArray,
   projects,
+  equalsIgnoreCase,
+  not,
 } from "@repo/db";
 import { findInvitationById } from "@repo/db/lookups";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
@@ -218,9 +218,9 @@ export function createInvitationRoutes(deps: InvitationRoutesDeps): FastifyPlugi
             .where(
               and(
                 eq(invitations.workspaceId, invitation.workspaceId),
-                sql`lower(${invitations.email}) = lower(${invitation.email})`,
+                equalsIgnoreCase(invitations.email, invitation.email),
                 eq(invitations.status, "pending"),
-                ne(invitations.id, invitation.id),
+                not(eq(invitations.id, invitation.id)),
               ),
             );
 

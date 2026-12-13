@@ -13,12 +13,13 @@ import {
   messages,
   projectMemberAssignments,
   projects,
-  sql,
   tasks,
   videoAssets,
   workspaceMembers,
   createRepository,
   type Database,
+  matchesText,
+  ilike,
 } from "@repo/db";
 import {
   canManageProjectsAndWorkflow,
@@ -95,7 +96,7 @@ export function createSearchRoutes(
 
         const projectConds = [
           eq(projects.workspaceId, ctx.workspaceId),
-          sql`(to_tsvector('english', ${projects.name} || ' ' || coalesce(${projects.description}, '')) @@ plainto_tsquery('english', ${q}) OR ${projects.name} ILIKE ${likePattern})`,
+          matchesText({ title: projects.name, body: projects.description, query: q, likePattern }),
         ];
         if (allowedProjectIds) {
           projectConds.push(inArray(projects.id, allowedProjectIds));
@@ -113,7 +114,7 @@ export function createSearchRoutes(
 
         const taskConds = [
           eq(tasks.workspaceId, ctx.workspaceId),
-          sql`(to_tsvector('english', ${tasks.title} || ' ' || coalesce(${tasks.description}, '')) @@ plainto_tsquery('english', ${q}) OR ${tasks.title} ILIKE ${likePattern})`,
+          matchesText({ title: tasks.title, body: tasks.description, query: q, likePattern }),
         ];
         if (allowedProjectIds) {
           taskConds.push(inArray(tasks.projectId, allowedProjectIds));
@@ -136,7 +137,7 @@ export function createSearchRoutes(
         const videoConds = [
           eq(videoAssets.workspaceId, ctx.workspaceId),
           isNull(videoAssets.deletedAt),
-          sql`${videoAssets.title} ILIKE ${likePattern}`,
+          ilike(videoAssets.title, likePattern),
         ];
         if (allowedProjectIds) {
           videoConds.push(inArray(videoAssets.projectId, allowedProjectIds));
@@ -200,7 +201,7 @@ export function createSearchRoutes(
                   eq(messages.workspaceId, ctx.workspaceId),
                   inArray(messages.channelId, allowedChanIds),
                   isNull(messages.deletedAt),
-                  sql`(to_tsvector('english', ${messages.body}) @@ plainto_tsquery('english', ${q}) OR ${messages.body} ILIKE ${likePattern})`,
+                  matchesText({ title: messages.body, query: q, likePattern }),
                 ),
               )
               .orderBy(desc(messages.createdAt))

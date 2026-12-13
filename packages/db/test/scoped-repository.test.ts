@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   auditLogs,
@@ -6,7 +7,6 @@ import {
   createRepository,
   eq,
   projects,
-  sql,
   tasks,
   TenantScopeError,
   users,

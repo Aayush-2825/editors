@@ -7,7 +7,7 @@ import {
 } from "@repo/shared";
 import { and, desc, eq, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
-import type { Database } from "./client.js";
+import { rawDatabase, type Database } from "./handle.js";
 import {
   accounts,
   auditLogs,
@@ -33,7 +33,7 @@ export interface TenantContext {
 
 /** Readiness check: succeeds when the database answers. */
 export async function pingDatabase(db: Database): Promise<void> {
-  await db.execute(sql`SELECT 1`);
+  await rawDatabase(db).execute(sql`SELECT 1`);
 }
 
 export function generateId(): string {
@@ -50,7 +50,8 @@ export function tenantWhere<TColumn extends PgColumn>(
   return eq(column, workspaceId);
 }
 
-export async function getWorkspaceBySlug(db: Database, slug: string) {
+export async function getWorkspaceBySlug(handle: Database, slug: string) {
+  const db = rawDatabase(handle);
   const normalized = slug.trim().toLowerCase();
   const [workspace] = await db
     .select()
@@ -60,8 +61,8 @@ export async function getWorkspaceBySlug(db: Database, slug: string) {
   return workspace ?? null;
 }
 
-export async function isWorkspaceSlugActive(db: Database, slug: string): Promise<boolean> {
-  const workspace = await getWorkspaceBySlug(db, slug);
+export async function isWorkspaceSlugActive(handle: Database, slug: string): Promise<boolean> {
+  const workspace = await getWorkspaceBySlug(handle, slug);
   if (!workspace) return false;
   return workspace.status === "active" || workspace.status === "read_only";
 }
@@ -78,10 +79,11 @@ export interface ResolveTenantContextInput {
  * a member of that workspace nor a platform admin.
  */
 export async function resolveTenantContext(
-  db: Database,
+  handle: Database,
   input: ResolveTenantContextInput,
 ): Promise<TenantContext | null> {
-  const workspace = await getWorkspaceBySlug(db, input.workspaceSlug);
+  const db = rawDatabase(handle);
+  const workspace = await getWorkspaceBySlug(handle, input.workspaceSlug);
   if (!workspace || workspace.status === "suspended") {
     return null;
   }
@@ -165,11 +167,13 @@ export interface WriteAuditLogInput {
 }
 
 export async function writeAuditLog(
-  db: Pick<Database, "insert"> | Pick<ScopedRepository, "insert">,
+  db: Database | Pick<ScopedRepository, "insert">,
   input: WriteAuditLogInput,
 ): Promise<string> {
   const id = generateId();
-  await db.insert(auditLogs).values({
+  // A handle is a full database at runtime; a repository already has `insert`.
+  const target = "insert" in db ? (db as Pick<ScopedRepository, "insert">) : rawDatabase(db);
+  await target.insert(auditLogs).values({
     id,
     workspaceId: input.workspaceId ?? null,
     actorUserId: input.actorUserId ?? null,
@@ -190,10 +194,11 @@ export async function writeAuditLog(
  * - Preserves workspace membership/audit history integrity without orphaned FKs.
  */
 export async function anonymizeUserPii(
-  db: Database,
+  handle: Database,
   userId: string,
   meta?: { ipAddress?: string | null; userAgent?: string | null },
 ): Promise<GdprDeleteResult> {
+  const db = rawDatabase(handle);
   const anonymizedEmail = `deleted-${userId}@anonymized.invalid`;
   const completedAt = new Date();
 
@@ -255,9 +260,10 @@ export async function anonymizeUserPii(
 }
 
 export async function exportUserGdprData(
-  db: Database,
+  handle: Database,
   userId: string,
 ): Promise<GdprExportPayload | null> {
+  const db = rawDatabase(handle);
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!user) return null;
 

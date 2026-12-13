@@ -11,7 +11,6 @@ import {
   isNull,
   projectMemberAssignments,
   projects,
-  sql,
   tasks,
   uploadReservations,
   users,
@@ -22,6 +21,7 @@ import {
   workspaceMembers,
   createRepository,
   type Database,
+  sumOrZero,
 } from "@repo/db";
 import {
   businessHoursBetween,
@@ -304,14 +304,14 @@ export function createWorkloadRoutes(
 
     const [billedRow] = await repo
       .select({
-        total: sql<number>`coalesce(sum(${videoVersions.fileSizeBytes}), 0)::bigint`,
+        total: sumOrZero(videoVersions.fileSizeBytes),
       })
       .from(videoVersions)
       .where(eq(videoVersions.workspaceId, workspaceId));
 
     const [reservedRow] = await repo
       .select({
-        total: sql<number>`coalesce(sum(${uploadReservations.reservedBytes}), 0)::bigint`,
+        total: sumOrZero(uploadReservations.reservedBytes),
       })
       .from(uploadReservations)
       .where(

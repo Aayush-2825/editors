@@ -1,19 +1,28 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  findBillingWebhookEvent,
   findInvitationById,
   findNotificationPreferencesByToken,
   findPendingInvitationByEmail,
+  findScriptWorkspace,
   findShareLinkByTokenHash,
   findWorkspaceBySlug,
   listMembershipsForUser,
+  listWorkspaceIds,
+  recordBillingWebhookEvent,
   resolveTenantContext,
+  sumBilledStorageByWorkspace,
 } from "../src/lookups.js";
 import { provisionWorkspace } from "../src/repository/global.js";
 import {
   invitations,
   notificationPreferences,
+  projects,
+  scripts,
   shareLinks,
   users,
+  videoAssets,
+  videoVersions,
   workspaceMembers,
   workspaces,
 } from "../src/testing.js";
@@ -100,6 +109,68 @@ describe("lookups used before the workspace is known", () => {
   });
 });
 
+describe("lookups for jobs, collaboration and the platform console", () => {
+  beforeAll(async () => {
+    const { db } = database.handle;
+    await db.insert(workspaces).values({ id: "b", name: "B", slug: "b" });
+    await db.insert(scripts).values({ id: "sc1", workspaceId: "a", title: "Draft" });
+    for (const ws of ["a", "b"]) {
+      await db.insert(projects).values({ id: `p-${ws}`, workspaceId: ws, name: "Film" });
+      await db
+        .insert(videoAssets)
+        .values({ id: `as-${ws}`, workspaceId: ws, projectId: `p-${ws}`, title: "Cut" });
+    }
+    const version = (ws: string, n: number, key: string, bytes: number) => ({
+      id: `v-${ws}-${n}`,
+      workspaceId: ws,
+      assetId: `as-${ws}`,
+      versionNumber: n,
+      originalObjectKey: key,
+      fileSizeBytes: bytes,
+    });
+    await db
+      .insert(videoVersions)
+      .values([
+        version("a", 1, "a/one.mp4", 100),
+        version("a", 2, "a/two.mp4", 50),
+        version("a", 3, "a/previews/720p.mp4", 999),
+        version("b", 1, "b/one.mp4", 7),
+      ]);
+  });
+
+  it("lists every workspace id and nothing else", async () => {
+    const ids = await listWorkspaceIds(database.handle.db);
+    expect(ids).toEqual(expect.arrayContaining([{ workspaceId: "a" }, { workspaceId: "b" }]));
+  });
+
+  it("names only the workspace of a script", async () => {
+    const { db } = database.handle;
+    expect(await findScriptWorkspace(db, "sc1")).toEqual({ workspaceId: "a" });
+    expect(await findScriptWorkspace(db, "nope")).toBeNull();
+  });
+
+  it("totals billed storage per workspace, without previews", async () => {
+    const totals = await sumBilledStorageByWorkspace(database.handle.db);
+    expect(totals.sort((x, y) => x.workspaceId.localeCompare(y.workspaceId))).toEqual([
+      { workspaceId: "a", billedBytes: 150 },
+      { workspaceId: "b", billedBytes: 7 },
+    ]);
+  });
+
+  it("finds a provider delivery only after it is recorded", async () => {
+    const { db } = database.handle;
+    expect(await findBillingWebhookEvent(db, "evt-1")).toBeNull();
+    await recordBillingWebhookEvent(db, {
+      provider: "stripe",
+      eventId: "evt-1",
+      workspaceId: "a",
+      eventType: "invoice.paid",
+      payload: {},
+    });
+    expect(await findBillingWebhookEvent(db, "evt-1")).toEqual({ workspaceId: "a" });
+  });
+});
+
 describe("listMembershipsForUser", () => {
   it("returns only that person's memberships, with their workspace", async () => {
     const { db } = database.handle;
@@ -123,13 +194,16 @@ describe("provisionWorkspace", () => {
     expect((await listMembershipsForUser(db, "u1")).map((m) => m.workspaceId).sort()).toEqual(["a", "new"]);
   });
 
-  it("leaves no workspace behind when the work fails", async () => {
+  it("leaves no workspace or rows behind when the work fails part way", async () => {
     const { db } = database.handle;
+    const before = await listMembershipsForUser(db, "u1");
     await expect(
-      provisionWorkspace(db, { id: "half", name: "Half", slug: "half" }, async () => {
+      provisionWorkspace(db, { id: "half", name: "Half", slug: "half" }, async (tx) => {
+        await tx.insert(workspaceMembers).values({ ...member, id: "m-half" });
         throw new Error("boom");
       }),
     ).rejects.toThrow("boom");
+    expect(await listMembershipsForUser(db, "u1")).toEqual(before);
     expect(await findWorkspaceBySlug(db, "half")).toBeNull();
   });
 });

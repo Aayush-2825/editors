@@ -4,7 +4,8 @@
  */
 import { getTableName } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
-import type { Database } from "../client.js";
+import type { Database as RawDatabase } from "../client.js";
+import { rawDatabase, type Database } from "../handle.js";
 import { workspaces } from "../schema/tables.js";
 import { createRepository, type ScopedRepository } from "./scoped.js";
 import { createQueries, type Executor, type Queries, type ScopePolicy } from "./queries.js";
@@ -30,7 +31,7 @@ const globalPolicy: ScopePolicy = {
   assertUpdate: () => {},
 };
 
-function build(executor: Executor & Pick<Database, "transaction">): GlobalRepository {
+function build(executor: Executor & Pick<RawDatabase, "transaction">): GlobalRepository {
   return {
     ...createQueries(executor, globalPolicy),
     transaction: (work) => executor.transaction((tx) => work(build(tx))),
@@ -38,7 +39,7 @@ function build(executor: Executor & Pick<Database, "transaction">): GlobalReposi
 }
 
 export function createGlobalRepo(db: Database): GlobalRepository {
-  return build(db);
+  return build(rawDatabase(db));
 }
 
 /**
@@ -50,7 +51,7 @@ export function provisionWorkspace<T>(
   workspace: typeof workspaces.$inferInsert,
   work: (tx: ScopedRepository, created: typeof workspaces.$inferSelect) => Promise<T>,
 ): Promise<T> {
-  return db.transaction(async (tx) => {
+  return rawDatabase(db).transaction(async (tx) => {
     const [created] = await tx.insert(workspaces).values(workspace).returning();
     const scope = createRepository(tx as unknown as Database).systemScope(
       created!.id,

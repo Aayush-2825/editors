@@ -12,6 +12,7 @@ import {
   workspaceMembers,
   workspaces,
 } from "@repo/db";
+import { findScriptWorkspace, findWorkspaceBySlug } from "@repo/db/lookups";
 import {
   canConnectToWorkspaceRealtime,
   canEditScript,
@@ -75,6 +76,7 @@ export function createRealtimeServer(options?: {
   const redisUrl = effectiveEnv.REDIS_URL!;
 
   const dbHandle = createDb(databaseUrl);
+  const repository = createRepository(dbHandle.db);
   const pubClient = createRedisClient(redisUrl);
   const subClient = pubClient.duplicate();
   const chatEventsClient = pubClient.duplicate();
@@ -169,22 +171,20 @@ export function createRealtimeServer(options?: {
         return next(new Error("UNAUTHORIZED"));
       }
 
-      const [ws] = await dbHandle.db
-        .select({ id: workspaces.id, slug: workspaces.slug, status: workspaces.status })
-        .from(workspaces)
-        .where(eq(workspaces.slug, slug.trim().toLowerCase()))
-        .limit(1);
+      const workspaceSlug = slug.trim().toLowerCase();
+      const ws = await findWorkspaceBySlug(dbHandle.db, workspaceSlug);
 
       if (!ws || ws.status === "suspended") {
         return next(new Error("WORKSPACE_UNAVAILABLE"));
       }
 
-      const [member] = await dbHandle.db
+      const repo = repository.systemScope(ws.workspaceId, "realtime handshake");
+      const [member] = await repo
         .select({ role: workspaceMembers.role })
         .from(workspaceMembers)
         .where(
           and(
-            eq(workspaceMembers.workspaceId, ws.id),
+            eq(workspaceMembers.workspaceId, ws.workspaceId),
             eq(workspaceMembers.userId, sessionResult.user.id),
           ),
         )
@@ -197,8 +197,8 @@ export function createRealtimeServer(options?: {
       (socket.data as RealtimeSocketData) = {
         userId: sessionResult.user.id,
         userName: sessionResult.user.name,
-        workspaceId: ws.id,
-        workspaceSlug: ws.slug,
+        workspaceId: ws.workspaceId,
+        workspaceSlug,
         role: member.role,
         workspaceStatus: ws.status,
       };
@@ -239,8 +239,10 @@ export function createRealtimeServer(options?: {
       emitPresence(data.workspaceId);
     });
 
+    const repo = repository.scoped({ workspaceId: data.workspaceId });
+
     const resolveWorkspaceStatus = async () => {
-      const [workspace] = await dbHandle.db
+      const [workspace] = await repo
         .select({ status: workspaces.status })
         .from(workspaces)
         .where(eq(workspaces.id, data.workspaceId))
@@ -250,7 +252,7 @@ export function createRealtimeServer(options?: {
 
     const resolveAccessibleChannel = async (channelId: unknown) => {
       if (typeof channelId !== "string") return null;
-      const [channel] = await dbHandle.db
+      const [channel] = await repo
         .select({
           id: channels.id,
           workspaceId: channels.workspaceId,
@@ -269,7 +271,7 @@ export function createRealtimeServer(options?: {
       if (
         !channel ||
         !(await canUserAccessChatChannel(
-          createRepository(dbHandle.db).scoped({ workspaceId: data.workspaceId }),
+          repo,
           {
             userId: data.userId,
             role: data.role,
@@ -365,6 +367,12 @@ export function createRealtimeServer(options?: {
   });
 
   // Phase 6: Hocuspocus /yjs collaborative scripting server
+  // A document is named by script alone, so its workspace is looked up first.
+  const scriptScope = async (scriptId: string) => {
+    const found = await findScriptWorkspace(dbHandle.db, scriptId);
+    return found ? repository.systemScope(found.workspaceId, "script collaboration") : null;
+  };
+
   const hocuspocus = new Hocuspocus({
     quiet: true,
     async onAuthenticate(ctx) {
@@ -377,16 +385,15 @@ export function createRealtimeServer(options?: {
       }
 
       const scriptId = ctx.documentName.replace(/^script:/, "");
-      const [script] = await dbHandle.db
-        .select()
-        .from(scripts)
-        .where(eq(scripts.id, scriptId))
-        .limit(1);
-      if (!script) {
+      const repo = await scriptScope(scriptId);
+      const [script] = repo
+        ? await repo.select().from(scripts).where(eq(scripts.id, scriptId)).limit(1)
+        : [];
+      if (!repo || !script) {
         throw new Error("SCRIPT_NOT_FOUND");
       }
 
-      const [ws] = await dbHandle.db
+      const [ws] = await repo
         .select({ status: workspaces.status })
         .from(workspaces)
         .where(eq(workspaces.id, script.workspaceId))
@@ -395,7 +402,7 @@ export function createRealtimeServer(options?: {
         throw new Error("WORKSPACE_UNAVAILABLE");
       }
 
-      const [member] = await dbHandle.db
+      const [member] = await repo
         .select({ id: workspaceMembers.id, role: workspaceMembers.role })
         .from(workspaceMembers)
         .where(
@@ -411,7 +418,7 @@ export function createRealtimeServer(options?: {
 
       let isAssignedToProject = false;
       if (script.projectId) {
-        const [assign] = await dbHandle.db
+        const [assign] = await repo
           .select({ id: projectMemberAssignments.id })
           .from(projectMemberAssignments)
           .where(
@@ -453,7 +460,9 @@ export function createRealtimeServer(options?: {
     },
     async onLoadDocument(ctx) {
       const scriptId = ctx.documentName.replace(/^script:/, "");
-      const [script] = await dbHandle.db
+      const repo = await scriptScope(scriptId);
+      if (!repo) return;
+      const [script] = await repo
         .select({ yjsState: scripts.yjsState })
         .from(scripts)
         .where(eq(scripts.id, scriptId))
@@ -468,7 +477,9 @@ export function createRealtimeServer(options?: {
       const encoded = Buffer.from(Y.encodeStateAsUpdate(ctx.document)).toString(
         "base64",
       );
-      await dbHandle.db
+      const repo = await scriptScope(scriptId);
+      if (!repo) return;
+      await repo
         .update(scripts)
         .set({ yjsState: encoded, updatedAt: new Date() })
         .where(eq(scripts.id, scriptId));
@@ -506,7 +517,7 @@ export function createRealtimeServer(options?: {
     await subClient.quit().catch(() => undefined);
     await chatEventsClient.quit().catch(() => undefined);
     await notificationEventsClient.quit().catch(() => undefined);
-    await dbHandle.pool.end().catch(() => undefined);
+    await dbHandle.close().catch(() => undefined);
   }
 
   return { httpServer, io, close };

@@ -1,0 +1,318 @@
+/**
+ * ROADMAP A2: every route that takes an id is called as the owner of workspace
+ * A with the ids of workspace B, and must answer 404 (ARCHITECTURE §5.3).
+ *
+ * The routes come from the server itself. A new route with a path parameter
+ * fails this suite until it is listed in `TENANT_ROUTES` or, with a reason, in
+ * `ALLOWLIST`. Ids sent in bodies and queries are covered by
+ * `src/tenant-isolation.integration.test.ts`.
+ */
+import { eq, workspaceMembers } from "@repo/db/testing";
+import type { InjectOptions } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  app,
+  asOwnerA,
+  B_MARK,
+  cookie,
+  handle,
+  routes,
+  snapshotB,
+  startHarness,
+  stopHarness,
+} from "./fixtures.js";
+
+const WORKSPACE = "/api/v1/workspace";
+
+/** Path parameter → the id that workspace B owns, and A's id of the same kind. */
+const IDS: Record<string, { a: string; b: string }> = {
+  assetId: { a: "asset-a", b: "asset-b" },
+  channelId: { a: "channel-a", b: "channel-b" },
+  commentId: { a: "script-comment-a", b: "script-comment-b" },
+  folderId: { a: "folder-a", b: "folder-b" },
+  guideId: { a: "guide-a", b: "guide-b" },
+  invitationId: { a: "invite-a", b: "invite-b" },
+  memberId: { a: "member-a", b: "member-b" },
+  messageId: { a: "message-a", b: "message-b" },
+  notificationId: { a: "notification-a", b: "notification-b" },
+  projectId: { a: "project-a", b: "project-b" },
+  requestId: { a: "payout-a", b: "payout-b" },
+  reservationId: { a: "reservation-a", b: "reservation-b" },
+  resourceId: { a: "resource-a", b: "resource-b" },
+  scriptId: { a: "script-a", b: "script-b" },
+  shareLinkId: { a: "link-a", b: "link-b" },
+  statusId: { a: "status-a", b: "status-b" },
+  taskId: { a: "task-a", b: "task-b" },
+  versionId: { a: "version-a", b: "version-b" },
+};
+
+/** Parameters that are not one of the above on a particular route. */
+const ROUTE_IDS: Record<string, Record<string, { a: string; b: string }>> = {
+  [`${WORKSPACE}/scripts/:scriptId/versions/:versionId/restore`]: {
+    versionId: { a: "script-version-a", b: "script-version-b" },
+  },
+  // Filled in with user ids once the workspaces are seeded.
+  [`${WORKSPACE}/payouts/profiles/:userId`]: { userId: { a: "", b: "" } },
+};
+
+/** Not ids of anything: any value will do. */
+const PLAIN_PARAMS: Record<string, string> = { variantName: "720p.m3u8" };
+
+/**
+ * Every tenant route with a path parameter, with a body that passes validation,
+ * so that the request reaches the lookup instead of stopping at 400.
+ */
+const TENANT_ROUTES: Record<string, object | undefined> = {
+  [`GET ${WORKSPACE}/channels/:channelId/messages`]: undefined,
+  [`POST ${WORKSPACE}/channels/:channelId/messages`]: { body: "Taken" },
+  [`POST ${WORKSPACE}/channels/:channelId/read`]: {},
+  [`PATCH ${WORKSPACE}/messages/:messageId`]: { body: "Taken" },
+  [`DELETE ${WORKSPACE}/messages/:messageId`]: undefined,
+  [`POST ${WORKSPACE}/messages/:messageId/reactions`]: { emoji: "+1" },
+  [`PATCH ${WORKSPACE}/messages/:messageId/pin`]: { pinned: true },
+  [`PATCH ${WORKSPACE}/guides/:guideId`]: { title: "Taken" },
+  [`POST ${WORKSPACE}/guides/:guideId/read`]: undefined,
+  [`DELETE ${WORKSPACE}/library/:resourceId`]: undefined,
+  [`POST ${WORKSPACE}/notifications/:notificationId/read`]: undefined,
+  [`PUT ${WORKSPACE}/payouts/profiles/:userId`]: {
+    rateMode: "per_approved_clip",
+    rateCents: 100,
+  },
+  [`PATCH ${WORKSPACE}/payouts/requests/:requestId`]: { status: "approved" },
+  [`GET ${WORKSPACE}/projects/:projectId/folders`]: undefined,
+  [`POST ${WORKSPACE}/projects/:projectId/folders`]: { name: "Taken" },
+  [`DELETE ${WORKSPACE}/projects/:projectId/folders/:folderId`]: undefined,
+  [`PATCH ${WORKSPACE}/videos/assets/:assetId`]: { title: "Taken" },
+  [`GET ${WORKSPACE}/projects/:projectId/members`]: undefined,
+  [`PUT ${WORKSPACE}/projects/:projectId/member-assignments`]: {
+    memberId: "member-a",
+    assigned: true,
+  },
+  [`PUT ${WORKSPACE}/projects/:projectId/client-access`]: {
+    memberId: "member-a",
+    granted: true,
+  },
+  [`GET ${WORKSPACE}/projects/:projectId`]: undefined,
+  [`PATCH ${WORKSPACE}/projects/:projectId`]: { name: "Taken" },
+  [`DELETE ${WORKSPACE}/projects/:projectId`]: undefined,
+  [`POST ${WORKSPACE}/projects/:projectId/claim`]: undefined,
+  [`GET ${WORKSPACE}/scripts/:scriptId`]: undefined,
+  [`PATCH ${WORKSPACE}/scripts/:scriptId`]: { title: "Taken" },
+  [`POST ${WORKSPACE}/scripts/:scriptId/versions`]: { label: "Taken" },
+  [`POST ${WORKSPACE}/scripts/:scriptId/versions/:versionId/restore`]: undefined,
+  [`POST ${WORKSPACE}/scripts/:scriptId/comments`]: { blockId: "intro", body: "Taken" },
+  [`PATCH ${WORKSPACE}/scripts/:scriptId/comments/:commentId/resolve`]: undefined,
+  [`POST ${WORKSPACE}/scripts/:scriptId/approve`]: { decision: "approved" },
+  [`POST ${WORKSPACE}/scripts/:scriptId/convert-to-project`]: { idempotencyKey: "tenant-fuzz-key" },
+  [`DELETE ${WORKSPACE}/share-links/:shareLinkId`]: undefined,
+  [`PATCH ${WORKSPACE}/tasks/:taskId`]: { title: "Taken" },
+  [`POST ${WORKSPACE}/tasks/:taskId/move`]: { statusId: "status-a" },
+  [`DELETE ${WORKSPACE}/tasks/:taskId`]: undefined,
+  [`GET ${WORKSPACE}/projects/:projectId/videos`]: undefined,
+  [`GET ${WORKSPACE}/projects/:projectId/folders/download`]: undefined,
+  [`POST ${WORKSPACE}/videos/upload/:reservationId/parts`]: { partNumbers: [1] },
+  [`POST ${WORKSPACE}/videos/upload/:reservationId/complete`]: {
+    parts: [{ partNumber: 1, eTag: "etag" }],
+  },
+  [`POST ${WORKSPACE}/videos/upload/:reservationId/abort`]: undefined,
+  [`PATCH ${WORKSPACE}/videos/versions/:versionId/visibility`]: { isClientVisible: false },
+  [`GET ${WORKSPACE}/videos/versions/:versionId`]: undefined,
+  [`GET ${WORKSPACE}/videos/versions/:versionId/download`]: undefined,
+  [`PATCH ${WORKSPACE}/videos/versions/:versionId/download-access`]: {
+    clientDownloadEnabled: true,
+  },
+  [`GET ${WORKSPACE}/videos/versions/:versionId/hls/master.m3u8`]: undefined,
+  [`GET ${WORKSPACE}/videos/versions/:versionId/hls/:variantName`]: undefined,
+  [`GET ${WORKSPACE}/videos/versions/:versionId/sprites.vtt`]: undefined,
+  [`POST ${WORKSPACE}/videos/versions/:versionId/comments`]: {
+    body: "Taken",
+    timestampMs: 0,
+    frameNumber: 0,
+  },
+  [`POST ${WORKSPACE}/videos/versions/:versionId/review`]: { decision: "approved" },
+  [`DELETE ${WORKSPACE}/videos/assets/:assetId`]: undefined,
+  [`DELETE ${WORKSPACE}/videos/versions/:versionId`]: undefined,
+  [`PATCH ${WORKSPACE}/workflow-statuses/:statusId`]: { label: "Taken" },
+  [`DELETE ${WORKSPACE}/invitations/:invitationId`]: undefined,
+  [`PATCH ${WORKSPACE}/members/:memberId/role`]: { role: "editor" },
+  [`DELETE ${WORKSPACE}/members/:memberId`]: undefined,
+  [`PUT ${WORKSPACE}/members/:memberId/client-access`]: { projectIds: [] },
+};
+
+/** Routes that do not answer 404 to another workspace's id, and why. */
+const ALLOWLIST: { reason: string; routes: string[] }[] = [
+  {
+    reason:
+      "Public: the share token is the credential and there is no tenant context. " +
+      "Tested below: an unknown token is 404 and a token reaches only its own workspace.",
+    routes: [
+      "GET /api/v1/share/:token",
+      "POST /api/v1/share/:token/guest",
+      "GET /api/v1/share/:token/hls/:versionId/master.m3u8",
+      "GET /api/v1/share/:token/hls/:versionId/:variantName",
+      "POST /api/v1/share/:token/versions/:versionId/comments",
+      "POST /api/v1/share/:token/versions/:versionId/review",
+      "GET /api/v1/share/:token/versions/:versionId/download",
+    ],
+  },
+  {
+    reason: "Public: unsubscribe links are followed from email; the token is the credential.",
+    routes: ["POST /api/v1/notifications/unsubscribe/:token"],
+  },
+  {
+    reason:
+      "Addressed to a person who is not a member yet, so the invitation id is the " +
+      "credential. Accepting also requires the invited, verified email.",
+    routes: [
+      "GET /api/v1/invitations/:invitationId",
+      "POST /api/v1/invitations/:invitationId/accept",
+    ],
+  },
+  {
+    reason:
+      "Platform console (D17): refused with 403 for everyone who is not a platform " +
+      "admin, whether or not the id exists.",
+    routes: [
+      "PATCH /api/v1/platform/access-requests/:requestId",
+      "PATCH /api/v1/platform/workspaces/:workspaceId/status",
+      "PATCH /api/v1/platform/workspaces/:workspaceId/settings",
+    ],
+  },
+  {
+    reason: "Public webhook; `:provider` is a provider name, not an id.",
+    routes: ["POST /api/v1/webhooks/billing/:provider"],
+  },
+];
+
+const allowed = ALLOWLIST.flatMap((entry) => entry.routes);
+
+beforeAll(startHarness, 60_000);
+afterAll(stopHarness);
+
+async function userIdOf(workspace: "a" | "b"): Promise<string> {
+  const [member] = await handle.db
+    .select({ userId: workspaceMembers.userId })
+    .from(workspaceMembers)
+    .where(eq(workspaceMembers.id, `member-${workspace}`));
+  return member!.userId;
+}
+
+/** The url for a route, taking each parameter from the chosen workspace. */
+async function fill(url: string, owner: (name: string, index: number) => "a" | "b") {
+  const params = [...url.matchAll(/:(\w+)/g)].map((match) => match[1]!);
+  let filled = url;
+  for (const [index, name] of params.entries()) {
+    const workspace = owner(name, index);
+    const value =
+      name === "userId"
+        ? await userIdOf(workspace)
+        : (PLAIN_PARAMS[name] ?? (ROUTE_IDS[url]?.[name] ?? IDS[name])?.[workspace]);
+    if (!value) throw new Error(`No id for :${name} in ${url}`);
+    filled = filled.replace(`:${name}`, value);
+  }
+  return { url: filled, params: params.filter((name) => !(name in PLAIN_PARAMS)) };
+}
+
+async function expectNotFound(route: string, url: string) {
+  const method = route.split(" ")[0] as InjectOptions["method"];
+  const before = await snapshotB();
+  const response = await asOwnerA(method, url.slice(WORKSPACE.length), TENANT_ROUTES[route]);
+  expect(response.statusCode, `${method} ${url} → ${response.body}`).toBe(404);
+  expect(response.body).not.toContain(B_MARK);
+  expect(await snapshotB()).toEqual(before);
+}
+
+describe("every route with an id", () => {
+  it("is either fuzzed or allowlisted, and nothing listed is stale", () => {
+    expect(routes.length).toBeGreaterThan(0);
+    const registered = routes
+      .filter((route) => route.url.includes(":") && !["HEAD", "OPTIONS"].includes(route.method))
+      .map((route) => `${route.method} ${route.url}`)
+      .sort();
+    const listed = [...Object.keys(TENANT_ROUTES), ...allowed].sort();
+    expect({
+      unlisted: registered.filter((route) => !listed.includes(route)),
+      stale: listed.filter((route) => !registered.includes(route)),
+    }).toEqual({ unlisted: [], stale: [] });
+  });
+
+  it.each(Object.keys(TENANT_ROUTES))("%s is 404 for workspace B's ids", async (route) => {
+    const path = route.split(" ")[1]!;
+    const { url, params } = await fill(path, () => "b");
+    await expectNotFound(route, url);
+
+    // A parent of A's own must not open a child of B's.
+    if (params.length > 1) {
+      await expectNotFound(route, (await fill(path, (_name, i) => (i === 0 ? "a" : "b"))).url);
+    }
+  });
+});
+
+describe("allowlisted routes", () => {
+  const call = (method: InjectOptions["method"], url: string, payload?: object) =>
+    app.inject({ method, url, ...(payload ? { payload } : {}) });
+
+  it("gives nothing for an unknown share or unsubscribe token", async () => {
+    for (const [method, url] of [
+      ["GET", "/api/v1/share/nope"],
+      ["POST", "/api/v1/notifications/unsubscribe/nope"],
+    ] as const) {
+      const response = await call(method, url, method === "POST" ? {} : undefined);
+      expect(response.statusCode, `${method} ${url} → ${response.body}`).toBe(404);
+    }
+  });
+
+  it("does not let one workspace's share token reach another's version", async () => {
+    const guest = await call("POST", "/api/v1/share/token-a/guest", {
+      name: "Sam",
+      email: "sam@client.test",
+    });
+    const headers = { cookie: String(guest.headers["set-cookie"]).split(";")[0]! };
+    const before = await snapshotB();
+    const base = "/api/v1/share/token-a";
+    const attempts: [InjectOptions["method"], string, object?][] = [
+      ["GET", `${base}/hls/version-b/master.m3u8`],
+      ["GET", `${base}/hls/version-b/720p.m3u8`],
+      ["POST", `${base}/versions/version-b/comments`, { body: "x", timestampMs: 0, frameNumber: 0 }],
+      ["POST", `${base}/versions/version-b/review`, { decision: "approved" }],
+      ["GET", `${base}/versions/version-b/download`],
+    ];
+    for (const [method, url, payload] of attempts) {
+      const response = await app.inject({
+        method,
+        url,
+        headers,
+        ...(payload ? { payload } : {}),
+      });
+      // A link without the permission refuses before it looks anything up.
+      expect([403, 404], `${method} ${url} → ${response.body}`).toContain(response.statusCode);
+      expect(response.body).not.toContain(B_MARK);
+    }
+    expect(await snapshotB()).toEqual(before);
+  });
+
+  it("does not let another account accept an invitation it was not sent", async () => {
+    const before = await snapshotB();
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/invitations/invite-b/accept",
+      headers: { cookie },
+    });
+    expect(response.statusCode, response.body).toBe(403);
+    expect(await snapshotB()).toEqual(before);
+  });
+
+  it("refuses the platform console to a workspace owner", async () => {
+    const before = await snapshotB();
+    const attempts: [string, object][] = [
+      ["/api/v1/platform/access-requests/anything", { status: "approved" }],
+      ["/api/v1/platform/workspaces/b/status", { status: "suspended" }],
+      ["/api/v1/platform/workspaces/b/settings", { payoutsEnabled: true }],
+    ];
+    for (const [url, payload] of attempts) {
+      const response = await app.inject({ method: "PATCH", url, headers: { cookie }, payload });
+      expect(response.statusCode, `${url} → ${response.body}`).toBe(403);
+    }
+    expect(await snapshotB()).toEqual(before);
+  });
+});

@@ -1,8 +1,12 @@
+/**
+ * What apps may import (§5.3). Nothing here runs an unscoped query of the
+ * caller's choosing; tests get that from `@repo/db/testing`.
+ */
 export * from "./schema/index.js";
-export * from "./client.js";
 export * from "./chat-access.js";
+export * from "./expressions.js";
 export * from "./helpers.js";
-export * from "./maintenance.js";
+export { createDb, type Database, type DbClientHandle } from "./handle.js";
 export * from "./repository/scoped.js";
 export { TenantScopeError } from "./repository/tenancy.js";
 export type { Queries, ScopedInsert } from "./repository/queries.js";
@@ -18,11 +22,9 @@ export {
   inArray,
   isNotNull,
   isNull,
+  like,
   lt,
   lte,
-  ne,
   not,
-  notInArray,
   or,
-  sql,
 } from "drizzle-orm";

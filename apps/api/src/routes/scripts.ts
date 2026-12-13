@@ -513,7 +513,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
 
-        await repo
+        const [resolved] = await repo
           .update(scriptComments)
           .set({ resolvedAt: new Date(), resolvedByUserId: actor.userId })
           .where(
@@ -522,7 +522,11 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
               eq(scriptComments.scriptId, request.params.scriptId),
               eq(scriptComments.workspaceId, ctx.workspaceId),
             ),
-          );
+          )
+          .returning({ id: scriptComments.id });
+        if (!resolved) {
+          throw new ApiHttpError(404, "COMMENT_NOT_FOUND", "Comment not found.");
+        }
         return { ok: true };
       },
     );

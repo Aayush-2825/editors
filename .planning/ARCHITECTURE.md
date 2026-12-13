@@ -69,7 +69,7 @@
 | D14 | Existing dev data | **Wipe and re-seed** (§7.4). No merge tool in Phase 4.5. |
 | D15 | Chat & Docs in Gate 1 | **Not in Gate 1.** No auto-created conversations, no chat system posts, no task threads, no doc skeletons in templates until their phases. Inbox + activity cover Gate 1 communication. |
 | D16 | Frame precision claim | "Timecode within ±1 frame on supported browsers" for 4.5. "Frame-accurate" is not claimed until the Review Pro validation suite passes (§9). |
-| D17 | Platform admin in 4.5 | Platform admins may use only `/platform/*` (workspace metadata and the manual billing console, F11). They have **no** access to tenant content routes; `@repo/authz` denies them. Support grants arrive in Phase 7. |
+| D17 | Platform admin in 4.5 | Platform admins may use only `/platform/*` (workspace metadata and the manual billing console, F11). They have **no** access to tenant content routes; `@repo/authz` denies them. Platform admins may read aggregate usage numbers (for example total storage bytes per workspace), never content rows. Support grants arrive in Phase 7. |
 | D18 | Identifier type | All ids stay `text` holding UUID strings (matches existing tables and Better Auth `generateId`). New tables use `text` primary keys generated with `randomUUID()` plus `CHECK (id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')`. Wherever §7.2 shows `uuid(...)` read `text(...)`. Exceptions: `outbox_events.id` and `processed_events.event_id` are bigint. |
 
 ---

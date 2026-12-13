@@ -14,10 +14,9 @@ import {
   createRepository,
   uploadReservations,
   videoVersions,
-  workspaces,
   type Database,
 } from "@repo/db";
-import { createGlobalRepo } from "@repo/db/global";
+import { listWorkspaceIds } from "@repo/db/lookups";
 import {
   buildPreviewPrefix,
   createStorageClient,
@@ -121,12 +120,12 @@ export async function loadMediaRows(
   db: Database,
 ): Promise<{ versions: VersionKeyRow[]; reservationKeys: string[] }> {
   const repository = createRepository(db);
-  const owners = await createGlobalRepo(db).select({ id: workspaces.id }).from(workspaces);
+  const owners = await listWorkspaceIds(db);
 
   const versions: VersionKeyRow[] = [];
   const reservationKeys: string[] = [];
-  for (const { id } of owners) {
-    const repo = repository.systemScope(id, "find referenced media");
+  for (const { workspaceId } of owners) {
+    const repo = repository.systemScope(workspaceId, "find referenced media");
     versions.push(
       ...(await repo
         .select({
