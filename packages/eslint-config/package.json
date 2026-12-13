@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./base": "./base.mjs",
+    "./domain": "./domain.mjs",
     "./next": "./next.mjs",
     "./react-internal": "./react-internal.mjs",
     "./server-app": "./server-app.mjs"
