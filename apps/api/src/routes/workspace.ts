@@ -26,6 +26,7 @@ import {
   workspaceMembers,
   workspaces,
   type Database,
+  createRepository,
 } from "@repo/db";
 import {
   canInviteRole,
@@ -41,6 +42,7 @@ import {
   buildWorkspaceAppUrl,
   type DomainConfig,
 } from "../lib/domain.js";
+import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
   getClientIp,
@@ -60,6 +62,8 @@ const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MANAGEMENT_ROLES = ["platform_admin", "agency_owner", "project_manager"] as const;
 
 export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
   return async (app) => {
     app.get("/api/v1/workspace/current", async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
@@ -69,9 +73,10 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx);
 
-      const [workspace] = await deps.db
+      const [workspace] = await repo
         .select()
         .from(workspaces)
         .where(eq(workspaces.id, ctx.workspaceId))
@@ -107,10 +112,11 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx);
       assertClientScope(ctx, { clientId: ctx.clientId });
 
-      const [workspace] = await deps.db
+      const [workspace] = await repo
         .select({
           id: workspaces.id,
           name: workspaces.name,
@@ -123,7 +129,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
 
       let boundClient = null;
       if (ctx.clientId) {
-        const [clientRow] = await deps.db
+        const [clientRow] = await repo
           .select({
             id: clients.id,
             name: clients.name,
@@ -151,7 +157,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
       }
 
       const portalProjects = ctx.clientId
-        ? await deps.db
+        ? await repo
             .select({
               id: projects.id,
               name: projects.name,
@@ -167,7 +173,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
       const portalProjectIds = portalProjects.map((p) => p.id);
       const portalDeliverables =
         portalProjectIds.length > 0
-          ? await deps.db
+          ? await repo
               .select({
                 id: tasks.id,
                 projectId: tasks.projectId,
@@ -191,7 +197,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
 
       const portalVideosRaw =
         portalProjectIds.length > 0
-          ? await deps.db
+          ? await repo
               .select({
                 assetId: videoAssets.id,
                 versionId: videoVersions.id,
@@ -245,9 +251,10 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, MANAGEMENT_ROLES);
 
-      const rows = await deps.db
+      const rows = await repo
         .select({
           id: workspaceMembers.id,
           workspaceId: workspaceMembers.workspaceId,
@@ -264,7 +271,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         .innerJoin(users, eq(workspaceMembers.userId, users.id))
         .where(eq(workspaceMembers.workspaceId, ctx.workspaceId));
 
-      const accessRows = await deps.db
+      const accessRows = await repo
         .select({
           memberId: clientProjectAccess.memberId,
           projectId: clientProjectAccess.projectId,
@@ -302,6 +309,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, MANAGEMENT_ROLES);
 
         const body = request.body;
@@ -322,7 +330,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             );
           }
 
-          const [clientRow] = await deps.db
+          const [clientRow] = await repo
             .select({ id: clients.id })
             .from(clients)
             .where(
@@ -342,7 +350,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           }
         }
 
-        const [workspace] = await deps.db
+        const [workspace] = await repo
           .select({ id: workspaces.id, name: workspaces.name, slug: workspaces.slug })
           .from(workspaces)
           .where(eq(workspaces.id, ctx.workspaceId))
@@ -352,7 +360,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           throw new ApiHttpError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
         }
 
-        const [existingMember] = await deps.db
+        const [existingMember] = await repo
           .select({ id: workspaceMembers.id })
           .from(workspaceMembers)
           .innerJoin(users, eq(workspaceMembers.userId, users.id))
@@ -377,7 +385,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         const ipAddress = getClientIp(request);
         const userAgent = getUserAgent(request);
 
-        const created = await deps.db.transaction(async (tx) => {
+        const created = await repo.transaction(async (tx) => {
           await tx
             .update(invitations)
             .set({ status: "canceled" })
@@ -455,9 +463,10 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, MANAGEMENT_ROLES);
 
-      const rows = await deps.db
+      const rows = await repo
         .select()
         .from(invitations)
         .where(eq(invitations.workspaceId, ctx.workspaceId))
@@ -481,9 +490,10 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, MANAGEMENT_ROLES);
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select()
           .from(invitations)
           .where(
@@ -498,7 +508,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           throw new ApiHttpError(404, "INVITATION_NOT_FOUND", "Invitation not found.");
         }
 
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(invitations)
           .set({ status: "canceled" })
           .where(
@@ -509,7 +519,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           )
           .returning();
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
@@ -544,12 +554,13 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, MANAGEMENT_ROLES);
 
         const { memberId } = request.params;
         const body = request.body;
 
-        const [target] = await deps.db
+        const [target] = await repo
           .select()
           .from(workspaceMembers)
           .where(
@@ -580,7 +591,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         }
 
         if (target.role === "agency_owner" && body.role !== "agency_owner") {
-          const owners = await deps.db
+          const owners = await repo
             .select({ id: workspaceMembers.id })
             .from(workspaceMembers)
             .where(
@@ -599,7 +610,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         }
 
         if (body.role === "client_reviewer" && body.clientId) {
-          const [clientRow] = await deps.db
+          const [clientRow] = await repo
             .select({ id: clients.id })
             .from(clients)
             .where(
@@ -626,7 +637,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         const ipAddress = getClientIp(request);
         const userAgent = getUserAgent(request);
 
-        const updated = await deps.db.transaction(async (tx) => {
+        const updated = await repo.transaction(async (tx) => {
           const [member] = await tx
             .update(workspaceMembers)
             .set({
@@ -659,6 +670,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             body.projectIds &&
             body.projectIds.length > 0
           ) {
+            await assertInWorkspace(tx, "project", body.projectIds);
             for (const projectId of body.projectIds) {
               await tx
                 .insert(clientProjectAccess)
@@ -711,9 +723,10 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, MANAGEMENT_ROLES);
 
-        const [target] = await deps.db
+        const [target] = await repo
           .select()
           .from(workspaceMembers)
           .where(
@@ -744,7 +757,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         }
 
         if (target.role === "agency_owner") {
-          const owners = await deps.db
+          const owners = await repo
             .select({ id: workspaceMembers.id })
             .from(workspaceMembers)
             .where(
@@ -762,13 +775,14 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           }
         }
 
-        const [targetUser] = await deps.db
+        const [targetUser] = await repo
           .select({ email: users.email })
-          .from(users)
-          .where(eq(users.id, target.userId))
+          .from(workspaceMembers)
+          .innerJoin(users, eq(users.id, workspaceMembers.userId))
+          .where(eq(workspaceMembers.id, target.id))
           .limit(1);
 
-        await deps.db.transaction(async (tx) => {
+        await repo.transaction(async (tx) => {
           await tx
             .delete(workspaceMembers)
             .where(
@@ -819,9 +833,10 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, MANAGEMENT_ROLES);
 
-      const rows = await deps.db
+      const rows = await repo
         .select()
         .from(clients)
         .where(eq(clients.workspaceId, ctx.workspaceId))
@@ -845,10 +860,11 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, MANAGEMENT_ROLES);
 
         const clientId = generateId();
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(clients)
           .values({
             id: clientId,
@@ -859,7 +875,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           })
           .returning();
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
@@ -895,9 +911,10 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, MANAGEMENT_ROLES);
 
-        const [target] = await deps.db
+        const [target] = await repo
           .select()
           .from(workspaceMembers)
           .where(
@@ -925,7 +942,9 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         const ipAddress = getClientIp(request);
         const userAgent = getUserAgent(request);
 
-        await deps.db.transaction(async (tx) => {
+        await assertInWorkspace(repo, "project", uniqueProjectIds);
+
+        await repo.transaction(async (tx) => {
           await tx
             .delete(clientProjectAccess)
             .where(
@@ -986,9 +1005,10 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, MANAGEMENT_ROLES);
 
-        const rows = await deps.db
+        const rows = await repo
           .select()
           .from(auditLogs)
           .where(eq(auditLogs.workspaceId, ctx.workspaceId))

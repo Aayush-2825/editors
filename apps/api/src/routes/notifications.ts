@@ -11,7 +11,9 @@ import {
   notificationPreferences,
   notifications,
   type Database,
+  createRepository,
 } from "@repo/db";
+import { findNotificationPreferencesByToken } from "@repo/db/lookups";
 import {
   INTERNAL_TENANT_ROLES,
   updateNotificationPreferencesSchema,
@@ -41,6 +43,8 @@ const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
 export function createNotificationRoutes(
   deps: NotificationRoutesDeps,
 ): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
   return async (app) => {
     app.get("/api/v1/workspace/notifications", async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
@@ -50,9 +54,10 @@ export function createNotificationRoutes(
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
 
-      const rows = await deps.db
+      const rows = await repo
         .select()
         .from(notifications)
         .where(
@@ -83,9 +88,10 @@ export function createNotificationRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
 
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(notifications)
           .set({ isRead: true, readAt: new Date() })
           .where(
@@ -117,9 +123,10 @@ export function createNotificationRoutes(
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
 
-      await deps.db
+      await repo
         .update(notifications)
         .set({ isRead: true, readAt: new Date() })
         .where(
@@ -141,9 +148,10 @@ export function createNotificationRoutes(
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
 
-      let [prefs] = await deps.db
+      let [prefs] = await repo
         .select()
         .from(notificationPreferences)
         .where(
@@ -155,7 +163,7 @@ export function createNotificationRoutes(
         .limit(1);
 
       if (!prefs) {
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(notificationPreferences)
           .values({
             id: generateId(),
@@ -185,9 +193,10 @@ export function createNotificationRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select()
           .from(notificationPreferences)
           .where(
@@ -199,7 +208,7 @@ export function createNotificationRoutes(
           .limit(1);
 
         if (!existing) {
-          const [created] = await deps.db
+          const [created] = await repo
             .insert(notificationPreferences)
             .values({
               id: generateId(),
@@ -212,7 +221,7 @@ export function createNotificationRoutes(
           return { preferences: created };
         }
 
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(notificationPreferences)
           .set({
             ...request.body,
@@ -234,16 +243,23 @@ export function createNotificationRoutes(
         },
       },
       async (request) => {
-        const [updated] = await deps.db
-          .update(notificationPreferences)
-          .set({
-            emailApprovals: false,
-            emailMentions: false,
-            emailDailyDigest: false,
-            updatedAt: new Date(),
-          })
-          .where(eq(notificationPreferences.unsubscribeToken, request.params.token))
-          .returning();
+        const found = await findNotificationPreferencesByToken(
+          deps.db,
+          request.params.token,
+        );
+        const [updated] = found
+          ? await repository
+              .systemScope(found.workspaceId, "unsubscribe by token")
+              .update(notificationPreferences)
+              .set({
+                emailApprovals: false,
+                emailMentions: false,
+                emailDailyDigest: false,
+                updatedAt: new Date(),
+              })
+              .where(eq(notificationPreferences.unsubscribeToken, request.params.token))
+              .returning()
+          : [];
 
         if (!updated) {
           throw new ApiHttpError(
@@ -265,9 +281,10 @@ export function createNotificationRoutes(
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
 
-      const rows = await deps.db
+      const rows = await repo
         .select()
         .from(auditLogs)
         .where(eq(auditLogs.workspaceId, ctx.workspaceId))

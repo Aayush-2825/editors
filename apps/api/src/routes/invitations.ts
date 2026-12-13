@@ -11,7 +11,11 @@ import {
   workspaceMembers,
   workspaces,
   type Database,
+  createRepository,
+  inArray,
+  projects,
 } from "@repo/db";
+import { findInvitationById } from "@repo/db/lookups";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { ApiHttpError } from "../lib/errors.js";
@@ -27,6 +31,8 @@ export interface InvitationRoutesDeps {
 }
 
 export function createInvitationRoutes(deps: InvitationRoutesDeps): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
   return async (app) => {
     app.get(
       "/api/v1/invitations/:invitationId",
@@ -36,24 +42,28 @@ export function createInvitationRoutes(deps: InvitationRoutesDeps): FastifyPlugi
         },
       },
       async (request) => {
-        const [row] = await deps.db
-          .select({
-            id: invitations.id,
-            workspaceId: invitations.workspaceId,
-            workspaceName: workspaces.name,
-            workspaceSlug: workspaces.slug,
-            workspaceStatus: workspaces.status,
-            email: invitations.email,
-            role: invitations.role,
-            employmentType: invitations.employmentType,
-            clientId: invitations.clientId,
-            status: invitations.status,
-            expiresAt: invitations.expiresAt,
-          })
-          .from(invitations)
-          .innerJoin(workspaces, eq(invitations.workspaceId, workspaces.id))
-          .where(eq(invitations.id, request.params.invitationId))
-          .limit(1);
+        const found = await findInvitationById(deps.db, request.params.invitationId);
+        const [row] = found
+          ? await repository
+              .systemScope(found.workspaceId, "show invitation to invitee")
+              .select({
+                id: invitations.id,
+                workspaceId: invitations.workspaceId,
+                workspaceName: workspaces.name,
+                workspaceSlug: workspaces.slug,
+                workspaceStatus: workspaces.status,
+                email: invitations.email,
+                role: invitations.role,
+                employmentType: invitations.employmentType,
+                clientId: invitations.clientId,
+                status: invitations.status,
+                expiresAt: invitations.expiresAt,
+              })
+              .from(invitations)
+              .innerJoin(workspaces, eq(invitations.workspaceId, workspaces.id))
+              .where(eq(invitations.id, request.params.invitationId))
+              .limit(1)
+          : [];
 
         if (!row) {
           throw new ApiHttpError(404, "INVITATION_NOT_FOUND", "Invitation not found.");
@@ -79,19 +89,25 @@ export function createInvitationRoutes(deps: InvitationRoutesDeps): FastifyPlugi
         const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
         const { invitationId } = request.params;
 
-        const [row] = await deps.db
-          .select({
-            invitation: invitations,
-            workspaceSlug: workspaces.slug,
-            workspaceName: workspaces.name,
-            workspaceStatus: workspaces.status,
-          })
-          .from(invitations)
-          .innerJoin(workspaces, eq(invitations.workspaceId, workspaces.id))
-          .where(eq(invitations.id, invitationId))
-          .limit(1);
+        const found = await findInvitationById(deps.db, invitationId);
+        const repo = found
+          ? repository.systemScope(found.workspaceId, "accept invitation")
+          : null;
+        const [row] = repo
+          ? await repo
+              .select({
+                invitation: invitations,
+                workspaceSlug: workspaces.slug,
+                workspaceName: workspaces.name,
+                workspaceStatus: workspaces.status,
+              })
+              .from(invitations)
+              .innerJoin(workspaces, eq(invitations.workspaceId, workspaces.id))
+              .where(eq(invitations.id, invitationId))
+              .limit(1)
+          : [];
 
-        if (!row) {
+        if (!repo || !row) {
           throw new ApiHttpError(404, "INVITATION_NOT_FOUND", "Invitation not found.");
         }
 
@@ -127,7 +143,7 @@ export function createInvitationRoutes(deps: InvitationRoutesDeps): FastifyPlugi
         const ipAddress = getClientIp(request);
         const userAgent = getUserAgent(request);
 
-        const result = await deps.db.transaction(async (tx) => {
+        const result = await repo.transaction(async (tx) => {
           const [existingMember] = await tx
             .select()
             .from(workspaceMembers)
@@ -163,7 +179,12 @@ export function createInvitationRoutes(deps: InvitationRoutesDeps): FastifyPlugi
             Array.isArray(invitation.projectIds) &&
             invitation.projectIds.length > 0
           ) {
-            for (const projectId of invitation.projectIds) {
+            // A project may have been deleted since the invitation was sent.
+            const remaining = await tx
+              .select({ id: projects.id })
+              .from(projects)
+              .where(inArray(projects.id, invitation.projectIds));
+            for (const { id: projectId } of remaining) {
               await tx
                 .insert(clientProjectAccess)
                 .values({

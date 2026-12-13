@@ -174,7 +174,7 @@ export function createSearchRoutes(
           for (const channel of allWsChans) {
             if (
               await canUserAccessChatChannel(
-                deps.db,
+                repo,
                 {
                   userId: actor.userId,
                   role: ctx.role,

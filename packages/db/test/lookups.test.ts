@@ -1,6 +1,20 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { findPendingInvitationByEmail } from "../src/lookups.js";
-import { invitations, users, workspaces } from "../src/testing.js";
+import {
+  findInvitationById,
+  findNotificationPreferencesByToken,
+  findPendingInvitationByEmail,
+  findShareLinkByTokenHash,
+  findWorkspaceBySlug,
+  resolveTenantContext,
+} from "../src/lookups.js";
+import {
+  invitations,
+  notificationPreferences,
+  shareLinks,
+  users,
+  workspaceMembers,
+  workspaces,
+} from "../src/testing.js";
 import { createTempDatabase } from "./temp-database.js";
 
 let database: Awaited<ReturnType<typeof createTempDatabase>>;
@@ -30,6 +44,15 @@ beforeAll(async () => {
     invite("i2", "expired@starship.test", "pending", -day),
     invite("i3", "used@starship.test", "accepted", day),
   ]);
+  await db
+    .insert(workspaceMembers)
+    .values({ id: "m1", workspaceId: "a", userId: "u1", role: "editor" });
+  await db
+    .insert(shareLinks)
+    .values({ id: "s1", workspaceId: "a", tokenHash: "hash-1", scope: "video" });
+  await db
+    .insert(notificationPreferences)
+    .values({ id: "p1", workspaceId: "a", userId: "u1", unsubscribeToken: "token-1" });
 }, 60_000);
 
 afterAll(async () => {
@@ -45,5 +68,32 @@ describe("findPendingInvitationByEmail", () => {
     for (const email of ["expired@starship.test", "used@starship.test", "none@starship.test"]) {
       expect(await findPendingInvitationByEmail(db, email)).toBeNull();
     }
+  });
+});
+
+describe("lookups used before the workspace is known", () => {
+  it("return ids and the workspace, or null", async () => {
+    const { db } = database.handle;
+    expect(await findWorkspaceBySlug(db, " A ")).toEqual({ workspaceId: "a", status: "active" });
+    expect(await findShareLinkByTokenHash(db, "hash-1")).toEqual({ id: "s1", workspaceId: "a" });
+    expect(await findInvitationById(db, "i1")).toEqual({ workspaceId: "a" });
+    expect(await findNotificationPreferencesByToken(db, "token-1")).toEqual({
+      id: "p1",
+      workspaceId: "a",
+    });
+    expect(await findWorkspaceBySlug(db, "nope")).toBeNull();
+    expect(await findShareLinkByTokenHash(db, "nope")).toBeNull();
+    expect(await findInvitationById(db, "nope")).toBeNull();
+    expect(await findNotificationPreferencesByToken(db, "nope")).toBeNull();
+  });
+
+  it("builds a tenant context only for a member of the named workspace", async () => {
+    const { db } = database.handle;
+    expect(await resolveTenantContext(db, { userId: "u1", workspaceSlug: "a" })).toMatchObject({
+      workspaceId: "a",
+      role: "editor",
+    });
+    await db.insert(users).values({ id: "u2", name: "Jon", email: "jon@starship.test" });
+    expect(await resolveTenantContext(db, { userId: "u2", workspaceSlug: "a" })).toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import type { ScopedRepository } from "./repository/scoped.js";
 import {
   type GdprDeleteResult,
   type GdprExportPayload,
@@ -164,7 +165,7 @@ export interface WriteAuditLogInput {
 }
 
 export async function writeAuditLog(
-  db: Database,
+  db: Pick<Database, "insert"> | Pick<ScopedRepository, "insert">,
   input: WriteAuditLogInput,
 ): Promise<string> {
   const id = generateId();

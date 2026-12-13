@@ -21,7 +21,10 @@ import {
   videoVersions,
   workspaces,
   type Database,
+  createRepository,
+  type ScopedRepository,
 } from "@repo/db";
+import { findShareLinkByTokenHash } from "@repo/db/lookups";
 import {
   canManageProjectsAndWorkflow,
   createShareLinkSchema,
@@ -38,6 +41,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
   getClientIp,
@@ -130,15 +134,19 @@ function verifyGuestClaims(
 export function createShareLinkRoutes(
   deps: ShareLinkRoutesDeps,
 ): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
   async function resolveActiveShareLink(rawToken: string) {
     const tokenHash = hashShareToken(rawToken);
-    const [link] = await deps.db
-      .select()
-      .from(shareLinks)
-      .where(eq(shareLinks.tokenHash, tokenHash))
-      .limit(1);
+    const found = await findShareLinkByTokenHash(deps.db, tokenHash);
+    const repo = found
+      ? repository.systemScope(found.workspaceId, "guest share link")
+      : null;
+    const [link] = repo
+      ? await repo.select().from(shareLinks).where(eq(shareLinks.id, found!.id)).limit(1)
+      : [];
 
-    if (!link || link.revokedAt !== null) {
+    if (!repo || !link || link.revokedAt !== null) {
       throw new ApiHttpError(
         404,
         "SHARE_LINK_NOT_FOUND",
@@ -153,7 +161,7 @@ export function createShareLinkRoutes(
       );
     }
 
-    const [workspace] = await deps.db
+    const [workspace] = await repo
       .select({
         id: workspaces.id,
         name: workspaces.name,
@@ -172,10 +180,11 @@ export function createShareLinkRoutes(
       );
     }
 
-    return { link, workspace };
+    return { link, workspace, repo };
   }
 
   async function resolveShareAssetsAndVersions(
+    repo: ScopedRepository,
     link: typeof shareLinks.$inferSelect,
   ) {
     const assetConditions = [
@@ -193,7 +202,7 @@ export function createShareLinkRoutes(
       }
     }
 
-    const assets = await deps.db
+    const assets = await repo
       .select()
       .from(videoAssets)
       .where(and(...assetConditions))
@@ -202,7 +211,7 @@ export function createShareLinkRoutes(
     const assetIds = assets.map((a) => a.id);
     const versions =
       assetIds.length > 0
-        ? await deps.db
+        ? await repo
             .select()
             .from(videoVersions)
             .where(
@@ -254,6 +263,7 @@ export function createShareLinkRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx);
 
         if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
@@ -265,7 +275,7 @@ export function createShareLinkRoutes(
           conditions.push(eq(shareLinks.projectId, request.query.projectId));
         }
 
-        const links = await deps.db
+        const links = await repo
           .select({
             id: shareLinks.id,
             scope: shareLinks.scope,
@@ -309,6 +319,7 @@ export function createShareLinkRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
@@ -327,7 +338,10 @@ export function createShareLinkRoutes(
           ? hashPasscode(body.passcode, id)
           : null;
 
-        const [created] = await deps.db
+        await assertInWorkspace(repo, "asset", body.assetId);
+        await assertInWorkspace(repo, "project", body.projectId);
+
+        const [created] = await repo
           .insert(shareLinks)
           .values({
             id,
@@ -347,7 +361,7 @@ export function createShareLinkRoutes(
           })
           .returning();
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
@@ -393,13 +407,14 @@ export function createShareLinkRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(403, "FORBIDDEN", "Permission denied.");
         }
 
-        const [revoked] = await deps.db
+        const [revoked] = await repo
           .update(shareLinks)
           .set({ revokedAt: new Date() })
           .where(
@@ -426,7 +441,7 @@ export function createShareLinkRoutes(
         },
       },
       async (request) => {
-        const { link, workspace } = await resolveActiveShareLink(
+        const { link, workspace, repo } = await resolveActiveShareLink(
           request.params.token,
         );
         const guest = verifyGuestClaims(
@@ -446,12 +461,12 @@ export function createShareLinkRoutes(
           };
         }
 
-        const { assets, versions } = await resolveShareAssetsAndVersions(link);
+        const { assets, versions } = await resolveShareAssetsAndVersions(repo, link);
         const versionIds = versions.map((v) => v.id);
 
         const comments =
           versionIds.length > 0
-            ? await deps.db
+            ? await repo
                 .select({
                   id: videoComments.id,
                   versionId: videoComments.versionId,
@@ -476,7 +491,7 @@ export function createShareLinkRoutes(
 
         const annotations =
           versionIds.length > 0
-            ? await deps.db
+            ? await repo
                 .select()
                 .from(videoAnnotations)
                 .where(
@@ -489,7 +504,7 @@ export function createShareLinkRoutes(
 
         const approvals =
           versionIds.length > 0
-            ? await deps.db
+            ? await repo
                 .select()
                 .from(videoApprovals)
                 .where(
@@ -591,7 +606,7 @@ export function createShareLinkRoutes(
         },
       },
       async (request, reply) => {
-        const { link } = await resolveActiveShareLink(request.params.token);
+        const { link, repo } = await resolveActiveShareLink(request.params.token);
         if (link.passcodeHash) {
           requireGuestSession(request, link.id);
         }
@@ -599,7 +614,7 @@ export function createShareLinkRoutes(
           throw new ApiHttpError(503, "STORAGE_UNAVAILABLE", "Storage not configured.");
         }
 
-        const { versions } = await resolveShareAssetsAndVersions(link);
+        const { versions } = await resolveShareAssetsAndVersions(repo, link);
         const version = versions.find((v) => v.id === request.params.versionId);
         if (!version || !version.hlsMasterKey) {
           throw new ApiHttpError(404, "HLS_NOT_READY", "HLS preview not available.");
@@ -630,7 +645,7 @@ export function createShareLinkRoutes(
         },
       },
       async (request, reply) => {
-        const { link } = await resolveActiveShareLink(request.params.token);
+        const { link, repo } = await resolveActiveShareLink(request.params.token);
         if (link.passcodeHash) {
           requireGuestSession(request, link.id);
         }
@@ -639,7 +654,7 @@ export function createShareLinkRoutes(
           throw new ApiHttpError(503, "STORAGE_UNAVAILABLE", "Storage not configured.");
         }
 
-        const { versions } = await resolveShareAssetsAndVersions(link);
+        const { versions } = await resolveShareAssetsAndVersions(repo, link);
         const version = versions.find((v) => v.id === request.params.versionId);
         if (!version) {
           throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video not found.");
@@ -676,7 +691,7 @@ export function createShareLinkRoutes(
         },
       },
       async (request, reply) => {
-        const { link, workspace } = await resolveActiveShareLink(
+        const { link, workspace, repo } = await resolveActiveShareLink(
           request.params.token,
         );
         if (workspace.status !== "active") {
@@ -687,14 +702,31 @@ export function createShareLinkRoutes(
         }
 
         const guest = requireGuestSession(request, link.id);
-        const { versions } = await resolveShareAssetsAndVersions(link);
+        const { versions } = await resolveShareAssetsAndVersions(repo, link);
         const version = versions.find((v) => v.id === request.params.versionId);
         if (!version) {
           throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
         }
 
+        if (request.body.parentId) {
+          const [parent] = await repo
+            .select({ id: videoComments.id })
+            .from(videoComments)
+            .where(
+              and(
+                eq(videoComments.id, request.body.parentId),
+                eq(videoComments.versionId, version.id),
+                eq(videoComments.visibility, "client"),
+              ),
+            )
+            .limit(1);
+          if (!parent) {
+            throw new ApiHttpError(404, "COMMENT_NOT_FOUND", "Parent comment not found.");
+          }
+        }
+
         const commentId = generateId();
-        const [comment] = await deps.db
+        const [comment] = await repo
           .insert(videoComments)
           .values({
             id: commentId,
@@ -712,7 +744,7 @@ export function createShareLinkRoutes(
 
         let annotation = null;
         if (request.body.annotation) {
-          const [ann] = await deps.db
+          const [ann] = await repo
             .insert(videoAnnotations)
             .values({
               id: generateId(),
@@ -744,7 +776,7 @@ export function createShareLinkRoutes(
         },
       },
       async (request, reply) => {
-        const { link, workspace } = await resolveActiveShareLink(
+        const { link, workspace, repo } = await resolveActiveShareLink(
           request.params.token,
         );
         if (workspace.status !== "active") {
@@ -755,7 +787,7 @@ export function createShareLinkRoutes(
         }
 
         const guest = requireGuestSession(request, link.id);
-        const { assets, versions } = await resolveShareAssetsAndVersions(link);
+        const { assets, versions } = await resolveShareAssetsAndVersions(repo, link);
         const version = versions.find((v) => v.id === request.params.versionId);
         const asset = version
           ? assets.find((a) => a.id === version.assetId)
@@ -764,7 +796,7 @@ export function createShareLinkRoutes(
           throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
         }
 
-        const [approval] = await deps.db
+        const [approval] = await repo
           .insert(videoApprovals)
           .values({
             id: generateId(),
@@ -793,7 +825,7 @@ export function createShareLinkRoutes(
         },
       },
       async (request) => {
-        const { link } = await resolveActiveShareLink(request.params.token);
+        const { link, repo } = await resolveActiveShareLink(request.params.token);
         if (link.passcodeHash) {
           requireGuestSession(request, link.id);
         }
@@ -812,7 +844,7 @@ export function createShareLinkRoutes(
           );
         }
 
-        const { assets, versions } = await resolveShareAssetsAndVersions(link);
+        const { assets, versions } = await resolveShareAssetsAndVersions(repo, link);
         const version = versions.find((v) => v.id === request.params.versionId);
         const asset = version
           ? assets.find((a) => a.id === version.assetId)

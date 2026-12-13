@@ -1,12 +1,7 @@
 import type { AppAuth } from "@repo/auth";
-import {
-  eq,
-  getWorkspaceBySlug,
-  resolveTenantContext,
-  users,
-  type Database,
-  type TenantContext,
-} from "@repo/db";
+import { eq, users, type Database, type TenantContext } from "@repo/db";
+import { createGlobalRepo } from "@repo/db/global";
+import { findWorkspaceBySlug, resolveTenantContext } from "@repo/db/lookups";
 import type { FastifyRequest } from "fastify";
 import {
   extractTenantSlugFromHost,
@@ -66,7 +61,7 @@ export async function requireAuthenticatedActor(
     throw new ApiHttpError(401, "UNAUTHORIZED", "Authentication required.");
   }
 
-  const [userRow] = await db
+  const [userRow] = await createGlobalRepo(db)
     .select({
       id: users.id,
       email: users.email,
@@ -165,7 +160,7 @@ export async function resolveVerifiedTenantContext(
   paramSlug?: string,
 ): Promise<TenantContext> {
   const slug = resolveRequestedSlug(request, domainConfig, paramSlug);
-  const workspace = await getWorkspaceBySlug(db, slug);
+  const workspace = await findWorkspaceBySlug(db, slug);
 
   if (!workspace) {
     throw new ApiHttpError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
