@@ -14,6 +14,7 @@ import {
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
+  paginateListObjectsV2,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -29,6 +30,11 @@ export interface StorageConfig {
 export interface CompletedPartInput {
   partNumber: number;
   eTag: string;
+}
+
+export interface StoredObjectSummary {
+  key: string;
+  sizeBytes: number;
 }
 
 export interface StorageClient {
@@ -68,6 +74,8 @@ export interface StorageClient {
   ): Promise<void>;
   headObject(objectKey: string): Promise<{ contentLength: number }>;
   deleteObjects(keys: readonly string[]): Promise<void>;
+  /** Lists every object under `prefix`, following continuation tokens. */
+  listObjects(prefix: string): AsyncIterable<StoredObjectSummary>;
   ensureBucketCors(allowedOrigins: readonly string[]): Promise<void>;
 }
 
@@ -268,6 +276,19 @@ export function createStorageClient(config: StorageConfig): StorageClient {
           },
         }),
       );
+    },
+
+    async *listObjects(prefix) {
+      for await (const page of paginateListObjectsV2(
+        { client: s3 },
+        { Bucket: config.bucket, Prefix: prefix },
+      )) {
+        for (const item of page.Contents ?? []) {
+          if (item.Key) {
+            yield { key: item.Key, sizeBytes: item.Size ?? 0 };
+          }
+        }
+      }
     },
 
     async ensureBucketCors(allowedOrigins) {

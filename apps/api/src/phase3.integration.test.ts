@@ -67,6 +67,7 @@ function createMockStorage(): StorageClient {
       return { contentLength: 10_000_000 };
     },
     async deleteObjects() {},
+    async *listObjects() {},
     async ensureBucketCors() {},
   };
 }

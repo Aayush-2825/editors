@@ -13,7 +13,9 @@
     "lint": "eslint .",
     "seed:admin": "node --env-file-if-exists=../../.env dist/scripts/seed-admin.js",
     "start": "node dist/index.js",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "seed": "node --env-file-if-exists=../../.env dist/scripts/seed.js",
+    "purge-orphans": "node --env-file-if-exists=../../.env dist/scripts/purge-orphans.js"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",

@@ -6,9 +6,13 @@
   "scripts": {
     "build": "turbo run build",
     "check-types": "turbo run check-types",
+    "db:migrate": "turbo run build --filter=@repo/db --output-logs=errors-only && pnpm --filter @repo/db db:migrate:run",
+    "db:reset": "turbo run build --filter=@repo/db --output-logs=errors-only && pnpm --filter @repo/db db:reset --yes",
+    "db:seed": "turbo run build --filter=@repo/api... --output-logs=errors-only && pnpm --filter @repo/api seed",
     "db:seed:admin": "pnpm --filter @repo/api seed:admin",
     "dev": "node scripts/dev.mjs",
     "lint": "turbo run lint",
+    "storage:purge-orphans": "turbo run build --filter=@repo/api... --output-logs=errors-only && pnpm --filter @repo/api purge-orphans",
     "test": "turbo run test"
   },
   "keywords": [],
