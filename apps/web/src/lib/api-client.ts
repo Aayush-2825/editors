@@ -227,7 +227,8 @@ export interface WorkspaceTaskRow {
   description: string | null;
   priority: TaskPriority;
   dueAt: string | null;
-  position: number;
+  /** Fractional-indexing key; sorts by byte. Requests still send a column index. */
+  position: string;
   createdAt: string;
   updatedAt: string;
 }

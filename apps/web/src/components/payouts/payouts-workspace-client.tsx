@@ -60,7 +60,7 @@ export function PayoutsWorkspaceClient() {
   // Rate configuration (for agency_owner)
   const [rateEditorId, setRateEditorId] = React.useState("");
   const [rateMode, setRateMode] =
-    React.useState<PayoutRateMode>("per_approved_task");
+    React.useState<PayoutRateMode>("per_deliverable");
   const [rateDollars, setRateDollars] = React.useState("");
   const [savingRate, setSavingRate] = React.useState(false);
 

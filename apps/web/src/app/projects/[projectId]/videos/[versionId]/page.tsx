@@ -113,6 +113,7 @@ export default function VideoReviewPage() {
             approvals={detail.approvals}
             canToggleVisibility={canManage}
             canChooseVisibility={workspace?.actor.role !== "client_reviewer"}
+            canShareWithClient={canManage}
             canDownload={
               workspace?.actor.role !== "client_reviewer" ||
               detail.version.isClientVisible
@@ -144,15 +145,6 @@ export default function VideoReviewPage() {
             }}
             onPostComment={async (input) => {
               await api.createVideoComment(detail.version.id, input);
-              await refreshDetail();
-            }}
-            onSubmitReview={async (decision, note) => {
-              await api.submitVideoReview(detail.version.id, decision, note);
-              toast.success(
-                decision === "approved"
-                  ? "Cut approved."
-                  : "Changes requested.",
-              );
               await refreshDetail();
             }}
           />

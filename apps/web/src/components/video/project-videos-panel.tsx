@@ -20,7 +20,6 @@ import {
   canUploadVideoAsset,
   DEFAULT_MULTIPART_CHUNK_BYTES,
   type ShareLinkMode,
-  type VideoAssetKind,
   type WorkspaceRole,
 } from "@repo/shared";
 import {
@@ -106,7 +105,6 @@ export function ProjectVideosPanel({
   );
   const [dragActive, setDragActive] = React.useState(false);
   const [titleInput, setTitleInput] = React.useState("");
-  const [assetKind, setAssetKind] = React.useState<VideoAssetKind>("edit");
   const [targetAssetForVersion, setTargetAssetForVersion] =
     React.useState<VideoAssetRow | null>(null);
   const [confirmDeleteAssetId, setConfirmDeleteAssetId] = React.useState<
@@ -117,9 +115,6 @@ export function ProjectVideosPanel({
 
   const canUploadEdit =
     !readOnly && canUploadVideoAsset(actorRole, "edit", isPlatformAdmin);
-  const canUploadReference =
-    !readOnly && canUploadVideoAsset(actorRole, "reference", isPlatformAdmin);
-  const canUploadAny = canUploadEdit || canUploadReference;
 
   const loadData = React.useCallback(async () => {
     try {
@@ -329,15 +324,10 @@ export function ProjectVideosPanel({
   };
 
   const handleFilesUpload = async (incomingFiles: File[]) => {
-    if (uploading || !canUploadAny || incomingFiles.length === 0) return;
+    if (uploading || !canUploadEdit || incomingFiles.length === 0) return;
 
     const versionTarget = targetAssetForVersion;
     const filesToUpload = versionTarget ? [incomingFiles[0]!] : incomingFiles;
-    const effectiveKind: VideoAssetKind = versionTarget
-      ? versionTarget.assetKind
-      : canUploadReference
-        ? assetKind
-        : "edit";
 
     setUploading(true);
     setUploadProgress(0);
@@ -367,7 +357,7 @@ export function ProjectVideosPanel({
           const init = await api.initiateVideoUpload({
             projectId,
             ...(versionTarget ? { assetId: versionTarget.id } : {}),
-            assetKind: effectiveKind,
+            assetKind: "edit",
             title: computedTitle,
             folderName:
               versionTarget?.folderName ??
@@ -576,7 +566,7 @@ export function ProjectVideosPanel({
         </div>
       </div>
 
-      {canUploadAny ? (
+      {canUploadEdit ? (
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -609,31 +599,19 @@ export function ProjectVideosPanel({
               id="video-upload-title"
               value={titleInput}
               onChange={(e) => setTitleInput(e.target.value)}
-              placeholder={
-                assetKind === "reference" && canUploadReference
-                  ? "Optional title (or drag & drop multiple files)"
-                  : "Optional title (or drag & drop multiple videos)"
-              }
+              placeholder="Optional title (or drag & drop multiple videos)"
               className="min-h-11"
             />
           </div>
           <div className="w-full space-y-1.5 sm:w-48">
             <Label htmlFor="video-upload-kind">Type</Label>
-            <Select
-              value={canUploadReference ? assetKind : "edit"}
-              onValueChange={(val) => setAssetKind(val as VideoAssetKind)}
-              disabled={!canUploadReference}
-            >
+            {/* Reference files return as project files with the new upload flow (A7). */}
+            <Select value="edit" disabled>
               <SelectTrigger id="video-upload-kind" className="min-h-11 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {canUploadEdit ? (
-                  <SelectItem value="edit">Edit cut</SelectItem>
-                ) : null}
-                {canUploadReference ? (
-                  <SelectItem value="reference">Reference file</SelectItem>
-                ) : null}
+                <SelectItem value="edit">Edit cut</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -641,12 +619,7 @@ export function ProjectVideosPanel({
             ref={fileInputRef}
             type="file"
             multiple={!targetAssetForVersion}
-            accept={
-              (canUploadReference ? assetKind : "edit") === "edit" &&
-              !targetAssetForVersion
-                ? "video/*"
-                : undefined
-            }
+            accept={targetAssetForVersion ? undefined : "video/*"}
             className="hidden"
             onChange={(e) => {
               const selected = Array.from(e.target.files ?? []);
@@ -666,9 +639,7 @@ export function ProjectVideosPanel({
             <UploadIcon className="size-4" />
             {uploading
               ? `Uploading ${uploadProgress}%`
-              : assetKind === "reference" && canUploadReference
-                ? "Upload files"
-                : "Upload videos"}
+              : "Upload videos"}
           </Button>
         </div>
       ) : null}
