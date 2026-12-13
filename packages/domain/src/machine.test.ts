@@ -236,3 +236,88 @@ describe("errors", () => {
     });
   });
 });
+
+describe("transitionTo", () => {
+  const machine = defineMachine(base);
+
+  it("runs the row this actor may run, with its guard and effects", () => {
+    expect(machine.transitionTo({ from: "a", to: "b", actor: pm })).toEqual({
+      from: "a",
+      to: "b",
+      command: "go",
+      effects: ["audit"],
+    });
+    expect(machine.transitionTo({ from: "b", to: "a", actor: pm, context: { ok: true } })).toMatchObject({
+      command: "back",
+      effects: ["self_settled"],
+    });
+  });
+
+  it("reports a failed guard under the row's command", () => {
+    const error = (() => {
+      try {
+        machine.transitionTo({ from: "b", to: "a", actor: pm, context: {} });
+      } catch (caught) {
+        return caught as InvalidTransitionError;
+      }
+    })();
+    expect(error).toBeInstanceOf(InvalidTransitionError);
+    expect(error).toMatchObject({ command: "back", reason: "not_ok" });
+  });
+
+  it("refuses a person a system-only target with SYSTEM_TRANSITION and the row's flow", () => {
+    expect(() => machine.transitionTo({ from: "b", to: "c", actor: pm })).toThrow(SystemTransitionError);
+    try {
+      machine.transitionTo({ from: "b", to: "c", actor: pm });
+    } catch (caught) {
+      expect(caught).toMatchObject({
+        code: "SYSTEM_TRANSITION",
+        command: "auto",
+        to: "c",
+        flow: "some_flow",
+        allowed: ["back"],
+      });
+    }
+    expect(machine.transitionTo({ from: "b", to: "c", actor: SYSTEM_ACTOR }).command).toBe("auto");
+  });
+
+  it("refuses an actor outside the only row with actor_not_allowed and that row's command", () => {
+    try {
+      machine.transitionTo({ from: "a", to: "b", actor: editor });
+      expect.unreachable();
+    } catch (caught) {
+      expect(caught).not.toBeInstanceOf(SystemTransitionError);
+      expect(caught).toMatchObject({
+        code: "INVALID_TRANSITION",
+        command: "go",
+        to: "b",
+        reason: "actor_not_allowed",
+        allowed: [],
+      });
+    }
+  });
+
+  it("refuses a target no row reaches with command \"move\" and the target", () => {
+    for (const [from, to] of [
+      ["a", "c"],
+      ["a", "a"],
+      ["c", "a"],
+    ] as const) {
+      try {
+        machine.transitionTo({ from, to, actor: pm });
+        expect.unreachable();
+      } catch (caught) {
+        expect(caught).toBeInstanceOf(InvalidTransitionError);
+        expect(caught).not.toBeInstanceOf(SystemTransitionError);
+        expect(caught).toMatchObject({
+          code: "INVALID_TRANSITION",
+          command: "move",
+          from,
+          to,
+          allowed: machine.allowedCommands(from, pm),
+          reason: undefined,
+        });
+      }
+    }
+  });
+});

@@ -41,5 +41,5 @@ export const MATRIX_CONTEXT: { readonly [K in keyof typeof MACHINES]: unknown } 
   shareLink: undefined,
   notification: undefined,
   payoutRequest,
-  workspaceBilling: undefined,
+  workspaceBilling: { reason: "Chargeback under review" },
 };

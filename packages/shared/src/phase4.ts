@@ -15,11 +15,13 @@ export const LEDGER_ENTRY_TYPES = ["earning", "tip", "adjustment"] as const;
 export type LedgerEntryType = (typeof LEDGER_ENTRY_TYPES)[number];
 export const ledgerEntryTypeSchema = z.enum(LEDGER_ENTRY_TYPES);
 
+/** Must equal `PAYOUT_REQUEST_STATES` in `@repo/domain` (alignment test there). */
 export const PAYOUT_REQUEST_STATUSES = [
   "pending",
   "approved",
   "paid",
   "rejected",
+  "cancelled",
 ] as const;
 export type PayoutRequestStatus = (typeof PAYOUT_REQUEST_STATUSES)[number];
 export const payoutRequestStatusSchema = z.enum(PAYOUT_REQUEST_STATUSES);

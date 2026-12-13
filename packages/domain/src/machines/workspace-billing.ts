@@ -1,4 +1,4 @@
-import { defineMachine } from "../machine.js";
+import { defineMachine, fail, pass, type Guard } from "../machine.js";
 
 /** §4.4 workspace billing. `pilot` is not a state. */
 export const WORKSPACE_BILLING_STATES = ["active", "past_due", "read_only", "suspended"] as const;
@@ -10,6 +10,7 @@ export const WORKSPACE_BILLING_COMMANDS = [
   "record_payment",
   "suspend",
   "unsuspend",
+  "admin_lock",
 ] as const;
 export type WorkspaceBillingCommand = (typeof WORKSPACE_BILLING_COMMANDS)[number];
 
@@ -20,11 +21,32 @@ export function isBillingWritable(state: WorkspaceBillingState): boolean {
   return WRITABLE_BILLING_STATES.includes(state);
 }
 
+export interface WorkspaceBillingContext {
+  /** Required by `admin_lock` (audited). */
+  readonly reason?: string;
+}
+
+type Ctx = WorkspaceBillingContext | undefined;
+
+const reasonGiven: Guard<Ctx> = (context) =>
+  context?.reason?.trim() ? pass : fail("reason_required");
+
+/**
+ * The system moves that lock a workspace whose invoice is past the grace
+ * period: `active → past_due → read_only`, or `past_due → read_only`. Used by
+ * the grace check and the worker so both apply the same audited steps.
+ */
+export function overdueLockPath(state: WorkspaceBillingState): WorkspaceBillingCommand[] {
+  if (state === "active") return ["mark_past_due", "lock"];
+  if (state === "past_due") return ["lock"];
+  return [];
+}
+
 /**
  * Driven by the billing webhook (`system`) and the manual billing console
  * (F11, `platform_admin`). Suspension is platform-admin only.
  */
-export const workspaceBillingMachine = defineMachine<WorkspaceBillingState, WorkspaceBillingCommand>({
+export const workspaceBillingMachine = defineMachine<WorkspaceBillingState, WorkspaceBillingCommand, Ctx>({
   name: "workspace.billing",
   states: WORKSPACE_BILLING_STATES,
   commands: WORKSPACE_BILLING_COMMANDS,
@@ -60,6 +82,17 @@ export const workspaceBillingMachine = defineMachine<WorkspaceBillingState, Work
       to: "suspended",
       command: "suspend",
       actors: ["platform_admin"],
+      effects: ["audit"],
+      allowedWhenReadOnly: true,
+    },
+    // Platform console: lock an active workspace directly, with a reason. The
+    // grace check and webhook keep the stepped path (`overdueLockPath`).
+    {
+      from: "active",
+      to: "read_only",
+      command: "admin_lock",
+      actors: ["platform_admin"],
+      guard: reasonGiven,
       effects: ["audit"],
       allowedWhenReadOnly: true,
     },

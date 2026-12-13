@@ -1,4 +1,6 @@
 import { WORKFLOW_SYSTEM_CATEGORIES, type WorkflowSystemCategory } from "@repo/shared";
+import { actorMatches, type Actor } from "../actors.js";
+import { InvalidTransitionError } from "../errors.js";
 import { defineMachine, fail, pass, type Guard } from "../machine.js";
 import type { VersionReviewStatus } from "./version-review.js";
 
@@ -110,6 +112,36 @@ export const taskMachine = defineMachine<TaskCategory, TaskCommand, Ctx>({
     { from: "archived", to: "backlog", command: "restore", actors: MANAGERS, effects: ["audit"] },
   ],
 });
+
+/**
+ * Categories where moving a task between two status rows of the same category
+ * is a manager decision. In the others, anyone who may edit tasks may do it.
+ */
+export const MANAGER_ONLY_SAME_CATEGORY: readonly TaskCategory[] = [
+  "in_review",
+  "approved",
+  "delivered",
+  "archived",
+];
+
+/**
+ * A move between two workflow status rows of the same category is not a row
+ * of the task table (the category does not change), but in a manager-only
+ * category it still needs a PM or owner. Throws `INVALID_TRANSITION` with
+ * `command: "move"` and `reason: "actor_not_allowed"` otherwise.
+ */
+export function assertSameCategoryMove(category: TaskCategory, actor: Actor): void {
+  if (!MANAGER_ONLY_SAME_CATEGORY.includes(category)) return;
+  if (actorMatches(actor, MANAGERS)) return;
+  throw new InvalidTransitionError({
+    machine: taskMachine.name,
+    from: category,
+    to: category,
+    command: "move",
+    allowed: taskMachine.allowedCommands(category, actor),
+    reason: "actor_not_allowed",
+  });
+}
 
 export interface RecomputeDeliverable {
   readonly hasOpenRequest: boolean;

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { SYSTEM_ACTOR, userActor } from "../actors.js";
 import { InvalidTransitionError, SystemTransitionError } from "../errors.js";
 import {
+  MANAGER_ONLY_SAME_CATEGORY,
   TASK_CATEGORIES,
+  assertSameCategoryMove,
   chooseStatusRow,
   recomputeTaskStatus,
   taskMachine,
@@ -196,5 +198,49 @@ describe("task guards and flows", () => {
   it("the assignee may resume after changes were requested; a PM may also deliver", () => {
     expect(taskMachine.allowedCommands("changes_requested", assignee)).toEqual(["resume"]);
     expect(taskMachine.allowedCommands("approved", pm)).toEqual(["archive", "deliver"]);
+  });
+});
+
+describe("assertSameCategoryMove", () => {
+  const actors = {
+    owner: userActor("o", ["owner"]),
+    pm: userActor("p", ["pm"]),
+    assignee: userActor("a", ["assignee"]),
+    editor: userActor("e", []),
+    platform_admin: userActor("x", ["platform_admin"]),
+    system: SYSTEM_ACTOR,
+  } as const;
+  const managerOnly: readonly TaskCategory[] = ["in_review", "approved", "delivered", "archived"];
+
+  it("pins the manager-only categories", () => {
+    expect([...MANAGER_ONLY_SAME_CATEGORY].sort()).toEqual([...managerOnly].sort());
+  });
+
+  const cases = TASK_CATEGORIES.flatMap((category) =>
+    Object.entries(actors).map(([name, actor]) => ({ category, name, actor })),
+  );
+
+  it.each(cases)("$category by $name", ({ category, name, actor }) => {
+    const allowed = !managerOnly.includes(category) || name === "owner" || name === "pm";
+    if (allowed) {
+      expect(() => assertSameCategoryMove(category, actor)).not.toThrow();
+      return;
+    }
+    try {
+      assertSameCategoryMove(category, actor);
+      expect.unreachable();
+    } catch (caught) {
+      expect(caught).toBeInstanceOf(InvalidTransitionError);
+      expect(caught).not.toBeInstanceOf(SystemTransitionError);
+      expect(caught).toMatchObject({
+        code: "INVALID_TRANSITION",
+        machine: "task",
+        from: category,
+        to: category,
+        command: "move",
+        reason: "actor_not_allowed",
+        allowed: taskMachine.allowedCommands(category, actor),
+      });
+    }
   });
 });

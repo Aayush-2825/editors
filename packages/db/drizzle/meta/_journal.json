@@ -64,6 +64,13 @@
       "when": 1797148645752,
       "tag": "0008_composite_fks",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797169201518,
+      "tag": "0009_row_version_billing_states",
+      "breakpoints": true
     }
   ]
 }
