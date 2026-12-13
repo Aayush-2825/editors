@@ -9,6 +9,7 @@ import {
   exportUserGdprData,
   generateId,
   isWorkspaceSlugActive,
+  projects,
   resolveTenantContext,
   tenantWhere,
   users,
@@ -49,6 +50,7 @@ describe("@repo/db tenant resolution and GDPR helpers", () => {
     const adminId = generateId();
     const clientId = generateId();
     const memberId = generateId();
+    const projectId = generateId();
 
     createdWorkspaceIds.push(workspaceId, suspendedWorkspaceId);
     createdUserIds.push(userId, adminId);
@@ -99,12 +101,14 @@ describe("@repo/db tenant resolution and GDPR helpers", () => {
       clientId,
     });
 
+    await handle.db.insert(projects).values({ id: projectId, workspaceId, name: "Launch" });
+
     await handle.db.insert(clientProjectAccess).values({
       id: generateId(),
       workspaceId,
       clientId,
       memberId,
-      projectId: "proj_allowed_1",
+      projectId,
     });
 
     await handle.db.insert(consentRecords).values({
@@ -131,7 +135,7 @@ describe("@repo/db tenant resolution and GDPR helpers", () => {
       role: "client_reviewer",
       isPlatformAdmin: false,
       clientId,
-      allowedProjectIds: ["proj_allowed_1"],
+      allowedProjectIds: [projectId],
     });
 
     const suspendedCtx = await resolveTenantContext(handle.db, {

@@ -1,0 +1,236 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createTempDatabase } from "./temp-database.js";
+
+/** Tables without a `workspace_id` column. Listed one by one: a new table must be added here. */
+const TABLES_WITHOUT_WORKSPACE: Record<string, string> = {
+  users: "identity is shared by every workspace",
+  sessions: "a sign-in session belongs to a user, not a workspace",
+  accounts: "a sign-in credential belongs to a user",
+  verifications: "email and reset tokens exist before any membership",
+  two_factor: "a second factor belongs to a user",
+  workspaces: "the tenant itself",
+};
+
+/** Tables whose `workspace_id` may be NULL because they also hold platform rows. */
+const TABLES_WITH_OPTIONAL_WORKSPACE: Record<string, string> = {
+  access_requests: "submitted before the workspace exists",
+  audit_logs: "platform and account events have no workspace",
+  billing_webhook_events: "a provider event may match no workspace",
+  consent_records: "consent can be given outside a workspace",
+};
+
+const GLOBAL_USER = "points at the global users table, which has no workspace_id";
+
+/** `*_id` columns that deliberately have no composite key. */
+const EXEMPT_COLUMNS: Record<string, string> = {
+  "access_requests.reviewed_by_user_id": GLOBAL_USER,
+  "accounts.account_id": "identifier issued by the sign-in provider",
+  "accounts.provider_id": "name of the sign-in provider",
+  "accounts.user_id": GLOBAL_USER,
+  "audit_logs.actor_user_id": GLOBAL_USER,
+  "audit_logs.target_id": "polymorphic reference that must outlive its target",
+  "billing_webhook_events.event_id": "identifier issued by the billing provider",
+  "channel_members.user_id": GLOBAL_USER,
+  "channels.created_by_id": GLOBAL_USER,
+  "consent_records.user_id": GLOBAL_USER,
+  "dashboard_layouts.user_id": GLOBAL_USER,
+  "editor_compensation_profiles.user_id": GLOBAL_USER,
+  "editor_ledger_entries.created_by_id": GLOBAL_USER,
+  "editor_ledger_entries.editor_user_id": GLOBAL_USER,
+  "guide_reads.user_id": GLOBAL_USER,
+  "invitations.inviter_id": GLOBAL_USER,
+  "message_reactions.user_id": GLOBAL_USER,
+  "messages.author_user_id": GLOBAL_USER,
+  "messages.pinned_by_user_id": GLOBAL_USER,
+  "notification_preferences.user_id": GLOBAL_USER,
+  "notifications.user_id": GLOBAL_USER,
+  "payout_requests.editor_user_id": GLOBAL_USER,
+  "payout_requests.reviewed_by_id": GLOBAL_USER,
+  "project_folders.created_by_id": GLOBAL_USER,
+  "project_member_assignments.assigned_by_id": GLOBAL_USER,
+  "projects.created_by_id": GLOBAL_USER,
+  "script_approvals.actor_user_id": GLOBAL_USER,
+  "script_comments.author_user_id": GLOBAL_USER,
+  "script_comments.block_id": "block inside the script document, not a row",
+  "script_comments.resolved_by_user_id": GLOBAL_USER,
+  "script_versions.created_by_user_id": GLOBAL_USER,
+  "scripts.created_by_user_id": GLOBAL_USER,
+  "sessions.user_id": GLOBAL_USER,
+  "sessions.active_organization_id": "session preference; membership is re-checked per request",
+  "share_links.created_by_id": GLOBAL_USER,
+  "studio_guides.author_user_id": GLOBAL_USER,
+  "tasks.assignee_id": GLOBAL_USER,
+  "tasks.created_by_id": GLOBAL_USER,
+  "two_factor.user_id": GLOBAL_USER,
+  "upload_reservations.upload_id": "multipart upload id issued by object storage",
+  "upload_reservations.created_by_id": GLOBAL_USER,
+  "video_annotations.author_user_id": GLOBAL_USER,
+  "video_approvals.actor_user_id": GLOBAL_USER,
+  "video_assets.created_by_id": GLOBAL_USER,
+  "video_comments.author_user_id": GLOBAL_USER,
+  "video_versions.created_by_id": GLOBAL_USER,
+  "workspace_invoices.external_id": "identifier issued by the billing provider",
+  "workspace_members.user_id": GLOBAL_USER,
+  "workspace_resources.uploaded_by_user_id": GLOBAL_USER,
+};
+
+let database: Awaited<ReturnType<typeof createTempDatabase>>;
+
+const query = async <Row extends object>(text: string, values: unknown[] = []) =>
+  (await database.handle.pool.query<Row>(text, values)).rows;
+
+beforeAll(async () => {
+  database = await createTempDatabase("fk");
+}, 60_000);
+
+afterAll(async () => {
+  await database?.drop();
+});
+
+describe("composite tenant foreign keys", () => {
+  it("names every table with a missing or optional workspace_id", async () => {
+    const rows = await query<{ table: string; nullable: string | null }>(`
+      select t.table_name as "table", c.is_nullable as nullable
+      from information_schema.tables t
+      left join information_schema.columns c
+        on c.table_schema = t.table_schema and c.table_name = t.table_name
+       and c.column_name = 'workspace_id'
+      where t.table_schema = 'public' and t.table_type = 'BASE TABLE'`);
+
+    const named = (nullable: string | null) =>
+      rows.filter((r) => r.nullable === nullable).map((r) => r.table).sort();
+    expect(named(null)).toEqual(Object.keys(TABLES_WITHOUT_WORKSPACE).sort());
+    expect(named("YES")).toEqual(Object.keys(TABLES_WITH_OPTIONAL_WORKSPACE).sort());
+  });
+
+  it("covers every *_id column with a composite key or a stated exemption", async () => {
+    const columns = await query<{ name: string }>(`
+      select table_name || '.' || column_name as name
+      from information_schema.columns
+      where table_schema = 'public' and column_name like '%\\_id' and column_name <> 'workspace_id'`);
+    // Keys that pair the child's workspace_id with the parent's workspace_id.
+    const covered = await query<{ name: string }>(`
+      select child.relname || '.' || ca.attname as name
+      from pg_constraint con
+      join pg_class child on child.oid = con.conrelid
+      join lateral unnest(con.conkey, con.confkey) as key(child_att, parent_att) on true
+      join pg_attribute ca on ca.attrelid = con.conrelid and ca.attnum = key.child_att
+      where con.contype = 'f' and ca.attname <> 'workspace_id'
+        and exists (
+          select 1 from unnest(con.conkey, con.confkey) as w(child_att, parent_att)
+          join pg_attribute a on a.attrelid = con.conrelid and a.attnum = w.child_att
+          join pg_attribute b on b.attrelid = con.confrelid and b.attnum = w.parent_att
+          where a.attname = 'workspace_id' and b.attname = 'workspace_id')`);
+
+    const coveredNames = new Set(covered.map((r) => r.name));
+    const uncovered = columns.map((r) => r.name).filter((name) => !coveredNames.has(name));
+    // Exact match, so a stale exemption fails too.
+    expect(uncovered.sort()).toEqual(Object.keys(EXEMPT_COLUMNS).sort());
+  });
+
+  it("ties every workspace_id to workspaces", async () => {
+    const rows = await query<{ table: string }>(`
+      select c.table_name as "table" from information_schema.columns c
+      where c.table_schema = 'public' and c.column_name = 'workspace_id'
+        and not exists (
+          select 1 from pg_constraint con
+          where con.contype = 'f' and con.conrelid = c.table_name::regclass
+            and con.confrelid = 'workspaces'::regclass)`);
+    expect(rows).toEqual([]);
+  });
+
+  describe("behaviour", () => {
+    const insert = (table: string, row: Record<string, unknown>) => {
+      const names = Object.keys(row);
+      return query(
+        `insert into ${table} (${names.join(", ")}) values (${names.map((_, i) => `$${i + 1}`).join(", ")})`,
+        Object.values(row),
+      );
+    };
+
+    beforeAll(async () => {
+      for (const ws of ["a", "b"]) {
+        await insert("workspaces", { id: ws, name: ws, slug: ws });
+        await insert("projects", { id: `project-${ws}`, workspace_id: ws, name: "P" });
+        await insert("workflow_statuses", {
+          id: `status-${ws}`,
+          workspace_id: ws,
+          label: "Backlog",
+          system_category: "backlog",
+        });
+      }
+    });
+
+    const task = (id: string, over: Record<string, unknown> = {}) =>
+      insert("tasks", {
+        id,
+        workspace_id: "a",
+        project_id: "project-a",
+        status_id: "status-a",
+        title: id,
+        ...over,
+      });
+
+    it("rejects a parent from another workspace", async () => {
+      await expect(task("t-project", { project_id: "project-b" })).rejects.toMatchObject({
+        constraint: "tasks_ws_project_fk",
+      });
+      await expect(task("t-status", { status_id: "status-b" })).rejects.toMatchObject({
+        constraint: "tasks_ws_status_fk",
+      });
+    });
+
+    it("rejects a reply to a comment on another version", async () => {
+      await insert("video_assets", {
+        id: "asset-a",
+        workspace_id: "a",
+        project_id: "project-a",
+        title: "Cut",
+      });
+      for (const n of [1, 2]) {
+        await insert("video_versions", {
+          id: `version-${n}`,
+          workspace_id: "a",
+          asset_id: "asset-a",
+          version_number: n,
+          original_object_key: `k${n}`,
+        });
+      }
+      const comment = { workspace_id: "a", body: "Trim the intro" };
+      await insert("video_comments", { ...comment, id: "c1", version_id: "version-1" });
+      await expect(
+        insert("video_comments", { ...comment, id: "c2", version_id: "version-2", parent_id: "c1" }),
+      ).rejects.toMatchObject({ constraint: "video_comments_ws_parent_fk" });
+      await insert("video_comments", {
+        ...comment,
+        id: "c3",
+        version_id: "version-1",
+        parent_id: "c1",
+      });
+    });
+
+    it("keeps workspace_id when a referenced row is deleted with SET NULL", async () => {
+      await task("t-linked");
+      await insert("video_assets", {
+        id: "asset-linked",
+        workspace_id: "a",
+        project_id: "project-a",
+        task_id: "t-linked",
+        title: "Linked",
+      });
+      await query("delete from tasks where id = 't-linked'");
+      expect(
+        await query("select workspace_id, task_id from video_assets where id = 'asset-linked'"),
+      ).toEqual([{ workspace_id: "a", task_id: null }]);
+    });
+
+    it("still lets a project and then a workspace be deleted with their children", async () => {
+      await task("t-cascade");
+      // Tasks restrict their status, so the project goes before the workspace (as before 0008).
+      await query("delete from projects where id = 'project-a'");
+      await query("delete from workspaces where id = 'a'");
+      expect(await query("select 1 from tasks where workspace_id = 'a'")).toEqual([]);
+      expect(await query("select 1 from video_comments where workspace_id = 'a'")).toEqual([]);
+    });
+  });
+});
