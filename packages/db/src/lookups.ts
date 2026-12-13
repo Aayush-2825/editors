@@ -10,6 +10,7 @@ import {
   invitations,
   notificationPreferences,
   shareLinks,
+  workspaceMembers,
   workspaces,
 } from "./schema/tables.js";
 
@@ -88,4 +89,23 @@ export async function findNotificationPreferencesByToken(
     .where(eq(notificationPreferences.unsubscribeToken, unsubscribeToken))
     .limit(1);
   return preferences ?? null;
+}
+
+/** Exempt: a signed-in person's own memberships, which span workspaces. */
+export async function listMembershipsForUser(db: Database, userId: string) {
+  return db
+    .select({
+      id: workspaceMembers.id,
+      workspaceId: workspaceMembers.workspaceId,
+      workspaceName: workspaces.name,
+      workspaceSlug: workspaces.slug,
+      workspaceStatus: workspaces.status,
+      role: workspaceMembers.role,
+      employmentType: workspaceMembers.employmentType,
+      clientId: workspaceMembers.clientId,
+      createdAt: workspaceMembers.createdAt,
+    })
+    .from(workspaceMembers)
+    .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+    .where(eq(workspaceMembers.userId, userId));
 }

@@ -5,8 +5,10 @@ import {
   findPendingInvitationByEmail,
   findShareLinkByTokenHash,
   findWorkspaceBySlug,
+  listMembershipsForUser,
   resolveTenantContext,
 } from "../src/lookups.js";
+import { provisionWorkspace } from "../src/repository/global.js";
 import {
   invitations,
   notificationPreferences,
@@ -95,5 +97,39 @@ describe("lookups used before the workspace is known", () => {
     });
     await db.insert(users).values({ id: "u2", name: "Jon", email: "jon@starship.test" });
     expect(await resolveTenantContext(db, { userId: "u2", workspaceSlug: "a" })).toBeNull();
+  });
+});
+
+describe("listMembershipsForUser", () => {
+  it("returns only that person's memberships, with their workspace", async () => {
+    const { db } = database.handle;
+    expect(await listMembershipsForUser(db, "u1")).toEqual([
+      expect.objectContaining({ id: "m1", workspaceId: "a", workspaceSlug: "a", role: "editor" }),
+    ]);
+    expect(await listMembershipsForUser(db, "nobody")).toEqual([]);
+  });
+});
+
+describe("provisionWorkspace", () => {
+  const member = { id: "m-new", userId: "u1", role: "agency_owner" as const };
+
+  it("creates the workspace and writes its first rows into it", async () => {
+    const { db } = database.handle;
+    const workspaceId = await provisionWorkspace(db, { id: "new", name: "New", slug: "new" }, async (tx) => {
+      await tx.insert(workspaceMembers).values(member);
+      return tx.workspaceId;
+    });
+    expect(workspaceId).toBe("new");
+    expect((await listMembershipsForUser(db, "u1")).map((m) => m.workspaceId).sort()).toEqual(["a", "new"]);
+  });
+
+  it("leaves no workspace behind when the work fails", async () => {
+    const { db } = database.handle;
+    await expect(
+      provisionWorkspace(db, { id: "half", name: "Half", slug: "half" }, async () => {
+        throw new Error("boom");
+      }),
+    ).rejects.toThrow("boom");
+    expect(await findWorkspaceBySlug(db, "half")).toBeNull();
   });
 });

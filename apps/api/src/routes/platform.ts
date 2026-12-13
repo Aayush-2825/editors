@@ -12,7 +12,9 @@ import {
   workspaceMembers,
   workspaces,
   type Database,
+  createRepository,
 } from "@repo/db";
+import { createGlobalRepo, provisionWorkspace } from "@repo/db/global";
 import {
   computeStorageQuotaState,
   createWorkspaceSchema,
@@ -42,6 +44,9 @@ export interface PlatformRoutesDeps {
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+  const globalRepo = createGlobalRepo(deps.db);
+
   return async (app) => {
     app.post(
       "/api/v1/platform/workspaces",
@@ -55,7 +60,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
         requirePlatformAdmin(actor);
 
         const body = request.body;
-        const [existing] = await deps.db
+        const [existing] = await globalRepo
           .select({ id: workspaces.id })
           .from(workspaces)
           .where(eq(workspaces.slug, body.slug))
@@ -75,20 +80,17 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
         const ipAddress = getClientIp(request);
         const userAgent = getUserAgent(request);
 
-        const created = await deps.db.transaction(async (tx) => {
-          const [workspace] = await tx
-            .insert(workspaces)
-            .values({
-              id: workspaceId,
-              name: body.name,
-              slug: body.slug,
-              status: "active",
-              planConfig: body.planConfig ?? DEFAULT_PLAN_CONFIG,
-              setupFeeStatus: body.setupFeeStatus,
-              payoutsEnabled: body.payoutsEnabled,
-            })
-            .returning();
+        const workspaceRow = {
+          id: workspaceId,
+          name: body.name,
+          slug: body.slug,
+          status: "active" as const,
+          planConfig: body.planConfig ?? DEFAULT_PLAN_CONFIG,
+          setupFeeStatus: body.setupFeeStatus,
+          payoutsEnabled: body.payoutsEnabled,
+        };
 
+        const created = await provisionWorkspace(deps.db, workspaceRow, async (tx, workspace) => {
           const [ownerInvitation] = await tx
             .insert(invitations)
             .values({
@@ -168,37 +170,29 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
       requirePlatformAdmin(actor);
 
-      const rows = await deps.db
+      const rows = await globalRepo
         .select()
         .from(workspaces)
         .orderBy(desc(workspaces.createdAt));
 
-      const memberCounts = await deps.db
-        .select({
-          workspaceId: workspaceMembers.workspaceId,
-          count: sql<number>`count(*)::int`,
-        })
-        .from(workspaceMembers)
-        .groupBy(workspaceMembers.workspaceId);
-
-      const pendingInviteCounts = await deps.db
-        .select({
-          workspaceId: invitations.workspaceId,
-          count: sql<number>`count(*)::int`,
-        })
-        .from(invitations)
-        .where(eq(invitations.status, "pending"))
-        .groupBy(invitations.workspaceId);
-
-      const memberMap = new Map(memberCounts.map((r) => [r.workspaceId, r.count]));
-      const inviteMap = new Map(pendingInviteCounts.map((r) => [r.workspaceId, r.count]));
-
       return {
-        workspaces: rows.map((ws) => ({
-          ...ws,
-          memberCount: memberMap.get(ws.id) ?? 0,
-          pendingInvitationCount: inviteMap.get(ws.id) ?? 0,
-        })),
+        workspaces: await Promise.all(
+          rows.map(async (ws) => {
+            const repo = repository.systemScope(ws.id, "platform workspace counts");
+            const [[members], [pendingInvites]] = await Promise.all([
+              repo.select({ count: sql<number>`count(*)::int` }).from(workspaceMembers),
+              repo
+                .select({ count: sql<number>`count(*)::int` })
+                .from(invitations)
+                .where(eq(invitations.status, "pending")),
+            ]);
+            return {
+              ...ws,
+              memberCount: members?.count ?? 0,
+              pendingInvitationCount: pendingInvites?.count ?? 0,
+            };
+          }),
+        ),
       };
     });
 
@@ -207,6 +201,8 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
      * payment status so the platform owner can act without checking each
      * workspace.
      */
+    // Not on the scoped repository yet: it reads video_versions, which D17 keeps
+    // away from platform routes. Awaiting a decision (see the A2.2c PR).
     app.get("/api/v1/platform/billing", async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
       requirePlatformAdmin(actor);
@@ -316,7 +312,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
         const { workspaceId } = request.params;
         const { status, reason } = request.body;
 
-        const [existing] = await deps.db
+        const [existing] = await globalRepo
           .select()
           .from(workspaces)
           .where(eq(workspaces.id, workspaceId))
@@ -326,7 +322,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
           throw new ApiHttpError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
         }
 
-        const [updated] = await deps.db
+        const [updated] = await globalRepo
           .update(workspaces)
           .set({
             status,
@@ -337,7 +333,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
 
         await deps.workspaceCache.invalidate(existing.slug);
 
-        await deps.db.insert(auditLogs).values({
+        await repository.systemScope(workspaceId, "platform workspace change").insert(auditLogs).values({
           id: generateId(),
           workspaceId,
           actorUserId: actor.userId,
@@ -379,7 +375,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
         requirePlatformAdmin(actor);
 
         const { workspaceId } = request.params;
-        const [existing] = await deps.db
+        const [existing] = await globalRepo
           .select()
           .from(workspaces)
           .where(eq(workspaces.id, workspaceId))
@@ -389,7 +385,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
           throw new ApiHttpError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
         }
 
-        const [updated] = await deps.db
+        const [updated] = await globalRepo
           .update(workspaces)
           .set({
             ...(request.body.setupFeeStatus !== undefined
@@ -403,7 +399,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
           .where(eq(workspaces.id, workspaceId))
           .returning();
 
-        await deps.db.insert(auditLogs).values({
+        await repository.systemScope(workspaceId, "platform workspace change").insert(auditLogs).values({
           id: generateId(),
           workspaceId,
           actorUserId: actor.userId,

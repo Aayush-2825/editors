@@ -4,7 +4,7 @@ import {
   getConfiguredAuthMethods,
   type AuthSocialProvidersConfig,
 } from "@repo/auth";
-import { createDb, sql } from "@repo/db";
+import { createDb, pingDatabase } from "@repo/db";
 import { createStorageClient } from "@repo/storage";
 import { buildApiServer } from "./app.js";
 import { loadApiEnv, validateApiEnv } from "./env.js";
@@ -128,7 +128,7 @@ const app = await buildApiServer({
   }),
   cookieSecret: env.betterAuthSecret,
   checkPostgres: async () => {
-    await dbHandle.db.execute(sql`SELECT 1`);
+    await pingDatabase(dbHandle.db);
   },
   checkRedis: async () => {
     const pong = await redis.ping();

@@ -1,4 +1,5 @@
-import { isWorkspaceSlugActive, type Database } from "@repo/db";
+import type { Database } from "@repo/db";
+import { findWorkspaceBySlug } from "@repo/db/lookups";
 import type { Redis } from "ioredis";
 
 const CACHE_TTL_SECONDS = 30;
@@ -32,7 +33,8 @@ export function createWorkspaceSlugCache(
         }
       }
 
-      const active = await isWorkspaceSlugActive(db, normalized);
+      const workspace = await findWorkspaceBySlug(db, normalized);
+      const active = workspace?.status === "active" || workspace?.status === "read_only";
 
       if (redis && redis.status === "ready") {
         try {
