@@ -1,6 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
-import { createRepository, eq, videoVersions, type Database } from "@repo/db";
+import { createRepository, eq, versions, type Database } from "@repo/db";
+import { SYSTEM_ACTOR, versionProcessingMachine, type VersionProcessingCommand } from "@repo/domain";
 import type { StorageClient } from "@repo/storage";
 import { Worker, type ConnectionOptions, type Job } from "bullmq";
 import { probeVideoMetadata, transcodeToHlsAndAssets } from "./transcode.js";
@@ -23,6 +24,57 @@ export interface CreateVideoWorkerOptions {
   concurrency?: number;
 }
 
+type Repo = ReturnType<ReturnType<typeof createRepository>["systemScope"]>;
+
+/**
+ * Applies one §4.1 processing command as the system, under a row lock. Returns
+ * false when the version is gone or the machine does not allow the command from
+ * its current status (e.g. it was trashed while transcoding).
+ */
+async function moveProcessing(
+  repo: Repo,
+  versionId: string,
+  command: VersionProcessingCommand,
+  set: Partial<typeof versions.$inferInsert> = {},
+): Promise<boolean> {
+  return repo.transaction(async (tx) => {
+    const [version] = await tx
+      .select()
+      .from(versions)
+      .where(eq(versions.id, versionId))
+      .limit(1)
+      .for("update");
+    if (!version) return false;
+    const from = version.processingStatus;
+    if (!versionProcessingMachine.allowedCommands(from, SYSTEM_ACTOR).includes(command)) {
+      return false;
+    }
+    const { to } = versionProcessingMachine.transition({ from, command, actor: SYSTEM_ACTOR });
+    await tx.updateVersioned(versions, {
+      id: versionId,
+      expectedRowVersion: version.rowVersion,
+      set: { ...set, processingStatus: to, updatedAt: new Date() },
+    });
+    return true;
+  });
+}
+
+/** Puts the version into `processing`; a retried job may already be there. */
+async function startProcessing(repo: Repo, versionId: string): Promise<boolean> {
+  const [version] = await repo
+    .select({ processingStatus: versions.processingStatus })
+    .from(versions)
+    .where(eq(versions.id, versionId))
+    .limit(1);
+  if (!version) return false;
+  if (version.processingStatus === "processing") return true;
+  return moveProcessing(
+    repo,
+    versionId,
+    version.processingStatus === "failed" ? "retry" : "start_processing",
+  );
+}
+
 export function createVideoTranscodeProcessor(deps: {
   db: Database;
   storage: StorageClient;
@@ -38,11 +90,12 @@ export function createVideoTranscodeProcessor(deps: {
 
     const repo = createRepository(deps.db).systemScope(workspaceId, "video transcode");
 
+    // A duplicate or late job for a finished or deleted version does nothing.
+    if (!(await startProcessing(repo, versionId))) {
+      return { workspaceId, versionId, skipped: true as const };
+    }
+
     await mkdir(workDir, { recursive: true });
-    await repo
-      .update(videoVersions)
-      .set({ transcodeStatus: "processing", updatedAt: new Date() })
-      .where(eq(videoVersions.id, versionId));
 
     try {
       await deps.storage.getObjectToFile(originalObjectKey, inputPath);
@@ -57,21 +110,19 @@ export function createVideoTranscodeProcessor(deps: {
         );
       }
 
-      await repo
-        .update(videoVersions)
-        .set({
-          transcodeStatus: "ready",
-          transcodeError: null,
-          hlsMasterKey: `${previewPrefix}/master.m3u8`,
-          posterKey: `${previewPrefix}/poster.jpg`,
-          vttSpriteKey: `${previewPrefix}/sprites.vtt`,
-          durationMs: metadata.durationMs,
-          fps: metadata.fps,
-          width: metadata.width,
-          height: metadata.height,
-          updatedAt: new Date(),
-        })
-        .where(eq(videoVersions.id, versionId));
+      await moveProcessing(repo, versionId, "mark_ready", {
+        transcodeError: null,
+        hlsMasterKey: `${previewPrefix}/master.m3u8`,
+        posterKey: `${previewPrefix}/poster.jpg`,
+        vttSpriteKey: `${previewPrefix}/sprites.vtt`,
+        fpsNum: metadata.fpsNum,
+        fpsDen: metadata.fpsDen,
+        durationFrames: Math.round(
+          (metadata.durationMs * metadata.fpsNum) / (metadata.fpsDen * 1000),
+        ),
+        width: metadata.width,
+        height: metadata.height,
+      });
 
       return {
         workspaceId,
@@ -80,14 +131,9 @@ export function createVideoTranscodeProcessor(deps: {
         durationMs: metadata.durationMs,
       };
     } catch (err) {
-      await repo
-        .update(videoVersions)
-        .set({
-          transcodeStatus: "failed",
-          transcodeError: err instanceof Error ? err.message : String(err),
-          updatedAt: new Date(),
-        })
-        .where(eq(videoVersions.id, versionId));
+      await moveProcessing(repo, versionId, "mark_failed", {
+        transcodeError: err instanceof Error ? err.message : String(err),
+      });
       throw err;
     } finally {
       await rm(workDir, { recursive: true, force: true }).catch(() => undefined);

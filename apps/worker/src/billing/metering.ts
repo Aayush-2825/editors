@@ -5,7 +5,7 @@ import {
   generateId,
   lt,
   storageUsageSnapshots,
-  videoVersions,
+  versions,
   workspaceInvoices,
   workspaceResources,
   workspaces,
@@ -33,14 +33,14 @@ export async function computeWorkspaceStorageUsage(
 
   if (!ws) return null;
 
-  const [versions, resources] = await Promise.all([
+  const [versionRows, resources] = await Promise.all([
     repo
       .select({
-        sizeBytes: videoVersions.fileSizeBytes,
-        sourceKey: videoVersions.originalObjectKey,
+        sizeBytes: versions.sizeBytes,
+        sourceKey: versions.originalKey,
       })
-      .from(videoVersions)
-      .where(eq(videoVersions.workspaceId, workspaceId)),
+      .from(versions)
+      .where(eq(versions.workspaceId, workspaceId)),
     repo
       .select({ sizeBytes: workspaceResources.sizeBytes })
       .from(workspaceResources)
@@ -49,7 +49,7 @@ export async function computeWorkspaceStorageUsage(
 
   let billedBytes = 0;
   let previewBytes = 0;
-  for (const v of versions) {
+  for (const v of versionRows) {
     const sz = Number(v.sizeBytes ?? 0);
     if (v.sourceKey && isDerivedPreviewKey(v.sourceKey)) {
       previewBytes += sz;
