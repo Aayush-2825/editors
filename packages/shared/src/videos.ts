@@ -254,7 +254,8 @@ export const createShareLinkSchema = z.object({
   passcode: z.string().trim().min(4).max(64).optional(),
   expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
   canComment: z.boolean().default(true),
-  canApprove: z.boolean().default(true),
+  // §7.1: a link approves only when its creator opts in.
+  canApprove: z.boolean().default(false),
   canDownload: z.boolean().default(false),
 });
 

@@ -38,17 +38,21 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "editor_ledger_entries.created_by_id": GLOBAL_USER,
   "editor_ledger_entries.editor_user_id": GLOBAL_USER,
   "guide_reads.user_id": GLOBAL_USER,
+  "idempotency_keys.actor_id": "member, client or guest identity id: no single parent table",
   "invitations.inviter_id": GLOBAL_USER,
   "message_reactions.user_id": GLOBAL_USER,
   "messages.author_user_id": GLOBAL_USER,
   "messages.pinned_by_user_id": GLOBAL_USER,
   "notification_preferences.user_id": GLOBAL_USER,
+  "notifications.target_id": "polymorphic reference to the notification's subject",
   "notifications.user_id": GLOBAL_USER,
   "payout_requests.editor_user_id": GLOBAL_USER,
   "payout_requests.reviewed_by_id": GLOBAL_USER,
   "project_folders.created_by_id": GLOBAL_USER,
   "project_member_assignments.assigned_by_id": GLOBAL_USER,
   "projects.created_by_id": GLOBAL_USER,
+  "review_decisions.decided_by_id": "user or guest identity id, depending on decided_by_kind",
+  "review_request_reviewers.user_id": GLOBAL_USER,
   "script_approvals.actor_user_id": GLOBAL_USER,
   "script_comments.author_user_id": GLOBAL_USER,
   "script_comments.block_id": "block inside the script document, not a row",
@@ -64,15 +68,47 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "two_factor.user_id": GLOBAL_USER,
   "upload_reservations.upload_id": "multipart upload id issued by object storage",
   "upload_reservations.created_by_id": GLOBAL_USER,
+  "upload_sessions.s3_upload_id": "multipart upload id issued by object storage",
+  "upload_sessions.user_id": GLOBAL_USER,
   "video_annotations.author_user_id": GLOBAL_USER,
   "video_approvals.actor_user_id": GLOBAL_USER,
   "video_assets.created_by_id": GLOBAL_USER,
+  "video_assets.payable_editor_id": GLOBAL_USER,
   "video_comments.author_user_id": GLOBAL_USER,
   "video_versions.created_by_id": GLOBAL_USER,
   "workspace_invoices.external_id": "identifier issued by the billing provider",
   "workspace_members.user_id": GLOBAL_USER,
   "workspace_resources.uploaded_by_user_id": GLOBAL_USER,
 };
+
+/**
+ * Composite keys that clear only the reference column (`ON DELETE SET NULL (col)`,
+ * PostgreSQL 15+). Drizzle cannot declare them, so they live in raw migration SQL
+ * and are checked here by name instead of by the schema snapshot.
+ */
+const SET_NULL_COLUMN_FKS: Record<string, string> = {
+  editor_ledger_entries_ws_deliverable_fk: "deliverable_id",
+  editor_ledger_entries_ws_project_fk: "project_id",
+  editor_ledger_entries_ws_task_fk: "task_id",
+  invitations_ws_client_fk: "client_id",
+  project_files_ws_task_fk: "task_id",
+  projects_ws_client_fk: "client_id",
+  script_approvals_ws_version_fk: "version_id",
+  scripts_ws_converted_project_fk: "converted_project_id",
+  scripts_ws_project_fk: "project_id",
+  video_assets_ws_task_fk: "task_id",
+  workspace_members_ws_client_fk: "client_id",
+};
+
+/** Tables created from A4 on: text ids must hold a UUID string (D18). */
+const D18_TABLES = [
+  "guest_identities",
+  "project_files",
+  "review_decisions",
+  "review_request_reviewers",
+  "review_requests",
+  "upload_sessions",
+];
 
 let database: Awaited<ReturnType<typeof createTempDatabase>>;
 
@@ -137,6 +173,36 @@ describe("composite tenant foreign keys", () => {
           where con.contype = 'f' and con.conrelid = c.table_name::regclass
             and con.confrelid = 'workspaces'::regclass)`);
     expect(rows).toEqual([]);
+  });
+
+  it("keeps the raw-SQL SET NULL (col) keys", async () => {
+    const rows = await query<{ name: string; def: string }>(
+      `select conname as name, pg_get_constraintdef(oid) as def
+       from pg_constraint where contype = 'f' and conname = any($1)`,
+      [Object.keys(SET_NULL_COLUMN_FKS)],
+    );
+    const defs = Object.fromEntries(rows.map((r) => [r.name, r.def]));
+    for (const [name, column] of Object.entries(SET_NULL_COLUMN_FKS)) {
+      expect(defs[name], name).toContain(`ON DELETE SET NULL (${column})`);
+    }
+  });
+
+  it("keeps the deferred current-version key", async () => {
+    const [row] = await query<{ def: string }>(
+      `select pg_get_constraintdef(oid) as def from pg_constraint
+       where conname = 'deliverables_current_version_fk'`,
+    );
+    expect(row?.def).toContain("DEFERRABLE INITIALLY DEFERRED");
+  });
+
+  it("puts a UUID CHECK on the id of every table created from A4 on", async () => {
+    const rows = await query<{ table: string }>(
+      `select rel.relname as "table" from pg_constraint con
+       join pg_class rel on rel.oid = con.conrelid
+       where con.contype = 'c' and con.conname = rel.relname || '_id_uuid_check'
+         and pg_get_constraintdef(con.oid) like '%~*%'`,
+    );
+    expect(rows.map((r) => r.table).sort()).toEqual([...D18_TABLES].sort());
   });
 
   describe("behaviour", () => {
