@@ -221,7 +221,7 @@ export function createPayoutRoutes(
               name: m.name,
               email: m.email,
               role: m.role,
-              rateMode: prof?.rateMode ?? "per_approved_task",
+              rateMode: prof?.rateMode ?? "per_deliverable",
               rateCents: prof?.rateCents ?? 0,
               currency: prof?.currency ?? "USD",
               ...balance,

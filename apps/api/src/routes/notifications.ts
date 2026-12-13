@@ -8,6 +8,7 @@ import {
   desc,
   eq,
   generateId,
+  isNull,
   notificationPreferences,
   notifications,
   type Database,
@@ -40,6 +41,12 @@ const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
   ...INTERNAL_TENANT_ROLES,
 ];
 
+/** The wire shape keeps `isRead`; storage has only `read_at`. */
+const toNotificationWire = <Row extends { readAt: Date | null }>(row: Row) => ({
+  ...row,
+  isRead: row.readAt !== null,
+});
+
 export function createNotificationRoutes(
   deps: NotificationRoutesDeps,
 ): FastifyPluginAsyncZod {
@@ -69,8 +76,8 @@ export function createNotificationRoutes(
         .orderBy(desc(notifications.createdAt))
         .limit(50);
 
-      const unreadCount = rows.filter((r) => !r.isRead).length;
-      return { notifications: rows, unreadCount };
+      const unreadCount = rows.filter((r) => r.readAt === null).length;
+      return { notifications: rows.map(toNotificationWire), unreadCount };
     });
 
     app.post(
@@ -93,7 +100,7 @@ export function createNotificationRoutes(
 
         const [updated] = await repo
           .update(notifications)
-          .set({ isRead: true, readAt: new Date() })
+          .set({ readAt: new Date() })
           .where(
             and(
               eq(notifications.id, request.params.notificationId),
@@ -111,7 +118,7 @@ export function createNotificationRoutes(
           );
         }
 
-        return { notification: updated };
+        return { notification: toNotificationWire(updated) };
       },
     );
 
@@ -128,12 +135,12 @@ export function createNotificationRoutes(
 
       await repo
         .update(notifications)
-        .set({ isRead: true, readAt: new Date() })
+        .set({ readAt: new Date() })
         .where(
           and(
             eq(notifications.workspaceId, ctx.workspaceId),
             eq(notifications.userId, actor.userId),
-            eq(notifications.isRead, false),
+            isNull(notifications.readAt),
           ),
         );
 

@@ -13,7 +13,7 @@ import {
   createDb,
   createRepository,
   uploadReservations,
-  videoVersions,
+  versions as versionsTable,
   type Database,
 } from "@repo/db";
 import { listWorkspaceIds } from "@repo/db/lookups";
@@ -56,9 +56,9 @@ export function findOrphans(
 export interface VersionKeyRow {
   id: string;
   workspaceId: string;
-  assetId: string;
+  deliverableId: string;
   versionNumber: number;
-  originalObjectKey: string;
+  originalKey: string;
   hlsMasterKey: string | null;
   posterKey: string | null;
   vttSpriteKey: string | null;
@@ -71,10 +71,10 @@ export function buildReferences(
   const exactKeys = new Set<string>(reservationKeys);
   const prefixes = new Set<string>();
   for (const v of versions) {
-    for (const key of [v.originalObjectKey, v.hlsMasterKey, v.posterKey, v.vttSpriteKey]) {
+    for (const key of [v.originalKey, v.hlsMasterKey, v.posterKey, v.vttSpriteKey]) {
       if (key) exactKeys.add(key);
     }
-    prefixes.add(buildPreviewPrefix(v.workspaceId, v.assetId, v.versionNumber));
+    prefixes.add(buildPreviewPrefix(v.workspaceId, v.deliverableId, v.versionNumber));
     if (v.hlsMasterKey?.includes("/")) {
       prefixes.add(v.hlsMasterKey.slice(0, v.hlsMasterKey.lastIndexOf("/")));
     }
@@ -129,16 +129,16 @@ export async function loadMediaRows(
     versions.push(
       ...(await repo
         .select({
-          id: videoVersions.id,
-          workspaceId: videoVersions.workspaceId,
-          assetId: videoVersions.assetId,
-          versionNumber: videoVersions.versionNumber,
-          originalObjectKey: videoVersions.originalObjectKey,
-          hlsMasterKey: videoVersions.hlsMasterKey,
-          posterKey: videoVersions.posterKey,
-          vttSpriteKey: videoVersions.vttSpriteKey,
+          id: versionsTable.id,
+          workspaceId: versionsTable.workspaceId,
+          deliverableId: versionsTable.deliverableId,
+          versionNumber: versionsTable.versionNumber,
+          originalKey: versionsTable.originalKey,
+          hlsMasterKey: versionsTable.hlsMasterKey,
+          posterKey: versionsTable.posterKey,
+          vttSpriteKey: versionsTable.vttSpriteKey,
         })
-        .from(videoVersions)),
+        .from(versionsTable)),
     );
     const reservations = await repo
       .select({ objectKey: uploadReservations.objectKey })

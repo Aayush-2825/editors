@@ -22,7 +22,6 @@ import {
   workspaceMembers,
   createRepository,
   type Database,
-  maxOr,
   count,
 } from "@repo/db";
 import {
@@ -41,6 +40,7 @@ import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { tasks as taskCommands } from "../commands/index.js";
 import { ApiHttpError } from "../lib/errors.js";
+import { orderKeyAtEnd, orderKeyAtIndex } from "../lib/order-keys.js";
 import {
   getClientIp,
   getUserAgent,
@@ -255,7 +255,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
               description: string | null;
               priority: string;
               dueAt: Date | null;
-              position: number;
+              position: string;
               createdAt: Date;
               updatedAt: Date;
             }>;
@@ -392,15 +392,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           await assertValidAssignee(ctx.workspaceId, request.body.assigneeId);
         }
 
-        const [maxPosRow] = await repo
-          .select({ maxPos: maxOr(tasks.position, -1) })
-          .from(tasks)
-          .where(
-            and(
-              eq(tasks.workspaceId, ctx.workspaceId),
-              eq(tasks.statusId, targetStatus.id),
-            ),
-          );
+        const position = await orderKeyAtEnd(repo, targetStatus.id);
 
         const now = new Date();
         const taskId = generateId();
@@ -417,7 +409,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
             description: request.body.description ?? null,
             priority: request.body.priority,
             dueAt: request.body.dueAt ? new Date(request.body.dueAt) : null,
-            position: (maxPosRow?.maxPos ?? -1) + 1,
+            position,
             createdAt: now,
             updatedAt: now,
           })
@@ -550,11 +542,21 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           return { task: result.task };
         }
 
+        const position =
+          request.body.position === undefined
+            ? existing.task.position
+            : await orderKeyAtIndex(repo, {
+                statusId: existing.task.statusId,
+                taskId: existing.task.id,
+                index: request.body.position,
+                current: existing.task.position,
+              });
+
         const [updated] = await repo
           .update(tasks)
           .set({
             ...edits,
-            position: request.body.position ?? existing.task.position,
+            position,
             updatedAt: new Date(),
           })
           .where(

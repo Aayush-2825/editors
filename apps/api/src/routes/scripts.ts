@@ -43,6 +43,7 @@ import {
   type WorkspaceRole,
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import { generateNKeysBetween } from "fractional-indexing";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
@@ -714,6 +715,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
 
           let tasksCreated = 0;
           if (firstStatusId) {
+            const positions = generateNKeysBetween(null, null, sectionTitles.length);
             for (let i = 0; i < sectionTitles.length; i += 1) {
               await tx.insert(tasks).values({
                 id: generateId(),
@@ -721,7 +723,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
                 projectId,
                 statusId: firstStatusId,
                 title: sectionTitles[i]!,
-                position: i,
+                position: positions[i]!,
                 createdById: actor.userId,
               });
               tasksCreated += 1;

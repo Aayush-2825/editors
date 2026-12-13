@@ -1,10 +1,10 @@
-import { inArray, projects, tasks, videoAssets, type ScopedRepository } from "@repo/db";
+import { deliverables, inArray, projects, tasks, type ScopedRepository } from "@repo/db";
 import { ApiHttpError } from "./errors.js";
 
 const REFERENCES = {
   project: { table: projects, code: "PROJECT_NOT_FOUND", message: "Project not found." },
   task: { table: tasks, code: "TASK_NOT_FOUND", message: "Task not found." },
-  asset: { table: videoAssets, code: "ASSET_NOT_FOUND", message: "Video asset not found." },
+  asset: { table: deliverables, code: "ASSET_NOT_FOUND", message: "Video asset not found." },
 } as const;
 
 /** 404 for an id in a request body that does not exist in this workspace. */

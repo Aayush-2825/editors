@@ -5,14 +5,14 @@ import {
   clientProjectAccess,
   clients,
   createDb,
+  deliverables,
   eq,
   projectMemberAssignments,
   projects,
   resetDatabase,
   tasks,
   users,
-  videoAssets,
-  videoVersions,
+  versions as versionsTable,
   workflowStatuses,
   workspaceMembers,
   workspaces,
@@ -105,7 +105,7 @@ describe("db:seed", () => {
     expect(await count(handle, projectMemberAssignments)).toBe(3);
     expect(await count(handle, clientProjectAccess)).toBe(1);
     expect(await count(handle, tasks)).toBe(2);
-    expect(await count(handle, videoAssets)).toBe(1);
+    expect(await count(handle, deliverables)).toBe(1);
     expect(await count(handle, workflowStatuses)).toBeGreaterThan(0);
 
     const members = await handle.db
@@ -126,12 +126,12 @@ describe("db:seed", () => {
 
     const versions = await handle.db
       .select()
-      .from(videoVersions)
-      .orderBy(videoVersions.versionNumber);
+      .from(versionsTable)
+      .orderBy(versionsTable.versionNumber);
     expect(versions.map((v) => v.versionNumber)).toEqual([1, 2]);
-    expect(new Set(versions.map((v) => v.assetId)).size).toBe(1);
-    expect(versions.every((v) => v.transcodeStatus === "queued" && !v.isClientVisible)).toBe(true);
-    expect(uploads).toEqual(versions.map((v) => v.originalObjectKey));
+    expect(new Set(versions.map((v) => v.deliverableId)).size).toBe(1);
+    expect(versions.every((v) => v.processingStatus === "processing" && !v.isClientVisible)).toBe(true);
+    expect(uploads).toEqual(versions.map((v) => v.originalKey));
     expect(jobs.map((j) => j.versionId)).toEqual(versions.map((v) => v.id));
     expect(jobs.every((j) => j.workspaceId === result.workspaceId)).toBe(true);
 
@@ -149,7 +149,7 @@ describe("db:seed", () => {
       ...(await handle.db.select({ name: clients.name, company: clients.company }).from(clients)),
       ...(await handle.db.select({ name: projects.name, d: projects.description }).from(projects)),
       ...(await handle.db.select({ t: tasks.title, d: tasks.description }).from(tasks)),
-      ...(await handle.db.select({ t: videoAssets.title }).from(videoAssets)),
+      ...(await handle.db.select({ t: deliverables.name }).from(deliverables)),
     ];
     const offending = rows.flatMap(seededStrings).filter((s) => PLACEHOLDER_WORDS.test(s));
     expect(offending).toEqual([]);
@@ -162,7 +162,7 @@ describe("db:seed", () => {
     expect(uploads).toEqual([]);
     expect(jobs).toEqual([]);
     expect(await count(handle, users)).toBe(5);
-    expect(await count(handle, videoVersions)).toBe(2);
+    expect(await count(handle, versionsTable)).toBe(2);
   });
 
   it("e2e profile seeds workspace, users and project only", async () => {
@@ -179,8 +179,8 @@ describe("db:seed", () => {
     expect(await count(handle, users)).toBe(5);
     expect(await count(handle, projects)).toBe(1);
     expect(await count(handle, tasks)).toBe(0);
-    expect(await count(handle, videoAssets)).toBe(0);
-    expect(await count(handle, videoVersions)).toBe(0);
+    expect(await count(handle, deliverables)).toBe(0);
+    expect(await count(handle, versionsTable)).toBe(0);
     expect(uploads).toEqual([]);
     expect(jobs).toEqual([]);
   }, 60_000);

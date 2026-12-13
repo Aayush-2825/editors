@@ -19,8 +19,8 @@ import {
   projects,
   tasks,
   users,
-  videoAssets,
-  videoVersions,
+  deliverables as deliverablesTable,
+  versions as versionsTable,
   workflowStatuses,
   workspaceMembers,
   workspaces,
@@ -44,6 +44,7 @@ import {
 } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { ApiHttpError } from "../lib/errors.js";
+import { durationMsOf } from "../lib/media-wire.js";
 import {
   getClientIp,
   getUserAgent,
@@ -199,30 +200,30 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         portalProjectIds.length > 0
           ? await repo
               .select({
-                assetId: videoAssets.id,
-                versionId: videoVersions.id,
-                projectId: videoAssets.projectId,
-                title: videoAssets.title,
-                folderName: videoAssets.folderName,
-                assetKind: videoAssets.assetKind,
-                versionNumber: videoVersions.versionNumber,
-                durationMs: videoVersions.durationMs,
-                transcodeStatus: videoVersions.transcodeStatus,
-                updatedAt: videoVersions.updatedAt,
+                assetId: deliverablesTable.id,
+                versionId: versionsTable.id,
+                projectId: deliverablesTable.projectId,
+                title: deliverablesTable.name,
+                folderName: deliverablesTable.folderName,
+                versionNumber: versionsTable.versionNumber,
+                durationFrames: versionsTable.durationFrames,
+                fpsNum: versionsTable.fpsNum,
+                fpsDen: versionsTable.fpsDen,
+                transcodeStatus: versionsTable.processingStatus,
+                updatedAt: versionsTable.updatedAt,
               })
-              .from(videoVersions)
-              .innerJoin(videoAssets, eq(videoVersions.assetId, videoAssets.id))
+              .from(versionsTable)
+              .innerJoin(deliverablesTable, eq(versionsTable.deliverableId, deliverablesTable.id))
               .where(
                 and(
-                  eq(videoAssets.workspaceId, ctx.workspaceId),
-                  inArray(videoAssets.projectId, portalProjectIds),
-                  eq(videoAssets.isClientVisible, true),
-                  eq(videoVersions.isClientVisible, true),
-                  isNull(videoAssets.deletedAt),
-                  isNull(videoVersions.deletedAt),
+                  eq(deliverablesTable.workspaceId, ctx.workspaceId),
+                  inArray(deliverablesTable.projectId, portalProjectIds),
+                  eq(versionsTable.isClientVisible, true),
+                  isNull(deliverablesTable.deletedAt),
+                  isNull(versionsTable.deletedAt),
                 ),
               )
-              .orderBy(desc(videoVersions.versionNumber), desc(videoVersions.updatedAt))
+              .orderBy(desc(versionsTable.versionNumber), desc(versionsTable.updatedAt))
           : [];
 
       const seenAssetIds = new Set<string>();
@@ -230,7 +231,11 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         if (seenAssetIds.has(v.assetId)) return false;
         seenAssetIds.add(v.assetId);
         return true;
-      });
+      }).map(({ durationFrames, fpsNum, fpsDen, ...video }) => ({
+        ...video,
+        assetKind: "edit" as const,
+        durationMs: durationMsOf({ durationFrames, fpsNum, fpsDen }),
+      }));
 
       return {
         workspace,

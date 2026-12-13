@@ -2,6 +2,7 @@ import { auditLogs, eq, generateId, shareLinks as shareLinksTable, type ScopedRe
 import { shareLinkMachine, type Actor, type ShareLinkStatus } from "@repo/domain";
 import type { WorkspaceStatus } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
+import { shareScopeWire } from "../lib/media-wire.js";
 import { assertFresh, assertWritableFor, versioned, type AuditSource } from "./support.js";
 
 type ShareLinkRow = typeof shareLinksTable.$inferSelect;
@@ -10,9 +11,9 @@ type ShareLinkRow = typeof shareLinksTable.$inferSelect;
 export function toShareLinkView(row: ShareLinkRow) {
   return {
     id: row.id,
-    scope: row.scope,
+    scope: shareScopeWire(row.scopeType),
     mode: row.mode,
-    assetId: row.assetId,
+    assetId: row.deliverableId,
     projectId: row.projectId,
     folderName: row.folderName,
     canComment: row.canComment,
@@ -26,12 +27,12 @@ export function toShareLinkView(row: ShareLinkRow) {
   };
 }
 
-/** No `status` column until A4: revoked, else expired, else active. */
+/** Revoked is stored; expired is derived from `expires_at`. */
 export function shareLinkStatus(
-  row: Pick<ShareLinkRow, "revokedAt" | "expiresAt">,
+  row: Pick<ShareLinkRow, "status" | "revokedAt" | "expiresAt">,
   now = new Date(),
 ): ShareLinkStatus {
-  if (row.revokedAt) return "revoked";
+  if (row.status === "revoked" || row.revokedAt) return "revoked";
   if (row.expiresAt && row.expiresAt.getTime() <= now.getTime()) return "expired";
   return "active";
 }
@@ -75,7 +76,7 @@ export async function revoke(
       tx.updateVersioned(shareLinksTable, {
         id: existing.id,
         expectedRowVersion: input.expectedRowVersion,
-        set: { revokedAt: new Date() },
+        set: { status: "revoked", revokedAt: new Date() },
       }),
     );
 
@@ -87,7 +88,7 @@ export async function revoke(
       targetId: existing.id,
       ipAddress: input.audit.ipAddress ?? null,
       userAgent: input.audit.userAgent ?? null,
-      metadata: { command: result.command, scope: existing.scope, mode: existing.mode },
+      metadata: { command: result.command, scope: existing.scopeType, mode: existing.mode },
     });
 
     return toShareLinkView(updated);

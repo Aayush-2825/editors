@@ -300,7 +300,7 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
       assigneeId: editorUserId,
       title: "=HYPERLINK(\"http://evil.example\")",
       priority: "high",
-      position: 0,
+      position: "a0",
     });
 
     // 2. client_reviewer is blocked from workload and payouts
@@ -341,7 +341,7 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
       url: `/api/v1/workspace/payouts/profiles/${editorUserId}`,
       headers: ownerHeaders,
       payload: {
-        rateMode: "per_approved_task",
+        rateMode: "per_task",
         rateCents: 5000,
         currency: "USD",
       },

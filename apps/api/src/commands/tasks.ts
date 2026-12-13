@@ -16,6 +16,7 @@ import {
 } from "@repo/domain";
 import type { WorkspaceStatus } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
+import { orderKeyAtIndex } from "../lib/order-keys.js";
 import { assertFresh, assertWritableFor, versioned, type AuditSource } from "./support.js";
 
 export type TaskRow = typeof tasksTable.$inferSelect;
@@ -29,7 +30,7 @@ export interface TransitionTaskInput {
   readonly taskId: string;
   readonly toStatusId: string;
   readonly expectedRowVersion: number;
-  /** Kanban position in the target column; unchanged when omitted. */
+  /** 0-based index in the target column; unchanged when omitted. */
   readonly position?: number;
   /** Required by `reopen`; audited. */
   readonly reason?: string;
@@ -89,8 +90,17 @@ export async function transition(
 
     const { task } = existing;
     const edits = input.edits ?? {};
+    const position =
+      input.position === undefined
+        ? undefined
+        : await orderKeyAtIndex(tx, {
+            statusId: target.id,
+            taskId: task.id,
+            index: input.position,
+            current: target.id === task.statusId ? task.position : undefined,
+          });
     if (target.id === task.statusId) {
-      const positionChanged = input.position !== undefined && input.position !== task.position;
+      const positionChanged = position !== undefined && position !== task.position;
       if (!positionChanged && Object.keys(edits).length === 0) {
         return { task, command: null, changed: false };
       }
@@ -98,7 +108,7 @@ export async function transition(
         .update(tasksTable)
         .set({
           ...edits,
-          ...(positionChanged ? { position: input.position } : {}),
+          ...(positionChanged ? { position } : {}),
           updatedAt: new Date(),
         })
         .where(eq(tasksTable.id, task.id))
@@ -129,7 +139,7 @@ export async function transition(
         set: {
           ...edits,
           statusId: target.id,
-          ...(input.position !== undefined ? { position: input.position } : {}),
+          ...(position !== undefined ? { position } : {}),
           updatedAt: new Date(),
         },
       }),
