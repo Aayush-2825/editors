@@ -1,0 +1,78 @@
+import { fileURLToPath } from "node:url";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { Pool } from "pg";
+
+/** Folder holding the generated SQL migrations (works from `src/` and `dist/`). */
+export const MIGRATIONS_FOLDER = fileURLToPath(new URL("../drizzle", import.meta.url));
+
+/** Hosts a destructive reset may target: local machine or the dev docker service. */
+export const RESETTABLE_HOSTS: readonly string[] = ["localhost", "127.0.0.1", "::1", "postgres"];
+
+export class ResetRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ResetRefusedError";
+  }
+}
+
+export interface ResetGuardInput {
+  databaseUrl: string;
+  nodeEnv: string | undefined;
+  confirmed: boolean;
+}
+
+/**
+ * Throws unless a database wipe is clearly a local development action:
+ * not production, a local host, and an explicit `--yes`.
+ */
+export function assertResettable(input: ResetGuardInput): void {
+  if ((input.nodeEnv ?? "").toLowerCase() === "production") {
+    throw new ResetRefusedError("Refusing to reset a database when NODE_ENV=production.");
+  }
+
+  let host: string;
+  try {
+    host = new URL(input.databaseUrl).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  } catch {
+    throw new ResetRefusedError("DATABASE_URL is not a valid URL.");
+  }
+
+  if (!RESETTABLE_HOSTS.includes(host)) {
+    throw new ResetRefusedError(
+      `Refusing to reset database on host "${host}". Only ${RESETTABLE_HOSTS.join(", ")} are allowed.`,
+    );
+  }
+
+  if (!input.confirmed) {
+    throw new ResetRefusedError(
+      "Resetting drops every table and row. Re-run with --yes to confirm.",
+    );
+  }
+}
+
+/** Applies all pending migrations from `MIGRATIONS_FOLDER`. */
+export async function migrateDatabase(databaseUrl: string): Promise<void> {
+  const pool = new Pool({ connectionString: databaseUrl, max: 1 });
+  try {
+    await migrate(drizzle(pool), { migrationsFolder: MIGRATIONS_FOLDER });
+  } finally {
+    await pool.end();
+  }
+}
+
+/**
+ * Drops the `public` and `drizzle` schemas, recreates `public`, and re-applies
+ * every migration. Call `assertResettable` first.
+ */
+export async function resetDatabase(databaseUrl: string): Promise<void> {
+  const pool = new Pool({ connectionString: databaseUrl, max: 1 });
+  try {
+    await pool.query(
+      "DROP SCHEMA IF EXISTS public CASCADE; DROP SCHEMA IF EXISTS drizzle CASCADE; CREATE SCHEMA public;",
+    );
+  } finally {
+    await pool.end();
+  }
+  await migrateDatabase(databaseUrl);
+}

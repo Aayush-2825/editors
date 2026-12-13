@@ -21,7 +21,9 @@
     "db:studio": "drizzle-kit studio",
     "dev": "tsc --watch",
     "lint": "eslint .",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "db:migrate:run": "node --env-file-if-exists=../../.env dist/cli/migrate.js",
+    "db:reset": "node --env-file-if-exists=../../.env dist/cli/reset.js"
   },
   "dependencies": {
     "@repo/shared": "workspace:*",
