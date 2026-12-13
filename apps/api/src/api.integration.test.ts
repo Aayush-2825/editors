@@ -147,6 +147,19 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
     createdUserIds.push(signUpBody.user.id);
 
     const cookie = extractCookies(signUpRes.headers["set-cookie"]);
+
+    // Accepting an invitation requires a verified email: open the emailed link.
+    const verification = [...sentEmails].reverse().find(
+      (payload) => payload.type === "verification" && payload.to === email,
+    );
+    const link = new URL((verification as { url: string }).url);
+    const verifyRes = await app.inject({
+      method: "GET",
+      url: `${link.pathname}${link.search}`,
+      headers: { cookie },
+    });
+    expect(verifyRes.statusCode).toBe(302);
+
     if (cookie) {
       return { cookie, userId: signUpBody.user.id };
     }

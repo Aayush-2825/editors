@@ -1,4 +1,8 @@
-import { createAuth, createRedisClient } from "@repo/auth";
+import {
+  createAuth,
+  createRedisClient,
+  type SendAuthEmailFn,
+} from "@repo/auth";
 import {
   and,
   auditLogs,
@@ -59,7 +63,93 @@ describe("apps/api Invitation role & security integration tests", () => {
   let app: Awaited<ReturnType<typeof buildApiServer>>;
   let ownerUserId = "";
   let ownerCookies = "";
-  const sentEmails: Array<{ to: string; url?: string }> = [];
+  const sentEmails: Array<{ type: string; to: string; url?: string }> = [];
+
+  const captureEmail: SendAuthEmailFn = async (payload) => {
+    sentEmails.push({
+      type: payload.type,
+      to: payload.to,
+      url: "url" in payload ? payload.url : undefined,
+    });
+  };
+
+  async function signUp(email: string, name: string, callbackURL?: string) {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-up/email",
+      headers: { origin: "http://localhost:3000" },
+      payload: { email, password, name, callbackURL },
+    });
+    expect(res.statusCode).toBe(200);
+    return extractCookies(res.headers["set-cookie"]);
+  }
+
+  /** Opens the emailed link, expecting to be sent on to `redirectsTo`. `cookie` is the clicking browser's session, if it has one. */
+  async function followVerificationLink(
+    email: string,
+    cookie?: string,
+    redirectsTo = "/",
+  ) {
+    const link = [...sentEmails].reverse().find(
+      (e) => e.type === "verification" && e.to === email,
+    )?.url;
+    expect(link).toBeDefined();
+    const url = new URL(link!);
+    const res = await app.inject({
+      method: "GET",
+      url: `${url.pathname}${url.search}`,
+      headers: cookie ? { cookie } : {},
+    });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe(redirectsTo);
+    return extractCookies(res.headers["set-cookie"]);
+  }
+
+  async function signUpVerified(email: string, name: string) {
+    const cookie = await signUp(email, name);
+    await followVerificationLink(email, cookie);
+    return cookie;
+  }
+
+  function accept(invitationId: string, cookie: string) {
+    return app.inject({
+      method: "POST",
+      url: `/api/v1/invitations/${invitationId}/accept`,
+      headers: { cookie },
+      payload: {},
+    });
+  }
+
+  function signIn(email: string) {
+    return app.inject({
+      method: "POST",
+      url: "/api/auth/sign-in/email",
+      headers: { origin: "http://localhost:3000" },
+      payload: { email, password },
+    });
+  }
+
+  async function inviteEditor(email: string) {
+    createdUserEmails.push(email);
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/invitations",
+      headers: { cookie: ownerCookies, "x-workspace-slug": workspaceSlug },
+      payload: { email, role: "editor", employmentType: "in_house" },
+    });
+    expect(res.statusCode).toBe(201);
+    return res.json<{ invitation: { id: string } }>().invitation.id;
+  }
+
+  async function membershipsOf(email: string) {
+    return dbHandle.db
+      .select({ id: workspaceMembers.id })
+      .from(workspaceMembers)
+      .innerJoin(users, eq(workspaceMembers.userId, users.id))
+      .where(
+        and(eq(workspaceMembers.workspaceId, workspaceId), eq(users.email, email)),
+      );
+  }
 
   beforeAll(async () => {
     const auth = createAuth({
@@ -69,18 +159,14 @@ describe("apps/api Invitation role & security integration tests", () => {
       baseURL: "http://localhost:4000",
       appURL: "http://localhost:3000",
       rootDomain: "localhost",
-      sendEmail: async (payload) => {
-        sentEmails.push({ to: payload.to, url: "url" in payload ? payload.url : undefined });
-      },
+      sendEmail: captureEmail,
     });
 
     app = await buildApiServer({
       db: dbHandle.db,
       auth,
       domainConfig,
-      sendEmail: async (payload) => {
-        sentEmails.push({ to: payload.to, url: "url" in payload ? payload.url : undefined });
-      },
+      sendEmail: captureEmail,
       redis,
       rateLimitMax: 500,
       allowPublicSignUp: true,
@@ -188,6 +274,52 @@ describe("apps/api Invitation role & security integration tests", () => {
     await dbHandle.pool.end();
   });
 
+  it("refuses an unverified invitee with 403 EMAIL_UNVERIFIED, then accepts once verified", async () => {
+    const email = `inv-unverified-${runTag}@example.com`;
+    const invitationId = await inviteEditor(email);
+    const backToInvite = `/accept-invite?id=${invitationId}`;
+    const cookie = await signUp(email, "Unverified Invitee", backToInvite);
+
+    expect(
+      sentEmails.filter((e) => e.type === "verification" && e.to === email),
+    ).toHaveLength(1);
+
+    const refused = await accept(invitationId, cookie);
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json<{ code: string }>().code).toBe("EMAIL_UNVERIFIED");
+    expect(await membershipsOf(email)).toHaveLength(0);
+    const [pending] = await dbHandle.db
+      .select({ status: invitations.status })
+      .from(invitations)
+      .where(eq(invitations.id, invitationId));
+    expect(pending?.status).toBe("pending");
+
+    await followVerificationLink(email, cookie, backToInvite);
+
+    const accepted = await accept(invitationId, cookie);
+    expect(accepted.statusCode).toBe(200);
+    expect(await membershipsOf(email)).toHaveLength(1);
+    // Verifying from the browser that signed up keeps its password.
+    expect((await signIn(email)).statusCode).toBe(200);
+  });
+
+  it("strips a squatter's password and sessions when someone else opens the verification link", async () => {
+    const email = `inv-squatted-${runTag}@example.com`;
+    const invitationId = await inviteEditor(email);
+    const squatterCookie = await signUp(email, "Squatter");
+
+    // The mailbox owner opens the link in a browser with no session.
+    const ownerOfMailbox = await followVerificationLink(email);
+
+    // The squatter's still-unexpired session cookie stops working at once.
+    expect((await accept(invitationId, squatterCookie)).statusCode).toBe(401);
+    expect((await signIn(email)).statusCode).toBe(401);
+    expect(await membershipsOf(email)).toHaveLength(0);
+
+    expect((await accept(invitationId, ownerOfMailbox)).statusCode).toBe(200);
+    expect((await accept(invitationId, squatterCookie)).statusCode).toBe(401);
+  });
+
   it("accepts invitations for every invitable role with the exact invited role", async () => {
     const roles = [
       "agency_owner",
@@ -227,14 +359,7 @@ describe("apps/api Invitation role & security integration tests", () => {
         `http://${workspaceSlug}.localhost:3000/accept-invite?id=${createdBody.invitation.id}`,
       );
 
-      const signUpRes = await app.inject({
-        method: "POST",
-        url: "/api/auth/sign-up/email",
-        headers: { origin: "http://localhost:3000" },
-        payload: { email, password, name: `User ${role}` },
-      });
-      expect(signUpRes.statusCode).toBe(200);
-      const userCookies = extractCookies(signUpRes.headers["set-cookie"]);
+      const userCookies = await signUpVerified(email, `User ${role}`);
 
       const acceptRes = await app.inject({
         method: "POST",
@@ -339,14 +464,7 @@ describe("apps/api Invitation role & security integration tests", () => {
     const firstInvId =
       firstCreate.json<{ invitation: { id: string } }>().invitation.id;
 
-    const signUpRes = await app.inject({
-      method: "POST",
-      url: "/api/auth/sign-up/email",
-      headers: { origin: "http://localhost:3000" },
-      payload: { email: existingEmail, password, name: "Existing User" },
-    });
-    expect(signUpRes.statusCode).toBe(200);
-    const existingCookies = extractCookies(signUpRes.headers["set-cookie"]);
+    const existingCookies = await signUpVerified(existingEmail, "Existing User");
 
     const firstAccept = await app.inject({
       method: "POST",
@@ -469,14 +587,7 @@ describe("apps/api Invitation role & security integration tests", () => {
     const reuseInvId =
       createReuse.json<{ invitation: { id: string } }>().invitation.id;
 
-    const signUpReuse = await app.inject({
-      method: "POST",
-      url: "/api/auth/sign-up/email",
-      headers: { origin: "http://localhost:3000" },
-      payload: { email: reuseEmail, password, name: "Reuse User" },
-    });
-    expect(signUpReuse.statusCode).toBe(200);
-    const reuseCookies = extractCookies(signUpReuse.headers["set-cookie"]);
+    const reuseCookies = await signUpVerified(reuseEmail, "Reuse User");
 
     const firstAccept = await app.inject({
       method: "POST",
@@ -509,14 +620,7 @@ describe("apps/api Invitation role & security integration tests", () => {
       inviterId: ownerUserId,
     });
 
-    const signUpExpired = await app.inject({
-      method: "POST",
-      url: "/api/auth/sign-up/email",
-      headers: { origin: "http://localhost:3000" },
-      payload: { email: expiredEmail, password, name: "Expired User" },
-    });
-    expect(signUpExpired.statusCode).toBe(200);
-    const expiredCookies = extractCookies(signUpExpired.headers["set-cookie"]);
+    const expiredCookies = await signUpVerified(expiredEmail, "Expired User");
 
     await dbHandle.db
       .update(invitations)
@@ -563,14 +667,7 @@ describe("apps/api Invitation role & security integration tests", () => {
       },
     ]);
 
-    const signUpRes = await app.inject({
-      method: "POST",
-      url: "/api/auth/sign-up/email",
-      headers: { origin: "http://localhost:3000" },
-      payload: { email: multiEmail, password, name: "Multi Invite" },
-    });
-    expect(signUpRes.statusCode).toBe(200);
-    const multiCookies = extractCookies(signUpRes.headers["set-cookie"]);
+    const multiCookies = await signUpVerified(multiEmail, "Multi Invite");
 
     const acceptRes = await app.inject({
       method: "POST",
@@ -642,14 +739,7 @@ describe("apps/api Invitation role & security integration tests", () => {
       inviterId: ownerUserId,
     });
 
-    const signUpRes = await app.inject({
-      method: "POST",
-      url: "/api/auth/sign-up/email",
-      headers: { origin: "http://localhost:3000" },
-      payload: { email: soloOwnerEmail, password, name: "Solo Owner" },
-    });
-    expect(signUpRes.statusCode).toBe(200);
-    const soloCookies = extractCookies(signUpRes.headers["set-cookie"]);
+    const soloCookies = await signUpVerified(soloOwnerEmail, "Solo Owner");
 
     const [soloUser] = await dbHandle.db
       .select({ id: users.id })
@@ -712,14 +802,7 @@ describe("apps/api Invitation role & security integration tests", () => {
       expect(createInv.statusCode).toBe(201);
       const invId = createInv.json<{ invitation: { id: string } }>().invitation.id;
 
-      const signUp = await app.inject({
-        method: "POST",
-        url: "/api/auth/sign-up/email",
-        headers: { origin: "http://localhost:3000" },
-        payload: { email, password, name: `WL ${role}` },
-      });
-      expect(signUp.statusCode).toBe(200);
-      const userCookies = extractCookies(signUp.headers["set-cookie"]);
+      const userCookies = await signUpVerified(email, `WL ${role}`);
 
       const accept = await app.inject({
         method: "POST",
