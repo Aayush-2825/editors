@@ -6,6 +6,7 @@ import {
   users,
   videoAssets,
   workspaceMembers,
+  workspaces,
 } from "@repo/db/testing";
 import type { InjectOptions } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -264,6 +265,39 @@ describe("billing, payouts and platform routes", () => {
       payload: { targetSlug: "studio-b" },
     });
     expect(response.statusCode, response.body).toBe(403);
+  });
+
+  it("lists the session user's memberships, whatever user id the request names", async () => {
+    const [other] = await handle.db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.id, "member-b"));
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/v1/me?userId=${other!.userId}`,
+      headers: { cookie, "x-user-id": other!.userId },
+      payload: { userId: other!.userId },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    const { memberships } = response.json() as { memberships: { workspaceId: string }[] };
+    expect(memberships.map((m) => m.workspaceId)).toEqual(["a"]);
+  });
+
+  it("provisions no workspace for an anonymous caller or a workspace owner", async () => {
+    const before = await handle.db.select().from(workspaces);
+    for (const [headers, status] of [
+      [{}, 401],
+      [{ cookie }, 403],
+    ] as const) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/platform/workspaces",
+        headers,
+        payload: { name: "Nimbus", slug: "nimbus", ownerEmail: "owner@nimbus.test", ownerName: "Ro" },
+      });
+      expect(response.statusCode, response.body).toBe(status);
+    }
+    expect(await handle.db.select().from(workspaces)).toEqual(before);
   });
 
   it("keeps platform routes to platform admins, who see metadata and counts", async () => {

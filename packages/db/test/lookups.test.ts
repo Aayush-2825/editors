@@ -194,13 +194,16 @@ describe("provisionWorkspace", () => {
     expect((await listMembershipsForUser(db, "u1")).map((m) => m.workspaceId).sort()).toEqual(["a", "new"]);
   });
 
-  it("leaves no workspace behind when the work fails", async () => {
+  it("leaves no workspace or rows behind when the work fails part way", async () => {
     const { db } = database.handle;
+    const before = await listMembershipsForUser(db, "u1");
     await expect(
-      provisionWorkspace(db, { id: "half", name: "Half", slug: "half" }, async () => {
+      provisionWorkspace(db, { id: "half", name: "Half", slug: "half" }, async (tx) => {
+        await tx.insert(workspaceMembers).values({ ...member, id: "m-half" });
         throw new Error("boom");
       }),
     ).rejects.toThrow("boom");
+    expect(await listMembershipsForUser(db, "u1")).toEqual(before);
     expect(await findWorkspaceBySlug(db, "half")).toBeNull();
   });
 });
