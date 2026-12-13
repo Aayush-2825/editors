@@ -27,6 +27,8 @@ import {
   canUserAccessChatChannel,
   type ChatChannelAccessTarget,
   type Database,
+  createRepository,
+  type ScopedRepository,
 } from "@repo/db";
 import {
   canAccessWorkspaceChat,
@@ -68,14 +70,14 @@ const CHAT_ROLES: readonly WorkspaceRole[] = [
 ];
 
 const requireChatChannelAccess = async (
-  db: Database,
+  repo: ScopedRepository,
   userId: string,
   context: { role: WorkspaceRole | null | undefined; isPlatformAdmin: boolean },
   channel: ChatChannelAccessTarget,
 ) => {
   if (
     !(await canUserAccessChatChannel(
-      db,
+      repo,
       {
         userId,
         role: context.role,
@@ -89,12 +91,12 @@ const requireChatChannelAccess = async (
 };
 
 const requireMessageChannelAccess = async (
-  db: Database,
+  repo: ScopedRepository,
   userId: string,
   context: { workspaceId: string; role: WorkspaceRole | null | undefined; isPlatformAdmin: boolean },
   channelId: string,
 ) => {
-  const [channel] = await db
+  const [channel] = await repo
     .select()
     .from(channels)
     .where(
@@ -107,10 +109,12 @@ const requireMessageChannelAccess = async (
   if (!channel) {
     throw new ApiHttpError(404, "CHANNEL_NOT_FOUND", "Channel not found.");
   }
-  await requireChatChannelAccess(db, userId, context, channel);
+  await requireChatChannelAccess(repo, userId, context, channel);
 };
 
 export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
   return async (app) => {
     const publishChatEvent = async (event: ChatServerEvent) => {
       if (!deps.publishChatEvent) return;
@@ -131,12 +135,13 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, CHAT_ROLES);
       if (!canAccessWorkspaceChat(ctx.role) && !ctx.isPlatformAdmin) {
         throw new ApiHttpError(403, "FORBIDDEN", "Chat access denied.");
       }
 
-      let rows = await deps.db
+      let rows = await repo
         .select()
         .from(channels)
         .where(
@@ -149,7 +154,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
 
       if (rows.length === 0) {
         const defaultId = generateId();
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(channels)
           .values({
             id: defaultId,
@@ -166,7 +171,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
       for (const channel of rows) {
         if (
           await canUserAccessChatChannel(
-            deps.db,
+            repo,
             {
               userId: actor.userId,
               role: ctx.role,
@@ -181,7 +186,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
 
       const unreadByChannel = new Map<string, number>();
       if (visible.length > 0) {
-        const unreadRows = await deps.db
+        const unreadRows = await repo
           .select({
             channelId: messages.channelId,
             unreadCount: sql<number>`count(*)::int`,
@@ -231,6 +236,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, CHAT_ROLES);
 
         const body = request.body;
@@ -243,7 +249,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
         }
 
         if (body.projectId) {
-          const [proj] = await deps.db
+          const [proj] = await repo
             .select({ id: projects.id })
             .from(projects)
             .where(
@@ -258,7 +264,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           }
         }
 
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(channels)
           .values({
             id: generateId(),
@@ -290,6 +296,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, CHAT_ROLES);
 
         const { recipientUserId } = request.body;
@@ -297,7 +304,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           throw new ApiHttpError(400, "INVALID_RECIPIENT", "Cannot DM yourself.");
         }
 
-        const [recipient] = await deps.db
+        const [recipient] = await repo
           .select({
             memberId: workspaceMembers.id,
             userId: workspaceMembers.userId,
@@ -318,7 +325,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Recipient not in workspace.");
         }
 
-        const [senderMember] = await deps.db
+        const [senderMember] = await repo
           .select({ id: workspaceMembers.id })
           .from(workspaceMembers)
           .where(
@@ -331,11 +338,11 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
 
         let shareActiveProject = false;
         if (senderMember) {
-          const senderProj = await deps.db
+          const senderProj = await repo
             .select({ projectId: projectMemberAssignments.projectId })
             .from(projectMemberAssignments)
             .where(eq(projectMemberAssignments.memberId, senderMember.id));
-          const recipProj = await deps.db
+          const recipProj = await repo
             .select({ projectId: projectMemberAssignments.projectId })
             .from(projectMemberAssignments)
             .where(eq(projectMemberAssignments.memberId, recipient.memberId));
@@ -352,7 +359,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
         }
 
         // Reuse existing DM channel if one already exists between the two users
-        const existingDms = await deps.db
+        const existingDms = await repo
           .select()
           .from(channels)
           .where(
@@ -363,7 +370,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           );
 
         for (const dm of existingDms) {
-          const mems = await deps.db
+          const mems = await repo
             .select({ userId: channelMembers.userId })
             .from(channelMembers)
             .where(eq(channelMembers.channelId, dm.id));
@@ -374,7 +381,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
         }
 
         const channelId = generateId();
-        const created = await deps.db.transaction(async (tx) => {
+        const created = await repo.transaction(async (tx) => {
           const [ch] = await tx
             .insert(channels)
             .values({
@@ -439,9 +446,10 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, CHAT_ROLES);
 
-        const [chan] = await deps.db
+        const [chan] = await repo
           .select()
           .from(channels)
           .where(
@@ -456,7 +464,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           throw new ApiHttpError(404, "CHANNEL_NOT_FOUND", "Channel not found.");
         }
 
-        await requireChatChannelAccess(deps.db, actor.userId, ctx, chan);
+        await requireChatChannelAccess(repo, actor.userId, ctx, chan);
 
         const conditions = [
           eq(messages.channelId, chan.id),
@@ -480,7 +488,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           );
         }
 
-        const rows = await deps.db
+        const rows = await repo
           .select({
             id: messages.id,
             channelId: messages.channelId,
@@ -504,7 +512,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
         const messageIds = pageRows.map((r) => r.id);
         const reactionRows =
           messageIds.length > 0
-            ? await deps.db
+            ? await repo
                 .select({
                   messageId: messageReactions.messageId,
                   userId: messageReactions.userId,
@@ -536,7 +544,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
         const replyCountByParent = new Map<string, number>();
         const parentIds = pageRows.map((r) => r.id);
         if (parentIds.length > 0) {
-          const replyRows = await deps.db
+          const replyRows = await repo
             .select({
               threadParentId: messages.threadParentId,
               replyCount: sql<number>`count(*)::int`,
@@ -604,9 +612,10 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, CHAT_ROLES);
 
-        const [chan] = await deps.db
+        const [chan] = await repo
           .select()
           .from(channels)
           .where(
@@ -619,10 +628,10 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
         if (!chan) {
           throw new ApiHttpError(404, "CHANNEL_NOT_FOUND", "Channel not found.");
         }
-        await requireChatChannelAccess(deps.db, actor.userId, ctx, chan);
+        await requireChatChannelAccess(repo, actor.userId, ctx, chan);
 
         const now = new Date();
-        await deps.db
+        await repo
           .insert(channelMembers)
           .values({
             id: generateId(),
@@ -656,9 +665,10 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, CHAT_ROLES);
 
-        const [chan] = await deps.db
+        const [chan] = await repo
           .select()
           .from(channels)
           .where(
@@ -673,10 +683,10 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           throw new ApiHttpError(404, "CHANNEL_NOT_FOUND", "Channel not found.");
         }
 
-        await requireChatChannelAccess(deps.db, actor.userId, ctx, chan);
+        await requireChatChannelAccess(repo, actor.userId, ctx, chan);
 
         if (request.body.threadParentId) {
-          const [parent] = await deps.db
+          const [parent] = await repo
             .select({ id: messages.id })
             .from(messages)
             .where(
@@ -697,7 +707,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           }
         }
 
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(messages)
           .values({
             id: generateId(),
@@ -715,7 +725,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
 
         // Notify DM recipients or @mentioned workspace members
         if (chan.kind === "dm") {
-          const peers = await deps.db
+          const peers = await repo
             .select({
               userId: channelMembers.userId,
               email: users.email,
@@ -739,7 +749,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
             });
           }
         } else if (request.body.body.includes("@")) {
-          const members = await deps.db
+          const members = await repo
             .select({
               userId: workspaceMembers.userId,
               role: workspaceMembers.role,
@@ -807,9 +817,10 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, CHAT_ROLES);
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select()
           .from(messages)
           .where(
@@ -824,7 +835,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           throw new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
         }
         await requireMessageChannelAccess(
-          deps.db,
+          repo,
           actor.userId,
           ctx,
           existing.channelId,
@@ -833,7 +844,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           throw new ApiHttpError(403, "FORBIDDEN", "You can only edit your own messages.");
         }
 
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(messages)
           .set({
             body: request.body.body,
@@ -874,9 +885,10 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, CHAT_ROLES);
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select()
           .from(messages)
           .where(
@@ -891,7 +903,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           throw new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
         }
         await requireMessageChannelAccess(
-          deps.db,
+          repo,
           actor.userId,
           ctx,
           existing.channelId,
@@ -907,7 +919,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
         }
 
         const deletedAt = new Date();
-        await deps.db
+        await repo
           .update(messages)
           .set({ deletedAt, updatedAt: deletedAt })
           .where(eq(messages.id, existing.id));
@@ -940,9 +952,10 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, CHAT_ROLES);
 
-        const [existingMsg] = await deps.db
+        const [existingMsg] = await repo
           .select({ id: messages.id, channelId: messages.channelId })
           .from(messages)
           .where(
@@ -957,13 +970,13 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           throw new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
         }
         await requireMessageChannelAccess(
-          deps.db,
+          repo,
           actor.userId,
           ctx,
           existingMsg.channelId,
         );
 
-        const [existingReaction] = await deps.db
+        const [existingReaction] = await repo
           .select({ id: messageReactions.id })
           .from(messageReactions)
           .where(
@@ -976,7 +989,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           .limit(1);
 
         if (existingReaction) {
-          await deps.db
+          await repo
             .delete(messageReactions)
             .where(eq(messageReactions.id, existingReaction.id));
           await publishChatEvent({
@@ -989,7 +1002,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           return { added: false, emoji: request.body.emoji };
         }
 
-        await deps.db.insert(messageReactions).values({
+        await repo.insert(messageReactions).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           messageId: existingMsg.id,
@@ -1023,6 +1036,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, CHAT_ROLES);
         if (!canPinMessages(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(
@@ -1032,7 +1046,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           );
         }
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select({ channelId: messages.channelId })
           .from(messages)
           .where(
@@ -1047,13 +1061,13 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           throw new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
         }
         await requireMessageChannelAccess(
-          deps.db,
+          repo,
           actor.userId,
           ctx,
           existing.channelId,
         );
 
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(messages)
           .set({
             isPinned: request.body.pinned,

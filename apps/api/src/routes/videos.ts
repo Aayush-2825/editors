@@ -26,6 +26,7 @@ import {
   videoVersions,
   workspaces,
   type Database,
+  type ScopedRepository,
 } from "@repo/db";
 import {
   canDeleteVideoAsset,
@@ -50,6 +51,7 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
   getClientIp,
@@ -90,10 +92,11 @@ function requireStorage(storage?: StorageClient): StorageClient {
 
 export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod {
   async function assertVersionAccess(
+    repo: ScopedRepository,
     ctx: NonNullable<Awaited<ReturnType<typeof resolveVerifiedTenantContext>>>,
     versionId: string,
   ) {
-    const [row] = await deps.db
+    const [row] = await repo
       .select({
         version: videoVersions,
         asset: videoAssets,
@@ -133,6 +136,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
     return row;
   }
 
+  const repository = createRepository(deps.db);
+
   return async (app) => {
     app.get(
       "/api/v1/workspace/projects/:projectId/videos",
@@ -149,9 +154,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, WORKSPACE_ROLES);
 
-        const [project] = await deps.db
+        const [project] = await repo
           .select()
           .from(projects)
           .where(
@@ -182,7 +188,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           assetConditions.push(eq(videoAssets.isClientVisible, true));
         }
 
-        const assets = await deps.db
+        const assets = await repo
           .select()
           .from(videoAssets)
           .where(and(...assetConditions))
@@ -196,7 +202,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           versionConditions.push(eq(videoVersions.isClientVisible, true));
         }
 
-        const versions = await deps.db
+        const versions = await repo
           .select()
           .from(videoVersions)
           .where(and(...versionConditions))
@@ -237,11 +243,12 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, WORKSPACE_ROLES);
 
         const storage = requireStorage(deps.storage);
 
-        const [project] = await deps.db
+        const [project] = await repo
           .select()
           .from(projects)
           .where(
@@ -279,7 +286,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           assetConditions.push(eq(videoAssets.isClientVisible, true));
         }
 
-        const assets = await deps.db
+        const assets = await repo
           .select()
           .from(videoAssets)
           .where(and(...assetConditions))
@@ -297,7 +304,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           versionConditions.push(eq(videoVersions.isClientVisible, true));
         }
 
-        const versions = await deps.db
+        const versions = await repo
           .select()
           .from(videoVersions)
           .where(and(...versionConditions))
@@ -356,6 +363,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (
@@ -377,7 +385,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const storage = requireStorage(deps.storage);
         const body = request.body;
 
-        const [project] = await deps.db
+        const [project] = await repo
           .select({ id: projects.id })
           .from(projects)
           .where(
@@ -392,7 +400,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
         }
 
-        const reservation = await deps.db.transaction(async (tx) => {
+        const reservation = await repo.transaction(async (tx) => {
           const [ws] = await tx
             .select({ planConfig: workspaces.planConfig })
             .from(workspaces)
@@ -490,6 +498,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
             nextVersionNumber = (maxVer?.maxV ?? 0) + 1;
           } else {
+            await assertInWorkspace(tx, "task", body.taskId);
             assetId = generateId();
             await tx.insert(videoAssets).values({
               id: assetId,
@@ -598,10 +607,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         const storage = requireStorage(deps.storage);
-        const [reservation] = await deps.db
+        const [reservation] = await repo
           .select()
           .from(uploadReservations)
           .where(
@@ -653,10 +663,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         const storage = requireStorage(deps.storage);
-        const [reservation] = await deps.db
+        const [reservation] = await repo
           .select()
           .from(uploadReservations)
           .where(
@@ -686,7 +697,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const actualBytes =
           head.contentLength > 0 ? head.contentLength : reservation.reservedBytes;
 
-        const [version] = await deps.db
+        const [version] = await repo
           .select({ versionNumber: videoVersions.versionNumber })
           .from(videoVersions)
           .where(eq(videoVersions.id, reservation.versionId))
@@ -703,7 +714,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         );
         const nextTranscodeStatus = isVideoFile ? "queued" : "ready";
 
-        await deps.db.transaction(async (tx) => {
+        await repo.transaction(async (tx) => {
           await tx
             .update(uploadReservations)
             .set({
@@ -778,10 +789,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         const storage = requireStorage(deps.storage);
-        const [reservation] = await deps.db
+        const [reservation] = await repo
           .select()
           .from(uploadReservations)
           .where(
@@ -806,12 +818,12 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           reservation.uploadId,
         );
 
-        await deps.db
+        await repo
           .update(uploadReservations)
           .set({ status: "aborted", updatedAt: new Date() })
           .where(eq(uploadReservations.id, reservation.id));
 
-        await deps.db
+        await repo
           .update(videoVersions)
           .set({ transcodeStatus: "failed", transcodeError: "Upload aborted", updatedAt: new Date() })
           .where(eq(videoVersions.id, reservation.versionId));
@@ -836,6 +848,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
@@ -846,7 +859,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           );
         }
 
-        const [version] = await deps.db
+        const [version] = await repo
           .select()
           .from(videoVersions)
           .where(
@@ -861,7 +874,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
         }
 
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(videoVersions)
           .set({
             isClientVisible: request.body.isClientVisible,
@@ -871,7 +884,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           .returning();
 
         if (request.body.isClientVisible) {
-          await deps.db
+          await repo
             .update(videoAssets)
             .set({ isClientVisible: true, updatedAt: new Date() })
             .where(eq(videoAssets.id, version.assetId));
@@ -896,11 +909,12 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, WORKSPACE_ROLES);
 
-        const row = await assertVersionAccess(ctx, request.params.versionId);
+        const row = await assertVersionAccess(repo, ctx, request.params.versionId);
 
-        const allVersions = await deps.db
+        const allVersions = await repo
           .select()
           .from(videoVersions)
           .where(
@@ -923,7 +937,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           commentConditions.push(eq(videoComments.visibility, "client"));
         }
 
-        const comments = await deps.db
+        const comments = await repo
           .select({
             id: videoComments.id,
             versionId: videoComments.versionId,
@@ -943,7 +957,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           .where(and(...commentConditions))
           .orderBy(asc(videoComments.timestampMs), asc(videoComments.createdAt));
 
-        const allAnnotations = await deps.db
+        const allAnnotations = await repo
           .select()
           .from(videoAnnotations)
           .where(
@@ -962,7 +976,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
               )
             : allAnnotations;
 
-        const approvals = await deps.db
+        const approvals = await repo
           .select()
           .from(videoApprovals)
           .where(
@@ -1014,10 +1028,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, WORKSPACE_ROLES);
 
         const storage = requireStorage(deps.storage);
-        const row = await assertVersionAccess(ctx, request.params.versionId);
+        const row = await assertVersionAccess(repo, ctx, request.params.versionId);
         if (
           ctx.role === "client_reviewer" &&
           !row.version.clientDownloadEnabled
@@ -1056,14 +1071,15 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, [
           "platform_admin",
           "agency_owner",
           "project_manager",
         ]);
 
-        const row = await assertVersionAccess(ctx, request.params.versionId);
-        const [updated] = await deps.db
+        const row = await assertVersionAccess(repo, ctx, request.params.versionId);
+        const [updated] = await repo
           .update(videoVersions)
           .set({ clientDownloadEnabled: request.body.clientDownloadEnabled })
           .where(
@@ -1093,10 +1109,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, WORKSPACE_ROLES);
 
         const storage = requireStorage(deps.storage);
-        const row = await assertVersionAccess(ctx, request.params.versionId);
+        const row = await assertVersionAccess(repo, ctx, request.params.versionId);
 
         if (!row.version.hlsMasterKey) {
           throw new ApiHttpError(
@@ -1137,10 +1154,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, WORKSPACE_ROLES);
 
         const storage = requireStorage(deps.storage);
-        const row = await assertVersionAccess(ctx, request.params.versionId);
+        const row = await assertVersionAccess(repo, ctx, request.params.versionId);
         const prefix = buildPreviewPrefix(
           ctx.workspaceId,
           row.asset.id,
@@ -1175,10 +1193,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, WORKSPACE_ROLES);
 
         const storage = requireStorage(deps.storage);
-        const row = await assertVersionAccess(ctx, request.params.versionId);
+        const row = await assertVersionAccess(repo, ctx, request.params.versionId);
         if (!row.version.vttSpriteKey) {
           throw new ApiHttpError(404, "VTT_NOT_FOUND", "Thumbnail sprites not ready.");
         }
@@ -1214,14 +1233,32 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
-        const row = await assertVersionAccess(ctx, request.params.versionId);
+        const row = await assertVersionAccess(repo, ctx, request.params.versionId);
         const visibility =
           ctx.role === "client_reviewer" ? "client" : request.body.visibility;
 
         const commentId = generateId();
-        const [comment] = await deps.db
+        if (request.body.parentId) {
+          const [parent] = await repo
+            .select({ visibility: videoComments.visibility })
+            .from(videoComments)
+            .where(
+              and(
+                eq(videoComments.id, request.body.parentId),
+                eq(videoComments.versionId, row.version.id),
+              ),
+            )
+            .limit(1);
+          // A client cannot see internal comments, so cannot reply to one.
+          if (!parent || (ctx.role === "client_reviewer" && parent.visibility !== "client")) {
+            throw new ApiHttpError(404, "COMMENT_NOT_FOUND", "Parent comment not found.");
+          }
+        }
+
+        const [comment] = await repo
           .insert(videoComments)
           .values({
             id: commentId,
@@ -1238,7 +1275,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
         let annotation = null;
         if (request.body.annotation) {
-          const [ann] = await deps.db
+          const [ann] = await repo
             .insert(videoAnnotations)
             .values({
               id: generateId(),
@@ -1264,10 +1301,12 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           reviewerRecipients.add(row.asset.createdById);
         }
         for (const userId of reviewerRecipients) {
-          const [recipient] = await deps.db
+          // users is global, so read it through the asset that named this person.
+          const [recipient] = await repo
             .select({ id: users.id, name: users.name, email: users.email })
-            .from(users)
-            .where(eq(users.id, userId))
+            .from(videoAssets)
+            .innerJoin(users, eq(users.id, userId))
+            .where(eq(videoAssets.id, row.asset.id))
             .limit(1);
           if (!recipient) continue;
           await deps.notificationService?.notify({
@@ -1303,10 +1342,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
-        const row = await assertVersionAccess(ctx, request.params.versionId);
-        const [approval] = await deps.db
+        const row = await assertVersionAccess(repo, ctx, request.params.versionId);
+        const [approval] = await repo
           .insert(videoApprovals)
           .values({
             id: generateId(),
@@ -1319,7 +1359,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           })
           .returning();
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
@@ -1348,12 +1388,12 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
           if (actorMayMoveTask) {
             const statuses = await ensureWorkspaceWorkflowStatuses(
-              createRepository(deps.db).scoped(ctx),
+              repo,
             );
             const targetStatus = statuses.find(
               (status) => status.systemCategory === targetCategory,
             );
-            const [linkedTask] = await deps.db
+            const [linkedTask] = await repo
               .select({
                 id: tasks.id,
                 statusId: tasks.statusId,
@@ -1386,7 +1426,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
                 ctx.isPlatformAdmin || ctx.role === "client_reviewer",
               )
             ) {
-              await deps.db
+              await repo
                 .update(tasks)
                 .set({
                   statusId: targetStatus.id,
@@ -1394,7 +1434,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
                 })
                 .where(eq(tasks.id, linkedTask.id));
 
-              await deps.db.insert(auditLogs).values({
+              await repo.insert(auditLogs).values({
                 id: generateId(),
                 workspaceId: ctx.workspaceId,
                 actorUserId: actor.userId,
@@ -1422,10 +1462,12 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           reviewRecipients.add(row.asset.createdById);
         }
         for (const userId of reviewRecipients) {
-          const [recipient] = await deps.db
+          // users is global, so read it through the asset that named this person.
+          const [recipient] = await repo
             .select({ id: users.id, name: users.name, email: users.email })
-            .from(users)
-            .where(eq(users.id, userId))
+            .from(videoAssets)
+            .innerJoin(users, eq(users.id, userId))
+            .where(eq(videoAssets.id, row.asset.id))
             .limit(1);
           if (!recipient) continue;
           await deps.notificationService?.notify({
@@ -1466,9 +1508,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
-        const [asset] = await deps.db
+        const [asset] = await repo
           .select()
           .from(videoAssets)
           .where(
@@ -1498,7 +1541,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           );
         }
 
-        const versions = await deps.db
+        const versions = await repo
           .select({
             originalObjectKey: videoVersions.originalObjectKey,
             hlsMasterKey: videoVersions.hlsMasterKey,
@@ -1530,7 +1573,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           }
         }
 
-        await deps.db
+        await repo
           .delete(videoAssets)
           .where(
             and(
@@ -1539,7 +1582,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             ),
           );
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
@@ -1570,9 +1613,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
-        const [row] = await deps.db
+        const [row] = await repo
           .select({
             version: videoVersions,
             assetProjectId: videoAssets.projectId,
@@ -1621,7 +1665,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           }
         }
 
-        const siblingVersions = await deps.db
+        const siblingVersions = await repo
           .select({ id: videoVersions.id })
           .from(videoVersions)
           .where(
@@ -1633,7 +1677,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
         let assetDeleted = false;
         if (siblingVersions.length <= 1) {
-          await deps.db
+          await repo
             .delete(videoAssets)
             .where(
               and(
@@ -1643,7 +1687,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             );
           assetDeleted = true;
         } else {
-          await deps.db
+          await repo
             .delete(videoVersions)
             .where(
               and(
@@ -1653,7 +1697,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             );
         }
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,

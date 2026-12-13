@@ -1,6 +1,6 @@
 import { canAccessChatChannel, type WorkspaceRole } from "@repo/shared";
 import { and, eq } from "drizzle-orm";
-import type { Database } from "./client.js";
+import type { ScopedRepository } from "./repository/scoped.js";
 import {
   channelMembers,
   projectMemberAssignments,
@@ -22,7 +22,7 @@ export interface ChatChannelAccessTarget {
 }
 
 export const canUserAccessChatChannel = async (
-  db: Database,
+  repo: ScopedRepository,
   actor: ChatChannelAccessActor,
   channel: ChatChannelAccessTarget,
 ): Promise<boolean> => {
@@ -35,7 +35,7 @@ export const canUserAccessChatChannel = async (
   }
 
   if (channel.kind === "dm") {
-    const [membership] = await db
+    const [membership] = await repo
       .select({ id: channelMembers.id })
       .from(channelMembers)
       .where(
@@ -67,7 +67,7 @@ export const canUserAccessChatChannel = async (
     return true;
   }
 
-  const [workspaceMember] = await db
+  const [workspaceMember] = await repo
     .select({ id: workspaceMembers.id })
     .from(workspaceMembers)
     .where(
@@ -79,7 +79,7 @@ export const canUserAccessChatChannel = async (
     .limit(1);
   if (!workspaceMember) return false;
 
-  const [assignment] = await db
+  const [assignment] = await repo
     .select({ id: projectMemberAssignments.id })
     .from(projectMemberAssignments)
     .where(
@@ -92,7 +92,7 @@ export const canUserAccessChatChannel = async (
     .limit(1);
   if (assignment) return true;
 
-  const [assignedTask] = await db
+  const [assignedTask] = await repo
     .select({ id: tasks.id })
     .from(tasks)
     .where(

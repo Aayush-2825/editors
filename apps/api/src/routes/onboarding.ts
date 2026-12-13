@@ -9,6 +9,7 @@ import {
   gte,
   type Database,
 } from "@repo/db";
+import { createGlobalRepo } from "@repo/db/global";
 import {
   accessRequestStatusSchema,
   createAccessRequestSchema,
@@ -33,6 +34,8 @@ const DUPLICATE_WINDOW_MS = 24 * 60 * 60 * 1000;
 export function createOnboardingRoutes(
   deps: OnboardingRoutesDeps,
 ): FastifyPluginAsyncZod {
+  const globalRepo = createGlobalRepo(deps.db);
+
   return async (app) => {
     app.post(
       "/api/v1/public/access-requests",
@@ -56,7 +59,7 @@ export function createOnboardingRoutes(
         }
 
         const since = new Date(Date.now() - DUPLICATE_WINDOW_MS);
-        const [duplicate] = await deps.db
+        const [duplicate] = await globalRepo
           .select({ id: accessRequests.id })
           .from(accessRequests)
           .where(
@@ -72,7 +75,7 @@ export function createOnboardingRoutes(
           return reply.status(202).send({ ok: true, duplicate: true });
         }
 
-        await deps.db.insert(accessRequests).values({
+        await globalRepo.insert(accessRequests).values({
           id: generateId(),
           name: body.name,
           email: body.email,
@@ -101,7 +104,7 @@ export function createOnboardingRoutes(
         const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
         requirePlatformAdmin(actor);
 
-        const rows = await deps.db
+        const rows = await globalRepo
           .select()
           .from(accessRequests)
           .where(
@@ -128,7 +131,7 @@ export function createOnboardingRoutes(
         const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
         requirePlatformAdmin(actor);
 
-        const [existing] = await deps.db
+        const [existing] = await globalRepo
           .select()
           .from(accessRequests)
           .where(eq(accessRequests.id, request.params.requestId))
@@ -141,7 +144,7 @@ export function createOnboardingRoutes(
           );
         }
 
-        const [updated] = await deps.db
+        const [updated] = await globalRepo
           .update(accessRequests)
           .set({
             status: request.body.status,
@@ -164,7 +167,7 @@ export function createOnboardingRoutes(
           );
         }
 
-        await deps.db.insert(auditLogs).values({
+        await globalRepo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: updated.workspaceId,
           actorUserId: actor.userId,

@@ -1,8 +1,21 @@
 import { createAuth } from "@repo/auth";
 import {
+  channels,
+  clientProjectAccess,
+  clients,
   createDb,
   eq,
   guideReads,
+  invitations,
+  messageReactions,
+  messages,
+  notifications,
+  scriptComments,
+  scripts,
+  shareLinks,
+  videoApprovals,
+  videoComments,
+  videoVersions,
   projectFolders,
   projects,
   resetDatabase,
@@ -17,13 +30,14 @@ import {
   type DbClientHandle,
 } from "@repo/db/testing";
 import type { FastifyInstance, InjectOptions } from "fastify";
+import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
 
 /**
  * Signed in as the owner of workspace A, every id belonging to workspace B must
- * behave as if it did not exist (ARCHITECTURE §5.3). Covers the A2.2a routes.
+ * behave as if it did not exist (ARCHITECTURE §5.3). Covers the A2.2 routes.
  */
 const serverUrl =
   process.env.DATABASE_URL ??
@@ -95,6 +109,60 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     fileName: "luts.zip",
     url: "https://files.starship.test/luts.zip",
   });
+  await db.insert(clients).values({ id: `client-${ws}`, workspaceId: ws, name: `${mark} client` });
+  await db.insert(videoVersions).values({
+    id: `version-${ws}`,
+    workspaceId: ws,
+    assetId: `asset-${ws}`,
+    versionNumber: 1,
+    originalObjectKey: `${ws}/cut.mp4`,
+    isClientVisible: true,
+  });
+  await db.insert(videoComments).values(
+    (["client", "internal"] as const).map((visibility) => ({
+      id: `comment-${ws}-${visibility}`,
+      workspaceId: ws,
+      versionId: `version-${ws}`,
+      body: `${mark} note`,
+      visibility,
+    })),
+  );
+  await db.insert(scripts).values({ id: `script-${ws}`, workspaceId: ws, title: `${mark} script` });
+  await db
+    .insert(channels)
+    .values({ id: `channel-${ws}`, workspaceId: ws, kind: "workspace", name: `${mark} general` });
+  await db.insert(messages).values({
+    id: `message-${ws}`,
+    workspaceId: ws,
+    channelId: `channel-${ws}`,
+    authorUserId: userId,
+    body: `${mark} hello`,
+  });
+  await db.insert(shareLinks).values({
+    id: `link-${ws}`,
+    workspaceId: ws,
+    tokenHash: createHash("sha256").update(`token-${ws}`).digest("hex"),
+    scope: "video",
+    mode: "review",
+    assetId: `asset-${ws}`,
+    canComment: true,
+  });
+  await db.insert(invitations).values({
+    id: `invite-${ws}`,
+    workspaceId: ws,
+    email: `invitee@${ws}.test`,
+    role: "editor",
+    inviterId: userId,
+    expiresAt: new Date(Date.now() + 86_400_000),
+  });
+  await db.insert(notifications).values({
+    id: `notification-${ws}`,
+    workspaceId: ws,
+    userId,
+    type: "task_assigned",
+    title: `${mark} task`,
+    body: `${mark} body`,
+  });
 }
 
 /** Every row of workspace B that these routes could read or write. */
@@ -111,6 +179,18 @@ async function snapshotB() {
       workspaceResources,
       workspaceMembers,
       guideReads,
+      clients,
+      videoVersions,
+      videoComments,
+      videoApprovals,
+      scripts,
+      scriptComments,
+      channels,
+      messages,
+      messageReactions,
+      shareLinks,
+      invitations,
+      notifications,
     ].map((table) => db.select().from(table).where(eq(table.workspaceId, "b"))),
   );
 }
@@ -206,6 +286,36 @@ describe("cross-tenant access", () => {
     ["POST", "/tasks/task-b/move", { statusId: "status-a" }],
     ["POST", "/tasks/task-a/move", { statusId: "status-b" }],
     ["DELETE", "/tasks/task-b"],
+    ["GET", "/projects/project-b/videos"],
+    ["GET", "/videos/versions/version-b"],
+    ["GET", "/videos/versions/version-b/comments"],
+    ["POST", "/videos/versions/version-b/comments", { body: "Taken", timestampMs: 0, frameNumber: 0 }],
+    ["POST", "/videos/versions/version-b/review", { decision: "approved" }],
+    ["PATCH", "/videos/versions/version-b/visibility", { isClientVisible: false }],
+    ["DELETE", "/videos/assets/asset-b"],
+    ["DELETE", "/videos/versions/version-b"],
+    [
+      "POST",
+      "/videos/versions/version-a/comments",
+      { body: "Taken", timestampMs: 0, frameNumber: 0, parentId: "comment-b-client" },
+    ],
+    ["POST", "/share-links", { scope: "video", mode: "review", assetId: "asset-b" }],
+    ["POST", "/share-links", { scope: "folder", mode: "review", projectId: "project-b" }],
+    ["DELETE", "/share-links/link-b"],
+    ["POST", "/scripts", { title: "Planted", projectId: "project-b" }],
+    ["GET", "/scripts/script-b"],
+    ["PATCH", "/scripts/script-b", { title: "Taken" }],
+    ["PATCH", "/scripts/script-a", { projectId: "project-b" }],
+    ["GET", "/channels/channel-b/messages"],
+    ["POST", "/channels/channel-b/messages", { body: "Taken" }],
+    ["PATCH", "/messages/message-b", { body: "Taken" }],
+    ["DELETE", "/messages/message-b"],
+    ["POST", "/messages/message-b/reactions", { emoji: "+1" }],
+    ["DELETE", "/invitations/invite-b"],
+    ["PATCH", "/members/member-b/role", { role: "editor" }],
+    ["DELETE", "/members/member-b"],
+    ["PUT", "/members/member-b/client-access", { projectIds: [] }],
+    ["POST", "/notifications/notification-b/read"],
   ];
 
   it.each(cases)("%s %s returns 404 and leaves workspace B unchanged", async (method, url, body) => {
@@ -243,6 +353,15 @@ describe("cross-tenant access", () => {
     "/dashboard/layout",
     "/guides",
     "/library",
+    "/share-links",
+    "/scripts",
+    "/channels",
+    "/members",
+    "/clients",
+    "/invitations",
+    "/notifications",
+    "/activity",
+    "/audit-logs",
   ])("GET %s returns nothing from workspace B", async (url) => {
     const response = await asOwnerA("GET", url);
     expect(response.statusCode, response.body).toBe(200);
@@ -256,5 +375,68 @@ describe("cross-tenant access", () => {
     expect((await asOwnerA("DELETE", "/library/resource-a")).statusCode).toBe(200);
     const search = await asOwnerA("GET", "/search?q=Aurora");
     expect(search.body).toContain("Aurora film");
+  });
+});
+
+describe("references to things that are gone or hidden", () => {
+  const comment = { body: "Trim the intro", timestampMs: 0, frameNumber: 0 };
+
+  it("lets a guest reply to a client comment but not to an internal or foreign one", async () => {
+    await handle.db
+      .update(videoAssets)
+      .set({ isClientVisible: true })
+      .where(eq(videoAssets.id, "asset-a"));
+    const guest = await app.inject({
+      method: "POST",
+      url: "/api/v1/share/token-a/guest",
+      payload: { name: "Sam", email: "sam@client.test" },
+    });
+    const reply = (parentId: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/share/token-a/versions/version-a/comments",
+        headers: { cookie: String(guest.headers["set-cookie"]).split(";")[0]! },
+        payload: { ...comment, parentId },
+      });
+    for (const parentId of ["comment-a-internal", "comment-b-client", "missing"]) {
+      const response = await reply(parentId);
+      expect(response.statusCode, response.body).toBe(404);
+      expect(response.body).toContain("COMMENT_NOT_FOUND");
+    }
+    expect((await reply("comment-a-client")).statusCode).toBe(201);
+  });
+
+  it("accepts an invitation whose project has since been deleted", async () => {
+    await handle.db.insert(projects).values({ id: "kept", workspaceId: "a", name: "Kept" });
+    await handle.db.insert(invitations).values({
+      id: "invite-reviewer",
+      workspaceId: "a",
+      email: "rae@client.test",
+      role: "client_reviewer",
+      clientId: "client-a",
+      projectIds: ["deleted-project", "project-b", "kept"],
+      inviterId: (await handle.db.select().from(users).where(eq(users.email, "maya@starship.test")))[0]!.id,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+    const headers: Record<string, string> = { origin: "http://localhost:3000" };
+    const signUp = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-up/email",
+      headers,
+      payload: { name: "Rae", email: "rae@client.test", password: PASSWORD },
+    });
+    headers.cookie = [signUp.headers["set-cookie"] ?? []]
+      .flat()
+      .map((entry) => entry.split(";")[0])
+      .join("; ");
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/invitations/invite-reviewer/accept",
+      headers,
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    const access = await handle.db.select().from(clientProjectAccess);
+    expect(access.map((row) => row.projectId)).toEqual(["kept"]);
   });
 });

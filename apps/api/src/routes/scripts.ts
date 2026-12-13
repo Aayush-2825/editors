@@ -22,6 +22,8 @@ import {
   workspaceMembers,
   writeAuditLog,
   type Database,
+  createRepository,
+  type ScopedRepository,
 } from "@repo/db";
 import {
   approveScriptSchema,
@@ -43,6 +45,7 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
   getClientIp,
@@ -63,12 +66,15 @@ const SCRIPT_ROLES: readonly WorkspaceRole[] = [
 ];
 
 export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
   return async (app) => {
     async function loadAssignedProjectSet(
+      repo: ScopedRepository,
       workspaceId: string,
       userId: string,
     ): Promise<Set<string>> {
-      const rows = await deps.db
+      const rows = await repo
         .select({ projectId: projectMemberAssignments.projectId })
         .from(projectMemberAssignments)
         .innerJoin(
@@ -92,18 +98,19 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, SCRIPT_ROLES);
       if (!canAccessScriptsArea(ctx.role, ctx.isPlatformAdmin)) {
         throw new ApiHttpError(403, "FORBIDDEN", "Scripts access denied.");
       }
 
       const [allScripts, assignedSet] = await Promise.all([
-        deps.db
+        repo
           .select()
           .from(scripts)
           .where(eq(scripts.workspaceId, ctx.workspaceId))
           .orderBy(desc(scripts.updatedAt)),
-        loadAssignedProjectSet(ctx.workspaceId, actor.userId),
+        loadAssignedProjectSet(repo, ctx.workspaceId, actor.userId),
       ]);
 
       const visible = allScripts.filter((s) =>
@@ -136,6 +143,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
         if (!canCreateScript(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(
@@ -145,7 +153,9 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           );
         }
 
-        const [created] = await deps.db
+        await assertInWorkspace(repo, "project", request.body.projectId);
+
+        const [created] = await repo
           .insert(scripts)
           .values({
             id: generateId(),
@@ -178,9 +188,10 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, SCRIPT_ROLES);
 
-        const [script] = await deps.db
+        const [script] = await repo
           .select()
           .from(scripts)
           .where(
@@ -194,7 +205,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
         }
 
-        const assignedSet = await loadAssignedProjectSet(ctx.workspaceId, actor.userId);
+        const assignedSet = await loadAssignedProjectSet(repo, ctx.workspaceId, actor.userId);
         if (
           !canViewScriptByVisibility({
             role: ctx.role,
@@ -212,12 +223,12 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         }
 
         const [versions, comments, approvals] = await Promise.all([
-          deps.db
+          repo
             .select()
             .from(scriptVersions)
             .where(eq(scriptVersions.scriptId, script.id))
             .orderBy(desc(scriptVersions.versionNumber)),
-          deps.db
+          repo
             .select({
               id: scriptComments.id,
               blockId: scriptComments.blockId,
@@ -231,7 +242,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             .innerJoin(users, eq(scriptComments.authorUserId, users.id))
             .where(eq(scriptComments.scriptId, script.id))
             .orderBy(asc(scriptComments.createdAt)),
-          deps.db
+          repo
             .select()
             .from(scriptApprovals)
             .where(eq(scriptApprovals.scriptId, script.id))
@@ -258,12 +269,13 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
         if (!canEditScript(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(403, "FORBIDDEN", "Editors have read/comment access only.");
         }
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select()
           .from(scripts)
           .where(
@@ -277,7 +289,9 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
         }
 
-        const [updated] = await deps.db
+        await assertInWorkspace(repo, "project", request.body.projectId);
+
+        const [updated] = await repo
           .update(scripts)
           .set({
             ...(request.body.title !== undefined ? { title: request.body.title } : {}),
@@ -324,12 +338,13 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
         if (!canEditScript(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(403, "FORBIDDEN", "Cannot create script versions.");
         }
 
-        const [script] = await deps.db
+        const [script] = await repo
           .select()
           .from(scripts)
           .where(
@@ -343,7 +358,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
         }
 
-        const latest = await deps.db
+        const latest = await repo
           .select({ versionNumber: scriptVersions.versionNumber })
           .from(scriptVersions)
           .where(eq(scriptVersions.scriptId, script.id))
@@ -351,7 +366,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           .limit(1);
 
         const nextVer = (latest[0]?.versionNumber ?? 0) + 1;
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(scriptVersions)
           .values({
             id: generateId(),
@@ -388,12 +403,13 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
         if (!canEditScript(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(403, "FORBIDDEN", "Cannot restore script versions.");
         }
 
-        const [ver] = await deps.db
+        const [ver] = await repo
           .select()
           .from(scriptVersions)
           .where(
@@ -408,7 +424,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           throw new ApiHttpError(404, "VERSION_NOT_FOUND", "Version not found.");
         }
 
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(scripts)
           .set({
             yjsState: ver.yjsState,
@@ -438,9 +454,10 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
 
-        const [script] = await deps.db
+        const [script] = await repo
           .select()
           .from(scripts)
           .where(
@@ -454,7 +471,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
         }
 
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(scriptComments)
           .values({
             id: generateId(),
@@ -493,9 +510,10 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
 
-        await deps.db
+        await repo
           .update(scriptComments)
           .set({ resolvedAt: new Date(), resolvedByUserId: actor.userId })
           .where(
@@ -525,6 +543,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
         if (!canApproveScript(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(
@@ -534,7 +553,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           );
         }
 
-        const [script] = await deps.db
+        const [script] = await repo
           .select()
           .from(scripts)
           .where(
@@ -551,13 +570,13 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         const nextStatus =
           request.body.decision === "approved" ? "approved" : "draft";
 
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(scripts)
           .set({ approvalStatus: nextStatus, updatedAt: new Date() })
           .where(eq(scripts.id, script.id))
           .returning();
 
-        await deps.db.insert(scriptApprovals).values({
+        await repo.insert(scriptApprovals).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           scriptId: script.id,
@@ -566,7 +585,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           note: request.body.note ?? null,
         });
 
-        await writeAuditLog(deps.db, {
+        await writeAuditLog(repo, {
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
           action: "script.reviewed",
@@ -597,6 +616,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
         if (!canConvertScriptToProject(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(
@@ -606,7 +626,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           );
         }
 
-        const [script] = await deps.db
+        const [script] = await repo
           .select()
           .from(scripts)
           .where(
@@ -621,7 +641,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         }
 
         // Idempotency check via outbox_events
-        const [existingOutbox] = await deps.db
+        const [existingOutbox] = await repo
           .select()
           .from(outboxEvents)
           .where(
@@ -633,7 +653,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           .limit(1);
 
         if (existingOutbox && existingOutbox.payload?.projectId) {
-          const [existingProj] = await deps.db
+          const [existingProj] = await repo
             .select()
             .from(projects)
             .where(eq(projects.id, String(existingOutbox.payload.projectId)))
@@ -646,7 +666,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           }
         }
 
-        const result = await deps.db.transaction(async (tx) => {
+        const result = await repo.transaction(async (tx) => {
           const projectId = generateId();
           const [proj] = await tx
             .insert(projects)
@@ -725,7 +745,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           return { project: proj, tasksCreated };
         });
 
-        await writeAuditLog(deps.db, {
+        await writeAuditLog(repo, {
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
           action: "script.converted_to_project",

@@ -5,6 +5,7 @@ import {
   auditLogs,
   createDb,
   eq,
+  projects,
   generateId,
   inArray,
   sessions,
@@ -433,6 +434,12 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
     });
     expect(clientRes.statusCode).toBe(201);
     clientAId = (clientRes.json() as { client: { id: string } }).client.id;
+
+    // Client access can only be granted on projects that exist in this workspace.
+    const [workspaceA] = await dbHandle.db.select().from(workspaces).where(eq(workspaces.slug, slugA));
+    await dbHandle.db.insert(projects).values(
+      ["proj-alpha", "proj-beta"].map((id) => ({ id, workspaceId: workspaceA!.id, name: id })),
+    );
 
     // Owner invites PM, Editor, Scriptwriter, and client_reviewer
     const inviteRole = async (

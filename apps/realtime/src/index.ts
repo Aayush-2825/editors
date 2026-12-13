@@ -4,6 +4,7 @@ import {
   and,
   channels,
   canUserAccessChatChannel,
+  createRepository,
   createDb,
   eq,
   projectMemberAssignments,
@@ -268,7 +269,7 @@ export function createRealtimeServer(options?: {
       if (
         !channel ||
         !(await canUserAccessChatChannel(
-          dbHandle.db,
+          createRepository(dbHandle.db).scoped({ workspaceId: data.workspaceId }),
           {
             userId: data.userId,
             role: data.role,

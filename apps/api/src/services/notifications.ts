@@ -5,6 +5,7 @@ import {
   notificationPreferences,
   notifications,
   type Database,
+  createRepository,
 } from "@repo/db";
 import {
   isEmailableNotificationType,
@@ -132,7 +133,11 @@ export function createNotificationService(
     const recipientEmail = input.recipientEmail?.trim();
     if (!recipientEmail) return { allowed: false, recipientEmail: null };
 
-    const [prefs] = await deps.db
+    const repo = createRepository(deps.db).systemScope(
+      input.workspaceId,
+      "deliver notification",
+    );
+    const [prefs] = await repo
       .select()
       .from(notificationPreferences)
       .where(
@@ -167,7 +172,10 @@ export function createNotificationService(
     const id = generateId();
     const createdAt = new Date();
 
-    await deps.db.insert(notifications).values({
+    await createRepository(deps.db)
+      .systemScope(input.workspaceId, "deliver notification")
+      .insert(notifications)
+      .values({
       id,
       workspaceId: input.workspaceId,
       userId: input.userId,
