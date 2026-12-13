@@ -7,7 +7,8 @@ import {
   type AppAuth,
   type SendAuthEmailFn,
 } from "@repo/auth";
-import { and, eq, gt, invitations, sql, type Database } from "@repo/db";
+import { pingDatabase, type Database } from "@repo/db";
+import { findPendingInvitationByEmail } from "@repo/db/lookups";
 import type { AuthMethodsSummary } from "@repo/shared";
 import { CHAT_EVENTS_CHANNEL } from "@repo/shared";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
@@ -172,7 +173,7 @@ export async function buildApiServer(
   const checkPostgres =
     deps.checkPostgres ??
     (async () => {
-      await deps.db.execute(sql`SELECT 1`);
+      await pingDatabase(deps.db);
     });
 
   const checkRedis =
@@ -215,17 +216,7 @@ export async function buildApiServer(
           return;
         }
 
-        const [pendingInvite] = await deps.db
-          .select({ id: invitations.id })
-          .from(invitations)
-          .where(
-            and(
-              eq(invitations.email, email),
-              eq(invitations.status, "pending"),
-              gt(invitations.expiresAt, new Date()),
-            ),
-          )
-          .limit(1);
+        const pendingInvite = await findPendingInvitationByEmail(deps.db, email);
 
         if (!pendingInvite) {
           await reply.status(403).send({

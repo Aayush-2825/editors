@@ -8,6 +8,7 @@ import {
   dashboardLayouts,
   eq,
   generateId,
+  createRepository,
   type Database,
 } from "@repo/db";
 import {
@@ -37,6 +38,8 @@ const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
 export function createDashboardRoutes(
   deps: DashboardRoutesDeps,
 ): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
   return async (app) => {
     app.get("/api/v1/workspace/dashboard/layout", async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
@@ -46,9 +49,10 @@ export function createDashboardRoutes(
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
 
-      const [saved] = await deps.db
+      const [saved] = await repo
         .select()
         .from(dashboardLayouts)
         .where(
@@ -80,10 +84,11 @@ export function createDashboardRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
         requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select({ id: dashboardLayouts.id })
           .from(dashboardLayouts)
           .where(
@@ -96,7 +101,7 @@ export function createDashboardRoutes(
 
         const now = new Date();
         if (existing) {
-          await deps.db
+          await repo
             .update(dashboardLayouts)
             .set({
               layout: request.body,
@@ -104,7 +109,7 @@ export function createDashboardRoutes(
             })
             .where(eq(dashboardLayouts.id, existing.id));
         } else {
-          await deps.db.insert(dashboardLayouts).values({
+          await repo.insert(dashboardLayouts).values({
             id: generateId(),
             workspaceId: ctx.workspaceId,
             userId: actor.userId,

@@ -12,7 +12,7 @@ import {
   users,
   workspaceMembers,
   workspaces,
-} from "@repo/db";
+} from "@repo/db/testing";
 import type { StorageClient } from "@repo/storage";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

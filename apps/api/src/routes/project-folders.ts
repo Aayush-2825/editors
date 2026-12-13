@@ -17,6 +17,7 @@ import {
   users,
   videoAssets,
   workspaceMembers,
+  createRepository,
   type Database,
 } from "@repo/db";
 import {
@@ -54,6 +55,8 @@ const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
 export function createProjectFolderRoutes(
   deps: ProjectFolderRoutesDeps,
 ): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
   return async (app) => {
     app.get(
       "/api/v1/workspace/projects/:projectId/folders",
@@ -70,9 +73,19 @@ export function createProjectFolderRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
 
-        const folders = await deps.db
+        const [project] = await repo
+          .select({ id: projects.id })
+          .from(projects)
+          .where(eq(projects.id, request.params.projectId))
+          .limit(1);
+        if (!project) {
+          throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
+        }
+
+        const folders = await repo
           .select()
           .from(projectFolders)
           .where(
@@ -103,13 +116,14 @@ export function createProjectFolderRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canMutateTasks(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(403, "FORBIDDEN", "Permission denied.");
         }
 
-        const [project] = await deps.db
+        const [project] = await repo
           .select({ id: projects.id })
           .from(projects)
           .where(
@@ -124,7 +138,7 @@ export function createProjectFolderRoutes(
           throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
         }
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select()
           .from(projectFolders)
           .where(
@@ -140,7 +154,7 @@ export function createProjectFolderRoutes(
           return reply.status(200).send({ folder: existing });
         }
 
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(projectFolders)
           .values({
             id: generateId(),
@@ -173,13 +187,14 @@ export function createProjectFolderRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(403, "FORBIDDEN", "Permission denied.");
         }
 
-        const [deleted] = await deps.db
+        const [deleted] = await repo
           .delete(projectFolders)
           .where(
             and(
@@ -194,7 +209,7 @@ export function createProjectFolderRoutes(
           throw new ApiHttpError(404, "FOLDER_NOT_FOUND", "Folder not found.");
         }
 
-        await deps.db
+        await repo
           .update(videoAssets)
           .set({ folderName: null, updatedAt: new Date() })
           .where(
@@ -225,13 +240,14 @@ export function createProjectFolderRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canMutateTasks(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(403, "FORBIDDEN", "Permission denied.");
         }
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select()
           .from(videoAssets)
           .where(
@@ -246,7 +262,7 @@ export function createProjectFolderRoutes(
           throw new ApiHttpError(404, "ASSET_NOT_FOUND", "Video asset not found.");
         }
 
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(videoAssets)
           .set({
             title: request.body.title ?? existing.title,
@@ -278,9 +294,10 @@ export function createProjectFolderRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
 
-        const [project] = await deps.db
+        const [project] = await repo
           .select({ id: projects.id, clientId: projects.clientId })
           .from(projects)
           .where(
@@ -295,7 +312,7 @@ export function createProjectFolderRoutes(
           throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
         }
 
-        const members = await deps.db
+        const members = await repo
           .select({
             id: workspaceMembers.id,
             userId: workspaceMembers.userId,
@@ -310,7 +327,7 @@ export function createProjectFolderRoutes(
           .where(eq(workspaceMembers.workspaceId, ctx.workspaceId))
           .orderBy(asc(users.name));
 
-        const accessRows = await deps.db
+        const accessRows = await repo
           .select({ memberId: clientProjectAccess.memberId })
           .from(clientProjectAccess)
           .where(
@@ -322,7 +339,7 @@ export function createProjectFolderRoutes(
 
         const accessSet = new Set(accessRows.map((a) => a.memberId));
 
-        const assignmentRows = await deps.db
+        const assignmentRows = await repo
           .select({
             memberId: projectMemberAssignments.memberId,
             folderName: projectMemberAssignments.folderName,
@@ -375,13 +392,14 @@ export function createProjectFolderRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(403, "FORBIDDEN", "Permission denied.");
         }
 
-        const [project] = await deps.db
+        const [project] = await repo
           .select({ id: projects.id })
           .from(projects)
           .where(
@@ -396,7 +414,7 @@ export function createProjectFolderRoutes(
           throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
         }
 
-        const [member] = await deps.db
+        const [member] = await repo
           .select()
           .from(workspaceMembers)
           .where(
@@ -407,7 +425,11 @@ export function createProjectFolderRoutes(
           )
           .limit(1);
 
-        if (!member || member.role === "client_reviewer") {
+        if (!member) {
+          throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Member not found.");
+        }
+
+        if (member.role === "client_reviewer") {
           throw new ApiHttpError(
             400,
             "INVALID_MEMBER",
@@ -421,7 +443,7 @@ export function createProjectFolderRoutes(
           : isNull(projectMemberAssignments.folderName);
 
         if (request.body.assigned) {
-          const [existing] = await deps.db
+          const [existing] = await repo
             .select({ id: projectMemberAssignments.id })
             .from(projectMemberAssignments)
             .where(
@@ -435,7 +457,7 @@ export function createProjectFolderRoutes(
             .limit(1);
 
           if (!existing) {
-            await deps.db.insert(projectMemberAssignments).values({
+            await repo.insert(projectMemberAssignments).values({
               id: generateId(),
               workspaceId: ctx.workspaceId,
               projectId: project.id,
@@ -445,7 +467,7 @@ export function createProjectFolderRoutes(
             });
           }
         } else {
-          await deps.db
+          await repo
             .delete(projectMemberAssignments)
             .where(
               and(
@@ -457,7 +479,7 @@ export function createProjectFolderRoutes(
             );
         }
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
@@ -498,13 +520,14 @@ export function createProjectFolderRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(403, "FORBIDDEN", "Permission denied.");
         }
 
-        const [project] = await deps.db
+        const [project] = await repo
           .select({ id: projects.id, clientId: projects.clientId })
           .from(projects)
           .where(
@@ -519,7 +542,7 @@ export function createProjectFolderRoutes(
           throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
         }
 
-        const [member] = await deps.db
+        const [member] = await repo
           .select()
           .from(workspaceMembers)
           .where(
@@ -530,7 +553,11 @@ export function createProjectFolderRoutes(
           )
           .limit(1);
 
-        if (!member || member.role !== "client_reviewer" || !member.clientId) {
+        if (!member) {
+          throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Member not found.");
+        }
+
+        if (member.role !== "client_reviewer" || !member.clientId) {
           throw new ApiHttpError(
             400,
             "INVALID_CLIENT_MEMBER",
@@ -539,7 +566,7 @@ export function createProjectFolderRoutes(
         }
 
         if (request.body.granted) {
-          const [existing] = await deps.db
+          const [existing] = await repo
             .select({ id: clientProjectAccess.id })
             .from(clientProjectAccess)
             .where(
@@ -552,7 +579,7 @@ export function createProjectFolderRoutes(
             .limit(1);
 
           if (!existing) {
-            await deps.db.insert(clientProjectAccess).values({
+            await repo.insert(clientProjectAccess).values({
               id: generateId(),
               workspaceId: ctx.workspaceId,
               clientId: member.clientId,
@@ -561,7 +588,7 @@ export function createProjectFolderRoutes(
             });
           }
         } else {
-          await deps.db
+          await repo
             .delete(clientProjectAccess)
             .where(
               and(
@@ -572,7 +599,7 @@ export function createProjectFolderRoutes(
             );
         }
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,

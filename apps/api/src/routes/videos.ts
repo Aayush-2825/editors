@@ -10,6 +10,7 @@ import {
   auditLogs,
   desc,
   eq,
+  createRepository,
   generateId,
   gt,
   isNull,
@@ -1347,8 +1348,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
           if (actorMayMoveTask) {
             const statuses = await ensureWorkspaceWorkflowStatuses(
-              deps.db,
-              ctx.workspaceId,
+              createRepository(deps.db).scoped(ctx),
             );
             const targetStatus = statuses.find(
               (status) => status.systemCategory === targetCategory,

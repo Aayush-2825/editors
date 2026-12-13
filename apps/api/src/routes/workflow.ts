@@ -11,6 +11,7 @@ import {
   eq,
   generateId,
   workflowStatuses,
+  createRepository,
   type Database,
 } from "@repo/db";
 import {
@@ -45,6 +46,8 @@ const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
 ];
 
 export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
   return async (app) => {
     app.get("/api/v1/workspace/workflow-statuses", async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
@@ -54,9 +57,10 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
 
-      const statuses = await ensureWorkspaceWorkflowStatuses(deps.db, ctx.workspaceId);
+      const statuses = await ensureWorkspaceWorkflowStatuses(repo);
       return { statuses };
     });
 
@@ -75,6 +79,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
@@ -85,7 +90,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
           );
         }
 
-        const existing = await ensureWorkspaceWorkflowStatuses(deps.db, ctx.workspaceId);
+        const existing = await ensureWorkspaceWorkflowStatuses(repo);
         const nextPosition =
           request.body.position ??
           (existing.length > 0
@@ -93,7 +98,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
             : 0);
 
         const id = generateId();
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(workflowStatuses)
           .values({
             id,
@@ -106,7 +111,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
           })
           .returning();
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
@@ -141,6 +146,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
@@ -151,7 +157,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
           );
         }
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select()
           .from(workflowStatuses)
           .where(
@@ -166,7 +172,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
           throw new ApiHttpError(404, "STATUS_NOT_FOUND", "Workflow status not found.");
         }
 
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(workflowStatuses)
           .set({
             label: request.body.label ?? existing.label,
@@ -195,9 +201,10 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
 
-      const fields = await deps.db
+      const fields = await repo
         .select()
         .from(customFieldDefinitions)
         .where(eq(customFieldDefinitions.workspaceId, ctx.workspaceId))
@@ -221,6 +228,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
@@ -231,7 +239,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
           );
         }
 
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(customFieldDefinitions)
           .values({
             id: generateId(),

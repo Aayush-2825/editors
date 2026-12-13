@@ -17,6 +17,7 @@ import {
   tasks,
   videoAssets,
   workspaceMembers,
+  createRepository,
   type Database,
 } from "@repo/db";
 import {
@@ -40,6 +41,8 @@ export interface SearchRoutesDeps {
 export function createSearchRoutes(
   deps: SearchRoutesDeps,
 ): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
   return async (app) => {
     app.get(
       "/api/v1/workspace/search",
@@ -56,6 +59,7 @@ export function createSearchRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
 
         const { q, limit } = request.query;
@@ -69,7 +73,7 @@ export function createSearchRoutes(
         if (ctx.role === "client_reviewer") {
           allowedProjectIds = ctx.allowedProjectIds;
         } else if (!isManager) {
-          const assigned = await deps.db
+          const assigned = await repo
             .select({ projectId: projectMemberAssignments.projectId })
             .from(projectMemberAssignments)
             .innerJoin(
@@ -96,7 +100,7 @@ export function createSearchRoutes(
         if (allowedProjectIds) {
           projectConds.push(inArray(projects.id, allowedProjectIds));
         }
-        const matchedProjects = await deps.db
+        const matchedProjects = await repo
           .select({
             id: projects.id,
             name: projects.name,
@@ -117,7 +121,7 @@ export function createSearchRoutes(
         const matchedTasks =
           ctx.role === "client_reviewer"
             ? []
-            : await deps.db
+            : await repo
                 .select({
                   id: tasks.id,
                   projectId: tasks.projectId,
@@ -140,7 +144,7 @@ export function createSearchRoutes(
         if (ctx.role === "client_reviewer") {
           videoConds.push(eq(videoAssets.isClientVisible, true));
         }
-        const matchedVideos = await deps.db
+        const matchedVideos = await repo
           .select({
             id: videoAssets.id,
             projectId: videoAssets.projectId,
@@ -157,7 +161,7 @@ export function createSearchRoutes(
           body: string;
         }> = [];
         if (ctx.role !== "client_reviewer") {
-          const allWsChans = await deps.db
+          const allWsChans = await repo
             .select({
               id: channels.id,
               workspaceId: channels.workspaceId,
@@ -184,7 +188,7 @@ export function createSearchRoutes(
           }
 
           if (allowedChanIds.length > 0) {
-            matchedMessages = await deps.db
+            matchedMessages = await repo
               .select({
                 id: messages.id,
                 channelId: messages.channelId,

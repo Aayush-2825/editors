@@ -11,7 +11,7 @@ import {
   sql,
   users,
   workspaces,
-} from "@repo/db";
+} from "@repo/db/testing";
 import type { AuthEmailPayload } from "@repo/shared";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

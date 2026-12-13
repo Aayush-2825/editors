@@ -4,7 +4,7 @@ import {
   type WorkspaceRole,
   type WorkspaceStatus,
 } from "@repo/shared";
-import { and, desc, eq, type SQL } from "drizzle-orm";
+import { and, desc, eq, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Database } from "./client.js";
 import {
@@ -28,6 +28,11 @@ export interface TenantContext {
   isPlatformAdmin: boolean;
   clientId: string | null;
   allowedProjectIds: readonly string[];
+}
+
+/** Readiness check: succeeds when the database answers. */
+export async function pingDatabase(db: Database): Promise<void> {
+  await db.execute(sql`SELECT 1`);
 }
 
 export function generateId(): string {

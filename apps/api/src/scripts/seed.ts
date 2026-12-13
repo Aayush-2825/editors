@@ -20,6 +20,7 @@ import {
   clientProjectAccess,
   clients,
   createDb,
+  createRepository,
   eq,
   generateId,
   inArray,
@@ -183,7 +184,9 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
     });
   });
 
-  const statuses = await ensureWorkspaceWorkflowStatuses(deps.db, workspaceId);
+  const statuses = await ensureWorkspaceWorkflowStatuses(
+    createRepository(deps.db).systemScope(workspaceId, "seed demo workspace"),
+  );
   const statusIdFor = (category: string) => {
     // §4.3: the lowest-position status in the category.
     const status = statuses.find((s) => s.systemCategory === category);

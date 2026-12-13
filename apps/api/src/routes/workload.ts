@@ -20,6 +20,7 @@ import {
   workflowStatuses,
   workspaces,
   workspaceMembers,
+  createRepository,
   type Database,
 } from "@repo/db";
 import {
@@ -60,6 +61,8 @@ const booleanQueryParam = z
 export function createWorkloadRoutes(
   deps: WorkloadRoutesDeps,
 ): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
   async function computeWorkloadData(
     workspaceId: string,
     actorUserId: string,
@@ -68,14 +71,15 @@ export function createWorkloadRoutes(
     myProjectsOnly: boolean,
   ) {
     const isManager = canManageProjectsAndWorkflow(actorRole, isPlatformAdmin);
+    const repo = repository.scoped({ workspaceId });
 
-    const [ws] = await deps.db
+    const [ws] = await repo
       .select({ planConfig: workspaces.planConfig })
       .from(workspaces)
       .where(eq(workspaces.id, workspaceId))
       .limit(1);
 
-    const allMembers = await deps.db
+    const allMembers = await repo
       .select({
         id: workspaceMembers.id,
         userId: workspaceMembers.userId,
@@ -99,7 +103,7 @@ export function createWorkloadRoutes(
 
     let scopedProjectIds: string[] | null = null;
     if (myProjectsOnly) {
-      const assignedRows = await deps.db
+      const assignedRows = await repo
         .select({ projectId: projectMemberAssignments.projectId })
         .from(projectMemberAssignments)
         .innerJoin(
@@ -113,7 +117,7 @@ export function createWorkloadRoutes(
           ),
         );
 
-      const taskProjectRows = await deps.db
+      const taskProjectRows = await repo
         .selectDistinct({ projectId: tasks.projectId })
         .from(tasks)
         .where(
@@ -133,7 +137,7 @@ export function createWorkloadRoutes(
     const taskRows =
       scopedProjectIds && scopedProjectIds.length === 0
         ? []
-        : await deps.db
+        : await repo
             .select({
               id: tasks.id,
               title: tasks.title,
@@ -165,7 +169,7 @@ export function createWorkloadRoutes(
 
     // Recent uploads for cadence + inactivity
     const fourteenDaysAgo = new Date(now.getTime() - 13 * 24 * 60 * 60 * 1000);
-    const versionRows = await deps.db
+    const versionRows = await repo
       .select({
         id: videoVersions.id,
         createdById: videoVersions.createdById,
@@ -298,14 +302,14 @@ export function createWorkloadRoutes(
         updatedAt: t.updatedAt.toISOString(),
       }));
 
-    const [billedRow] = await deps.db
+    const [billedRow] = await repo
       .select({
         total: sql<number>`coalesce(sum(${videoVersions.fileSizeBytes}), 0)::bigint`,
       })
       .from(videoVersions)
       .where(eq(videoVersions.workspaceId, workspaceId));
 
-    const [reservedRow] = await deps.db
+    const [reservedRow] = await repo
       .select({
         total: sql<number>`coalesce(sum(${uploadReservations.reservedBytes}), 0)::bigint`,
       })
@@ -471,6 +475,7 @@ export function createWorkloadRoutes(
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
 
         const isManager = canManageProjectsAndWorkflow(
@@ -492,7 +497,7 @@ export function createWorkloadRoutes(
           conditions.push(eq(tasks.assigneeId, actor.userId));
         }
 
-        const rows = await deps.db
+        const rows = await repo
           .select({
             id: tasks.id,
             title: tasks.title,

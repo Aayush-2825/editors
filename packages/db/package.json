@@ -15,6 +15,14 @@
     "./global": {
       "types": "./src/repository/global.ts",
       "default": "./dist/repository/global.js"
+    },
+    "./lookups": {
+      "types": "./src/lookups.ts",
+      "default": "./dist/lookups.js"
+    },
+    "./testing": {
+      "types": "./src/testing.ts",
+      "default": "./dist/testing.js"
     }
   },
   "scripts": {

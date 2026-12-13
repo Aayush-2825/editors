@@ -16,6 +16,7 @@ import {
   tasks,
   workflowStatuses,
   workspaceMembers,
+  createRepository,
   type Database,
 } from "@repo/db";
 import {
@@ -50,6 +51,8 @@ const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
 ];
 
 export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
   return async (app) => {
     app.get("/api/v1/workspace/projects", async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
@@ -59,9 +62,10 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         actor,
         deps.domainConfig,
       );
+      const repo = repository.scoped(ctx);
       requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
 
-      const projectRows = await deps.db
+      const projectRows = await repo
         .select({
           id: projects.id,
           workspaceId: projects.workspaceId,
@@ -87,7 +91,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         .where(eq(projects.workspaceId, ctx.workspaceId))
         .orderBy(desc(projects.updatedAt));
 
-      const countsRows = await deps.db
+      const countsRows = await repo
         .select({
           projectId: tasks.projectId,
           totalCount: sql<number>`count(*)::int`,
@@ -105,7 +109,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         ]),
       );
 
-      const assignmentRows = await deps.db
+      const assignmentRows = await repo
         .select({
           projectId: projectMemberAssignments.projectId,
           folderName: projectMemberAssignments.folderName,
@@ -122,7 +126,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           ),
         );
 
-      const taskAssignedRows = await deps.db
+      const taskAssignedRows = await repo
         .selectDistinct({ projectId: tasks.projectId })
         .from(tasks)
         .where(
@@ -170,9 +174,10 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
 
-        const [project] = await deps.db
+        const [project] = await repo
           .select({
             id: projects.id,
             workspaceId: projects.workspaceId,
@@ -207,10 +212,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
         }
 
-        const statuses = await ensureWorkspaceWorkflowStatuses(
-          deps.db,
-          ctx.workspaceId,
-        );
+        const statuses = await ensureWorkspaceWorkflowStatuses(repo);
 
         return { project, statuses };
       },
@@ -231,6 +233,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
@@ -242,7 +245,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         }
 
         if (request.body.clientId) {
-          const [clientRow] = await deps.db
+          const [clientRow] = await repo
             .select({ id: clients.id })
             .from(clients)
             .where(
@@ -265,7 +268,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         const now = new Date();
         const projectId = generateId();
 
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(projects)
           .values({
             id: projectId,
@@ -281,9 +284,9 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           })
           .returning();
 
-        await ensureWorkspaceWorkflowStatuses(deps.db, ctx.workspaceId);
+        await ensureWorkspaceWorkflowStatuses(repo);
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
@@ -318,6 +321,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
@@ -328,7 +332,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           );
         }
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select()
           .from(projects)
           .where(
@@ -344,7 +348,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         }
 
         if (request.body.clientId) {
-          const [clientRow] = await deps.db
+          const [clientRow] = await repo
             .select({ id: clients.id })
             .from(clients)
             .where(
@@ -363,7 +367,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           }
         }
 
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(projects)
           .set({
             name: request.body.name ?? existing.name,
@@ -392,7 +396,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           )
           .returning();
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
@@ -423,6 +427,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx);
 
         if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
@@ -433,7 +438,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           );
         }
 
-        const [deleted] = await deps.db
+        const [deleted] = await repo
           .delete(projects)
           .where(
             and(
@@ -447,7 +452,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
         }
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
           workspaceId: ctx.workspaceId,
           actorUserId: actor.userId,
@@ -478,12 +483,13 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           actor,
           deps.domainConfig,
         );
+        const repo = repository.scoped(ctx);
         requireActiveWritableWorkspace(ctx, INTERNAL_OR_PLATFORM_ROLES);
         if (!canClaimProject(ctx.role, ctx.isPlatformAdmin)) {
           throw new ApiHttpError(403, "FORBIDDEN", "Cannot claim projects.");
         }
 
-        const [proj] = await deps.db
+        const [proj] = await repo
           .select({ id: projects.id })
           .from(projects)
           .where(
@@ -497,7 +503,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
         }
 
-        const [member] = await deps.db
+        const [member] = await repo
           .select({ id: workspaceMembers.id })
           .from(workspaceMembers)
           .where(
@@ -511,7 +517,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           throw new ApiHttpError(403, "FORBIDDEN", "Workspace membership required.");
         }
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select({ id: projectMemberAssignments.id })
           .from(projectMemberAssignments)
           .where(
@@ -523,7 +529,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           .limit(1);
 
         if (!existing) {
-          await deps.db.insert(projectMemberAssignments).values({
+          await repo.insert(projectMemberAssignments).values({
             id: generateId(),
             workspaceId: ctx.workspaceId,
             projectId: proj.id,
