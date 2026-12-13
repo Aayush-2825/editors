@@ -245,8 +245,8 @@ ALTER TABLE "share_links" ADD CONSTRAINT "share_links_scope_check" CHECK (CASE "
 --> statement-breakpoint
 
 -- 8. tasks.position: integer -> fractional-indexing key (answer 17: storage only).
---    Keys compare by byte, hence COLLATE "C". Existing order within each
---    (project, status) column is kept: the nth task gets the nth integer key
+--    Keys compare by byte, hence COLLATE "C". The order each kanban column (workspace,
+--    status; all projects) displayed is kept: the nth task gets the nth integer key
 --    (a0..az, then b00..bzz, then c000...), as generateNKeysBetween(null, null, n) does.
 ALTER TABLE "tasks" ALTER COLUMN "position" DROP DEFAULT;
 --> statement-breakpoint
@@ -254,8 +254,8 @@ ALTER TABLE "tasks" ALTER COLUMN "position" SET DATA TYPE text COLLATE "C" USING
 --> statement-breakpoint
 WITH "ranked" AS (
   SELECT "id", (row_number() OVER (
-      PARTITION BY "workspace_id", "project_id", "status_id"
-      ORDER BY "position"::integer, "created_at", "id") - 1)::integer AS "n"
+      PARTITION BY "workspace_id", "status_id"
+      ORDER BY "position"::integer, "updated_at" DESC, "id") - 1)::integer AS "n"
   FROM "tasks"
 ), "digits" AS (
   SELECT '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'::text AS "d"
