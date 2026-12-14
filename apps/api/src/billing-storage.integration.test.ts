@@ -5,6 +5,7 @@ import {
   auditLogs,
   DEFAULT_PLAN_CONFIG,
   eq,
+  users,
   workspaceInvoices,
   workspaceMembers,
   workspaces,
@@ -218,5 +219,24 @@ describe("what a payment unlocks", () => {
     await locked("admin");
     expect((await webhook("invoice.paid", "admin-locked", paid)).json()).toMatchObject({ applied: true });
     expect(await workspaceA()).toMatchObject({ status: "read_only", lockSource: "admin" });
+  });
+});
+
+describe("grace check", () => {
+  it("ignores an overdue storage invoice", async () => {
+    const id = await storageInvoice(1);
+    await handle.db
+      .update(workspaceInvoices)
+      .set({ dueAt: new Date(Date.now() - 30 * 86_400_000) })
+      .where(eq(workspaceInvoices.id, id));
+    await handle.db.update(users).set({ isPlatformAdmin: true }).where(eq(users.email, "maya@starship.test"));
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/platform/workspaces/a/billing/run-grace-check",
+      headers: { cookie },
+    });
+    expect(response.json()).toMatchObject({ overdueCount: 0, transitionedToReadOnly: false });
+    expect(await invoiceById(id)).toMatchObject({ status: "open" });
+    expect((await workspaceA()).status).toBe("active");
   });
 });

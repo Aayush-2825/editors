@@ -198,14 +198,16 @@ export async function runGraceCheck(
 ) {
   const { workspaceId } = repo;
   const cutoff = new Date(Date.now() - GRACE_PERIOD_DAYS * 86_400_000);
+  // Storage is optional: an unpaid storage invoice is never chased or locks anyone.
+  const dunned = and(eq(workspaceInvoices.status, "open"), isNull(workspaceInvoices.storageGb));
   const overdue = await repo
     .select({ id: workspaceInvoices.id })
     .from(workspaceInvoices)
-    .where(and(eq(workspaceInvoices.status, "open"), lt(workspaceInvoices.dueAt, cutoff)));
+    .where(and(dunned, lt(workspaceInvoices.dueAt, cutoff)));
   const open = await repo
     .select({ id: workspaceInvoices.id, dueAt: workspaceInvoices.dueAt })
     .from(workspaceInvoices)
-    .where(eq(workspaceInvoices.status, "open"));
+    .where(dunned);
 
   // Remind the owner while the grace period is still running.
   for (const invoice of open) {

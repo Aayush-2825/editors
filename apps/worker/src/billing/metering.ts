@@ -3,6 +3,7 @@ import {
   createRepository,
   eq,
   generateId,
+  isNull,
   lt,
   storageUsageSnapshots,
   versions,
@@ -111,6 +112,7 @@ export async function enforceOverdueGracePeriods(db: Database): Promise<string[]
       .where(
         and(
           eq(workspaceInvoices.status, "open"),
+          isNull(workspaceInvoices.storageGb), // Optional purchases never lock anyone.
           lt(workspaceInvoices.dueAt, cutoff),
         ),
       );

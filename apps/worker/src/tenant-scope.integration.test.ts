@@ -93,6 +93,14 @@ beforeAll(async () => {
     amountCents: 100,
     dueAt: new Date("2020-01-01T00:00:00.000Z"),
   });
+  // An abandoned storage checkout, just as old.
+  await db.insert(workspaceInvoices).values({
+    id: "inv-b-storage",
+    workspaceId: "b",
+    amountCents: 500,
+    storageGb: 1,
+    dueAt: new Date("2020-01-01T00:00:00.000Z"),
+  });
 }, 60_000);
 
 afterAll(async () => {
@@ -119,6 +127,8 @@ describe("billing jobs", () => {
     expect(await enforceOverdueGracePeriods(handle.db)).toEqual(["a"]);
     const [other] = await handle.db.select().from(workspaces).where(eq(workspaces.id, "b"));
     expect(other!.status).toBe("active");
+    const [locked] = await handle.db.select().from(workspaces).where(eq(workspaces.id, "a"));
+    expect(locked).toMatchObject({ status: "read_only", lockSource: "overdue" });
   });
 });
 
