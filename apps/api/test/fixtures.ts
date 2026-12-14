@@ -261,7 +261,7 @@ const unreachableStorage = new Proxy({} as StorageClient, {
         },
 });
 
-export async function startHarness() {
+export async function startHarness(options: { register?: (app: FastifyInstance) => void } = {}) {
   database = await createTestDatabase("tenant");
   // The API and the assertions run with the rights production services have.
   handle = database.runtime;
@@ -290,6 +290,7 @@ export async function startHarness() {
       for (const verb of [method].flat()) routes.push({ method: verb, url });
     },
   });
+  options.register?.(app);
   await app.ready();
 
   const signUp = async (name: string, email: string) =>

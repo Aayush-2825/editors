@@ -22,6 +22,7 @@ import type { Redis } from "ioredis";
 import { isAllowedCorsOrigin, type DomainConfig } from "./lib/domain.js";
 import { ApiHttpError } from "./lib/errors.js";
 import { DomainError, domainErrorBody } from "./lib/domain-errors.js";
+import { AuthzDeniedError } from "./middleware/authz.js";
 import {
   registerBetterAuthRoutes,
   type BetterAuthHandlerLike,
@@ -146,6 +147,14 @@ export async function buildApiServer(
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof DomainError) {
       return reply.status(error.httpStatus).send(domainErrorBody(error));
+    }
+
+    if (error instanceof AuthzDeniedError) {
+      return reply.status(error.statusCode).send({
+        code: error.code,
+        message: error.message,
+        reason: error.reason,
+      });
     }
 
     if (error instanceof AuthPolicyError || error instanceof ApiHttpError) {
