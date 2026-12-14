@@ -99,6 +99,7 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "payout_settle":
       return payoutSettle(ctx, target);
     case "billing_pay":
+    case "billing_purchase_storage":
       return actor.kind === "member" && actor.role === "agency_owner" ? ALLOW : deny("role");
   }
 }
