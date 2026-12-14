@@ -46,6 +46,7 @@ import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { createComment } from "../commands/comments.js";
+import { enterShareLink } from "../commands/guests.js";
 import { shareLinks as shareLinkCommands } from "../commands/index.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { shareScopeWire, toCommentWire, toVersionWire } from "../lib/media-wire.js";
@@ -72,6 +73,7 @@ const GUEST_COOKIE_NAME = "codec_guest_review";
 
 interface GuestSessionClaims {
   shareLinkId: string;
+  guestId: string;
   name: string;
   email: string;
   exp: number;
@@ -126,6 +128,7 @@ function verifyGuestClaims(
     ) as GuestSessionClaims;
     if (
       parsed.shareLinkId !== shareLinkId ||
+      typeof parsed.guestId !== "string" ||
       typeof parsed.exp !== "number" ||
       parsed.exp < Date.now()
     ) {
@@ -257,6 +260,14 @@ export function createShareLinkRoutes(
   }
 
   return async (app) => {
+    // Share entry is limited per IP (route config) and per link, so rotating
+    // addresses cannot guess a passcode or flood one link.
+    const linkEntryLimit = app.createRateLimit({
+      max: 30,
+      timeWindow: 60_000,
+      keyGenerator: (request) => `share-entry:${(request.params as { token: string }).token}`,
+    });
+
     app.get(
       "/api/v1/workspace/share-links",
       {
@@ -584,9 +595,17 @@ export function createShareLinkRoutes(
           params: z.object({ token: z.string().min(1) }),
           body: guestSessionSchema,
         },
+        config: { rateLimit: { max: 10, timeWindow: 60_000 } },
       },
       async (request, reply) => {
-        const { link } = await resolveActiveShareLink(request.params.token);
+        const { link, repo } = await resolveActiveShareLink(request.params.token);
+
+        const limit = await linkEntryLimit(request);
+        if (!limit.isAllowed && limit.isExceeded) {
+          throw new ApiHttpError(429, "RATE_LIMITED", "Too many attempts. Try again in a minute.", {
+            "Retry-After": String(limit.ttlInSeconds),
+          });
+        }
 
         if (link.passcodeHash) {
           const provided = request.body.passcode ?? "";
@@ -599,8 +618,15 @@ export function createShareLinkRoutes(
           }
         }
 
+        const identity = await enterShareLink(repo, {
+          shareLinkId: link.id,
+          email: request.body.email,
+          name: request.body.name,
+        });
+
         const claims: GuestSessionClaims = {
           shareLinkId: link.id,
+          guestId: identity.id,
           name: request.body.name,
           email: request.body.email,
           exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
