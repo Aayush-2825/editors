@@ -34,7 +34,7 @@ export function allowedActions<K extends ResourceKind>(
  * as a disabled control (`state`, `read_only`); every other denied action is
  * simply absent, so the UI hides it.
  */
-export function toPerm<A extends string>(result: AllowedActions<A>, rowVersion: number): Perm<A> {
+export function toPerm<A extends string>(result: AllowedActions<A>, rowVersion?: number): Perm<A> {
   const denied: Partial<Record<A, DenyReason>> = {};
   let any = false;
   for (const [action, reason] of Object.entries(result.denied) as [A, DenyReason][]) {
@@ -43,5 +43,8 @@ export function toPerm<A extends string>(result: AllowedActions<A>, rowVersion: 
       any = true;
     }
   }
-  return any ? { actions: [...result.actions], denied, rowVersion } : { actions: [...result.actions], rowVersion };
+  const perm: Perm<A> = { actions: [...result.actions] };
+  if (any) perm.denied = denied;
+  if (rowVersion !== undefined) perm.rowVersion = rowVersion;
+  return perm;
 }

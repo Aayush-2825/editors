@@ -101,6 +101,15 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
     versionIds.length > 0
       ? and(eq(reviewRequests.status, "open"), inArray(reviewRequests.versionId, versionIds))
       : undefined,
+    // The client-stage requests that decide the status clients and guests see.
+    and(
+      eq(reviewRequests.stage, "client"),
+      inArray(reviewRequests.status, ["open", "changes_requested"]),
+      anyOf(
+        among(reviewRequests.versionId, versionIds),
+        among(reviewRequests.deliverableId, deliverableIds),
+      ) ?? inArray(reviewRequests.id, []),
+    ),
   );
   const requestRows = requestFilter
     ? await repo

@@ -239,9 +239,10 @@ describe("generated permission matrix", () => {
         for (const delivered of BOOLS)
           for (const archived of BOOLS)
             for (const own of isMember(profile) ? BOOLS : [false])
+              for (const history of BOOLS)
               for (const clientVisible of BOOLS)
                 for (const workspace of WORKSPACES) {
-                  const s: DeliverableState = { status, delivered, archived, own, clientVisible, workspace };
+                  const s: DeliverableState = { status, delivered, archived, own, history, clientVisible, workspace };
                   const actor = actorFor(profile);
                   const uid = userIdOf(actor);
                   const edit = (w: World) => {
@@ -251,6 +252,7 @@ describe("generated permission matrix", () => {
                       delivered,
                       isArchived: archived,
                       createdById: own && uid ? uid : SOMEONE,
+                      hasHistory: history,
                       hasClientVisibleVersion: clientVisible,
                     });
                   };
@@ -585,11 +587,20 @@ const payoutWith =
   };
 
 const createdBy =
-  (own: boolean, workspace: VersionState["workspace"] = "active") =>
+  (
+    own: boolean,
+    patch: Partial<World["deliverables"][number]> = {},
+    workspace: VersionState["workspace"] = "active",
+  ) =>
   (actor: Actor) =>
   (w: World) => {
     w.workspace.status = workspace;
-    w.deliverables[0]!.createdById = own ? (userIdOf(actor) ?? SOMEONE) : SOMEONE;
+    Object.assign(w.deliverables[0]!, {
+      status: "draft",
+      hasHistory: false,
+      createdById: own ? (userIdOf(actor) ?? SOMEONE) : SOMEONE,
+      ...patch,
+    });
   };
 
 function downloadTable(): string {
@@ -647,12 +658,19 @@ function actionTables(): string[] {
       archive("deliverable active, read_only", deliverableWith({}, "read_only")),
       ...TASK_CATEGORIES.map((c) => archiveTask(`task ${c}`, taskWith(c))),
     ]),
-    stateTable("delete_deliverable", "PM, owner, or the staff member who created it.", [
-      remove("created by the actor", createdBy(true)),
-      remove("created by someone else", createdBy(false)),
-      remove("created by the actor, read_only", createdBy(true, "read_only")),
-      remove("created by the actor, suspended", createdBy(true, "suspended")),
-    ]),
+    stateTable(
+      "delete_deliverable",
+      "PM, owner, or the creator, while it is not approved or delivered and has no review request or ledger row. Otherwise archive.",
+      [
+        remove("created by the actor, no history", createdBy(true)),
+        remove("created by someone else", createdBy(false)),
+        remove("approved", createdBy(true, { status: "approved" })),
+        remove("delivered", createdBy(true, { delivered: true })),
+        remove("has a review request or ledger row", createdBy(true, { hasHistory: true })),
+        remove("no history, read_only", createdBy(true, {}, "read_only")),
+        remove("no history, suspended", createdBy(true, {}, "suspended")),
+      ],
+    ),
     stateTable("share_link_create", "PM or owner only (§5.5 #2).", [
       { label: "on a deliverable", ref: DELIVERABLE, action: "share_link_create", edit: deliverableWith({}) },
       { label: "on a project", ref: PROJECT, action: "share_link_create", edit: deliverableWith({}) },

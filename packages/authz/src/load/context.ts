@@ -8,6 +8,7 @@ import {
   and,
   comments,
   deliverables,
+  editorLedgerEntries,
   eq,
   inArray,
   isNull,
@@ -55,8 +56,8 @@ export interface PolicyRefs {
 }
 
 /**
- * The D2 default. There is no stored workspace toggle yet, so internal review
- * is required everywhere.
+ * D2, locked to required for Gate 1. A per-workspace setting is deferred
+ * (ARCHITECTURE D2); this is the one place it would be read from.
  */
 const REQUIRE_INTERNAL_REVIEW = true;
 
@@ -239,7 +240,7 @@ export async function loadPolicyContext(
       : undefined,
   );
 
-  // 2. Deliverables, with the deliverable-scoped share links on them.
+  // 2. Deliverables, with their scoped share links and whether history points at them.
   const deliverableRows = deliverableFilter
     ? await repo
         .select({
@@ -251,6 +252,8 @@ export async function loadPolicyContext(
           status: deliverables.status,
           isArchived: deliverables.isArchived,
           deliveredAt: deliverables.deliveredAt,
+          requestId: reviewRequests.id,
+          ledgerId: editorLedgerEntries.id,
           ...linkColumns,
         })
         .from(deliverables)
@@ -258,6 +261,8 @@ export async function loadPolicyContext(
           shareLinks,
           and(eq(shareLinks.deliverableId, deliverables.id), inArray(shareLinks.id, linkIds)),
         )
+        .leftJoin(reviewRequests, eq(reviewRequests.deliverableId, deliverables.id))
+        .leftJoin(editorLedgerEntries, eq(editorLedgerEntries.deliverableId, deliverables.id))
         .where(and(deliverableFilter, isNull(deliverables.deletedAt)))
     : [];
 
@@ -432,6 +437,8 @@ export async function loadPolicyContext(
       status: row.status,
       isArchived: row.isArchived,
       delivered: row.deliveredAt !== null,
+      // The joins repeat rows, but each repeat of a deliverable agrees on this.
+      hasHistory: row.requestId !== null || row.ledgerId !== null,
       hasClientVisibleVersion: clientVisible.has(row.id),
     });
     addLink(linkFacts, row, now);

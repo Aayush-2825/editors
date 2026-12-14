@@ -1,9 +1,11 @@
 import { writeFile } from "node:fs/promises";
 import { createAuth } from "@repo/auth";
+import { authorize, loadActor, loadPolicyContext } from "@repo/authz";
 import {
   auditLogs,
   clientProjectAccess,
   clients,
+  createRepository,
   createTestDatabase,
   deliverables,
   eq,
@@ -257,6 +259,36 @@ describe("db:seed", () => {
     expect(
       await handle.db.$count(reviewRequests, eq(reviewRequests.deliverableId, reel!.id)),
     ).toBe(0);
+  });
+
+  /**
+   * Behaviour change at A5.3b (ROADMAP): today any editor may upload to any
+   * project; `authorize` requires a project assignment or an assigned task.
+   */
+  it("lets assigned staff upload to Spring Launch, and no unassigned editor", async () => {
+    const [project] = await handle.db.select().from(projects);
+    const repo = createRepository(handle.db).scoped({ workspaceId: project!.workspaceId });
+    const upload = async (userId: string) => {
+      const actor = await loadActor(repo, { userId });
+      const ctx = await loadPolicyContext(repo, actor!, { projectIds: [project!.id] });
+      return authorize(ctx, { kind: "project", id: project!.id }, "upload");
+    };
+    const seeded = async (name: string) =>
+      (await handle.db.select().from(users).where(eq(users.email, `${name}@starship.test`)))[0]!.id;
+
+    expect(await upload(await seeded("priya"))).toEqual({ allow: true });
+    expect(await upload(await seeded("tom"))).toEqual({ allow: true });
+
+    const userId = "unassigned-editor";
+    await handle.db.insert(users).values({ id: userId, name: "Noah Becker", email: "noah@starship.test" });
+    await handle.db
+      .insert(workspaceMembers)
+      .values({ id: "m-noah", workspaceId: project!.workspaceId, userId, role: "editor" });
+    try {
+      expect(await upload(userId)).toMatchObject({ allow: false, status: 404, reason: "not_member" });
+    } finally {
+      await handle.db.delete(users).where(eq(users.id, userId));
+    }
   });
 
   it("is a no-op on a second run", async () => {

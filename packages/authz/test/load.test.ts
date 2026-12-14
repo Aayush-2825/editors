@@ -3,6 +3,7 @@ import {
   comments,
   createRepository,
   deliverables,
+  editorLedgerEntries,
   eq,
   projectMemberAssignments,
   shareLinks,
@@ -204,6 +205,29 @@ describe("changes are picked up", () => {
       reason: "not_found",
     });
     await seed.update(versions).set({ deletedAt: null }).where(eq(versions.id, "v-1"));
+  });
+
+  it("deletes only a deliverable with no review request or ledger row", async () => {
+    const actor = await actorOf(IDS.pm);
+    const remove = async (id: string) =>
+      authorize(
+        await loadPolicyContext(repo, actor, { deliverableIds: [id] }),
+        { kind: "deliverable", id },
+        "delete_deliverable",
+      );
+
+    expect(await remove("d-1")).toMatchObject({ reason: "state", status: 403 }); // r-1
+    expect(await remove("d-3")).toEqual({ allow: true });
+
+    await seed.insert(editorLedgerEntries).values({
+      id: "le-1",
+      editorUserId: IDS.otherEditor,
+      deliverableId: "d-3",
+      entryType: "adjustment",
+      amountCents: 100,
+      note: "test",
+    });
+    expect(await remove("d-3")).toMatchObject({ reason: "state" });
   });
 
   it("reloads a stale actor: lost assignments and removed members (§5.8)", async () => {

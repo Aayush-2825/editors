@@ -88,10 +88,7 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
       if (!isManager(actor)) return deny("role");
       return target.deliverable?.isArchived ? deny("state") : ALLOW;
     case "delete_deliverable":
-      if (isManager(actor)) return ALLOW;
-      return actor.kind === "member" && target.deliverable?.createdById === actor.userId
-        ? ALLOW
-        : deny("role");
+      return deleteDeliverable(actor, target);
     case "share_link_create":
       return isManager(actor) ? ALLOW : deny("role");
     case "share_link_revoke": {
@@ -102,6 +99,16 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "payout_settle":
       return payoutSettle(ctx, target);
   }
+}
+
+/** Managers, or the staff member who created it, while nothing depends on it; else archive. */
+function deleteDeliverable(actor: Actor, target: Target): Decision {
+  const deliverable = target.deliverable;
+  if (!deliverable) return deny("not_found");
+  const own = actor.kind === "member" && deliverable.createdById === actor.userId;
+  if (!isManager(actor) && !own) return deny("role");
+  const kept = deliverable.status === "approved" || deliverable.delivered || deliverable.hasHistory;
+  return kept ? deny("state") : ALLOW;
 }
 
 function download(ctx: PolicyContext, target: Target): Decision {

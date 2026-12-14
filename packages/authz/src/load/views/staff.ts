@@ -35,7 +35,7 @@ export const toStaffView = {
       description: row.description,
       status: row.status,
       dueAt: iso(row.dueAt),
-      _perm: perm(ctx, "project", id, 0),
+      _perm: perm(ctx, "project", id),
     };
   },
 
@@ -98,7 +98,7 @@ export const toStaffView = {
       ...commentContent(data, row),
       audience: row.audience,
       replyCount: [...data.comments.values()].filter((c) => c.parentId === id).length,
-      _perm: perm(ctx, "comment", id, 0),
+      _perm: perm(ctx, "comment", id),
     };
   },
 

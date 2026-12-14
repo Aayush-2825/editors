@@ -391,8 +391,13 @@ describe("tasks and deliverables", () => {
     };
     expect(authorize(ctxFor(editor(), delivered), deliverable(), "upload")).toEqual(conflict("DELIVERABLE_DELIVERED"));
     expect(authorize(ctxFor(pm(), delivered), deliverable(), "reopen")).toEqual(allow);
-    expect(authorize(ctxFor(editor()), deliverable(), "delete_deliverable")).toEqual(allow);
-    expect(authorize(ctxFor(scriptwriter()), deliverable(), "delete_deliverable")).toEqual(denied("role"));
+    const fresh = (w: World) => {
+      w.deliverables[0]!.hasHistory = false;
+    };
+    expect(authorize(ctxFor(editor(), fresh), deliverable(), "delete_deliverable")).toEqual(allow);
+    expect(authorize(ctxFor(editor()), deliverable(), "delete_deliverable")).toEqual(denied("state"));
+    expect(authorize(ctxFor(pm()), deliverable(), "delete_deliverable")).toEqual(denied("state"));
+    expect(authorize(ctxFor(scriptwriter(), fresh), deliverable(), "delete_deliverable")).toEqual(denied("role"));
     expect(authorize(ctxFor(client()), deliverable(), "upload")).toEqual(denied("role"));
   });
 });

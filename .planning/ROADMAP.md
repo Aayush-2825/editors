@@ -31,6 +31,9 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 
 **A5 decisions**
 - A5 ships as A5.1 (`@repo/authz` core, pure), A5.2 (`loadPolicyContext`, projections, query-count proof), A5.3a (middleware, D17 lockout, platform billing endpoints under `/api/v1/platform/workspaces/:id/billing/*`) and A5.3b (route-by-route swap to `authorize`, web `_perm`, removal of the old role checks).
+- **Behaviour changes at A5.3b** (routes switch to `authorize`):
+  - Upload needs a project assignment or an assigned task: an unassigned editor or scriptwriter gets `not_member` (404). Today any of them can upload to any project.
+  - A deliverable that is approved or delivered, or has review or ledger history, can be archived but not deleted (§5.6).
 - A5 increments `permission_epoch` on member removal, role change, and project assignment or client grant removal. It does not change reviewer seats or sockets.
 - A6 also: mark reviewer seats `ineligible` when a member or client grant is removed or a role change means the user can no longer decide; ALL-rule requests recompute over eligible reviewers, and the PM is notified when none remain (§4.2, §5.8).
 - A8 also: evict realtime sockets when the epoch moves (member removed → that user's sockets in the workspace; assignment or grant removed → the project rooms), on all instances (§5.8).

@@ -54,7 +54,7 @@
 | # | Decision | Locked value |
 |---|---|---|
 | D1 | Editor identity visible to clients | **Name + role, never email.** Applies to comments, portal, notifications, emails. |
-| D2 | Internal review before client review | **Required by default**; workspace toggle `requireInternalReview` (owner only). |
+| D2 | Internal review before client review | **Required by default**; workspace toggle `requireInternalReview` (owner only). **Gate 1: locked to required** (one constant in the `@repo/authz` loader, no column). The per-workspace setting is deferred. |
 | D3 | Client-stage approval rule | **ANY** one assigned client reviewer. Internal stage default also ANY; PM may choose ALL per request. |
 | D4 | Blocking QC | **Nothing blocks in Phase 4.5** (QC is not built yet). When QC ships (Review Pro): resolution & aspect-ratio mismatches block *Request review*; everything else warns. QC profile is versioned. |
 | D5 | Share-link watermarks | **Opt-in per link, default ON for Presentation links.** Ships with Review Pro, not 4.5. Marketed as a deterrent/accountability overlay, never as DRM. |
@@ -194,7 +194,11 @@ Project membership, assigned task ids and client grants are **loaded**, not embe
 
 ```ts
 // @repo/authz
-loadPolicyContext(actor, refs: { projectIds?, taskIds?, deliverableIds?, versionIds?, requestIds?, shareLinkIds? }): Promise<PolicyContext>
+loadPolicyContext(repo: ScopedRepository, actor: Actor, refs: {
+  projectIds?, taskIds?, deliverableIds?, versionIds?, requestIds?, shareLinkIds?,
+  commentIds?, commentVersionIds?,   // commentVersionIds: every comment of those versions
+  payoutRequestIds?
+}): Promise<PolicyContext>
 authorize(ctx: PolicyContext, resource: ResourceRef, action: Action): Decision          // pure
 allowedActions(ctx: PolicyContext, resource: ResourceRef): { actions: Action[]; denied: Partial<Record<Action, DenyReason>> } // pure
 
@@ -234,6 +238,8 @@ type DenyReason = 'not_found' | 'not_member' | 'role' | 'state' | 'separation_of
 
 Link permissions are a ceiling; they never grant more than the request assignment.
 
+**Deleting a deliverable** (PM, owner, or its creator) is denied with reason `state` once it is `approved` or delivered, or has any review request or ledger row: those rows are kept for good (append-only, `NO ACTION` FKs). The UI offers **Archive** instead.
+
 **Scope and stage notes (A5.1):**
 - *Assigned project* means a `project_member_assignments` row for the project (any folder). Owners and PMs are workspace-wide.
 - Task assignment is **task-scoped**: an editor or scriptwriter assigned a task, without project membership, may view that task's project (the project itself) and the task, and may see and act on (upload, `request_review_*`, comment, …) only the deliverables under tasks assigned to them. Other deliverables, tasks and comments in the project answer 404; creating a new deliverable in the project needs project membership.
@@ -265,6 +271,7 @@ Requests carry the actor's `epoch`; if it differs from the current one, the serv
 - Tombstones (Invariant 7): when `deleted_at IS NOT NULL`, every projection returns `body = null`, `plainText = null`, and no annotation payload; only id, author kind, timestamps and reply count remain. Contract test asserts deleted text never appears in any payload, including search and notification text.
 - Notifications and emails render from the recipient's projection.
 - Contract test: snapshot every client/guest endpoint response; fail on any key in the forbidden list.
+- **Review status outside the studio:** client and guest views show only `in_preparation`, `awaiting_review` (client-stage request open), `changes_requested` (asked at the client stage), `approved` and `delivered`. Internal-stage states, decisions and reviewer seats never appear.
 
 ### 5.10 `allowedActions` payload (exact shape)
 
@@ -272,7 +279,7 @@ Requests carry the actor's `epoch`; if it differs from the current one, the serv
 type Perm<A extends string> = {
   actions: A[];                                   // what the UI may render as enabled
   denied?: Partial<Record<A, DenyReason>>;        // optional, for disabled-with-tooltip cases (state, read_only)
-  rowVersion: number;                             // echo back on the command for optimistic locking
+  rowVersion?: number;                            // echo back on the command for optimistic locking; absent for projects and comments
 };
 
 // Example: GET /versions/{id}  (as PM who is an assigned reviewer, not uploader; workspace active)

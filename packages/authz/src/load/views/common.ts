@@ -33,7 +33,7 @@ export function perm<K extends ResourceKind>(
   ctx: PolicyContext,
   kind: K,
   id: string,
-  rowVersion: number,
+  rowVersion?: number,
 ): Perm<ResourceAction<K>> {
   return toPerm(allowedActions(ctx, { kind, id }), rowVersion);
 }

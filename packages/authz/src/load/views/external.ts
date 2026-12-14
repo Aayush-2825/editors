@@ -10,6 +10,7 @@ import type {
   ClientDeliverableView,
   ClientProjectView,
   ClientReviewRequestView,
+  ClientReviewStatus,
   ClientVersionView,
   GuestProjectView,
 } from "./types.js";
@@ -27,6 +28,27 @@ function requestBody(data: ViewData, request: RequestRow): Omit<ClientReviewRequ
   };
 }
 
+/**
+ * Only the client stage is visible outside: what an internal review is doing,
+ * including changes it asked for, reads as `in_preparation`.
+ */
+function clientStatus(
+  data: ViewData,
+  version: NonNullable<ReturnType<ViewData["versions"]["get"]>>,
+  delivered: boolean,
+): ClientReviewStatus {
+  if (version.reviewStatus === "approved") return delivered ? "delivered" : "approved";
+  const atClientStage = (status: "open" | "changes_requested") =>
+    [...data.requests.values()].some(
+      (r) => r.versionId === version.id && r.stage === "client" && r.status === status,
+    );
+  if (version.reviewStatus === "in_review" && atClientStage("open")) return "awaiting_review";
+  if (version.reviewStatus === "changes_requested" && atClientStage("changes_requested")) {
+    return "changes_requested";
+  }
+  return "in_preparation";
+}
+
 /** The views shared by clients and guests; `audience` is checked on every call. */
 function externalViews(audience: "client" | "guest") {
   return {
@@ -39,15 +61,16 @@ function externalViews(audience: "client" | "guest") {
       const current = shown
         .filter((v) => v.processingStatus === "ready")
         .sort((a, b) => b.versionNumber - a.versionNumber)[0];
+      const status = current ? clientStatus(data, current, row.deliveredAt !== null) : null;
       return {
         id: row.id,
         projectId: row.projectId,
         name: row.name,
-        status: current?.reviewStatus ?? null,
+        status,
         deliveredAt: iso(row.deliveredAt),
         versionCount: shown.length,
         currentVersion: current
-          ? { id: current.id, versionNumber: current.versionNumber, reviewStatus: current.reviewStatus }
+          ? { id: current.id, versionNumber: current.versionNumber, reviewStatus: status! }
           : null,
         _perm: perm(ctx, "deliverable", id, row.rowVersion),
       };
@@ -65,7 +88,7 @@ function externalViews(audience: "client" | "guest") {
         deliverableId: row.deliverableId,
         versionNumber: row.versionNumber,
         processingStatus: row.processingStatus,
-        reviewStatus: row.reviewStatus,
+        reviewStatus: clientStatus(data, row, ctx.deliverables.get(row.deliverableId)!.delivered),
         durationFrames: row.durationFrames,
         fpsNum: row.fpsNum,
         fpsDen: row.fpsDen,
@@ -85,7 +108,7 @@ function externalViews(audience: "client" | "guest") {
         ...commentContent(data, row),
         replyCount: [...data.comments.values()].filter((c) => c.parentId === id && c.audience === "client")
           .length,
-        _perm: perm(ctx, "comment", id, 0),
+        _perm: perm(ctx, "comment", id),
       };
     },
 
@@ -107,7 +130,7 @@ export const toClientView = {
       name: row.name,
       status: row.status,
       dueAt: iso(row.dueAt),
-      _perm: perm(ctx, "project", id, 0),
+      _perm: perm(ctx, "project", id),
     };
   },
 };
@@ -116,6 +139,6 @@ export const toGuestView = {
   ...externalViews("guest"),
   project(ctx: PolicyContext, data: ViewData, id: string): GuestProjectView | null {
     const row = visible(ctx, "guest", "project", id, data.projects.get(id));
-    return row ? { id: row.id, name: row.name, _perm: perm(ctx, "project", id, 0) } : null;
+    return row ? { id: row.id, name: row.name, _perm: perm(ctx, "project", id) } : null;
   },
 };

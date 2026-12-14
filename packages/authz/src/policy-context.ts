@@ -86,6 +86,11 @@ export interface DeliverableFacts {
   readonly status: ReviewStatus;
   readonly isArchived: boolean;
   readonly delivered: boolean;
+  /**
+   * A review request or ledger row points at it. Those are kept for good (the
+   * FKs are NO ACTION), so it can be archived but not deleted.
+   */
+  readonly hasHistory: boolean;
   /** At least one live version is client-visible: clients and guests may see the deliverable. */
   readonly hasClientVisibleVersion: boolean;
 }

@@ -4,6 +4,8 @@ import {
   createRepository,
   deliverables,
   eq,
+  reviewDecisions,
+  reviewRequestReviewers,
   reviewRequests,
   versions,
   videoAnnotations,
@@ -167,7 +169,7 @@ describe.each([
     expect(out.versions[0]!.openRequest).toBeNull();
     // The newer internal version changes neither status, current version nor count.
     expect(out.deliverables[0]).toMatchObject({
-      status: "in_review",
+      status: "in_preparation",
       versionCount: 1,
       currentVersion: { id: "v-1" },
     });
@@ -206,6 +208,7 @@ describe("a client-stage request", () => {
     await seed.update(reviewRequests).set({ stage: "client" }).where(eq(reviewRequests.id, UUID.request));
     const { ctx, data } = await load(await userActor(IDS.client));
     const view = toClientView.version(ctx, data, "v-1")!;
+    expect(view.reviewStatus).toBe("awaiting_review");
     expect(view.openRequest).toMatchObject({ stage: "client", requestedBy: { name: "Ed", role: "editor" } });
     expect(view.openRequest!.reviewers.map((r) => r.name).sort()).toEqual(["Olga", "Priya"]);
     await seed.update(reviewRequests).set({ stage: "internal" }).where(eq(reviewRequests.id, UUID.request));
@@ -227,6 +230,10 @@ describe("staff views", () => {
     expect(toStaffView.comment(ctx, data, "c-deleted")).toMatchObject({ body: null, plainText: null });
     expect(toStaffView.reviewRequest(ctx, data, UUID.request)!.reviewers).toHaveLength(2);
     expect(toStaffView.project(ctx, data, "p-2")).toMatchObject({ clientId: "c-2" });
+    // Projects and comments have no row version to echo back.
+    expect(toStaffView.project(ctx, data, "p-2")!._perm).not.toHaveProperty("rowVersion");
+    expect(toStaffView.comment(ctx, data, "c-client")!._perm).not.toHaveProperty("rowVersion");
+    expect(version._perm.rowVersion).toBe(0);
     expect(JSON.stringify(version)).not.toContain("@starship.test");
   });
 
@@ -240,5 +247,79 @@ describe("staff views", () => {
   it("refuse to render for another kind of actor", async () => {
     const { ctx, data } = await load(await userActor(IDS.client));
     expect(() => toStaffView.version(ctx, data, "v-1")).toThrow(/member view/);
+  });
+});
+
+// The cases below change rows, so they run last.
+describe("an open internal review, seen from outside", () => {
+  it("shows no internal status, decision or reviewer", async () => {
+    // Priya has already approved on the open internal request.
+    await seed
+      .update(reviewRequestReviewers)
+      .set({ state: "approved" })
+      .where(eq(reviewRequestReviewers.id, UUID.seatPm));
+    await seed.insert(reviewDecisions).values({
+      id: "00000000-0000-4000-8000-000000000009",
+      requestId: UUID.request,
+      reviewerId: UUID.seatPm,
+      decision: "approve",
+      reason: "Internal sign-off",
+      decidedByKind: "member",
+      decidedById: IDS.pm,
+    });
+
+    for (const [actor, views] of [
+      [await userActor(IDS.client), toClientView],
+      [await guestActor(), toGuestView],
+    ] as const) {
+      const { ctx, data } = await load(actor);
+      const out = {
+        deliverable: views.deliverable(ctx, data, "d-1"),
+        version: views.version(ctx, data, "v-1"),
+        request: views.reviewRequest(ctx, data, UUID.request),
+      };
+      expect(out.version).toMatchObject({ reviewStatus: "in_preparation", openRequest: null });
+      expect(out.deliverable).toMatchObject({
+        status: "in_preparation",
+        currentVersion: { reviewStatus: "in_preparation" },
+      });
+      expect(out.request).toBeNull();
+      const json = JSON.stringify(out);
+      for (const word of ["in_review", "internal", "approved", "decision", "Internal sign-off", "Priya", "Olga"]) {
+        expect(json).not.toContain(word);
+      }
+      expect(keysOf(out).has("reviewers")).toBe(false);
+    }
+  });
+});
+
+describe("the status clients and guests see", () => {
+  it.each([
+    ["draft", "internal", "cancelled", false, "in_preparation"],
+    ["internal_approved", "internal", "approved", false, "in_preparation"],
+    ["changes_requested", "internal", "changes_requested", false, "in_preparation"],
+    ["in_review", "client", "open", false, "awaiting_review"],
+    ["changes_requested", "client", "changes_requested", false, "changes_requested"],
+    ["approved", "client", "approved", false, "approved"],
+    ["approved", "client", "approved", true, "delivered"],
+  ] as const)("%s after a %s request (%s, delivered %s) reads %s", async (review, stage, status, delivered, shown) => {
+    await seed.update(versions).set({ reviewStatus: review }).where(eq(versions.id, "v-1"));
+    await seed.update(reviewRequests).set({ stage, status }).where(eq(reviewRequests.id, UUID.request));
+    await seed
+      .update(deliverables)
+      .set({ deliveredAt: delivered ? new Date() : null })
+      .where(eq(deliverables.id, "d-1"));
+
+    const actor = await userActor(IDS.client);
+    // As a route would load a list page and a version page.
+    for (const refs of [{ deliverableIds: ["d-1"] }, { versionIds: ["v-1"] }]) {
+      const ctx = await loadPolicyContext(repo, actor, refs);
+      const data = await loadViewData(repo, refs);
+      const view =
+        "versionIds" in refs
+          ? toClientView.version(ctx, data, "v-1")?.reviewStatus
+          : toClientView.deliverable(ctx, data, "d-1")?.status;
+      expect(view).toBe(shown);
+    }
   });
 });

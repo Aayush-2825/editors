@@ -221,6 +221,8 @@ export interface DeliverableState {
   readonly archived: boolean;
   /** The actor created it. */
   readonly own: boolean;
+  /** A review request or ledger row points at it. */
+  readonly history: boolean;
   readonly clientVisible: boolean;
   readonly workspace: VersionState["workspace"];
 }
@@ -231,7 +233,11 @@ export const DELIVERABLE_RULES = {
   deliver: { who: MANAGERS, state: (s: DeliverableState) => s.status === "approved" && !s.delivered && !s.archived },
   reopen: { who: MANAGERS, state: (s: DeliverableState) => s.delivered },
   archive: { who: MANAGERS, state: (s: DeliverableState) => !s.archived },
-  delete_deliverable: { who: MANAGERS, own: ["editor", "scriptwriter"] },
+  delete_deliverable: {
+    who: MANAGERS,
+    own: ["editor", "scriptwriter"],
+    state: (s: DeliverableState) => s.status !== "approved" && !s.delivered && !s.history,
+  },
   share_link_create: { who: MANAGERS },
 } as const;
 

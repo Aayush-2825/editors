@@ -130,6 +130,17 @@ export interface StaffCommentView {
 
 /* Client */
 
+/**
+ * The review status shown outside the studio. Anything the internal stage does
+ * reads as `in_preparation`.
+ */
+export type ClientReviewStatus =
+  | "in_preparation"
+  | "awaiting_review"
+  | "changes_requested"
+  | "approved"
+  | "delivered";
+
 export interface ClientProjectView {
   id: string;
   name: string;
@@ -143,10 +154,10 @@ export interface ClientDeliverableView {
   projectId: string;
   name: string;
   /** Of the newest ready version the client may see, never of an internal one. */
-  status: ReviewStatus | null;
+  status: ClientReviewStatus | null;
   deliveredAt: string | null;
   versionCount: number;
-  currentVersion: { id: string; versionNumber: number; reviewStatus: ReviewStatus } | null;
+  currentVersion: { id: string; versionNumber: number; reviewStatus: ClientReviewStatus } | null;
   _perm: Perm<ResourceAction<"deliverable">>;
 }
 
@@ -167,7 +178,7 @@ export interface ClientVersionView {
   deliverableId: string;
   versionNumber: number;
   processingStatus: ProcessingStatus;
-  reviewStatus: ReviewStatus;
+  reviewStatus: ClientReviewStatus;
   durationFrames: number | null;
   fpsNum: number | null;
   fpsDen: number | null;

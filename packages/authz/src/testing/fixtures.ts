@@ -120,6 +120,7 @@ export function world(): World {
         status: "in_review",
         isArchived: false,
         delivered: false,
+        hasHistory: true,
         hasClientVisibleVersion: true,
       },
       {
@@ -131,6 +132,7 @@ export function world(): World {
         status: "draft",
         isArchived: false,
         delivered: false,
+        hasHistory: false,
         hasClientVisibleVersion: false,
       },
       {
@@ -142,6 +144,7 @@ export function world(): World {
         status: "draft",
         isArchived: false,
         delivered: false,
+        hasHistory: false,
         hasClientVisibleVersion: false,
       },
     ],

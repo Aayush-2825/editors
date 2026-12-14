@@ -193,7 +193,7 @@ const PROFILES: [string, () => Promise<Actor | null>][] = [
 ];
 
 /** Workspace, deliverables, projects, versions (and requests); then the page content. */
-const EXPECTED = { list: { context: 4, data: 2 }, detail: { context: 5, data: 3 } } as const;
+const EXPECTED = { list: { context: 4, data: 3 }, detail: { context: 5, data: 3 } } as const;
 
 describe("constant query count", () => {
   for (const shape of ["list", "detail"] as const) {

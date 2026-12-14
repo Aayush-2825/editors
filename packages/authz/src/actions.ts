@@ -174,5 +174,6 @@ export const DISABLED_WITH_TOOLTIP: readonly DenyReason[] = ["state", "read_only
 export type Perm<A extends string> = {
   actions: A[];
   denied?: Partial<Record<A, DenyReason>>;
-  rowVersion: number;
+  /** Absent on resources with no `row_version` column (projects, comments). */
+  rowVersion?: number;
 };
