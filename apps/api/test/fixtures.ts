@@ -261,7 +261,13 @@ const unreachableStorage = new Proxy({} as StorageClient, {
         },
 });
 
-export async function startHarness(options: { register?: (app: FastifyInstance) => void } = {}) {
+/** Vitest reads a hook's parameters as fixtures, so this one takes none. */
+export async function startHarness() {
+  await startHarnessWith();
+}
+
+/** `register` adds throwaway routes before the server is ready. */
+export async function startHarnessWith(register?: (app: FastifyInstance) => void) {
   database = await createTestDatabase("tenant");
   // The API and the assertions run with the rights production services have.
   handle = database.runtime;
@@ -290,7 +296,7 @@ export async function startHarness(options: { register?: (app: FastifyInstance) 
       for (const verb of [method].flat()) routes.push({ method: verb, url });
     },
   });
-  options.register?.(app);
+  register?.(app);
   await app.ready();
 
   const signUp = async (name: string, email: string) =>

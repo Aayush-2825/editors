@@ -15,7 +15,7 @@ import { createAuth } from "@repo/auth";
 import { createRepository } from "@repo/db";
 import type { FastifyRequest } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { asOwnerA, handle, startHarness, stopHarness } from "../test/fixtures.js";
+import { asOwnerA, handle, startHarnessWith, stopHarness } from "../test/fixtures.js";
 import { requireGuestAuthz, requireRequestAuthz } from "./middleware/authz.js";
 import type { DomainConfig } from "./lib/domain.js";
 
@@ -43,8 +43,7 @@ const authFor = (database: DbClientHandle) =>
   });
 
 beforeAll(async () => {
-  await startHarness({
-    register: (app) => {
+  await startHarnessWith((app) => {
       const deps = () => ({ db: handle.db, auth: authFor(handle), domainConfig });
       app.get<{ Params: { action: "view" | "upload"; id: string } }>(
         "/api/v1/workspace/probe/:action/:id",
@@ -61,7 +60,6 @@ beforeAll(async () => {
         const policy = await authz.load({ deliverableIds: request.query.ids.split(",") });
         return { loaded: policy.deliverables.size };
       });
-    },
   });
 }, 60_000);
 afterAll(stopHarness);
