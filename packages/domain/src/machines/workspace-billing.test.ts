@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SYSTEM_ACTOR, userActor } from "../actors.js";
+import { SYSTEM_ACTOR, userActor, type Actor } from "../actors.js";
 import { InvalidTransitionError } from "../errors.js";
 import {
   WORKSPACE_BILLING_STATES,
