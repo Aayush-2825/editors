@@ -5,6 +5,7 @@ import type {
   ReviewerState,
   ShareLinkMode,
   ShareLinkScopeType,
+  WorkspaceRole,
   WorkspaceStatus,
   CommentAudience,
 } from "@repo/shared";
@@ -48,6 +49,8 @@ export interface PolicyContext {
   readonly comments: ReadonlyMap<string, CommentFacts>;
   readonly shareLinks: ReadonlyMap<string, ShareLinkFacts>;
   readonly payoutRequests: ReadonlyMap<string, PayoutRequestFacts>;
+  /** Members asked about, by `workspace_members.id`. */
+  readonly members: ReadonlyMap<string, MemberFacts>;
 }
 
 export interface WorkspaceFacts {
@@ -91,6 +94,8 @@ export interface DeliverableFacts {
    * FKs are NO ACTION), so it can be archived but not deleted.
    */
   readonly hasHistory: boolean;
+  /** `deliverables.current_version_id`. */
+  readonly currentVersionId: string | null;
   /** At least one live version is client-visible: clients and guests may see the deliverable. */
   readonly hasClientVisibleVersion: boolean;
 }
@@ -103,6 +108,8 @@ export interface VersionFacts {
   readonly reviewStatus: ReviewStatus;
   readonly isClientVisible: boolean;
   readonly clientDownloadEnabled: boolean;
+  /** A review request points at it: it is kept, not deleted. */
+  readonly hasHistory: boolean;
 }
 
 export interface ReviewerSeat {
@@ -152,6 +159,11 @@ export interface PayoutRequestFacts {
   /** The editor who asked to be paid. */
   readonly requesterId: string;
   readonly status: PayoutRequestState;
+}
+
+export interface MemberFacts {
+  readonly id: string;
+  readonly role: WorkspaceRole;
 }
 
 /** True when the actor's epoch is older than the stored one (§5.8): reload before deciding. */

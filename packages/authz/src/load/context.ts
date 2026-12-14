@@ -12,7 +12,6 @@ import {
   eq,
   inArray,
   isNull,
-  or,
   payoutRequests,
   projects,
   reviewRequestReviewers,
@@ -29,6 +28,7 @@ import type { Actor } from "../actor.js";
 import type {
   CommentFacts,
   DeliverableFacts,
+  MemberFacts,
   PayoutRequestFacts,
   PolicyContext,
   ProjectFacts,
@@ -53,6 +53,8 @@ export interface PolicyRefs {
   /** Every comment of these versions (and the versions themselves). */
   readonly commentVersionIds?: readonly string[];
   readonly payoutRequestIds?: readonly string[];
+  /** `workspace_members.id`. */
+  readonly memberIds?: readonly string[];
 }
 
 /**
@@ -116,6 +118,7 @@ function emptyContext(actor: Actor, workspaceId: string): PolicyContext {
     comments: new Map(),
     shareLinks: new Map(),
     payoutRequests: new Map(),
+    members: new Map(),
   };
 }
 
@@ -145,13 +148,20 @@ export async function loadPolicyContext(
   const commentIds = unique(refs.commentIds);
   const commentVersionIds = unique(refs.commentVersionIds);
   const payoutIds = unique(refs.payoutRequestIds);
+  const memberIds = unique(refs.memberIds);
   const linkIds = unique([...(refs.shareLinkIds ?? []), actor.kind === "guest" ? actor.shareLinkId : null]);
   const userId = actor.kind === "guest" ? null : actor.userId;
 
-  // 1. Workspace, its owners, the actor's current epoch, and payout requests.
+  // 1. Workspace, its owners, the actor's current epoch, asked-for members and payout requests.
+  const memberFilter = anyOf(
+    eq(workspaceMembers.role, "agency_owner"),
+    userId === null ? undefined : eq(workspaceMembers.userId, userId),
+    among(workspaceMembers.id, memberIds),
+  );
   const workspaceRows = await repo
     .select({
       status: workspaces.status,
+      memberId: workspaceMembers.id,
       memberUserId: workspaceMembers.userId,
       memberRole: workspaceMembers.role,
       memberEpoch: workspaceMembers.permissionEpoch,
@@ -160,12 +170,7 @@ export async function loadPolicyContext(
       payoutStatus: payoutRequests.status,
     })
     .from(workspaces)
-    .leftJoin(
-      workspaceMembers,
-      userId === null
-        ? eq(workspaceMembers.role, "agency_owner")
-        : or(eq(workspaceMembers.role, "agency_owner"), eq(workspaceMembers.userId, userId)),
-    )
+    .leftJoin(workspaceMembers, memberFilter)
     .leftJoin(payoutRequests, inArray(payoutRequests.id, payoutIds));
   const [workspace] = workspaceRows;
   if (!workspace) throw new Error("loadPolicyContext: workspace not found");
@@ -252,7 +257,9 @@ export async function loadPolicyContext(
           status: deliverables.status,
           isArchived: deliverables.isArchived,
           deliveredAt: deliverables.deliveredAt,
+          currentVersionId: deliverables.currentVersionId,
           requestId: reviewRequests.id,
+          requestVersionId: reviewRequests.versionId,
           ledgerId: editorLedgerEntries.id,
           ...linkColumns,
         })
@@ -409,6 +416,9 @@ export async function loadPolicyContext(
     });
   }
 
+  // Every request of each loaded deliverable is in `deliverableRows`.
+  const reviewedVersions = new Set(deliverableRows.map((row) => row.requestVersionId));
+
   // Siblings stay out of `versions`: their requests were not loaded.
   const versionFacts = new Map<string, VersionFacts>();
   const clientVisible = new Set<string>();
@@ -423,6 +433,7 @@ export async function loadPolicyContext(
       reviewStatus: row.reviewStatus,
       isClientVisible: row.isClientVisible,
       clientDownloadEnabled: row.clientDownloadEnabled,
+      hasHistory: reviewedVersions.has(row.id),
     });
   }
 
@@ -434,6 +445,7 @@ export async function loadPolicyContext(
       taskId: row.taskId,
       folderName: row.folderName,
       createdById: row.createdById,
+      currentVersionId: row.currentVersionId,
       status: row.status,
       isArchived: row.isArchived,
       delivered: row.deliveredAt !== null,
@@ -452,6 +464,12 @@ export async function loadPolicyContext(
       requesterId: row.payoutRequesterId!,
       status: row.payoutStatus!,
     });
+  }
+
+  const members = new Map<string, MemberFacts>();
+  for (const row of workspaceRows) {
+    if (row.memberId === null || !memberIds.includes(row.memberId)) continue;
+    members.set(row.memberId, { id: row.memberId, role: row.memberRole! });
   }
 
   return {
@@ -475,5 +493,6 @@ export async function loadPolicyContext(
     comments: commentFacts,
     shareLinks: linkFacts,
     payoutRequests: payoutFacts,
+    members,
   };
 }

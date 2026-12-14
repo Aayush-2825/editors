@@ -43,6 +43,7 @@ const EVERYTHING: PolicyRefs = {
   shareLinkIds: ["l-1"],
   commentIds: ["c-internal", "c-client"],
   payoutRequestIds: ["po-1"],
+  memberIds: [`m-${IDS.editor}`],
 };
 
 const RESOURCES: ResourceRef[] = (
@@ -55,6 +56,8 @@ const RESOURCES: ResourceRef[] = (
     ["share_link", EVERYTHING.shareLinkIds],
     ["comment", EVERYTHING.commentIds],
     ["payout_request", EVERYTHING.payoutRequestIds],
+    ["member", EVERYTHING.memberIds],
+    ["workspace", [WS]],
   ] as const
 ).flatMap(([kind, ids]) => ids!.map((id) => ({ kind, id })));
 
@@ -91,6 +94,7 @@ describe("loaded contexts decide like the rule fixtures", () => {
     const expected = ctxFor(actor, (w) => {
       const seeded = seededWorld();
       w.requests = seeded.requests;
+      w.members = seeded.members;
     });
     const mismatches: string[] = [];
     for (const ref of RESOURCES) {
@@ -115,6 +119,25 @@ describe("loaded contexts decide like the rule fixtures", () => {
     ] as const) {
       expect(await decide(actor, ref, refs), ref.kind).toEqual({ allow: true });
     }
+  });
+
+  it("keeps the current version of an approved deliverable (delete_version)", async () => {
+    const actor = await actorOf(IDS.pm);
+    const remove = async () =>
+      authorize(await loadPolicyContext(repo, actor, { versionIds: ["v-3"] }), { kind: "version", id: "v-3" }, "delete_version");
+    expect(await remove()).toEqual({ allow: true });
+    await seed.update(deliverables).set({ currentVersionId: "v-3", status: "approved" }).where(eq(deliverables.id, "d-3"));
+    try {
+      expect(await remove()).toMatchObject({ reason: "state" });
+    } finally {
+      await seed.update(deliverables).set({ currentVersionId: null, status: "draft" }).where(eq(deliverables.id, "d-3"));
+    }
+  });
+
+  it("finds no member of another workspace", async () => {
+    const ctx = await loadPolicyContext(repo, await actorOf(IDS.owner), { memberIds: ["m-rival"] });
+    expect([...ctx.members.keys()]).toEqual([]);
+    expect(authorize(ctx, { kind: "member", id: "m-rival" }, "remove_member")).toMatchObject({ status: 404 });
   });
 
   it("loads every comment of a version by the version's id", async () => {

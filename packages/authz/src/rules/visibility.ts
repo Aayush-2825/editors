@@ -42,6 +42,8 @@ export function visibility(ctx: PolicyContext, target: Target): Decision {
 }
 
 function memberVisibility(ctx: PolicyContext, actor: MemberActor, target: Target): Decision {
+  // Staff know who is in their workspace; who may change them is a role rule.
+  if (target.member) return ALLOW;
   if (target.payout) {
     if (isManager(actor)) return ALLOW;
     return actor.role === "editor" && target.payout.requesterId === actor.userId
@@ -74,7 +76,9 @@ function taskScoped(ctx: PolicyContext, target: Target): boolean {
 
 function clientVisibility(ctx: PolicyContext, actor: ClientActor, target: Target): Decision {
   const kind = target.ref.kind;
-  if (kind === "task" || kind === "payout_request" || kind === "share_link") return deny("visibility");
+  if (kind === "task" || kind === "payout_request" || kind === "share_link" || kind === "member") {
+    return deny("visibility");
+  }
   const { project } = target;
   if (!project || ctx.memberProjectIds === null || !ctx.memberProjectIds.has(project.id)) {
     return deny("not_member");
@@ -87,7 +91,7 @@ function guestVisibility(ctx: PolicyContext, actor: GuestActor, target: Target):
   const link = ctx.shareLinks.get(actor.shareLinkId);
   if (!link || link.status !== "active") return deny("not_found");
   const kind = target.ref.kind;
-  if (kind === "task" || kind === "payout_request") return deny("visibility");
+  if (kind === "task" || kind === "payout_request" || kind === "member") return deny("visibility");
   if (kind === "share_link") return target.shareLink?.id === link.id ? ALLOW : deny("not_found");
   if (kind === "project") {
     return target.project && link.projectId === target.project.id ? ALLOW : deny("visibility");
