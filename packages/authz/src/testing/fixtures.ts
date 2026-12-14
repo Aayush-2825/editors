@@ -7,6 +7,8 @@
  *   deliverable d-1 and uploaded v-1. v-1 is ready, client-visible and has an
  *   open internal request r-1 that Ed requested, with Priya and Olga (owner)
  *   on it. Link l-1 shares d-1 with guests.
+ *   Task t-2 in p-1 belongs to Tom (editor, no project assignment) with
+ *   deliverable d-3 and version v-3 (draft, internal).
  *   project p-2: nobody but managers.
  */
 import type {
@@ -104,7 +106,10 @@ export function world(): World {
       { id: "p-1", clientId: "c-1" },
       { id: "p-2", clientId: "c-2" },
     ],
-    tasks: [{ id: "t-1", projectId: "p-1", assigneeId: IDS.editor, category: "in_review" }],
+    tasks: [
+      { id: "t-1", projectId: "p-1", assigneeId: IDS.editor, category: "in_review" },
+      { id: "t-2", projectId: "p-1", assigneeId: IDS.otherEditor, category: "in_progress" },
+    ],
     deliverables: [
       {
         id: "d-1",
@@ -116,6 +121,17 @@ export function world(): World {
         isArchived: false,
         delivered: false,
         hasClientVisibleVersion: true,
+      },
+      {
+        id: "d-3",
+        projectId: "p-1",
+        taskId: "t-2",
+        folderName: null,
+        createdById: IDS.otherEditor,
+        status: "draft",
+        isArchived: false,
+        delivered: false,
+        hasClientVisibleVersion: false,
       },
       {
         id: "d-2",
@@ -137,6 +153,15 @@ export function world(): World {
         processingStatus: "ready",
         reviewStatus: "in_review",
         isClientVisible: true,
+        clientDownloadEnabled: false,
+      },
+      {
+        id: "v-3",
+        deliverableId: "d-3",
+        uploadedBy: IDS.otherEditor,
+        processingStatus: "ready",
+        reviewStatus: "draft",
+        isClientVisible: false,
         clientDownloadEnabled: false,
       },
       {
@@ -187,10 +212,16 @@ export function world(): World {
 export function toContext(actor: PolicyContext["actor"], w: World = world()): PolicyContext {
   const byId = <T extends { id: string }>(rows: T[]) => new Map(rows.map((row) => [row.id, row]));
   const requests = w.requests.map((r) => ({ ...r, reviewers: r.reviewers.map((s) => ({ ...s })) }));
+  // As the loader does: editors and scriptwriters get the tasks assigned to them.
+  const taskScoped =
+    actor.kind === "member" && (actor.role === "editor" || actor.role === "scriptwriter");
+  const assigned = taskScoped ? w.tasks.filter((t) => t.assigneeId === actor.userId) : [];
   return {
     actor,
     workspace: { ...w.workspace },
     memberProjectIds: w.memberProjectIds === null ? null : new Set(w.memberProjectIds),
+    assignedTaskIds: new Set(assigned.map((t) => t.id)),
+    taskProjectIds: new Set(assigned.map((t) => t.projectId)),
     projects: byId(w.projects),
     tasks: byId(w.tasks),
     deliverables: byId(w.deliverables),

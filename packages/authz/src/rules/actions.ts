@@ -47,9 +47,18 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
       return target.version?.processingStatus === "ready" ? ALLOW : deny("state");
     case "upload":
       if (actor.kind !== "member") return deny("role");
-      if (target.ref.kind === "deliverable" && (target.deliverable?.delivered || target.deliverable?.isArchived)) {
-        return deny("state");
+      // A new deliverable needs project membership; task-scoped access covers its own tasks only.
+      if (
+        target.ref.kind === "project" &&
+        !isManager(actor) &&
+        !(ctx.memberProjectIds?.has(target.project?.id ?? "") ?? true)
+      ) {
+        return deny("role");
       }
+      if (target.ref.kind === "deliverable" && target.deliverable?.delivered) {
+        return deny("state", "DELIVERABLE_DELIVERED"); // D7
+      }
+      if (target.ref.kind === "deliverable" && target.deliverable?.isArchived) return deny("state");
       return ALLOW;
     case "request_review_internal":
       return requestReview(ctx, target, "open_internal_review");
@@ -141,7 +150,8 @@ function requestReview(
     allowed = version.uploadedBy === actor.userId || target.task?.assigneeId === actor.userId;
   }
   if (!allowed) return deny("role");
-  if (target.request) return deny("state"); // one open request per version
+  // One open request per version: the version is `in_review`, which the table does not open again.
+  if (target.request) return deny("state", "INVALID_TRANSITION");
   const context = {
     processingStatus: version.processingStatus,
     requireInternalReview: ctx.workspace.requireInternalReview,
@@ -152,7 +162,7 @@ function requestReview(
       row.command === command &&
       (row.guard === undefined || row.guard(context, SYSTEM_ACTOR).ok),
   );
-  return opens ? ALLOW : deny("state");
+  return opens ? ALLOW : deny("state", "INVALID_TRANSITION");
 }
 
 function requestCommand(actor: Actor, target: Target, command: "cancel" | "amend_reviewers"): Decision {
@@ -181,11 +191,12 @@ function decide(ctx: PolicyContext, target: Target): Decision {
     const link = ctx.shareLinks.get(actor.shareLinkId);
     // The link is a ceiling: it never grants more than the assignment (§5.6).
     if (!link || link.mode !== "review" || !link.canApprove) return deny("link_permission");
-    if (request.stage !== "client") return deny("not_assigned_reviewer");
   } else if (version.uploadedBy === actor.userId) {
     return deny("separation_of_duties"); // §5.5 #1
   }
 
+  // Clients and guests decide only at the client stage (D10, A5.1 Q2).
+  if (actor.kind !== "member" && request.stage !== "client") return deny("not_assigned_reviewer");
   const seat = findSeat(actor, request);
   if (!seat || seat.state === "ineligible") return deny("not_assigned_reviewer");
   if (actor.kind === "guest" && !actor.emailVerified) return deny("email_unverified");
@@ -204,7 +215,7 @@ function payoutSettle(ctx: PolicyContext, target: Target): Decision {
   const actor = domainActorFor(ctx.actor, { payoutRequesterId: payout.requesterId });
   if (!actor || !actor.classes.includes("owner")) return deny("role");
   const command = payout.status === "pending" ? "approve" : payout.status === "approved" ? "mark_paid" : null;
-  if (command === null) return deny("state");
+  if (command === null) return deny("state", "INVALID_TRANSITION");
   const row = payoutRequestMachine.transitions.find((r) => r.from === payout.status && r.command === command);
   if (!row || !actorMatches(actor, row.actors)) return deny("role");
   const verdict = row.guard?.(
@@ -233,5 +244,5 @@ export function machineDecision(
   if (!rows.some((row) => actorMatches(actor, row.actors))) return deny("role");
   return rows.some((row) => row.from === from && actorMatches(actor, row.actors))
     ? ALLOW
-    : deny("state");
+    : deny("state", "INVALID_TRANSITION");
 }

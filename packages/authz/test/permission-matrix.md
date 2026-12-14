@@ -23,8 +23,8 @@ The actor holds a pending seat on the open internal request and did not upload t
 | request_review_client | state (403) | state (403) | role (403) | role (403) | role (403) | role (403) |
 | cancel_request | ✅ | ✅ | role (403) | role (403) | role (403) | role (403) |
 | amend_reviewers | ✅ | ✅ | role (403) | role (403) | role (403) | role (403) |
-| approve | ✅ | ✅ | role (403) | role (403) | ✅ | not_assigned_reviewer (403) |
-| request_changes | ✅ | ✅ | role (403) | role (403) | ✅ | not_assigned_reviewer (403) |
+| approve | ✅ | ✅ | role (403) | role (403) | not_assigned_reviewer (403) | not_assigned_reviewer (403) |
+| request_changes | ✅ | ✅ | role (403) | role (403) | not_assigned_reviewer (403) | not_assigned_reviewer (403) |
 
 ### Version: client review open
 
@@ -42,7 +42,7 @@ Staff uploaded the version (owners, PMs and editors also requested the review) a
 
 | Action | owner | pm | editor | scriptwriter | client | guest |
 |---|---|---|---|---|---|---|
-| approve | separation_of_duties (403) | separation_of_duties (403) | role (403) | role (403) | ✅ | not_assigned_reviewer (403) |
+| approve | separation_of_duties (403) | separation_of_duties (403) | role (403) | role (403) | not_assigned_reviewer (403) | not_assigned_reviewer (403) |
 | request_review_internal | state (403) | state (403) | state (403) | role (403) | role (403) | role (403) |
 | cancel_request | ✅ | ✅ | ✅ | role (403) | role (403) | role (403) |
 | amend_reviewers | ✅ | ✅ | ✅ | role (403) | role (403) | role (403) |
@@ -57,6 +57,41 @@ Staff uploaded the version.
 | request_review_client | state (403) | state (403) | role (403) | role (403) | role (403) | role (403) |
 | set_client_visible | ✅ | ✅ | role (403) | role (403) | role (403) | role (403) |
 | approve | not_found (404) | not_found (404) | not_found (404) | not_found (404) | not_found (404) | not_found (404) |
+
+### Version: client seat on an internal-stage request (Q2)
+
+The actor holds a pending seat on the open **internal** request. Clients and guests decide only at the client stage.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| approve | ✅ | ✅ | role (403) | role (403) | not_assigned_reviewer (403) | not_assigned_reviewer (403) |
+| request_changes | ✅ | ✅ | role (403) | role (403) | not_assigned_reviewer (403) | not_assigned_reviewer (403) |
+
+### Review request: internal stage (Q2)
+
+Reading an internal-stage request: clients and guests get 404.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | visibility (404) | visibility (404) |
+| cancel_request | ✅ | ✅ | role (403) | role (403) | visibility (404) | visibility (404) |
+| amend_reviewers | ✅ | ✅ | role (403) | role (403) | visibility (404) | visibility (404) |
+
+### Task-scoped access (Q5)
+
+No project assignment. "task A only": the actor is assigned t-1 and acts on t-2's resources; "task B": the actor is assigned t-2.
+
+| Resource · action | editor: task A only | editor: task B | scriptwriter: task A only | scriptwriter: task B |
+|---|---|---|---|---|
+| project p-1 · view | ✅ | ✅ | ✅ | ✅ |
+| project p-1 · upload | role (403) | role (403) | role (403) | role (403) |
+| task t-2 · view | not_member (404) | ✅ | not_member (404) | ✅ |
+| deliverable d-3 · view | not_member (404) | ✅ | not_member (404) | ✅ |
+| deliverable d-3 · upload | not_member (404) | ✅ | not_member (404) | ✅ |
+| version v-3 · view | not_member (404) | ✅ | not_member (404) | ✅ |
+| version v-3 · comment | not_member (404) | ✅ | not_member (404) | ✅ |
+| version v-3 · request_review_internal | not_member (404) | ✅ | not_member (404) | role (403) |
 
 ### Version: read-only workspace
 
@@ -74,5 +109,5 @@ As the first table, with the workspace in `read_only` (§5.7).
 | request_review_client | read_only (403) | read_only (403) | role (403) | role (403) | role (403) | role (403) |
 | cancel_request | read_only (403) | read_only (403) | role (403) | role (403) | role (403) | role (403) |
 | amend_reviewers | read_only (403) | read_only (403) | role (403) | role (403) | role (403) | role (403) |
-| approve | read_only (403) | read_only (403) | role (403) | role (403) | read_only (403) | not_assigned_reviewer (403) |
-| request_changes | read_only (403) | read_only (403) | role (403) | role (403) | read_only (403) | not_assigned_reviewer (403) |
+| approve | read_only (403) | read_only (403) | role (403) | role (403) | not_assigned_reviewer (403) | not_assigned_reviewer (403) |
+| request_changes | read_only (403) | read_only (403) | role (403) | role (403) | not_assigned_reviewer (403) | not_assigned_reviewer (403) |

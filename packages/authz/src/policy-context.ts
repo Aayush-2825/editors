@@ -24,11 +24,19 @@ export interface PolicyContext {
   readonly workspace: WorkspaceFacts;
   /**
    * Projects the actor belongs to. `null` for owners and project managers
-   * (workspace-wide). Editors and scriptwriters: any `project_member_assignments`
-   * row, plus projects where they are a task assignee. Clients: their
+   * (workspace-wide). Editors and scriptwriters: projects with a
+   * `project_member_assignments` row for them (any folder). Clients: their
    * `client_project_access` grants. Guests: unused (the link is the scope).
    */
   readonly memberProjectIds: ReadonlySet<string> | null;
+  /**
+   * Task-scoped access (editors and scriptwriters): ids of the tasks assigned
+   * to the actor. Without project membership, they see those tasks and the
+   * deliverables under them, and act only there. Empty for everyone else.
+   */
+  readonly assignedTaskIds: ReadonlySet<string>;
+  /** Projects of `assignedTaskIds`: viewable (the project itself only) through the task. */
+  readonly taskProjectIds: ReadonlySet<string>;
   readonly projects: ReadonlyMap<string, ProjectFacts>;
   readonly tasks: ReadonlyMap<string, TaskFacts>;
   readonly deliverables: ReadonlyMap<string, DeliverableFacts>;

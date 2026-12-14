@@ -2,7 +2,9 @@
  * The permission contract as data: ARCHITECTURE §5.5 (separation of duties),
  * §5.6 (review matrix), §5.7 (read-only), D9, D10, D13, D17, and the A5
  * decisions (Q1 project scope, Q4 statuses, Q5 download in read-only, Q8
- * downloads, Q9 owner amends reviewers).
+ * downloads, Q9 owner amends reviewers) and the A5.1 review answers (Q2
+ * clients decide and read requests only at the client stage, Q5 task-scoped
+ * access).
  *
  * This file restates the contract in table form, independently of
  * `src/rules`. `matrix.test.ts` builds every state below, asks `authorize`,
@@ -155,10 +157,11 @@ function expectedDecide(profile: Profile, s: VersionState): Expected {
   if (profile === "editor" || profile === "scriptwriter") return "role";
   if (profile === "guest") {
     if (s.link.mode !== "review" || !s.link.canApprove) return "link_permission";
-    if (s.request !== "client") return "not_assigned_reviewer";
   } else if (s.uploader) {
     return "separation_of_duties";
   }
+  // Clients and guests decide only at the client stage (D10, A5.1 Q2).
+  if ((profile === "client" || profile === "guest") && s.request !== "client") return "not_assigned_reviewer";
   if (s.seat === "none" || s.seat === "ineligible") return "not_assigned_reviewer";
   if (profile === "guest" && !s.verified) return "email_unverified";
   if (s.seat !== "pending") return "state";
@@ -335,4 +338,73 @@ export function expectedPayout(profile: Profile, action: "view" | "payout_settle
     else if (s.self && s.owners > 1) verdict = "separation_of_duties";
   }
   return readOnly(action, s.workspace, verdict);
+}
+
+/* ------------------------------------------------------------------ */
+/* Review requests (§4.2; A5.1 Q2: clients see client-stage only)      */
+/* ------------------------------------------------------------------ */
+
+export interface RequestState {
+  readonly stage: "internal" | "client";
+  readonly status: "open" | "approved" | "changes_requested" | "cancelled" | "superseded" | "expired";
+  /** The actor requested it. */
+  readonly requester: boolean;
+  readonly workspace: VersionState["workspace"];
+}
+
+export function expectedRequest(
+  profile: Profile,
+  action: "view" | "cancel_request" | "amend_reviewers",
+  s: RequestState,
+): Expected {
+  if ((profile === "client" || profile === "guest") && s.stage !== "client") return "visibility";
+  if (s.workspace === "suspended") return "read_only";
+  let verdict: Expected = true;
+  if (action !== "view") {
+    if (!MANAGERS.includes(profile) && !s.requester) verdict = "role";
+    else if (s.status !== "open") verdict = "state";
+  }
+  return readOnly(action, s.workspace, verdict);
+}
+
+/* ------------------------------------------------------------------ */
+/* Task-scoped access (A5.1 Q5)                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * An editor or scriptwriter, on deliverable d-3 under task t-2 in project p-1.
+ * `ownTask`: t-2 is assigned to the actor; otherwise the actor holds t-1 (task A, same project).
+ * `projectMember`: the actor has a `project_member_assignments` row for p-1.
+ */
+export interface TaskScopeState {
+  readonly ownTask: boolean;
+  readonly projectMember: boolean;
+}
+
+export const TASK_SCOPE_CASES = [
+  { kind: "project", id: "p-1", action: "view" },
+  { kind: "project", id: "p-1", action: "upload" },
+  { kind: "task", id: "t-2", action: "view" },
+  { kind: "deliverable", id: "d-3", action: "view" },
+  { kind: "deliverable", id: "d-3", action: "upload" },
+  { kind: "version", id: "v-3", action: "view" },
+  { kind: "version", id: "v-3", action: "comment" },
+  { kind: "version", id: "v-3", action: "request_review_internal" },
+] as const;
+
+export function expectedTaskScoped(
+  profile: "editor" | "scriptwriter",
+  c: (typeof TASK_SCOPE_CASES)[number],
+  s: TaskScopeState,
+): Expected {
+  // Both tasks are in p-1, so the actor always sees the project itself through
+  // their task; a new deliverable there still needs project membership.
+  if (c.kind === "project") return c.action === "upload" && !s.projectMember ? "role" : true;
+  // Task B (t-2), its deliverables and versions need t-2 or project membership.
+  if (!s.projectMember && !s.ownTask) return "not_member";
+  if (c.action === "request_review_internal") {
+    // v-3 was uploaded by someone else; an editor may still request it as the task's assignee.
+    return profile === "editor" && s.ownTask ? true : "role";
+  }
+  return true;
 }

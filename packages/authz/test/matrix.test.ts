@@ -32,6 +32,9 @@ import {
   expectedShareLink,
   expectedTask,
   expectedVersion,
+  expectedRequest,
+  expectedTaskScoped,
+  TASK_SCOPE_CASES,
   type CommentState,
   type DeliverableState,
   type Expected,
@@ -303,6 +306,55 @@ describe("generated permission matrix", () => {
     report(mismatches, checked, 100);
   });
 
+  it("review requests: every profile (§4.2, Q2)", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    const STATUSES = ["open", "approved", "changes_requested", "cancelled", "superseded", "expired"] as const;
+    for (const profile of PROFILES)
+      for (const stage of ["internal", "client"] as const)
+        for (const status of STATUSES)
+          for (const requester of isMember(profile) && profile !== "scriptwriter" ? BOOLS : [false])
+            for (const workspace of WORKSPACES) {
+              const actor = actorFor(profile);
+              const uid = userIdOf(actor);
+              const edit = (w: World) => {
+                base(w, workspace);
+                Object.assign(w.requests[0]!, { stage, status, requestedBy: requester && uid ? uid : SOMEONE });
+              };
+              for (const action of ["view", "cancel_request", "amend_reviewers"] as const) {
+                checked++;
+                check(mismatches, actor, edit, { kind: "review_request", id: "r-1" }, action, expectedRequest(profile, action, { stage, status, requester, workspace }), () =>
+                  `${stage} ${status} requester=${requester} ${workspace}`,
+                );
+              }
+            }
+    report(mismatches, checked, 500);
+  });
+
+  it("task-scoped access: assignee of task A acting on task B (Q5)", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of ["editor", "scriptwriter"] as const)
+      for (const ownTask of BOOLS)
+        for (const projectMember of BOOLS) {
+          const actor = actorFor(profile);
+          const uid = userIdOf(actor)!;
+          const edit = (w: World) => {
+            w.memberProjectIds = projectMember ? ["p-1"] : [];
+            // The actor's own task is t-1 (task A) only when t-2 (task B) is not theirs.
+            w.tasks[0]!.assigneeId = ownTask ? SOMEONE : uid;
+            w.tasks[1]!.assigneeId = ownTask ? uid : SOMEONE;
+          };
+          for (const c of TASK_SCOPE_CASES) {
+            checked++;
+            check(mismatches, actor, edit, { kind: c.kind, id: c.id }, c.action, expectedTaskScoped(profile, c, { ownTask, projectMember }), () =>
+              `${c.kind}:${c.id} ownTask=${ownTask} projectMember=${projectMember}`,
+            );
+          }
+        }
+    report(mismatches, checked, 60);
+  });
+
   it("payout requests: every profile (D13)", () => {
     const mismatches: Mismatch[] = [];
     let checked = 0;
@@ -379,6 +431,32 @@ const scenario =
       requester: Boolean(s.requester) && actor.kind === "member" && actor.role !== "scriptwriter",
     });
 
+/** Editors and scriptwriters assigned only task A (t-1), on task B's deliverable d-3 (Q5). */
+function taskScopeTable(): string {
+  const profiles = ["editor", "scriptwriter"] as const;
+  const header = `| Resource · action | ${profiles.map((p) => `${p}: task A only | ${p}: task B`).join(" | ")} |\n|---|${profiles.map(() => "---|---").join("|")}|`;
+  const rows = TASK_SCOPE_CASES.map((c) => {
+    const cells = profiles.flatMap((p) => {
+      const actor = actorFor(p);
+      const uid = userIdOf(actor)!;
+      return [false, true].map((ownTaskB) =>
+        cell(
+          actor,
+          (w) => {
+            w.memberProjectIds = [];
+            w.tasks[0]!.assigneeId = ownTaskB ? SOMEONE : uid;
+            w.tasks[1]!.assigneeId = ownTaskB ? uid : SOMEONE;
+          },
+          { kind: c.kind, id: c.id },
+          c.action,
+        ),
+      );
+    });
+    return `| ${c.kind} ${c.id} · ${c.action} | ${cells.join(" | ")} |`;
+  });
+  return `### Task-scoped access (Q5)\n\nNo project assignment. "task A only": the actor is assigned t-1 and acts on t-2's resources; "task B": the actor is assigned t-2.\n\n${header}\n${rows.join("\n")}\n`;
+}
+
 it("permission-matrix.md matches the rules", async () => {
   const md = [
     "# Permission matrix (generated)",
@@ -418,6 +496,21 @@ it("permission-matrix.md matches the rules", async () => {
       { kind: "version", id: "v-1" },
       scenario({ review: "draft", request: null, seat: "none", uploader: true }),
     ),
+    table(
+      "Version: client seat on an internal-stage request (Q2)",
+      "The actor holds a pending seat on the open **internal** request. Clients and guests decide only at the client stage.",
+      ["view", "approve", "request_changes"],
+      { kind: "version", id: "v-1" },
+      scenario({}),
+    ),
+    table(
+      "Review request: internal stage (Q2)",
+      "Reading an internal-stage request: clients and guests get 404.",
+      ["view", "cancel_request", "amend_reviewers"],
+      { kind: "review_request", id: "r-1" },
+      scenario({}),
+    ),
+    taskScopeTable(),
     table(
       "Version: read-only workspace",
       "As the first table, with the workspace in `read_only` (§5.7).",

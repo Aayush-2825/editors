@@ -8,41 +8,39 @@ const example = (w: World) => {
   w.requests[0]!.requestedBy = IDS.editor;
 };
 
-describe("allowedActions on GET /versions/{id} (§5.10)", () => {
-  it("gives the assigned PM who did not upload every action of the example", () => {
-    const { actions } = allowedActions(ctxFor(pm(), example), version());
-    expect(actions).toEqual(
-      expect.arrayContaining(["view", "comment", "comment_internal", "resolve", "approve", "request_changes", "download"]),
-    );
-    // Beyond the example, the review-request and task tables let a PM cancel,
-    // amend and set client visibility (raised in the A5.1 PR).
-    expect([...actions].sort()).toEqual(
-      [
-        "amend_reviewers",
-        "approve",
-        "cancel_request",
-        "comment",
-        "comment_internal",
-        "download",
-        "request_changes",
-        "resolve",
-        "set_client_visible",
-        "view",
-      ].sort(),
+describe("allowedActions on GET /versions/{id} (§5.10, exact)", () => {
+  const sorted = <T extends { actions: string[] }>(perm: T) => ({ ...perm, actions: [...perm.actions].sort() });
+
+  it("matches the PM example: assigned reviewer, not uploader", () => {
+    expect(sorted(toPerm(allowedActions(ctxFor(pm(), example), version()), 7))).toEqual(
+      sorted({
+        actions: [
+          "view",
+          "download",
+          "comment",
+          "comment_internal",
+          "resolve",
+          "set_client_visible",
+          "cancel_request",
+          "amend_reviewers",
+          "approve",
+          "request_changes",
+        ],
+        denied: { request_review_internal: "state", request_review_client: "state" },
+        rowVersion: 7,
+      }),
     );
   });
 
-  it("gives the uploading editor the example's actions and never a decision", () => {
-    const { actions, denied } = allowedActions(ctxFor(editor(), example), version());
-    expect(actions).toEqual(
-      expect.arrayContaining(["view", "comment", "comment_internal", "resolve", "download", "cancel_request"]),
-    );
-    expect(actions).not.toContain("approve");
-    expect(actions).not.toContain("request_changes");
-    expect(denied.approve).toBe("role");
-    // The requester may amend reviewers (§4.2); the example omits it (raised in the PR).
-    expect([...actions].sort()).toEqual(
-      ["amend_reviewers", "cancel_request", "comment", "comment_internal", "download", "resolve", "view"].sort(),
+  it("matches the editor example: uploaded and requested, never a decision", () => {
+    const result = allowedActions(ctxFor(editor(), example), version());
+    expect(result.denied.approve).toBe("role");
+    expect(sorted(toPerm(result, 7))).toEqual(
+      sorted({
+        actions: ["view", "download", "comment", "comment_internal", "resolve", "cancel_request", "amend_reviewers"],
+        denied: { request_review_internal: "state" },
+        rowVersion: 7,
+      }),
     );
   });
 });

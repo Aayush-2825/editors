@@ -117,14 +117,54 @@ export const DENY_STATUS = {
   email_unverified: 403,
 } as const satisfies Record<DenyReason, 403 | 404>;
 
-export type Decision =
-  | { readonly allow: true }
-  | { readonly allow: false; readonly status: 403 | 404; readonly reason: DenyReason };
+/**
+ * Domain error codes a `state` denial can carry. `INVALID_TRANSITION` is the
+ * §4 code for a command the transition table does not allow from this state;
+ * `DELIVERABLE_DELIVERED` is D7's refusal of uploads to a delivered
+ * deliverable (thrown by the upload command from A7).
+ */
+export const STATE_DENY_CODES = ["INVALID_TRANSITION", "DELIVERABLE_DELIVERED"] as const;
+export type StateDenyCode = (typeof STATE_DENY_CODES)[number];
+
+export type Denial = {
+  readonly allow: false;
+  readonly status: 403 | 404;
+  readonly reason: DenyReason;
+  /** Only on `state` denials that have a domain error code; the HTTP answer is then 409. */
+  readonly code?: StateDenyCode;
+};
+
+export type Decision = { readonly allow: true } | Denial;
 
 export const ALLOW: Decision = Object.freeze({ allow: true });
 
-export function deny(reason: DenyReason): Decision {
-  return { allow: false, status: DENY_STATUS[reason], reason };
+export function deny(reason: DenyReason): Denial;
+export function deny(reason: "state", code: StateDenyCode | undefined): Denial;
+export function deny(reason: DenyReason, code?: StateDenyCode): Denial {
+  return code === undefined
+    ? { allow: false, status: DENY_STATUS[reason], reason }
+    : { allow: false, status: DENY_STATUS[reason], reason, code };
+}
+
+/**
+ * The HTTP answer for a denial (§5.4 error mapping): a `state` denial with a
+ * domain code answers `409` with that code; every other denial answers its
+ * `status` (404 or 403) with `NOT_FOUND` or `FORBIDDEN`. The `reason` goes in
+ * the body either way. `_perm` still shows a `state` denial as disabled.
+ */
+export function httpDenial(denial: Denial): {
+  readonly status: 403 | 404 | 409;
+  readonly code: string;
+  readonly reason: DenyReason;
+} {
+  if (denial.reason === "state" && denial.code !== undefined) {
+    return { status: 409, code: denial.code, reason: denial.reason };
+  }
+  return {
+    status: denial.status,
+    code: denial.status === 404 ? "NOT_FOUND" : "FORBIDDEN",
+    reason: denial.reason,
+  };
 }
 
 /** Reasons the UI shows as a disabled control with a tooltip; every other denial hides the control. */

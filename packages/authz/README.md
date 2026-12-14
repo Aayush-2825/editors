@@ -10,7 +10,13 @@ Authorization for every user command and read (ARCHITECTURE §5). Server-only.
 | `allowedActions(ctx, ref)` | Pure. The actions `authorize` allows on a resource, plus the deny reason of the others. |
 | `toPerm(result, rowVersion)` | The `_perm` payload (§5.10). |
 
-Status codes: `not_found`, `not_member` and `visibility` answer **404**; every other reason answers **403**.
+Status codes: `not_found`, `not_member` and `visibility` answer **404**; every other reason answers **403**,
+except a `state` denial with a domain `code` (`INVALID_TRANSITION`, `DELIVERABLE_DELIVERED`), which answers
+**409** with that code. `httpDenial(denial)` does this mapping (ARCHITECTURE §5.4).
+
+Scope: owners and PMs see the whole workspace; editors and scriptwriters see projects they are assigned to,
+plus (task-scoped) the tasks assigned to them, the deliverables under those tasks, and those tasks' projects.
+Clients and guests see client-visible content and client-stage requests only, and decide only at the client stage.
 
 ## Rules
 

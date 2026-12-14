@@ -1,6 +1,6 @@
 import { MACHINES } from "@repo/domain";
 import { describe, expect, it } from "vitest";
-import { RESOURCE_ACTIONS, RESOURCE_KINDS, type Action, type Decision } from "./actions.js";
+import { RESOURCE_ACTIONS, RESOURCE_KINDS, httpDenial, type Action, type Decision } from "./actions.js";
 import { authorize } from "./authorize.js";
 import { isPolicyContextStale } from "./policy-context.js";
 import { READ_ONLY_ALLOWED } from "./rules/read-only.js";
@@ -31,6 +31,8 @@ import {
 
 const allow: Decision = { allow: true };
 const denied = (reason: string, status: 403 | 404 = 403) => ({ allow: false, status, reason });
+/** A `state` denial with a domain code: 409 over HTTP (Q3). */
+const conflict = (code: string) => ({ allow: false, status: 403, reason: "state", code });
 
 /** r-1 becomes a client-stage request with Gina (guest) and Carla (client) on it. */
 function clientStage(w: World): void {
@@ -117,7 +119,7 @@ describe("separation of duties (§5.5)", () => {
     const paid = ctxFor(owner(), (w) => {
       w.payouts[0]!.status = "paid";
     });
-    expect(authorize(paid, payout(), "payout_settle")).toEqual(denied("state"));
+    expect(authorize(paid, payout(), "payout_settle")).toEqual(conflict("INVALID_TRANSITION"));
   });
 });
 
@@ -146,13 +148,13 @@ describe("requesting review (§5.6, §4.1)", () => {
   });
 
   it("follows the version review table and the one-open-request rule", () => {
-    expect(authorize(ctxFor(pm()), version(), "request_review_internal")).toEqual(denied("state"));
+    expect(authorize(ctxFor(pm()), version(), "request_review_internal")).toEqual(conflict("INVALID_TRANSITION"));
     const processing = ctxFor(pm(), (w) => {
       draft(w);
       w.versions[0]!.processingStatus = "processing";
     });
-    expect(authorize(processing, version(), "request_review_internal")).toEqual(denied("state"));
-    expect(authorize(ctxFor(pm(), draft), version(), "request_review_client")).toEqual(denied("state"));
+    expect(authorize(processing, version(), "request_review_internal")).toEqual(conflict("INVALID_TRANSITION"));
+    expect(authorize(ctxFor(pm(), draft), version(), "request_review_client")).toEqual(conflict("INVALID_TRANSITION"));
     const noD2 = ctxFor(pm(), (w) => {
       draft(w);
       w.workspace.requireInternalReview = false;
@@ -163,7 +165,7 @@ describe("requesting review (§5.6, §4.1)", () => {
       w.versions[0]!.reviewStatus = "internal_approved";
     });
     expect(authorize(internalApproved, version(), "request_review_client")).toEqual(allow);
-    expect(authorize(internalApproved, version(), "request_review_internal")).toEqual(denied("state"));
+    expect(authorize(internalApproved, version(), "request_review_internal")).toEqual(conflict("INVALID_TRANSITION"));
   });
 
   it("takes cancel from the review request table: requester, PM, owner", () => {
@@ -174,7 +176,7 @@ describe("requesting review (§5.6, §4.1)", () => {
     const cancelled = ctxFor(editor(), (w) => {
       openRequest(w).status = "cancelled";
     });
-    expect(authorize(cancelled, request(), "cancel_request")).toEqual(denied("state"));
+    expect(authorize(cancelled, request(), "cancel_request")).toEqual(conflict("INVALID_TRANSITION"));
     expect(authorize(cancelled, version(), "cancel_request")).toEqual(denied("not_found", 404));
   });
 });
@@ -245,11 +247,47 @@ describe("clients (§5.6, Invariant 13)", () => {
 
   it("decides only when assigned, resolves only its own comments", () => {
     expect(authorize(ctxFor(client()), version(), "approve")).toEqual(denied("not_assigned_reviewer"));
+    // Q2: a client seat on an internal-stage request does not let the client decide.
+    const internalSeat = ctxFor(client(), (w) => {
+      openRequest(w).reviewers.push({ id: "s-client", userId: IDS.client, guestEmail: null, state: "pending" });
+    });
+    expect(authorize(internalSeat, version(), "approve")).toEqual(denied("not_assigned_reviewer"));
     expect(authorize(ctxFor(client(), clientStage), version(), "approve")).toEqual(allow);
     expect(authorize(ctxFor(client()), comment("c-client"), "resolve")).toEqual(allow);
     expect(authorize(ctxFor(client()), version(), "resolve")).toEqual(denied("role"));
     expect(authorize(ctxFor(client()), version(), "comment_internal")).toEqual(denied("role"));
     expect(authorize(ctxFor(client()), version(), "download")).toEqual(denied("role"));
+  });
+});
+
+describe("task-scoped access (A5.1 Q5)", () => {
+  // Tom is assigned task t-2 only, with no project assignment.
+  it("sees the project, his task and its deliverables, and nothing else in the project", () => {
+    const tom = ctxFor(otherEditor());
+    expect(authorize(tom, project(), "view")).toEqual(allow);
+    expect(authorize(tom, task("t-2"), "view")).toEqual(allow);
+    expect(authorize(tom, deliverable("d-3"), "view")).toEqual(allow);
+    expect(authorize(tom, version("v-3"), "view")).toEqual(allow);
+    expect(authorize(tom, task("t-1"), "view")).toEqual(denied("not_member", 404));
+    expect(authorize(tom, deliverable("d-1"), "view")).toEqual(denied("not_member", 404));
+    expect(authorize(tom, version("v-1"), "view")).toEqual(denied("not_member", 404));
+    expect(authorize(tom, comment("c-client"), "view")).toEqual(denied("not_member", 404));
+    expect(authorize(tom, request(), "view")).toEqual(denied("not_member", 404));
+    expect(authorize(tom, project("p-2"), "view")).toEqual(denied("not_member", 404));
+  });
+
+  it("acts only under his task; a new deliverable needs project membership", () => {
+    const tom = ctxFor(otherEditor());
+    expect(authorize(tom, deliverable("d-3"), "upload")).toEqual(allow);
+    expect(authorize(tom, version("v-3"), "request_review_internal")).toEqual(allow);
+    expect(authorize(tom, deliverable("d-1"), "upload")).toEqual(denied("not_member", 404));
+    expect(authorize(tom, version("v-1"), "request_review_internal")).toEqual(denied("not_member", 404));
+    expect(authorize(tom, project(), "upload")).toEqual(denied("role"));
+    const assigned = ctxFor(otherEditor(), (w) => {
+      w.memberProjectIds = ["p-1"];
+    });
+    expect(authorize(assigned, project(), "upload")).toEqual(allow);
+    expect(authorize(assigned, deliverable("d-1"), "view")).toEqual(allow);
   });
 });
 
@@ -342,7 +380,7 @@ describe("tasks and deliverables", () => {
       w.tasks[0]!.category = "approved";
     };
     expect(authorize(ctxFor(pm(), approved), task(), "deliver")).toEqual(allow);
-    expect(authorize(ctxFor(pm()), task(), "deliver")).toEqual(denied("state"));
+    expect(authorize(ctxFor(pm()), task(), "deliver")).toEqual(conflict("INVALID_TRANSITION"));
     expect(authorize(ctxFor(editor(), approved), task(), "deliver")).toEqual(denied("role"));
     expect(authorize(ctxFor(owner()), task(), "archive")).toEqual(allow);
   });
@@ -351,11 +389,52 @@ describe("tasks and deliverables", () => {
     const delivered = (w: World) => {
       w.deliverables[0]!.delivered = true;
     };
-    expect(authorize(ctxFor(editor(), delivered), deliverable(), "upload")).toEqual(denied("state"));
+    expect(authorize(ctxFor(editor(), delivered), deliverable(), "upload")).toEqual(conflict("DELIVERABLE_DELIVERED"));
     expect(authorize(ctxFor(pm(), delivered), deliverable(), "reopen")).toEqual(allow);
     expect(authorize(ctxFor(editor()), deliverable(), "delete_deliverable")).toEqual(allow);
     expect(authorize(ctxFor(scriptwriter()), deliverable(), "delete_deliverable")).toEqual(denied("role"));
     expect(authorize(ctxFor(client()), deliverable(), "upload")).toEqual(denied("role"));
+  });
+});
+
+describe("domain codes on state denials (A5.1 Q3)", () => {
+  it("answers 409 with the code over HTTP, and greys the action out in _perm", () => {
+    const delivered = authorize(
+      ctxFor(editor(), (w) => {
+        w.deliverables[0]!.delivered = true;
+      }),
+      deliverable(),
+      "upload",
+    );
+    if (delivered.allow) throw new Error("expected a denial");
+    expect(httpDenial(delivered)).toEqual({ status: 409, code: "DELIVERABLE_DELIVERED", reason: "state" });
+  });
+
+  it("keeps 403 for state denials without a domain code, and 404/403 otherwise", () => {
+    const tombstone = authorize(
+      ctxFor(pm(), (w) => {
+        w.comments[0]!.deleted = true;
+      }),
+      comment("c-internal"),
+      "resolve",
+    );
+    if (tombstone.allow) throw new Error("expected a denial");
+    expect(httpDenial(tombstone)).toEqual({ status: 403, code: "FORBIDDEN", reason: "state" });
+    const hidden = authorize(ctxFor(otherEditor()), version(), "view");
+    if (hidden.allow) throw new Error("expected a denial");
+    expect(httpDenial(hidden)).toEqual({ status: 404, code: "NOT_FOUND", reason: "not_member" });
+  });
+
+  it("drops the code when the read-only lock outranks the state", () => {
+    const locked = authorize(
+      ctxFor(editor(), (w) => {
+        w.deliverables[0]!.delivered = true;
+        w.workspace.status = "read_only";
+      }),
+      deliverable(),
+      "upload",
+    );
+    expect(locked).toEqual(denied("read_only"));
   });
 });
 

@@ -46,7 +46,27 @@ function memberVisibility(ctx: PolicyContext, actor: MemberActor, target: Target
       : deny("visibility");
   }
   if (isManager(actor) || ctx.memberProjectIds === null) return ALLOW;
-  return target.project && ctx.memberProjectIds.has(target.project.id) ? ALLOW : deny("not_member");
+  if (target.project && ctx.memberProjectIds.has(target.project.id)) return ALLOW;
+  return taskScoped(ctx, target) ? ALLOW : deny("not_member");
+}
+
+/**
+ * An editor or scriptwriter assigned a task, without project membership,
+ * sees that task's project (the project itself, not its other content), the
+ * task, and the deliverables under it with their versions, requests and
+ * comments. Share links are visible when they share one of those deliverables.
+ */
+function taskScoped(ctx: PolicyContext, target: Target): boolean {
+  switch (target.ref.kind) {
+    case "project":
+      return target.project !== undefined && ctx.taskProjectIds.has(target.project.id);
+    case "task":
+      return target.task !== undefined && ctx.assignedTaskIds.has(target.task.id);
+    default: {
+      const taskId = target.deliverable?.taskId ?? null;
+      return taskId !== null && ctx.assignedTaskIds.has(taskId);
+    }
+  }
 }
 
 function clientVisibility(ctx: PolicyContext, actor: ClientActor, target: Target): Decision {
