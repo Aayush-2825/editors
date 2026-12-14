@@ -85,24 +85,25 @@ export default function BillingPage() {
     }
   };
 
+  // The key belongs to one purchase intent: a retry of it reuses the key, and
+  // only success or a different amount starts a new one.
+  const storageIntent = React.useRef<{ gigabytes: number; key: string } | null>(null);
+
   const handlePurchaseStorage = async () => {
     const gigabytes = Number(storageGb);
-    if (!Number.isFinite(gigabytes) || gigabytes < 1) {
-      toast.error("Enter at least 1 GB of extra storage.");
+    if (!Number.isInteger(gigabytes) || gigabytes < 1 || gigabytes > 1000) {
+      toast.error("Enter a whole number of GB from 1 to 1000.");
       return;
+    }
+    if (storageIntent.current?.gigabytes !== gigabytes) {
+      storageIntent.current = { gigabytes, key: crypto.randomUUID() };
     }
     setBusy(true);
     try {
-      const res = await api.purchaseStorage({
-        gigabytes: Math.floor(gigabytes),
-        // Commercial pricing is not published, so the amount is agreed with the
-        // platform owner before the invoice is raised.
-        amountCents: Math.floor(gigabytes) * 500,
-        currency: "USD",
-        provider: "manual",
-      });
+      const res = await api.purchaseStorage({ gigabytes, provider: "manual" }, storageIntent.current.key);
+      storageIntent.current = null;
       await loadBilling();
-      toast.success(`Storage purchase of ${res.gigabytes} GB recorded.`);
+      toast.success(`Invoice created for ${gigabytes} GB.`);
       if (res.checkoutUrl) {
         window.open(res.checkoutUrl, "_blank", "noopener,noreferrer");
       }
@@ -127,6 +128,15 @@ export default function BillingPage() {
       setBusy(false);
     }
   };
+
+  const pricePerGbCents = data?.planConfig.storagePricePerGbCents;
+  const storagePriceLabel =
+    pricePerGbCents === undefined
+      ? "Extra storage has no price yet. Contact support to add it."
+      : `${new Intl.NumberFormat(undefined, {
+          style: "currency",
+          currency: data?.planConfig.currency ?? "USD",
+        }).format(pricePerGbCents / 100)} per GB.`;
 
   const billedGb = (data?.billedBytes ?? 0) / BYTES_PER_GB_DECIMAL;
   const previewGb = (data?.previewBytes ?? 0) / BYTES_PER_GB_DECIMAL;
@@ -244,7 +254,7 @@ export default function BillingPage() {
               <FieldLabel htmlFor="storage-gb">Extra gigabytes</FieldLabel>
               <FieldDescription>
                 Capacity is added to the workspace entitlement only after the
-                payment is confirmed by the provider webhook.
+                payment is confirmed by the provider webhook. {storagePriceLabel}
               </FieldDescription>
               <FieldContent>
                 <div className="flex flex-wrap items-center gap-3">
@@ -252,7 +262,8 @@ export default function BillingPage() {
                     id="storage-gb"
                     type="number"
                     min={1}
-                    step={10}
+                    max={1000}
+                    step={1}
                     value={storageGb}
                     onChange={(event) => setStorageGb(event.target.value)}
                     className="w-32"
@@ -260,7 +271,7 @@ export default function BillingPage() {
                   <Button
                     size="sm"
                     variant="brand"
-                    disabled={busy}
+                    disabled={busy || pricePerGbCents === undefined}
                     onClick={() => void handlePurchaseStorage()}
                   >
                     Purchase storage
