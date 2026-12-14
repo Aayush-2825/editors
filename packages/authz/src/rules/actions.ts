@@ -169,12 +169,13 @@ function requestCommand(actor: Actor, target: Target, command: "cancel" | "amend
 /** §5.5 #1–#3, §5.6 "Decide" and D10. */
 function decide(ctx: PolicyContext, target: Target): Decision {
   const { actor } = ctx;
+  const version = target.version;
+  const request: ReviewRequestFacts | undefined = target.request;
+  // Like every request action: no open request, nothing to act on.
+  if (!version || !request) return deny("not_found");
   // §5.5 #2: editors and scriptwriters never decide, whatever a reviewer row says.
   if (actor.kind === "member" && !isManager(actor)) return deny("role");
   if (actor.kind !== "member" && actor.kind !== "client" && actor.kind !== "guest") return deny("role");
-  const version = target.version;
-  const request: ReviewRequestFacts | undefined = target.request;
-  if (!version || !request) return deny("not_found");
 
   if (actor.kind === "guest") {
     const link = ctx.shareLinks.get(actor.shareLinkId);
