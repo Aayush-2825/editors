@@ -36,9 +36,22 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
   - A deliverable that is approved or delivered, or has review or ledger history, can be archived but not deleted (§5.6).
 - A5 increments `permission_epoch` on member removal, role change, and project assignment or client grant removal. It does not change reviewer seats or sockets.
 - A5.3b also: on `/admin`, drop the shell's workspace search and switcher (they call tenant routes; see `apps/web/src/__tests__/platform-pages.test.ts`), and stop the shell showing platform-admin navigation on tenant pages.
+- **A5.3b ships as eight PRs**, each based on the merged one before: PR 0 foundation (actions, loader, route inventory), 1 reviews, comments and share links, 2 videos, deliverables and uploads, 3 projects and tasks, 4 members and clients (3 and 4 may merge if small), 5 notifications, settings, search and the admin shell, 6 billing and payouts, 7 chat, scripts, guides, library and cleanup.
+- **A5.3b decisions** (approved):
+  - Missing actions are added to `@repo/authz` and recorded in ARCHITECTURE §5.6. Script and chat access rules move there unchanged in PR 7, with parity tests only.
+  - `POST /api/v1/workspace/videos/assets/:assetId/archive` (with `expectedRowVersion` and an audit row) is added; unarchive is B2.
+  - A client with no project grant sees nothing.
+  - A link without a passcode stays viewable before a name is entered, as a view-only guest; expiry, revocation and link permissions still apply.
+  - Staff responses keep their shapes and gain `_perm`. Client and guest responses use the projections, which gain folder name and poster URL; poster URLs are signed after authorization (§9.4), never raw storage keys.
+  - A single version may be deleted by its uploader or a manager, unless it has review or ledger history or is the current version of an approved or delivered deliverable.
+  - Every web read-only check moves to `reason: "read_only"` in the same PR as its API change.
+  - PR 1's leak test fails on storage keys, uploader ids, internal task data, internal review states and reviewer seats, with an open internal review in the fixture.
+  - Screenshots for PR 1 and PR 5 only; the other PRs rely on component and API tests.
 - A6 also: mark reviewer seats `ineligible` when a member or client grant is removed or a role change means the user can no longer decide; ALL-rule requests recompute over eligible reviewers, and the PM is notified when none remain (§4.2, §5.8).
 - A8 also: evict realtime sockets when the epoch moves (member removed → that user's sockets in the workspace; assignment or grant removed → the project rooms), on all instances (§5.8).
 - B2 also: cursor pagination on list endpoints. A5 proves a constant query count for whole lists (1 vs 50 rows) without pagination.
+- B2 also: unarchive a deliverable (A5.3b adds archive only).
+- B2 also (UX): when a PM adds a project for a client, offer "give this client's contacts access", off by default (A5.3b makes client grants strict).
 
 **Baseline chores** (not tied to a milestone)
 - Flaky parallel test run: one `pnpm test` had 5 `@repo/db` suites fail to load while every test that ran passed (seen 2026-12-14 in A5.3a). A second parallel run, `pnpm --filter @repo/db test` alone and `turbo run test --concurrency=1` were clean. Cause not found; suspect contention creating throwaway test databases.
