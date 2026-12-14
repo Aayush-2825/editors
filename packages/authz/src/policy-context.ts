@@ -1,0 +1,149 @@
+import type {
+  ProcessingStatus,
+  ReviewStatus,
+  ReviewStageValue,
+  ReviewerState,
+  ShareLinkMode,
+  ShareLinkScopeType,
+  WorkspaceStatus,
+  CommentAudience,
+} from "@repo/shared";
+import type { PayoutRequestState, ReviewRequestStatus, TaskCategory } from "@repo/domain";
+import type { Actor } from "./actor.js";
+
+/**
+ * Everything `authorize` reads (§5.4). `loadPolicyContext` (A5.2) fills it with
+ * a fixed number of queries; `authorize` and `allowedActions` only read it, so
+ * a list page decides every row from one load.
+ *
+ * Rows a caller asked about but that are missing here are `not_found`.
+ * Soft-deleted rows are left out by the loader.
+ */
+export interface PolicyContext {
+  readonly actor: Actor;
+  readonly workspace: WorkspaceFacts;
+  /**
+   * Projects the actor belongs to. `null` for owners and project managers
+   * (workspace-wide). Editors and scriptwriters: any `project_member_assignments`
+   * row, plus projects where they are a task assignee. Clients: their
+   * `client_project_access` grants. Guests: unused (the link is the scope).
+   */
+  readonly memberProjectIds: ReadonlySet<string> | null;
+  readonly projects: ReadonlyMap<string, ProjectFacts>;
+  readonly tasks: ReadonlyMap<string, TaskFacts>;
+  readonly deliverables: ReadonlyMap<string, DeliverableFacts>;
+  readonly versions: ReadonlyMap<string, VersionFacts>;
+  /** Every loaded review request, open or closed, by id. */
+  readonly reviewRequests: ReadonlyMap<string, ReviewRequestFacts>;
+  /** The open request of a version, by version id (at most one, `rr_one_open_per_version`). */
+  readonly openRequestByVersion: ReadonlyMap<string, ReviewRequestFacts>;
+  readonly comments: ReadonlyMap<string, CommentFacts>;
+  readonly shareLinks: ReadonlyMap<string, ShareLinkFacts>;
+  readonly payoutRequests: ReadonlyMap<string, PayoutRequestFacts>;
+}
+
+export interface WorkspaceFacts {
+  readonly id: string;
+  readonly status: WorkspaceStatus;
+  /** D2 toggle: a client-stage request needs a completed internal one first. */
+  readonly requireInternalReview: boolean;
+  /** Current owners, for D13 self-settlement. */
+  readonly ownerUserIds: readonly string[];
+  /**
+   * The actor's current `permission_epoch` as stored now. When it differs from
+   * `actor.epoch` the context is stale and must be reloaded (§5.8).
+   */
+  readonly currentEpoch: number | null;
+}
+
+export interface ProjectFacts {
+  readonly id: string;
+  /** The client the project belongs to; a client actor must match it. */
+  readonly clientId: string | null;
+}
+
+export interface TaskFacts {
+  readonly id: string;
+  readonly projectId: string;
+  readonly assigneeId: string | null;
+  readonly category: TaskCategory;
+}
+
+export interface DeliverableFacts {
+  readonly id: string;
+  readonly projectId: string;
+  readonly taskId: string | null;
+  readonly folderName: string | null;
+  readonly createdById: string | null;
+  readonly status: ReviewStatus;
+  readonly isArchived: boolean;
+  readonly delivered: boolean;
+  /** At least one live version is client-visible: clients and guests may see the deliverable. */
+  readonly hasClientVisibleVersion: boolean;
+}
+
+export interface VersionFacts {
+  readonly id: string;
+  readonly deliverableId: string;
+  readonly uploadedBy: string;
+  readonly processingStatus: ProcessingStatus;
+  readonly reviewStatus: ReviewStatus;
+  readonly isClientVisible: boolean;
+  readonly clientDownloadEnabled: boolean;
+}
+
+export interface ReviewerSeat {
+  readonly id: string;
+  /** A member or client user; null for a guest seat. */
+  readonly userId: string | null;
+  /** Lowercase guest email; null for a user seat. */
+  readonly guestEmail: string | null;
+  readonly state: ReviewerState;
+}
+
+export interface ReviewRequestFacts {
+  readonly id: string;
+  readonly versionId: string;
+  readonly stage: ReviewStageValue;
+  readonly status: ReviewRequestStatus;
+  readonly requestedBy: string;
+  readonly reviewers: readonly ReviewerSeat[];
+}
+
+export interface CommentFacts {
+  readonly id: string;
+  readonly versionId: string;
+  readonly audience: CommentAudience;
+  readonly authorUserId: string | null;
+  readonly guestIdentityId: string | null;
+  /** Tombstone (Invariant 7): readable as a placeholder, never changed. */
+  readonly deleted: boolean;
+}
+
+export interface ShareLinkFacts {
+  readonly id: string;
+  readonly scopeType: ShareLinkScopeType;
+  readonly deliverableId: string | null;
+  readonly projectId: string | null;
+  readonly folderName: string | null;
+  readonly mode: ShareLinkMode;
+  readonly canComment: boolean;
+  readonly canApprove: boolean;
+  readonly canDownload: boolean;
+  /** `expired` is derived from `expires_at` by the loader. */
+  readonly status: "active" | "revoked" | "expired";
+}
+
+export interface PayoutRequestFacts {
+  readonly id: string;
+  /** The editor who asked to be paid. */
+  readonly requesterId: string;
+  readonly status: PayoutRequestState;
+}
+
+/** True when the actor's epoch is older than the stored one (§5.8): reload before deciding. */
+export function isPolicyContextStale(ctx: PolicyContext): boolean {
+  const { actor } = ctx;
+  if (actor.kind !== "member" && actor.kind !== "client") return false;
+  return ctx.workspace.currentEpoch !== null && ctx.workspace.currentEpoch !== actor.epoch;
+}
