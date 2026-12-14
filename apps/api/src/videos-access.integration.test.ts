@@ -234,6 +234,28 @@ describe("upload scope", () => {
     expect(locked.json()).toMatchObject({ reason: "read_only" });
   });
 
+  it("lets only the uploader, an owner or a PM finish or abort it", async () => {
+    const start = async () =>
+      ((await upload("editor", { assetId: "asset-a" })).json() as { reservationId: string }).reservationId;
+    const reservationId = await start();
+    const url = (step: string) => `/videos/upload/${reservationId}/${step}`;
+    // The writer is on the project and may upload, but this upload is not theirs.
+    for (const [step, body] of [
+      ["parts", { partNumbers: [1] }],
+      ["complete", { parts: [{ partNumber: 1, eTag: "e" }] }],
+      ["abort", undefined],
+    ] as const) {
+      expect([step, (await as("writer", "POST", url(step), body)).statusCode]).toEqual([step, 403]);
+    }
+    const [row] = await handle.db.select().from(uploadReservations).where(eq(uploadReservations.id, reservationId));
+    expect(row!.status).toBe("reserved");
+
+    expect((await as("editor", "POST", url("complete"), { parts: [{ partNumber: 1, eTag: "e" }] })).statusCode).toBe(200);
+    for (const who of ["editor", "pm", "owner"] as const) {
+      expect([who, (await as(who, "POST", `/videos/upload/${await start()}/abort`)).statusCode]).toEqual([who, 200]);
+    }
+  });
+
   it("after delivery, refuses parts but still aborts", async () => {
     const asset = await make();
     const started = await upload("editor", { assetId: asset.id });
@@ -404,6 +426,8 @@ describe("lists", () => {
     await add(49);
     const fifty = await measure();
     expect([one.shown, fifty.shown]).toEqual([[1], [50]]);
+    // A spy that saw nothing would make the two sides equal for free.
+    for (const [list, count] of Object.entries(one.counts)) expect(count, list).toBeGreaterThan(0);
     expect(fifty.counts).toEqual(one.counts);
   }, 60_000);
 });

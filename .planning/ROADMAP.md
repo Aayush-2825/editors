@@ -58,7 +58,7 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
   | `POST /projects/:projectId/claim` | **any editor or scriptwriter, any project** | switch to `claim_project` (owner, PM); hide Claim in the web app |
   | `POST /tasks` with `assigneeId` | **any staff, any project, any assignee** (assignment gives project access) | assigning needs owner or PM (new task action `assign`); creating needs project membership (`create_task`) |
   | `PATCH /tasks/:taskId` `assigneeId` | **any staff, any task, including themselves** | `assign` |
-  | folder restrictions (`folderName` on assignments) | owner, PM set them; **no read route enforces them** and `@repo/authz` gives the whole project | decide: enforce per folder, or drop the folder field |
+  | folder restrictions (`folderName` on assignments) | owner, PM set them; **no read route enforces them** and `@repo/authz` gives the whole project | **done** (PR 3): `folderName` is refused and gone from the UI. The column stays and any old row grants the whole project. Per-folder access is deferred past Gate 1 (B2) |
   | `POST /share-links` | owner, PM | switches in PR 1 |
   | `PATCH /videos/versions/:versionId/visibility`, `/download-access` | owner, PM | `set_client_visible` (PR 1), `set_download_access` |
   | `POST /videos/upload/initiate` with `isClientVisible` | **any uploader** | `upload_client_visible` (owner, PM) |
@@ -76,6 +76,7 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 - A8 also: evict realtime sockets when the epoch moves (member removed → that user's sockets in the workspace; assignment or grant removed → the project rooms), on all instances (§5.8).
 - B2 also: cursor pagination on list endpoints. A5 proves a constant query count for whole lists (1 vs 50 rows) without pagination.
 - B2 also: unarchive a deliverable (A5.3b adds archive only).
+- B2 also: per-folder project assignment, enforced on reads, if still wanted (A5.3b removed the unenforced `folderName` field).
 - B2 also: a "request access" flow for editors, to ask a PM for a project they are not assigned to (claiming is owner/PM only from A5.3b).
 - B2 also (UX): when a PM adds a project for a client, offer "give this client's contacts access", off by default (A5.3b makes client grants strict).
 

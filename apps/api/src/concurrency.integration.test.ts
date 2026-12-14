@@ -5,6 +5,7 @@ import {
   editorLedgerEntries,
   eq,
   payoutRequests,
+  projectMemberAssignments,
   shareLinks,
   tasks,
   users,
@@ -290,6 +291,10 @@ describe("409 contracts for task moves (F9)", () => {
 
   it("an editor who is not the assignee cannot start the task", async () => {
     const taskId = await makeTask(STATUS.backlog, ownerAId);
+    // On the project, so the task is visible; off it the answer is 404.
+    await handle.db
+      .insert(projectMemberAssignments)
+      .values({ id: "c-on-project", workspaceId: "a", projectId: "project-a", memberId: "member-a-editor" });
     const response = await asEditorA("POST", `/tasks/${taskId}/move`, {
       statusId: STATUS.inProgress,
       expectedRowVersion: 0,
@@ -492,7 +497,7 @@ describe("§5.7 read-only allowlist", () => {
       expectedRowVersion: 0,
     });
     expect(move.statusCode).toBe(403);
-    expect(move.json()).toMatchObject({ code: "WORKSPACE_READ_ONLY" });
+    expect(move.json()).toMatchObject({ code: "FORBIDDEN", reason: "read_only" });
   });
 
   it("a past_due workspace stays writable", async () => {

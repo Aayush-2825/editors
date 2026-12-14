@@ -256,6 +256,7 @@ export const DELIVERABLE_RULES = {
   archive: { who: MANAGERS, state: (s: DeliverableState) => !s.archived },
   update: { who: STAFF, state: (s: DeliverableState) => !s.archived },
   upload_client_visible: { who: MANAGERS },
+  manage_upload: { who: MANAGERS },
   delete_deliverable: {
     who: MANAGERS,
     own: ["editor", "scriptwriter"],

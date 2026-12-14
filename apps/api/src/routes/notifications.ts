@@ -37,7 +37,6 @@ export interface NotificationRoutesDeps {
 }
 
 const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
-  "platform_admin",
   ...INTERNAL_TENANT_ROLES,
 ];
 
@@ -62,7 +61,7 @@ export function createNotificationRoutes(
         deps.domainConfig,
       );
       const repo = repository.scoped(ctx);
-      requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
+      requireWorkspaceMember(ctx, WORKSPACE_ROLES);
 
       const rows = await repo
         .select()
@@ -96,7 +95,7 @@ export function createNotificationRoutes(
           deps.domainConfig,
         );
         const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
+        requireWorkspaceMember(ctx, WORKSPACE_ROLES);
 
         const [updated] = await repo
           .update(notifications)
@@ -131,7 +130,7 @@ export function createNotificationRoutes(
         deps.domainConfig,
       );
       const repo = repository.scoped(ctx);
-      requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
+      requireWorkspaceMember(ctx, WORKSPACE_ROLES);
 
       await repo
         .update(notifications)
@@ -156,7 +155,7 @@ export function createNotificationRoutes(
         deps.domainConfig,
       );
       const repo = repository.scoped(ctx);
-      requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
+      requireWorkspaceMember(ctx, WORKSPACE_ROLES);
 
       let [prefs] = await repo
         .select()
@@ -201,7 +200,7 @@ export function createNotificationRoutes(
           deps.domainConfig,
         );
         const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
+        requireWorkspaceMember(ctx, WORKSPACE_ROLES);
 
         const [existing] = await repo
           .select()

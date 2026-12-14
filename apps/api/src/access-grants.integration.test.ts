@@ -2,7 +2,7 @@
  * Who may grant access (ARCHITECTURE §5.6): only owners and PMs, and nobody more
  * than their own role allows. One block per route that grants access.
  */
-import { eq, projects, tasks, users, workspaceMembers, workspaces } from "@repo/db/testing";
+import { eq, invitations, projects, tasks, users, workspaceMembers, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PASSWORD, app, handle, startHarness, stopHarness } from "../test/fixtures.js";
 
@@ -64,7 +64,7 @@ beforeEach(async () => {
   await handle.db.update(workspaces).set({ status: "active" }).where(eq(workspaces.id, "a"));
 });
 
-const as = (who: Who, method: "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: object) =>
+const as = (who: Who, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: object) =>
   app.inject({
     method,
     url: url.startsWith("/api/") ? url : `/api/v1/workspace${url}`,
@@ -82,7 +82,8 @@ async function workspaceStatus() {
   return row!.status;
 }
 
-const refused = (statusCode: number) => expect(statusCode).toBeGreaterThanOrEqual(400);
+/** Refused on purpose: a 400 or a 500 would hide a broken route or payload. */
+const refused = (statusCode: number) => expect([403, 404]).toContain(statusCode);
 
 describe("project assignments", () => {
   const body = { memberId: "m-editor2", assigned: true };
@@ -156,6 +157,51 @@ describe("invitations and roles (workspace routes)", () => {
     refused((await as("pm", "DELETE", "/members/m-pm2")).statusCode);
     refused((await as("pm", "DELETE", "/members/member-a")).statusCode);
     refused((await as("editor", "DELETE", "/members/m-editor2")).statusCode);
+  });
+});
+
+describe("cancelling an invitation follows the rule for sending it", () => {
+  async function pending(id: string, role: "agency_owner" | "project_manager" | "editor") {
+    const [owner] = await handle.db.select().from(users).where(eq(users.email, "maya@starship.test"));
+    await handle.db.insert(invitations).values({
+      id,
+      workspaceId: "a",
+      email: `${id}@starship.test`,
+      role,
+      inviterId: owner!.id,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+  }
+  const statusOf = async (id: string) =>
+    (await handle.db.select().from(invitations).where(eq(invitations.id, id)))[0]!.status;
+  const cancel = (who: Who, id: string) => as(who, "DELETE", `/invitations/${id}`);
+
+  it("a PM cancels lesser roles only; an owner cancels any", async () => {
+    for (const [id, role] of [["inv-owner", "agency_owner"], ["inv-pm", "project_manager"]] as const) {
+      await pending(id, role);
+      expect((await cancel("pm", id)).statusCode).toBe(403);
+      expect(await statusOf(id)).toBe("pending");
+      expect((await cancel("owner", id)).statusCode).toBe(200);
+      expect(await statusOf(id)).toBe("canceled");
+    }
+    await pending("inv-editor", "editor");
+    expect((await cancel("editor", "inv-editor")).statusCode).toBe(403);
+    expect((await cancel("client", "inv-editor")).statusCode).toBe(403);
+    expect((await cancel("pm", "inv-editor")).statusCode).toBe(200);
+  });
+
+  /** D17: in a workspace a platform admin is only the member they are. */
+  it("a platform admin who is an editor cannot cancel or list", async () => {
+    await pending("inv-admin", "editor");
+    const [member] = await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.id, "m-editor2"));
+    await handle.db.update(users).set({ isPlatformAdmin: true }).where(eq(users.id, member!.userId));
+    try {
+      expect((await cancel("editor2", "inv-admin")).statusCode).toBe(403);
+      expect((await as("editor2", "GET", "/invitations")).statusCode).toBe(403);
+      expect(await statusOf("inv-admin")).toBe("pending");
+    } finally {
+      await handle.db.update(users).set({ isPlatformAdmin: false }).where(eq(users.id, member!.userId));
+    }
   });
 });
 

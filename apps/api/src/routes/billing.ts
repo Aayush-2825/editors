@@ -57,7 +57,7 @@ export interface BillingRoutesDeps {
   notificationService?: NotificationService;
 }
 
-const BILLING_ROLES: readonly WorkspaceRole[] = ["platform_admin", "agency_owner"];
+const BILLING_ROLES: readonly WorkspaceRole[] = ["agency_owner"];
 
 export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsyncZod {
   const repository = createRepository(deps.db);

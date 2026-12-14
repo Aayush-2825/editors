@@ -255,6 +255,7 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 | version · `comment_client` | owner, PM, client; guest if the link allows | a new top-level comment the client can read (D9) |
 | any · guest without a name | view and download only | a link without a passcode, before the guest form |
 | deliverable · `update` | staff who see it | `state` when archived |
+| deliverable · `manage_upload` | owner, PM | completing, aborting or signing parts of an upload someone else started; whoever started it needs only `upload` |
 | deliverable · `upload_client_visible` | owner, PM | sharing at upload time is a visibility change (§5.5 #2) |
 | version · `set_download_access` | owner, PM | |
 | version · `delete_version` | owner, PM, uploader | `state` with review history, or as the current version of an approved or delivered deliverable |
@@ -271,6 +272,8 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 **Granting access (A5.3b).** Project assignments, task assignees, folder restrictions, client grants, share links, client visibility, invitations and role changes all give someone access. Only owners and PMs may grant it, and nobody may grant more than their own role allows (a PM manages editors, scriptwriters and clients only).
 
 Better Auth's organization endpoints that our own routes replace are off (`DISABLED_AUTH_PATHS` in `@repo/auth`, which also holds `organization/delete`): they would skip `authorize`, workspace status and audit. It also holds `leave` and `reject-invitation` (membership changes with no audit, epoch bump or eviction) and `list`, `set-active` and `list-user-invitations` (they return billing fields and invitation internals to any member). Member and invitation extra fields are `input: false`. A new library endpoint fails a test until it is blocked or listed as kept.
+
+A project with an approved or delivered deliverable is not deleted (`409`); it is archived. Project assignments cover the whole project; per-folder assignment is deferred past Gate 1.
 
 Script and chat access rules join this table with their routes (A5.3b PR 7).
 

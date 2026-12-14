@@ -121,10 +121,7 @@ describe("cross-tenant access", () => {
   it.each([
     "/projects",
     "/tasks",
-    "/tasks?projectId=project-b",
     "/tasks/kanban",
-    "/tasks/kanban?projectId=project-b",
-    "/tasks/export.csv?projectId=project-b",
     "/workload",
     "/workload/export.csv",
     `/search?q=${B_MARK}`,
@@ -148,6 +145,12 @@ describe("cross-tenant access", () => {
     const response = await asOwnerA("GET", url);
     expect(response.statusCode, response.body).toBe(200);
     expect(response.body).not.toMatch(new RegExp(`${B_MARK}|-b"|-b,`));
+  });
+
+  it.each(["/tasks", "/tasks/kanban", "/tasks/export.csv"])("GET %s of workspace B's project is 404", async (url) => {
+    const response = await asOwnerA("GET", `${url}?projectId=project-b`);
+    expect(response.statusCode, response.body).toBe(404);
+    expect(response.body).not.toContain(B_MARK);
   });
 
   it("still serves the owner their own workspace", async () => {

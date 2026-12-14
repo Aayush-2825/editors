@@ -183,6 +183,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
     }
     const policy = await authz.load({ deliverableIds: [deliverableId] });
     const ref = { kind: "deliverable", id: deliverableId } as const;
+    // Someone else's upload is not another uploader's to continue or cancel.
+    if (reservation.createdById !== actorUserId(authz.actor)) authz.assert(policy, ref, "manage_upload");
     return { authz, reservation, deliverableId, policy, ref };
   }
 

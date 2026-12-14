@@ -66,7 +66,6 @@ export interface ChatRoutesDeps {
 }
 
 const CHAT_ROLES: readonly WorkspaceRole[] = [
-  "platform_admin",
   ...INTERNAL_TENANT_ROLES,
 ];
 

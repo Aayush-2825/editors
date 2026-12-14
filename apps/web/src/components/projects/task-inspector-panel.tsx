@@ -23,9 +23,6 @@ export interface TaskInspectorPanelProps {
   task: WorkspaceTaskRow;
   statuses: WorkflowStatusRow[];
   members: WorkspaceMemberRow[];
-  readOnly: boolean;
-  /** Naming an assignee grants access, so only owners and PMs may. */
-  canAssign: boolean;
   onClose: () => void;
   onUpdate: (
     taskId: string,
@@ -45,8 +42,6 @@ export function TaskInspectorPanel({
   task,
   statuses,
   members,
-  readOnly,
-  canAssign,
   onClose,
   onUpdate,
   onDelete,
@@ -54,6 +49,10 @@ export function TaskInspectorPanel({
   const [title, setTitle] = React.useState(task.title);
   const [description, setDescription] = React.useState(task.description ?? "");
   const [saving, setSaving] = React.useState(false);
+  // What the server says may be done with this task (Invariant 11).
+  const can = task._perm?.actions ?? [];
+  const readOnly = !can.includes("update");
+  const canAssign = can.includes("assign");
 
   const internalMembers = React.useMemo(
     () => members.filter((m) => m.role !== "client_reviewer"),
@@ -233,7 +232,7 @@ export function TaskInspectorPanel({
         </div>
       </div>
 
-      {!readOnly ? (
+      {can.includes("delete") ? (
         <div className="border-t border-border pt-4">
           <Button
             type="button"

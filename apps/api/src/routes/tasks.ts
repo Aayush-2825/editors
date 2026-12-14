@@ -1,11 +1,5 @@
-import {
-  requireActiveWritableWorkspace,
-  requireWorkspaceMember,
-  resolveActorClasses,
-  type AppAuth,
-} from "@repo/auth";
-import { actorUserId, domainActorFor } from "@repo/authz";
-import { userActor } from "@repo/domain";
+import type { AppAuth } from "@repo/auth";
+import { actorUserId, domainActorFor, toPerm, visibleTaskCondition } from "@repo/authz";
 import {
   and,
   asc,
@@ -26,30 +20,22 @@ import {
   count,
 } from "@repo/db";
 import {
-  canMutateTasks,
-  canTransitionTaskCategory,
   createTaskSchema,
-  INTERNAL_TENANT_ROLES,
   kanbanBoardQuerySchema,
   RESTRICTED_EDITOR_CATEGORIES,
   moveTaskSchema,
   taskListQuerySchema,
   updateTaskSchema,
-  type WorkspaceRole,
 } from "@repo/shared";
+import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { tasks as taskCommands } from "../commands/index.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { orderKeyAtEnd, orderKeyAtIndex } from "../lib/order-keys.js";
-import {
-  getClientIp,
-  getUserAgent,
-  requireAuthenticatedActor,
-  resolveVerifiedTenantContext,
-} from "../middleware/auth-tenant.js";
-import { requireRequestAuthz } from "../middleware/authz.js";
+import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
+import { requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
 import type { NotificationService } from "../services/notifications.js";
 
@@ -59,11 +45,6 @@ export interface TaskRoutesDeps {
   domainConfig: DomainConfig;
   notificationService?: NotificationService;
 }
-
-const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
-  "platform_admin",
-  ...INTERNAL_TENANT_ROLES,
-];
 
 function parseTaskCursor(cursor: string): { updatedAt: Date; id: string } {
   const sep = cursor.indexOf("|");
@@ -139,6 +120,26 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
     return conditions;
   }
 
+  /**
+   * Staff list tasks (§5.6): every one for owners and PMs, otherwise those of
+   * their projects and those assigned to them. A project they cannot open is 404.
+   */
+  async function taskList(request: FastifyRequest, projectId: string | undefined) {
+    const authz = await requireRequestAuthz(deps, request);
+    const policy = await authz.authorize({ kind: "workspace", id: authz.repo.workspaceId }, "view_studio");
+    if (projectId) await authz.authorize({ kind: "project", id: projectId }, "view");
+    return { authz, repo: authz.repo, workspaceId: authz.repo.workspaceId, visible: visibleTaskCondition(policy) };
+  }
+
+  /** `_perm` for a page of tasks, from one load. */
+  async function withPerm<T extends { id: string; rowVersion: number }>(authz: RequestAuthz, rows: T[]) {
+    const policy = await authz.load({ taskIds: rows.map((row) => row.id) });
+    return rows.map((row) => ({
+      ...row,
+      _perm: toPerm(authz.allowedActions(policy, { kind: "task", id: row.id }), row.rowVersion),
+    }));
+  }
+
   return async (app) => {
     app.get(
       "/api/v1/workspace/tasks",
@@ -148,18 +149,10 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
-
         const q = request.query;
-        const conditions = buildTaskFilters(ctx.workspaceId, q);
+        const { authz, repo, workspaceId, visible } = await taskList(request, q.projectId);
+        const conditions = buildTaskFilters(workspaceId, q);
+        if (visible) conditions.push(visible);
 
         if (q.cursor) {
           const parsed = parseTaskCursor(q.cursor);
@@ -205,7 +198,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         const lastItem = items[items.length - 1];
 
         return {
-          tasks: items,
+          tasks: await withPerm(authz, items),
           hasMore,
           nextCursor: hasMore && lastItem ? formatTaskCursor(lastItem) : null,
         };
@@ -220,25 +213,17 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
-
         const q = request.query;
+        const { authz, repo, workspaceId, visible } = await taskList(request, q.projectId);
         const statuses = await ensureWorkspaceWorkflowStatuses(repo);
 
-        const baseFilters = buildTaskFilters(ctx.workspaceId, {
+        const baseFilters = buildTaskFilters(workspaceId, {
           projectId: q.projectId,
           assigneeId: q.assigneeId,
           priority: q.priority,
           search: q.search,
         });
+        if (visible) baseFilters.push(visible);
 
         const columns: Record<
           string,
@@ -259,6 +244,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
               priority: string;
               dueAt: Date | null;
               position: string;
+              rowVersion: number;
               createdAt: Date;
               updatedAt: Date;
             }>;
@@ -313,6 +299,12 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
             };
           }),
         );
+
+        const cards = await withPerm(authz, Object.values(columns).flatMap((column) => column.tasks));
+        const byId = new Map(cards.map((card) => [card.id, card]));
+        for (const column of Object.values(columns)) {
+          column.tasks = column.tasks.map((task) => byId.get(task.id)!);
+        }
 
         return { statuses, columns };
       },
@@ -556,32 +548,11 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canMutateTasks(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "You do not have permission to move tasks.",
-          );
-        }
-
-        const [existing] = await repo
-          .select({ assigneeId: tasks.assigneeId })
-          .from(tasks)
-          .where(eq(tasks.id, request.params.taskId))
-          .limit(1);
-        if (!existing) {
-          throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
-        }
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const userId = actorUserId(authz.actor)!;
+        const ref = { kind: "task", id: request.params.taskId } as const;
+        const policy = await authz.authorize(ref, "update");
 
         // §4.3, §6.6: a drop in the same column is a reorder (no version check);
         // anything else is a versioned state command. Never accrues (D6).
@@ -591,13 +562,10 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           expectedRowVersion: request.body.expectedRowVersion,
           position: request.body.position,
           reason: request.body.reason,
-          actor: userActor(
-            actor.userId,
-            resolveActorClasses(ctx, { assigneeId: existing.assigneeId }),
-          ),
-          workspaceStatus: ctx.workspaceStatus,
+          actor: domainActorFor(authz.actor, { task: policy.tasks.get(ref.id) })!,
+          workspaceStatus: policy.workspace.status,
           audit: {
-            actorUserId: actor.userId,
+            actorUserId: userId,
             ipAddress: getClientIp(request),
             userAgent: getUserAgent(request),
           },
@@ -615,69 +583,31 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canMutateTasks(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "You do not have permission to delete tasks.",
-          );
-        }
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        await authz.authorize({ kind: "task", id: request.params.taskId }, "delete");
 
         const [existing] = await repo
-          .select({
-            id: tasks.id,
-            title: tasks.title,
-            systemCategory: workflowStatuses.systemCategory,
-          })
+          .select({ id: tasks.id, title: tasks.title })
           .from(tasks)
-          .innerJoin(workflowStatuses, eq(tasks.statusId, workflowStatuses.id))
-          .where(
-            and(
-              eq(tasks.id, request.params.taskId),
-              eq(tasks.workspaceId, ctx.workspaceId),
-            ),
-          )
+          .where(and(eq(tasks.id, request.params.taskId), eq(tasks.workspaceId, workspaceId)))
           .limit(1);
 
         if (!existing) {
           throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
         }
 
-        if (
-          !canTransitionTaskCategory(
-            ctx.role,
-            existing.systemCategory,
-            existing.systemCategory,
-            ctx.isPlatformAdmin,
-          )
-        ) {
-          throw new ApiHttpError(
-            403,
-            "WORKFLOW_TRANSITION_FORBIDDEN",
-            "Your role cannot delete tasks in approved, delivered, or archived states.",
-          );
-        }
-
         await repo
           .delete(tasks)
           .where(
-            and(eq(tasks.id, existing.id), eq(tasks.workspaceId, ctx.workspaceId)),
+            and(eq(tasks.id, existing.id), eq(tasks.workspaceId, workspaceId)),
           );
 
         await repo.insert(auditLogs).values({
           id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
+          workspaceId: workspaceId,
+          actorUserId: actorUserId(authz.actor),
           action: "task.deleted",
           targetType: "task",
           targetId: existing.id,

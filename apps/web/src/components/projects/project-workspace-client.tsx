@@ -10,10 +10,7 @@ import {
   SearchIcon,
   UsersIcon,
 } from "lucide-react";
-import {
-  canManageProjectsAndWorkflow,
-  type TaskPriority,
-} from "@repo/shared";
+import type { TaskPriority } from "@repo/shared";
 import {
   Button,
   Dialog,
@@ -64,6 +61,8 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
   const [project, setProject] = React.useState<WorkspaceProjectRow | null>(null);
   const [statuses, setStatuses] = React.useState<WorkflowStatusRow[]>([]);
   const [members, setMembers] = React.useState<WorkspaceMemberRow[]>([]);
+  /** What the server says may be done in this workspace (Invariant 11). */
+  const [workspaceActions, setWorkspaceActions] = React.useState<string[]>([]);
   const [board, setBoard] = React.useState<KanbanBoardResponse | null>(null);
   const [listTasks, setListTasks] = React.useState<WorkspaceTaskRow[]>([]);
   const [listCursor, setListCursor] = React.useState<string | null>(null);
@@ -104,6 +103,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
       setWorkspace(ws);
       setProject(projRes.project);
       setStatuses(projRes.statuses);
+      setWorkspaceActions(projRes._perm?.actions ?? []);
 
       if (!newStatusId && projRes.statuses.length > 0) {
         const def =
@@ -111,7 +111,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
         if (def) setNewStatusId(def.id);
       }
 
-      if (canManageProjectsAndWorkflow(ws.actor.role, ws.actor.isPlatformAdmin)) {
+      if (projRes._perm?.actions.includes("view_team")) {
         const membersRes = await api.listMembers();
         setMembers(membersRes.members);
       }
@@ -161,6 +161,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
         setWorkspace(ws);
         setProject(projRes.project);
         setStatuses(projRes.statuses);
+        setWorkspaceActions(projRes._perm?.actions ?? []);
         setBoard(kanbanRes);
         setListTasks(listRes.tasks);
         setListCursor(listRes.nextCursor);
@@ -172,9 +173,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
           if (def) setNewStatusId(def.id);
         }
 
-        if (
-          canManageProjectsAndWorkflow(ws.actor.role, ws.actor.isPlatformAdmin)
-        ) {
+        if (projRes._perm?.actions.includes("view_team")) {
           const membersRes = await api.listMembers();
           if (active) setMembers(membersRes.members);
         }
@@ -194,13 +193,10 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
     };
   }, [assigneeFilter, newStatusId, priorityFilter, projectId, searchQuery]);
 
-  const isReadOnly = workspace?.workspace.status === "read_only";
-  const canManage = workspace
-    ? canManageProjectsAndWorkflow(
-        workspace.actor.role,
-        workspace.actor.isPlatformAdmin,
-      )
-    : false;
+  const projectActions = project?._perm?.actions ?? [];
+  const canCreateTask = projectActions.includes("create_task");
+  const canAssign = projectActions.includes("assign");
+  const canSeeTeam = workspaceActions.includes("view_team");
 
   const handleLoadMoreList = async () => {
     if (!listCursor || !listHasMore) return;
@@ -264,7 +260,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
   };
 
   const handleMoveTask = async (taskId: string, targetStatusId: string) => {
-    if (!board || isReadOnly) return;
+    if (!board) return;
 
     let sourceStatusId: string | null = null;
     let movingTask: WorkspaceTaskRow | null = null;
@@ -277,7 +273,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
       }
     }
 
-    if (!movingTask || !sourceStatusId || sourceStatusId === targetStatusId) {
+    if (!movingTask?._perm?.actions.includes("update") || !sourceStatusId || sourceStatusId === targetStatusId) {
       return;
     }
 
@@ -415,7 +411,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
             <UsersIcon className="size-3.5" />
             Members
           </Button>
-          {!isReadOnly ? (
+          {canCreateTask ? (
             <Button size="sm" onClick={() => setCreateOpen(true)}>
               <PlusIcon className="size-3.5" />
               New task
@@ -430,8 +426,6 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
             task={selectedTask}
             statuses={statuses}
             members={members}
-            readOnly={isReadOnly}
-            canAssign={canManage}
             onClose={() => setSelectedTask(null)}
             onUpdate={handleUpdateTask}
             onDelete={handleDeleteTask}
@@ -539,14 +533,12 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
               </Select>
             ) : null}
 
-            {!isReadOnly ? (
-              <Button variant="outline" size="sm" className="min-h-11" asChild>
-                <a href={api.getTasksCsvUrl(projectId)}>
-                  <DownloadIcon className="size-3.5" />
-                  Export CSV
-                </a>
-              </Button>
-            ) : null}
+            <Button variant="outline" size="sm" className="min-h-11" asChild>
+              <a href={api.getTasksCsvUrl(projectId)}>
+                <DownloadIcon className="size-3.5" />
+                Export CSV
+              </a>
+            </Button>
           </div>
         </div>
 
@@ -559,18 +551,14 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
             {error}
           </div>
         ) : viewMode === "videos" ? (
-          <ProjectVideosPanel
-            projectId={projectId}
-            readOnly={isReadOnly}
-            canManageFolders={canManage}
-          />
+          <ProjectVideosPanel projectId={projectId} />
         ) : viewMode === "shares" ? (
           <ProjectSharesPanel projectId={projectId} />
         ) : viewMode === "kanban" && board ? (
           <TaskKanbanBoard
             board={board}
             selectedTaskId={selectedTask?.id}
-            readOnly={isReadOnly}
+            canCreate={canCreateTask}
             onSelectTask={setSelectedTask}
             onMoveTask={handleMoveTask}
             onAddInColumn={(statusId) => {
@@ -582,7 +570,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
           <TaskListView
             tasks={listTasks}
             hasMore={listHasMore}
-            readOnly={isReadOnly}
+            canCreate={canCreateTask}
             onSelectTask={setSelectedTask}
             onLoadMore={handleLoadMoreList}
             onCreateClick={() => setCreateOpen(true)}
@@ -648,7 +636,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              {canManage ? (
+              {canAssign && canSeeTeam ? (
                 <div className="space-y-2">
                   <Label htmlFor="task-assignee">Assignee</Label>
                   <Select value={newAssigneeId} onValueChange={setNewAssigneeId}>
@@ -711,8 +699,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
         projectId={projectId}
         open={membersOpen}
         onOpenChange={setMembersOpen}
-        canManage={canManage}
-        readOnly={isReadOnly}
+        canManage={projectActions.includes("manage_access")}
       />
     </AppStudioFrame>
   );

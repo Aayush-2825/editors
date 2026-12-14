@@ -31,7 +31,6 @@ export interface DashboardRoutesDeps {
 }
 
 const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
-  "platform_admin",
   ...INTERNAL_TENANT_ROLES,
 ];
 

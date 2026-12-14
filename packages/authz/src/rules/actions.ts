@@ -118,6 +118,7 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
       return deleteVersion(actor, target);
     case "set_download_access":
     case "upload_client_visible":
+    case "manage_upload":
     case "manage_access":
     case "assign":
     case "delete_folder":
