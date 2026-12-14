@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   businessHoursBetween,
-  canManagePayouts,
-  canRequestPayout,
-  canSendEditorTip,
   canViewPayouts,
   escapeCsvCell,
   getDefaultDashboardLayoutForRole,
@@ -44,21 +41,6 @@ describe("Phase 4 shared utilities & contracts", () => {
     expect(canViewPayouts("platform_admin")).toBe(false);
     expect(canViewPayouts("scriptwriter")).toBe(false);
     expect(canViewPayouts("client_reviewer")).toBe(false);
-
-    expect(canManagePayouts("agency_owner")).toBe(true);
-    expect(canManagePayouts("project_manager")).toBe(false);
-    expect(canManagePayouts("platform_admin")).toBe(false);
-    expect(canManagePayouts("editor")).toBe(false);
-
-    expect(canSendEditorTip("agency_owner")).toBe(true);
-    expect(canSendEditorTip("project_manager")).toBe(false);
-    expect(canSendEditorTip("platform_admin")).toBe(false);
-    expect(canSendEditorTip("editor")).toBe(false);
-
-    expect(canRequestPayout("editor")).toBe(true);
-    expect(canRequestPayout("agency_owner")).toBe(false);
-    expect(canRequestPayout("project_manager")).toBe(false);
-    expect(canRequestPayout("platform_admin")).toBe(false);
 
     const editorLayout = getDefaultDashboardLayoutForRole("editor");
     expect(() => puckDashboardLayoutSchema.parse(editorLayout)).not.toThrow();

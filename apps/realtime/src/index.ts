@@ -314,7 +314,7 @@ export function createRealtimeServer(options?: {
 
     socket.on("chat:typing", async (payload: unknown) => {
       if (!canWriteWorkspaceRealtime(await resolveWorkspaceStatus())) {
-        socket.emit("chat:error", { code: "WORKSPACE_READ_ONLY" });
+        socket.emit("chat:error", { code: "FORBIDDEN", reason: "read_only" });
         return;
       }
       const parsed = chatTypingEventSchema.safeParse(payload);
@@ -343,7 +343,7 @@ export function createRealtimeServer(options?: {
 
     socket.on("chat:refresh", async (payload: unknown) => {
       if (!canWriteWorkspaceRealtime(await resolveWorkspaceStatus())) {
-        socket.emit("chat:error", { code: "WORKSPACE_READ_ONLY" });
+        socket.emit("chat:error", { code: "FORBIDDEN", reason: "read_only" });
         return;
       }
       const parsed = chatChannelEventSchema.safeParse(payload);

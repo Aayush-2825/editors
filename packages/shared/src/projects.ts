@@ -1,5 +1,4 @@
 import { z } from "zod";
-import type { WorkspaceRole } from "./roles.js";
 import { expectedRowVersionSchema } from "./statuses.js";
 
 export const WORKFLOW_SYSTEM_CATEGORIES = [
@@ -104,72 +103,6 @@ export const DEFAULT_WORKFLOW_STATUSES: readonly DefaultWorkflowStatusTemplate[]
     isDefault: false,
   },
 ] as const;
-
-/**
- * Checks whether an actor can create/edit/delete projects, clients, or workflow statuses.
- */
-export function canManageProjectsAndWorkflow(
-  role: WorkspaceRole | null,
-  isPlatformAdmin = false,
-): boolean {
-  if (isPlatformAdmin) return true;
-  return (
-    role === "platform_admin" ||
-    role === "agency_owner" ||
-    role === "project_manager"
-  );
-}
-
-/**
- * Checks whether an actor can create or edit internal workspace tasks.
- * `client_reviewer` cannot mutate Kanban tasks directly.
- */
-export function canMutateTasks(
-  role: WorkspaceRole | null,
-  isPlatformAdmin = false,
-): boolean {
-  if (isPlatformAdmin) return true;
-  return (
-    role === "platform_admin" ||
-    role === "agency_owner" ||
-    role === "project_manager" ||
-    role === "editor" ||
-    role === "scriptwriter"
-  );
-}
-
-/**
- * Server-side transition guard:
- * - `client_reviewer` cannot transition tasks between workflow categories.
- * - `editor` and `scriptwriter` cannot move tasks into OR out of
- *   `approved`, `delivered`, or `archived`.
- * - `platform_admin`, `agency_owner`, and `project_manager` can transition any category.
- */
-export function canTransitionTaskCategory(
-  role: WorkspaceRole | null,
-  fromCategory: WorkflowSystemCategory,
-  toCategory: WorkflowSystemCategory,
-  isPlatformAdmin = false,
-): boolean {
-  if (isPlatformAdmin) return true;
-  if (
-    role === "platform_admin" ||
-    role === "agency_owner" ||
-    role === "project_manager"
-  ) {
-    return true;
-  }
-  if (role === "editor" || role === "scriptwriter") {
-    if (
-      RESTRICTED_EDITOR_CATEGORIES.includes(fromCategory) ||
-      RESTRICTED_EDITOR_CATEGORIES.includes(toCategory)
-    ) {
-      return false;
-    }
-    return true;
-  }
-  return false;
-}
 
 const isoDatetimeNullableSchema = z
   .string()
