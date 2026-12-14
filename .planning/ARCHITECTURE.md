@@ -251,6 +251,8 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 | project · `create_task`, `create_folder` | staff | editors and scriptwriters need project membership, not only a task |
 | task · `update` | staff who see it | status changes are still domain commands |
 | task · `delete` | staff who see it | approved, delivered and archived: owner, PM |
+| version · `comment_client` | owner, PM, client; guest if the link allows | a new top-level comment the client can read (D9) |
+| any · guest without a name | view and download only | a link without a passcode, before the guest form |
 | deliverable · `update` | staff who see it | `state` when archived |
 | deliverable · `upload_client_visible` | owner, PM | sharing at upload time is a visibility change (§5.5 #2) |
 | version · `set_download_access` | owner, PM | |
@@ -258,11 +260,14 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 | member · `update_member`, `remove_member` | owner; PM for editors, scriptwriters and clients | |
 | payout_request · `payout_reject` | owner | pending only |
 | workspace · `view`, `manage_notifications` | any member or client | |
-| workspace · `view_studio`, `claim_project`, `save_dashboard` | staff | |
+| workspace · `view_studio`, `save_dashboard` | staff | |
+| workspace · `claim_project` | owner, PM | claiming is a self-assignment |
 | workspace · `manage_projects`, `view_team`, `manage_team`, `view_team_workload`, `view_share_links`, `view_all_payouts`, `manage_library`, `manage_guides` | owner, PM | `manage_projects` includes workflow statuses and custom fields |
 | workspace · `grant_privileged_role`, `manage_payouts`, `view_billing` | owner | granting the owner or PM role |
 | workspace · `view_payouts` | owner, PM, editor | |
 | workspace · `request_payout` | editor | |
+
+**Granting access (A5.3b).** Project assignments, task assignees, folder restrictions, client grants, share links, client visibility, invitations and role changes all give someone access. Only owners and PMs may grant it, and nobody may grant more than their own role allows (a PM manages editors, scriptwriters and clients only).
 
 Script and chat access rules join this table with their routes (A5.3b PR 7).
 
@@ -318,7 +323,7 @@ type Perm<A extends string> = {
   "reviewStatus": "in_review",
   "openRequest": { "id": "rr_…", "stage": "internal", "rule": "any", "isFinal": false, "dueAt": "…",
                    "reviewers": [{ "kind": "user", "name": "Priya", "role": "project_manager", "state": "pending" }] },
-  "_perm": { "actions": ["view","download","comment","comment_internal","resolve","set_client_visible",
+  "_perm": { "actions": ["view","download","comment","comment_internal","comment_client","resolve","set_client_visible",
                          "cancel_request","amend_reviewers","approve","request_changes","set_download_access"],
              "denied": { "request_review_internal": "state", "request_review_client": "state",
                          "delete_version": "state" },

@@ -10,12 +10,16 @@ import {
   toast,
 } from "@repo/ui";
 import { VideoReviewPlayer } from "@/components/video/video-review-player";
+import { toPlayerAnnotations, toPlayerComments, toPlayerVersion } from "@/lib/external-review";
 import {
   api,
   ApiClientError,
   getApiBaseUrl,
   type ShareViewResponse,
 } from "@/lib/api-client";
+
+const firstVersionId = (share: ShareViewResponse) =>
+  share.deliverables[0]?.currentVersion?.id ?? share.versions[0]?.id ?? null;
 
 export default function PublicShareReviewPage() {
   const params = useParams<{ token: string }>();
@@ -36,8 +40,7 @@ export default function PublicShareReviewPage() {
   const loadShare = React.useCallback(async () => {
     const res = await api.getShareView(token);
     setShare(res);
-    const firstVer = res.assets[0]?.versions[0]?.id ?? null;
-    setSelectedVersionId((prev) => prev ?? firstVer);
+    setSelectedVersionId((prev) => prev ?? firstVersionId(res));
   }, [token]);
 
   React.useEffect(() => {
@@ -47,7 +50,7 @@ export default function PublicShareReviewPage() {
       .then((res) => {
         if (!active) return;
         setShare(res);
-        setSelectedVersionId(res.assets[0]?.versions[0]?.id ?? null);
+        setSelectedVersionId(firstVersionId(res));
       })
       .catch((err) => {
         if (!active) return;
@@ -105,13 +108,11 @@ export default function PublicShareReviewPage() {
     );
   }
 
-  const activeAsset =
-    share.assets.find((a) =>
-      a.versions.some((v) => v.id === selectedVersionId),
-    ) ?? share.assets[0];
   const activeVersion =
-    activeAsset?.versions.find((v) => v.id === selectedVersionId) ??
-    activeAsset?.versions[0];
+    share.versions.find((v) => v.id === selectedVersionId) ?? share.versions[0];
+  const activeDeliverable = share.deliverables.find((d) => d.id === activeVersion?.deliverableId);
+  const activeComments = share.comments.filter((c) => c.versionId === activeVersion?.id);
+  const can = activeVersion?._perm.actions ?? [];
 
   return (
     <div className="min-h-dvh bg-background text-foreground">
@@ -180,7 +181,7 @@ export default function PublicShareReviewPage() {
               Open video
             </Button>
           </form>
-        ) : activeAsset && activeVersion ? (
+        ) : activeDeliverable && activeVersion ? (
           <div className="space-y-6">
             {share.requiresGuestEntry ? (
               <form
@@ -215,25 +216,17 @@ export default function PublicShareReviewPage() {
             ) : null}
 
             <VideoReviewPlayer
-              title={activeAsset.title}
+              title={activeDeliverable.name}
               hlsMasterUrl={`${apiBase}/api/v1/share/${encodeURIComponent(token)}/hls/${encodeURIComponent(activeVersion.id)}/master.m3u8`}
-              version={{
-                ...activeVersion,
-                isClientVisible: true,
-              }}
-              versions={activeAsset.versions}
-              comments={(share.comments ?? []).filter(
-                (c) => c.versionId === activeVersion.id,
-              )}
-              annotations={(share.annotations ?? []).filter(
-                (a) => a.versionId === activeVersion.id,
-              )}
-              approvals={(share.approvals ?? []).filter(
-                (a) => a.versionId === activeVersion.id,
-              )}
-              canComment={Boolean(share.canComment) && !share.requiresGuestEntry}
-              canApprove={Boolean(share.canApprove) && !share.requiresGuestEntry}
-              canDownload={Boolean(share.canDownload)}
+              posterUrl={activeVersion.posterUrl}
+              version={toPlayerVersion(activeVersion)}
+              versions={share.versions.filter((v) => v.deliverableId === activeDeliverable.id)}
+              comments={toPlayerComments(activeComments, activeVersion)}
+              annotations={toPlayerAnnotations(activeComments, activeVersion)}
+              approvals={[]}
+              canComment={can.includes("comment")}
+              canApprove={false}
+              canDownload={can.includes("download")}
               isPresentationMode={share.mode === "presentation"}
               onSelectVersion={setSelectedVersionId}
               onDownload={async () => {

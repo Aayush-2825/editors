@@ -269,7 +269,10 @@ export async function startHarness() {
 }
 
 /** `register` adds throwaway routes before the server is ready. */
-export async function startHarnessWith(register?: (app: FastifyInstance) => void) {
+export async function startHarnessWith(
+  register?: (app: FastifyInstance) => void,
+  storage: StorageClient = unreachableStorage,
+) {
   database = await createTestDatabase("tenant");
   // The API and the assertions run with the rights production services have.
   handle = database.runtime;
@@ -293,7 +296,7 @@ export async function startHarnessWith(register?: (app: FastifyInstance) => void
     sendEmail: async () => undefined,
     rateLimitMax: 1000,
     allowPublicSignUp: true,
-    storage: unreachableStorage,
+    storage,
     onRoute: ({ method, url }) => {
       for (const verb of [method].flat()) routes.push({ method: verb, url });
     },

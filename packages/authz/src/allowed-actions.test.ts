@@ -19,6 +19,7 @@ describe("allowedActions on GET /versions/{id} (§5.10, exact)", () => {
           "download",
           "comment",
           "comment_internal",
+          "comment_client",
           "resolve",
           "set_client_visible",
           "cancel_request",

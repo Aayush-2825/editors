@@ -581,7 +581,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       expect(logsDenied.statusCode).toBe(403);
     }
 
-    // client_reviewer can read /portal scoped to clientId + allowedProjectIds, and is blocked from internal management
+    // client_reviewer can read /portal scoped to their client and granted projects, and is blocked from internal management
     const portalRes = await app.inject({
       method: "GET",
       url: "/api/v1/workspace/portal",
@@ -589,9 +589,8 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
     });
     expect(portalRes.statusCode).toBe(200);
     expect(portalRes.json()).toMatchObject({
-      role: "client_reviewer",
       client: { id: clientAId, name: "Northstar Brand" },
-      allowedProjectIds: ["proj-alpha"],
+      projects: [{ id: "proj-alpha" }],
     });
 
     const clientMembersDenied = await app.inject({

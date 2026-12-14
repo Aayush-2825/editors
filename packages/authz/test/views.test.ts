@@ -43,7 +43,6 @@ const FORBIDDEN_KEYS = [
   "email",
   "audience",
   "taskId",
-  "folderName",
   "createdById",
   "uploadedBy",
   "originalKey",

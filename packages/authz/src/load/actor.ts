@@ -102,6 +102,22 @@ export async function loadActor(repo: ScopedRepository, user: SessionUser): Prom
 }
 
 /**
+ * Whoever holds a link without a passcode, before entering a name: a view-only
+ * guest under the same link rules (expiry, revocation, scope, permissions).
+ */
+export function anonymousGuest(repo: ScopedRepository, shareLinkId: string): GuestActor {
+  return {
+    kind: "guest",
+    guestId: "",
+    shareLinkId,
+    workspaceId: repo.workspaceId,
+    email: "",
+    emailVerified: false,
+    anonymous: true,
+  };
+}
+
+/**
  * The guest behind a signed guest session (D10), or `null` when the identity is
  * not on that link. Whether the link still works is decided by `authorize`.
  */
