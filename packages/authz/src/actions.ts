@@ -32,6 +32,7 @@ export const ACTIONS = [
   "share_link_revoke",
   "payout_settle",
   "billing_pay",
+  "billing_purchase_storage",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -84,8 +85,8 @@ export const RESOURCE_ACTIONS = {
   review_request: ["view", "cancel_request", "amend_reviewers"],
   share_link: ["view", "share_link_revoke"],
   payout_request: ["view", "payout_settle"],
-  /** The workspace itself (`id` is the workspace id): the owner paying for the plan. */
-  workspace: ["billing_pay"],
+  /** The workspace itself (`id` is the workspace id): the owner paying for plan or storage. */
+  workspace: ["billing_pay", "billing_purchase_storage"],
 } as const satisfies Record<ResourceKind, readonly Action[]>;
 
 export type ResourceAction<K extends ResourceKind> = (typeof RESOURCE_ACTIONS)[K][number];

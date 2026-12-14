@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SYSTEM_ACTOR, userActor } from "../actors.js";
+import { SYSTEM_ACTOR, userActor, type Actor } from "../actors.js";
 import { InvalidTransitionError } from "../errors.js";
 import {
   WORKSPACE_BILLING_STATES,
@@ -110,5 +110,20 @@ describe("workspace billing", () => {
       }
       expect(state).toBe(start === "active" || start === "past_due" ? "read_only" : start);
     }
+  });
+});
+
+describe("lock origin", () => {
+  const pay = (lockSource: "overdue" | "admin", actor: Actor) =>
+    workspaceBillingMachine.transition({
+      from: "read_only",
+      command: "record_payment",
+      actor,
+      context: { lockSource },
+    });
+
+  it("lets a payment lift an overdue lock only", () => {
+    expect(pay("overdue", SYSTEM_ACTOR).to).toBe("active");
+    expect(() => pay("admin", SYSTEM_ACTOR)).toThrow();
   });
 });

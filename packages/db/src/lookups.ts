@@ -193,5 +193,6 @@ export async function recordBillingWebhookEvent(
 ): Promise<void> {
   await rawDatabase(db)
     .insert(billingWebhookEvents)
-    .values({ id: generateId(), ...event });
+    .values({ id: generateId(), ...event })
+    .onConflictDoNothing();
 }

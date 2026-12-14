@@ -690,6 +690,11 @@ function actionTables(): string[] {
       { label: "read_only", ref: WORKSPACE, action: "billing_pay", edit: deliverableWith({}, "read_only") },
       { label: "suspended", ref: WORKSPACE, action: "billing_pay", edit: deliverableWith({}, "suspended") },
     ]),
+    stateTable("billing_purchase_storage", "Owner only; still allowed in a read-only workspace (§5.7).", [
+      { label: "active", ref: WORKSPACE, action: "billing_purchase_storage", edit: deliverableWith({}) },
+      { label: "read_only", ref: WORKSPACE, action: "billing_purchase_storage", edit: deliverableWith({}, "read_only") },
+      { label: "suspended", ref: WORKSPACE, action: "billing_purchase_storage", edit: deliverableWith({}, "suspended") },
+    ]),
     stateTable("payout_settle", "Owner only; D13 for an owner's own request. The request is someone else's unless stated.", [
       settle("pending", payoutWith("pending")),
       settle("approved", payoutWith("approved")),

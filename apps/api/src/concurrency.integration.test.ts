@@ -137,7 +137,15 @@ function asPlatform(workspaceId: string, payload: object) {
 }
 
 async function webhook(eventType: string, invoiceId: string) {
-  const payload = { eventId: `evt-${eventType}-${Date.now()}-${Math.random()}`, eventType, workspaceId: "a", invoiceId };
+  const [invoice] = await handle.db.select().from(workspaceInvoices).where(eq(workspaceInvoices.id, invoiceId));
+  const payload = {
+    eventId: `evt-${eventType}-${Date.now()}-${Math.random()}`,
+    eventType,
+    workspaceId: "a",
+    invoiceId,
+    amountCents: invoice!.amountCents,
+    currency: invoice!.currency,
+  };
   const secret = process.env.BILLING_WEBHOOK_SECRET;
   const headers = secret
     ? { "x-billing-signature": createHmac("sha256", secret).update(JSON.stringify(payload)).digest("hex") }

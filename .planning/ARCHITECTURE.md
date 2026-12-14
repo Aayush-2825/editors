@@ -69,7 +69,7 @@
 | D14 | Existing dev data | **Wipe and re-seed** (§7.4). No merge tool in Phase 4.5. |
 | D15 | Chat & Docs in Gate 1 | **Not in Gate 1.** No auto-created conversations, no chat system posts, no task threads, no doc skeletons in templates until their phases. Inbox + activity cover Gate 1 communication. |
 | D16 | Frame precision claim | "Timecode within ±1 frame on supported browsers" for 4.5. "Frame-accurate" is not claimed until the Review Pro validation suite passes (§9). |
-| D17 | Platform admin in 4.5 | Platform admins may use only `/platform/*` (workspace metadata and the manual billing console, F11). They have **no** access to tenant content routes; `@repo/authz` denies them. Platform admins may read aggregate usage numbers (for example total storage bytes per workspace), never content rows. On tenant routes the flag grants nothing: a platform admin who is also a member acts only as that member. The tenant owner keeps self-serve plan payment (`POST /api/v1/workspace/billing/invoices`, action `billing_pay`): the amount comes from the plan, the request takes an `Idempotency-Key`, and only the signed provider webhook marks it paid. The grace check is a state transition, so it is not a tenant route: it runs from `/platform/*` and hourly in the worker. Support grants arrive in Phase 7. |
+| D17 | Platform admin in 4.5 | Platform admins may use only `/platform/*` (workspace metadata and the manual billing console, F11). They have **no** access to tenant content routes; `@repo/authz` denies them. Platform admins may read aggregate usage numbers (for example total storage bytes per workspace), never content rows. On tenant routes the flag grants nothing: a platform admin who is also a member acts only as that member. The tenant owner keeps self-serve plan payment (`POST /api/v1/workspace/billing/invoices`, action `billing_pay`): the amount comes from the plan, the request takes an `Idempotency-Key`, and only the signed provider webhook marks it paid. The grace check is a state transition, so it is not a tenant route: it runs from `/platform/*` and hourly in the worker. Storage purchases (`POST /api/v1/workspace/billing/storage`, `billing_purchase_storage`) follow the same rules. Support grants arrive in Phase 7. |
 | D18 | Identifier type | All ids stay `text` holding UUID strings (matches existing tables and Better Auth `generateId`). New tables use `text` primary keys generated with `randomUUID()` plus `CHECK (id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')`. Wherever §7.2 shows `uuid(...)` read `text(...)`. Exceptions: `outbox_events.id` and `processed_events.event_id` are bigint. |
 
 ---
@@ -251,7 +251,7 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 ### 5.7 Read-only workspace (billing lock)
 
 Blocked: uploads (presign refused), creating/editing projects, tasks, comments, decisions, share links, payouts.
-**Allowed (allowlist):** sign-in/out, session revoke, 2FA/security settings, revoke share links, revoke members, mark notifications read/archive, billing page + the owner paying the plan (`billing_pay`) + provider portal + webhooks, data export, viewing and playback, existing share-link viewing.
+**Allowed (allowlist):** sign-in/out, session revoke, 2FA/security settings, revoke share links, revoke members, mark notifications read/archive, billing page + the owner paying the plan or buying storage (`billing_pay`, `billing_purchase_storage`) + provider portal + webhooks, data export, viewing and playback, existing share-link viewing.
 
 ### 5.8 Revocation semantics
 
@@ -682,6 +682,8 @@ Universal: entry class rules (§5.1) · scoped repository · `authorize` · doma
 
 ### F11 Manual billing console (platform admin)
 - Table of workspaces: plan, setup fee status, latest usage snapshot (GB), included, status, amount due (manual), actions: record payment, record setup fee paid/waived, set status `past_due`/`read_only`/`active`, extend grace. All audited. Read-only enforcement (§5.7) works end-to-end from manual status changes. Automated metering/webhooks are Phase 7. The plan price the owner pays is `planConfig.priceCents` and `currency`, set from the platform workspace settings; while it is unset, payment answers `409 PLAN_PRICE_NOT_SET`.
+- **Storage purchases:** `gigabytes` (1–1000) × `planConfig.storagePricePerGbCents` (`409 STORAGE_PRICE_NOT_SET` while unset). The invoice records `storage_gb`; at most 3 may be unpaid (`409 STORAGE_INVOICE_LIMIT`). Storage is optional, so its invoices are outside the grace check and `invoice.payment_failed`.
+- **Payment confirmation:** `invoice.paid` must carry the invoice's amount and currency, else nothing changes and the mismatch is audited. The invoice is marked paid once, its storage added once, in one transaction. It restores a workspace only when no other plan invoice is overdue, and never lifts an admin lock (`workspaces.lock_source` = `overdue` or `admin`).
 
 ### F12 Payout accrual & settlement
 - Earning only via F5 final approval (D6). Editor "Owed now" lists contributing deliverables. Settlement per D13.
@@ -820,6 +822,7 @@ Generated permission matrix (roles × actions × states) · tenant fuzz (cross-w
 ---
 
 ## Changelog
+- **v1.3, A5.3a-2:** server-priced storage purchases (F11); payment confirmation rules and `lock_source`; the `subscription.storage_purchased` webhook is removed.
 - **v1.3, A5.3a:** tenant owner invoice route stays (`billing_pay`, D17, §5.7); plan price in `planConfig` (F11); no membership is 403 (§5.4); guest verification is bound to the session (D10).
 - **v1.3, A5.1 review:** §5.10 examples follow the transition tables (PM may cancel, amend reviewers and set client visibility; the requester may amend reviewers); clients decide on and see client-stage requests only (§5.6); `state` denials may carry a domain code and then answer 409 (§5.4 error mapping, D7); `amend_reviewers` by requester, PM or owner (§4.2); task assignment is task-scoped and the loader loads assigned task ids (§5.2, §5.4, §5.6).
 - **v1.3:** resolved the agent's pre-flight questions: client-stage cancel returns to `internal_approved`; `changes_requested` is a dead end for that version; task recompute no longer re-enters `changes_requested`; status-row selection; `delivered_at`; D17 (platform admin locked out of tenant routes), D18 (text UUID ids); `rate_mode` handling; scoped-repository injection and allowed helpers; comments author columns; reviewer_id wording; workspace-prefixed object keys; DB roles scheduled in A4; BlockNote 0.57.1 kept as legacy; billing states match code.

@@ -81,7 +81,7 @@ export function createPlatformBillingRoutes(deps: PlatformBillingRoutesDeps): Fa
     app.post(`${base}/invoices`, { schema: { params, body: createInvoiceSchema } }, async (request, reply) => {
       const { repo, audit } = await open(request, request.params.workspaceId);
       return idempotently(repo, request, reply, audit.actorUserId, (complete) =>
-        createInvoice(repo, { ...request.body, appUrl: deps.domainConfig.appUrl, audit }, complete),
+        createInvoice(repo, { ...request.body, domainConfig: deps.domainConfig, audit }, complete),
       );
     });
 

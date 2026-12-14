@@ -15,6 +15,10 @@ export const WORKSPACE_STATUSES = ["active", "past_due", "read_only", "suspended
 export type WorkspaceStatus = (typeof WORKSPACE_STATUSES)[number];
 export const workspaceStatusSchema = z.enum(WORKSPACE_STATUSES);
 
+/** Who locked a `read_only` workspace: the grace period, or a platform admin. */
+export const WORKSPACE_LOCK_SOURCES = ["overdue", "admin"] as const;
+export type WorkspaceLockSource = (typeof WORKSPACE_LOCK_SOURCES)[number];
+
 export const SETUP_FEE_STATUSES = ["pending", "paid", "waived"] as const;
 export type SetupFeeStatus = (typeof SETUP_FEE_STATUSES)[number];
 export const setupFeeStatusSchema = z.enum(SETUP_FEE_STATUSES);

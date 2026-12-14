@@ -3,6 +3,7 @@ import {
   createRepository,
   eq,
   generateId,
+  isNull,
   lt,
   storageUsageSnapshots,
   versions,
@@ -111,6 +112,7 @@ export async function enforceOverdueGracePeriods(db: Database): Promise<string[]
       .where(
         and(
           eq(workspaceInvoices.status, "open"),
+          isNull(workspaceInvoices.storageGb), // Optional purchases never lock anyone.
           lt(workspaceInvoices.dueAt, cutoff),
         ),
       );
@@ -144,7 +146,11 @@ export async function enforceOverdueGracePeriods(db: Database): Promise<string[]
           current = await tx.updateVersioned(workspaces, {
             id: workspaceId,
             expectedRowVersion: current.rowVersion,
-            set: { status: result.to, updatedAt: new Date() },
+            set: {
+              status: result.to,
+              lockSource: result.to === "read_only" ? "overdue" : null,
+              updatedAt: new Date(),
+            },
           });
           await writeAuditLog(tx, {
             workspaceId,

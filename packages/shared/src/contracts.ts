@@ -24,6 +24,8 @@ export const workspacePlanConfigSchema = z.object({
   /** What the owner pays per invoice. Unset until the platform prices the plan. */
   priceCents: z.number().int().positive().max(100_000_000).optional(),
   currency: z.string().trim().min(3).max(8).optional(),
+  /** What one extra GB of storage costs. Unset until the platform prices it. */
+  storagePricePerGbCents: z.number().int().positive().max(100_000).optional(),
 });
 
 export type WorkspacePlanConfig = z.infer<typeof workspacePlanConfigSchema>;

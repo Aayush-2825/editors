@@ -20,6 +20,7 @@ import {
   UPLOAD_SESSION_INTENTS,
   UPLOAD_SESSION_STATUSES,
   UUID_TEXT_PATTERN,
+  WORKSPACE_LOCK_SOURCES,
   WORKSPACE_STATUSES,
   type ApprovalRuleValue,
   type DecidedByKind,
@@ -54,6 +55,7 @@ import {
   type UploadReservationStatus,
   type WorkflowSystemCategory,
   type WorkspacePlanConfig,
+  type WorkspaceLockSource,
   type WorkspaceStatus,
   type BillingProviderName,
   type CommentAudience,
@@ -217,6 +219,8 @@ export const workspaces = pgTable(
     logo: text("logo"),
     metadata: text("metadata"),
     status: text("status").$type<WorkspaceStatus>().notNull().default("active"),
+    /** Why a `read_only` workspace is locked; a payment lifts only `overdue` (§4.4). */
+    lockSource: text("lock_source").$type<WorkspaceLockSource>(),
     planConfig: jsonb("plan_config")
       .$type<WorkspacePlanConfig>()
       .notNull()
@@ -233,6 +237,7 @@ export const workspaces = pgTable(
   (table) => [
     index("workspaces_status_idx").on(table.status),
     check("workspaces_status_check", sql`${table.status} IN (${oneOf(WORKSPACE_STATUSES)})`),
+    check("workspaces_lock_source_check", sql`${table.lockSource} IN (${oneOf(WORKSPACE_LOCK_SOURCES)})`),
   ],
 );
 
@@ -1594,10 +1599,13 @@ export const workspaceInvoices = pgTable(
     status: text("status").$type<InvoiceStatus>().notNull().default("open"),
     dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
     paidAt: timestamp("paid_at", { withTimezone: true }),
+    /** Set on a storage purchase: the GB granted when it is paid. Never dunned. */
+    storageGb: integer("storage_gb"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index("workspace_invoices_ws_status_idx").on(table.workspaceId, table.status),
+    check("workspace_invoices_storage_gb_check", sql`${table.storageGb} BETWEEN 1 AND 1000`),
   ],
 );
 

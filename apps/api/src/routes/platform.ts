@@ -10,6 +10,7 @@ import {
   DEFAULT_PLAN_CONFIG,
   desc,
   eq,
+  mergePlanConfig,
   generateId,
   invitations,
   workspaceInvoices,
@@ -361,12 +362,14 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
               payoutsEnabled: z.boolean().optional(),
               priceCents: workspacePlanConfigSchema.shape.priceCents,
               currency: workspacePlanConfigSchema.shape.currency,
+              storagePricePerGbCents: workspacePlanConfigSchema.shape.storagePricePerGbCents,
             })
             .refine(
               (data) =>
                 data.setupFeeStatus !== undefined ||
                 data.payoutsEnabled !== undefined ||
-                data.priceCents !== undefined,
+                data.priceCents !== undefined ||
+                data.storagePricePerGbCents !== undefined,
               { message: "At least one setting field must be provided." },
             ),
         },
@@ -386,45 +389,51 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
           throw new ApiHttpError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
         }
 
-        const [updated] = await globalRepo
-          .update(workspaces)
-          .set({
-            ...(request.body.setupFeeStatus !== undefined
-              ? { setupFeeStatus: request.body.setupFeeStatus }
-              : {}),
-            ...(request.body.payoutsEnabled !== undefined
-              ? { payoutsEnabled: request.body.payoutsEnabled }
-              : {}),
-            ...(request.body.priceCents !== undefined
-              ? {
-                  planConfig: {
-                    ...existing.planConfig,
-                    priceCents: request.body.priceCents,
-                    currency: request.body.currency ?? existing.planConfig.currency ?? "USD",
-                  },
-                }
-              : {}),
-            updatedAt: new Date(),
-          })
-          .where(eq(workspaces.id, workspaceId))
-          .returning();
+        const { priceCents, currency, storagePricePerGbCents } = request.body;
+        const updated = await repository
+          .systemScope(workspaceId, "platform workspace settings")
+          .transaction(async (tx) => {
+            if (priceCents !== undefined || storagePricePerGbCents !== undefined) {
+              await mergePlanConfig(tx, {
+                ...(priceCents !== undefined
+                  ? { priceCents, currency: currency ?? existing.planConfig.currency ?? "USD" }
+                  : {}),
+                ...(storagePricePerGbCents !== undefined ? { storagePricePerGbCents } : {}),
+              });
+            }
+            const [row] = await tx
+              .update(workspaces)
+              .set({
+                ...(request.body.setupFeeStatus !== undefined
+                  ? { setupFeeStatus: request.body.setupFeeStatus }
+                  : {}),
+                ...(request.body.payoutsEnabled !== undefined
+                  ? { payoutsEnabled: request.body.payoutsEnabled }
+                  : {}),
+                updatedAt: new Date(),
+              })
+              .where(eq(workspaces.id, workspaceId))
+              .returning();
+            await tx.insert(auditLogs).values({
+              id: generateId(),
+              workspaceId,
+              actorUserId: actor.userId,
+              action: "workspace.settings_updated",
+              targetType: "workspace",
+              targetId: workspaceId,
+              ipAddress: getClientIp(request),
+              userAgent: getUserAgent(request),
+              metadata: {
+                setupFeeStatus: row?.setupFeeStatus,
+                payoutsEnabled: row?.payoutsEnabled,
+                priceCents: row?.planConfig.priceCents,
+                currency: row?.planConfig.currency,
+                storagePricePerGbCents: row?.planConfig.storagePricePerGbCents,
+              },
+            });
 
-        await repository.systemScope(workspaceId, "platform workspace change").insert(auditLogs).values({
-          id: generateId(),
-          workspaceId,
-          actorUserId: actor.userId,
-          action: "workspace.settings_updated",
-          targetType: "workspace",
-          targetId: workspaceId,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            setupFeeStatus: updated?.setupFeeStatus,
-            payoutsEnabled: updated?.payoutsEnabled,
-            priceCents: updated?.planConfig.priceCents,
-            currency: updated?.planConfig.currency,
-          },
-        });
+            return row;
+          });
 
         return { workspace: updated };
       },

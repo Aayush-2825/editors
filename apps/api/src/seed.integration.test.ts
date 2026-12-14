@@ -313,7 +313,7 @@ describe("db:seed", () => {
     const [ws] = await handle.db.select().from(workspaces);
     expect(ws?.slug).toBe(SEED_WORKSPACE.slug);
     // The demo owner can pay: the plan has a price.
-    expect(ws?.planConfig).toMatchObject({ priceCents: 9900, currency: "USD" });
+    expect(ws?.planConfig).toMatchObject({ priceCents: 9900, currency: "USD", storagePricePerGbCents: 500 });
     expect(await count(handle, users)).toBe(5);
     expect(await count(handle, projects)).toBe(1);
     expect(await count(handle, tasks)).toBe(0);

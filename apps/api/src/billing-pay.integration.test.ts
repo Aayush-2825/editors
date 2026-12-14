@@ -100,6 +100,38 @@ describe("owner plan payment", () => {
   });
 });
 
+describe("checkout return link", () => {
+  it("goes back to the workspace's own host, not the root domain", async () => {
+    const response = await pay({ provider: "manual" });
+    expect((response.json() as { checkoutUrl: string }).checkoutUrl).toBe(
+      "http://studio-a.localhost:3000/billing",
+    );
+  });
+});
+
+describe("listing invoices", () => {
+  const list = () =>
+    app.inject({
+      method: "GET",
+      url: "/api/v1/workspace/billing/invoices",
+      headers: { cookie, "x-workspace-slug": "studio-a" },
+    });
+
+  it("returns the workspace's invoices and no other's", async () => {
+    await pay({ provider: "manual" });
+    const response = await list();
+    expect(response.statusCode, response.body).toBe(200);
+    const { invoices } = response.json() as { invoices: { id: string; workspaceId: string }[] };
+    expect(invoices.map((i) => i.id).sort()).toEqual((await invoicesOfA()).map((i) => i.id).sort());
+    expect(invoices.every((i) => i.workspaceId === "a")).toBe(true);
+  });
+
+  it("is 403 for anyone but the owner", async () => {
+    await setRole("editor");
+    expect((await list()).statusCode).toBe(403);
+  });
+});
+
 describe("production configuration", () => {
   const env = {
     NODE_ENV: "production",

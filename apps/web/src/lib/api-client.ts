@@ -1802,6 +1802,8 @@ export const api = {
         storageQuotaBytes: number;
         burstPercent: number;
         overageEnabled: boolean;
+        currency?: string;
+        storagePricePerGbCents?: number;
       };
       workspaceStatus: string;
       billedBytes: number;
@@ -1842,21 +1844,17 @@ export const api = {
       },
     ),
   purchaseStorage: (
-    input: {
-      gigabytes: number;
-      amountCents: number;
-      currency?: string;
-      provider?: "stripe" | "razorpay" | "manual";
-    },
+    input: { gigabytes: number; provider?: "stripe" | "razorpay" | "manual" },
+    idempotencyKey: string,
     slug?: string | null,
   ) =>
     apiRequest<{
       invoice: { id: string; status: string };
       checkoutUrl: string;
-      gigabytes: number;
     }>("/api/v1/workspace/billing/storage", {
       method: "POST",
       body: JSON.stringify(input),
+      headers: { "Idempotency-Key": idempotencyKey },
       workspaceSlug: slug,
     }),
   getPlatformBilling: () =>
