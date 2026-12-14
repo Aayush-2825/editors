@@ -215,8 +215,8 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
   });
 }
 
-/** Every row of workspace B that these routes could read or write. */
-export async function snapshotB() {
+/** Every row of one workspace that these routes could read or write. */
+export async function snapshot(ws: "a" | "b") {
   const { db } = handle;
   return Promise.all(
     [
@@ -247,9 +247,11 @@ export async function snapshotB() {
       editorLedgerEntries,
       payoutRequests,
       workspaceInvoices,
-    ].map((table) => db.select().from(table).where(eq(table.workspaceId, "b"))),
+    ].map((table) => db.select().from(table).where(eq(table.workspaceId, ws))),
   );
 }
+
+export const snapshotB = () => snapshot("b");
 
 /** Storage is configured, but no cross-tenant request may get as far as using it. */
 const unreachableStorage = new Proxy({} as StorageClient, {

@@ -2,6 +2,7 @@ import type { ResourceRef } from "../actions.js";
 import type {
   CommentFacts,
   DeliverableFacts,
+  MemberFacts,
   PayoutRequestFacts,
   PolicyContext,
   ProjectFacts,
@@ -25,6 +26,7 @@ export interface Target {
   readonly comment?: CommentFacts;
   readonly shareLink?: ShareLinkFacts;
   readonly payout?: PayoutRequestFacts;
+  readonly member?: MemberFacts;
 }
 
 /** Resolves the chain; `null` when any row of it is missing (`not_found`). */
@@ -62,6 +64,10 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
       }
       const project = shareLink.projectId !== null ? ctx.projects.get(shareLink.projectId) : undefined;
       return project ? { ref, project, shareLink } : null;
+    }
+    case "member": {
+      const member = ctx.members.get(ref.id);
+      return member ? { ref, member } : null;
     }
     case "workspace":
       return ref.id === ctx.workspace.id ? { ref } : null;

@@ -31,8 +31,43 @@ export const ACTIONS = [
   "share_link_create",
   "share_link_revoke",
   "payout_settle",
+  "payout_reject",
   "billing_pay",
   "billing_purchase_storage",
+  // Editing and removing content.
+  "update",
+  "delete",
+  "delete_version",
+  "set_download_access",
+  "upload_client_visible",
+  // Inside a project.
+  "view_members",
+  "manage_access",
+  "create_folder",
+  "delete_folder",
+  "create_task",
+  "create_closed_task",
+  // Members.
+  "update_member",
+  "remove_member",
+  // The workspace.
+  "view_studio",
+  "manage_projects",
+  "claim_project",
+  "view_team",
+  "manage_team",
+  "grant_privileged_role",
+  "view_team_workload",
+  "view_share_links",
+  "view_payouts",
+  "view_all_payouts",
+  "manage_payouts",
+  "request_payout",
+  "view_billing",
+  "manage_notifications",
+  "save_dashboard",
+  "manage_library",
+  "manage_guides",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -45,6 +80,7 @@ export const RESOURCE_KINDS = [
   "review_request",
   "share_link",
   "payout_request",
+  "member",
   "workspace",
 ] as const;
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -56,11 +92,26 @@ export interface ResourceRef {
 
 /** The actions that make sense on each resource; `allowedActions` walks these. */
 export const RESOURCE_ACTIONS = {
-  project: ["view", "upload", "share_link_create"],
-  task: ["view", "deliver", "reopen", "archive"],
+  project: [
+    "view",
+    "upload",
+    "upload_client_visible",
+    "share_link_create",
+    "update",
+    "delete",
+    "view_members",
+    "manage_access",
+    "create_folder",
+    "delete_folder",
+    "create_task",
+    "create_closed_task",
+  ],
+  task: ["view", "update", "delete", "deliver", "reopen", "archive"],
   deliverable: [
     "view",
     "upload",
+    "upload_client_visible",
+    "update",
     "deliver",
     "reopen",
     "archive",
@@ -80,13 +131,41 @@ export const RESOURCE_ACTIONS = {
     "amend_reviewers",
     "approve",
     "request_changes",
+    "set_download_access",
+    "delete_version",
   ],
   comment: ["view", "comment", "resolve", "change_audience"],
   review_request: ["view", "cancel_request", "amend_reviewers"],
   share_link: ["view", "share_link_revoke"],
-  payout_request: ["view", "payout_settle"],
-  /** The workspace itself (`id` is the workspace id): the owner paying for plan or storage. */
-  workspace: ["billing_pay", "billing_purchase_storage"],
+  payout_request: ["view", "payout_settle", "payout_reject"],
+  /** A workspace member (`id` is `workspace_members.id`). */
+  member: ["update_member", "remove_member"],
+  /**
+   * The workspace itself (`id` is the workspace id): what a role may do that no
+   * single row decides. `view` is any member or client.
+   */
+  workspace: [
+    "view",
+    "view_studio",
+    "manage_projects",
+    "claim_project",
+    "view_team",
+    "manage_team",
+    "grant_privileged_role",
+    "view_team_workload",
+    "view_share_links",
+    "view_payouts",
+    "view_all_payouts",
+    "manage_payouts",
+    "request_payout",
+    "view_billing",
+    "billing_pay",
+    "billing_purchase_storage",
+    "manage_notifications",
+    "save_dashboard",
+    "manage_library",
+    "manage_guides",
+  ],
 } as const satisfies Record<ResourceKind, readonly Action[]>;
 
 export type ResourceAction<K extends ResourceKind> = (typeof RESOURCE_ACTIONS)[K][number];

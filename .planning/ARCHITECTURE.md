@@ -242,6 +242,30 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 
 **Deleting a deliverable** (PM, owner, or its creator) is denied with reason `state` once it is `approved` or delivered, or has any review request or ledger row: those rows are kept for good (append-only, `NO ACTION` FKs). The UI offers **Archive** instead.
 
+**Other actions (A5.3b).** Today's route rules, as actions. Visibility applies first, so a project an editor is not on answers 404. "Staff" is owner, PM, editor and scriptwriter.
+
+| Resource · action | Who | Notes |
+|---|---|---|
+| project · `update`, `delete`, `manage_access`, `delete_folder`, `upload_client_visible`, `create_closed_task` | owner, PM | `create_closed_task`: a task in an approved, delivered or archived column |
+| project · `view_members` | staff | |
+| project · `create_task`, `create_folder` | staff | editors and scriptwriters need project membership, not only a task |
+| task · `update` | staff who see it | status changes are still domain commands |
+| task · `delete` | staff who see it | approved, delivered and archived: owner, PM |
+| deliverable · `update` | staff who see it | `state` when archived |
+| deliverable · `upload_client_visible` | owner, PM | sharing at upload time is a visibility change (§5.5 #2) |
+| version · `set_download_access` | owner, PM | |
+| version · `delete_version` | owner, PM, uploader | `state` with review history, or as the current version of an approved or delivered deliverable |
+| member · `update_member`, `remove_member` | owner; PM for editors, scriptwriters and clients | |
+| payout_request · `payout_reject` | owner | pending only |
+| workspace · `view`, `manage_notifications` | any member or client | |
+| workspace · `view_studio`, `claim_project`, `save_dashboard` | staff | |
+| workspace · `manage_projects`, `view_team`, `manage_team`, `view_team_workload`, `view_share_links`, `view_all_payouts`, `manage_library`, `manage_guides` | owner, PM | `manage_projects` includes workflow statuses and custom fields |
+| workspace · `grant_privileged_role`, `manage_payouts`, `view_billing` | owner | granting the owner or PM role |
+| workspace · `view_payouts` | owner, PM, editor | |
+| workspace · `request_payout` | editor | |
+
+Script and chat access rules join this table with their routes (A5.3b PR 7).
+
 **Scope and stage notes (A5.1):**
 - *Assigned project* means a `project_member_assignments` row for the project (any folder). Owners and PMs are workspace-wide.
 - Task assignment is **task-scoped**: an editor or scriptwriter assigned a task, without project membership, may view that task's project (the project itself) and the task, and may see and act on (upload, `request_review_*`, comment, …) only the deliverables under tasks assigned to them. Other deliverables, tasks and comments in the project answer 404; creating a new deliverable in the project needs project membership.
@@ -251,6 +275,7 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 ### 5.7 Read-only workspace (billing lock)
 
 Blocked: uploads (presign refused), creating/editing projects, tasks, comments, decisions, share links, payouts.
+Reading stays allowed, including studio, team, payout and billing pages (A5.3b).
 **Allowed (allowlist):** sign-in/out, session revoke, 2FA/security settings, revoke share links, revoke members, mark notifications read/archive, billing page + the owner paying the plan or buying storage (`billing_pay`, `billing_purchase_storage`) + provider portal + webhooks, data export, viewing and playback, existing share-link viewing.
 
 ### 5.8 Revocation semantics
@@ -294,13 +319,14 @@ type Perm<A extends string> = {
   "openRequest": { "id": "rr_…", "stage": "internal", "rule": "any", "isFinal": false, "dueAt": "…",
                    "reviewers": [{ "kind": "user", "name": "Priya", "role": "project_manager", "state": "pending" }] },
   "_perm": { "actions": ["view","download","comment","comment_internal","resolve","set_client_visible",
-                         "cancel_request","amend_reviewers","approve","request_changes"],
-             "denied": { "request_review_internal": "state", "request_review_client": "state" },
+                         "cancel_request","amend_reviewers","approve","request_changes","set_download_access"],
+             "denied": { "request_review_internal": "state", "request_review_client": "state",
+                         "delete_version": "state" },
              "rowVersion": 7 }
 }
 // Same version as the editor who uploaded it and requested the review:
 "_perm": { "actions": ["view","download","comment","comment_internal","resolve","cancel_request","amend_reviewers"],
-           "denied": { "request_review_internal": "state" }, "rowVersion": 7 }
+           "denied": { "request_review_internal": "state", "delete_version": "state" }, "rowVersion": 7 }
 ```
 
 Rule: hide actions not in `actions`; show disabled-with-tooltip only for reasons `state` and `read_only`.
@@ -822,6 +848,7 @@ Generated permission matrix (roles × actions × states) · tenant fuzz (cross-w
 ---
 
 ## Changelog
+- **v1.3, A5.3b:** actions for the rest of today's routes (§5.6 "Other actions"), a `member` resource, and `_perm` examples with `set_download_access` and `delete_version` (§5.10).
 - **v1.3, A5.3a-2:** server-priced storage purchases (F11); payment confirmation rules and `lock_source`; the `subscription.storage_purchased` webhook is removed.
 - **v1.3, A5.3a:** tenant owner invoice route stays (`billing_pay`, D17, §5.7); plan price in `planConfig` (F11); no membership is 403 (§5.4); guest verification is bound to the session (D10).
 - **v1.3, A5.1 review:** §5.10 examples follow the transition tables (PM may cancel, amend reviewers and set client visibility; the requester may amend reviewers); clients decide on and see client-stage requests only (§5.6); `state` denials may carry a domain code and then answer 409 (§5.4 error mapping, D7); `amend_reviewers` by requester, PM or owner (§4.2); task assignment is task-scoped and the loader loads assigned task ids (§5.2, §5.4, §5.6).

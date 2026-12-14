@@ -19,6 +19,7 @@ The actor holds a pending seat on the open internal request and did not upload t
 | comment_internal | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | resolve | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | set_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_download_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | request_review_internal | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | request_review_client | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | cancel_request | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
@@ -103,6 +104,141 @@ A client needs the version's `client_download_enabled`; a guest needs that flag 
 | client_download_enabled=false, can_download=true | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | link_permission → 403 FORBIDDEN |
 | client_download_enabled=true, can_download=false | ✅ | ✅ | ✅ | ✅ | ✅ | link_permission → 403 FORBIDDEN |
 | client_download_enabled=true, can_download=true | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+### Workspace: actions no single row decides (A5.3b)
+
+What a role may do in an active workspace.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND |
+| view_studio | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_projects | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| claim_project | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| view_team | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_team | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| grant_privileged_role | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| view_team_workload | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| view_share_links | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| view_payouts | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| view_all_payouts | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_payouts | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| request_payout | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| view_billing | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| billing_pay | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| billing_purchase_storage | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_notifications | ✅ | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND |
+| save_dashboard | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_library | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_guides | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+
+### Workspace: read-only
+
+The same actions with the workspace in `read_only` (§5.7).
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND |
+| view_studio | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_projects | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| claim_project | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| view_team | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_team | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| grant_privileged_role | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| view_team_workload | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| view_share_links | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| view_payouts | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| view_all_payouts | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_payouts | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| request_payout | role → 403 FORBIDDEN | role → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| view_billing | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| billing_pay | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| billing_purchase_storage | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_notifications | ✅ | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND |
+| save_dashboard | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_library | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_guides | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+
+### Project: assigned (A5.3b)
+
+Editors and scriptwriters are assigned to the project; the client holds a grant.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| upload | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| upload_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| share_link_create | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| update | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| delete | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| view_members | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| manage_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| create_folder | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| delete_folder | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| create_task | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| create_closed_task | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+
+### update_member
+
+Owner: anyone. PM: editors, scriptwriters and clients.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| target is agency_owner | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| target is project_manager | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| target is editor | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| target is scriptwriter | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| target is client_reviewer | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+
+### remove_member
+
+Owner: anyone. PM: editors, scriptwriters and clients.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| target is agency_owner | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| target is project_manager | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| target is editor | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| target is scriptwriter | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| target is client_reviewer | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+
+### Task: update and delete (A5.3b)
+
+Editors and scriptwriters cannot delete a closed task.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| update, approved | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| delete, backlog | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| delete, in_progress | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| delete, in_review | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| delete, changes_requested | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| delete, approved | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| delete, delivered | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| delete, archived | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+
+### delete_version
+
+PM, owner or the uploader, unless it has review history or is the current version of an approved or delivered deliverable.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| own, no history | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| someone else's | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| own, has a review request | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| own, current version of an approved deliverable | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| own, current version of a delivered deliverable | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| own, superseded version of an approved deliverable | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+
+### payout_reject
+
+Owner only, while pending.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| pending | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| approved | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| pending, read_only | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
 
 ### Version: not client-visible (Invariant 13)
 
@@ -261,6 +397,7 @@ As the first table, with the workspace in `read_only` (§5.7).
 | comment_internal | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | resolve | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | set_client_visible | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_download_access | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | request_review_internal | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | request_review_client | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | cancel_request | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |

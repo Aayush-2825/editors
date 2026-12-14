@@ -25,8 +25,9 @@ describe("allowedActions on GET /versions/{id} (§5.10, exact)", () => {
           "amend_reviewers",
           "approve",
           "request_changes",
+          "set_download_access",
         ],
-        denied: { request_review_internal: "state", request_review_client: "state" },
+        denied: { request_review_internal: "state", request_review_client: "state", delete_version: "state" },
         rowVersion: 7,
       }),
     );
@@ -38,7 +39,7 @@ describe("allowedActions on GET /versions/{id} (§5.10, exact)", () => {
     expect(sorted(toPerm(result, 7))).toEqual(
       sorted({
         actions: ["view", "download", "comment", "comment_internal", "resolve", "cancel_request", "amend_reviewers"],
-        denied: { request_review_internal: "state" },
+        denied: { request_review_internal: "state", delete_version: "state" },
         rowVersion: 7,
       }),
     );
@@ -49,8 +50,8 @@ describe("toPerm", () => {
   it("echoes rowVersion and keeps only disabled-with-tooltip reasons", () => {
     const perm = toPerm(allowedActions(ctxFor(editor(), example), version()), 7);
     expect(perm.rowVersion).toBe(7);
-    // request_review_internal is the only state-denied action: a request is already open.
-    expect(perm.denied).toEqual({ request_review_internal: "state" });
+    // A request is open: no second one, and the version is kept, not deleted.
+    expect(perm.denied).toEqual({ request_review_internal: "state", delete_version: "state" });
   });
 
   it("shows read-only actions disabled and hides the rest", () => {

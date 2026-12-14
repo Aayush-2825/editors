@@ -10,8 +10,9 @@ import {
   type UserActor,
   type VersionReviewCommand,
 } from "@repo/domain";
+import { RESTRICTED_EDITOR_CATEGORIES } from "@repo/shared";
 import { ALLOW, deny, type Action, type Decision } from "../actions.js";
-import { isManager, type Actor } from "../actor.js";
+import { isManager, type Actor, type MemberRole } from "../actor.js";
 import { domainActorFor, findSeat } from "../actor-classes.js";
 import type { PolicyContext, ReviewRequestFacts } from "../policy-context.js";
 import type { Target } from "./target.js";
@@ -48,13 +49,7 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "upload":
       if (actor.kind !== "member") return deny("role");
       // A new deliverable needs project membership; task-scoped access covers its own tasks only.
-      if (
-        target.ref.kind === "project" &&
-        !isManager(actor) &&
-        !(ctx.memberProjectIds?.has(target.project?.id ?? "") ?? true)
-      ) {
-        return deny("role");
-      }
+      if (target.ref.kind === "project" && !inProject(ctx, target)) return deny("role");
       if (target.ref.kind === "deliverable" && target.deliverable?.delivered) {
         return deny("state", "DELIVERABLE_DELIVERED"); // D7
       }
@@ -98,10 +93,111 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     }
     case "payout_settle":
       return payoutSettle(ctx, target);
+    case "payout_reject": {
+      const payout = target.payout;
+      if (!payout) return deny("not_found");
+      return machineDecision(payoutRequestMachine, payout.status, "reject", domainActorFor(actor));
+    }
     case "billing_pay":
     case "billing_purchase_storage":
-      return actor.kind === "member" && actor.role === "agency_owner" ? ALLOW : deny("role");
+      return allowRoles(actor, OWNER);
+    case "update":
+      if (target.ref.kind === "project") return allowRoles(actor, MANAGERS);
+      // Content edits of a task or deliverable; status changes are domain commands.
+      // Role first: `state` reaches only someone who could otherwise act.
+      if (actor.kind !== "member") return deny("role");
+      return target.ref.kind === "deliverable" && target.deliverable?.isArchived ? deny("state") : ALLOW;
+    case "delete":
+      if (target.ref.kind === "project") return allowRoles(actor, MANAGERS);
+      return deleteTask(actor, target);
+    case "delete_version":
+      return deleteVersion(actor, target);
+    case "set_download_access":
+    case "upload_client_visible":
+    case "manage_access":
+    case "delete_folder":
+    case "create_closed_task":
+      return allowRoles(actor, MANAGERS);
+    case "view_members":
+      return allowRoles(actor, STAFF);
+    case "create_folder":
+    case "create_task":
+      if (!inProject(ctx, target)) return deny("role");
+      return allowRoles(actor, STAFF);
+    case "update_member":
+    case "remove_member":
+      return manageMember(actor, target);
+    case "view_studio":
+    case "claim_project":
+    case "save_dashboard":
+      return allowRoles(actor, STAFF);
+    case "manage_projects":
+    case "view_team":
+    case "manage_team":
+    case "view_team_workload":
+    case "view_share_links":
+    case "view_all_payouts":
+    case "manage_library":
+    case "manage_guides":
+      return allowRoles(actor, MANAGERS);
+    case "grant_privileged_role":
+    case "manage_payouts":
+    case "view_billing":
+      return allowRoles(actor, OWNER);
+    case "view_payouts":
+      return allowRoles(actor, ["agency_owner", "project_manager", "editor"]);
+    case "request_payout":
+      return allowRoles(actor, ["editor"]);
+    case "manage_notifications":
+      return actor.kind === "member" || actor.kind === "client" ? ALLOW : deny("role");
   }
+}
+
+const OWNER: readonly MemberRole[] = ["agency_owner"];
+const MANAGERS: readonly MemberRole[] = ["agency_owner", "project_manager"];
+const STAFF: readonly MemberRole[] = ["agency_owner", "project_manager", "editor", "scriptwriter"];
+/** The roles a project manager may invite, change or remove. */
+const PM_MANAGEABLE = new Set(["editor", "scriptwriter", "client_reviewer"]);
+
+function allowRoles(actor: Actor, roles: readonly MemberRole[]): Decision {
+  return actor.kind === "member" && roles.includes(actor.role) ? ALLOW : deny("role");
+}
+
+/** Owners and PMs work workspace-wide; other staff need a `project_member_assignments` row. */
+function inProject(ctx: PolicyContext, target: Target): boolean {
+  if (isManager(ctx.actor) || ctx.memberProjectIds === null) return true;
+  return ctx.memberProjectIds.has(target.project?.id ?? "");
+}
+
+/** A PM manages editors, scriptwriters and clients only; other changes are the owner's. */
+function manageMember(actor: Actor, target: Target): Decision {
+  const member = target.member;
+  if (!member) return deny("not_found");
+  if (actor.kind !== "member" || !MANAGERS.includes(actor.role)) return deny("role");
+  return actor.role === "agency_owner" || PM_MANAGEABLE.has(member.role) ? ALLOW : deny("role");
+}
+
+/** Editors and scriptwriters cannot remove a task that is approved, delivered or archived. */
+function deleteTask(actor: Actor, target: Target): Decision {
+  const task = target.task;
+  if (!task) return deny("not_found");
+  const closed = RESTRICTED_EDITOR_CATEGORIES.includes(task.category);
+  return allowRoles(actor, closed ? MANAGERS : STAFF);
+}
+
+/**
+ * Managers, or the uploader, unless it has review history or is the current
+ * version of an approved or delivered deliverable.
+ */
+function deleteVersion(actor: Actor, target: Target): Decision {
+  const { version, deliverable } = target;
+  if (!version || !deliverable) return deny("not_found");
+  const own = actor.kind === "member" && version.uploadedBy === actor.userId;
+  if (!isManager(actor) && !own) return deny("role");
+  const final =
+    deliverable.currentVersionId === version.id &&
+    (deliverable.status === "approved" || deliverable.delivered);
+  return version.hasHistory || final ? deny("state") : ALLOW;
 }
 
 /** Managers, or the staff member who created it, while nothing depends on it; else archive. */

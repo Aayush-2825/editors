@@ -50,6 +50,7 @@ export function seededWorld(): World {
   request.id = UUID.request;
   request.reviewers[0]!.id = UUID.seatPm;
   request.reviewers[1]!.id = UUID.seatOwner;
+  w.members[0]!.id = `m-${IDS.editor}`;
   return w;
 }
 

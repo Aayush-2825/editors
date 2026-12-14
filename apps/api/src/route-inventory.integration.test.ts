@@ -1,0 +1,256 @@
+/**
+ * Every registered route says who may call it (ARCHITECTURE §5.1). A tenant
+ * route has to be stopped by `authorize`: with it forced to deny, the route
+ * answers that denial and changes nothing. A new route fails this suite until
+ * it is listed, and a listed tenant route fails until it asks `authorize`.
+ */
+import { createAuth } from "@repo/auth";
+import type { InjectOptions } from "fastify";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { asOwnerA, handle, routes, snapshot, startHarnessWith, stopHarness } from "../test/fixtures.js";
+import type { DomainConfig } from "./lib/domain.js";
+import { requireRequestAuthz } from "./middleware/authz.js";
+
+const gate = vi.hoisted(() => ({ deny: false, calls: 0 }));
+
+vi.mock("@repo/authz", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@repo/authz")>();
+  const authorize: typeof real.authorize = (...args) => {
+    gate.calls++;
+    return gate.deny ? { allow: false, status: 403, reason: "role" } : real.authorize(...args);
+  };
+  return { ...real, authorize };
+});
+
+const WORKSPACE = "/api/v1/workspace";
+const SHARE = "/api/v1/share/:token";
+const PLATFORM = "/api/v1/platform";
+
+const each = (url: string, ...methods: string[]) => methods.map((method) => `${method} ${url}`);
+const AUTH_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+
+/** No sign-in: the credential, if any, is in the request (§5.1). */
+const PUBLIC = [
+  "GET /health",
+  "GET /ready",
+  // Caddy asks before issuing a certificate for a workspace subdomain.
+  "GET /internal/caddy/allow-domain",
+  "GET /api/v1/auth/methods",
+  ...each("/api/auth", ...AUTH_METHODS),
+  ...each("/api/auth/*", ...AUTH_METHODS),
+  "GET /api/v1/auth/handoff/consume",
+  "POST /api/v1/public/access-requests",
+  "POST /api/v1/notifications/unsubscribe/:token",
+  "GET /api/v1/invitations/:invitationId",
+  `GET ${SHARE}`,
+  `POST ${SHARE}/guest`,
+  `GET ${SHARE}/hls/:versionId/master.m3u8`,
+  `GET ${SHARE}/hls/:versionId/:variantName`,
+  `POST ${SHARE}/versions/:versionId/comments`,
+  `POST ${SHARE}/versions/:versionId/review`,
+  `GET ${SHARE}/versions/:versionId/download`,
+  "POST /api/v1/webhooks/billing/:provider",
+];
+
+/** Signed in, about the caller's own account only: no tenant resource to authorize. */
+const SELF = [
+  "GET /api/v1/me",
+  "DELETE /api/v1/me",
+  "POST /api/v1/me/export",
+  "GET /api/v1/me/consents",
+  "POST /api/v1/me/consents",
+  "POST /api/v1/me/consent",
+  "POST /api/v1/auth/handoff",
+  "POST /api/v1/invitations/:invitationId/accept",
+];
+
+/** The platform console, behind `requirePlatformAdmin` (D17). */
+const PLATFORM_ROUTES = [
+  `GET ${PLATFORM}/access-requests`,
+  `PATCH ${PLATFORM}/access-requests/:requestId`,
+  `GET ${PLATFORM}/workspaces`,
+  `POST ${PLATFORM}/workspaces`,
+  `GET ${PLATFORM}/billing`,
+  `PATCH ${PLATFORM}/workspaces/:workspaceId/status`,
+  `PATCH ${PLATFORM}/workspaces/:workspaceId/settings`,
+  `GET ${PLATFORM}/workspaces/:workspaceId/billing`,
+  `POST ${PLATFORM}/workspaces/:workspaceId/billing/invoices`,
+  `POST ${PLATFORM}/workspaces/:workspaceId/billing/run-grace-check`,
+];
+
+/**
+ * Tenant routes on `authorize`, with a request (as workspace A's owner) that
+ * reaches the check. `url` is relative to `/api/v1/workspace`.
+ */
+const TENANT: Record<string, { url: string; payload?: object }> = {
+  [`POST ${WORKSPACE}/billing/invoices`]: { url: "/billing/invoices", payload: {} },
+  [`POST ${WORKSPACE}/billing/storage`]: { url: "/billing/storage", payload: { gigabytes: 1 } },
+};
+
+/**
+ * Tenant routes still on the old role checks. Each A5.3b PR moves its routes to
+ * `TENANT`; the last one deletes this list. Never add to it.
+ */
+const PENDING = [
+  ...each(`${WORKSPACE}/activity`, "GET"),
+  ...each(`${WORKSPACE}/audit-logs`, "GET"),
+  ...each(`${WORKSPACE}/billing`, "GET"),
+  ...each(`${WORKSPACE}/billing/invoices`, "GET"),
+  ...each(`${WORKSPACE}/channels`, "GET", "POST"),
+  ...each(`${WORKSPACE}/channels/:channelId/messages`, "GET", "POST"),
+  ...each(`${WORKSPACE}/channels/:channelId/read`, "POST"),
+  ...each(`${WORKSPACE}/clients`, "GET", "POST"),
+  ...each(`${WORKSPACE}/current`, "GET"),
+  ...each(`${WORKSPACE}/custom-fields`, "GET", "POST"),
+  ...each(`${WORKSPACE}/dashboard/layout`, "GET", "PUT"),
+  ...each(`${WORKSPACE}/dms`, "POST"),
+  ...each(`${WORKSPACE}/guides`, "GET", "POST"),
+  ...each(`${WORKSPACE}/guides/:guideId`, "PATCH"),
+  ...each(`${WORKSPACE}/guides/:guideId/read`, "POST"),
+  ...each(`${WORKSPACE}/invitations`, "GET", "POST"),
+  ...each(`${WORKSPACE}/invitations/:invitationId`, "DELETE"),
+  ...each(`${WORKSPACE}/library`, "GET", "POST"),
+  ...each(`${WORKSPACE}/library/:resourceId`, "DELETE"),
+  ...each(`${WORKSPACE}/members`, "GET"),
+  ...each(`${WORKSPACE}/members/:memberId`, "DELETE"),
+  ...each(`${WORKSPACE}/members/:memberId/client-access`, "PUT"),
+  ...each(`${WORKSPACE}/members/:memberId/role`, "PATCH"),
+  ...each(`${WORKSPACE}/messages/:messageId`, "PATCH", "DELETE"),
+  ...each(`${WORKSPACE}/messages/:messageId/pin`, "PATCH"),
+  ...each(`${WORKSPACE}/messages/:messageId/reactions`, "POST"),
+  ...each(`${WORKSPACE}/notification-preferences`, "GET", "PATCH"),
+  ...each(`${WORKSPACE}/notifications`, "GET"),
+  ...each(`${WORKSPACE}/notifications/:notificationId/read`, "POST"),
+  ...each(`${WORKSPACE}/notifications/read-all`, "POST"),
+  ...each(`${WORKSPACE}/payouts/ledger`, "POST"),
+  ...each(`${WORKSPACE}/payouts/profiles/:userId`, "PUT"),
+  ...each(`${WORKSPACE}/payouts/requests`, "POST"),
+  ...each(`${WORKSPACE}/payouts/requests/:requestId`, "PATCH"),
+  ...each(`${WORKSPACE}/payouts/settings`, "PATCH"),
+  ...each(`${WORKSPACE}/payouts/summary`, "GET"),
+  ...each(`${WORKSPACE}/portal`, "GET"),
+  ...each(`${WORKSPACE}/projects`, "GET", "POST"),
+  ...each(`${WORKSPACE}/projects/:projectId`, "GET", "PATCH", "DELETE"),
+  ...each(`${WORKSPACE}/projects/:projectId/claim`, "POST"),
+  ...each(`${WORKSPACE}/projects/:projectId/client-access`, "PUT"),
+  ...each(`${WORKSPACE}/projects/:projectId/folders`, "GET", "POST"),
+  ...each(`${WORKSPACE}/projects/:projectId/folders/:folderId`, "DELETE"),
+  ...each(`${WORKSPACE}/projects/:projectId/folders/download`, "GET"),
+  ...each(`${WORKSPACE}/projects/:projectId/member-assignments`, "PUT"),
+  ...each(`${WORKSPACE}/projects/:projectId/members`, "GET"),
+  ...each(`${WORKSPACE}/projects/:projectId/videos`, "GET"),
+  ...each(`${WORKSPACE}/scripts`, "GET", "POST"),
+  ...each(`${WORKSPACE}/scripts/:scriptId`, "GET", "PATCH"),
+  ...each(`${WORKSPACE}/scripts/:scriptId/approve`, "POST"),
+  ...each(`${WORKSPACE}/scripts/:scriptId/comments`, "POST"),
+  ...each(`${WORKSPACE}/scripts/:scriptId/comments/:commentId/resolve`, "PATCH"),
+  ...each(`${WORKSPACE}/scripts/:scriptId/convert-to-project`, "POST"),
+  ...each(`${WORKSPACE}/scripts/:scriptId/versions`, "POST"),
+  ...each(`${WORKSPACE}/scripts/:scriptId/versions/:versionId/restore`, "POST"),
+  ...each(`${WORKSPACE}/search`, "GET"),
+  ...each(`${WORKSPACE}/share-links`, "GET", "POST"),
+  ...each(`${WORKSPACE}/share-links/:shareLinkId`, "DELETE"),
+  ...each(`${WORKSPACE}/tasks`, "GET", "POST"),
+  ...each(`${WORKSPACE}/tasks/:taskId`, "PATCH", "DELETE"),
+  ...each(`${WORKSPACE}/tasks/:taskId/move`, "POST"),
+  ...each(`${WORKSPACE}/tasks/export.csv`, "GET"),
+  ...each(`${WORKSPACE}/tasks/kanban`, "GET"),
+  ...each(`${WORKSPACE}/videos/assets/:assetId`, "PATCH", "DELETE"),
+  ...each(`${WORKSPACE}/videos/upload/:reservationId/abort`, "POST"),
+  ...each(`${WORKSPACE}/videos/upload/:reservationId/complete`, "POST"),
+  ...each(`${WORKSPACE}/videos/upload/:reservationId/parts`, "POST"),
+  ...each(`${WORKSPACE}/videos/upload/initiate`, "POST"),
+  ...each(`${WORKSPACE}/videos/versions/:versionId`, "GET", "DELETE"),
+  ...each(`${WORKSPACE}/videos/versions/:versionId/comments`, "POST"),
+  ...each(`${WORKSPACE}/videos/versions/:versionId/download`, "GET"),
+  ...each(`${WORKSPACE}/videos/versions/:versionId/download-access`, "PATCH"),
+  ...each(`${WORKSPACE}/videos/versions/:versionId/hls/:variantName`, "GET"),
+  ...each(`${WORKSPACE}/videos/versions/:versionId/hls/master.m3u8`, "GET"),
+  ...each(`${WORKSPACE}/videos/versions/:versionId/review`, "POST"),
+  ...each(`${WORKSPACE}/videos/versions/:versionId/sprites.vtt`, "GET"),
+  ...each(`${WORKSPACE}/videos/versions/:versionId/visibility`, "PATCH"),
+  ...each(`${WORKSPACE}/workflow-statuses`, "GET", "POST"),
+  ...each(`${WORKSPACE}/workflow-statuses/:statusId`, "PATCH"),
+  ...each(`${WORKSPACE}/workload`, "GET"),
+  ...each(`${WORKSPACE}/workload/export.csv`, "GET"),
+];
+
+/** Throwaway routes that show the check itself works. */
+const PROBE = `${WORKSPACE}/probe`;
+
+const domainConfig: DomainConfig = {
+  nodeEnv: "test",
+  rootDomain: "localhost",
+  appDomain: "localhost",
+  apiDomain: "localhost",
+  realtimeDomain: "localhost",
+  appUrl: "http://localhost:3000",
+  apiUrl: "http://localhost:4000",
+};
+
+beforeAll(async () => {
+  await startHarnessWith((app) => {
+    app.post(`${PROBE}/unchecked`, async () => ({ done: true }));
+    app.post(`${PROBE}/checked`, async (request) => {
+      const auth = createAuth({
+        db: handle.db,
+        secret: "tenant-isolation-test-secret-0123456789",
+        baseURL: "http://localhost:4000",
+        appURL: "http://localhost:3000",
+        rootDomain: "localhost",
+        nodeEnv: "test",
+        rateLimitEnabled: false,
+        sendEmail: async () => undefined,
+      });
+      const authz = await requireRequestAuthz({ db: handle.db, auth, domainConfig }, request);
+      await authz.authorize({ kind: "workspace", id: authz.repo.workspaceId }, "manage_team");
+      return { done: true };
+    });
+  });
+}, 60_000);
+afterAll(stopHarness);
+beforeEach(() => {
+  gate.deny = false;
+  gate.calls = 0;
+});
+
+/** Why a route is not stopped by `authorize`; empty when it is. */
+async function unguarded(method: string, url: string, payload?: object): Promise<string[]> {
+  gate.deny = true;
+  gate.calls = 0;
+  const before = await snapshot("a");
+  const response = await asOwnerA(method as InjectOptions["method"], url, payload);
+  const problems: string[] = [];
+  if (gate.calls === 0) problems.push("authorize was not called");
+  if (response.statusCode !== 403 || response.json().reason !== "role") {
+    problems.push(`answered ${response.statusCode} ${response.body}`);
+  }
+  if (JSON.stringify(await snapshot("a")) !== JSON.stringify(before)) problems.push("changed the workspace");
+  return problems;
+}
+
+const registered = () =>
+  routes
+    .filter((route) => !["HEAD", "OPTIONS"].includes(route.method) && !route.url.startsWith(PROBE))
+    .map((route) => `${route.method} ${route.url}`);
+
+describe("route inventory", () => {
+  it("lists every route exactly once, and nothing that is gone", () => {
+    const listed = [...PUBLIC, ...SELF, ...PLATFORM_ROUTES, ...Object.keys(TENANT), ...PENDING];
+    const found = registered();
+    expect({
+      unlisted: found.filter((route) => !listed.includes(route)).sort(),
+      stale: listed.filter((route) => !found.includes(route)).sort(),
+      twice: listed.filter((route, index) => listed.indexOf(route) !== index),
+    }).toEqual({ unlisted: [], stale: [], twice: [] });
+  });
+
+  it.each(Object.entries(TENANT))("%s is stopped by authorize", async (route, request) => {
+    expect(await unguarded(route.split(" ")[0]!, request.url, request.payload)).toEqual([]);
+  });
+
+  it("catches a route that never asks authorize", async () => {
+    expect(await unguarded("POST", "/probe/checked", {})).toEqual([]);
+    expect(await unguarded("POST", "/probe/unchecked", {})).toContain("authorize was not called");
+  });
+});

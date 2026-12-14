@@ -24,8 +24,16 @@ import {
   DELIVERABLE_RULES,
   PROFILES,
   TASK_CATEGORIES,
+  MEMBER_TARGET_ROLES,
+  PROJECT_RULES,
   TASK_RULES,
   VERSION_RULES,
+  WORKSPACE_RULES,
+  expectedMember,
+  expectedProject,
+  expectedTaskDelete,
+  expectedVersionDelete,
+  expectedWorkspace,
   VERSION_SITUATIONS,
   expectedComment,
   expectedDeliverable,
@@ -278,6 +286,10 @@ describe("generated permission matrix", () => {
             base(w, workspace);
             w.tasks[0]!.category = category;
           };
+          checked++;
+          check(mismatches, actor, edit, { kind: "task", id: "t-1" }, "delete", expectedTaskDelete(profile, category, workspace), () =>
+            `${category} ${workspace}`,
+          );
           for (const action of Object.keys(TASK_RULES) as (keyof typeof TASK_RULES)[]) {
             checked++;
             check(mismatches, actor, edit, { kind: "task", id: "t-1" }, action, expectedTask(profile, action, category, workspace), () =>
@@ -358,6 +370,97 @@ describe("generated permission matrix", () => {
     report(mismatches, checked, 60);
   });
 
+  it("version removal: every profile", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const own of isMember(profile) ? BOOLS : [false])
+        for (const history of BOOLS)
+          for (const current of BOOLS)
+            for (const status of ["draft", "approved"] as const)
+              for (const delivered of BOOLS)
+                for (const workspace of WORKSPACES) {
+                  const s = { own, history, current, status, delivered, workspace };
+                  const actor = actorFor(profile);
+                  const uid = userIdOf(actor);
+                  const edit = (w: World) => {
+                    base(w, workspace);
+                    Object.assign(w.versions[0]!, { uploadedBy: own && uid ? uid : SOMEONE, hasHistory: history });
+                    Object.assign(w.deliverables[0]!, {
+                      currentVersionId: current ? "v-1" : "v-other",
+                      status,
+                      delivered,
+                    });
+                  };
+                  checked++;
+                  check(mismatches, actor, edit, { kind: "version", id: "v-1" }, "delete_version", expectedVersionDelete(profile, s), () =>
+                    JSON.stringify(s),
+                  );
+                }
+    report(mismatches, checked, 500);
+  });
+
+  it("projects: every profile, assigned or not", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const assigned of BOOLS)
+        for (const workspace of WORKSPACES) {
+          const actor = actorFor(profile);
+          const scoped = profile === "editor" || profile === "scriptwriter" || profile === "client";
+          const edit = (w: World) => {
+            base(w, workspace);
+            if (scoped) w.memberProjectIds = assigned ? ["p-1"] : [];
+            // No task in the project is theirs, so only the assignment counts.
+            w.tasks.forEach((t) => (t.assigneeId = SOMEONE));
+          };
+          for (const action of Object.keys(PROJECT_RULES) as (keyof typeof PROJECT_RULES)[]) {
+            checked++;
+            check(mismatches, actor, edit, { kind: "project", id: "p-1" }, action, expectedProject(profile, action, assigned, workspace), () =>
+              `assigned=${assigned} ${workspace}`,
+            );
+          }
+        }
+    report(mismatches, checked, 500);
+  });
+
+  it("the workspace: every profile", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const workspace of WORKSPACES) {
+        const actor = actorFor(profile);
+        for (const action of Object.keys(WORKSPACE_RULES) as (keyof typeof WORKSPACE_RULES)[]) {
+          checked++;
+          check(mismatches, actor, (w) => base(w, workspace), { kind: "workspace", id: WS }, action, expectedWorkspace(profile, action, workspace), () =>
+            workspace,
+          );
+        }
+      }
+    report(mismatches, checked, 400);
+  });
+
+  it("members: every profile", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const role of MEMBER_TARGET_ROLES)
+        for (const workspace of WORKSPACES) {
+          const actor = actorFor(profile);
+          const edit = (w: World) => {
+            base(w, workspace);
+            w.members[0]!.role = role;
+          };
+          for (const action of ["update_member", "remove_member"] as const) {
+            checked++;
+            check(mismatches, actor, edit, { kind: "member", id: "m-ed" }, action, expectedMember(profile, action, role, workspace), () =>
+              `${role} ${workspace}`,
+            );
+          }
+        }
+    report(mismatches, checked, 200);
+  });
+
   it("payout requests: every profile (D13)", () => {
     const mismatches: Mismatch[] = [];
     let checked = 0;
@@ -375,7 +478,7 @@ describe("generated permission matrix", () => {
                 w.payouts[0]!.requesterId = self && uid ? uid : IDS.otherEditor;
                 w.workspace.ownerUserIds = owners === 1 ? [IDS.owner] : [IDS.owner, "u-second-owner"];
               };
-              for (const action of ["view", "payout_settle"] as const) {
+              for (const action of ["view", "payout_settle", "payout_reject"] as const) {
                 checked++;
                 check(mismatches, actor, edit, { kind: "payout_request", id: "po-1" }, action, expectedPayout(profile, action, s), () =>
                   JSON.stringify(s),
@@ -763,6 +866,86 @@ it("permission-matrix.md matches the rules", async () => {
     ),
     taskScopeTable(),
     downloadTable(),
+    table(
+      "Workspace: actions no single row decides (A5.3b)",
+      "What a role may do in an active workspace.",
+      Object.keys(WORKSPACE_RULES) as (keyof typeof WORKSPACE_RULES)[],
+      { kind: "workspace", id: WS },
+      () => () => {},
+    ),
+    table(
+      "Workspace: read-only",
+      "The same actions with the workspace in `read_only` (§5.7).",
+      Object.keys(WORKSPACE_RULES) as (keyof typeof WORKSPACE_RULES)[],
+      { kind: "workspace", id: WS },
+      () => (w) => {
+        w.workspace.status = "read_only";
+      },
+    ),
+    table(
+      "Project: assigned (A5.3b)",
+      "Editors and scriptwriters are assigned to the project; the client holds a grant.",
+      Object.keys(PROJECT_RULES) as (keyof typeof PROJECT_RULES)[],
+      { kind: "project", id: "p-1" },
+      () => () => {},
+    ),
+    ...(["update_member", "remove_member"] as const).map((action) =>
+      stateTable(
+        action,
+        "Owner: anyone. PM: editors, scriptwriters and clients.",
+        MEMBER_TARGET_ROLES.map((role) => ({
+          label: `target is ${role}`,
+          ref: { kind: "member", id: "m-ed" } as const,
+          action,
+          edit: () => (w: World) => {
+            w.members[0]!.role = role;
+          },
+        })),
+      ),
+    ),
+    stateTable("Task: update and delete (A5.3b)", "Editors and scriptwriters cannot delete a closed task.", [
+      { label: "update, approved", ref: TASK, action: "update", edit: taskWith("approved") },
+      ...TASK_CATEGORIES.map((c) => ({
+        label: `delete, ${c}`,
+        ref: TASK,
+        action: "delete" as const,
+        edit: taskWith(c),
+      })),
+    ]),
+    stateTable(
+      "delete_version",
+      "PM, owner or the uploader, unless it has review history or is the current version of an approved or delivered deliverable.",
+      (
+        [
+          ["own, no history", { own: true }],
+          ["someone else's", { own: false }],
+          ["own, has a review request", { own: true, history: true }],
+          ["own, current version of an approved deliverable", { own: true, current: true, status: "approved" }],
+          ["own, current version of a delivered deliverable", { own: true, current: true, delivered: true }],
+          ["own, superseded version of an approved deliverable", { own: true, status: "approved" }],
+        ] as const
+      ).map(([label, c]) => ({
+        label,
+        ref: { kind: "version", id: "v-1" } as const,
+        action: "delete_version" as const,
+        edit: (actor: Actor) => (w: World) => {
+          Object.assign(w.versions[0]!, {
+            uploadedBy: c.own ? (userIdOf(actor) ?? SOMEONE) : SOMEONE,
+            hasHistory: "history" in c,
+          });
+          Object.assign(w.deliverables[0]!, {
+            currentVersionId: "current" in c ? "v-1" : "v-other",
+            status: "status" in c ? c.status : "draft",
+            delivered: "delivered" in c,
+          });
+        },
+      })),
+    ),
+    stateTable("payout_reject", "Owner only, while pending.", [
+      { label: "pending", ref: PAYOUT, action: "payout_reject", edit: payoutWith("pending") },
+      { label: "approved", ref: PAYOUT, action: "payout_reject", edit: payoutWith("approved") },
+      { label: "pending, read_only", ref: PAYOUT, action: "payout_reject", edit: payoutWith("pending", { workspace: "read_only" }) },
+    ]),
     table(
       "Version: not client-visible (Invariant 13)",
       "Another version of the deliverable is client-visible; this one is not.",

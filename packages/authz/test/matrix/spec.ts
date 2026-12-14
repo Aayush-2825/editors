@@ -26,7 +26,23 @@ const STAFF: readonly Profile[] = ["owner", "pm", "editor", "scriptwriter"];
 const EVERYONE: readonly Profile[] = PROFILES;
 
 /** §5.7 allowlist, as actions (plus Q5: downloading originals). */
-export const READ_ONLY_ALLOWLIST = ["view", "download", "share_link_revoke"] as const;
+export const READ_ONLY_ALLOWLIST = [
+  "view",
+  "download",
+  "share_link_revoke",
+  "view_members",
+  "view_studio",
+  "view_team",
+  "view_team_workload",
+  "view_share_links",
+  "view_payouts",
+  "view_all_payouts",
+  "view_billing",
+  "billing_pay",
+  "billing_purchase_storage",
+  "manage_notifications",
+  "remove_member",
+] as const;
 
 /* ------------------------------------------------------------------ */
 /* Versions                                                            */
@@ -106,6 +122,7 @@ export const VERSION_RULES = {
   comment_internal: { who: STAFF },
   resolve: { who: ["owner", "pm", "editor"] },
   set_client_visible: { who: MANAGERS, state: ready },
+  set_download_access: { who: MANAGERS },
   request_review_internal: {
     who: MANAGERS,
     when: { editor: (s) => s.uploader || s.assignee },
@@ -233,6 +250,8 @@ export const DELIVERABLE_RULES = {
   deliver: { who: MANAGERS, state: (s: DeliverableState) => s.status === "approved" && !s.delivered && !s.archived },
   reopen: { who: MANAGERS, state: (s: DeliverableState) => s.delivered },
   archive: { who: MANAGERS, state: (s: DeliverableState) => !s.archived },
+  update: { who: STAFF, state: (s: DeliverableState) => !s.archived },
+  upload_client_visible: { who: MANAGERS },
   delete_deliverable: {
     who: MANAGERS,
     own: ["editor", "scriptwriter"],
@@ -277,6 +296,7 @@ export type TaskCategoryValue = (typeof TASK_CATEGORIES)[number];
 /** §4.3: PM/owner deliver (approved), reopen (delivered), archive (any but archived). */
 export const TASK_RULES = {
   view: { who: STAFF, from: TASK_CATEGORIES },
+  update: { who: STAFF, from: TASK_CATEGORIES },
   deliver: { who: MANAGERS, from: ["approved"] },
   reopen: { who: MANAGERS, from: ["delivered"] },
   archive: {
@@ -332,7 +352,11 @@ export interface PayoutState {
 }
 
 /** Owners and PMs see every payout, an editor only their own (`canViewPayouts`); D13 for settling. */
-export function expectedPayout(profile: Profile, action: "view" | "payout_settle", s: PayoutState): Expected {
+export function expectedPayout(
+  profile: Profile,
+  action: "view" | "payout_settle" | "payout_reject",
+  s: PayoutState,
+): Expected {
   const sees =
     profile === "owner" || profile === "pm" || (profile === "editor" && s.self);
   if (!sees) return "visibility";
@@ -342,6 +366,10 @@ export function expectedPayout(profile: Profile, action: "view" | "payout_settle
     if (profile !== "owner") verdict = "role";
     else if (s.status !== "pending" && s.status !== "approved") verdict = "state";
     else if (s.self && s.owners > 1) verdict = "separation_of_duties";
+  }
+  if (action === "payout_reject") {
+    if (profile !== "owner") verdict = "role";
+    else if (s.status !== "pending") verdict = "state";
   }
   return readOnly(action, s.workspace, verdict);
 }
@@ -413,4 +441,135 @@ export function expectedTaskScoped(
     return profile === "editor" && s.ownTask ? true : "role";
   }
   return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Task and version removal (A5.3b)                                    */
+/* ------------------------------------------------------------------ */
+
+/** Editors and scriptwriters cannot remove a task that is closed. */
+export function expectedTaskDelete(
+  profile: Profile,
+  category: TaskCategoryValue,
+  workspace: VersionState["workspace"],
+): Expected {
+  if (profile === "client" || profile === "guest") return "visibility";
+  if (workspace === "suspended") return "read_only";
+  const closed = category === "approved" || category === "delivered" || category === "archived";
+  const verdict: Expected = (closed ? MANAGERS : STAFF).includes(profile) ? true : "role";
+  return readOnly("delete", workspace, verdict);
+}
+
+export interface VersionRemovalState {
+  readonly own: boolean;
+  /** A review request points at the version. */
+  readonly history: boolean;
+  /** It is the deliverable's current version. */
+  readonly current: boolean;
+  readonly status: "draft" | "approved";
+  readonly delivered: boolean;
+  readonly workspace: VersionState["workspace"];
+}
+
+export function expectedVersionDelete(profile: Profile, s: VersionRemovalState): Expected {
+  // The fixture version is client-visible, so clients and guests see it.
+  if (s.workspace === "suspended") return "read_only";
+  const may = MANAGERS.includes(profile) || (s.own && (profile === "editor" || profile === "scriptwriter"));
+  let verdict: Expected = may ? true : "role";
+  if (may && (s.history || (s.current && (s.status === "approved" || s.delivered)))) verdict = "state";
+  return readOnly("delete_version", s.workspace, verdict);
+}
+
+/* ------------------------------------------------------------------ */
+/* Projects, members and the workspace (A5.3b)                         */
+/* ------------------------------------------------------------------ */
+
+export const PROJECT_RULES = {
+  view: EVERYONE,
+  upload: STAFF,
+  upload_client_visible: MANAGERS,
+  share_link_create: MANAGERS,
+  update: MANAGERS,
+  delete: MANAGERS,
+  view_members: STAFF,
+  manage_access: MANAGERS,
+  create_folder: STAFF,
+  delete_folder: MANAGERS,
+  create_task: STAFF,
+  create_closed_task: MANAGERS,
+} as const satisfies Record<string, readonly Profile[]>;
+
+/**
+ * `member`: editors and scriptwriters have a project assignment, clients a grant.
+ * Owners, PMs and the guest's link ignore it.
+ */
+export function expectedProject(
+  profile: Profile,
+  action: keyof typeof PROJECT_RULES,
+  member: boolean,
+  workspace: VersionState["workspace"],
+): Expected {
+  const scoped = profile === "editor" || profile === "scriptwriter" || profile === "client";
+  if (scoped && !member) return "not_member";
+  if (workspace === "suspended") return "read_only";
+  const who: readonly Profile[] = PROJECT_RULES[action];
+  return readOnly(action, workspace, who.includes(profile) ? true : "role");
+}
+
+const OWNER_ONLY: readonly Profile[] = ["owner"];
+
+export const WORKSPACE_RULES = {
+  view: [...STAFF, "client"],
+  view_studio: STAFF,
+  manage_projects: MANAGERS,
+  claim_project: STAFF,
+  view_team: MANAGERS,
+  manage_team: MANAGERS,
+  grant_privileged_role: OWNER_ONLY,
+  view_team_workload: MANAGERS,
+  view_share_links: MANAGERS,
+  view_payouts: ["owner", "pm", "editor"],
+  view_all_payouts: MANAGERS,
+  manage_payouts: OWNER_ONLY,
+  request_payout: ["editor"],
+  view_billing: OWNER_ONLY,
+  billing_pay: OWNER_ONLY,
+  billing_purchase_storage: OWNER_ONLY,
+  manage_notifications: [...STAFF, "client"],
+  save_dashboard: STAFF,
+  manage_library: MANAGERS,
+  manage_guides: MANAGERS,
+} as const satisfies Record<string, readonly Profile[]>;
+
+export function expectedWorkspace(
+  profile: Profile,
+  action: keyof typeof WORKSPACE_RULES,
+  workspace: VersionState["workspace"],
+): Expected {
+  if (profile === "guest") return "visibility";
+  if (workspace === "suspended") return "read_only";
+  const who: readonly Profile[] = WORKSPACE_RULES[action];
+  return readOnly(action, workspace, who.includes(profile) ? true : "role");
+}
+
+export const MEMBER_TARGET_ROLES = [
+  "agency_owner",
+  "project_manager",
+  "editor",
+  "scriptwriter",
+  "client_reviewer",
+] as const;
+
+/** A PM manages editors, scriptwriters and clients only. */
+export function expectedMember(
+  profile: Profile,
+  action: "update_member" | "remove_member",
+  target: (typeof MEMBER_TARGET_ROLES)[number],
+  workspace: VersionState["workspace"],
+): Expected {
+  if (profile === "client" || profile === "guest") return "visibility";
+  if (workspace === "suspended") return "read_only";
+  const lesser = target === "editor" || target === "scriptwriter" || target === "client_reviewer";
+  const may = profile === "owner" || (profile === "pm" && lesser);
+  return readOnly(action, workspace, may ? true : "role");
 }

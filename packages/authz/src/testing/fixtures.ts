@@ -22,6 +22,7 @@ import type {
 import type {
   CommentFacts,
   DeliverableFacts,
+  MemberFacts,
   PayoutRequestFacts,
   PolicyContext,
   ProjectFacts,
@@ -90,6 +91,7 @@ export interface World {
   comments: Mutable<CommentFacts>[];
   shareLinks: Mutable<ShareLinkFacts>[];
   payouts: Mutable<PayoutRequestFacts>[];
+  members: Mutable<MemberFacts>[];
 }
 
 export function world(): World {
@@ -121,6 +123,7 @@ export function world(): World {
         isArchived: false,
         delivered: false,
         hasHistory: true,
+        currentVersionId: null,
         hasClientVisibleVersion: true,
       },
       {
@@ -133,6 +136,7 @@ export function world(): World {
         isArchived: false,
         delivered: false,
         hasHistory: false,
+        currentVersionId: null,
         hasClientVisibleVersion: false,
       },
       {
@@ -145,6 +149,7 @@ export function world(): World {
         isArchived: false,
         delivered: false,
         hasHistory: false,
+        currentVersionId: null,
         hasClientVisibleVersion: false,
       },
     ],
@@ -157,6 +162,7 @@ export function world(): World {
         reviewStatus: "in_review",
         isClientVisible: true,
         clientDownloadEnabled: false,
+        hasHistory: true,
       },
       {
         id: "v-3",
@@ -166,6 +172,7 @@ export function world(): World {
         reviewStatus: "draft",
         isClientVisible: false,
         clientDownloadEnabled: false,
+        hasHistory: false,
       },
       {
         id: "v-2",
@@ -175,6 +182,7 @@ export function world(): World {
         reviewStatus: "draft",
         isClientVisible: false,
         clientDownloadEnabled: false,
+        hasHistory: false,
       },
     ],
     requests: [
@@ -209,6 +217,7 @@ export function world(): World {
       },
     ],
     payouts: [{ id: "po-1", requesterId: IDS.editor, status: "pending" }],
+    members: [{ id: "m-ed", role: "editor" }],
   };
 }
 
@@ -236,6 +245,7 @@ export function toContext(actor: PolicyContext["actor"], w: World = world()): Po
     comments: byId(w.comments),
     shareLinks: byId(w.shareLinks),
     payoutRequests: byId(w.payouts),
+    members: byId(w.members),
   };
 }
 
@@ -260,6 +270,7 @@ export const comment = (id: string) => ({ kind: "comment", id }) as const;
 export const request = (id = "r-1") => ({ kind: "review_request", id }) as const;
 export const shareLink = (id = "l-1") => ({ kind: "share_link", id }) as const;
 export const payout = (id = "po-1") => ({ kind: "payout_request", id }) as const;
+export const memberRef = (id = "m-ed") => ({ kind: "member", id }) as const;
 
 export function openRequest(w: World): World["requests"][number] {
   const found = w.requests.find((r) => r.id === "r-1");
