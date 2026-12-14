@@ -100,6 +100,11 @@ describe("owner plan payment", () => {
   });
 });
 
+describe("after a failed plan payment", () => {
+  // B7: the grace check reads only `open` invoices, and a failed payment leaves this one `overdue`.
+  it.todo("the grace check locks the past_due workspace once the grace period ends");
+});
+
 describe("checkout return link", () => {
   it("goes back to the workspace's own host, not the root domain", async () => {
     const response = await pay({ provider: "manual" });
