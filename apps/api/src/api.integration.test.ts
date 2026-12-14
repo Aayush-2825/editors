@@ -722,7 +722,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
     });
     expect(caddyReadOnly.statusCode).toBe(200);
 
-    // Mutations blocked with WORKSPACE_READ_ONLY
+    // Mutations blocked: `authorize` answers `read_only` (§5.7).
     const blockedInvite = await app.inject({
       method: "POST",
       url: "/api/v1/workspace/invitations",
@@ -730,7 +730,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       payload: { email: `ro-blocked-${runTag}@studio.test`, role: "editor" },
     });
     expect(blockedInvite.statusCode).toBe(403);
-    expect(blockedInvite.json()).toMatchObject({ code: "WORKSPACE_READ_ONLY" });
+    expect(blockedInvite.json()).toMatchObject({ reason: "read_only" });
 
     const blockedRoleUpdate = await app.inject({
       method: "PATCH",
@@ -739,7 +739,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       payload: { role: "editor" },
     });
     expect(blockedRoleUpdate.statusCode).toBe(403);
-    expect(blockedRoleUpdate.json()).toMatchObject({ code: "WORKSPACE_READ_ONLY" });
+    expect(blockedRoleUpdate.json()).toMatchObject({ reason: "read_only" });
 
     // Suspended blocks even reads and Caddy TLS
     const toSuspended = await app.inject({

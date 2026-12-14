@@ -31,6 +31,7 @@ import {
   WORKSPACE_RULES,
   expectedMember,
   expectedProject,
+  expectedTaskAssign,
   expectedTaskDelete,
   expectedVersionDelete,
   expectedWorkspace,
@@ -288,6 +289,10 @@ describe("generated permission matrix", () => {
           };
           checked++;
           check(mismatches, actor, edit, { kind: "task", id: "t-1" }, "delete", expectedTaskDelete(profile, category, workspace), () =>
+            `${category} ${workspace}`,
+          );
+          checked++;
+          check(mismatches, actor, edit, { kind: "task", id: "t-1" }, "assign", expectedTaskAssign(profile, workspace), () =>
             `${category} ${workspace}`,
           );
           for (const action of Object.keys(TASK_RULES) as (keyof typeof TASK_RULES)[]) {

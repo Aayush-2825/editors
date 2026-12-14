@@ -311,7 +311,7 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
     });
     expect(edRead.statusCode).toBe(200);
 
-    // Editor claims an unassigned project
+    // Claiming is a self-assignment, so an editor may not; the owner may.
     const projId = generateId();
     await dbHandle.db.insert(projects).values({
       id: projId,
@@ -325,7 +325,14 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
       url: `/api/v1/workspace/projects/${projId}/claim`,
       headers: { host: `${workspaceSlug}.localhost:4000`, cookie: editorCookies },
     });
-    expect(claimRes.statusCode).toBe(200);
-    expect((claimRes.json() as { claimed: boolean }).claimed).toBe(true);
+    expect(claimRes.statusCode).toBe(403);
+
+    const ownerClaim = await app.inject({
+      method: "POST",
+      url: `/api/v1/workspace/projects/${projId}/claim`,
+      headers: { host: `${workspaceSlug}.localhost:4000`, cookie: ownerCookies },
+    });
+    expect(ownerClaim.statusCode).toBe(200);
+    expect((ownerClaim.json() as { claimed: boolean }).claimed).toBe(true);
   });
 });

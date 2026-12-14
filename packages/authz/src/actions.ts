@@ -7,6 +7,8 @@
  *   top-level comments are internal unless the author may `change_audience`,
  *   D9); on a comment it is a reply, which inherits the parent's audience.
  * - `comment_internal` posts an internal-audience comment.
+ * - `assign` names or changes a task's assignee, which grants access to the
+ *   task; on a project it is naming one on a task created there.
  */
 
 export const ACTIONS = [
@@ -44,6 +46,7 @@ export const ACTIONS = [
   // Inside a project.
   "view_members",
   "manage_access",
+  "assign",
   "create_folder",
   "delete_folder",
   "create_task",
@@ -106,8 +109,9 @@ export const RESOURCE_ACTIONS = {
     "delete_folder",
     "create_task",
     "create_closed_task",
+    "assign",
   ],
-  task: ["view", "update", "delete", "deliver", "reopen", "archive"],
+  task: ["view", "update", "delete", "deliver", "reopen", "archive", "assign"],
   deliverable: [
     "view",
     "upload",

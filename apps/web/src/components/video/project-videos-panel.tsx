@@ -16,11 +16,8 @@ import {
 } from "lucide-react";
 import {
   BYTES_PER_GB,
-  canDeleteVideoAsset,
-  canUploadVideoAsset,
   DEFAULT_MULTIPART_CHUNK_BYTES,
   type ShareLinkMode,
-  type WorkspaceRole,
 } from "@repo/shared";
 import {
   Button,
@@ -58,9 +55,6 @@ export interface ProjectVideosPanelProps {
   projectId: string;
   readOnly: boolean;
   canManageFolders?: boolean;
-  actorRole?: WorkspaceRole | null;
-  actorUserId?: string | null;
-  isPlatformAdmin?: boolean;
 }
 
 function formatSize(bytes: number): string {
@@ -74,11 +68,10 @@ export function ProjectVideosPanel({
   projectId,
   readOnly,
   canManageFolders = false,
-  actorRole = null,
-  actorUserId = null,
-  isPlatformAdmin = false,
 }: ProjectVideosPanelProps) {
   const [assets, setAssets] = React.useState<VideoAssetRow[]>([]);
+  /** What the server says may be done in this project (Invariant 11). */
+  const [projectActions, setProjectActions] = React.useState<string[]>([]);
   const [folders, setFolders] = React.useState<ProjectFolderRow[]>([]);
   const [activeFolder, setActiveFolder] = React.useState<string>("all");
   const [newFolderName, setNewFolderName] = React.useState("");
@@ -113,8 +106,7 @@ export function ProjectVideosPanel({
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
-  const canUploadEdit =
-    !readOnly && canUploadVideoAsset(actorRole, "edit", isPlatformAdmin);
+  const canUploadEdit = !readOnly && projectActions.includes("upload");
 
   const loadData = React.useCallback(async () => {
     try {
@@ -123,6 +115,7 @@ export function ProjectVideosPanel({
         api.listProjectFolders(projectId),
       ]);
       setAssets(videosRes.assets);
+      setProjectActions(videosRes._perm?.actions ?? []);
       setFolders(foldersRes.folders);
     } catch (err) {
       toast.error(
@@ -142,6 +135,7 @@ export function ProjectVideosPanel({
       .then(([videosRes, foldersRes]) => {
         if (!active) return;
         setAssets(videosRes.assets);
+        setProjectActions(videosRes._perm?.actions ?? []);
         setFolders(foldersRes.folders);
       })
       .catch(() => undefined)
@@ -324,9 +318,9 @@ export function ProjectVideosPanel({
   };
 
   const handleFilesUpload = async (incomingFiles: File[]) => {
-    if (uploading || !canUploadEdit || incomingFiles.length === 0) return;
-
     const versionTarget = targetAssetForVersion;
+    if (uploading || incomingFiles.length === 0) return;
+    if (!versionTarget && !canUploadEdit) return;
     const filesToUpload = versionTarget ? [incomingFiles[0]!] : incomingFiles;
 
     setUploading(true);
@@ -566,6 +560,19 @@ export function ProjectVideosPanel({
         </div>
       </div>
 
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple={!targetAssetForVersion}
+        accept={targetAssetForVersion ? undefined : "video/*"}
+        className="hidden"
+        onChange={(e) => {
+          const selected = Array.from(e.target.files ?? []);
+          if (selected.length > 0) void handleFilesUpload(selected);
+          e.target.value = "";
+        }}
+      />
+
       {canUploadEdit ? (
         <div
           onDragOver={(e) => {
@@ -615,18 +622,6 @@ export function ProjectVideosPanel({
               </SelectContent>
             </Select>
           </div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple={!targetAssetForVersion}
-            accept={targetAssetForVersion ? undefined : "video/*"}
-            className="hidden"
-            onChange={(e) => {
-              const selected = Array.from(e.target.files ?? []);
-              if (selected.length > 0) void handleFilesUpload(selected);
-              e.target.value = "";
-            }}
-          />
           <Button
             type="button"
             className="min-h-11 gap-2"
@@ -673,26 +668,13 @@ export function ProjectVideosPanel({
           {filteredAssets.map((asset) => {
             const latest = asset.versions[0];
             if (!latest) return null;
-            const canUploadNewVersion =
-              !readOnly &&
-              canUploadVideoAsset(actorRole, asset.assetKind, isPlatformAdmin);
-            const canDeleteAsset =
-              !readOnly &&
-              canDeleteVideoAsset(
-                actorRole,
-                asset.createdById,
-                actorUserId,
-                isPlatformAdmin,
-              );
+            const actions = asset._perm?.actions ?? [];
+            const canUploadNewVersion = !readOnly && actions.includes("upload");
+            const canDeleteAsset = !readOnly && actions.includes("delete_deliverable");
             const canDeleteLatestVersion =
               !readOnly &&
               asset.versions.length > 1 &&
-              canDeleteVideoAsset(
-                actorRole,
-                latest.createdById,
-                actorUserId,
-                isPlatformAdmin,
-              );
+              (latest._perm?.actions.includes("delete_version") ?? false);
             return (
               <div
                 key={asset.id}

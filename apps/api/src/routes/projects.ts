@@ -22,8 +22,8 @@ import {
   not,
   inArray,
 } from "@repo/db";
+import { actorUserId } from "@repo/authz";
 import {
-  canClaimProject,
   canManageProjectsAndWorkflow,
   createProjectSchema,
   INTERNAL_TENANT_ROLES,
@@ -40,6 +40,7 @@ import {
   requireAuthenticatedActor,
   resolveVerifiedTenantContext,
 } from "../middleware/auth-tenant.js";
+import { requireRequestAuthz } from "../middleware/authz.js";
 import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
 
 export interface ProjectRoutesDeps {
@@ -497,18 +498,11 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx, INTERNAL_OR_PLATFORM_ROLES);
-        if (!canClaimProject(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Cannot claim projects.");
-        }
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "claim_project");
+        const workspaceId = repo.workspaceId;
+        const userId = actorUserId(authz.actor)!;
 
         const [proj] = await repo
           .select({ id: projects.id })
@@ -516,7 +510,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           .where(
             and(
               eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
+              eq(projects.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -529,8 +523,8 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           .from(workspaceMembers)
           .where(
             and(
-              eq(workspaceMembers.workspaceId, ctx.workspaceId),
-              eq(workspaceMembers.userId, actor.userId),
+              eq(workspaceMembers.workspaceId, workspaceId),
+              eq(workspaceMembers.userId, userId),
             ),
           )
           .limit(1);
@@ -552,7 +546,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         if (!existing) {
           await repo.insert(projectMemberAssignments).values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
+            workspaceId: workspaceId,
             projectId: proj.id,
             memberId: member.id,
           });

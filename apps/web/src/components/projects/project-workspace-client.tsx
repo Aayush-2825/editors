@@ -431,6 +431,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
             statuses={statuses}
             members={members}
             readOnly={isReadOnly}
+            canAssign={canManage}
             onClose={() => setSelectedTask(null)}
             onUpdate={handleUpdateTask}
             onDelete={handleDeleteTask}
@@ -562,9 +563,6 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
             projectId={projectId}
             readOnly={isReadOnly}
             canManageFolders={canManage}
-            actorRole={workspace?.actor.role ?? null}
-            actorUserId={workspace?.actor.userId ?? null}
-            isPlatformAdmin={workspace?.actor.isPlatformAdmin ?? false}
           />
         ) : viewMode === "shares" ? (
           <ProjectSharesPanel projectId={projectId} />
@@ -650,22 +648,24 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="task-assignee">Assignee</Label>
-                <Select value={newAssigneeId} onValueChange={setNewAssigneeId}>
-                  <SelectTrigger id="task-assignee" className="min-h-11">
-                    <SelectValue placeholder="Unassigned" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="unassigned">Unassigned</SelectItem>
-                    {internalMembers.map((m) => (
-                      <SelectItem key={m.userId} value={m.userId}>
-                        {m.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              {canManage ? (
+                <div className="space-y-2">
+                  <Label htmlFor="task-assignee">Assignee</Label>
+                  <Select value={newAssigneeId} onValueChange={setNewAssigneeId}>
+                    <SelectTrigger id="task-assignee" className="min-h-11">
+                      <SelectValue placeholder="Unassigned" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="unassigned">Unassigned</SelectItem>
+                      {internalMembers.map((m) => (
+                        <SelectItem key={m.userId} value={m.userId}>
+                          {m.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : null}
 
               <div className="space-y-2">
                 <Label htmlFor="task-due">Deadline</Label>

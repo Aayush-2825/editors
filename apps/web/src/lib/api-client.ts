@@ -283,6 +283,8 @@ export interface WorkspaceTaskRow {
 }
 
 export interface VideoVersionRow {
+  /** Present on staff lists and the version page. */
+  _perm?: Perm;
   id: string;
   assetId: string;
   versionNumber: number;
@@ -300,6 +302,8 @@ export interface VideoVersionRow {
 }
 
 export interface VideoAssetRow {
+  _perm?: Perm;
+  isArchived?: boolean;
   id: string;
   projectId: string;
   taskId: string | null;
@@ -1017,7 +1021,7 @@ export const api = {
 
   // Phase 3: Videos, HLS, Excalidraw Annotations & Share Links
   listProjectVideos: (projectId: string, slug?: string | null) =>
-    apiRequest<{ assets: VideoAssetRow[] }>(
+    apiRequest<{ assets: VideoAssetRow[]; _perm?: Perm }>(
       `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/videos`,
       { workspaceSlug: slug },
     ),

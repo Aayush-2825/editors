@@ -430,6 +430,7 @@ export function ProjectsDirectoryClient() {
             statuses={statuses}
             members={members}
             readOnly={isReadOnly}
+            canAssign={canManage}
             onClose={() => setSelectedTask(null)}
             onUpdate={handleUpdateTask}
             onDelete={handleDeleteTask}
@@ -578,7 +579,8 @@ export function ProjectsDirectoryClient() {
           </Empty>
         ) : (
           <div className="space-y-6">
-            {!assignedOnly &&
+            {canManage &&
+            !assignedOnly &&
             projects.some((p) => p.status === "active" && !p.isAssignedToMe) ? (
               <div className="space-y-3 rounded-2xl border border-border bg-[#141417] p-5">
                 <div className="flex items-center justify-between">

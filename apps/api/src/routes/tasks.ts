@@ -4,6 +4,7 @@ import {
   resolveActorClasses,
   type AppAuth,
 } from "@repo/auth";
+import { actorUserId, domainActorFor } from "@repo/authz";
 import { userActor } from "@repo/domain";
 import {
   and,
@@ -30,6 +31,7 @@ import {
   createTaskSchema,
   INTERNAL_TENANT_ROLES,
   kanbanBoardQuerySchema,
+  RESTRICTED_EDITOR_CATEGORIES,
   moveTaskSchema,
   taskListQuerySchema,
   updateTaskSchema,
@@ -47,6 +49,7 @@ import {
   requireAuthenticatedActor,
   resolveVerifiedTenantContext,
 } from "../middleware/auth-tenant.js";
+import { requireRequestAuthz } from "../middleware/authz.js";
 import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
 import type { NotificationService } from "../services/notifications.js";
 
@@ -323,42 +326,15 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canMutateTasks(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "You do not have permission to create tasks.",
-          );
-        }
-
-        const [project] = await repo
-          .select({ id: projects.id })
-          .from(projects)
-          .where(
-            and(
-              eq(projects.id, request.body.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-
-        if (!project) {
-          throw new ApiHttpError(
-            404,
-            "PROJECT_NOT_FOUND",
-            "Project not found in this workspace.",
-          );
-        }
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const userId = actorUserId(authz.actor)!;
+        const ref = { kind: "project", id: request.body.projectId } as const;
+        const policy = await authz.authorize(ref, "create_task");
+        const project = policy.projects.get(ref.id)!;
+        // An assignee gains access to the task, so naming one is a grant.
+        if (request.body.assigneeId) authz.assert(policy, ref, "assign");
 
         const statuses = await ensureWorkspaceWorkflowStatuses(repo);
         const targetStatus = request.body.statusId
@@ -373,23 +349,12 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           );
         }
 
-        if (
-          !canTransitionTaskCategory(
-            ctx.role,
-            targetStatus.systemCategory,
-            targetStatus.systemCategory,
-            ctx.isPlatformAdmin,
-          )
-        ) {
-          throw new ApiHttpError(
-            403,
-            "WORKFLOW_TRANSITION_FORBIDDEN",
-            `Your role cannot create tasks in the ${targetStatus.systemCategory} category.`,
-          );
+        if (RESTRICTED_EDITOR_CATEGORIES.includes(targetStatus.systemCategory)) {
+          authz.assert(policy, ref, "create_closed_task");
         }
 
         if (request.body.assigneeId) {
-          await assertValidAssignee(ctx.workspaceId, request.body.assigneeId);
+          await assertValidAssignee(workspaceId, request.body.assigneeId);
         }
 
         const position = await orderKeyAtEnd(repo, targetStatus.id);
@@ -400,11 +365,11 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           .insert(tasks)
           .values({
             id: taskId,
-            workspaceId: ctx.workspaceId,
+            workspaceId: workspaceId,
             projectId: project.id,
             statusId: targetStatus.id,
             assigneeId: request.body.assigneeId ?? null,
-            createdById: actor.userId,
+            createdById: userId,
             title: request.body.title,
             description: request.body.description ?? null,
             priority: request.body.priority,
@@ -417,8 +382,8 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
 
         await repo.insert(auditLogs).values({
           id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
+          workspaceId: workspaceId,
+          actorUserId: userId,
           action: "task.created",
           targetType: "task",
           targetId: taskId,
@@ -430,7 +395,13 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           },
         });
 
-        if (request.body.assigneeId && request.body.assigneeId !== actor.userId) {
+        if (request.body.assigneeId && request.body.assigneeId !== userId) {
+          const [author] = await repo
+            .select({ name: users.name })
+            .from(workspaceMembers)
+            .innerJoin(users, eq(workspaceMembers.userId, users.id))
+            .where(eq(workspaceMembers.userId, userId))
+            .limit(1);
           const [assignee] = await repo
             .select({ id: users.id, name: users.name, email: users.email })
             .from(workspaceMembers)
@@ -439,10 +410,10 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
             .limit(1);
           if (assignee) {
             await deps.notificationService?.notify({
-              workspaceId: ctx.workspaceId,
+              workspaceId: workspaceId,
               userId: assignee.id,
               type: "task_assigned",
-              title: `${actor.name} assigned you "${request.body.title}"`,
+              title: `${author?.name ?? "Someone"} assigned you "${request.body.title}"`,
               body: request.body.description?.slice(0, 140) ?? "A new task is waiting for you.",
               linkUrl: `/projects/${encodeURIComponent(project.id)}`,
               recipientEmail: assignee.email,
@@ -465,23 +436,12 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canMutateTasks(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "You do not have permission to update tasks.",
-          );
-        }
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const userId = actorUserId(authz.actor)!;
+        const ref = { kind: "task", id: request.params.taskId } as const;
+        const policy = await authz.authorize(ref, "update");
 
         const [existing] = await repo
           .select({
@@ -493,7 +453,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           .where(
             and(
               eq(tasks.id, request.params.taskId),
-              eq(tasks.workspaceId, ctx.workspaceId),
+              eq(tasks.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -502,8 +462,15 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
         }
 
-        if (request.body.assigneeId) {
-          await assertValidAssignee(ctx.workspaceId, request.body.assigneeId);
+        // Sending the current assignee back is not a change; anything else is a grant.
+        if (
+          request.body.assigneeId !== undefined &&
+          request.body.assigneeId !== existing.task.assigneeId
+        ) {
+          authz.assert(policy, ref, "assign");
+          if (request.body.assigneeId) {
+            await assertValidAssignee(workspaceId, request.body.assigneeId);
+          }
         }
 
         const edits = {
@@ -527,13 +494,10 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
             position: request.body.position,
             reason: request.body.reason,
             edits,
-            actor: userActor(
-              actor.userId,
-              resolveActorClasses(ctx, { assigneeId: existing.task.assigneeId }),
-            ),
-            workspaceStatus: ctx.workspaceStatus,
+            actor: domainActorFor(authz.actor, { task: policy.tasks.get(ref.id) })!,
+            workspaceStatus: policy.workspace.status,
             audit: {
-              actorUserId: actor.userId,
+              actorUserId: userId,
               ipAddress: getClientIp(request),
               userAgent: getUserAgent(request),
               action: "task.updated",
@@ -562,15 +526,15 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           .where(
             and(
               eq(tasks.id, existing.task.id),
-              eq(tasks.workspaceId, ctx.workspaceId),
+              eq(tasks.workspaceId, workspaceId),
             ),
           )
           .returning();
 
         await repo.insert(auditLogs).values({
           id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
+          workspaceId: workspaceId,
+          actorUserId: userId,
           action: "task.updated",
           targetType: "task",
           targetId: existing.task.id,

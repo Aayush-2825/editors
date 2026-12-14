@@ -192,6 +192,16 @@ describe("client responses", () => {
     expect(one.calls).toBeGreaterThan(0);
   });
 
+  it("project videos", async () => {
+    const response = await asClient("GET", "/projects/project-a/videos");
+    expectClean(response);
+    expect(response.json()).toMatchObject({
+      assets: expect.arrayContaining([
+        expect.objectContaining({ id: "asset-a", versions: [expect.objectContaining({ id: "version-a" })] }),
+      ]),
+    });
+  });
+
   it("version page", async () => {
     const response = await asClient("GET", "/videos/versions/version-a");
     expectClean(response);
