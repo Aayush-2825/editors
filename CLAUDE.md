@@ -13,6 +13,7 @@ Do **not** read `.planning/FUTURE_*.md` or `.planning/archive/` unless the curre
 Phase 4.5 (blocking stabilization): 4.5A Core Integrity, then 4.5B Workflows & UI. No work from later phases until Gate 1 passes (ARCHITECTURE §12).
 
 ## Hard rules
+- Before every commit and every push, run `git branch --show-current` and confirm it is the milestone branch. Never commit or push directly to `phase-4.5/setup` or `main`; changes reach them only through a merged PR. The pre-push hook in `.githooks/pre-push` rejects those pushes (`ALLOW_SETUP_PUSH=1` overrides it). Install it once per clone: `cp .githooks/pre-push "$(git rev-parse --git-path hooks)/pre-push"` (Git Bash).
 - Never weaken an invariant (ARCHITECTURE §1) to make a test pass.
 - All business state changes go through `@repo/domain` with `expectedRowVersion`. Never write a status column from a route handler or component.
 - All DB access goes through the workspace-scoped repository from `@repo/db`. No raw client in apps.
