@@ -135,7 +135,11 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
       return manageMember(actor, target);
     case "view_studio":
     case "save_dashboard":
+    case "send_message":
+    case "comment_script":
       return allowRoles(actor, STAFF);
+    case "write_script":
+      return allowRoles(actor, SCRIPT_WRITERS);
     // `claim_project` assigns yourself to a project: a grant, so managers only.
     case "manage_projects":
     case "claim_project":
@@ -146,6 +150,9 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "view_all_payouts":
     case "manage_library":
     case "manage_guides":
+    case "manage_channels":
+    case "moderate_messages":
+    case "approve_script":
       return allowRoles(actor, MANAGERS);
     case "grant_privileged_role":
     case "manage_payouts":
@@ -163,6 +170,7 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
 const OWNER: readonly MemberRole[] = ["agency_owner"];
 const MANAGERS: readonly MemberRole[] = ["agency_owner", "project_manager"];
 const STAFF: readonly MemberRole[] = ["agency_owner", "project_manager", "editor", "scriptwriter"];
+const SCRIPT_WRITERS: readonly MemberRole[] = ["agency_owner", "project_manager", "scriptwriter"];
 /** The roles a project manager may invite, change or remove. */
 const PM_MANAGEABLE = new Set(["editor", "scriptwriter", "client_reviewer"]);
 

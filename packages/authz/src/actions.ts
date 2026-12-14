@@ -75,6 +75,13 @@ export const ACTIONS = [
   "save_dashboard",
   "manage_library",
   "manage_guides",
+  // Chat and scripts (parity).
+  "send_message",
+  "manage_channels",
+  "moderate_messages",
+  "comment_script",
+  "write_script",
+  "approve_script",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -175,6 +182,12 @@ export const RESOURCE_ACTIONS = {
     "save_dashboard",
     "manage_library",
     "manage_guides",
+    "send_message",
+    "manage_channels",
+    "moderate_messages",
+    "comment_script",
+    "write_script",
+    "approve_script",
   ],
 } as const satisfies Record<ResourceKind, readonly Action[]>;
 

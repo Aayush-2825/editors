@@ -22,9 +22,6 @@ import {
 } from "lucide-react";
 import {
   CHAT_REACTION_EMOJIS,
-  canManageChannels,
-  canModerateMessage,
-  canPinMessages,
 } from "@repo/shared";
 import {
   Badge,
@@ -41,10 +38,12 @@ import { useChatRealtime } from "@/components/chat/chat-realtime-provider";
 import {
   api,
   ApiClientError,
+  type Perm,
   type WorkspaceCurrentResponse,
   type WorkspaceMemberRow,
   type WorkspaceProjectRow,
 } from "@/lib/api-client";
+import { locked, offers } from "@/lib/perm";
 
 type ChatChannel = Awaited<ReturnType<typeof api.listChannels>>["channels"][number];
 type ChatMessage = Awaited<
@@ -121,9 +120,12 @@ export default function ChatPage() {
     async () => undefined,
   );
 
+  const [perm, setPerm] = React.useState<Perm>();
+
   const refreshChannels = React.useCallback(async () => {
     const chRes = await api.listChannels();
     setChannels(chRes.channels);
+    setPerm(chRes._perm);
   }, []);
 
   const refreshMessages = React.useCallback(
@@ -164,6 +166,7 @@ export default function ChatPage() {
         if (!active) return;
         setCurrent(ws);
         setChannels(chRes.channels);
+        setPerm(chRes._perm);
         setMembers(memRes.members);
         setProjects(projRes.projects);
         const requestedChannelId =
@@ -333,10 +336,9 @@ export default function ChatPage() {
     };
   }, [activeChannelId, messageQuery]);
 
-  const role = current?.actor.role ?? null;
-  const isPlatformAdmin = Boolean(current?.actor.isPlatformAdmin);
-  const canCreateCh = canManageChannels(role, isPlatformAdmin);
-  const canPin = canPinMessages(role, isPlatformAdmin);
+  const canCreateCh = offers(perm, "manage_channels");
+  const canPin = offers(perm, "moderate_messages");
+  const sendLocked = locked(perm, "send_message");
 
   const handleDraftChange = (val: string) => {
     setDraft(val);
@@ -625,6 +627,7 @@ export default function ChatPage() {
                   size="icon-sm"
                   variant="ghost"
                   aria-label="Create channel"
+                  disabled={locked(perm, "manage_channels")}
                   onClick={() => setCreateOpen(true)}
                 >
                   <PlusIcon className="size-4" />
@@ -765,7 +768,7 @@ export default function ChatPage() {
                 size="sm"
                 variant="outline"
                 onClick={() => void handleStartDm()}
-                disabled={!dmUserId}
+                disabled={!dmUserId || sendLocked}
               >
                 DM
               </Button>
@@ -933,7 +936,8 @@ export default function ChatPage() {
             ) : (
               displayedMessages.map((msg) => {
                 const isAuthor = msg.authorUserId === current?.actor.userId;
-                const canDelete = canModerateMessage(role, isPlatformAdmin, isAuthor);
+                const canDelete = isAuthor || offers(perm, "moderate_messages");
+                const deleteLocked = isAuthor ? sendLocked : locked(perm, "moderate_messages");
                 return (
                   <div
                     key={msg.id}
@@ -976,6 +980,7 @@ export default function ChatPage() {
                           size="icon-sm"
                           variant="ghost"
                           aria-label="Add reaction"
+                          disabled={sendLocked}
                           onClick={() =>
                             setReactPickerMsgId((cur) =>
                               cur === msg.id ? null : msg.id,
@@ -997,6 +1002,7 @@ export default function ChatPage() {
                             size="icon-sm"
                             variant="ghost"
                             aria-label={msg.isPinned ? "Unpin message" : "Pin message"}
+                            disabled={locked(perm, "moderate_messages")}
                             onClick={() => void handleTogglePin(msg)}
                           >
                             <PinIcon className="size-3.5" />
@@ -1007,6 +1013,7 @@ export default function ChatPage() {
                             size="icon-sm"
                             variant="ghost"
                             aria-label="Edit message"
+                            disabled={sendLocked}
                             onClick={() => {
                               setEditingId(msg.id);
                               setEditingBody(msg.body);
@@ -1020,6 +1027,7 @@ export default function ChatPage() {
                             size="icon-sm"
                             variant="ghost"
                             aria-label="Delete message"
+                            disabled={deleteLocked}
                             onClick={() => void handleDeleteMessage(msg.id)}
                           >
                             <Trash2Icon className="size-3.5" />
@@ -1167,13 +1175,13 @@ export default function ChatPage() {
               <Input
                 value={draft}
                 onChange={(e) => handleDraftChange(e.target.value)}
-                placeholder="Write a message… (use @ to mention teammates)"
-                disabled={!activeChannelId || sending}
+                placeholder={sendLocked ? "This workspace is read-only." : "Write a message… (use @ to mention teammates)"}
+                disabled={!activeChannelId || sending || sendLocked}
                 className="min-w-0 flex-1"
               />
               <Button
                 type="submit"
-                disabled={!activeChannelId || !draft.trim() || sending}
+                disabled={!activeChannelId || !draft.trim() || sending || sendLocked}
               >
                 <SendIcon className="size-4" />
                 <span>Send</span>
@@ -1226,10 +1234,10 @@ export default function ChatPage() {
               <Input
                 value={threadDraft}
                 onChange={(e) => setThreadDraft(e.target.value)}
-                placeholder="Reply in thread…"
-                disabled={sending}
+                placeholder={sendLocked ? "This workspace is read-only." : "Reply in thread…"}
+                disabled={sending || sendLocked}
               />
-              <Button type="submit" size="sm" disabled={!threadDraft.trim() || sending}>
+              <Button type="submit" size="sm" disabled={!threadDraft.trim() || sending || sendLocked}>
                 Reply
               </Button>
             </form>

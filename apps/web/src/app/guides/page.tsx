@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { BookOpenIcon, CheckCircle2Icon, PlusIcon } from "lucide-react";
-import { canAuthorGuides } from "@repo/shared";
 import {
   Badge,
   Button,
@@ -15,17 +14,17 @@ import {
   toast,
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
-import { useWorkspaceSession } from "@/components/providers";
-import { api, ApiClientError } from "@/lib/api-client";
+import { api, ApiClientError, type Perm } from "@/lib/api-client";
+import { locked, offers } from "@/lib/perm";
 
 type GuideRow = Awaited<ReturnType<typeof api.listStudioGuides>>["guides"][number];
 
 export default function GuidesPage() {
-  const sessionCtx = useWorkspaceSession();
   const [guides, setGuides] = React.useState<GuideRow[]>([]);
   const [unreadRequiredCount, setUnreadRequiredCount] = React.useState(0);
   const [activeId, setActiveId] = React.useState("");
   const [loading, setLoading] = React.useState(true);
+  const [perm, setPerm] = React.useState<Perm>();
 
   const [createOpen, setCreateOpen] = React.useState(false);
   const [title, setTitle] = React.useState("");
@@ -38,6 +37,7 @@ export default function GuidesPage() {
   const loadGuides = React.useCallback(async () => {
     const res = await api.listStudioGuides();
     setGuides(res.guides);
+    setPerm(res._perm);
     setUnreadRequiredCount(res.unreadRequiredCount);
     if (res.guides[0]) {
       setActiveId((prev) => prev || res.guides[0]!.id);
@@ -51,6 +51,7 @@ export default function GuidesPage() {
         const res = await api.listStudioGuides();
         if (!active) return;
         setGuides(res.guides);
+        setPerm(res._perm);
         setUnreadRequiredCount(res.unreadRequiredCount);
         if (res.guides[0]) {
           setActiveId((prev) => prev || res.guides[0]!.id);
@@ -68,9 +69,7 @@ export default function GuidesPage() {
     };
   }, []);
 
-  const role = sessionCtx?.currentWorkspace?.actor.role ?? null;
-  const isPlatformAdmin = Boolean(sessionCtx?.currentWorkspace?.actor.isPlatformAdmin);
-  const canAuthor = canAuthorGuides(role, isPlatformAdmin);
+  const canAuthor = offers(perm, "manage_guides");
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -113,7 +112,12 @@ export default function GuidesPage() {
       pageTitle="Studio Guides & SOPs"
       headerActions={
         canAuthor ? (
-          <Button variant="brand" size="sm" onClick={() => setCreateOpen(true)}>
+          <Button
+            variant="brand"
+            size="sm"
+            disabled={locked(perm, "manage_guides")}
+            onClick={() => setCreateOpen(true)}
+          >
             <PlusIcon className="size-4" />
             <span>New guide</span>
           </Button>

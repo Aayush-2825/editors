@@ -434,7 +434,6 @@ export function createRealtimeServer(options?: {
       if (
         !canViewScriptByVisibility({
           role: member.role,
-          isPlatformAdmin: false, // D17: platform admins act as the member they are.
           userId: sessionResult.user.id,
           visibility: script.visibility,
           createdByUserId: script.createdByUserId,

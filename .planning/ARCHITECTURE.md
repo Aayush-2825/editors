@@ -262,9 +262,13 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 | member · `update_member`, `remove_member` | owner; PM for editors, scriptwriters and clients | |
 | payout_request · `payout_reject` | owner | pending only |
 | workspace · `view`, `manage_notifications` | any member or client | `view` covers the current-workspace read and search; search results are limited to what the caller may view, and clients match names only, through the client projections |
-| workspace · `view_studio`, `save_dashboard` | staff | `view_studio` includes the activity feed |
+| workspace · `view_studio`, `save_dashboard` | staff | `view_studio` covers reading chat, scripts, guides and the library, and marking a channel or guide read |
+| workspace · `send_message`, `comment_script` | staff | posting, editing own messages, reactions and DMs; script comments and resolving them |
+| workspace · `manage_channels`, `moderate_messages` | owner, PM | creating channels; pinning, and deleting someone else's message |
+| workspace · `write_script` | owner, PM, scriptwriter | create, edit, snapshot and restore |
+| workspace · `approve_script` | owner, PM | converting a script into a project takes `manage_projects` |
 | workspace · `claim_project` | owner, PM | claiming is a self-assignment |
-| workspace · `manage_projects`, `view_team`, `manage_team`, `view_team_workload`, `view_share_links`, `view_all_payouts`, `manage_library`, `manage_guides` | owner, PM | `manage_projects` includes workflow statuses and custom fields; `view_team` includes the member, client and audit-log lists, `manage_team` creating a client |
+| workspace · `manage_projects`, `view_team`, `manage_team`, `view_team_workload`, `view_share_links`, `view_all_payouts`, `manage_library`, `manage_guides` | owner, PM | `manage_projects` includes workflow statuses and custom fields; `view_team` includes the member, client and audit-log lists and the activity feed, `manage_team` creating a client |
 | workspace · `grant_privileged_role`, `manage_payouts`, `view_billing` | owner | granting the owner or PM role |
 | workspace · `view_payouts` | owner, PM, editor | |
 | workspace · `request_payout` | editor | |
@@ -275,7 +279,9 @@ Better Auth's organization endpoints that our own routes replace are off (`DISAB
 
 A project with an approved or delivered deliverable is not deleted (`409`); it is archived. Project assignments cover the whole project; per-folder assignment is deferred past Gate 1.
 
-Script and chat access rules join this table with their routes (A5.3b PR 7).
+**Chat and scripts (parity, redesigned in their own phase).** Which channel or script someone may open is a row rule on top of the actions above, unchanged from before:
+- Channels: workspace channels for all staff; project channels for owners, PMs and staff on the project (assignment or a task in it); DMs for their two members. Messages: authors edit their own; a DM between editors or scriptwriters needs a shared project.
+- Scripts: owners and PMs see all; others see their own, `workspace` ones, `project` ones for projects they are assigned to, and `restricted` ones that list them. The row rule guards reading only, not writes.
 
 **Scope and stage notes (A5.1):**
 - *Assigned project* means a `project_member_assignments` row for the project (any folder). Owners and PMs are workspace-wide.

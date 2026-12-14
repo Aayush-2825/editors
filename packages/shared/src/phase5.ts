@@ -196,13 +196,11 @@ export function canConnectToWorkspaceRealtime(
 
 export function canAccessChatChannel(input: {
   role: WorkspaceRole | null | undefined;
-  isPlatformAdmin?: boolean;
   kind: ChannelKind;
   hasProject?: boolean;
   isProjectMember?: boolean;
   isDmMember?: boolean;
 }): boolean {
-  if (input.isPlatformAdmin) return true;
   if (!canAccessWorkspaceChat(input.role)) return false;
   if (input.kind === "workspace") return true;
   if (input.kind === "dm") return input.isDmMember === true;
@@ -211,33 +209,6 @@ export function canAccessChatChannel(input: {
     return true;
   }
   return input.isProjectMember === true;
-}
-
-export function canManageChannels(
-  role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
-): boolean {
-  return isPlatformAdmin || role === "agency_owner" || role === "project_manager";
-}
-
-export function canPinMessages(
-  role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
-): boolean {
-  return isPlatformAdmin || role === "agency_owner" || role === "project_manager";
-}
-
-export function canModerateMessage(
-  role: WorkspaceRole | null | undefined,
-  isPlatformAdmin: boolean,
-  isAuthor: boolean,
-): boolean {
-  return (
-    isAuthor ||
-    isPlatformAdmin ||
-    role === "agency_owner" ||
-    role === "project_manager"
-  );
 }
 
 /**

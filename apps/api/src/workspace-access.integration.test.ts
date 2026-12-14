@@ -1,9 +1,11 @@
 /**
- * A5.3b PR 4: who may use notifications, search, the studio, team reads,
- * billing and payouts. One denial per route, search scoped to what the caller
+ * A5.3b: who may use notifications, search, the studio, team reads, billing,
+ * payouts, chat, scripts, guides and library. One denial per route, search scoped to what the caller
  * may view, the read-only allowlist, and page cost that does not grow.
  */
 import {
+  channelMembers,
+  channels,
   clientProjectAccess,
   deliverables,
   eq,
@@ -11,10 +13,13 @@ import {
   payoutRequests,
   projectMemberAssignments,
   projects,
+  scripts,
+  studioGuides,
   tasks,
   users,
   versions,
   workspaceMembers,
+  workspaceResources,
   workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,6 +27,7 @@ import { app, handle, PASSWORD, startHarness, stopHarness } from "../test/fixtur
 
 type Who = "owner" | "pm" | "editor" | "outsider" | "tasked" | "scriptwriter" | "client" | "stranger";
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+type Perm = { actions: string[]; denied?: Record<string, string> };
 
 /** `editor` is assigned to project-a, `tasked` holds one task in it, `stranger` is not a member. */
 const PEOPLE = {
@@ -150,6 +156,10 @@ const TIP = () => ({ editorUserId: userIds.editor, entryType: "tip", amountCents
 const REQUEST = { amountCents: 1, payoutMethod: "Wise", payoutDetails: "account" };
 const LAYOUT = { root: { props: {} }, content: [] };
 const APPROVE = { status: "approved", expectedRowVersion: 0 };
+const MESSAGE = { body: "hello" };
+const COMMENT = { blockId: "intro", body: "note" };
+const CONVERT = { idempotencyKey: "workspace-access-key" };
+const RESOURCE = { title: "LUT", fileName: "a.cube", url: "https://x.test/a.cube" };
 
 describe("one refusal per route", () => {
   it.each<[Who, Method, string, number, (() => object)?]>([
@@ -184,6 +194,35 @@ describe("one refusal per route", () => {
     // Another editor's request does not exist for them.
     ["outsider", "PATCH", "/payouts/requests/payout-editor", 404, () => APPROVE],
     ["owner", "PATCH", "/payouts/requests/nope", 404, () => APPROVE],
+    // Chat, scripts, guides and library.
+    ["client", "GET", "/channels", 403],
+    ["client", "GET", "/channels/channel-a/messages", 403],
+    ["client", "POST", "/channels/channel-a/read", 403],
+    ["client", "POST", "/channels/channel-a/messages", 403, () => MESSAGE],
+    ["client", "POST", "/dms", 403, () => ({ recipientUserId: "user-a" })],
+    ["client", "PATCH", "/messages/message-a", 403, () => MESSAGE],
+    ["client", "DELETE", "/messages/message-a", 403],
+    ["client", "POST", "/messages/message-a/reactions", 403, () => ({ emoji: "+1" })],
+    ["editor", "PATCH", "/messages/message-a/pin", 403, () => ({ pinned: true })],
+    ["editor", "DELETE", "/messages/message-a", 403],
+    ["editor", "POST", "/channels", 403, () => ({ kind: "workspace", name: "mine" })],
+    ["client", "GET", "/scripts", 403],
+    ["client", "GET", "/scripts/script-a", 403],
+    ["client", "POST", "/scripts/script-a/comments", 403, () => COMMENT],
+    ["client", "PATCH", "/scripts/script-a/comments/script-comment-a/resolve", 403],
+    ["editor", "POST", "/scripts", 403, () => ({ title: "New" })],
+    ["editor", "PATCH", "/scripts/script-a", 403, () => ({ title: "Taken" })],
+    ["editor", "POST", "/scripts/script-a/versions", 403, () => ({ label: "v2" })],
+    ["editor", "POST", "/scripts/script-a/versions/script-version-a/restore", 403],
+    ["scriptwriter", "POST", "/scripts/script-a/approve", 403, () => ({ decision: "approved" })],
+    ["scriptwriter", "POST", "/scripts/script-a/convert-to-project", 403, () => CONVERT],
+    ["client", "GET", "/guides", 403],
+    ["client", "POST", "/guides/guide-a/read", 403],
+    ["editor", "POST", "/guides", 403, () => ({ title: "New" })],
+    ["editor", "PATCH", "/guides/guide-a", 403, () => ({ title: "Taken" })],
+    ["client", "GET", "/library", 403],
+    ["editor", "POST", "/library", 403, () => RESOURCE],
+    ["editor", "DELETE", "/library/resource-a", 403],
   ])("%s %s %s → %i", async (who, method, url, code, payload) => {
     const response = await as(who, method, url, payload?.());
     expect(response.statusCode, response.body).toBe(code);
@@ -199,6 +238,17 @@ describe("read-only workspace", () => {
     ["owner", "POST", "/payouts/ledger", TIP],
     ["editor", "POST", "/payouts/requests", () => REQUEST],
     ["owner", "PATCH", "/payouts/requests/payout-editor", () => APPROVE],
+    ["owner", "POST", "/channels", () => ({ kind: "workspace", name: "new" })],
+    ["editor", "POST", "/channels/channel-a/messages", () => MESSAGE],
+    ["owner", "DELETE", "/messages/message-a"],
+    ["owner", "PATCH", "/messages/message-a/pin", () => ({ pinned: true })],
+    ["owner", "POST", "/scripts", () => ({ title: "New" })],
+    ["editor", "POST", "/scripts/script-a/comments", () => COMMENT],
+    ["owner", "POST", "/scripts/script-a/approve", () => ({ decision: "approved" })],
+    ["owner", "POST", "/scripts/script-a/convert-to-project", () => CONVERT],
+    ["owner", "POST", "/guides", () => ({ title: "New" })],
+    ["owner", "POST", "/library", () => RESOURCE],
+    ["owner", "DELETE", "/library/resource-a"],
   ])("%s may not %s %s", async (who, method, url, payload) => {
     await lock();
     const response = await as(who, method, url, payload?.());
@@ -208,7 +258,8 @@ describe("read-only workspace", () => {
 
   it("still reads, and still manages notifications", async () => {
     await lock();
-    for (const url of ["/billing", "/payouts/summary", "/members", "/audit-logs", "/dashboard/layout", "/activity"]) {
+    const reads = ["/billing", "/payouts/summary", "/members", "/audit-logs", "/dashboard/layout", "/activity"];
+    for (const url of [...reads, "/channels", "/channels/channel-a/messages", "/scripts", "/guides", "/library"]) {
       expect([url, (await as("owner", "GET", url)).statusCode]).toEqual([url, 200]);
     }
     expect((await as("client", "POST", "/notifications/read-all")).statusCode).toBe(200);
@@ -265,7 +316,6 @@ describe("search holds only what the caller may view", () => {
 });
 
 describe("_perm", () => {
-  type Perm = { actions: string[]; denied?: Record<string, string> };
   type Summary = { _perm: Perm; requests: { id: string; _perm: Perm }[] };
 
   it("says what each caller may do in payouts", async () => {
@@ -296,6 +346,51 @@ describe("_perm", () => {
   });
 });
 
+describe("chat and scripts stay inside the caller's projects", () => {
+  beforeAll(async () => {
+    const { db } = handle;
+    await db.insert(channels).values({
+      id: "channel-other",
+      workspaceId: "a",
+      kind: "project",
+      name: "elsewhere",
+      projectId: "project-other",
+    });
+    await db.insert(scripts).values({
+      id: "script-other",
+      workspaceId: "a",
+      title: "Elsewhere",
+      visibility: "project",
+      projectId: "project-other",
+    });
+  });
+
+  it("hides another project's channel and script from an editor who is not on it", async () => {
+    const ids = async (who: Who, url: string, key: "channels" | "scripts") =>
+      (await read<Record<string, { id: string }[]>>(who, url))[key]!.map((row) => row.id);
+    for (const who of ["editor", "tasked", "outsider"] as const) {
+      expect(await ids(who, "/channels", "channels")).not.toContain("channel-other");
+      expect(await ids(who, "/scripts", "scripts")).not.toContain("script-other");
+      expect((await as(who, "GET", "/channels/channel-other/messages")).statusCode).toBe(403);
+      expect((await as(who, "GET", "/scripts/script-other")).statusCode).toBe(403);
+    }
+    expect(await ids("pm", "/channels", "channels")).toContain("channel-other");
+    expect(await ids("pm", "/scripts", "scripts")).toContain("script-other");
+  });
+
+  it("says what each caller may do", async () => {
+    const perm = async (who: Who, url: string) => (await read<{ _perm: Perm }>(who, url))._perm;
+    expect((await perm("editor", "/channels")).actions).toContain("send_message");
+    expect((await perm("editor", "/channels")).actions).not.toContain("manage_channels");
+    expect((await perm("scriptwriter", "/scripts")).actions).toContain("write_script");
+    expect((await perm("scriptwriter", "/scripts/script-a")).actions).not.toContain("approve_script");
+    expect((await perm("editor", "/guides")).actions).not.toContain("manage_guides");
+    expect((await perm("pm", "/library")).actions).toContain("manage_library");
+    await lock();
+    expect((await perm("owner", "/library")).denied).toMatchObject({ manage_library: "read_only" });
+  });
+});
+
 describe("page cost", () => {
   it("asks the database as often for fifty rows as for one", async () => {
     const { db } = handle;
@@ -323,6 +418,21 @@ describe("page cost", () => {
         });
         await db.insert(users).values({ id, name: `Editor ${n}`, email: `${id}@starship.test` });
         await db.insert(workspaceMembers).values({ id, workspaceId: "a", userId: id, role: "editor" });
+        await db.insert(channels).values([
+          { id: `dm-${n}`, workspaceId: "a", kind: "dm", name: `Nimbus dm ${n}` },
+          { id: `room-${n}`, workspaceId: "a", kind: "project", name: `Nimbus room ${n}`, projectId: id },
+        ]);
+        await db.insert(channelMembers).values({ id, workspaceId: "a", channelId: `dm-${n}`, userId: userIds.editor });
+        await db.insert(projectMemberAssignments).values({ id, workspaceId: "a", projectId: id, memberId: "m-editor" });
+        await db.insert(scripts).values({ id, workspaceId: "a", projectId: id, title: `Nimbus ${n}`, visibility: "project" });
+        await db.insert(studioGuides).values({ id, workspaceId: "a", title: `Nimbus ${n}` });
+        await db.insert(workspaceResources).values({
+          id,
+          workspaceId: "a",
+          title: `Nimbus ${n}`,
+          fileName: "a.cube",
+          url: "https://x.test/a.cube",
+        });
         await db.insert(payoutRequests).values({
           id,
           workspaceId: "a",
@@ -338,6 +448,10 @@ describe("page cost", () => {
       ["client", "/search?q=Nimbus&limit=50"],
       ["owner", "/payouts/summary"],
       ["owner", "/members"],
+      ["editor", "/channels"],
+      ["editor", "/scripts"],
+      ["editor", "/guides"],
+      ["editor", "/library"],
     ];
     const measure = async () => {
       const counts: number[] = [];

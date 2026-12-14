@@ -9,7 +9,7 @@ import {
   SearchIcon,
   Trash2Icon,
 } from "lucide-react";
-import { canManageLibrary, RESOURCE_CATEGORIES } from "@repo/shared";
+import { RESOURCE_CATEGORIES } from "@repo/shared";
 import {
   Badge,
   Button,
@@ -22,8 +22,8 @@ import {
   toast,
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
-import { useWorkspaceSession } from "@/components/providers";
-import { api, ApiClientError } from "@/lib/api-client";
+import { api, ApiClientError, type Perm } from "@/lib/api-client";
+import { locked, offers } from "@/lib/perm";
 
 type ResourceRow = Awaited<
   ReturnType<typeof api.listLibraryResources>
@@ -40,11 +40,11 @@ const CATEGORY_LABELS: Record<string, string> = {
 };
 
 export default function LibraryPage() {
-  const sessionCtx = useWorkspaceSession();
   const [resources, setResources] = React.useState<ResourceRow[]>([]);
   const [category, setCategory] = React.useState<string>("all");
   const [search, setSearch] = React.useState("");
   const [loading, setLoading] = React.useState(true);
+  const [perm, setPerm] = React.useState<Perm>();
 
   const [addOpen, setAddOpen] = React.useState(false);
   const [title, setTitle] = React.useState("");
@@ -56,6 +56,7 @@ export default function LibraryPage() {
   const loadResources = React.useCallback(async () => {
     const res = await api.listLibraryResources();
     setResources(res.resources);
+    setPerm(res._perm);
   }, []);
 
   React.useEffect(() => {
@@ -64,6 +65,7 @@ export default function LibraryPage() {
       try {
         const res = await api.listLibraryResources();
         if (active) setResources(res.resources);
+        if (active) setPerm(res._perm);
       } catch (err) {
         if (active) {
           toast.error(err instanceof ApiClientError ? err.message : "Could not load library.");
@@ -77,9 +79,7 @@ export default function LibraryPage() {
     };
   }, []);
 
-  const role = sessionCtx?.currentWorkspace?.actor.role ?? null;
-  const isPlatformAdmin = Boolean(sessionCtx?.currentWorkspace?.actor.isPlatformAdmin);
-  const canManage = canManageLibrary(role, isPlatformAdmin);
+  const canManage = offers(perm, "manage_library");
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -133,7 +133,12 @@ export default function LibraryPage() {
       pageTitle="Resource Library"
       headerActions={
         canManage ? (
-          <Button variant="brand" size="sm" onClick={() => setAddOpen(true)}>
+          <Button
+            variant="brand"
+            size="sm"
+            disabled={locked(perm, "manage_library")}
+            onClick={() => setAddOpen(true)}
+          >
             <PlusIcon className="size-4" />
             <span>Add resource</span>
           </Button>
@@ -261,6 +266,7 @@ export default function LibraryPage() {
                         size="icon-sm"
                         variant="ghost"
                         aria-label="Delete resource"
+                        disabled={locked(perm, "manage_library")}
                         onClick={() => void handleDelete(res.id)}
                       >
                         <Trash2Icon className="size-3.5" />

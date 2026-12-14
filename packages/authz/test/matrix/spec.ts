@@ -552,6 +552,12 @@ export const WORKSPACE_RULES = {
   save_dashboard: STAFF,
   manage_library: MANAGERS,
   manage_guides: MANAGERS,
+  send_message: STAFF,
+  manage_channels: MANAGERS,
+  moderate_messages: MANAGERS,
+  comment_script: STAFF,
+  write_script: ["owner", "pm", "scriptwriter"],
+  approve_script: MANAGERS,
 } as const satisfies Record<string, readonly Profile[]>;
 
 export function expectedWorkspace(

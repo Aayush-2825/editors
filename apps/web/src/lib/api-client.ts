@@ -1461,6 +1461,7 @@ export const api = {
   // Phase 5: Realtime Chat, Notifications & Postgres FTS
   listChannels: (slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       channels: Array<{
         id: string;
         kind: "workspace" | "project" | "dm";
@@ -1688,6 +1689,7 @@ export const api = {
   // Phase 6: Collaborative Scripting & Idea Conversion
   listScripts: (slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       scripts: Array<{
         id: string;
         title: string;
@@ -1723,6 +1725,7 @@ export const api = {
     }),
   getScript: (scriptId: string, slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       script: {
         id: string;
         title: string;
@@ -1936,6 +1939,7 @@ export const api = {
     }>("/api/v1/platform/billing"),
   listLibraryResources: (slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       resources: Array<{
         id: string;
         title: string;
@@ -1970,6 +1974,7 @@ export const api = {
     ),
   listStudioGuides: (slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       guides: Array<{
         id: string;
         title: string;

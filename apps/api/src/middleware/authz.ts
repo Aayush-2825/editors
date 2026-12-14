@@ -6,6 +6,7 @@
  */
 import type { AppAuth } from "@repo/auth";
 import {
+  actorUserId,
   allowedActions,
   anonymousGuest,
   authorize,
@@ -13,6 +14,7 @@ import {
   loadActor,
   loadGuestActor,
   loadPolicyContext,
+  toPerm,
   type Action,
   type Actor,
   type AllowedActions,
@@ -141,6 +143,35 @@ export function requireRequestAuthz(deps: AuthzDeps, request: FastifyRequest): P
     }
     return bind(repo, actor, { user, tenant });
   });
+}
+
+/**
+ * A signed-in member's route whose decision is about the workspace itself:
+ * throws unless `action` is allowed. `_perm` lists what else they may do.
+ */
+export async function requireWorkspaceAuthz(
+  deps: AuthzDeps,
+  request: FastifyRequest,
+  action: ResourceAction<"workspace">,
+) {
+  const authz = await requireRequestAuthz(deps, request);
+  const { repo } = authz;
+  const ref = { kind: "workspace", id: repo.workspaceId } as const;
+  const policy = await authz.authorize(ref, action);
+  const { actor } = authz;
+  if (actor.kind !== "member") {
+    throw new ApiHttpError(403, "FORBIDDEN", MESSAGES[403]);
+  }
+  return {
+    repo,
+    workspaceId: repo.workspaceId,
+    userId: actorUserId(actor)!,
+    role: actor.role,
+    name: authz.signedIn!.user.name,
+    /** Throws unless this further action is allowed too. */
+    require: (other: ResourceAction<"workspace">) => authz.assert(policy, ref, other),
+    _perm: toPerm(authz.allowedActions(policy, ref)),
+  };
 }
 
 /**

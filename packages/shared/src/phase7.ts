@@ -122,36 +122,6 @@ export const billingWebhookSchema = z.object({
   currency: z.string().trim().min(3).max(8).optional(),
 });
 
-export function canManageBilling(
-  role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
-): boolean {
-  return isPlatformAdmin || role === "agency_owner";
-}
-
-export function canManageLibrary(
-  role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
-): boolean {
-  return isPlatformAdmin || role === "agency_owner" || role === "project_manager";
-}
-
-export function canAuthorGuides(
-  role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
-): boolean {
-  return isPlatformAdmin || role === "agency_owner" || role === "project_manager";
-}
-
-export function canClaimProject(
-  role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
-): boolean {
-  return (
-    isPlatformAdmin ||
-    role === "agency_owner" ||
-    role === "project_manager" ||
-    role === "editor" ||
-    role === "scriptwriter"
-  );
+export function canManageBilling(role: WorkspaceRole | null | undefined): boolean {
+  return role === "agency_owner";
 }
