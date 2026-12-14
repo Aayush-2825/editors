@@ -37,7 +37,8 @@ export function formatTaskDate(iso: string | null): string {
 export interface TaskKanbanBoardProps {
   board: KanbanBoardResponse;
   selectedTaskId?: string | null;
-  readOnly: boolean;
+  /** From the project's `_perm`; cards carry their own. */
+  canCreate?: boolean;
   showProjectName?: boolean;
   onSelectTask: (task: WorkspaceTaskRow) => void;
   onMoveTask: (taskId: string, targetStatusId: string) => Promise<void>;
@@ -47,7 +48,7 @@ export interface TaskKanbanBoardProps {
 export function TaskKanbanBoard({
   board,
   selectedTaskId,
-  readOnly,
+  canCreate = false,
   showProjectName = false,
   onSelectTask,
   onMoveTask,
@@ -108,7 +109,7 @@ export function TaskKanbanBoard({
                   value={col.totalCount}
                   className="text-xs text-muted-foreground"
                 />
-                {!readOnly && onAddInColumn ? (
+                {canCreate && onAddInColumn ? (
                   <button
                     type="button"
                     onClick={() => onAddInColumn(status.id)}
@@ -134,7 +135,7 @@ export function TaskKanbanBoard({
                     <button
                       key={task.id}
                       type="button"
-                      draggable={!readOnly}
+                      draggable={task._perm?.actions.includes("update") ?? false}
                       onDragStart={() => setDragTaskId(task.id)}
                       onDragEnd={() => {
                         setDragTaskId(null);
@@ -190,7 +191,7 @@ export function TaskKanbanBoard({
 export interface TaskListViewProps {
   tasks: WorkspaceTaskRow[];
   hasMore: boolean;
-  readOnly: boolean;
+  canCreate?: boolean;
   showProjectName?: boolean;
   onSelectTask: (task: WorkspaceTaskRow) => void;
   onLoadMore: () => Promise<void>;
@@ -200,7 +201,7 @@ export interface TaskListViewProps {
 export function TaskListView({
   tasks,
   hasMore,
-  readOnly,
+  canCreate = false,
   showProjectName = false,
   onSelectTask,
   onLoadMore,
@@ -218,7 +219,7 @@ export function TaskListView({
             Add a flat deliverable task to track deadlines and review status.
           </EmptyDescription>
         </EmptyHeader>
-        {!readOnly && onCreateClick ? (
+        {canCreate && onCreateClick ? (
           <Button className="min-h-11" onClick={onCreateClick}>
             New task
           </Button>

@@ -231,6 +231,7 @@ export interface WorkspacePortalResponse {
 }
 
 export interface WorkspaceProjectRow {
+  _perm?: Perm;
   id: string;
   workspaceId: string;
   clientId: string | null;
@@ -260,6 +261,7 @@ export interface WorkflowStatusRow {
 }
 
 export interface WorkspaceTaskRow {
+  _perm?: Perm;
   id: string;
   /** §6.6: sent back as `expectedRowVersion` on a state change. */
   rowVersion: number;
@@ -864,11 +866,11 @@ export const api = {
 
   // Phase 2: Projects, Workflow Statuses & Flat Tasks
   listProjects: (slug?: string | null) =>
-    apiRequest<{ projects: WorkspaceProjectRow[] }>("/api/v1/workspace/projects", {
+    apiRequest<{ projects: WorkspaceProjectRow[]; _perm?: Perm }>("/api/v1/workspace/projects", {
       workspaceSlug: slug,
     }),
   getProject: (projectId: string, slug?: string | null) =>
-    apiRequest<{ project: WorkspaceProjectRow; statuses: WorkflowStatusRow[] }>(
+    apiRequest<{ project: WorkspaceProjectRow; statuses: WorkflowStatusRow[]; _perm?: Perm }>(
       `/api/v1/workspace/projects/${encodeURIComponent(projectId)}`,
       { workspaceSlug: slug },
     ),

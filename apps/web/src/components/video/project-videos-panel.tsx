@@ -53,8 +53,6 @@ import {
 
 export interface ProjectVideosPanelProps {
   projectId: string;
-  readOnly: boolean;
-  canManageFolders?: boolean;
 }
 
 function formatSize(bytes: number): string {
@@ -64,11 +62,7 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function ProjectVideosPanel({
-  projectId,
-  readOnly,
-  canManageFolders = false,
-}: ProjectVideosPanelProps) {
+export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
   const [assets, setAssets] = React.useState<VideoAssetRow[]>([]);
   /** What the server says may be done in this project (Invariant 11). */
   const [projectActions, setProjectActions] = React.useState<string[]>([]);
@@ -106,7 +100,10 @@ export function ProjectVideosPanel({
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
-  const canUploadEdit = !readOnly && projectActions.includes("upload");
+  const canUploadEdit = projectActions.includes("upload");
+  const canCreateFolder = projectActions.includes("create_folder");
+  const canDeleteFolder = projectActions.includes("delete_folder");
+  const canShareFolder = projectActions.includes("share_link_create");
 
   const loadData = React.useCallback(async () => {
     try {
@@ -150,7 +147,7 @@ export function ProjectVideosPanel({
   const handleCreateFolder = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newFolderName.trim();
-    if (!trimmed || creatingFolder || readOnly) return;
+    if (!trimmed || creatingFolder) return;
     setCreatingFolder(true);
     try {
       const res = await api.createProjectFolder(projectId, trimmed);
@@ -483,7 +480,7 @@ export function ProjectVideosPanel({
                   {name}
                   <CountNumeral value={count} className="text-xs" />
                 </Button>
-                {canManageFolders && folderRow && !readOnly ? (
+                {canDeleteFolder && folderRow ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -501,7 +498,7 @@ export function ProjectVideosPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {filteredAssets.length > 0 ? (
+          {filteredAssets.some((a) => a.versions[0]?._perm?.actions.includes("download")) ? (
             <Button
               type="button"
               size="sm"
@@ -520,8 +517,7 @@ export function ProjectVideosPanel({
             </Button>
           ) : null}
 
-          {canManageFolders &&
-          !readOnly &&
+          {canShareFolder &&
           activeFolder !== "all" &&
           activeFolder !== "unfiled" ? (
             <Button
@@ -538,7 +534,7 @@ export function ProjectVideosPanel({
             </Button>
           ) : null}
 
-          {canManageFolders && !readOnly ? (
+          {canCreateFolder ? (
             <form onSubmit={handleCreateFolder} className="flex items-center gap-2">
               <Input
                 value={newFolderName}
@@ -669,10 +665,9 @@ export function ProjectVideosPanel({
             const latest = asset.versions[0];
             if (!latest) return null;
             const actions = asset._perm?.actions ?? [];
-            const canUploadNewVersion = !readOnly && actions.includes("upload");
-            const canDeleteAsset = !readOnly && actions.includes("delete_deliverable");
+            const canUploadNewVersion = actions.includes("upload");
+            const canDeleteAsset = actions.includes("delete_deliverable");
             const canDeleteLatestVersion =
-              !readOnly &&
               asset.versions.length > 1 &&
               (latest._perm?.actions.includes("delete_version") ?? false);
             return (
@@ -708,19 +703,21 @@ export function ProjectVideosPanel({
                     {formatSize(latest.fileSizeBytes)}
                   </span>
 
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      void handleDownloadVersion(latest.id);
-                    }}
-                  >
-                    <DownloadIcon className="size-3.5" />
-                    Download
-                  </Button>
+                  {latest._perm?.actions.includes("download") ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        void handleDownloadVersion(latest.id);
+                      }}
+                    >
+                      <DownloadIcon className="size-3.5" />
+                      Download
+                    </Button>
+                  ) : null}
 
-                  {canManageFolders && !readOnly && folderNames.length > 0 ? (
+                  {actions.includes("update") && folderNames.length > 0 ? (
                     <Select
                       value={asset.folderName ?? "unfiled"}
                       onValueChange={(val) => {
