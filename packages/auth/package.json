@@ -20,6 +20,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@repo/authz": "workspace:*",
     "@repo/db": "workspace:*",
     "@repo/shared": "workspace:*",
     "better-auth": "^1.7.29",

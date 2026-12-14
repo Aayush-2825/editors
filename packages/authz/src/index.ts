@@ -10,3 +10,9 @@ export { authorize } from "./authorize.js";
 export { allowedActions, toPerm, type AllowedActions } from "./allowed-actions.js";
 export { READ_ONLY_ALLOWED } from "./rules/read-only.js";
 export { inLinkScope } from "./rules/visibility.js";
+export {
+  PLATFORM_CONSOLE_CLASSES,
+  resolveActorClasses,
+  type LegacyTenantActor,
+  type ResourceActorClass,
+} from "./legacy.js";

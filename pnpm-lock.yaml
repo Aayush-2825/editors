@@ -294,6 +294,9 @@ importers:
 
   packages/auth:
     dependencies:
+      '@repo/authz':
+        specifier: workspace:*
+        version: link:../authz
       '@repo/db':
         specifier: workspace:*
         version: link:../db
