@@ -1,0 +1,178 @@
+/**
+ * Actions, resources and decisions (ARCHITECTURE §5.4, §5.10).
+ *
+ * Meanings that the tables leave implicit:
+ * - `view` includes reading comments; the projections filter them by audience.
+ * - `comment` posts a comment. On a version it is a top-level comment (staff
+ *   top-level comments are internal unless the author may `change_audience`,
+ *   D9); on a comment it is a reply, which inherits the parent's audience.
+ * - `comment_internal` posts an internal-audience comment.
+ */
+
+export const ACTIONS = [
+  "view",
+  "download",
+  "comment",
+  "comment_internal",
+  "resolve",
+  "change_audience",
+  "set_client_visible",
+  "upload",
+  "request_review_internal",
+  "request_review_client",
+  "cancel_request",
+  "amend_reviewers",
+  "approve",
+  "request_changes",
+  "deliver",
+  "reopen",
+  "archive",
+  "delete_deliverable",
+  "share_link_create",
+  "share_link_revoke",
+  "payout_settle",
+] as const;
+export type Action = (typeof ACTIONS)[number];
+
+export const RESOURCE_KINDS = [
+  "project",
+  "task",
+  "deliverable",
+  "version",
+  "comment",
+  "review_request",
+  "share_link",
+  "payout_request",
+] as const;
+export type ResourceKind = (typeof RESOURCE_KINDS)[number];
+
+export interface ResourceRef {
+  readonly kind: ResourceKind;
+  readonly id: string;
+}
+
+/** The actions that make sense on each resource; `allowedActions` walks these. */
+export const RESOURCE_ACTIONS = {
+  project: ["view", "upload", "share_link_create"],
+  task: ["view", "deliver", "reopen", "archive"],
+  deliverable: [
+    "view",
+    "upload",
+    "deliver",
+    "reopen",
+    "archive",
+    "delete_deliverable",
+    "share_link_create",
+  ],
+  version: [
+    "view",
+    "download",
+    "comment",
+    "comment_internal",
+    "resolve",
+    "set_client_visible",
+    "request_review_internal",
+    "request_review_client",
+    "cancel_request",
+    "amend_reviewers",
+    "approve",
+    "request_changes",
+  ],
+  comment: ["view", "comment", "resolve", "change_audience"],
+  review_request: ["view", "cancel_request", "amend_reviewers"],
+  share_link: ["view", "share_link_revoke"],
+  payout_request: ["view", "payout_settle"],
+} as const satisfies Record<ResourceKind, readonly Action[]>;
+
+export type ResourceAction<K extends ResourceKind> = (typeof RESOURCE_ACTIONS)[K][number];
+
+export const DENY_REASONS = [
+  "not_found",
+  "not_member",
+  "role",
+  "state",
+  "separation_of_duties",
+  "not_assigned_reviewer",
+  "visibility",
+  "read_only",
+  "link_permission",
+  "email_unverified",
+] as const;
+export type DenyReason = (typeof DENY_REASONS)[number];
+
+/**
+ * 404 hides that a resource exists from someone who may not see it; 403 tells
+ * someone who can see it that they may not act on it.
+ */
+export const DENY_STATUS = {
+  not_found: 404,
+  not_member: 404,
+  visibility: 404,
+  role: 403,
+  state: 403,
+  separation_of_duties: 403,
+  not_assigned_reviewer: 403,
+  read_only: 403,
+  link_permission: 403,
+  email_unverified: 403,
+} as const satisfies Record<DenyReason, 403 | 404>;
+
+/**
+ * Domain error codes a `state` denial can carry. `INVALID_TRANSITION` is the
+ * §4 code for a command the transition table does not allow from this state;
+ * `DELIVERABLE_DELIVERED` is D7's refusal of uploads to a delivered
+ * deliverable (thrown by the upload command from A7).
+ */
+export const STATE_DENY_CODES = ["INVALID_TRANSITION", "DELIVERABLE_DELIVERED"] as const;
+export type StateDenyCode = (typeof STATE_DENY_CODES)[number];
+
+export type Denial = {
+  readonly allow: false;
+  readonly status: 403 | 404;
+  readonly reason: DenyReason;
+  /** Only on `state` denials that have a domain error code; the HTTP answer is then 409. */
+  readonly code?: StateDenyCode;
+};
+
+export type Decision = { readonly allow: true } | Denial;
+
+export const ALLOW: Decision = Object.freeze({ allow: true });
+
+export function deny(reason: DenyReason): Denial;
+export function deny(reason: "state", code: StateDenyCode | undefined): Denial;
+export function deny(reason: DenyReason, code?: StateDenyCode): Denial {
+  return code === undefined
+    ? { allow: false, status: DENY_STATUS[reason], reason }
+    : { allow: false, status: DENY_STATUS[reason], reason, code };
+}
+
+/**
+ * The HTTP answer for a denial (§5.4 error mapping): a `state` denial with a
+ * domain code answers `409` with that code; every other denial answers its
+ * `status` (404 or 403) with `NOT_FOUND` or `FORBIDDEN`. The `reason` goes in
+ * the body either way. `_perm` still shows a `state` denial as disabled.
+ */
+export function httpDenial(denial: Denial): {
+  readonly status: 403 | 404 | 409;
+  readonly code: string;
+  readonly reason: DenyReason;
+} {
+  if (denial.reason === "state" && denial.code !== undefined) {
+    return { status: 409, code: denial.code, reason: denial.reason };
+  }
+  return {
+    status: denial.status,
+    code: denial.status === 404 ? "NOT_FOUND" : "FORBIDDEN",
+    reason: denial.reason,
+  };
+}
+
+/** Reasons the UI shows as a disabled control with a tooltip; every other denial hides the control. */
+export const DISABLED_WITH_TOOLTIP: readonly DenyReason[] = ["state", "read_only"];
+
+/** `_perm` on every resource the API returns (§5.10, exact shape). */
+export type Perm<A extends string> = {
+  actions: A[];
+  denied?: Partial<Record<A, DenyReason>>;
+  rowVersion: number;
+};

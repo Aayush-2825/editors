@@ -29,6 +29,13 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 - A8 also: replace the existing `outbox_events` and port `scripts.ts`.
 - Until A6/A8 land, task moves create **no** earnings (the old drag-to-approved accrual violates D6); say so in the A3 PR.
 
+**A5 decisions**
+- A5 ships as A5.1 (`@repo/authz` core, pure), A5.2 (`loadPolicyContext`, projections, query-count proof), A5.3a (middleware, D17 lockout, platform billing endpoints under `/api/v1/platform/workspaces/:id/billing/*`) and A5.3b (route-by-route swap to `authorize`, web `_perm`, removal of the old role checks).
+- A5 increments `permission_epoch` on member removal, role change, and project assignment or client grant removal. It does not change reviewer seats or sockets.
+- A6 also: mark reviewer seats `ineligible` when a member or client grant is removed or a role change means the user can no longer decide; ALL-rule requests recompute over eligible reviewers, and the PM is notified when none remain (§4.2, §5.8).
+- A8 also: evict realtime sockets when the epoch moves (member removed → that user's sockets in the workspace; assignment or grant removed → the project rooms), on all instances (§5.8).
+- B2 also: cursor pagination on list endpoints. A5 proves a constant query count for whole lists (1 vs 50 rows) without pagination.
+
 **Exit criteria 4.5A:** API-level Playwright/Vitest run of §12.1 steps 1–12 passes with seeded users, using only HTTP (no UI), plus the §12.2 matrix subset (permissions, tenant fuzz, concurrency, idempotency, relay).
 
 ---

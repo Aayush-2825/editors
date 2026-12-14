@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./authz": "./authz.mjs",
     "./base": "./base.mjs",
     "./domain": "./domain.mjs",
     "./next": "./next.mjs",

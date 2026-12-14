@@ -58,7 +58,7 @@ describe("transition tables", () => {
         "open -> cancelled : cancel [owner,pm,requester]",
         "open -> superseded : supersede [system]",
         "open -> expired : expire [system]",
-        "open -> open : amend_reviewers [pm,requester]",
+        "open -> open : amend_reviewers [owner,pm,requester]",
       ]),
     );
   });

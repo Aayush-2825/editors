@@ -103,3 +103,32 @@ test("frontend: @repo/domain is server-only", async () => {
   const ui = path.join(packages, "ui");
   assert.equal((await restrictedIn(ui, "src/example.ts", use("taskMachine", "@repo/domain"))).length, 1);
 });
+
+test("authz: rules are pure, loaders read only the scoped repository", async () => {
+  const authz = path.join(packages, "authz");
+  for (const [name, from] of [
+    ["createRepository", "@repo/db"],
+    ["eq", "drizzle-orm"],
+    ["auth", "@repo/auth"],
+    ["readFile", "node:fs"],
+  ]) {
+    const messages = await restrictedIn(authz, "src/authorize.ts", use(name, from));
+    assert.equal(messages.length, 1, `${name} from ${from}`);
+  }
+  assert.deepEqual(await restrictedIn(authz, "src/load/example.ts", use("createRepository", "@repo/db")), []);
+  for (const [name, from] of [
+    ["eq", "drizzle-orm"],
+    ["createDb", "@repo/db/testing"],
+    ["createGlobalRepo", "@repo/db/global"],
+  ]) {
+    const messages = await restrictedIn(authz, "src/load/example.ts", use(name, from));
+    assert.equal(messages.length, 1, `${name} from ${from}`);
+  }
+});
+
+test("frontend: @repo/authz is server-only", async () => {
+  const web = path.join(apps, "web");
+  assert.equal((await restrictedIn(web, "src/example.ts", use("authorize", "@repo/authz"))).length, 1);
+  const ui = path.join(packages, "ui");
+  assert.equal((await restrictedIn(ui, "src/example.ts", use("authorize", "@repo/authz"))).length, 1);
+});

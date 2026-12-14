@@ -59,7 +59,7 @@
 | D4 | Blocking QC | **Nothing blocks in Phase 4.5** (QC is not built yet). When QC ships (Review Pro): resolution & aspect-ratio mismatches block *Request review*; everything else warns. QC profile is versioned. |
 | D5 | Share-link watermarks | **Opt-in per link, default ON for Presentation links.** Ships with Review Pro, not 4.5. Marketed as a deterrent/accountability overlay, never as DRM. |
 | D6 | Payout liability trigger | Ledger credit accrues when a Review Request flagged `is_final = true` completes **approved**. Client-stage requests are final. Internal requests are final only if the PM marks "Final approval — no client review". **One earning per deliverable:** payee = `deliverables.payable_editor_id` (set at deliverable creation to the task assignee if the task has one, else the uploader when that user is an editor; PM/owner may change it before final approval; if still null at final approval, no earning accrues and the PM gets an Inbox item to set it, after which accrual is triggered). Later approvals of newer versions never pay again; paid revision work is a manual `adjustment` ledger entry by the owner. **`rate_mode` is kept**: `per_deliverable` (the rule above; replaces `per_approved_clip`), `per_task` (one earning per `(task, editor)` created when the system moves the task to `approved`), `fixed_project` (no automatic accrual; the owner records entries manually). Ledger unique indexes are partial per mode. |
-| D7 | New version while a request is open | Allowed. When the new version reaches `processing_status = ready` (**not** at upload completion), in that same transaction the open request on the previous current version is closed `superseded`. If transcode fails nothing is superseded and the previous review continues. Comments and decisions are preserved. Uploads to a `delivered` deliverable are refused (`409 DELIVERABLE_DELIVERED`) until a PM/owner reopens it. |
+| D7 | New version while a request is open | Allowed. When the new version reaches `processing_status = ready` (**not** at upload completion), in that same transaction the open request on the previous current version is closed `superseded`. If transcode fails nothing is superseded and the previous review continues. Comments and decisions are preserved. Uploads to a `delivered` deliverable are refused (`409 DELIVERABLE_DELIVERED`) until a PM/owner reopens it: `authorize` denies `upload` with reason `state` and code `DELIVERABLE_DELIVERED` (HTTP 409 per §5.4), and `_perm` shows the upload disabled. |
 | D8 | Old comments on new versions | Never moved or re-timed. (A linked carry-over checklist is a Review Pro feature.) |
 | D9 | Comment audience defaults | Staff top-level comments: **internal**. Client/guest comments: **client**. Replies inherit the parent's audience. Only PM/owner can change audience. |
 | D10 | Guest reviewer identity | Guests may comment with name + email. Guests may **decide** only after verifying their email by 6-digit OTP, and only if that email is an assigned reviewer on the open client-stage request. |
@@ -124,7 +124,7 @@ Rules: a version can enter `in_review` only if `processing_status = ready`. A no
 | ANY | First `approve` → request `approved`. First `request_changes` → request `changes_requested`. |
 | ALL | Every assigned reviewer must `approve` → `approved`. Any `request_changes` → `changes_requested` immediately. |
 | Reviewer removed from project/grant | Their assignment becomes `ineligible`; for ALL, request recomputes over eligible reviewers; if none remain → PM notified, request stays open. |
-| Add reviewer after creation | Explicit `amend_reviewers` command by requester/PM; audited. |
+| Add reviewer after creation | Explicit `amend_reviewers` command by the requester, a PM or an owner; audited. |
 | Expiry | Optional `expires_at`; worker transitions to `expired`, version back to `draft`. |
 | One open request per version | Partial unique index `(version_id) WHERE status = 'open'`. |
 | Stage | `internal` or `client`. Client stage requires (if D2) a completed internal request on the same version, i.e. version `internal_approved` (or `draft` only when `requireInternalReview` is off). |
@@ -179,7 +179,7 @@ type Actor =
   | { kind: 'platform_admin'; userId: string; supportGrantId?: string } // no tenant data without an active, consented, read-only support grant
   | { kind: 'system'; service: 'worker'|'relay'|'billing'; workspaceId: string; reason: string };
 ```
-Project membership and client grants are **loaded**, not embedded (they change). Clients remain Better Auth organization members with role `client_reviewer` (existing model); `loadActor` maps them to `kind:'client'` and loads their `client_project_access` grants. `epoch` = `workspace_members.permission_epoch` (§5.8).
+Project membership, assigned task ids and client grants are **loaded**, not embedded (they change). Clients remain Better Auth organization members with role `client_reviewer` (existing model); `loadActor` maps them to `kind:'client'` and loads their `client_project_access` grants. `epoch` = `workspace_members.permission_epoch` (§5.8).
 
 ### 5.3 Tenant isolation in Phase 4.5 (RLS deferred to Gate 3)
 
@@ -198,12 +198,15 @@ loadPolicyContext(actor, refs: { projectIds?, taskIds?, deliverableIds?, version
 authorize(ctx: PolicyContext, resource: ResourceRef, action: Action): Decision          // pure
 allowedActions(ctx: PolicyContext, resource: ResourceRef): { actions: Action[]; denied: Partial<Record<Action, DenyReason>> } // pure
 
-type Decision = { allow: true } | { allow: false; status: 403 | 404; reason: DenyReason };
+type Decision = { allow: true } | { allow: false; status: 403 | 404; reason: DenyReason; code?: StateDenyCode };
+type StateDenyCode = 'INVALID_TRANSITION' | 'DELIVERABLE_DELIVERED';   // domain error codes a `state` denial may carry
 type DenyReason = 'not_found' | 'not_member' | 'role' | 'state' | 'separation_of_duties'
                 | 'not_assigned_reviewer' | 'visibility' | 'read_only' | 'link_permission' | 'email_unverified';
 ```
 
-**No N+1:** `loadPolicyContext` runs a fixed number of queries regardless of list size (≤ 6): actor memberships/grants (once per request, cached on the request), resources by id list, open review requests + reviewer rows for `versionIds`, task assignees, share-link scope. List endpoints call it **once per page**. A test asserts query count is constant for page sizes 1 and 50.
+**Error mapping:** `not_found`, `not_member` and `visibility` answer **404**; `role`, `state`, `separation_of_duties`, `not_assigned_reviewer`, `read_only`, `link_permission` and `email_unverified` answer **403**. A `state` denial that carries a domain error `code` answers **409** with that code instead (for example `INVALID_TRANSITION` for a command the transition table does not allow from the current state, `DELIVERABLE_DELIVERED` for D7); `state` denials without a code stay 403. `allowedActions` reports the same `state` reason either way, so the UI shows the action disabled. `@repo/authz` exports `httpDenial(decision)` for this mapping.
+
+**No N+1:** `loadPolicyContext` runs a fixed number of queries regardless of list size (≤ 6): actor memberships/grants, including project assignments and the ids (and projects) of tasks assigned to the actor (once per request, cached on the request), resources by id list, open review requests + reviewer rows for `versionIds`, task assignees, share-link scope. List endpoints call it **once per page**. A test asserts query count is constant for page sizes 1 and 50.
 
 ### 5.5 Separation of duties (enforced in `authorize`, tested in matrix)
 
@@ -225,10 +228,15 @@ type DenyReason = 'not_found' | 'not_member' | 'role' | 'state' | 'separation_of
 | Resolve comment | ✅ | ✅ | ❌ | own only | ❌ |
 | Request review (internal) | ✅ | ✅ own uploads / assigned task | ❌ | ❌ | ❌ |
 | Request review (client) | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Decide | ✅ if assigned reviewer & not uploader | ❌ | ❌ | ✅ if assigned reviewer | ✅ if link `can_approve` **and** verified email is an assigned reviewer |
+| Decide | ✅ if assigned reviewer & not uploader | ❌ | ❌ | ✅ if assigned reviewer on a client-stage request | ✅ if link `can_approve` **and** verified email is an assigned reviewer on a client-stage request |
 | Share link create/revoke | ✅ | ❌ | ❌ | ❌ | ❌ |
 
 Link permissions are a ceiling; they never grant more than the request assignment.
+
+**Scope and stage notes (A5.1):**
+- *Assigned project* means a `project_member_assignments` row for the project (any folder). Owners and PMs are workspace-wide.
+- Task assignment is **task-scoped**: an editor or scriptwriter assigned a task, without project membership, may view that task's project (the project itself) and the task, and may see and act on (upload, `request_review_*`, comment, …) only the deliverables under tasks assigned to them. Other deliverables, tasks and comments in the project answer 404; creating a new deliverable in the project needs project membership.
+- Clients, like guests, decide only on **client-stage** requests; an internal-stage request is invisible to them (404).
 
 ### 5.7 Read-only workspace (billing lock)
 
@@ -265,7 +273,7 @@ type Perm<A extends string> = {
   rowVersion: number;                             // echo back on the command for optimistic locking
 };
 
-// Example: GET /versions/{id}  (as PM who is an assigned reviewer, not uploader)
+// Example: GET /versions/{id}  (as PM who is an assigned reviewer, not uploader; workspace active)
 {
   "id": "6b1c…",
   "deliverableId": "a91e…",
@@ -274,11 +282,14 @@ type Perm<A extends string> = {
   "reviewStatus": "in_review",
   "openRequest": { "id": "rr_…", "stage": "internal", "rule": "any", "isFinal": false, "dueAt": "…",
                    "reviewers": [{ "kind": "user", "name": "Priya", "role": "project_manager", "state": "pending" }] },
-  "_perm": { "actions": ["view","comment","comment_internal","resolve","approve","request_changes","download"],
+  "_perm": { "actions": ["view","download","comment","comment_internal","resolve","set_client_visible",
+                         "cancel_request","amend_reviewers","approve","request_changes"],
+             "denied": { "request_review_internal": "state", "request_review_client": "state" },
              "rowVersion": 7 }
 }
-// Same version as the editor who uploaded it:
-"_perm": { "actions": ["view","comment","comment_internal","resolve","download","cancel_request"], "rowVersion": 7 }
+// Same version as the editor who uploaded it and requested the review:
+"_perm": { "actions": ["view","download","comment","comment_internal","resolve","cancel_request","amend_reviewers"],
+           "denied": { "request_review_internal": "state" }, "rowVersion": 7 }
 ```
 
 Rule: hide actions not in `actions`; show disabled-with-tooltip only for reasons `state` and `read_only`.
@@ -798,6 +809,7 @@ Generated permission matrix (roles × actions × states) · tenant fuzz (cross-w
 ---
 
 ## Changelog
+- **v1.3, A5.1 review:** §5.10 examples follow the transition tables (PM may cancel, amend reviewers and set client visibility; the requester may amend reviewers); clients decide on and see client-stage requests only (§5.6); `state` denials may carry a domain code and then answer 409 (§5.4 error mapping, D7); `amend_reviewers` by requester, PM or owner (§4.2); task assignment is task-scoped and the loader loads assigned task ids (§5.2, §5.4, §5.6).
 - **v1.3:** resolved the agent's pre-flight questions: client-stage cancel returns to `internal_approved`; `changes_requested` is a dead end for that version; task recompute no longer re-enters `changes_requested`; status-row selection; `delivered_at`; D17 (platform admin locked out of tenant routes), D18 (text UUID ids); `rate_mode` handling; scoped-repository injection and allowed helpers; comments author columns; reviewer_id wording; workspace-prefixed object keys; DB roles scheduled in A4; BlockNote 0.57.1 kept as legacy; billing states match code.
 - **v1.2:** added `internal_approved` review status (internal→client path no longer deadlocks); supersede moved to version-ready; task `recomputeTaskStatus` and reopen transitions; one earning per deliverable with defined payee; Uppy 6 `signRequest` protocol rewritten with HeadObject finalization; composite FK additions (§7.2b); bigint outbox id + partial index; `last_seq` only for snapshots; idempotency in-progress claims; editor client-audience comments limited to replies; role-downgrade reviewer ineligibility; per-link guest cookies; tombstone projection rule; playback authorization (§9.4); layout `@theme` tokens; VFR detection/clamp; Chromium-only CI timing test; BlockNote not installed before Phase 6; reduced screenshot requirement.
 - **v1.1:** locked decisions D1–D16, 4.5A/4.5B split, scoped repository (RLS deferred), outbox split, schema, UI guardrails.

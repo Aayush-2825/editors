@@ -1,0 +1,117 @@
+import { ALLOW, deny, type Decision } from "../actions.js";
+import { isManager, type ClientActor, type GuestActor, type MemberActor } from "../actor.js";
+import type { DeliverableFacts, PolicyContext, ShareLinkFacts } from "../policy-context.js";
+import type { Target } from "./target.js";
+
+/**
+ * May the actor see this resource at all? Runs before any action rule, so a
+ * resource the actor may not see answers 404 whatever the action.
+ *
+ * - Platform admins see no tenant resource (D17).
+ * - Owners and PMs see the whole workspace; editors and scriptwriters see the
+ *   projects they belong to (§5.6 "assigned project").
+ * - Clients see granted projects of their own client, and only client-visible
+ *   versions and client-audience comments (Invariant 13, §5.9).
+ * - Guests see what is in their active link's scope, with the client rules.
+ */
+export function visibility(ctx: PolicyContext, target: Target): Decision {
+  const { actor } = ctx;
+  switch (actor.kind) {
+    case "system":
+      // System commands skip user authorization (§5.1); asking here is a bug.
+      return deny("role");
+    case "platform_admin":
+      return deny("not_member");
+    default:
+      break;
+  }
+  if (actor.workspaceId !== ctx.workspace.id) return deny("not_found");
+  if (target.version?.processingStatus === "trashed") return deny("not_found");
+
+  switch (actor.kind) {
+    case "member":
+      return memberVisibility(ctx, actor, target);
+    case "client":
+      return clientVisibility(ctx, actor, target);
+    case "guest":
+      return guestVisibility(ctx, actor, target);
+  }
+}
+
+function memberVisibility(ctx: PolicyContext, actor: MemberActor, target: Target): Decision {
+  if (target.payout) {
+    if (isManager(actor)) return ALLOW;
+    return actor.role === "editor" && target.payout.requesterId === actor.userId
+      ? ALLOW
+      : deny("visibility");
+  }
+  if (isManager(actor) || ctx.memberProjectIds === null) return ALLOW;
+  if (target.project && ctx.memberProjectIds.has(target.project.id)) return ALLOW;
+  return taskScoped(ctx, target) ? ALLOW : deny("not_member");
+}
+
+/**
+ * An editor or scriptwriter assigned a task, without project membership,
+ * sees that task's project (the project itself, not its other content), the
+ * task, and the deliverables under it with their versions, requests and
+ * comments. Share links are visible when they share one of those deliverables.
+ */
+function taskScoped(ctx: PolicyContext, target: Target): boolean {
+  switch (target.ref.kind) {
+    case "project":
+      return target.project !== undefined && ctx.taskProjectIds.has(target.project.id);
+    case "task":
+      return target.task !== undefined && ctx.assignedTaskIds.has(target.task.id);
+    default: {
+      const taskId = target.deliverable?.taskId ?? null;
+      return taskId !== null && ctx.assignedTaskIds.has(taskId);
+    }
+  }
+}
+
+function clientVisibility(ctx: PolicyContext, actor: ClientActor, target: Target): Decision {
+  const kind = target.ref.kind;
+  if (kind === "task" || kind === "payout_request" || kind === "share_link") return deny("visibility");
+  const { project } = target;
+  if (!project || ctx.memberProjectIds === null || !ctx.memberProjectIds.has(project.id)) {
+    return deny("not_member");
+  }
+  if (project.clientId !== null && project.clientId !== actor.clientId) return deny("not_member");
+  return clientContentVisibility(target);
+}
+
+function guestVisibility(ctx: PolicyContext, actor: GuestActor, target: Target): Decision {
+  const link = ctx.shareLinks.get(actor.shareLinkId);
+  if (!link || link.status !== "active") return deny("not_found");
+  const kind = target.ref.kind;
+  if (kind === "task" || kind === "payout_request") return deny("visibility");
+  if (kind === "share_link") return target.shareLink?.id === link.id ? ALLOW : deny("not_found");
+  if (kind === "project") {
+    return target.project && link.projectId === target.project.id ? ALLOW : deny("visibility");
+  }
+  if (!target.deliverable || !inLinkScope(link, target.deliverable)) return deny("visibility");
+  return clientContentVisibility(target);
+}
+
+/** The client-visible slice of a deliverable, version, request or comment. */
+function clientContentVisibility(target: Target): Decision {
+  if (target.deliverable && !target.deliverable.hasClientVisibleVersion) return deny("visibility");
+  if (target.version && !target.version.isClientVisible) return deny("visibility");
+  if (target.ref.kind === "review_request" && target.request?.stage !== "client") {
+    return deny("visibility");
+  }
+  if (target.comment && target.comment.audience !== "client") return deny("visibility");
+  return ALLOW;
+}
+
+/** Is a deliverable inside a share link's scope (deliverable, folder or project)? */
+export function inLinkScope(link: ShareLinkFacts, deliverable: DeliverableFacts): boolean {
+  switch (link.scopeType) {
+    case "deliverable":
+      return link.deliverableId === deliverable.id;
+    case "project":
+      return link.projectId === deliverable.projectId;
+    case "folder":
+      return link.projectId === deliverable.projectId && link.folderName === deliverable.folderName;
+  }
+}
