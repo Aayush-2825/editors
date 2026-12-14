@@ -112,6 +112,8 @@ describe("portal", () => {
     api.getMe.mockResolvedValue({ user: { name: "Nadia", email: "n@x.test" } });
     render(<ClientPortalPage />);
     expect(await screen.findByText(label)).toBeDefined();
+    // Approved or not, the video can still be opened.
+    expect(screen.getAllByRole("link").some((a) => a.getAttribute("href") === "/portal/videos/v1")).toBe(true);
   });
 });
 

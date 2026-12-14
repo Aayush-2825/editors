@@ -135,13 +135,12 @@ export default function ClientPortalPage() {
 
       <div className="space-y-6">
         {(() => {
-          // Every shared video can be watched; only the client stage asks for a decision.
-          const open = portal.deliverables.filter(
-            (d) => d.currentVersion && d.status !== "approved" && d.status !== "delivered",
-          );
+          // Every shared video stays watchable; only the client stage asks for a decision.
+          const shared = portal.deliverables.filter((d) => d.currentVersion);
+          const open = shared.filter((d) => d.status !== "approved" && d.status !== "delivered");
           const featured = open.find((d) => d.status === "awaiting_review") ?? open[0] ?? null;
           const awaiting = featured?.status === "awaiting_review";
-          const otherVideos = open.filter((d) => d !== featured);
+          const otherVideos = shared.filter((d) => d !== featured);
           const featuredProject = featured
             ? portal.projects.find((p) => p.id === featured.projectId)
             : null;
