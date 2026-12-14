@@ -24,6 +24,8 @@ export interface TaskInspectorPanelProps {
   statuses: WorkflowStatusRow[];
   members: WorkspaceMemberRow[];
   readOnly: boolean;
+  /** Naming an assignee grants access, so only owners and PMs may. */
+  canAssign: boolean;
   onClose: () => void;
   onUpdate: (
     taskId: string,
@@ -44,6 +46,7 @@ export function TaskInspectorPanel({
   statuses,
   members,
   readOnly,
+  canAssign,
   onClose,
   onUpdate,
   onDelete,
@@ -130,7 +133,7 @@ export function TaskInspectorPanel({
             <Label htmlFor="insp-assignee">Assignee</Label>
             <Select
               value={task.assigneeId ?? "unassigned"}
-              disabled={readOnly}
+              disabled={readOnly || !canAssign}
               onValueChange={(value) => {
                 void onUpdate(task.id, {
                   assigneeId: value === "unassigned" ? null : value,
