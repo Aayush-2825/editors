@@ -10,22 +10,14 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDb, type DbClientHandle } from "../src/client.js";
+import type { DbClientHandle } from "../src/client.js";
 import { MIGRATIONS_FOLDER } from "../src/maintenance.js";
+import { createTestDatabase, type TestDatabase } from "../src/test-databases.js";
 
-const serverUrl =
-  process.env.DATABASE_URL ??
-  "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
-const dbName = `codec_order_keys_test_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
-const dbUrl = (() => {
-  const url = new URL(serverUrl);
-  url.pathname = `/${dbName}`;
-  return url.toString();
-})();
 
 /** Enough tasks in one column to use the `a`, `b` and `c` key heads. */
 const TASKS = 4000;
-const admin = createDb(serverUrl, { max: 1 });
+let database: TestDatabase;
 let handle: DbClientHandle;
 let beforeFolder: string;
 
@@ -46,8 +38,8 @@ const query = async <Row>(text: string): Promise<Row[]> =>
   (await handle.pool.query(text)).rows as Row[];
 
 beforeAll(async () => {
-  await admin.pool.query(`CREATE DATABASE "${dbName}"`);
-  handle = createDb(dbUrl, { max: 1 });
+  database = await createTestDatabase("order_keys", { migrated: false });
+  handle = database.migrator;
   beforeFolder = await migrationsUpTo(10);
   await migrate(drizzle(handle.pool), { migrationsFolder: beforeFolder });
 
@@ -69,9 +61,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
-  await handle?.close();
-  await admin.pool.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
-  await admin.close();
+  await database?.drop();
   if (beforeFolder) await rm(beforeFolder, { recursive: true, force: true });
 });
 

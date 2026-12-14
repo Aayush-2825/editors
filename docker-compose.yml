@@ -12,10 +12,15 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres_dev_password_change_me}
       POSTGRES_DB: ${POSTGRES_DB:-agency_workspace}
+      # Role passwords for docker/postgres/01-roles.sql (new volumes only).
+      APP_MIGRATOR_PASSWORD: ${APP_MIGRATOR_PASSWORD:-}
+      APP_RUNTIME_PASSWORD: ${APP_RUNTIME_PASSWORD:-}
     ports:
       - "5432:5432"
     volumes:
       - pgdata_dev:/var/lib/postgresql/data
+      - ./docker/postgres/01-roles.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro
+      - ./docker/postgres/02-dev-createdb.sql:/docker-entrypoint-initdb.d/02-dev-createdb.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-agency_workspace}"]
       interval: 5s

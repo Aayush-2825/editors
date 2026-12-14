@@ -378,7 +378,12 @@ async function main(): Promise<void> {
 
   const profile = parseSeedProfile(process.argv);
   const wait = process.argv.includes("--wait");
-  const handle = createDb(env.databaseUrl);
+  // The seed is a maintenance task: it connects as app_migrator, not as the services.
+  const databaseUrl = process.env.MIGRATOR_DATABASE_URL;
+  if (!databaseUrl) {
+    throw new Error("MIGRATOR_DATABASE_URL must be set (see .env.example).");
+  }
+  const handle = createDb(databaseUrl);
   const include = profileIncludes(profile);
   const redis = include.deliverable ? createRedisClient(env.redisUrl) : null;
   const queue = redis ? createBullmqVideoQueue(redis) : null;

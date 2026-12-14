@@ -12,6 +12,7 @@ import {
   sql,
   users,
   workspaces,
+  testDatabaseUrls,
 } from "@repo/db/testing";
 import type { AuthEmailPayload } from "@repo/shared";
 import type { FastifyInstance } from "fastify";
@@ -22,8 +23,7 @@ import { toAuthRedisAdapter } from "./services/redis-adapter.js";
 import { createWorkspaceSlugCache } from "./services/workspace-cache.js";
 
 const DATABASE_URL =
-  process.env.DATABASE_URL ??
-  "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
+  testDatabaseUrls().runtime;
 const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
 const TEST_SECRET = "test-better-auth-secret-minimum-32-chars-long";
 
@@ -85,6 +85,8 @@ function generateTotpCode(totpUri: string, periodSeconds = 30, digits = 6): stri
 
 describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", () => {
   const dbHandle = createDb(DATABASE_URL);
+  /** `app_runtime` cannot delete audit rows, so cleanup runs as `app_migrator`. */
+  const cleanupHandle = createDb(testDatabaseUrls().migrator);
   const redis = createRedisClient(REDIS_URL);
   const sentEmails: AuthEmailPayload[] = [];
   const createdUserIds: string[] = [];
@@ -276,7 +278,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
 
   afterAll(async () => {
     if (createdWorkspaceIds.length > 0) {
-      await dbHandle.db
+      await cleanupHandle.db
         .delete(auditLogs)
         .where(inArray(auditLogs.workspaceId, createdWorkspaceIds));
       await dbHandle.db
@@ -284,7 +286,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
         .where(inArray(workspaces.id, createdWorkspaceIds));
     }
     if (createdUserIds.length > 0) {
-      await dbHandle.db
+      await cleanupHandle.db
         .delete(auditLogs)
         .where(inArray(auditLogs.actorUserId, createdUserIds));
       await dbHandle.db.delete(users).where(inArray(users.id, createdUserIds));
@@ -292,6 +294,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
     await app?.close();
     await redis.quit();
     await dbHandle.close();
+    await cleanupHandle.close();
   });
 
   it("serves /health, /ready, security headers, and enforces invite-only public signup block", async () => {

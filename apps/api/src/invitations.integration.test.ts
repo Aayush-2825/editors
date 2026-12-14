@@ -16,6 +16,7 @@ import {
   users,
   workspaceMembers,
   workspaces,
+  testDatabaseUrls,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApiServer } from "./app.js";
@@ -35,8 +36,7 @@ function extractCookies(setCookieHeader: string | string[] | undefined): string 
 
 describe("apps/api Invitation role & security integration tests", () => {
   const databaseUrl =
-    process.env.DATABASE_URL ??
-    "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
+    testDatabaseUrls().runtime;
   const redisUrl = process.env.REDIS_URL ?? "redis://localhost:6379";
 
   const dbHandle = createDb(databaseUrl);

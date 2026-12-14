@@ -4,7 +4,7 @@ import {
   auditLogs,
   clientProjectAccess,
   clients,
-  createDb,
+  createTestDatabase,
   deliverables,
   eq,
   projectMemberAssignments,
@@ -17,6 +17,7 @@ import {
   workspaceMembers,
   workspaces,
   type DbClientHandle,
+  type TestDatabase,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SEED_USERS, SEED_WORKSPACE } from "./scripts/seed-data.js";
@@ -27,16 +28,6 @@ import type { VideoTranscodeJobPayload } from "./services/video-queue.js";
  * Runs the seed against its own throwaway database on the dev Postgres
  * server, so `pnpm test` never touches the dev database.
  */
-const serverUrl =
-  process.env.DATABASE_URL ??
-  "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
-const testDbName = `codec_seed_test_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
-const testDbUrl = (() => {
-  const url = new URL(serverUrl);
-  url.pathname = `/${testDbName}`;
-  return url.toString();
-})();
-
 const PLACEHOLDER_WORDS = /\b(test|lorem|ipsum|foo|bar|asdf|example|placeholder|todo)\b/i;
 
 function seededStrings(value: unknown): string[] {
@@ -51,19 +42,17 @@ type CountTable = Parameters<DbClientHandle["db"]["$count"]>[0];
 const count = (handle: DbClientHandle, table: CountTable) => handle.db.$count(table);
 
 describe("db:seed", () => {
-  const admin = createDb(serverUrl, { max: 1 });
+  let database: TestDatabase;
   let handle: DbClientHandle;
 
   beforeAll(async () => {
-    await admin.pool.query(`CREATE DATABASE "${testDbName}"`);
-    await resetDatabase(testDbUrl);
-    handle = createDb(testDbUrl);
+    database = await createTestDatabase("seed");
+    // db:seed connects as app_migrator.
+    handle = database.migrator;
   }, 60_000);
 
   afterAll(async () => {
-    await handle?.close();
-    await admin.pool.query(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
-    await admin.close();
+    await database?.drop();
   });
 
   function deps(profile: SeedDeps["profile"]) {
@@ -166,7 +155,7 @@ describe("db:seed", () => {
   });
 
   it("e2e profile seeds workspace, users and project only", async () => {
-    await resetDatabase(testDbUrl);
+    await resetDatabase(database.urls.migrator);
     const { seedDeps, uploads, jobs } = deps("e2e");
     seedDeps.storage = undefined;
     seedDeps.enqueueTranscode = undefined;

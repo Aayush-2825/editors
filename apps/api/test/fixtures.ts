@@ -7,7 +7,6 @@ import {
   channels,
   clients,
   comments,
-  createDb,
   deliverables,
   editorCompensationProfiles,
   editorLedgerEntries,
@@ -26,7 +25,6 @@ import {
   shareLinks,
   projectFolders,
   projects,
-  resetDatabase,
   studioGuides,
   tasks,
   users,
@@ -37,6 +35,8 @@ import {
   workspaces,
   type DbClientHandle,
   scriptVersions,
+  createTestDatabase,
+  type TestDatabase,
 } from "@repo/db/testing";
 import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from "fastify";
 import type { StorageClient } from "@repo/storage";
@@ -44,15 +44,6 @@ import { createHash } from "node:crypto";
 import { buildApiServer } from "../src/app.js";
 import type { DomainConfig } from "../src/lib/domain.js";
 
-const serverUrl =
-  process.env.DATABASE_URL ??
-  "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
-const testDbName = `codec_tenant_test_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
-const testDbUrl = (() => {
-  const url = new URL(serverUrl);
-  url.pathname = `/${testDbName}`;
-  return url.toString();
-})();
 
 const domainConfig: DomainConfig = {
   nodeEnv: "test",
@@ -68,7 +59,7 @@ export const PASSWORD = "TenantIsolation!2026";
 /** Every name seeded into workspace B contains this, so leaks are easy to spot. */
 export const B_MARK = "Borealis";
 
-let admin: DbClientHandle;
+let database: TestDatabase;
 export let handle: DbClientHandle;
 export let app: FastifyInstance;
 export let cookie = "";
@@ -271,10 +262,9 @@ const unreachableStorage = new Proxy({} as StorageClient, {
 });
 
 export async function startHarness() {
-  admin = createDb(serverUrl, { max: 1 });
-  await admin.pool.query(`CREATE DATABASE "${testDbName}"`);
-  await resetDatabase(testDbUrl);
-  handle = createDb(testDbUrl);
+  database = await createTestDatabase("tenant");
+  // The API and the assertions run with the rights production services have.
+  handle = database.runtime;
 
   const auth = createAuth({
     db: handle.db,
@@ -324,9 +314,7 @@ export async function startHarness() {
 
 export async function stopHarness() {
   await app?.close();
-  await handle?.close();
-  await admin.pool.query(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
-  await admin.close();
+  await database?.drop();
 }
 
 export function asOwnerA(

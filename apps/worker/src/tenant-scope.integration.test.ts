@@ -1,10 +1,8 @@
 /** The worker jobs that visit every workspace must keep each one to itself. */
 import { tmpdir } from "node:os";
 import {
-  createDb,
   notificationPreferences,
   projects,
-  resetDatabase,
   storageUsageSnapshots,
   tasks,
   users,
@@ -15,6 +13,8 @@ import {
   workspaces,
   eq,
   type DbClientHandle,
+  createTestDatabase,
+  type TestDatabase,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { computeWorkspaceStorageUsage, enforceOverdueGracePeriods } from "./billing/metering.js";
@@ -35,24 +35,14 @@ vi.mock("./video/transcode.js", () => ({
   transcodeToHlsAndAssets: async () => ({ files: [] }),
 }));
 
-const serverUrl =
-  process.env.DATABASE_URL ??
-  "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
-const testDbName = `codec_worker_test_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
-const testDbUrl = (() => {
-  const url = new URL(serverUrl);
-  url.pathname = `/${testDbName}`;
-  return url.toString();
-})();
 
-const admin = createDb(serverUrl, { max: 1 });
+let database: TestDatabase;
 let handle: DbClientHandle;
 const now = new Date("2026-12-01T12:00:00.000Z");
 
 beforeAll(async () => {
-  await admin.pool.query(`CREATE DATABASE "${testDbName}"`);
-  await resetDatabase(testDbUrl);
-  handle = createDb(testDbUrl);
+  database = await createTestDatabase("worker");
+  handle = database.runtime;
   const { db } = handle;
 
   await db.insert(users).values({ id: "u1", name: "Maya", email: "maya@starship.test" });
@@ -106,9 +96,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
-  await handle?.close();
-  await admin.pool.query(`DROP DATABASE IF EXISTS "${testDbName}" WITH (FORCE)`);
-  await admin.close();
+  await database?.drop();
 });
 
 describe("daily digest", () => {

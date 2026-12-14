@@ -1,3 +1,12 @@
+# Services read .env.production, which also holds the superuser and migrator
+# credentials. They must only ever see the runtime DATABASE_URL, so these blank
+# the rest (`environment` wins over `env_file`).
+x-no-db-admin: &no-db-admin
+  MIGRATOR_DATABASE_URL: ""
+  APP_MIGRATOR_PASSWORD: ""
+  APP_RUNTIME_PASSWORD: ""
+  POSTGRES_PASSWORD: ""
+
 x-logging: &default-logging
   driver: json-file
   options:
@@ -15,6 +24,8 @@ services:
     env_file:
       - path: .env.production
         required: false
+    environment:
+      <<: *no-db-admin
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -42,6 +53,7 @@ services:
       - path: .env.production
         required: false
     environment:
+      <<: *no-db-admin
       NODE_ENV: production
       PORT: "3000"
       HOSTNAME: "0.0.0.0"
@@ -69,6 +81,7 @@ services:
       - path: .env.production
         required: false
     environment:
+      <<: *no-db-admin
       NODE_ENV: production
       PORT: "4000"
       HOST: "0.0.0.0"
@@ -96,6 +109,7 @@ services:
       - path: .env.production
         required: false
     environment:
+      <<: *no-db-admin
       NODE_ENV: production
       PORT: "4001"
       REALTIME_PORT: "4001"
@@ -124,6 +138,7 @@ services:
       - path: .env.production
         required: false
     environment:
+      <<: *no-db-admin
       NODE_ENV: production
       WORKER_HEALTH_PORT: "4002"
       HOST: "0.0.0.0"
@@ -152,6 +167,7 @@ services:
         required: false
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/01-roles.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-agency_workspace}"]
       interval: 10s
