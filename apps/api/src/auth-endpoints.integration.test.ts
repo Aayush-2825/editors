@@ -33,11 +33,6 @@ const KEPT = [
   "/ok",
   "/organization/check-slug",
   "/organization/has-permission",
-  "/organization/leave",
-  "/organization/list",
-  "/organization/list-user-invitations",
-  "/organization/reject-invitation",
-  "/organization/set-active",
   "/refresh-token",
   "/request-password-reset",
   "/reset-password",
@@ -137,6 +132,11 @@ const BLOCKED: Record<(typeof DISABLED_AUTH_PATHS)[number], { method: "GET" | "P
   "/organization/get-organization": { method: "GET", input: { organizationId: "a" } },
   "/organization/get-active-member": { method: "GET", input: {} },
   "/organization/get-active-member-role": { method: "GET", input: {} },
+  "/organization/leave": { method: "POST", input: { organizationId: "a" } },
+  "/organization/reject-invitation": { method: "POST", input: { invitationId: "invite-a" } },
+  "/organization/list": { method: "GET", input: {} },
+  "/organization/set-active": { method: "POST", input: { organizationId: "a" } },
+  "/organization/list-user-invitations": { method: "GET", input: {} },
 };
 
 const rows = () =>
@@ -161,7 +161,7 @@ describe("blocked organization endpoints", () => {
     const before = await rows();
     for (const variant of [path, `${path}/`]) {
       const response = await call(who, BLOCKED[path].method, variant, BLOCKED[path].input);
-      expect([403, 404], response.body).toContain(response.statusCode);
+      expect(response.statusCode, response.body).toBe(404);
       expect(response.body).not.toContain("@starship.test");
     }
     expect(await rows()).toEqual(before);
@@ -203,6 +203,96 @@ describe("the app's own routes still work", () => {
     expect((await workspaceCall("GET", "/members")).statusCode).toBe(200);
     expect((await workspaceCall("PATCH", "/members/m-editor/role", { role: "scriptwriter" })).statusCode).toBe(200);
     expect((await workspaceCall("DELETE", "/members/m-editor")).statusCode).toBe(200);
+  });
+});
+
+/** Workspace and invitation internals are not for a client (§5.6). */
+describe("a client_reviewer reads no internal fields", () => {
+  const WORKSPACE = [
+    "planConfig",
+    "lockSource",
+    "setupFeeStatus",
+    "payoutsEnabled",
+    "metadata",
+    "rowVersion",
+    "eventSeq",
+  ];
+  const INVITATION = ["inviterId", "projectIds", "employmentType", "clientId"];
+
+  beforeAll(async () => {
+    const [owner] = await handle.db.select().from(users).where(eq(users.email, "maya@starship.test"));
+    await handle.db.insert(invitations).values({
+      id: "invite-client-own",
+      workspaceId: "a",
+      email: "client@starship.test",
+      role: "client_reviewer",
+      inviterId: owner!.id,
+      clientId: "client-a",
+      projectIds: ["project-a"],
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+  });
+
+  it.each([
+    ["GET", "/organization/list", {}, WORKSPACE],
+    ["POST", "/organization/set-active", { organizationId: "a" }, WORKSPACE],
+    ["GET", "/organization/list-user-invitations", {}, INVITATION],
+  ] as const)("%s %s", async (method, path, input, fields) => {
+    const response = await call("client", method, path, input);
+    expect(fields.filter((field) => response.body.includes(`"${field}"`))).toEqual([]);
+  });
+
+  /** Leaving would skip the audit row, the epoch bump and the socket eviction. */
+  it("cannot leave the workspace through the library", async () => {
+    const response = await call("client", "POST", "/organization/leave", { organizationId: "a" });
+    expect(response.statusCode, response.body).toBe(404);
+    expect(await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.id, "m-client"))).toHaveLength(1);
+  });
+
+  it("cannot reject their own invitation through the library", async () => {
+    const response = await call("client", "POST", "/organization/reject-invitation", {
+      invitationId: "invite-client-own",
+    });
+    expect(response.statusCode, response.body).toBe(404);
+    const [row] = await handle.db.select().from(invitations).where(eq(invitations.id, "invite-client-own"));
+    expect(row!.status).toBe("pending");
+  });
+});
+
+/** The library's own server calls must not take these from the caller either. */
+describe("member and invitation fields the library cannot set", () => {
+  const SENT = { employmentType: "freelancer", clientId: "client-a", projectIds: ["project-a"] };
+  const library = () =>
+    createAuth({
+      db: handle.db,
+      secret: "test-secret-at-least-32-characters-long",
+      baseURL: "http://localhost:4000",
+      appURL: "http://localhost:3000",
+      rootDomain: "localhost",
+      nodeEnv: "test",
+      sendEmail: async () => undefined,
+    });
+
+  it("a member added with them keeps the defaults", async () => {
+    const { id } = await addUser("added");
+    await library().api.addMember({
+      body: { userId: id, role: "editor", organizationId: "a", ...SENT },
+    });
+    const [row] = await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.userId, id));
+    expect({ employmentType: row!.employmentType, clientId: row!.clientId }).toEqual({
+      employmentType: "in_house",
+      clientId: null,
+    });
+  });
+
+  it("every additional field is input: false", () => {
+    const plugin = library().options.plugins.find((p) => p.id === "organization") as unknown as {
+      options: { schema: Record<"member" | "invitation", { additionalFields: Record<string, { input?: boolean }> }> };
+    };
+    for (const model of ["member", "invitation"] as const) {
+      const fields = Object.entries(plugin.options.schema[model].additionalFields);
+      expect(fields.filter(([, field]) => field.input !== false).map(([name]) => `${model}.${name}`)).toEqual([]);
+    }
   });
 });
 

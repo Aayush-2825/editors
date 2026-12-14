@@ -173,64 +173,48 @@ describe("outside access", () => {
   });
 });
 
-/** The sign-in library's organization endpoints write the same tables. */
+/**
+ * The sign-in library's organization endpoints write the same tables. They are
+ * off (`DISABLED_AUTH_PATHS`), so each answers 404 and nothing changes.
+ */
 describe("/api/auth/organization", () => {
   const ORG = "/api/auth/organization";
+  const status = async (who: Parameters<typeof as>[0], path: string, payload: object) =>
+    (await as(who, "POST", `${ORG}/${path}`, payload)).statusCode;
 
   it("refuses editors and clients", async () => {
     for (const who of ["editor", "client"] as const) {
-      const response = await as(who, "POST", `${ORG}/invite-member`, {
-        organizationId: "a",
-        email: `${who}-invitee@starship.test`,
-        role: "editor",
-      });
-      refused(response.statusCode);
+      const invitation = { organizationId: "a", email: `${who}-invitee@starship.test`, role: "editor" };
+      expect(await status(who, "invite-member", invitation)).toBe(404);
     }
-    refused(
-      (await as("editor", "POST", `${ORG}/update-member-role`, {
-        organizationId: "a",
-        memberId: "m-editor",
-        role: "project_manager",
-      })).statusCode,
-    );
+    const promotion = { organizationId: "a", memberId: "m-editor", role: "project_manager" };
+    expect(await status("editor", "update-member-role", promotion)).toBe(404);
   });
 
   it("refuses a PM granting the owner role", async () => {
-    refused(
-      (await as("pm", "POST", `${ORG}/update-member-role`, {
-        organizationId: "a",
-        memberId: "m-pm",
-        role: "agency_owner",
-      })).statusCode,
-    );
+    const promotion = { organizationId: "a", memberId: "m-pm", role: "agency_owner" };
+    expect(await status("pm", "update-member-role", promotion)).toBe(404);
   });
 
   it("invite-member: a PM cannot invite a PM", async () => {
-    const response = await as("pm", "POST", `${ORG}/invite-member`, {
-      organizationId: "a",
-      email: "second-pm@starship.test",
-      role: "project_manager",
-    });
-    refused(response.statusCode);
+    const invitation = { organizationId: "a", email: "second-pm@starship.test", role: "project_manager" };
+    expect(await status("pm", "invite-member", invitation)).toBe(404);
   });
 
   it("update-member-role: a PM cannot make an editor a PM", async () => {
-    await as("pm", "POST", `${ORG}/update-member-role`, {
-      organizationId: "a",
-      memberId: "m-editor2",
-      role: "project_manager",
-    });
+    const promotion = { organizationId: "a", memberId: "m-editor2", role: "project_manager" };
+    expect(await status("pm", "update-member-role", promotion)).toBe(404);
     expect(await roleOf("editor2")).toBe("editor");
   });
 
   it("remove-member: a PM cannot remove another PM", async () => {
-    await as("pm", "POST", `${ORG}/remove-member`, { organizationId: "a", memberIdOrEmail: "m-pm2" });
+    expect(await status("pm", "remove-member", { organizationId: "a", memberIdOrEmail: "m-pm2" })).toBe(404);
     expect(await roleOf("pm2")).toBe("project_manager");
   });
 
   it("update: an owner cannot lift their own billing lock", async () => {
     await handle.db.update(workspaces).set({ status: "read_only" }).where(eq(workspaces.id, "a"));
-    await as("owner", "POST", `${ORG}/update`, { organizationId: "a", data: { status: "active" } });
+    expect(await status("owner", "update", { organizationId: "a", data: { status: "active" } })).toBe(404);
     expect(await workspaceStatus()).toBe("read_only");
   });
 });
