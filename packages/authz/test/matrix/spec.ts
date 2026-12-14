@@ -464,6 +464,13 @@ export function expectedTaskDelete(
   return readOnly("delete", workspace, verdict);
 }
 
+/** Naming an assignee grants access, so only owners and PMs do it (§5.6). */
+export function expectedTaskAssign(profile: Profile, workspace: VersionState["workspace"]): Expected {
+  if (profile === "client" || profile === "guest") return "visibility";
+  if (workspace === "suspended") return "read_only";
+  return readOnly("assign", workspace, MANAGERS.includes(profile) ? true : "role");
+}
+
 export interface VersionRemovalState {
   readonly own: boolean;
   /** A review request points at the version. */
@@ -501,6 +508,7 @@ export const PROJECT_RULES = {
   delete_folder: MANAGERS,
   create_task: STAFF,
   create_closed_task: MANAGERS,
+  assign: MANAGERS,
 } as const satisfies Record<string, readonly Profile[]>;
 
 /**

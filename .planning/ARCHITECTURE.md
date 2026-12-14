@@ -250,6 +250,7 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 | project · `view_members` | staff | |
 | project · `create_task`, `create_folder` | staff | editors and scriptwriters need project membership, not only a task |
 | task · `update` | staff who see it | status changes are still domain commands |
+| project · `assign`, task · `assign` | owner, PM | naming or changing a task's assignee grants access to the task; sending the current assignee back is not a change |
 | task · `delete` | staff who see it | approved, delivered and archived: owner, PM |
 | version · `comment_client` | owner, PM, client; guest if the link allows | a new top-level comment the client can read (D9) |
 | any · guest without a name | view and download only | a link without a passcode, before the guest form |

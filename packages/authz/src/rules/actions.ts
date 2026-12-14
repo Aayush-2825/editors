@@ -119,6 +119,7 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "set_download_access":
     case "upload_client_visible":
     case "manage_access":
+    case "assign":
     case "delete_folder":
     case "create_closed_task":
       return allowRoles(actor, MANAGERS);
