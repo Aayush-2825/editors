@@ -733,8 +733,8 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       `/api/v1/workspace/videos/versions/${versionId}`,
     ]) {
       const res = await app.inject({ method: "DELETE", url, headers });
-      expect(res.statusCode).toBe(409);
-      expect(res.json()).toMatchObject({ code: "DELIVERABLE_HAS_LEDGER_ENTRIES" });
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toMatchObject({ reason: "state" });
     }
     expect(deletedKeys).toEqual([]);
 

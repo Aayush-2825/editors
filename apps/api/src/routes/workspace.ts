@@ -4,7 +4,7 @@ import {
   type AppAuth,
   type SendAuthEmailFn,
 } from "@repo/auth";
-import { toClientView } from "@repo/authz";
+import { actorUserId, toClientView } from "@repo/authz";
 import {
   and,
   auditLogs,
@@ -28,8 +28,6 @@ import {
   equalsIgnoreCase,
 } from "@repo/db";
 import {
-  canInviteRole,
-  canUpdateMemberRole,
   createClientSchema,
   defaultEmploymentTypeForRole,
   invitationInputSchema,
@@ -62,6 +60,8 @@ export interface WorkspaceRoutesDeps {
 }
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** Giving one of these needs `grant_privileged_role` as well (§5.6). */
+const PRIVILEGED_ROLES: ReadonlySet<string> = new Set(["agency_owner", "project_manager"]);
 const MANAGEMENT_ROLES = ["platform_admin", "agency_owner", "project_manager"] as const;
 
 export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginAsyncZod {
@@ -239,24 +239,14 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx, MANAGEMENT_ROLES);
-
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const ref = { kind: "workspace", id: workspaceId } as const;
+        const policy = await authz.authorize(ref, "manage_team");
         const body = request.body;
-        if (!canInviteRole(ctx.role, body.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            `Role ${ctx.role} cannot invite ${body.role}.`,
-          );
-        }
+        if (PRIVILEGED_ROLES.has(body.role)) authz.assert(policy, ref, "grant_privileged_role");
+        const userId = actorUserId(authz.actor)!;
 
         if (body.role === "client_reviewer") {
           if (!body.clientId) {
@@ -273,7 +263,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             .where(
               and(
                 eq(clients.id, body.clientId),
-                eq(clients.workspaceId, ctx.workspaceId),
+                eq(clients.workspaceId, workspaceId),
               ),
             )
             .limit(1);
@@ -290,7 +280,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         const [workspace] = await repo
           .select({ id: workspaces.id, name: workspaces.name, slug: workspaces.slug })
           .from(workspaces)
-          .where(eq(workspaces.id, ctx.workspaceId))
+          .where(eq(workspaces.id, workspaceId))
           .limit(1);
 
         if (!workspace) {
@@ -303,7 +293,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           .innerJoin(users, eq(workspaceMembers.userId, users.id))
           .where(
             and(
-              eq(workspaceMembers.workspaceId, ctx.workspaceId),
+              eq(workspaceMembers.workspaceId, workspaceId),
               equalsIgnoreCase(users.email, body.email),
             ),
           )
@@ -328,7 +318,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             .set({ status: "canceled" })
             .where(
               and(
-                eq(invitations.workspaceId, ctx.workspaceId),
+                eq(invitations.workspaceId, workspaceId),
                 eq(invitations.email, body.email),
                 eq(invitations.status, "pending"),
               ),
@@ -338,12 +328,12 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             .insert(invitations)
             .values({
               id: invitationId,
-              workspaceId: ctx.workspaceId,
+              workspaceId: workspaceId,
               email: body.email,
               role: body.role,
               status: "pending",
               expiresAt,
-              inviterId: actor.userId,
+              inviterId: userId,
               employmentType: body.employmentType,
               clientId: body.clientId ?? null,
               projectIds: body.projectIds ?? [],
@@ -352,8 +342,8 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
 
           await tx.insert(auditLogs).values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
-            actorUserId: actor.userId,
+            workspaceId: workspaceId,
+            actorUserId: userId,
             action: "member.invited",
             targetType: "invitation",
             targetId: invitationId,
@@ -375,6 +365,12 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           deps.domainConfig,
         );
         const inviteUrl = `${inviteOrigin}/accept-invite?id=${encodeURIComponent(invitationId)}`;
+        const [author] = await repo
+          .select({ name: users.name })
+          .from(workspaceMembers)
+          .innerJoin(users, eq(workspaceMembers.userId, users.id))
+          .where(eq(workspaceMembers.userId, userId))
+          .limit(1);
         await deps.sendEmail({
           type: "workspace_invitation",
           to: body.email,
@@ -384,7 +380,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           workspaceId: workspace.id,
           workspaceName: workspace.name,
           workspaceSlug: workspace.slug,
-          inviterName: actor.name,
+          inviterName: author?.name ?? "A teammate",
           role: body.role,
         });
 
@@ -484,18 +480,16 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx, MANAGEMENT_ROLES);
-
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
         const { memberId } = request.params;
         const body = request.body;
+        const policy = await authz.authorize({ kind: "member", id: memberId }, "update_member");
+        if (PRIVILEGED_ROLES.has(body.role)) {
+          const workspaceRef = { kind: "workspace", id: workspaceId } as const;
+          authz.assert(policy, workspaceRef, "grant_privileged_role");
+        }
 
         const [target] = await repo
           .select()
@@ -503,7 +497,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           .where(
             and(
               eq(workspaceMembers.id, memberId),
-              eq(workspaceMembers.workspaceId, ctx.workspaceId),
+              eq(workspaceMembers.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -512,28 +506,13 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Member not found.");
         }
 
-        if (
-          !canUpdateMemberRole(
-            ctx.role,
-            target.role,
-            body.role,
-            ctx.isPlatformAdmin,
-          )
-        ) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            `Role ${ctx.role} cannot change ${target.role} to ${body.role}.`,
-          );
-        }
-
         if (target.role === "agency_owner" && body.role !== "agency_owner") {
           const owners = await repo
             .select({ id: workspaceMembers.id })
             .from(workspaceMembers)
             .where(
               and(
-                eq(workspaceMembers.workspaceId, ctx.workspaceId),
+                eq(workspaceMembers.workspaceId, workspaceId),
                 eq(workspaceMembers.role, "agency_owner"),
               ),
             );
@@ -553,7 +532,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             .where(
               and(
                 eq(clients.id, body.clientId),
-                eq(clients.workspaceId, ctx.workspaceId),
+                eq(clients.workspaceId, workspaceId),
               ),
             )
             .limit(1);
@@ -585,7 +564,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             .where(
               and(
                 eq(workspaceMembers.id, target.id),
-                eq(workspaceMembers.workspaceId, ctx.workspaceId),
+                eq(workspaceMembers.workspaceId, workspaceId),
               ),
             )
             .returning();
@@ -595,7 +574,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
               .delete(clientProjectAccess)
               .where(
                 and(
-                  eq(clientProjectAccess.workspaceId, ctx.workspaceId),
+                  eq(clientProjectAccess.workspaceId, workspaceId),
                   eq(clientProjectAccess.memberId, target.id),
                 ),
               );
@@ -613,7 +592,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
                 .insert(clientProjectAccess)
                 .values({
                   id: generateId(),
-                  workspaceId: ctx.workspaceId,
+                  workspaceId: workspaceId,
                   clientId: nextClientId,
                   memberId: target.id,
                   projectId,
@@ -624,8 +603,8 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
 
           await tx.insert(auditLogs).values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
-            actorUserId: actor.userId,
+            workspaceId: workspaceId,
+            actorUserId: actorUserId(authz.actor),
             action: "member.role_updated",
             targetType: "member",
             targetId: target.id,
@@ -653,15 +632,10 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx, MANAGEMENT_ROLES);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        await authz.authorize({ kind: "member", id: request.params.memberId }, "remove_member");
 
         const [target] = await repo
           .select()
@@ -669,7 +643,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           .where(
             and(
               eq(workspaceMembers.id, request.params.memberId),
-              eq(workspaceMembers.workspaceId, ctx.workspaceId),
+              eq(workspaceMembers.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -678,28 +652,13 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Member not found.");
         }
 
-        if (
-          !canUpdateMemberRole(
-            ctx.role,
-            target.role,
-            target.role,
-            ctx.isPlatformAdmin,
-          )
-        ) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            `Role ${ctx.role} cannot remove a ${target.role}.`,
-          );
-        }
-
         if (target.role === "agency_owner") {
           const owners = await repo
             .select({ id: workspaceMembers.id })
             .from(workspaceMembers)
             .where(
               and(
-                eq(workspaceMembers.workspaceId, ctx.workspaceId),
+                eq(workspaceMembers.workspaceId, workspaceId),
                 eq(workspaceMembers.role, "agency_owner"),
               ),
             );
@@ -725,7 +684,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             .where(
               and(
                 eq(workspaceMembers.id, target.id),
-                eq(workspaceMembers.workspaceId, ctx.workspaceId),
+                eq(workspaceMembers.workspaceId, workspaceId),
               ),
             );
 
@@ -735,7 +694,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
               .set({ status: "canceled" })
               .where(
                 and(
-                  eq(invitations.workspaceId, ctx.workspaceId),
+                  eq(invitations.workspaceId, workspaceId),
                   equalsIgnoreCase(invitations.email, targetUser.email),
                   eq(invitations.status, "pending"),
                 ),
@@ -744,8 +703,8 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
 
           await tx.insert(auditLogs).values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
-            actorUserId: actor.userId,
+            workspaceId: workspaceId,
+            actorUserId: actorUserId(authz.actor),
             action: "member.removed",
             targetType: "member",
             targetId: target.id,
@@ -841,15 +800,10 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx, MANAGEMENT_ROLES);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        await authz.authorize({ kind: "workspace", id: workspaceId }, "manage_team");
 
         const [target] = await repo
           .select()
@@ -857,7 +811,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           .where(
             and(
               eq(workspaceMembers.id, request.params.memberId),
-              eq(workspaceMembers.workspaceId, ctx.workspaceId),
+              eq(workspaceMembers.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -886,7 +840,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             .delete(clientProjectAccess)
             .where(
               and(
-                eq(clientProjectAccess.workspaceId, ctx.workspaceId),
+                eq(clientProjectAccess.workspaceId, workspaceId),
                 eq(clientProjectAccess.memberId, target.id),
               ),
             );
@@ -896,7 +850,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
               .insert(clientProjectAccess)
               .values({
                 id: generateId(),
-                workspaceId: ctx.workspaceId,
+                workspaceId: workspaceId,
                 clientId,
                 memberId: target.id,
                 projectId,
@@ -906,8 +860,8 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
 
           await tx.insert(auditLogs).values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
-            actorUserId: actor.userId,
+            workspaceId: workspaceId,
+            actorUserId: actorUserId(authz.actor),
             action: "member.client_access_updated",
             targetType: "member",
             targetId: target.id,

@@ -1,16 +1,18 @@
+import type { AppAuth } from "@repo/auth";
 import {
-  assertClientScope,
-  requireActiveWritableWorkspace,
-  requireWorkspaceMember,
-  type AppAuth,
-} from "@repo/auth";
-import { actorUserId, authorize, toPerm, type ResourceAction } from "@repo/authz";
+  actorUserId,
+  authorize,
+  toPerm,
+  type PolicyContext,
+  type ResourceAction,
+  type ResourceKind,
+  type ResourceRef,
+} from "@repo/authz";
 import {
   and,
   asc,
   auditLogs,
   comments,
-  createRepository,
   deliverables,
   desc,
   eq,
@@ -20,7 +22,6 @@ import {
   inArray,
   isNull,
   maxOr,
-  projects,
   sumOrZero,
   uploadReservations,
   users,
@@ -32,15 +33,12 @@ import {
   type ScopedRepository,
 } from "@repo/db";
 import {
-  canDeleteVideoAsset,
-  canUploadVideoAsset,
   completeVideoUploadSchema,
   createVideoCommentSchema,
   DEFAULT_MULTIPART_CHUNK_BYTES,
   initiateVideoUploadSchema,
   presignUploadPartsSchema,
   updateVideoVisibilitySchema,
-  WORKSPACE_ROLES,
 } from "@repo/shared";
 import {
   buildOriginalVideoKey,
@@ -52,19 +50,14 @@ import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
-import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { createComment } from "../commands/comments.js";
+import { archiveDeliverable, deleteDeliverable, deleteVersion } from "../commands/deliverables.js";
 import { externalMedia } from "../lib/external-media.js";
 import { moveProcessing } from "../commands/versions.js";
-import { ApiHttpError, isForeignKeyViolation } from "../lib/errors.js";
+import { ApiHttpError } from "../lib/errors.js";
 import { toAssetWire, toCommentWire, toVersionWire } from "../lib/media-wire.js";
-import {
-  getClientIp,
-  getUserAgent,
-  requireAuthenticatedActor,
-  resolveVerifiedTenantContext,
-} from "../middleware/auth-tenant.js";
-import { requireRequestAuthz } from "../middleware/authz.js";
+import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
+import { assertAllowed, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 import {
   rewriteMasterPlaylist,
   rewriteVariantPlaylist,
@@ -84,27 +77,6 @@ export interface VideoRoutesDeps {
 
 const RESERVATION_TTL_MS = 24 * 60 * 60 * 1000;
 
-/** Append-only ledger rows that keep what they paid for from being deleted (Invariant 14). */
-const LEDGER_FOREIGN_KEYS = [
-  "editor_ledger_entries_ws_deliverable_fk",
-  "editor_ledger_entries_ws_review_request_fk",
-];
-
-function refuseLedgerDelete(error: unknown): never {
-  if (isForeignKeyViolation(error, LEDGER_FOREIGN_KEYS)) {
-    throw new ApiHttpError(
-      409,
-      "DELIVERABLE_HAS_LEDGER_ENTRIES",
-      "This video has payout ledger entries, which are permanent, so it cannot be deleted.",
-    );
-  }
-  throw error;
-}
-
-/** The ids of the deliverables a client may see: those with a version shared with them. */
-const sharedDeliverableIds = (rows: { deliverableId: string; isClientVisible: boolean }[]) =>
-  new Set(rows.filter((row) => row.isClientVisible).map((row) => row.deliverableId));
-
 function requireStorage(storage?: StorageClient): StorageClient {
   if (!storage) {
     throw new ApiHttpError(
@@ -116,9 +88,20 @@ function requireStorage(storage?: StorageClient): StorageClient {
   return storage;
 }
 
-export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod {
-  const repository = createRepository(deps.db);
+const auditSource = (request: FastifyRequest, authz: RequestAuthz) => ({
+  actorUserId: actorUserId(authz.actor),
+  ipAddress: getClientIp(request),
+  userAgent: getUserAgent(request),
+});
 
+const permOf = <K extends ResourceKind>(
+  authz: RequestAuthz,
+  policy: PolicyContext,
+  ref: ResourceRef & { readonly kind: K },
+  rowVersion?: number,
+) => toPerm(authz.allowedActions(policy, ref), rowVersion);
+
+export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod {
   /** A live version and its deliverable; call only after `authorize` allowed it. */
   async function versionRow(repo: ScopedRepository, versionId: string) {
     const [row] = await repo
@@ -143,6 +126,66 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
     return { authz, ...(await versionRow(authz.repo, versionId)) };
   }
 
+  /**
+   * The live deliverables of a project (narrowed to one folder), newest versions
+   * first, with one policy context for all of them. Throws unless the project is
+   * visible. A fixed number of queries whatever the size.
+   */
+  async function projectMedia(
+    authz: RequestAuthz,
+    projectId: string,
+    folder: { folderName?: string; unfiled?: boolean } = {},
+  ) {
+    const { repo } = authz;
+    const conditions = [eq(deliverables.projectId, projectId), isNull(deliverables.deletedAt)];
+    if (folder.folderName) conditions.push(eq(deliverables.folderName, folder.folderName));
+    else if (folder.unfiled) conditions.push(isNull(deliverables.folderName));
+
+    const assets = await repo
+      .select()
+      .from(deliverables)
+      .where(and(...conditions))
+      .orderBy(desc(deliverables.updatedAt));
+    const assetIds = assets.map((asset) => asset.id);
+    const versionRows = await repo
+      .select()
+      .from(versions)
+      .where(and(inArray(versions.deliverableId, assetIds), isNull(versions.deletedAt)))
+      .orderBy(desc(versions.versionNumber));
+
+    const policy = await authz.load({
+      projectIds: [projectId],
+      deliverableIds: assetIds,
+      versionIds: versionRows.map((v) => v.id),
+    });
+    authz.assert(policy, { kind: "project", id: projectId }, "view");
+
+    const may = (kind: "deliverable" | "version", id: string) =>
+      authorize(policy, { kind, id }, "view").allow;
+    return {
+      policy,
+      assets: assets.filter((asset) => may("deliverable", asset.id)),
+      versions: versionRows.filter((v) => may("version", v.id)),
+    };
+  }
+
+  /** A reserved upload and the context that decides who may continue it. */
+  async function reservationFor(request: FastifyRequest, reservationId: string) {
+    const authz = await requireRequestAuthz(deps, request);
+    const [reservation] = await authz.repo
+      .select()
+      .from(uploadReservations)
+      .where(and(eq(uploadReservations.id, reservationId), eq(uploadReservations.status, "reserved")))
+      .limit(1);
+    const deliverableId = reservation?.deliverableId;
+    if (!reservation || !deliverableId) {
+      throw new ApiHttpError(404, "RESERVATION_NOT_FOUND", "Active upload reservation not found.");
+    }
+    const policy = await authz.load({ deliverableIds: [deliverableId] });
+    const ref = { kind: "deliverable", id: deliverableId } as const;
+    return { authz, reservation, deliverableId, policy, ref };
+  }
+
   async function deleteStoredFiles(rows: (typeof versions.$inferSelect)[]) {
     const keys = rows
       .flatMap((v) => [v.originalKey, v.hlsMasterKey, v.posterKey, v.vttSpriteKey])
@@ -164,77 +207,50 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, WORKSPACE_ROLES);
+        const authz = await requireRequestAuthz(deps, request);
+        const { projectId } = request.params;
+        const media = await projectMedia(authz, projectId);
 
-        const [project] = await repo
-          .select()
-          .from(projects)
-          .where(
-            and(
-              eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-
-        if (!project) {
-          throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
+        // Clients get the projections: no keys, no uploader ids, no internal review.
+        if (authz.actor.kind === "client") {
+          const external = await externalMedia(
+            authz,
+            {
+              projectIds: [projectId],
+              deliverableIds: media.assets.map((asset) => asset.id),
+              versionIds: media.versions.map((v) => v.id),
+            },
+            deps.storage,
+          );
+          return {
+            assets: external.deliverables.map((deliverable) => ({
+              ...deliverable,
+              versions: external.versions.filter((v) => v.deliverableId === deliverable.id),
+            })),
+          };
         }
 
-        if (ctx.role === "client_reviewer") {
-          assertClientScope(ctx, {
-            clientId: project.clientId,
-            projectId: project.id,
-          });
-        }
-
-        const assets = await repo
-          .select()
-          .from(deliverables)
-          .where(
-            and(
-              eq(deliverables.workspaceId, ctx.workspaceId),
-              eq(deliverables.projectId, project.id),
-              isNull(deliverables.deletedAt),
-            ),
-          )
-          .orderBy(desc(deliverables.updatedAt));
-
-        const versionRows = await repo
-          .select()
-          .from(versions)
-          .where(
-            and(
-              eq(versions.workspaceId, ctx.workspaceId),
-              isNull(versions.deletedAt),
-              ...(ctx.role === "client_reviewer" ? [eq(versions.isClientVisible, true)] : []),
-            ),
-          )
-          .orderBy(desc(versions.versionNumber));
-
-        const shared = sharedDeliverableIds(versionRows);
-        const versionsByAsset = new Map<string, ReturnType<typeof toVersionWire>[]>();
-        for (const v of versionRows) {
+        const versionsByAsset = new Map<string, typeof media.versions>();
+        for (const v of media.versions) {
           const list = versionsByAsset.get(v.deliverableId) ?? [];
-          list.push(toVersionWire(v));
+          list.push(v);
           versionsByAsset.set(v.deliverableId, list);
         }
 
         return {
-          assets: assets
-            .filter((asset) => ctx.role !== "client_reviewer" || shared.has(asset.id))
-            .map((asset) => ({
-              ...toAssetWire(asset, { isClientVisible: shared.has(asset.id) }),
-              versions: versionsByAsset.get(asset.id) ?? [],
-            })),
+          assets: media.assets.map((asset) => {
+            const own = versionsByAsset.get(asset.id) ?? [];
+            return {
+              ...toAssetWire(asset, { isClientVisible: own.some((v) => v.isClientVisible) }),
+              isArchived: asset.isArchived,
+              _perm: permOf(authz, media.policy, { kind: "deliverable", id: asset.id }, asset.rowVersion),
+              versions: own.map((v) => ({
+                ...toVersionWire(v),
+                _perm: permOf(authz, media.policy, { kind: "version", id: v.id }, v.rowVersion),
+              })),
+            };
+          }),
+          _perm: permOf(authz, media.policy, { kind: "project", id: projectId }),
         };
       },
     );
@@ -251,77 +267,14 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, WORKSPACE_ROLES);
-
+        const authz = await requireRequestAuthz(deps, request);
+        const media = await projectMedia(authz, request.params.projectId, request.query);
         const storage = requireStorage(deps.storage);
 
-        const [project] = await repo
-          .select()
-          .from(projects)
-          .where(
-            and(
-              eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-
-        if (!project) {
-          throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
-        }
-
-        if (ctx.role === "client_reviewer") {
-          assertClientScope(ctx, {
-            clientId: project.clientId,
-            projectId: project.id,
-          });
-        }
-
-        const assetConditions = [
-          eq(deliverables.workspaceId, ctx.workspaceId),
-          eq(deliverables.projectId, project.id),
-          isNull(deliverables.deletedAt),
-        ];
-        if (request.query.folderName) {
-          assetConditions.push(eq(deliverables.folderName, request.query.folderName));
-        } else if (request.query.unfiled) {
-          assetConditions.push(isNull(deliverables.folderName));
-        }
-
-        const assets = await repo
-          .select()
-          .from(deliverables)
-          .where(and(...assetConditions))
-          .orderBy(asc(deliverables.name));
-
-        if (assets.length === 0) {
-          return { files: [] };
-        }
-
-        const versionRows = await repo
-          .select()
-          .from(versions)
-          .where(
-            and(
-              eq(versions.workspaceId, ctx.workspaceId),
-              isNull(versions.deletedAt),
-              ...(ctx.role === "client_reviewer" ? [eq(versions.isClientVisible, true)] : []),
-            ),
-          )
-          .orderBy(desc(versions.versionNumber));
-
-        // Clients get only what is shared: hidden versions were never selected above.
-        const latestByAsset = new Map<string, (typeof versionRows)[number]>();
-        for (const v of versionRows) {
-          if (!latestByAsset.has(v.deliverableId)) {
+        // The newest version with a file; if the caller may not download it, no older one stands in.
+        const latestByAsset = new Map<string, (typeof media.versions)[number]>();
+        for (const v of media.versions) {
+          if (v.processingStatus !== "uploading" && !latestByAsset.has(v.deliverableId)) {
             latestByAsset.set(v.deliverableId, v);
           }
         }
@@ -334,15 +287,12 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           downloadUrl: string;
         }> = [];
 
-        for (const asset of assets) {
+        for (const asset of [...media.assets].sort((a, b) => a.name.localeCompare(b.name))) {
           const latest = latestByAsset.get(asset.id);
           if (!latest) continue;
+          if (!authorize(media.policy, { kind: "version", id: latest.id }, "download").allow) continue;
           const fileName = latest.originalKey.split("/").pop() || asset.name;
-          const downloadUrl = await storage.presignGetObject(
-            latest.originalKey,
-            900,
-            fileName,
-          );
+          const downloadUrl = await storage.presignGetObject(latest.originalKey, 900, fileName);
           files.push({
             assetId: asset.id,
             versionId: latest.id,
@@ -364,33 +314,34 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const userId = actorUserId(authz.actor)!;
+        const body = request.body;
 
-        if (
-          !canUploadVideoAsset(
-            ctx.role,
-            request.body.assetKind,
-            ctx.isPlatformAdmin,
-          )
-        ) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            request.body.assetKind === "reference"
-              ? "Your role cannot upload reference materials."
-              : "Client reviewers cannot upload studio assets.",
-          );
+        // A new version needs the deliverable; a new deliverable needs the project.
+        const ref: ResourceRef = body.assetId
+          ? { kind: "deliverable", id: body.assetId }
+          : { kind: "project", id: body.projectId };
+        const taskId = body.assetId ? null : (body.taskId ?? null);
+        const policy = await authz.load({
+          projectIds: [body.projectId],
+          deliverableIds: body.assetId ? [body.assetId] : [],
+          taskIds: taskId ? [taskId] : [],
+        });
+        authz.assert(policy, ref, "upload");
+        if (body.assetId && policy.deliverables.get(body.assetId)?.projectId !== body.projectId) {
+          throw new ApiHttpError(404, "ASSET_NOT_FOUND", "Target video asset not found.");
         }
+        if (taskId && policy.tasks.get(taskId)?.projectId !== body.projectId) {
+          throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
+        }
+        // Sharing at upload time is a visibility change (§5.5 #2): others' requests are ignored.
+        const isClientVisible =
+          body.isClientVisible && authorize(policy, ref, "upload_client_visible").allow;
 
-        if (request.body.assetKind === "reference") {
+        if (body.assetKind === "reference") {
           throw new ApiHttpError(
             409,
             "PROJECT_FILES_UNAVAILABLE",
@@ -399,28 +350,12 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         }
 
         const storage = requireStorage(deps.storage);
-        const body = request.body;
-
-        const [project] = await repo
-          .select({ id: projects.id })
-          .from(projects)
-          .where(
-            and(
-              eq(projects.id, body.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-
-        if (!project) {
-          throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
-        }
 
         const reservation = await repo.transaction(async (tx) => {
           const [ws] = await tx
             .select({ planConfig: workspaces.planConfig })
             .from(workspaces)
-            .where(eq(workspaces.id, ctx.workspaceId))
+            .where(eq(workspaces.id, workspaceId))
             .limit(1);
 
           if (!ws) {
@@ -432,7 +367,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
               total: sumOrZero(versions.sizeBytes),
             })
             .from(versions)
-            .where(eq(versions.workspaceId, ctx.workspaceId));
+            .where(eq(versions.workspaceId, workspaceId));
 
           const [reservedRow] = await tx
             .select({
@@ -441,7 +376,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             .from(uploadReservations)
             .where(
               and(
-                eq(uploadReservations.workspaceId, ctx.workspaceId),
+                eq(uploadReservations.workspaceId, workspaceId),
                 eq(uploadReservations.status, "reserved"),
                 gt(uploadReservations.expiresAt, new Date()),
               ),
@@ -469,25 +404,6 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           let nextVersionNumber = 1;
 
           if (assetId) {
-            const [existingAsset] = await tx
-              .select({ id: deliverables.id })
-              .from(deliverables)
-              .where(
-                and(
-                  eq(deliverables.id, assetId),
-                  eq(deliverables.workspaceId, ctx.workspaceId),
-                ),
-              )
-              .limit(1);
-
-            if (!existingAsset) {
-              throw new ApiHttpError(
-                404,
-                "ASSET_NOT_FOUND",
-                "Target video asset not found.",
-              );
-            }
-
             const [maxVer] = await tx
               .select({ maxV: maxOr(versions.versionNumber, 0) })
               .from(versions)
@@ -495,22 +411,21 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
             nextVersionNumber = (maxVer?.maxV ?? 0) + 1;
           } else {
-            await assertInWorkspace(tx, "task", body.taskId);
             assetId = generateId();
             await tx.insert(deliverables).values({
               id: assetId,
-              workspaceId: ctx.workspaceId,
-              projectId: project.id,
-              taskId: body.taskId ?? null,
+              workspaceId: workspaceId,
+              projectId: body.projectId,
+              taskId,
               name: body.title,
               folderName: body.folderName ?? null,
-              createdById: actor.userId,
+              createdById: userId,
             });
           }
 
           const versionId = generateId();
           const objectKey = buildOriginalVideoKey(
-            ctx.workspaceId,
+            workspaceId,
             assetId,
             nextVersionNumber,
             body.fileName,
@@ -533,12 +448,12 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
           await tx.insert(versions).values({
             id: versionId,
-            workspaceId: ctx.workspaceId,
+            workspaceId: workspaceId,
             deliverableId: assetId,
             versionNumber: nextVersionNumber,
             originalKey: objectKey,
-            isClientVisible: body.isClientVisible,
-            uploadedBy: actor.userId,
+            isClientVisible,
+            uploadedBy: userId,
           });
 
           const reservationId = generateId();
@@ -546,7 +461,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             .insert(uploadReservations)
             .values({
               id: reservationId,
-              workspaceId: ctx.workspaceId,
+              workspaceId: workspaceId,
               deliverableId: assetId,
               versionId,
               uploadId,
@@ -554,7 +469,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
               reservedBytes: body.fileSizeBytes,
               status: "reserved",
               expiresAt: new Date(Date.now() + RESERVATION_TTL_MS),
-              createdById: actor.userId,
+              createdById: userId,
             })
             .returning();
 
@@ -593,36 +508,12 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
+        const { authz, reservation, policy, ref } = await reservationFor(
           request,
-          actor,
-          deps.domainConfig,
+          request.params.reservationId,
         );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
+        authz.assert(policy, ref, "upload");
         const storage = requireStorage(deps.storage);
-        const [reservation] = await repo
-          .select()
-          .from(uploadReservations)
-          .where(
-            and(
-              eq(uploadReservations.id, request.params.reservationId),
-              eq(uploadReservations.workspaceId, ctx.workspaceId),
-              eq(uploadReservations.status, "reserved"),
-            ),
-          )
-          .limit(1);
-
-        if (!reservation) {
-          throw new ApiHttpError(
-            404,
-            "RESERVATION_NOT_FOUND",
-            "Active upload reservation not found.",
-          );
-        }
 
         const urls = await Promise.all(
           request.body.partNumbers.map(async (partNumber) => ({
@@ -649,39 +540,17 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
+        const { authz, reservation, deliverableId, policy, ref } = await reservationFor(
           request,
-          actor,
-          deps.domainConfig,
+          request.params.reservationId,
         );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
+        authz.assert(policy, ref, "upload");
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
         const storage = requireStorage(deps.storage);
-        const [reservation] = await repo
-          .select()
-          .from(uploadReservations)
-          .where(
-            and(
-              eq(uploadReservations.id, request.params.reservationId),
-              eq(uploadReservations.workspaceId, ctx.workspaceId),
-              eq(uploadReservations.status, "reserved"),
-            ),
-          )
-          .limit(1);
 
-        if (!reservation) {
-          throw new ApiHttpError(
-            404,
-            "RESERVATION_NOT_FOUND",
-            "Active upload reservation not found.",
-          );
-        }
-
-        const { deliverableId, versionId } = reservation;
-        if (!deliverableId || !versionId) {
+        const { versionId } = reservation;
+        if (!versionId) {
           throw new ApiHttpError(404, "RESERVATION_NOT_FOUND", "Active upload reservation not found.");
         }
 
@@ -705,7 +574,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         }
 
         const previewPrefix = buildPreviewPrefix(
-          ctx.workspaceId,
+          workspaceId,
           deliverableId,
           version.versionNumber,
         );
@@ -739,8 +608,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
           await tx.insert(auditLogs).values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
-            actorUserId: actor.userId,
+            workspaceId: workspaceId,
+            actorUserId: actorUserId(authz.actor),
             action: "video.uploaded",
             targetType: "video_version",
             targetId: versionId,
@@ -757,7 +626,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
         if (isVideoFile) {
           await deps.videoQueue?.enqueueTranscode({
-            workspaceId: ctx.workspaceId,
+            workspaceId: workspaceId,
             assetId: deliverableId,
             versionId,
             originalObjectKey: reservation.objectKey,
@@ -783,36 +652,15 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
+        const { authz, reservation, policy, ref } = await reservationFor(
           request,
-          actor,
-          deps.domainConfig,
+          request.params.reservationId,
         );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
+        // Aborting only cleans up, so a delivery or archive since the start must not strand it.
+        const decision = authorize(policy, ref, "upload");
+        if (!decision.allow && decision.reason !== "state") assertAllowed(decision);
+        const { repo } = authz;
         const storage = requireStorage(deps.storage);
-        const [reservation] = await repo
-          .select()
-          .from(uploadReservations)
-          .where(
-            and(
-              eq(uploadReservations.id, request.params.reservationId),
-              eq(uploadReservations.workspaceId, ctx.workspaceId),
-              eq(uploadReservations.status, "reserved"),
-            ),
-          )
-          .limit(1);
-
-        if (!reservation) {
-          throw new ApiHttpError(
-            404,
-            "RESERVATION_NOT_FOUND",
-            "Active upload reservation not found.",
-          );
-        }
 
         await storage.abortMultipartUpload(
           reservation.objectKey,
@@ -1201,6 +1049,42 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
       );
     });
 
+    app.post(
+      "/api/v1/workspace/videos/assets/:assetId/archive",
+      {
+        schema: {
+          params: z.object({ assetId: z.string().min(1) }),
+          body: z.object({ expectedRowVersion: z.number().int().min(0) }),
+        },
+      },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const id = request.params.assetId;
+        await authz.authorize({ kind: "deliverable", id }, "archive");
+
+        const [shared] = await repo
+          .select({ id: versions.id })
+          .from(versions)
+          .where(and(eq(versions.deliverableId, id), eq(versions.isClientVisible, true), isNull(versions.deletedAt)))
+          .limit(1);
+        const wire = (row: typeof deliverables.$inferSelect) => ({
+          ...toAssetWire(row, { isClientVisible: Boolean(shared) }),
+          isArchived: row.isArchived,
+          rowVersion: row.rowVersion,
+        });
+
+        const archived = await archiveDeliverable(repo, {
+          deliverableId: id,
+          expectedRowVersion: request.body.expectedRowVersion,
+          project: wire,
+          notFound: () => new ApiHttpError(404, "ASSET_NOT_FOUND", "Asset not found."),
+          audit: auditSource(request, authz),
+        });
+        return { asset: wire(archived) };
+      },
+    );
+
     app.delete(
       "/api/v1/workspace/videos/assets/:assetId",
       {
@@ -1209,77 +1093,22 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const id = request.params.assetId;
+        await authz.authorize({ kind: "deliverable", id }, "delete_deliverable");
 
-        const [asset] = await repo
-          .select()
-          .from(deliverables)
-          .where(
-            and(
-              eq(deliverables.id, request.params.assetId),
-              eq(deliverables.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-
+        const [asset] = await repo.select().from(deliverables).where(eq(deliverables.id, id)).limit(1);
         if (!asset) {
           throw new ApiHttpError(404, "ASSET_NOT_FOUND", "Asset not found.");
         }
+        const versionRows = await repo.select().from(versions).where(eq(versions.deliverableId, id));
 
-        if (
-          !canDeleteVideoAsset(
-            ctx.role,
-            asset.createdById,
-            actor.userId,
-            ctx.isPlatformAdmin,
-          )
-        ) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "You do not have permission to delete this asset.",
-          );
-        }
-
-        const versionRows = await repo
-          .select()
-          .from(versions)
-          .where(
-            and(
-              eq(versions.deliverableId, asset.id),
-              eq(versions.workspaceId, ctx.workspaceId),
-            ),
-          );
-
-        await repo
-          .transaction(async (tx) => {
-            await tx.delete(deliverables).where(eq(deliverables.id, asset.id));
-            await tx.insert(auditLogs).values({
-              id: generateId(),
-              workspaceId: ctx.workspaceId,
-              actorUserId: actor.userId,
-              action: "video.asset_deleted",
-              targetType: "video_asset",
-              targetId: asset.id,
-              ipAddress: getClientIp(request),
-              userAgent: getUserAgent(request),
-              metadata: { projectId: asset.projectId, title: asset.name },
-            });
-          })
-          .catch(refuseLedgerDelete);
-
+        await deleteDeliverable(repo, { deliverable: asset, audit: auditSource(request, authz) });
         // Only once the rows are gone: a refused delete must keep its files.
         await deleteStoredFiles(versionRows);
 
-        return { deleted: true, assetId: asset.id };
+        return { deleted: true, assetId: id };
       },
     );
 
@@ -1291,98 +1120,24 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const policy = await authz.authorize(
+          { kind: "version", id: request.params.versionId },
+          "delete_version",
         );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
+        const row = await versionRow(repo, request.params.versionId);
 
-        const [row] = await repo
-          .select({
-            version: versions,
-            assetProjectId: deliverables.projectId,
-            currentVersionId: deliverables.currentVersionId,
-          })
-          .from(versions)
-          .innerJoin(deliverables, eq(versions.deliverableId, deliverables.id))
-          .where(
-            and(
-              eq(versions.id, request.params.versionId),
-              eq(versions.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-
-        if (!row) {
-          throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
-        }
-
-        if (
-          !canDeleteVideoAsset(
-            ctx.role,
-            row.version.uploadedBy,
-            actor.userId,
-            ctx.isPlatformAdmin,
-          )
-        ) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "You do not have permission to delete this version.",
-          );
-        }
-
-        const assetDeleted = await repo
-          .transaction(async (tx) => {
-            const siblings = await tx
-              .select({ id: versions.id })
-              .from(versions)
-              .where(eq(versions.deliverableId, row.version.deliverableId));
-            const isLast = siblings.length <= 1;
-
-            if (isLast) {
-              await tx.delete(deliverables).where(eq(deliverables.id, row.version.deliverableId));
-            } else {
-              // `current_version_id` must not point at a version that is gone.
-              if (row.currentVersionId === row.version.id) {
-                await tx
-                  .update(deliverables)
-                  .set({ currentVersionId: null, updatedAt: new Date() })
-                  .where(eq(deliverables.id, row.version.deliverableId));
-              }
-              await tx.delete(versions).where(eq(versions.id, row.version.id));
-            }
-
-            await tx.insert(auditLogs).values({
-              id: generateId(),
-              workspaceId: ctx.workspaceId,
-              actorUserId: actor.userId,
-              action: "video.version_deleted",
-              targetType: "video_version",
-              targetId: row.version.id,
-              ipAddress: getClientIp(request),
-              userAgent: getUserAgent(request),
-              metadata: {
-                projectId: row.assetProjectId,
-                assetId: row.version.deliverableId,
-                assetDeleted: isLast,
-              },
-            });
-            return isLast;
-          })
-          .catch(refuseLedgerDelete);
-
+        const { assetDeleted } = await deleteVersion(repo, {
+          version: row.version,
+          deliverable: row.asset,
+          assertLast: () =>
+            authz.assert(policy, { kind: "deliverable", id: row.asset.id }, "delete_deliverable"),
+          audit: auditSource(request, authz),
+        });
         await deleteStoredFiles([row.version]);
 
-        return {
-          deleted: true,
-          versionId: row.version.id,
-          assetDeleted,
-        };
+        return { deleted: true, versionId: row.version.id, assetDeleted };
       },
     );
   };

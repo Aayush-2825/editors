@@ -83,6 +83,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`POST ${WORKSPACE}/projects/:projectId/folders`]: { name: "Taken" },
   [`DELETE ${WORKSPACE}/projects/:projectId/folders/:folderId`]: undefined,
   [`PATCH ${WORKSPACE}/videos/assets/:assetId`]: { title: "Taken" },
+  [`POST ${WORKSPACE}/videos/assets/:assetId/archive`]: { expectedRowVersion: 0 },
   [`GET ${WORKSPACE}/projects/:projectId/members`]: undefined,
   [`PUT ${WORKSPACE}/projects/:projectId/member-assignments`]: {
     memberId: "member-a",

@@ -1,9 +1,6 @@
 /**
  * Who may grant access (ARCHITECTURE §5.6): only owners and PMs, and nobody more
  * than their own role allows. One block per route that grants access.
- *
- * `it.fails` marks a route that breaks the rule today (ROADMAP, A5.3b PR 2).
- * It starts failing once the route is fixed: then make it a plain `it`.
  */
 import { eq, projects, tasks, users, workspaceMembers, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -96,13 +93,13 @@ describe("project assignments", () => {
     expect((await as("pm", "PUT", "/projects/project-a/member-assignments", body)).statusCode).toBe(200);
   });
 
-  it.fails("POST claim: an editor cannot assign themselves", async () => {
+  it("POST claim: an editor cannot assign themselves", async () => {
     refused((await as("editor", "POST", "/projects/project-other/claim")).statusCode);
   });
 });
 
 describe("task assignees (an assignee gains access to the project)", () => {
-  it.fails("POST tasks: an editor cannot create a task assigned to someone", async () => {
+  it("POST tasks: an editor cannot create a task assigned to someone", async () => {
     const [assignee] = await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.id, "m-editor"));
     const response = await as("editor", "POST", "/tasks", {
       projectId: "project-other",
@@ -112,7 +109,7 @@ describe("task assignees (an assignee gains access to the project)", () => {
     refused(response.statusCode);
   });
 
-  it.fails("PATCH tasks: an editor cannot change who a task is assigned to", async () => {
+  it("PATCH tasks: an editor cannot change who a task is assigned to", async () => {
     const [assignee] = await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.id, "m-editor2"));
     const [task] = await handle.db.select().from(tasks).where(eq(tasks.id, "task-a"));
     const response = await as("editor", "PATCH", "/tasks/task-a", {
