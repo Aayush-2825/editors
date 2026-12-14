@@ -18,6 +18,21 @@ Scope: owners and PMs see the whole workspace; editors and scriptwriters see pro
 plus (task-scoped) the tasks assigned to them, the deliverables under those tasks, and those tasks' projects.
 Clients and guests see client-visible content and client-stage requests only, and decide only at the client stage.
 
+## Loading (`src/load/`)
+
+The only code in this package that reads the database, through a scoped repository from `@repo/db`.
+
+| Export | What it does | Queries |
+|---|---|---|
+| `loadActor(repo, { userId, isPlatformAdmin })` | The member, client or platform admin, or `null`. Caches their grants on the actor. | 1 |
+| `loadGuestActor(repo, { guestId, shareLinkId })` | The guest identity on that link, or `null`. | 1 |
+| `loadPolicyContext(repo, actor, refs)` | The `PolicyContext` for a page. Reloads a stale actor (§5.8): decide with `ctx.actor`. | at most 5 |
+| `loadViewData(repo, refs)` | The content the views render. | at most 5 |
+| `toStaffView` / `toClientView` / `toGuestView` | `project`, `deliverable`, `version`, `comment`, `reviewRequest`. Each returns `null` when the actor may not see the row. | 0 |
+
+A list or detail page is: load the actor, pick the page's ids, `loadPolicyContext`, `loadViewData` with the
+same ids, then one view per id. `test/query-count.test.ts` holds the counts.
+
 ## Rules
 
 `authorize` checks, in order: the actor can see the resource (tenant, project scope, link scope,
@@ -36,4 +51,4 @@ of the workspace is loaded as that member.
 
 `pnpm --filter @repo/authz test`. `test/matrix.test.ts` is generated from the declarative
 spec in `test/matrix/spec.ts` (roles × actions × states); `test/permission-matrix.md` is its
-reviewable snapshot.
+reviewable snapshot. `load`, `views` and `query-count` tests need the dev Postgres (`pnpm db:roles` once).
