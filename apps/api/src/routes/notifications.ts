@@ -244,7 +244,7 @@ export function createNotificationRoutes(
       const authz = await requireRequestAuthz(deps, request);
       const { repo } = authz;
       const workspaceId = repo.workspaceId;
-      await authz.authorize({ kind: "workspace", id: workspaceId }, "view_studio");
+      await authz.authorize({ kind: "workspace", id: workspaceId }, "view_team");
 
       const rows = await repo
         .select()

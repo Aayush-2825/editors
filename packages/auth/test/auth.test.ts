@@ -103,7 +103,7 @@ function makeContext(overrides: Partial<TenantContext> = {}): TenantContext {
 }
 
 describe("@repo/auth RBAC and policy guards", () => {
-  it("evaluates role checks including platform_admin global flag", () => {
+  it("evaluates role checks; the platform admin flag grants no tenant role", () => {
     expect(hasRole(makeContext({ role: "editor" }), ["editor", "project_manager"])).toBe(
       true,
     );
@@ -112,7 +112,7 @@ describe("@repo/auth RBAC and policy guards", () => {
       hasRole(makeContext({ role: "agency_owner", isPlatformAdmin: true }), [
         "platform_admin",
       ]),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("enforces platform admin guard", () => {

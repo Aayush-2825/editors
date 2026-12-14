@@ -245,34 +245,51 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`GET ${WORKSPACE}/clients`]: { url: "/clients" },
   [`POST ${WORKSPACE}/clients`]: { url: "/clients", payload: { name: "New client" } },
   [`GET ${WORKSPACE}/audit-logs`]: { url: "/audit-logs" },
+  // Chat, scripts, guides and library.
+  [`GET ${WORKSPACE}/channels`]: { url: "/channels" },
+  [`POST ${WORKSPACE}/channels`]: { url: "/channels", payload: { kind: "workspace", name: "new" } },
+  [`GET ${WORKSPACE}/channels/:channelId/messages`]: { url: "/channels/channel-a/messages" },
+  [`POST ${WORKSPACE}/channels/:channelId/messages`]: { url: "/channels/channel-a/messages", payload: { body: "Hi" } },
+  [`POST ${WORKSPACE}/channels/:channelId/read`]: { url: "/channels/channel-a/read" },
+  [`POST ${WORKSPACE}/dms`]: { url: "/dms", payload: { recipientUserId: "user-a" } },
+  [`PATCH ${WORKSPACE}/messages/:messageId`]: { url: "/messages/message-a", payload: { body: "Taken" } },
+  [`DELETE ${WORKSPACE}/messages/:messageId`]: { url: "/messages/message-a" },
+  [`PATCH ${WORKSPACE}/messages/:messageId/pin`]: { url: "/messages/message-a/pin", payload: { pinned: true } },
+  [`POST ${WORKSPACE}/messages/:messageId/reactions`]: {
+    url: "/messages/message-a/reactions",
+    payload: { emoji: "+1" },
+  },
+  [`GET ${WORKSPACE}/scripts`]: { url: "/scripts" },
+  [`POST ${WORKSPACE}/scripts`]: { url: "/scripts", payload: { title: "New" } },
+  [`GET ${WORKSPACE}/scripts/:scriptId`]: { url: "/scripts/script-a" },
+  [`PATCH ${WORKSPACE}/scripts/:scriptId`]: { url: "/scripts/script-a", payload: { title: "Taken" } },
+  [`POST ${WORKSPACE}/scripts/:scriptId/approve`]: {
+    url: "/scripts/script-a/approve",
+    payload: { decision: "approved" },
+  },
+  [`POST ${WORKSPACE}/scripts/:scriptId/comments`]: {
+    url: "/scripts/script-a/comments",
+    payload: { blockId: "intro", body: "note" },
+  },
+  [`PATCH ${WORKSPACE}/scripts/:scriptId/comments/:commentId/resolve`]: {
+    url: "/scripts/script-a/comments/script-comment-a/resolve",
+  },
+  [`POST ${WORKSPACE}/scripts/:scriptId/convert-to-project`]: {
+    url: "/scripts/script-a/convert-to-project",
+    payload: { idempotencyKey: "inventory-key" },
+  },
+  [`POST ${WORKSPACE}/scripts/:scriptId/versions`]: { url: "/scripts/script-a/versions", payload: { label: "v2" } },
+  [`POST ${WORKSPACE}/scripts/:scriptId/versions/:versionId/restore`]: {
+    url: "/scripts/script-a/versions/script-version-a/restore",
+  },
+  [`GET ${WORKSPACE}/guides`]: { url: "/guides" },
+  [`POST ${WORKSPACE}/guides`]: { url: "/guides", payload: { title: "New" } },
+  [`PATCH ${WORKSPACE}/guides/:guideId`]: { url: "/guides/guide-a", payload: { title: "Taken" } },
+  [`POST ${WORKSPACE}/guides/:guideId/read`]: { url: "/guides/guide-a/read" },
+  [`GET ${WORKSPACE}/library`]: { url: "/library" },
+  [`POST ${WORKSPACE}/library`]: { url: "/library", payload: { title: "LUT", fileName: "a.cube", url: "https://x.test/a" } },
+  [`DELETE ${WORKSPACE}/library/:resourceId`]: { url: "/library/resource-a" },
 };
-
-/**
- * Tenant routes still on the old role checks: chat, scripts, guides and library
- * (A5.3b PR 7, which deletes this list). Never add to it.
- */
-const PENDING = [
-  ...each(`${WORKSPACE}/channels`, "GET", "POST"),
-  ...each(`${WORKSPACE}/channels/:channelId/messages`, "GET", "POST"),
-  ...each(`${WORKSPACE}/channels/:channelId/read`, "POST"),
-  ...each(`${WORKSPACE}/dms`, "POST"),
-  ...each(`${WORKSPACE}/guides`, "GET", "POST"),
-  ...each(`${WORKSPACE}/guides/:guideId`, "PATCH"),
-  ...each(`${WORKSPACE}/guides/:guideId/read`, "POST"),
-  ...each(`${WORKSPACE}/library`, "GET", "POST"),
-  ...each(`${WORKSPACE}/library/:resourceId`, "DELETE"),
-  ...each(`${WORKSPACE}/messages/:messageId`, "PATCH", "DELETE"),
-  ...each(`${WORKSPACE}/messages/:messageId/pin`, "PATCH"),
-  ...each(`${WORKSPACE}/messages/:messageId/reactions`, "POST"),
-  ...each(`${WORKSPACE}/scripts`, "GET", "POST"),
-  ...each(`${WORKSPACE}/scripts/:scriptId`, "GET", "PATCH"),
-  ...each(`${WORKSPACE}/scripts/:scriptId/approve`, "POST"),
-  ...each(`${WORKSPACE}/scripts/:scriptId/comments`, "POST"),
-  ...each(`${WORKSPACE}/scripts/:scriptId/comments/:commentId/resolve`, "PATCH"),
-  ...each(`${WORKSPACE}/scripts/:scriptId/convert-to-project`, "POST"),
-  ...each(`${WORKSPACE}/scripts/:scriptId/versions`, "POST"),
-  ...each(`${WORKSPACE}/scripts/:scriptId/versions/:versionId/restore`, "POST"),
-];
 
 /** Throwaway routes that show the check itself works. */
 const PROBE = `${WORKSPACE}/probe`;
@@ -335,7 +352,7 @@ const registered = () =>
 
 describe("route inventory", () => {
   it("lists every route exactly once, and nothing that is gone", () => {
-    const listed = [...PUBLIC, ...SELF, ...GONE, ...PLATFORM_ROUTES, ...Object.keys(TENANT), ...PENDING];
+    const listed = [...PUBLIC, ...SELF, ...GONE, ...PLATFORM_ROUTES, ...Object.keys(TENANT)];
     const found = registered();
     expect({
       unlisted: found.filter((route) => !listed.includes(route)).sort(),

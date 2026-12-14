@@ -10,7 +10,7 @@ import {
 import {
   and,
   channels,
-  canUserAccessChatChannel,
+  filterAccessibleChatChannels,
   desc,
   eq,
   inArray,
@@ -108,10 +108,10 @@ async function clientSearch(
   };
 }
 
-/** Chat access rules move to `@repo/authz` with the chat routes (A5.3b PR 7). */
+/** Messages in the channels the member may open (chat access is per channel). */
 async function matchingMessages(
   repo: ScopedRepository,
-  member: { userId: string; role: Parameters<typeof canUserAccessChatChannel>[1]["role"] },
+  member: { userId: string; role: Parameters<typeof filterAccessibleChatChannels>[1]["role"] },
   { q, limit }: Query,
 ) {
   const all = await repo
@@ -122,13 +122,7 @@ async function matchingMessages(
       projectId: channels.projectId,
     })
     .from(channels);
-  const allowed: string[] = [];
-  for (const channel of all) {
-    // The platform flag grants nothing on a tenant route (D17).
-    if (await canUserAccessChatChannel(repo, { ...member, isPlatformAdmin: false }, channel)) {
-      allowed.push(channel.id);
-    }
-  }
+  const allowed = (await filterAccessibleChatChannels(repo, member, all)).map((channel) => channel.id);
   if (allowed.length === 0) return [];
 
   return repo

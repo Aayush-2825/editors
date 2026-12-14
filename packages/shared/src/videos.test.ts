@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  canDeleteVideoAsset,
-  canUploadVideoAsset,
   denormalizeExcalidrawElements,
   formatTimecodeMs,
   initiateVideoUploadSchema,
@@ -50,22 +48,5 @@ describe("Phase 3 video contracts & Excalidraw coordinate normalization", () => 
     ).toThrow();
 
     expect(formatTimecodeMs(65_500, 24)).toBe("01:05:12");
-  });
-
-  it("enforces RBAC for file/video uploads and deletions", () => {
-    expect(canUploadVideoAsset("agency_owner", "reference")).toBe(true);
-    expect(canUploadVideoAsset("project_manager", "edit")).toBe(true);
-    expect(canUploadVideoAsset("scriptwriter", "reference")).toBe(true);
-    expect(canUploadVideoAsset("editor", "edit")).toBe(true);
-    expect(canUploadVideoAsset("editor", "reference")).toBe(false);
-    expect(canUploadVideoAsset("client_reviewer", "edit")).toBe(false);
-    expect(canUploadVideoAsset("client_reviewer", "reference")).toBe(false);
-
-    expect(canDeleteVideoAsset("agency_owner", "u1", "u2")).toBe(true);
-    expect(canDeleteVideoAsset("project_manager", "u1", "u2")).toBe(true);
-    expect(canDeleteVideoAsset("editor", "u1", "u1")).toBe(true);
-    expect(canDeleteVideoAsset("editor", "u1", "u2")).toBe(false);
-    expect(canDeleteVideoAsset("scriptwriter", "u1", "u2")).toBe(false);
-    expect(canDeleteVideoAsset("client_reviewer", "u1", "u1")).toBe(false);
   });
 });

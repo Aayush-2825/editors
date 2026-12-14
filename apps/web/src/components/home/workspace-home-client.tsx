@@ -13,7 +13,6 @@ import {
   UserPlusIcon,
   UsersIcon,
 } from "lucide-react";
-import { hasClientRoleHint } from "@repo/auth-client";
 import type { AuditLogEntry } from "@repo/shared";
 import {
   Alert,
@@ -113,11 +112,7 @@ export function WorkspaceHomeClient({
           if (meData) setMe(meData);
 
           if (
-            hasClientRoleHint(current.actor.role, [
-              "platform_admin",
-              "agency_owner",
-              "project_manager",
-            ])
+            current._perm.actions.includes("view_team")
           ) {
             const auditRes = await api
               .listAuditLogs(5, 0, tenantSlug)
@@ -250,11 +245,7 @@ export function WorkspaceHomeClient({
     }
 
     const { workspace, actor } = tenantCurrent;
-    const canManageTeam = hasClientRoleHint(actor.role, [
-      "platform_admin",
-      "agency_owner",
-      "project_manager",
-    ]);
+    const canManageTeam = tenantCurrent._perm.actions.includes("view_team");
     const firstName = actor.name.split(" ")[0] ?? actor.name;
 
     const notifications = auditLogs.slice(0, 4).map((entry) => ({

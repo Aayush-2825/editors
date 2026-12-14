@@ -53,10 +53,8 @@ export const convertScriptToProjectSchema = z.object({
 
 export function canAccessScriptsArea(
   role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
 ): boolean {
   return (
-    isPlatformAdmin ||
     role === "agency_owner" ||
     role === "project_manager" ||
     role === "scriptwriter" ||
@@ -64,58 +62,28 @@ export function canAccessScriptsArea(
   );
 }
 
-export function canCreateScript(
-  role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
-): boolean {
-  return (
-    isPlatformAdmin ||
-    role === "agency_owner" ||
-    role === "project_manager" ||
-    role === "scriptwriter"
-  );
-}
-
 export function canEditScript(
   role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
 ): boolean {
   return (
-    isPlatformAdmin ||
     role === "agency_owner" ||
     role === "project_manager" ||
     role === "scriptwriter"
   );
-}
-
-export function canApproveScript(
-  role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
-): boolean {
-  return isPlatformAdmin || role === "agency_owner" || role === "project_manager";
-}
-
-export function canConvertScriptToProject(
-  role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
-): boolean {
-  return isPlatformAdmin || role === "agency_owner" || role === "project_manager";
 }
 
 export function canViewScriptByVisibility(params: {
   role: WorkspaceRole | null | undefined;
-  isPlatformAdmin: boolean;
   userId: string;
   visibility: ScriptVisibility;
   createdByUserId: string | null;
   allowedUserIds: string[];
   isAssignedToProject: boolean;
 }): boolean {
-  if (!canAccessScriptsArea(params.role, params.isPlatformAdmin)) {
+  if (!canAccessScriptsArea(params.role)) {
     return false;
   }
   if (
-    params.isPlatformAdmin ||
     params.role === "agency_owner" ||
     params.role === "project_manager"
   ) {

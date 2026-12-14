@@ -132,6 +132,12 @@ What a role may do in an active workspace.
 | save_dashboard | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 | manage_library | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 | manage_guides | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| send_message | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_channels | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| moderate_messages | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| comment_script | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| write_script | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| approve_script | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 
 ### Workspace: read-only
 
@@ -159,6 +165,12 @@ The same actions with the workspace in `read_only` (§5.7).
 | save_dashboard | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 | manage_library | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 | manage_guides | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| send_message | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_channels | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| moderate_messages | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| comment_script | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| write_script | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| approve_script | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 
 ### Project: assigned (A5.3b)
 

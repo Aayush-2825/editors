@@ -126,10 +126,10 @@ export function ChatRealtimeProvider({
       const code = error.message || "connection failed";
       setConnectionError(`Live chat connection failed (${code}). Check access and reconnect.`);
     };
-    const handleChatError = (payload?: { code?: string }) => {
+    const handleChatError = (payload?: { code?: string; reason?: string }) => {
       const code = payload?.code ?? "UNKNOWN";
       setConnectionError(
-        code === "WORKSPACE_READ_ONLY"
+        payload?.reason === "read_only"
           ? "This workspace is read-only. Live chat updates are disabled."
           : `Live chat could not authorize an update (${code}). Refresh the channel.`,
       );

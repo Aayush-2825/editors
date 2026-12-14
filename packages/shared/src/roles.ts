@@ -66,15 +66,14 @@ export function defaultEmploymentTypeForRole(role: TenantRole): EmploymentType {
 /**
  * Determines whether an actor with `inviterRole` (or global `isPlatformAdmin`)
  * may invite a user with `targetRole`.
- * - `platform_admin` and `agency_owner` can invite any tenant role.
+ * - `agency_owner` can invite any tenant role.
  * - `project_manager` can invite `editor`, `scriptwriter`, and `client_reviewer`.
  */
 export function canInviteRole(
   inviterRole: WorkspaceRole | null,
   targetRole: TenantRole,
-  isPlatformAdmin = false,
 ): boolean {
-  if (isPlatformAdmin || inviterRole === "platform_admin" || inviterRole === "agency_owner") {
+  if (inviterRole === "agency_owner") {
     return true;
   }
   if (inviterRole === "project_manager") {
@@ -89,15 +88,14 @@ export function canInviteRole(
 
 /**
  * Determines whether an actor can update/remove a member's role.
- * Only `platform_admin` or `agency_owner` may promote/demote `agency_owner` or `project_manager`.
+ * Only `agency_owner` may promote/demote `agency_owner` or `project_manager`.
  */
 export function canUpdateMemberRole(
   actorRole: WorkspaceRole | null,
   targetCurrentRole: TenantRole,
   targetNextRole: TenantRole,
-  isPlatformAdmin = false,
 ): boolean {
-  if (isPlatformAdmin || actorRole === "platform_admin" || actorRole === "agency_owner") {
+  if (actorRole === "agency_owner") {
     return true;
   }
   if (actorRole === "project_manager") {

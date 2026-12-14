@@ -1,6 +1,4 @@
 import { z } from "zod";
-import { canManageProjectsAndWorkflow } from "./projects.js";
-import type { WorkspaceRole } from "./roles.js";
 import { BYTES_PER_GB, expectedRowVersionSchema } from "./statuses.js";
 
 /** Maximum single video upload size (20 GB decimal, matching R2 billing). */
@@ -12,51 +10,6 @@ export const DEFAULT_MULTIPART_CHUNK_BYTES = 32 * 1024 * 1024;
 export const VIDEO_ASSET_KINDS = ["edit", "reference"] as const;
 export type VideoAssetKind = (typeof VIDEO_ASSET_KINDS)[number];
 export const videoAssetKindSchema = z.enum(VIDEO_ASSET_KINDS);
-
-/**
- * RBAC check for initiating a file or video upload:
- * - `platform_admin`, `agency_owner`, `project_manager`: can upload both `edit` cuts and `reference` materials.
- * - `scriptwriter`: can upload `reference` materials (scripts/briefs) and `edit` cuts.
- * - `editor`: can upload `edit` cuts only (reference materials are owned by agency/PM/scriptwriter).
- * - `client_reviewer`: cannot upload any assets.
- */
-export function canUploadVideoAsset(
-  role: WorkspaceRole | null,
-  assetKind: VideoAssetKind = "edit",
-  isPlatformAdmin = false,
-): boolean {
-  if (canManageProjectsAndWorkflow(role, isPlatformAdmin)) {
-    return true;
-  }
-  if (role === "scriptwriter") {
-    return true;
-  }
-  if (role === "editor") {
-    return assetKind === "edit";
-  }
-  return false;
-}
-
-/**
- * RBAC check for deleting an uploaded asset or version:
- * - `platform_admin`, `agency_owner`, `project_manager`: can delete any asset or version.
- * - `editor`, `scriptwriter`: can only delete assets/versions they uploaded themselves.
- * - `client_reviewer`: cannot delete any assets or versions.
- */
-export function canDeleteVideoAsset(
-  role: WorkspaceRole | null,
-  createdById: string | null | undefined,
-  actorUserId: string | null | undefined,
-  isPlatformAdmin = false,
-): boolean {
-  if (canManageProjectsAndWorkflow(role, isPlatformAdmin)) {
-    return true;
-  }
-  if (role === "editor" || role === "scriptwriter") {
-    return Boolean(createdById && actorUserId && createdById === actorUserId);
-  }
-  return false;
-}
 
 export const VIDEO_TRANSCODE_STATUSES = [
   "uploading",

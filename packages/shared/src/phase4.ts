@@ -162,18 +162,6 @@ export function canViewPayouts(role: WorkspaceRole | null): boolean {
   );
 }
 
-export function canManagePayouts(role: WorkspaceRole | null): boolean {
-  return role === "agency_owner";
-}
-
-export function canSendEditorTip(role: WorkspaceRole | null): boolean {
-  return role === "agency_owner";
-}
-
-export function canRequestPayout(role: WorkspaceRole | null): boolean {
-  return role === "editor";
-}
-
 export const upsertCompensationProfileSchema = z.object({
   rateMode: payoutRateModeSchema.default("per_deliverable"),
   rateCents: z.number().int().min(0).max(100_000_000),

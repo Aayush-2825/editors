@@ -2,6 +2,11 @@ import { userActor, type UserActor, type UserActorClass } from "@repo/domain";
 import type { Actor } from "./actor.js";
 import type { ReviewRequestFacts, ReviewerSeat, TaskFacts } from "./policy-context.js";
 
+/** The classes a platform admin holds in the platform console (F11). */
+export const PLATFORM_CONSOLE_CLASSES: readonly UserActorClass[] = Object.freeze<UserActorClass[]>([
+  "platform_admin",
+]);
+
 /** The rows that decide which `@repo/domain` actor classes a caller holds. */
 export interface ClassSubject {
   readonly task?: TaskFacts | null;

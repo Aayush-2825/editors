@@ -55,26 +55,13 @@ export function createWorkspaceAuthClient(config: AuthClientConfig) {
 export type WorkspaceAuthClient = ReturnType<typeof createWorkspaceAuthClient>;
 
 /**
- * UI-only role gating helper for conditionally rendering frontend surfaces.
- * Never rely on client checks for security; `@repo/auth` enforces RBAC server-side.
- */
-export function hasClientRoleHint(
-  role: WorkspaceRole | null | undefined,
-  allowed: readonly WorkspaceRole[],
-): boolean {
-  if (!role) return false;
-  return allowed.includes(role);
-}
-
-/**
  * UI-only helper to determine which roles the current actor can invite in UI selectors.
  */
 export function canClientInviteRoleHint(
   inviterRole: WorkspaceRole | null | undefined,
   targetRole: TenantRole,
-  isPlatformAdmin = false,
 ): boolean {
-  return canInviteRole(inviterRole ?? null, targetRole, isPlatformAdmin);
+  return canInviteRole(inviterRole ?? null, targetRole);
 }
 
 /**
@@ -84,12 +71,10 @@ export function canClientUpdateRoleHint(
   actorRole: WorkspaceRole | null | undefined,
   targetCurrentRole: TenantRole,
   targetNextRole: TenantRole,
-  isPlatformAdmin = false,
 ): boolean {
   return canUpdateMemberRole(
     actorRole ?? null,
     targetCurrentRole,
     targetNextRole,
-    isPlatformAdmin,
   );
 }

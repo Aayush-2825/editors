@@ -12,7 +12,7 @@ import {
   PlusIcon,
   SearchIcon,
 } from "lucide-react";
-import { canCreateScript, type ScriptVisibility } from "@repo/shared";
+import { type ScriptVisibility } from "@repo/shared";
 import {
   Badge,
   Button,
@@ -25,12 +25,8 @@ import {
   toast,
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
-import {
-  api,
-  ApiClientError,
-  type WorkspaceCurrentResponse,
-  type WorkspaceProjectRow,
-} from "@/lib/api-client";
+import { api, ApiClientError, type WorkspaceCurrentResponse, type WorkspaceProjectRow, type Perm } from "@/lib/api-client";
+import { locked, offers } from "@/lib/perm";
 
 type ScriptRow = Awaited<ReturnType<typeof api.listScripts>>["scripts"][number];
 type FilterTab = "all" | "workspace" | "project" | "restricted" | "approved";
@@ -40,6 +36,7 @@ export default function ScriptsPage() {
   const [scripts, setScripts] = React.useState<ScriptRow[]>([]);
   const [projects, setProjects] = React.useState<WorkspaceProjectRow[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const [perm, setPerm] = React.useState<Perm>();
   const [filter, setFilter] = React.useState<FilterTab>("all");
   const [search, setSearch] = React.useState("");
 
@@ -57,6 +54,7 @@ export default function ScriptsPage() {
     ]);
     setCurrent(ws);
     setScripts(scrRes.scripts);
+    setPerm(scrRes._perm);
     setProjects(projRes.projects);
   }, []);
 
@@ -72,6 +70,7 @@ export default function ScriptsPage() {
         if (!active) return;
         setCurrent(ws);
         setScripts(scrRes.scripts);
+        setPerm(scrRes._perm);
         setProjects(projRes.projects);
       } catch (err) {
         if (active) {
@@ -86,10 +85,7 @@ export default function ScriptsPage() {
     };
   }, []);
 
-  const canCreate = canCreateScript(
-    current?.actor.role,
-    Boolean(current?.actor.isPlatformAdmin),
-  );
+  const canCreate = offers(perm, "write_script");
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -149,7 +145,12 @@ export default function ScriptsPage() {
       }
       headerActions={
         canCreate ? (
-          <Button variant="brand" size="sm" onClick={() => setCreateOpen(true)}>
+          <Button
+            variant="brand"
+            size="sm"
+            disabled={locked(perm, "write_script")}
+            onClick={() => setCreateOpen(true)}
+          >
             <PlusIcon className="size-4" />
             <span>New script</span>
           </Button>

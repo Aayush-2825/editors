@@ -214,7 +214,7 @@ export function AppStudioFrame({
                 } satisfies StudioNavItem,
               ]
             : []),
-          ...(canManageBilling(role, effectiveIsPlatformAdmin)
+          ...(canManageBilling(role)
             ? [
                 {
                   id: "billing",
@@ -290,7 +290,7 @@ export function AppStudioFrame({
             icon: BookOpenIcon,
             active: pathname.startsWith("/guides"),
           },
-          ...(canAccessScriptsArea(role, effectiveIsPlatformAdmin)
+          ...(canAccessScriptsArea(role)
             ? [
                 {
                   id: "scripts",
