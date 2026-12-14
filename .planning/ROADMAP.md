@@ -47,10 +47,36 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
   - Every web read-only check moves to `reason: "read_only"` in the same PR as its API change.
   - PR 1's leak test fails on storage keys, uploader ids, internal task data, internal review states and reviewer seats, with an open internal review in the fixture.
   - Screenshots for PR 1 and PR 5 only; the other PRs rely on component and API tests.
+  - Claiming a project is owner/PM only. The rule changed with PR 1; the claim route switches in PR 2.
+- **A5.3b PR 2 also closes the access-grant gaps** found by scanning every route that grants access. Rule: only owners and PMs grant access, and nobody grants more than their own role allows (ARCHITECTURE §5.6). `apps/api/src/access-grants.integration.test.ts` has a test per route; the broken ones are `it.fails` until fixed.
+
+  | Route | Rule it follows today | PR 2 work |
+  |---|---|---|
+  | `PUT /projects/:projectId/member-assignments` | owner, PM | switch to `manage_access` |
+  | `PUT /projects/:projectId/client-access` | owner, PM | switch to `manage_access` |
+  | `PUT /members/:memberId/client-access` | owner, PM | switch to `manage_team` |
+  | `POST /projects/:projectId/claim` | **any editor or scriptwriter, any project** | switch to `claim_project` (owner, PM); hide Claim in the web app |
+  | `POST /tasks` with `assigneeId` | **any staff, any project, any assignee** (assignment gives project access) | assigning needs owner or PM (new task action `assign`); creating needs project membership (`create_task`) |
+  | `PATCH /tasks/:taskId` `assigneeId` | **any staff, any task, including themselves** | `assign` |
+  | folder restrictions (`folderName` on assignments) | owner, PM set them; **no read route enforces them** and `@repo/authz` gives the whole project | decide: enforce per folder, or drop the folder field |
+  | `POST /share-links` | owner, PM | switches in PR 1 |
+  | `PATCH /videos/versions/:versionId/visibility`, `/download-access` | owner, PM | `set_client_visible` (PR 1), `set_download_access` |
+  | `POST /videos/upload/initiate` with `isClientVisible` | **any uploader** | `upload_client_visible` (owner, PM) |
+  | `POST /invitations` (role, client, project grants) | owner any; PM editor, scriptwriter, client | switch to `manage_team` and `grant_privileged_role` |
+  | `POST /invitations/:invitationId/accept` | the verified invited email; applies what the invitation holds | none |
+  | `PATCH /members/:memberId/role`, `DELETE /members/:memberId` | owner any; PM editors, scriptwriters, clients | `update_member`, `remove_member`, `grant_privileged_role` |
+  | `/api/auth/organization/invite-member` | **a PM can invite a PM**; skips workspace status, client checks | disable the endpoint |
+  | `/api/auth/organization/update-member-role` | **a PM can promote to PM or demote a PM**; no audit row | disable the endpoint |
+  | `/api/auth/organization/remove-member` | **a PM can remove a PM**; no audit row | disable the endpoint |
+  | `/api/auth/organization/update` | **an owner can set `status`, lifting a billing lock**, and the other platform fields | disable the endpoint; mark `status`, `setupFeeStatus`, `payoutsEnabled` as not client input |
+  | `/api/auth/organization/delete` | an owner can delete the whole workspace | disable the endpoint |
+
+  The web app calls none of the `/api/auth/organization/*` endpoints.
 - A6 also: mark reviewer seats `ineligible` when a member or client grant is removed or a role change means the user can no longer decide; ALL-rule requests recompute over eligible reviewers, and the PM is notified when none remain (§4.2, §5.8).
 - A8 also: evict realtime sockets when the epoch moves (member removed → that user's sockets in the workspace; assignment or grant removed → the project rooms), on all instances (§5.8).
 - B2 also: cursor pagination on list endpoints. A5 proves a constant query count for whole lists (1 vs 50 rows) without pagination.
 - B2 also: unarchive a deliverable (A5.3b adds archive only).
+- B2 also: a "request access" flow for editors, to ask a PM for a project they are not assigned to (claiming is owner/PM only from A5.3b).
 - B2 also (UX): when a PM adds a project for a client, offer "give this client's contacts access", off by default (A5.3b makes client grants strict).
 
 **Baseline chores** (not tied to a milestone)
