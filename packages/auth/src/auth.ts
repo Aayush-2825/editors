@@ -359,6 +359,29 @@ interface VerificationContext {
   revokeUnprovenAccess: (userId: string, request: Request | undefined) => Promise<void>;
 }
 
+/**
+ * Better Auth endpoints our own routes replace (§5.6). They write and read the
+ * same tables without `authorize`, workspace status or our audit rows, so they
+ * answer 404 over HTTP. `delete` has no route of ours: nothing may call it.
+ * `accept-invitation` and every sign-in and sign-out flow stay.
+ */
+export const DISABLED_AUTH_PATHS = [
+  "/organization/create",
+  "/organization/update",
+  "/organization/delete",
+  "/organization/invite-member",
+  "/organization/cancel-invitation",
+  "/organization/get-invitation",
+  "/organization/list-invitations",
+  "/organization/update-member-role",
+  "/organization/remove-member",
+  "/organization/list-members",
+  "/organization/get-full-organization",
+  "/organization/get-organization",
+  "/organization/get-active-member",
+  "/organization/get-active-member-role",
+] as const;
+
 export function createAuth(options: CreateAuthOptions) {
   const {
     db,
@@ -419,6 +442,7 @@ export function createAuth(options: CreateAuthOptions) {
     }),
     ...(secondaryStorage ? { secondaryStorage } : {}),
     ...(hasSocialProviders ? { socialProviders: configuredSocialProviders } : {}),
+    disabledPaths: [...DISABLED_AUTH_PATHS],
     user: {
       modelName: "users",
       additionalFields: {
@@ -644,16 +668,19 @@ export function createAuth(options: CreateAuthOptions) {
                 type: "string",
                 required: false,
                 defaultValue: "active",
+                input: false,
               },
               setupFeeStatus: {
                 type: "string",
                 required: false,
                 defaultValue: "pending",
+                input: false,
               },
               payoutsEnabled: {
                 type: "boolean",
                 required: false,
                 defaultValue: false,
+                input: false,
               },
             },
           },
