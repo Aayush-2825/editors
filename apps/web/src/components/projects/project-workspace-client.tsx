@@ -567,11 +567,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
             isPlatformAdmin={workspace?.actor.isPlatformAdmin ?? false}
           />
         ) : viewMode === "shares" ? (
-          <ProjectSharesPanel
-            projectId={projectId}
-            readOnly={isReadOnly}
-            canManage={canManage}
-          />
+          <ProjectSharesPanel projectId={projectId} />
         ) : viewMode === "kanban" && board ? (
           <TaskKanbanBoard
             board={board}

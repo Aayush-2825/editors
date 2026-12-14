@@ -60,11 +60,15 @@ export class ApiClientError extends Error {
   status: number;
   code: string;
 
-  constructor(status: number, code: string, message: string) {
+  /** Why `authorize` refused (§5.9), such as `read_only` or `state`. */
+  reason?: string;
+
+  constructor(status: number, code: string, message: string, reason?: string) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
     this.code = code;
+    this.reason = reason;
   }
 }
 
@@ -130,36 +134,82 @@ export interface WorkspaceCurrentResponse {
   allowedProjectIds: string[];
 }
 
-export interface PortalProjectRow {
+/** What the server lets this caller do with one object (§5.9). */
+export interface Perm {
+  actions: string[];
+  /** Actions to show disabled, with why. */
+  denied?: Record<string, string>;
+  rowVersion?: number;
+}
+
+/* What clients and guests receive: the server's projections, never staff rows. */
+
+export type ClientReviewStatus =
+  | "in_preparation"
+  | "awaiting_review"
+  | "changes_requested"
+  | "approved"
+  | "delivered";
+
+export interface ClientProjectRow {
   id: string;
   name: string;
   status: ProjectStatus;
   dueAt: string | null;
-  updatedAt: string;
+  _perm: Perm;
 }
 
-export interface PortalDeliverableRow {
+export interface ClientDeliverableRow {
   id: string;
   projectId: string;
-  title: string;
-  statusLabel: string;
-  systemCategory: WorkflowSystemCategory;
-  statusColor: string;
-  dueAt: string | null;
-  updatedAt: string;
+  name: string;
+  folderName: string | null;
+  status: ClientReviewStatus | null;
+  deliveredAt: string | null;
+  versionCount: number;
+  currentVersion: { id: string; versionNumber: number; reviewStatus: ClientReviewStatus } | null;
+  _perm: Perm;
 }
 
-export interface PortalVideoRow {
-  assetId: string;
-  versionId: string;
-  projectId: string;
-  title: string;
-  folderName: string | null;
-  assetKind: VideoAssetKind;
+export interface ClientVersionRow {
+  id: string;
+  deliverableId: string;
   versionNumber: number;
-  durationMs: number | null;
-  transcodeStatus: VideoTranscodeStatus;
-  updatedAt: string;
+  processingStatus: "uploading" | "processing" | "ready" | "failed" | "trashed";
+  reviewStatus: ClientReviewStatus;
+  durationFrames: number | null;
+  fpsNum: number | null;
+  fpsDen: number | null;
+  width: number | null;
+  height: number | null;
+  createdAt: string;
+  posterUrl: string | null;
+  _perm: Perm;
+}
+
+export interface ClientCommentRow {
+  id: string;
+  versionId: string;
+  parentId: string | null;
+  frame: number | null;
+  plainText: string | null;
+  annotations: Array<{
+    id: string;
+    frame: number;
+    aspectRatio: string;
+    elements: NormalizedAnnotationElement[];
+  }>;
+  author: { kind: "member" | "client" | "guest"; name: string | null; role: string | null };
+  createdAt: string;
+  resolvedAt: string | null;
+  _perm: Perm;
+}
+
+export interface ClientVideoDetailResponse {
+  deliverable: ClientDeliverableRow;
+  version: ClientVersionRow;
+  versions: ClientVersionRow[];
+  comments: ClientCommentRow[];
 }
 
 export interface WorkspacePortalResponse {
@@ -169,16 +219,15 @@ export interface WorkspacePortalResponse {
     slug: string;
     status: WorkspaceStatus;
   } | null;
-  role: WorkspaceRole;
   client: {
     id: string;
     name: string;
     company: string | null;
   } | null;
-  allowedProjectIds: string[];
-  projects: PortalProjectRow[];
-  deliverables: PortalDeliverableRow[];
-  videos: PortalVideoRow[];
+  projects: ClientProjectRow[];
+  deliverables: ClientDeliverableRow[];
+  /** The current version of each deliverable above. */
+  versions: ClientVersionRow[];
 }
 
 export interface WorkspaceProjectRow {
@@ -298,8 +347,8 @@ export interface VideoApprovalRow {
 }
 
 export interface VideoVersionDetailResponse {
-  asset: VideoAssetRow;
-  version: VideoVersionRow;
+  asset: VideoAssetRow & { _perm: Perm };
+  version: VideoVersionRow & { _perm: Perm };
   versions: VideoVersionRow[];
   posterUrl: string | null;
   comments: VideoCommentRow[];
@@ -343,6 +392,7 @@ export interface ShareLinkRow {
   canDownload: boolean;
   revokedAt: string | null;
   createdAt: string;
+  _perm: Perm;
 }
 
 export interface WorkloadEditorRow {
@@ -445,26 +495,9 @@ export interface ShareViewResponse {
   workspaceName: string;
   scope: ShareLinkScope;
   mode: ShareLinkMode;
-  canComment?: boolean;
-  canApprove?: boolean;
-  canDownload?: boolean;
-  assets: Array<{
-    id: string;
-    title: string;
-    folderName: string | null;
-    versions: Array<{
-      id: string;
-      versionNumber: number;
-      durationMs: number | null;
-      fps: number | null;
-      width: number | null;
-      height: number | null;
-      transcodeStatus: VideoTranscodeStatus;
-    }>;
-  }>;
-  comments?: VideoCommentRow[];
-  annotations?: VideoAnnotationRow[];
-  approvals?: VideoApprovalRow[];
+  deliverables: ClientDeliverableRow[];
+  versions: ClientVersionRow[];
+  comments: ClientCommentRow[];
 }
 
 export interface KanbanBoardResponse {
@@ -595,7 +628,12 @@ export async function apiRequest<T>(
       typeof errObj.message === "string"
         ? errObj.message
         : `Request failed with status ${response.status}`;
-    throw new ApiClientError(response.status, code, message);
+    throw new ApiClientError(
+      response.status,
+      code,
+      message,
+      typeof errObj.reason === "string" ? errObj.reason : undefined,
+    );
   }
 
   return parsed as T;
@@ -1065,7 +1103,7 @@ export const api = {
       },
     ),
   getVideoVersionDetail: (versionId: string, slug?: string | null) =>
-    apiRequest<VideoVersionDetailResponse>(
+    apiRequest<VideoVersionDetailResponse | ClientVideoDetailResponse>(
       `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}`,
       { workspaceSlug: slug },
     ),
@@ -1160,7 +1198,7 @@ export const api = {
       workspaceSlug: slug,
     }),
   listShareLinks: (projectId?: string, slug?: string | null) =>
-    apiRequest<{ shareLinks: ShareLinkRow[] }>(
+    apiRequest<{ shareLinks: ShareLinkRow[]; _perm?: Perm }>(
       `/api/v1/workspace/share-links${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`,
       { workspaceSlug: slug },
     ),
@@ -1304,7 +1342,7 @@ export const api = {
       };
     },
   ) =>
-    apiRequest<{ comment: VideoCommentRow; annotation: VideoAnnotationRow | null }>(
+    apiRequest<{ comment: ClientCommentRow; annotation: null }>(
       `/api/v1/share/${encodeURIComponent(token)}/versions/${encodeURIComponent(versionId)}/comments`,
       {
         method: "POST",

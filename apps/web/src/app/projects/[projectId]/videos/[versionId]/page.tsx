@@ -4,7 +4,6 @@ import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeftIcon } from "lucide-react";
-import { canManageProjectsAndWorkflow } from "@repo/shared";
 import { RenderBar, toast } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { VideoReviewPlayer } from "@/components/video/video-review-player";
@@ -33,7 +32,7 @@ export default function VideoReviewPage() {
 
   const refreshDetail = React.useCallback(async () => {
     const res = await api.getVideoVersionDetail(versionId);
-    setDetail(res);
+    if ("asset" in res) setDetail(res);
   }, [versionId]);
 
   React.useEffect(() => {
@@ -44,6 +43,11 @@ export default function VideoReviewPage() {
     ])
       .then(([ws, res]) => {
         if (!active) return;
+        // A client who followed a studio link gets the client view instead.
+        if (!("asset" in res)) {
+          router.replace(`/portal/videos/${encodeURIComponent(versionId)}`);
+          return;
+        }
         setWorkspace(ws);
         setDetail(res);
       })
@@ -59,14 +63,9 @@ export default function VideoReviewPage() {
     return () => {
       active = false;
     };
-  }, [versionId]);
+  }, [router, versionId]);
 
-  const canManage = workspace
-    ? canManageProjectsAndWorkflow(
-        workspace.actor.role,
-        workspace.actor.isPlatformAdmin,
-      )
-    : false;
+  const can = detail?.version._perm.actions ?? [];
   const apiBase = getApiBaseUrl().replace(/\/+$/, "");
 
   return (
@@ -111,13 +110,11 @@ export default function VideoReviewPage() {
             comments={detail.comments}
             annotations={detail.annotations}
             approvals={detail.approvals}
-            canToggleVisibility={canManage}
-            canChooseVisibility={workspace?.actor.role !== "client_reviewer"}
-            canShareWithClient={canManage}
-            canDownload={
-              workspace?.actor.role !== "client_reviewer" ||
-              detail.version.isClientVisible
-            }
+            canComment={can.includes("comment")}
+            canToggleVisibility={can.includes("set_client_visible")}
+            canChooseVisibility
+            canShareWithClient={can.includes("comment_client")}
+            canDownload={can.includes("download")}
             onDownload={async () => {
               const res = await api.getVideoDownloadUrl(detail.version.id);
               window.open(res.downloadUrl, "_blank", "noopener,noreferrer");
@@ -134,7 +131,10 @@ export default function VideoReviewPage() {
               );
               await refreshDetail();
             }}
-            onCreateShareLink={async (input) => {
+            onCreateShareLink={
+              !detail.asset._perm.actions.includes("share_link_create")
+                ? undefined
+                : async (input) => {
               const res = await api.createShareLink({
                 scope: "video",
                 assetId: detail.asset.id,
@@ -142,7 +142,8 @@ export default function VideoReviewPage() {
                 ...input,
               });
               return `${window.location.origin}/share/${res.token}`;
-            }}
+                  }
+            }
             onPostComment={async (input) => {
               await api.createVideoComment(detail.version.id, input);
               await refreshDetail();
