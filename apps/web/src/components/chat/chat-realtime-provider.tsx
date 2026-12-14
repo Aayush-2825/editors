@@ -46,6 +46,8 @@ export function ChatRealtimeProvider({
   React.useEffect(() => {
     if (!enabled || !workspaceSlug) return;
 
+    const joined = joinedChannels.current;
+    const joining = joiningChannels.current;
     const client = io(getRealtimeSocketOrigin(), {
       path: "/socket.io",
       withCredentials: true,
@@ -145,8 +147,8 @@ export function ChatRealtimeProvider({
       client.off("connect_error", handleConnectError);
       client.off("chat:error", handleChatError);
       if (disconnectedTimer) clearTimeout(disconnectedTimer);
-      joinedChannels.current.clear();
-      joiningChannels.current.clear();
+      joined.clear();
+      joining.clear();
       requestJoinRef.current = null;
       client.disconnect();
     };
