@@ -21,6 +21,9 @@ export const workspacePlanConfigSchema = z.object({
   storageQuotaBytes: z.number().int().positive().default(DEFAULT_STORAGE_QUOTA_BYTES),
   burstPercent: z.number().int().min(0).max(100).default(DEFAULT_BURST_PERCENT),
   overageEnabled: z.boolean().default(false),
+  /** What the owner pays per invoice. Unset until the platform prices the plan. */
+  priceCents: z.number().int().positive().max(100_000_000).optional(),
+  currency: z.string().trim().min(3).max(8).optional(),
 });
 
 export type WorkspacePlanConfig = z.infer<typeof workspacePlanConfigSchema>;

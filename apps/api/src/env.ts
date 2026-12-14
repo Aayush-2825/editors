@@ -55,6 +55,11 @@ export function validateApiEnv(source: NodeJS.ProcessEnv = process.env): void {
     );
   }
 
+  // Payments are confirmed only by signed webhooks.
+  if (source.NODE_ENV === "production" && !source.BILLING_WEBHOOK_SECRET?.trim()) {
+    throw new Error("BILLING_WEBHOOK_SECRET is required in production.");
+  }
+
   for (const key of ["DATABASE_URL", "REDIS_URL", "APP_URL", "API_URL", "S3_ENDPOINT"] as const) {
     try {
       new URL(source[key]!);

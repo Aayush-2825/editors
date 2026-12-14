@@ -1,0 +1,92 @@
+/**
+ * `Idempotency-Key` for create commands (ARCHITECTURE §6.7): claim the key,
+ * run the command, and store the response in the command's own transaction.
+ */
+import { createHash } from "node:crypto";
+import { and, eq, idempotencyKeys, lt, or, type ScopedRepository } from "@repo/db";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { ApiHttpError } from "./errors.js";
+
+/** Stores the response; call it inside the transaction that does the work. */
+export type Complete = (tx: ScopedRepository, body: object) => Promise<void>;
+
+const TTL_MS = 24 * 60 * 60 * 1000;
+const STALE_CLAIM_MS = 60 * 1000;
+const keySchema = z.string().uuid();
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`);
+    return `{${entries.join(",")}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+/** Answers 201 with what `command` stored, running it at most once per key. */
+export async function idempotently(
+  repo: ScopedRepository,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  actorId: string,
+  command: (complete: Complete) => Promise<object>,
+) {
+  const parsed = keySchema.safeParse(request.headers["idempotency-key"]);
+  if (!parsed.success) {
+    throw new ApiHttpError(400, "IDEMPOTENCY_KEY_REQUIRED", "Send an Idempotency-Key header holding a UUID.");
+  }
+  const key = parsed.data;
+  const requestHash = createHash("sha256")
+    .update(canonical([request.method, request.routeOptions.url, request.params, request.body]))
+    .digest("hex");
+  const mine = and(eq(idempotencyKeys.actorId, actorId), eq(idempotencyKeys.key, key));
+
+  // Expired keys, and claims abandoned by a crash, are free again.
+  await repo.delete(idempotencyKeys).where(
+    and(
+      mine,
+      or(
+        lt(idempotencyKeys.createdAt, new Date(Date.now() - TTL_MS)),
+        and(
+          eq(idempotencyKeys.status, "in_progress"),
+          lt(idempotencyKeys.createdAt, new Date(Date.now() - STALE_CLAIM_MS)),
+        ),
+      ),
+    ),
+  );
+  const claimed = await repo
+    .insert(idempotencyKeys)
+    .values({ actorId, key, requestHash })
+    .onConflictDoNothing()
+    .returning({ key: idempotencyKeys.key });
+
+  if (claimed.length === 0) {
+    const [existing] = await repo.select().from(idempotencyKeys).where(mine).limit(1);
+    if (existing && existing.requestHash !== requestHash) {
+      throw new ApiHttpError(422, "IDEMPOTENCY_KEY_REUSED", "This key was used for a different request.");
+    }
+    if (existing?.status === "completed") {
+      return reply.status(existing.responseStatus!).send(existing.responseBody);
+    }
+    throw new ApiHttpError(409, "IDEMPOTENCY_IN_PROGRESS", "This request is already being processed.", {
+      "Retry-After": "2",
+    });
+  }
+
+  try {
+    const body = await command(async (tx, response) => {
+      await tx
+        .update(idempotencyKeys)
+        .set({ status: "completed", responseStatus: 201, responseBody: response })
+        .where(mine);
+    });
+    return reply.status(201).send(body);
+  } catch (error) {
+    await repo.delete(idempotencyKeys).where(and(mine, eq(idempotencyKeys.status, "in_progress")));
+    throw error;
+  }
+}

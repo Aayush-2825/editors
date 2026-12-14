@@ -1828,16 +1828,18 @@ export const api = {
       }>;
     }>("/api/v1/workspace/billing", { workspaceSlug: slug }),
   createBillingInvoice: (
-    input: {
-      amountCents: number;
-      currency?: string;
-      provider?: "stripe" | "razorpay" | "manual";
-    },
+    input: { provider: "stripe" | "razorpay" | "manual" },
+    idempotencyKey: string,
     slug?: string | null,
   ) =>
     apiRequest<{ invoice: { id: string }; checkoutUrl: string }>(
       "/api/v1/workspace/billing/invoices",
-      { method: "POST", body: JSON.stringify(input), workspaceSlug: slug },
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+        headers: { "Idempotency-Key": idempotencyKey },
+        workspaceSlug: slug,
+      },
     ),
   purchaseStorage: (
     input: {
@@ -1857,11 +1859,6 @@ export const api = {
       body: JSON.stringify(input),
       workspaceSlug: slug,
     }),
-  runBillingGraceCheck: (slug?: string | null) =>
-    apiRequest<{ transitionedToReadOnly: boolean; overdueCount: number }>(
-      "/api/v1/workspace/billing/run-grace-check",
-      { method: "POST", body: "{}", workspaceSlug: slug },
-    ),
   getPlatformBilling: () =>
     apiRequest<{
       workspaces: Array<{

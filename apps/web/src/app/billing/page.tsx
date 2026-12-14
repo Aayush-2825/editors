@@ -63,13 +63,16 @@ export default function BillingPage() {
     };
   }, []);
 
-  const handleCheckout = async (provider: "stripe" | "razorpay" | "manual") => {
+  // One key per payment attempt, so a double click or a retry makes one invoice.
+  const checkoutKeys = React.useRef(new Map<string, string>());
+
+  const handleCheckout = async (provider: "stripe" | "razorpay") => {
+    const key = checkoutKeys.current.get(provider) ?? crypto.randomUUID();
+    checkoutKeys.current.set(provider, key);
+    setBusy(true);
     try {
-      const res = await api.createBillingInvoice({
-        amountCents: 9900,
-        currency: "USD",
-        provider,
-      });
+      const res = await api.createBillingInvoice({ provider }, key);
+      checkoutKeys.current.delete(provider);
       await loadBilling();
       toast.success(`Invoice created via ${provider}.`);
       if (res.checkoutUrl) {
@@ -77,6 +80,8 @@ export default function BillingPage() {
       }
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Could not create invoice.");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -110,22 +115,14 @@ export default function BillingPage() {
     }
   };
 
-  const handleGraceCheck = async () => {
+  // Read-only: payment is confirmed by the provider, never by this button.
+  const handleRefresh = async () => {
     setBusy(true);
     try {
-      const res = await api.runBillingGraceCheck();
       await loadBilling();
-      toast.success(
-        res.transitionedToReadOnly
-          ? "An invoice is overdue — the workspace is now read-only."
-          : res.overdueCount > 0
-            ? `${res.overdueCount} invoice(s) are overdue.`
-            : "No overdue invoices.",
-      );
+      toast.success("Billing status refreshed.");
     } catch (err) {
-      toast.error(
-        err instanceof ApiClientError ? err.message : "Could not check invoices.",
-      );
+      toast.error(err instanceof ApiClientError ? err.message : "Could not refresh billing.");
     } finally {
       setBusy(false);
     }
@@ -218,19 +215,19 @@ export default function BillingPage() {
                 </p>
               </div>
               <div className="mt-4 flex flex-wrap gap-2">
-                <Button size="sm" variant="brand" onClick={() => void handleCheckout("stripe")}>
+                <Button size="sm" variant="brand" disabled={busy} onClick={() => void handleCheckout("stripe")}>
                   Pay via Stripe
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => void handleCheckout("razorpay")}>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => void handleCheckout("razorpay")}>
                   Razorpay
                 </Button>
                 <Button
                   size="sm"
                   variant="outline"
                   disabled={busy}
-                  onClick={() => void handleGraceCheck()}
+                  onClick={() => void handleRefresh()}
                 >
-                  Check payment status
+                  Refresh status
                 </Button>
               </div>
             </div>

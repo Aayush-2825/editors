@@ -63,6 +63,8 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
       const project = shareLink.projectId !== null ? ctx.projects.get(shareLink.projectId) : undefined;
       return project ? { ref, project, shareLink } : null;
     }
+    case "workspace":
+      return ref.id === ctx.workspace.id ? { ref } : null;
     case "payout_request": {
       const payout = ctx.payoutRequests.get(ref.id);
       return payout ? { ref, payout } : null;

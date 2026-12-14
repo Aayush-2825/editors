@@ -59,7 +59,8 @@ const REF_KEYS = {
   review_request: "requestIds",
   share_link: "shareLinkIds",
   payout_request: "payoutRequestIds",
-} as const satisfies Record<ResourceKind, keyof PolicyRefs>;
+  workspace: null, // Every context carries the workspace.
+} as const satisfies Record<ResourceKind, keyof PolicyRefs | null>;
 
 export interface RequestAuthz {
   readonly actor: Actor;
@@ -90,7 +91,8 @@ function bind(repo: ScopedRepository, actor: Actor): RequestAuthz {
     assert,
     allowedActions,
     authorize: async (resource, action) => {
-      const policy = await load({ [REF_KEYS[resource.kind]]: [resource.id] });
+      const key = REF_KEYS[resource.kind];
+      const policy = await load(key ? { [key]: [resource.id] } : {});
       assert(policy, resource, action);
       return policy;
     },

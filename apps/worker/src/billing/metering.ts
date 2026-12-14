@@ -116,15 +116,16 @@ export async function enforceOverdueGracePeriods(db: Database): Promise<string[]
       );
 
     for (const row of overdue) {
-      await repo
-        .update(workspaceInvoices)
-        .set({ status: "overdue" })
-        .where(eq(workspaceInvoices.id, row.invoiceId));
-
       // Stepped lock (§4.4), the same moves as the api grace check: each
       // step is judged by the billing machine as the system, versioned and
-      // audited, all in one transaction.
+      // audited, all in one transaction with the invoice, so a failed run is
+      // picked up again by the next.
       const locked = await repo.transaction(async (tx) => {
+        await tx
+          .update(workspaceInvoices)
+          .set({ status: "overdue" })
+          .where(eq(workspaceInvoices.id, row.invoiceId));
+
         const [ws] = await tx
           .select()
           .from(workspaces)

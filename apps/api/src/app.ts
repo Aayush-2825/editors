@@ -38,6 +38,7 @@ import { createMeRoutes } from "./routes/me.js";
 import { createNotificationRoutes } from "./routes/notifications.js";
 import { createOnboardingRoutes } from "./routes/onboarding.js";
 import { createPayoutRoutes } from "./routes/payouts.js";
+import { createPlatformBillingRoutes } from "./routes/platform-billing.js";
 import { createPlatformRoutes } from "./routes/platform.js";
 import { createProjectFolderRoutes } from "./routes/project-folders.js";
 import { createProjectRoutes } from "./routes/projects.js";
@@ -122,6 +123,7 @@ export async function buildApiServer(
       "Authorization",
       "X-Requested-With",
       "X-Workspace-Slug",
+      "Idempotency-Key",
     ],
     origin: (origin, callback) => {
       void isAllowedCorsOrigin(
@@ -156,6 +158,8 @@ export async function buildApiServer(
         reason: error.reason,
       });
     }
+
+    if (error instanceof ApiHttpError && error.headers) reply.headers(error.headers);
 
     if (error instanceof AuthPolicyError || error instanceof ApiHttpError) {
       return reply.status(error.statusCode).send({
@@ -253,6 +257,15 @@ export async function buildApiServer(
       domainConfig: deps.domainConfig,
       workspaceCache,
       sendEmail: deps.sendEmail,
+    }),
+  );
+
+  await app.register(
+    createPlatformBillingRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+      notificationService,
     }),
   );
 

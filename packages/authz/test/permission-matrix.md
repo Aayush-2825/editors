@@ -214,6 +214,16 @@ PM or owner; still allowed in a read-only workspace (§5.7).
 | link active, read_only | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | role → 403 FORBIDDEN |
 | link active, suspended | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | visibility → 404 NOT_FOUND | read_only → 403 FORBIDDEN |
 
+### billing_pay
+
+Owner only; still allowed in a read-only workspace (§5.7).
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| active | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| read_only | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| suspended | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+
 ### payout_settle
 
 Owner only; D13 for an owner's own request. The request is someone else's unless stated.

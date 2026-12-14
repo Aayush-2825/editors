@@ -17,6 +17,7 @@ import {
   pm,
   scriptwriter,
   type World,
+  WS,
 } from "../src/testing/fixtures.js";
 import {
   COMMENT_RULES,
@@ -550,6 +551,7 @@ function taskScopeTable(): string {
   return `### Task-scoped access (Q5)\n\nNo project assignment. "task A only": the actor is assigned t-1 and acts on t-2's resources; "task B": the actor is assigned t-2.\n\n${header}\n${rows.join("\n")}\n`;
 }
 
+const WORKSPACE: ResourceRef = { kind: "workspace", id: WS };
 const DELIVERABLE: ResourceRef = { kind: "deliverable", id: "d-1" };
 const TASK: ResourceRef = { kind: "task", id: "t-1" };
 const PROJECT: ResourceRef = { kind: "project", id: "p-1" };
@@ -682,6 +684,11 @@ function actionTables(): string[] {
       revoke("link expired", linkWith("expired")),
       revoke("link active, read_only", linkWith("active", "read_only")),
       revoke("link active, suspended", linkWith("active", "suspended")),
+    ]),
+    stateTable("billing_pay", "Owner only; still allowed in a read-only workspace (§5.7).", [
+      { label: "active", ref: WORKSPACE, action: "billing_pay", edit: deliverableWith({}) },
+      { label: "read_only", ref: WORKSPACE, action: "billing_pay", edit: deliverableWith({}, "read_only") },
+      { label: "suspended", ref: WORKSPACE, action: "billing_pay", edit: deliverableWith({}, "suspended") },
     ]),
     stateTable("payout_settle", "Owner only; D13 for an owner's own request. The request is someone else's unless stated.", [
       settle("pending", payoutWith("pending")),

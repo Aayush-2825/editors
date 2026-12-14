@@ -175,6 +175,9 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
       "PATCH /api/v1/platform/access-requests/:requestId",
       "PATCH /api/v1/platform/workspaces/:workspaceId/status",
       "PATCH /api/v1/platform/workspaces/:workspaceId/settings",
+      "GET /api/v1/platform/workspaces/:workspaceId/billing",
+      "POST /api/v1/platform/workspaces/:workspaceId/billing/invoices",
+      "POST /api/v1/platform/workspaces/:workspaceId/billing/run-grace-check",
     ],
   },
   {
@@ -315,6 +318,15 @@ describe("allowlisted routes", () => {
     ];
     for (const [url, payload] of attempts) {
       const response = await app.inject({ method: "PATCH", url, headers: { cookie }, payload });
+      expect(response.statusCode, `${url} → ${response.body}`).toBe(403);
+    }
+    for (const [method, path, payload] of [
+      ["GET", "billing", undefined],
+      ["POST", "billing/invoices", { amountCents: 100 }],
+      ["POST", "billing/run-grace-check", undefined],
+    ] as const) {
+      const url = `/api/v1/platform/workspaces/b/${path}`;
+      const response = await app.inject({ method, url, headers: { cookie }, payload });
       expect(response.statusCode, `${url} → ${response.body}`).toBe(403);
     }
     expect(await snapshotB()).toEqual(before);

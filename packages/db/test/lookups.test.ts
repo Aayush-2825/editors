@@ -24,6 +24,7 @@ import {
   users,
   versions as versionsTable,
   workspaceMembers,
+  workspaceResources,
   workspaces,
 } from "../src/testing.js";
 import { createTempDatabase } from "./temp-database.js";
@@ -142,6 +143,14 @@ describe("lookups for jobs, collaboration and the platform console", () => {
         version("a", 3, "a/previews/720p.mp4", 999),
         version("b", 1, "b/one.mp4", 7),
       ]);
+    await db.insert(workspaceResources).values({
+      id: "res-a",
+      workspaceId: "a",
+      title: "LUT pack",
+      fileName: "luts.zip",
+      url: "https://files.starship.test/luts.zip",
+      sizeBytes: 20,
+    });
   });
 
   it("lists every workspace id and nothing else", async () => {
@@ -155,11 +164,14 @@ describe("lookups for jobs, collaboration and the platform console", () => {
     expect(await findScriptWorkspace(db, "nope")).toBeNull();
   });
 
-  it("totals billed storage per workspace, without previews", async () => {
+  it("totals billed storage per workspace, counting resources and keeping previews apart", async () => {
     const totals = await sumBilledStorageByWorkspace(database.handle.db);
     expect(totals.sort((x, y) => x.workspaceId.localeCompare(y.workspaceId))).toEqual([
-      { workspaceId: "a", billedBytes: 150 },
-      { workspaceId: "b", billedBytes: 7 },
+      { workspaceId: "a", billedBytes: 170, previewBytes: 999 },
+      { workspaceId: "b", billedBytes: 7, previewBytes: 0 },
+    ]);
+    expect(await sumBilledStorageByWorkspace(database.handle.db, "b")).toEqual([
+      { workspaceId: "b", billedBytes: 7, previewBytes: 0 },
     ]);
   });
 

@@ -28,6 +28,9 @@ export function visibility(ctx: PolicyContext, target: Target): Decision {
   if (actor.workspaceId !== ctx.workspace.id) return deny("not_found");
   if (target.version?.processingStatus === "trashed") return deny("not_found");
 
+  // Members and clients know their workspace exists; what they may do there is a role rule.
+  if (target.ref.kind === "workspace") return actor.kind === "guest" ? deny("visibility") : ALLOW;
+
   switch (actor.kind) {
     case "member":
       return memberVisibility(ctx, actor, target);

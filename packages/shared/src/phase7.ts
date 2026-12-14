@@ -93,6 +93,11 @@ export const createInvoiceSchema = z.object({
   dueAt: z.string().datetime().optional(),
 });
 
+/** The owner paying for the plan: the amount comes from the plan, never the client. */
+export const planCheckoutSchema = z.object({
+  provider: z.enum(BILLING_PROVIDERS).default("manual"),
+});
+
 /**
  * Storage purchase request.
  *
