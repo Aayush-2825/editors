@@ -11,6 +11,7 @@ import {
   users,
   workspaceMembers,
   workspaces,
+  testDatabaseUrls,
 } from "@repo/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -20,8 +21,7 @@ import { toAuthRedisAdapter } from "./services/redis-adapter.js";
 import { createWorkspaceSlugCache } from "./services/workspace-cache.js";
 
 const DATABASE_URL =
-  process.env.DATABASE_URL ??
-  "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
+  testDatabaseUrls().runtime;
 const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
 const TEST_SECRET = "test-better-auth-secret-minimum-32-chars-long";
 const runTag = `p2-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;

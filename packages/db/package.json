@@ -35,6 +35,7 @@
     "lint": "eslint .",
     "test": "vitest run --passWithNoTests",
     "db:migrate:run": "node --env-file-if-exists=../../.env dist/cli/migrate.js",
+    "db:roles": "node --env-file-if-exists=../../.env dist/cli/roles.js",
     "db:reset": "node --env-file-if-exists=../../.env dist/cli/reset.js"
   },
   "dependencies": {

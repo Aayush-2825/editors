@@ -14,6 +14,7 @@ import {
   workflowStatuses,
   workspaceMembers,
   workspaces,
+  testDatabaseUrls,
 } from "@repo/db/testing";
 import { DEFAULT_WORKFLOW_STATUSES } from "@repo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -34,8 +35,7 @@ function extractCookies(setCookieHeader: string | string[] | undefined): string 
 
 describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck)", () => {
   const databaseUrl =
-    process.env.DATABASE_URL ??
-    "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
+    testDatabaseUrls().runtime;
   const redisUrl = process.env.REDIS_URL ?? "redis://localhost:6379";
 
   const dbHandle = createDb(databaseUrl);

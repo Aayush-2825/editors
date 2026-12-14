@@ -69,8 +69,8 @@ export const SEED_TASKS: readonly SeedTask[] = [
   {
     title: "Hero film 60s",
     description: "60-second hero film for the spring range launch.",
-    // F2: upload completion moves the task out of backlog.
-    category: "in_progress",
+    // §4.3: every deliverable's current version is approved.
+    category: "approved",
     priority: "high",
     assignee: "editor",
     dueInDays: 10,
@@ -78,29 +78,65 @@ export const SEED_TASKS: readonly SeedTask[] = [
   {
     title: "Reel 1 – 9:16",
     description: "Vertical cutdown of the hero film for social.",
-    category: "backlog",
+    // §4.3: the first upload moves a task out of backlog.
+    category: "in_progress",
     priority: "medium",
     assignee: "editor",
     dueInDays: 17,
   },
 ];
 
-export const SEED_DELIVERABLE = {
+export interface SeedDeliverable {
+  title: string;
+  taskTitle: string;
+  uploadedBy: SeedUserKey;
+  frameSize: { width: number; height: number };
+  /** Synthetic clips generated at seed time (no real media). */
+  versions: readonly { versionNumber: number; fileName: string; daysAgo: number }[];
+}
+
+/** Frame rate of every seeded clip. */
+export const SEED_FPS = 25;
+
+/** Has the closed review history of `SEED_REVIEW`. */
+export const SEED_HERO: SeedDeliverable = {
   title: "Hero film 60s",
   taskTitle: "Hero film 60s",
-  uploadedBy: "editor" as SeedUserKey,
-  /** Synthetic clips generated at seed time (no real media). */
+  uploadedBy: "editor",
+  frameSize: { width: 1280, height: 720 },
   versions: [
     { versionNumber: 1, fileName: "hero_v1.mp4", daysAgo: 3 },
     { versionNumber: 2, fileName: "hero_v2.mp4", daysAgo: 1 },
   ],
+};
+
+/** A draft nobody has asked to have reviewed yet. */
+export const SEED_REEL: SeedDeliverable = {
+  title: "Reel 1 – 9:16",
+  taskTitle: "Reel 1 – 9:16",
+  uploadedBy: "editor",
+  frameSize: { width: 720, height: 1280 },
+  versions: [{ versionNumber: 1, fileName: "reel_v1.mp4", daysAgo: 1 }],
+};
+
+export const SEED_REVIEW = {
+  /** Assigned on the client request beside the client; verified, never had to decide. */
+  guest: { name: "Owen Blake", email: "owen@nimbusfoods.test" },
+  shareLinkLabel: "Spring Launch hero film",
+  changesReason: "The logo timing needs another pass before this goes to Nimbus Foods.",
+  comments: {
+    v1Note: { text: "The logo lands late. Bring it in before the product shot ends.", atMs: 1600 },
+    v1Reply: { text: "Moving it half a second earlier in the next cut.", atMs: 1600 },
+    guest: { text: "The packaging colours match our brand sheet now.", atMs: 1200 },
+    client: { text: "The new logo timing works well. Happy for this to go out.", atMs: 3200 },
+  },
 } as const;
 
 /** What each profile creates. `e2e` is the clean base for the Gate 1 scenario (§12.1). */
 export function profileIncludes(profile: SeedProfile) {
   return {
     tasks: profile === "demo",
-    deliverable: profile === "demo",
+    deliverables: profile === "demo",
   };
 }
 

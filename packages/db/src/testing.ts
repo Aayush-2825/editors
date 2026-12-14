@@ -7,4 +7,6 @@ export * from "./client.js";
 // Named here so that these win over the handle types of `./index.js`.
 export { createDb, type Database, type DbClientHandle } from "./client.js";
 export * from "./maintenance.js";
+export * from "./roles.js";
+export * from "./test-databases.js";
 export { ne, notInArray, sql } from "drizzle-orm";

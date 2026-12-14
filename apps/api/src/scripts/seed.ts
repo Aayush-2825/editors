@@ -3,7 +3,7 @@
  *
  * PHASE 4.5 EXCEPTION (approved for A1): this seed writes status columns
  * directly, because `@repo/domain` (A3) does not exist yet. A3 routes its
- * state changes through domain commands.
+ * state changes through domain commands. Review history: `seed-review-history.ts`.
  * Do not copy this pattern into application code.
  */
 import { execFile } from "node:child_process";
@@ -48,17 +48,21 @@ import {
   parseSeedProfile,
   profileIncludes,
   SEED_CLIENT,
-  SEED_DELIVERABLE,
+  SEED_FPS,
+  SEED_HERO,
   SEED_PROJECT,
   SEED_PROJECT_STAFF,
+  SEED_REEL,
   SEED_TASKS,
   SEED_USERS,
   SEED_WORKSPACE,
+  type SeedDeliverable,
   type SeedProfile,
   type SeedUserKey,
 } from "./seed-data.js";
 import { generateNKeysBetween } from "fractional-indexing";
 import { seedObjectKeys } from "./seed-object-keys.js";
+import { seedReviewHistory } from "./seed-review-history.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const execFileAsync = promisify(execFile);
@@ -73,7 +77,11 @@ export interface SeedDeps {
   storage?: Pick<StorageClient, "putObjectFromFile">;
   enqueueTranscode?: (payload: VideoTranscodeJobPayload) => Promise<void>;
   /** Writes a synthetic clip for the given version number to `outPath`. */
-  makeClip?: (versionNumber: number, outPath: string) => Promise<void>;
+  makeClip?: (
+    versionNumber: number,
+    outPath: string,
+    frameSize: SeedDeliverable["frameSize"],
+  ) => Promise<void>;
   now?: Date;
   log?: (message: string) => void;
 }
@@ -108,7 +116,7 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
     };
   }
 
-  if (include.deliverable && (!deps.storage || !deps.enqueueTranscode || !deps.makeClip)) {
+  if (include.deliverables && (!deps.storage || !deps.enqueueTranscode || !deps.makeClip)) {
     throw new Error("The demo profile needs storage, a transcode queue and a clip generator.");
   }
 
@@ -224,62 +232,22 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
   }
 
   const versionIds: string[] = [];
-  if (include.deliverable) {
-    const assetId = generateId();
-    const uploaderId = userIds[SEED_DELIVERABLE.uploadedBy];
-    const oldest = Math.max(...SEED_DELIVERABLE.versions.map((v) => v.daysAgo));
-    await repo.insert(deliverables).values({
-      id: assetId,
+  if (include.deliverables) {
+    const target = { deps, repo, workspaceId, projectId, userIds, taskIds, now, log };
+    const hero = await seedDeliverable(target, SEED_HERO);
+    const reel = await seedDeliverable(target, SEED_REEL);
+    versionIds.push(...hero.versions.map((v) => v.id), ...reel.versions.map((v) => v.id));
+
+    const [v1, v2] = hero.versions;
+    await seedReviewHistory(repo, {
       workspaceId,
       projectId,
-      taskId: taskIds.get(SEED_DELIVERABLE.taskTitle) ?? null,
-      name: SEED_DELIVERABLE.title,
-      createdById: uploaderId,
-      createdAt: new Date(now.getTime() - oldest * DAY_MS),
+      deliverableId: hero.id,
+      userIds,
+      fps: SEED_FPS,
+      v1: v1!,
+      v2: v2!,
     });
-
-    const workDir = await mkdtemp(path.join(tmpdir(), "codec-seed-"));
-    try {
-      for (const version of SEED_DELIVERABLE.versions) {
-        const versionId = generateId();
-        const clipPath = path.join(workDir, version.fileName);
-        await deps.makeClip!(version.versionNumber, clipPath);
-        const { size } = await stat(clipPath);
-        const keys = seedObjectKeys({
-          workspaceId,
-          assetId,
-          versionNumber: version.versionNumber,
-          fileName: version.fileName,
-        });
-
-        await deps.storage!.putObjectFromFile(keys.originalKey, clipPath, "video/mp4");
-        const createdAt = new Date(now.getTime() - version.daysAgo * DAY_MS);
-        await repo.insert(versions).values({
-          id: versionId,
-          workspaceId,
-          deliverableId: assetId,
-          versionNumber: version.versionNumber,
-          originalKey: keys.originalKey,
-          sizeBytes: size,
-          processingStatus: "processing",
-          isClientVisible: false,
-          uploadedBy: uploaderId,
-          createdAt,
-          updatedAt: createdAt,
-        });
-        await deps.enqueueTranscode!({
-          workspaceId,
-          assetId,
-          versionId,
-          originalObjectKey: keys.originalKey,
-          previewPrefix: keys.previewPrefix,
-        });
-        versionIds.push(versionId);
-        log(`Queued v${version.versionNumber} of "${SEED_DELIVERABLE.title}" for transcode.`);
-      }
-    } finally {
-      await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
-    }
   }
 
   await repo.insert(auditLogs).values({
@@ -296,6 +264,86 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
   return { created: true, workspaceId, userIds, versionIds };
 }
 
+/** One deliverable with its uploaded versions, each queued for transcoding. */
+async function seedDeliverable(
+  target: {
+    deps: SeedDeps;
+    repo: ScopedRepository;
+    workspaceId: string;
+    projectId: string;
+    userIds: Record<SeedUserKey, string>;
+    taskIds: ReadonlyMap<string, string>;
+    now: Date;
+    log: (message: string) => void;
+  },
+  spec: SeedDeliverable,
+): Promise<{ id: string; versions: { id: string; uploadedAt: Date }[] }> {
+  const { deps, repo, workspaceId, projectId, userIds, now, log } = target;
+  const assetId = generateId();
+  const uploaderId = userIds[spec.uploadedBy];
+  const daysBefore = (days: number) => new Date(now.getTime() - days * DAY_MS);
+  await repo.insert(deliverables).values({
+    id: assetId,
+    workspaceId,
+    projectId,
+    taskId: target.taskIds.get(spec.taskTitle) ?? null,
+    name: spec.title,
+    createdById: uploaderId,
+    payableEditorId: uploaderId,
+    createdAt: daysBefore(Math.max(...spec.versions.map((v) => v.daysAgo))),
+  });
+
+  const seeded: { id: string; uploadedAt: Date }[] = [];
+  const workDir = await mkdtemp(path.join(tmpdir(), "codec-seed-"));
+  try {
+    for (const version of spec.versions) {
+      const versionId = generateId();
+      const clipPath = path.join(workDir, version.fileName);
+      await deps.makeClip!(version.versionNumber, clipPath, spec.frameSize);
+      const { size } = await stat(clipPath);
+      const keys = seedObjectKeys({
+        workspaceId,
+        assetId,
+        versionNumber: version.versionNumber,
+        fileName: version.fileName,
+      });
+
+      await deps.storage!.putObjectFromFile(keys.originalKey, clipPath, "video/mp4");
+      const createdAt = daysBefore(version.daysAgo);
+      await repo.insert(versions).values({
+        id: versionId,
+        workspaceId,
+        deliverableId: assetId,
+        versionNumber: version.versionNumber,
+        originalKey: keys.originalKey,
+        sizeBytes: size,
+        // The worker moves it to `ready` once it has transcoded the clip.
+        processingStatus: "processing",
+        isClientVisible: false,
+        uploadedBy: uploaderId,
+        createdAt,
+        updatedAt: createdAt,
+      });
+      await repo
+        .update(deliverables)
+        .set({ currentVersionId: versionId })
+        .where(eq(deliverables.id, assetId));
+      await deps.enqueueTranscode!({
+        workspaceId,
+        assetId,
+        versionId,
+        originalObjectKey: keys.originalKey,
+        previewPrefix: keys.previewPrefix,
+      });
+      seeded.push({ id: versionId, uploadedAt: createdAt });
+      log(`Queued v${version.versionNumber} of "${spec.title}" for transcode.`);
+    }
+  } finally {
+    await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+  return { id: assetId, versions: seeded };
+}
+
 async function existingUserIds(db: GlobalRepository): Promise<Record<SeedUserKey, string>> {
   const rows = await db
     .select({ id: users.id, email: users.email })
@@ -309,7 +357,11 @@ async function existingUserIds(db: GlobalRepository): Promise<Record<SeedUserKey
 
 /** Synthetic test pattern + tone; v2 uses a different pattern so versions are distinguishable. */
 export function createFfmpegClipMaker(ffmpegPath = process.env.FFMPEG_PATH ?? "ffmpeg") {
-  return async (versionNumber: number, outPath: string) => {
+  return async (
+    versionNumber: number,
+    outPath: string,
+    { width, height }: SeedDeliverable["frameSize"],
+  ) => {
     const pattern = versionNumber % 2 === 1 ? "testsrc2" : "smptehdbars";
     await execFileAsync(ffmpegPath, [
       "-hide_banner",
@@ -319,7 +371,7 @@ export function createFfmpegClipMaker(ffmpegPath = process.env.FFMPEG_PATH ?? "f
       "-f",
       "lavfi",
       "-i",
-      `${pattern}=size=1280x720:rate=25:duration=5`,
+      `${pattern}=size=${width}x${height}:rate=${SEED_FPS}:duration=5`,
       "-f",
       "lavfi",
       "-i",
@@ -378,9 +430,14 @@ async function main(): Promise<void> {
 
   const profile = parseSeedProfile(process.argv);
   const wait = process.argv.includes("--wait");
-  const handle = createDb(env.databaseUrl);
+  // The seed is a maintenance task: it connects as app_migrator, not as the services.
+  const databaseUrl = process.env.MIGRATOR_DATABASE_URL;
+  if (!databaseUrl) {
+    throw new Error("MIGRATOR_DATABASE_URL must be set (see .env.example).");
+  }
+  const handle = createDb(databaseUrl);
   const include = profileIncludes(profile);
-  const redis = include.deliverable ? createRedisClient(env.redisUrl) : null;
+  const redis = include.deliverables ? createRedisClient(env.redisUrl) : null;
   const queue = redis ? createBullmqVideoQueue(redis) : null;
 
   try {
@@ -404,7 +461,7 @@ async function main(): Promise<void> {
       profile,
       password,
       signUp: async (input) => (await auth.api.signUpEmail({ body: input })).user.id,
-      storage: include.deliverable
+      storage: include.deliverables
         ? createStorageClient({
             endpoint: env.s3Endpoint,
             region: env.s3Region,
@@ -414,7 +471,7 @@ async function main(): Promise<void> {
           })
         : undefined,
       enqueueTranscode: queue ? (payload) => queue.enqueueTranscode(payload) : undefined,
-      makeClip: include.deliverable ? createFfmpegClipMaker() : undefined,
+      makeClip: include.deliverables ? createFfmpegClipMaker() : undefined,
       log: (message) => console.log(message),
     });
 

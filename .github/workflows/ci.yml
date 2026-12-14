@@ -32,7 +32,8 @@ jobs:
           --health-retries 10
 
     env:
-      DATABASE_URL: postgresql://postgres:ci_only_password@localhost:5432/agency_workspace
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ci_only_password
 
     steps:
       - uses: actions/checkout@v4
@@ -47,6 +48,20 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # Random per run, so no role password lives in the repository.
+      - name: Choose database role passwords
+        run: |
+          migrator="$(openssl rand -hex 24)"
+          runtime="$(openssl rand -hex 24)"
+          echo "::add-mask::$migrator"
+          echo "::add-mask::$runtime"
+          {
+            echo "APP_MIGRATOR_PASSWORD=$migrator"
+            echo "APP_RUNTIME_PASSWORD=$runtime"
+            echo "MIGRATOR_DATABASE_URL=postgresql://app_migrator:$migrator@localhost:5432/agency_workspace"
+            echo "DATABASE_URL=postgresql://app_runtime:$runtime@localhost:5432/agency_workspace"
+          } >> "$GITHUB_ENV"
+
       - run: pnpm check-types
 
       - run: pnpm lint
@@ -54,9 +69,12 @@ jobs:
       - name: Build packages under test
         run: pnpm turbo run build --filter=@repo/db... --filter=@repo/domain...
 
+      - name: Create the database roles
+        run: pnpm --filter @repo/db db:roles
+
       - name: Migrate the test database
         run: pnpm --filter @repo/db db:migrate:run
 
-      # pnpm, not turbo: turbo's strict env mode would drop DATABASE_URL.
+      # pnpm, not turbo: turbo's strict env mode would drop the database variables.
       - name: Unit tests
         run: pnpm --filter @repo/db --filter @repo/domain --filter @repo/eslint-config test

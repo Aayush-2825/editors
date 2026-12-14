@@ -7,6 +7,7 @@ import {
   users,
   workspaces,
   type TenantContext,
+  testDatabaseUrls,
 } from "@repo/db/testing";
 import type { AuthEmailPayload, WorkspaceRole } from "@repo/shared";
 import { afterAll, describe, expect, it } from "vitest";
@@ -271,8 +272,7 @@ describe("@repo/auth Redis secondaryStorage and dynamic trustedOrigins", () => {
 
   it("disables crossSubDomainCookies unconditionally even for custom production rootDomain", async () => {
     const prodHandle = createDb(
-      process.env.DATABASE_URL ??
-        "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace",
+      testDatabaseUrls().runtime,
     );
     try {
       const prodAuth = createAuth({
@@ -375,8 +375,7 @@ describe("@repo/auth Redis secondaryStorage and dynamic trustedOrigins", () => {
 
 describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () => {
   const databaseUrl =
-    process.env.DATABASE_URL ??
-    "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
+    testDatabaseUrls().runtime;
   const handle = createDb(databaseUrl);
   const createdWorkspaceIds: string[] = [];
   const createdUserIds: string[] = [];

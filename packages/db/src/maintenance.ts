@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
+import { MIGRATOR_ROLE } from "./roles.js";
 
 /** Folder holding the generated SQL migrations (works from `src/` and `dist/`). */
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL("../drizzle", import.meta.url));
@@ -35,7 +36,7 @@ export function assertResettable(input: ResetGuardInput): void {
   try {
     host = new URL(input.databaseUrl).hostname.replace(/^\[|\]$/g, "").toLowerCase();
   } catch {
-    throw new ResetRefusedError("DATABASE_URL is not a valid URL.");
+    throw new ResetRefusedError("The database URL is not a valid URL.");
   }
 
   if (!RESETTABLE_HOSTS.includes(host)) {
@@ -62,14 +63,17 @@ export async function migrateDatabase(databaseUrl: string): Promise<void> {
 }
 
 /**
- * Drops the `public` and `drizzle` schemas, recreates `public`, and re-applies
- * every migration. Call `assertResettable` first.
+ * Drops the `public` and `drizzle` schemas, recreates `public` owned by
+ * `app_migrator` (when that role exists), and re-applies every migration.
+ * Connect as `app_migrator`. Call `assertResettable` first.
  */
 export async function resetDatabase(databaseUrl: string): Promise<void> {
   const pool = new Pool({ connectionString: databaseUrl, max: 1 });
   try {
+    const role = await pool.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [MIGRATOR_ROLE]);
+    const owner = role.rowCount ? ` AUTHORIZATION ${MIGRATOR_ROLE}` : "";
     await pool.query(
-      "DROP SCHEMA IF EXISTS public CASCADE; DROP SCHEMA IF EXISTS drizzle CASCADE; CREATE SCHEMA public;",
+      `DROP SCHEMA IF EXISTS public CASCADE; DROP SCHEMA IF EXISTS drizzle CASCADE; CREATE SCHEMA public${owner};`,
     );
   } finally {
     await pool.end();

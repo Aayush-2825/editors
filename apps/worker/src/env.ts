@@ -61,9 +61,7 @@ export function loadWorkerEnv(source: NodeJS.ProcessEnv = process.env): WorkerEn
     nodeEnv: source.NODE_ENV ?? "development",
     host: source.HOST ?? "0.0.0.0",
     healthPort: Number.isFinite(healthPortRaw) && healthPortRaw > 0 ? healthPortRaw : 4002,
-    databaseUrl:
-      source.DATABASE_URL ??
-      "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace",
+    databaseUrl: source.DATABASE_URL!,
     redisUrl: source.REDIS_URL ?? "redis://localhost:6379",
     smtpHost: source.SMTP_HOST ?? "localhost",
     smtpPort: Number.isFinite(smtpPortRaw) && smtpPortRaw > 0 ? smtpPortRaw : 1025,

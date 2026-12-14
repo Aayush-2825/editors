@@ -1,10 +1,8 @@
 import { assertResettable, ResetRefusedError, resetDatabase } from "../maintenance.js";
-
-const DEFAULT_DATABASE_URL =
-  "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
+import { requireEnv } from "./env.js";
 
 async function main(): Promise<void> {
-  const databaseUrl = process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL;
+  const databaseUrl = requireEnv("MIGRATOR_DATABASE_URL");
   assertResettable({
     databaseUrl,
     nodeEnv: process.env.NODE_ENV,

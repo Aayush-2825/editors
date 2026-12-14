@@ -98,12 +98,18 @@ describe("auth methods discovery & email job mapping", () => {
     );
   });
 
+  it("has no default database: loading without DATABASE_URL fails", () => {
+    expect(() => loadApiEnv({})).toThrow(/DATABASE_URL is not set/);
+    expect(() => loadApiEnv({ DATABASE_URL: "  " })).toThrow(/DATABASE_URL is not set/);
+  });
+
   it("parses optional OAuth env vars in loadApiEnv", () => {
-    const emptyEnv = loadApiEnv({});
+    const emptyEnv = loadApiEnv({ DATABASE_URL: "postgresql://localhost/db" });
     expect(emptyEnv.googleClientId).toBeUndefined();
     expect(emptyEnv.githubClientId).toBeUndefined();
 
     const configured = loadApiEnv({
+      DATABASE_URL: "postgresql://localhost/db",
       GOOGLE_CLIENT_ID: " g-id ",
       GOOGLE_CLIENT_SECRET: " g-secret ",
       GITHUB_CLIENT_ID: " gh-id ",
