@@ -273,6 +273,8 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 
 Better Auth's organization endpoints that our own routes replace are off (`DISABLED_AUTH_PATHS` in `@repo/auth`, which also holds `organization/delete`): they would skip `authorize`, workspace status and audit. It also holds `leave` and `reject-invitation` (membership changes with no audit, epoch bump or eviction) and `list`, `set-active` and `list-user-invitations` (they return billing fields and invitation internals to any member). Member and invitation extra fields are `input: false`. A new library endpoint fails a test until it is blocked or listed as kept.
 
+A project with an approved or delivered deliverable is not deleted (`409`); it is archived. Project assignments cover the whole project; per-folder assignment is deferred past Gate 1.
+
 Script and chat access rules join this table with their routes (A5.3b PR 7).
 
 **Scope and stage notes (A5.1):**
