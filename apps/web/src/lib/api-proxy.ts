@@ -30,6 +30,7 @@ export function buildUpstreamProxyHeaders(request: NextRequest): Headers {
     "authorization",
     "content-type",
     "cookie",
+    "idempotency-key",
     "origin",
     "referer",
     "user-agent",
