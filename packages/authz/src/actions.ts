@@ -9,6 +9,8 @@
  * - `comment_internal` posts an internal-audience comment.
  * - `assign` names or changes a task's assignee, which grants access to the
  *   task; on a project it is naming one on a task created there.
+ * - `manage_upload` finishes or aborts an upload someone else started. Whoever
+ *   started it needs only `upload`.
  */
 
 export const ACTIONS = [
@@ -43,6 +45,7 @@ export const ACTIONS = [
   "delete_version",
   "set_download_access",
   "upload_client_visible",
+  "manage_upload",
   // Inside a project.
   "view_members",
   "manage_access",
@@ -116,6 +119,7 @@ export const RESOURCE_ACTIONS = {
     "view",
     "upload",
     "upload_client_visible",
+    "manage_upload",
     "update",
     "deliver",
     "reopen",

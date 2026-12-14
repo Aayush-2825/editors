@@ -1,5 +1,6 @@
 export { anonymousGuest, loadActor, loadGuestActor, type SessionUser } from "./actor.js";
 export { loadPolicyContext, type PolicyRefs } from "./context.js";
+export { visibleProjectIds, visibleTaskCondition } from "./scope.js";
 export { loadViewData, type ViewData, type ViewRefs } from "./view-data.js";
 export { toStaffView } from "./views/staff.js";
 export { toClientView, toGuestView } from "./views/external.js";
