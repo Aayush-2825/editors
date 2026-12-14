@@ -114,12 +114,12 @@ export const billingWebhookSchema = z.object({
     "invoice.paid",
     "subscription.overage_enabled",
     "subscription.overage_disabled",
-    "subscription.storage_purchased",
   ]),
   workspaceId: z.string().trim().min(1),
   invoiceId: z.string().trim().min(1).optional(),
+  /** What the provider collected; `invoice.paid` must carry both. */
   amountCents: z.number().int().min(0).optional(),
-  gigabytes: z.number().int().min(0).optional(),
+  currency: z.string().trim().min(3).max(8).optional(),
 });
 
 export function canManageBilling(

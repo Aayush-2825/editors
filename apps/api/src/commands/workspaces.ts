@@ -6,7 +6,7 @@ import {
   type WorkspaceBillingCommand,
   type WorkspaceBillingState,
 } from "@repo/domain";
-import type { WorkspaceStatus } from "@repo/shared";
+import type { WorkspaceLockSource, WorkspaceStatus } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import { assertFresh, versioned, type AuditSource } from "./support.js";
 
@@ -21,6 +21,8 @@ type ApplyInput = {
   readonly command: WorkspaceBillingCommand;
   readonly expectedRowVersion: number;
   readonly reason?: string;
+  /** Recorded when the move lands in `read_only`. */
+  readonly lockSource: WorkspaceLockSource;
   readonly audit: AuditSource & { readonly action?: string; readonly metadata?: Record<string, unknown> };
 };
 
@@ -29,7 +31,11 @@ async function apply(tx: ScopedRepository, input: ApplyInput): Promise<Workspace
     tx.updateVersioned(workspacesTable, {
       id: input.row.id,
       expectedRowVersion: input.expectedRowVersion,
-      set: { status: input.to, updatedAt: new Date() },
+      set: {
+        status: input.to,
+        lockSource: input.to === "read_only" ? input.lockSource : null,
+        updatedAt: new Date(),
+      },
     }),
   );
   await tx.insert(auditLogs).values({
@@ -93,6 +99,7 @@ export async function setBillingStatus(
       command: result.command,
       expectedRowVersion: input.expectedRowVersion,
       reason: input.reason,
+      lockSource: "admin",
       audit: input.audit,
     });
   });
@@ -116,12 +123,14 @@ export async function runSystemBillingCommands(
         from: row.status,
         command,
         actor: SYSTEM_ACTOR,
+        context: { lockSource: row.lockSource },
       });
       row = await apply(tx, {
         row,
         to: result.to,
         command: result.command,
         expectedRowVersion: row.rowVersion,
+        lockSource: "overdue",
         audit,
       });
     }

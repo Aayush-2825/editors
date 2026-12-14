@@ -1,16 +1,15 @@
 import { requireWorkspaceMember, type AppAuth } from "@repo/auth";
 import { actorUserId } from "@repo/authz";
-import { getBillingProvider, verifyHmacSha256 } from "@repo/billing";
+import { verifyHmacSha256 } from "@repo/billing";
 import {
   desc,
   eq,
-  generateId,
+  mergePlanConfig,
   storageUsageSnapshots,
   versions as versionsTable,
   workspaceInvoices,
   workspaceResources,
   workspaces,
-  writeAuditLog,
   type Database,
   createRepository,
 } from "@repo/db";
@@ -29,8 +28,14 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
-import { createInvoice, ownerNotifier, planPrice, storagePrice } from "../commands/billing.js";
-import { workspaces as workspaceCommands } from "../commands/index.js";
+import {
+  confirmPayment,
+  createInvoice,
+  failPayment,
+  ownerNotifier,
+  planPrice,
+  storagePrice,
+} from "../commands/billing.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { idempotently } from "../lib/idempotency.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
@@ -268,26 +273,76 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
           }
         }
 
-        const { eventId, eventType, workspaceId, invoiceId } = request.body;
+        const { eventId, eventType, workspaceId, invoiceId, amountCents, currency } = request.body;
         // The delivery log is checked across workspaces; everything else stays
         // inside the workspace the event names.
         const repo = repository.systemScope(workspaceId, "billing webhook");
-        const existingEvent = await findBillingWebhookEvent(deps.db, eventId);
-
-        if (existingEvent) {
+        if (await findBillingWebhookEvent(deps.db, eventId)) {
           return { ok: true, deduplicated: true };
         }
+        const [ws] = await repo
+          .select({ id: workspaces.id })
+          .from(workspaces)
+          .where(eq(workspaces.id, workspaceId))
+          .limit(1);
+        if (!ws) return { ok: true, deduplicated: false };
 
-        // Checked before the event is recorded, so a rejected delivery can be retried.
-        if ((eventType === "invoice.paid" || eventType === "invoice.payment_failed") && invoiceId) {
+        // A rejected or failed delivery is not logged, so the provider can retry
+        // it; every change below is safe to repeat.
+        let applied = true;
+        if (eventType === "invoice.paid") {
+          if (!invoiceId || amountCents === undefined || !currency) {
+            throw new ApiHttpError(
+              400,
+              "INVALID_PAYMENT_EVENT",
+              "A payment event needs invoiceId, amountCents and currency.",
+            );
+          }
+          const result = await confirmPayment(repo, { eventId, invoiceId, amountCents, currency });
+          applied = result.outcome === "paid";
+          if (result.outcome === "paid") {
+            await notifyWorkspaceOwners(workspaceId, {
+              type: "billing",
+              title: result.restored
+                ? "Payment confirmed — workspace access restored"
+                : "Payment confirmed",
+              body: result.restored
+                ? "The outstanding invoice was paid. Uploads, edits and comments are available again."
+                : "The invoice was paid and recorded on your workspace account.",
+              linkUrl: "/billing",
+              dedupeKey: `billing-paid:${eventId}`,
+            });
+            if (result.storageGb) {
+              await notifyWorkspaceOwners(workspaceId, {
+                type: "storage_alert",
+                title: "Storage capacity added",
+                body: `${result.storageGb} GB was added to the workspace storage entitlement.`,
+                linkUrl: "/billing",
+                dedupeKey: `billing-storage:${invoiceId}`,
+              });
+            }
+          }
+        } else if (eventType === "invoice.payment_failed" && invoiceId) {
           const [invoice] = await repo
             .select({ id: workspaceInvoices.id })
             .from(workspaceInvoices)
             .where(eq(workspaceInvoices.id, invoiceId))
             .limit(1);
-          if (!invoice) {
-            throw new ApiHttpError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
+          if (!invoice) throw new ApiHttpError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
+          applied = await failPayment(repo, eventId, invoiceId);
+          if (applied) {
+            await notifyWorkspaceOwners(workspaceId, {
+              type: "payment_overdue",
+              title: "Payment failed",
+              body: `The payment for invoice ${invoiceId} did not go through. Update the payment method to keep the workspace writable during the grace period.`,
+              linkUrl: "/billing",
+              dedupeKey: `billing-failed:${eventId}`,
+            });
           }
+        } else if (eventType === "subscription.overage_enabled") {
+          await mergePlanConfig(repo, { overageEnabled: true });
+        } else if (eventType === "subscription.overage_disabled") {
+          await mergePlanConfig(repo, { overageEnabled: false });
         }
 
         await recordBillingWebhookEvent(deps.db, {
@@ -298,98 +353,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
           payload: request.body as unknown as Record<string, unknown>,
         });
 
-        const [ws] = await repo
-          .select()
-          .from(workspaces)
-          .where(eq(workspaces.id, workspaceId))
-          .limit(1);
-        if (!ws) {
-          return { ok: true, deduplicated: false };
-        }
-
-        if (eventType === "invoice.paid") {
-          if (invoiceId) {
-            await repo
-              .update(workspaceInvoices)
-              .set({ status: "paid", paidAt: new Date() })
-              .where(eq(workspaceInvoices.id, invoiceId));
-          }
-          const { before } = await workspaceCommands.runSystemBillingCommands(
-            repo,
-            (row) => (row.status === "past_due" || row.status === "read_only" ? ["record_payment"] : []),
-            { actorUserId: null, action: "workspace.payment_recorded", metadata: { eventId } },
-          );
-          const restored = before.status === "read_only";
-          await notifyWorkspaceOwners(workspaceId, {
-            type: "billing",
-            title: restored
-              ? "Payment confirmed — workspace access restored"
-              : "Payment confirmed",
-            body: restored
-              ? "The outstanding invoice was paid. Uploads, edits and comments are available again."
-              : "The invoice was paid and recorded on your workspace account.",
-            linkUrl: "/billing",
-            dedupeKey: `billing-paid:${eventId}`,
-          });
-        } else if (eventType === "invoice.payment_failed" && invoiceId) {
-          await repo
-            .update(workspaceInvoices)
-            .set({ status: "overdue" })
-            .where(eq(workspaceInvoices.id, invoiceId));
-          // Stays writable while past due; the grace check locks it later.
-          await workspaceCommands.runSystemBillingCommands(
-            repo,
-            (row) => (row.status === "active" ? ["mark_past_due"] : []),
-            { actorUserId: null, action: "workspace.past_due", metadata: { eventId, invoiceId } },
-          );
-          await notifyWorkspaceOwners(workspaceId, {
-            type: "payment_overdue",
-            title: "Payment failed",
-            body: `The payment for invoice ${invoiceId} did not go through. Update the payment method to keep the workspace writable during the grace period.`,
-            linkUrl: "/billing",
-            dedupeKey: `billing-failed:${eventId}`,
-          });
-        } else if (eventType === "subscription.overage_enabled") {
-          await repo
-            .update(workspaces)
-            .set({
-              planConfig: { ...ws.planConfig, overageEnabled: true },
-              updatedAt: new Date(),
-            })
-            .where(eq(workspaces.id, workspaceId));
-        } else if (eventType === "subscription.overage_disabled") {
-          await repo
-            .update(workspaces)
-            .set({
-              planConfig: { ...ws.planConfig, overageEnabled: false },
-              updatedAt: new Date(),
-            })
-            .where(eq(workspaces.id, workspaceId));
-        } else if (eventType === "subscription.storage_purchased") {
-          const extraBytes =
-            (request.body.gigabytes ?? 0) * 1_000_000_000;
-          if (extraBytes > 0) {
-            await repo
-              .update(workspaces)
-              .set({
-                planConfig: {
-                  ...ws.planConfig,
-                  storageQuotaBytes: ws.planConfig.storageQuotaBytes + extraBytes,
-                },
-                updatedAt: new Date(),
-              })
-              .where(eq(workspaces.id, workspaceId));
-            await notifyWorkspaceOwners(workspaceId, {
-              type: "storage_alert",
-              title: "Storage capacity added",
-              body: `${request.body.gigabytes} GB was added to the workspace storage entitlement.`,
-              linkUrl: "/billing",
-              dedupeKey: `billing-storage:${eventId}`,
-            });
-          }
-        }
-
-        return { ok: true, deduplicated: false };
+        return { ok: true, deduplicated: false, applied };
       },
     );
   };

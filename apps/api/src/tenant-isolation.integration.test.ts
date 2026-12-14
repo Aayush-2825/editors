@@ -253,7 +253,14 @@ describe("billing, payouts and platform routes", () => {
           app.inject({
             method: "POST",
             url: "/api/v1/webhooks/billing/manual",
-            payload: { eventId: `evt-${eventType}`, eventType, workspaceId: "a", invoiceId: "invoice-b" },
+            payload: {
+              eventId: `evt-${eventType}`,
+              eventType,
+              workspaceId: "a",
+              invoiceId: "invoice-b",
+              amountCents: 1000,
+              currency: "USD",
+            },
           }),
         404,
       );

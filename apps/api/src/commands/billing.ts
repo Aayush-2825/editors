@@ -5,20 +5,24 @@
 import { getBillingProvider } from "@repo/billing";
 import { overdueLockPath } from "@repo/domain";
 import {
+  addStorageQuota,
   and,
   auditLogs,
   eq,
   generateId,
   inArray,
   isNotNull,
+  isNull,
   lt,
+  not,
+  or,
   workspaceInvoices,
   workspaceMembers,
   workspaces,
   type createRepository,
   type ScopedRepository,
 } from "@repo/db";
-import { GRACE_PERIOD_DAYS, type BillingProviderName } from "@repo/shared";
+import { BYTES_PER_GB_DECIMAL, GRACE_PERIOD_DAYS, type BillingProviderName } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import type { Complete } from "../lib/idempotency.js";
 import type { NotificationService } from "../services/notifications.js";
@@ -241,4 +245,124 @@ export async function runGraceCheck(
   }
 
   return { transitionedToReadOnly: overdue.length > 0, overdueCount: overdue.length };
+}
+
+export interface PaymentEvent {
+  readonly eventId: string;
+  readonly invoiceId: string;
+  readonly amountCents: number;
+  readonly currency: string;
+}
+
+export type PaymentResult =
+  | { readonly outcome: "mismatch" | "already_paid" }
+  | { readonly outcome: "paid"; readonly storageGb: number | null; readonly restored: boolean };
+
+const lockWorkspace = (tx: ScopedRepository) =>
+  tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, tx.workspaceId)).for("update");
+
+/**
+ * `invoice.paid`, in one transaction: the invoice is marked paid once, its
+ * storage is added once, and an overdue lock lifts when nothing else is owed.
+ * A different amount or currency changes nothing but the audit log.
+ */
+export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent): Promise<PaymentResult> {
+  return repo.transaction(async (tx) => {
+    // Payments for one workspace take turns, so "nothing else is owed" is exact.
+    await lockWorkspace(tx);
+    const [invoice] = await tx
+      .select()
+      .from(workspaceInvoices)
+      .where(eq(workspaceInvoices.id, event.invoiceId))
+      .limit(1);
+    if (!invoice) throw new ApiHttpError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
+
+    const audit = (action: string, metadata: Record<string, unknown>) =>
+      tx.insert(auditLogs).values({
+        id: generateId(),
+        actorUserId: null,
+        action,
+        targetType: "invoice",
+        targetId: invoice.id,
+        metadata: { eventId: event.eventId, ...metadata },
+      });
+
+    if (
+      event.amountCents !== invoice.amountCents ||
+      event.currency.toUpperCase() !== invoice.currency.toUpperCase()
+    ) {
+      await audit("billing.payment_mismatch", {
+        expected: { amountCents: invoice.amountCents, currency: invoice.currency },
+        received: { amountCents: event.amountCents, currency: event.currency },
+      });
+      return { outcome: "mismatch" };
+    }
+
+    const [paid] = await tx
+      .update(workspaceInvoices)
+      .set({ status: "paid", paidAt: new Date() })
+      .where(and(eq(workspaceInvoices.id, invoice.id), not(eq(workspaceInvoices.status, "paid"))))
+      .returning();
+    if (!paid) return { outcome: "already_paid" };
+    if (paid.storageGb) await addStorageQuota(tx, paid.storageGb * BYTES_PER_GB_DECIMAL);
+    await audit("billing.invoice_paid", { amountCents: paid.amountCents, storageGb: paid.storageGb });
+
+    const cutoff = new Date(Date.now() - GRACE_PERIOD_DAYS * 86_400_000);
+    const stillOwed = await tx
+      .select({ id: workspaceInvoices.id })
+      .from(workspaceInvoices)
+      .where(
+        and(
+          isNull(workspaceInvoices.storageGb),
+          or(
+            eq(workspaceInvoices.status, "overdue"),
+            and(eq(workspaceInvoices.status, "open"), lt(workspaceInvoices.dueAt, cutoff)),
+          ),
+        ),
+      )
+      .limit(1);
+    const { before, after } = await workspaceCommands.runSystemBillingCommands(
+      tx,
+      (row) => {
+        if (stillOwed.length > 0) return [];
+        const overdueLock = row.status === "read_only" && row.lockSource === "overdue";
+        return row.status === "past_due" || overdueLock ? ["record_payment"] : [];
+      },
+      { actorUserId: null, action: "workspace.payment_recorded", metadata: { eventId: event.eventId } },
+    );
+    return {
+      outcome: "paid",
+      storageGb: paid.storageGb,
+      restored: before.status === "read_only" && after.status === "active",
+    };
+  });
+}
+
+/**
+ * `invoice.payment_failed`: an open plan invoice goes overdue and the workspace
+ * past due. Storage is optional, so its invoice simply stays open.
+ */
+export async function failPayment(repo: ScopedRepository, eventId: string, invoiceId: string) {
+  return repo.transaction(async (tx) => {
+    await lockWorkspace(tx);
+    const [overdue] = await tx
+      .update(workspaceInvoices)
+      .set({ status: "overdue" })
+      .where(
+        and(
+          eq(workspaceInvoices.id, invoiceId),
+          eq(workspaceInvoices.status, "open"),
+          isNull(workspaceInvoices.storageGb),
+        ),
+      )
+      .returning({ id: workspaceInvoices.id });
+    if (!overdue) return false;
+    // Stays writable while past due; the grace check locks it later.
+    await workspaceCommands.runSystemBillingCommands(
+      tx,
+      (row) => (row.status === "active" ? ["mark_past_due"] : []),
+      { actorUserId: null, action: "workspace.past_due", metadata: { eventId, invoiceId } },
+    );
+    return true;
+  });
 }

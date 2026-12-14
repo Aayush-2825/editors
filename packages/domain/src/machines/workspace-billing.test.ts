@@ -112,3 +112,18 @@ describe("workspace billing", () => {
     }
   });
 });
+
+describe("lock origin", () => {
+  const pay = (lockSource: "overdue" | "admin", actor: Actor) =>
+    workspaceBillingMachine.transition({
+      from: "read_only",
+      command: "record_payment",
+      actor,
+      context: { lockSource },
+    });
+
+  it("lets a payment lift an overdue lock only", () => {
+    expect(pay("overdue", SYSTEM_ACTOR).to).toBe("active");
+    expect(() => pay("admin", SYSTEM_ACTOR)).toThrow();
+  });
+});

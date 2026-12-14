@@ -1,3 +1,4 @@
+import { actorMatches } from "../actors.js";
 import { defineMachine, fail, pass, type Guard } from "../machine.js";
 
 /** §4.4 workspace billing. `pilot` is not a state. */
@@ -24,9 +25,15 @@ export function isBillingWritable(state: WorkspaceBillingState): boolean {
 export interface WorkspaceBillingContext {
   /** Required by `admin_lock` (audited). */
   readonly reason?: string;
+  /** The locked row's `lock_source`, read by `record_payment`. */
+  readonly lockSource?: "overdue" | "admin" | null;
 }
 
 type Ctx = WorkspaceBillingContext | undefined;
+
+/** A payment lifts only an overdue lock; a platform admin's lock stays theirs to lift. */
+const notAdminLocked: Guard<Ctx> = (context, actor) =>
+  actorMatches(actor, ["system"]) && context?.lockSource === "admin" ? fail("admin_locked") : pass;
 
 const reasonGiven: Guard<Ctx> = (context) =>
   context?.reason?.trim() ? pass : fail("reason_required");
@@ -74,6 +81,7 @@ export const workspaceBillingMachine = defineMachine<WorkspaceBillingState, Work
       to: "active",
       command: "record_payment",
       actors: ["system", "platform_admin"],
+      guard: notAdminLocked,
       effects: ["audit"],
       allowedWhenReadOnly: true,
     },

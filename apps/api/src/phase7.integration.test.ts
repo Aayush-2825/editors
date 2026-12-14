@@ -241,6 +241,8 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
         eventType: "invoice.paid",
         workspaceId,
         invoiceId: overdueId,
+        amountCents: 9900,
+        currency: "USD",
       },
     });
     expect(wh1.statusCode).toBe(200);
@@ -254,6 +256,8 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
         eventType: "invoice.paid",
         workspaceId,
         invoiceId: overdueId,
+        amountCents: 9900,
+        currency: "USD",
       },
     });
     expect(wh2.statusCode).toBe(200);

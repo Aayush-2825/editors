@@ -144,7 +144,11 @@ export async function enforceOverdueGracePeriods(db: Database): Promise<string[]
           current = await tx.updateVersioned(workspaces, {
             id: workspaceId,
             expectedRowVersion: current.rowVersion,
-            set: { status: result.to, updatedAt: new Date() },
+            set: {
+              status: result.to,
+              lockSource: result.to === "read_only" ? "overdue" : null,
+              updatedAt: new Date(),
+            },
           });
           await writeAuditLog(tx, {
             workspaceId,
