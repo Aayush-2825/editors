@@ -17,7 +17,7 @@ Phase 4.5 (blocking stabilization): 4.5A Core Integrity, then 4.5B Workflows & U
 - Never weaken an invariant (ARCHITECTURE §1) to make a test pass.
 - All business state changes go through `@repo/domain` with `expectedRowVersion`. Never write a status column from a route handler or component.
 - All DB access goes through the workspace-scoped repository from `@repo/db`. No raw client in apps.
-- Authorization only via `@repo/authz`. Never check `role ===` in components or handlers; the UI renders actions from server `_perm.allowedActions`.
+- Authorization only via `@repo/authz`. Never check `role ===` in components or handlers; the UI renders actions from server `_perm.actions`.
 - Client and guest responses use the dedicated projections (`toClientView`, `toGuestView`). Never return a staff row to them.
 - Audit and ledger writes happen in the same transaction as the state change. Emails, notifications and activity go through the outbox. Realtime invalidations are emitted directly after commit.
 - Use UUIDs for versions and deliverables in code, URLs and FKs. `version_number` is display-only.

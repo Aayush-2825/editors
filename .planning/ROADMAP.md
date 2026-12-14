@@ -65,13 +65,14 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
   | `POST /invitations` (role, client, project grants) | owner any; PM editor, scriptwriter, client | switch to `manage_team` and `grant_privileged_role` |
   | `POST /invitations/:invitationId/accept` | the verified invited email; applies what the invitation holds | none |
   | `PATCH /members/:memberId/role`, `DELETE /members/:memberId` | owner any; PM editors, scriptwriters, clients | `update_member`, `remove_member`, `grant_privileged_role` |
-  | `/api/auth/organization/invite-member` | **a PM can invite a PM**; skips workspace status, client checks | disable the endpoint |
-  | `/api/auth/organization/update-member-role` | **a PM can promote to PM or demote a PM**; no audit row | disable the endpoint |
-  | `/api/auth/organization/remove-member` | **a PM can remove a PM**; no audit row | disable the endpoint |
-  | `/api/auth/organization/update` | **an owner can set `status`, lifting a billing lock**, and the other platform fields | disable the endpoint; mark `status`, `setupFeeStatus`, `payoutsEnabled` as not client input |
-  | `/api/auth/organization/delete` | an owner can delete the whole workspace | disable the endpoint |
+  | `/api/auth/organization/invite-member` | **a PM can invite a PM**; skips workspace status, client checks | **done** (org-endpoints PR): blocked |
+  | `/api/auth/organization/update-member-role` | **a PM can promote to PM or demote a PM**; no audit row | **done**: blocked |
+  | `/api/auth/organization/remove-member` | **a PM can remove a PM**; no audit row | **done**: blocked |
+  | `/api/auth/organization/update` | **an owner can set `status`, lifting a billing lock**, and the other platform fields | **done**: blocked; `status`, `setupFeeStatus`, `payoutsEnabled` are not client input |
+  | `/api/auth/organization/delete` | an owner can delete the whole workspace | **done**: blocked |
 
-  The web app calls none of the `/api/auth/organization/*` endpoints.
+  The web app calls none of the `/api/auth/organization/*` endpoints. The org-endpoints PR (before PR 2) also blocked `create`, `cancel-invitation`, `get-invitation`, `list-invitations`, `list-members`, `get-full-organization`, `get-organization`, `get-active-member` and `get-active-member-role` (a client could read staff emails through the member reads).
+- A9 also: `/api/auth/organization/accept-invitation` stays on. A9 adds the verified-email condition to it (it already refuses an unverified account today, as a test shows), and should decide its workspace status check: it adds a member to a `read_only` workspace, which `POST /invitations/:invitationId/accept` refuses.
 - A6 also: mark reviewer seats `ineligible` when a member or client grant is removed or a role change means the user can no longer decide; ALL-rule requests recompute over eligible reviewers, and the PM is notified when none remain (§4.2, §5.8).
 - A8 also: evict realtime sockets when the epoch moves (member removed → that user's sockets in the workspace; assignment or grant removed → the project rooms), on all instances (§5.8).
 - B2 also: cursor pagination on list endpoints. A5 proves a constant query count for whole lists (1 vs 50 rows) without pagination.

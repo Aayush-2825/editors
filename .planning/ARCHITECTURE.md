@@ -40,7 +40,7 @@
 8. Every business state transition goes through a `@repo/domain` service with an optimistic concurrency check. No route handler or component writes a status column.
 9. The command transaction commits together: the state change, its audit record, any ledger entry, and its outbox event.
 10. Event consumers tolerate duplicate and out-of-order delivery.
-11. The UI renders actions only from server-provided `allowedActions`; the server re-authorizes every command regardless.
+11. The UI renders actions only from server-provided `_perm.actions`; the server re-authorizes every command regardless.
 12. Client and guest responses are produced by dedicated projections that cannot contain internal fields.
 13. Content visibility (client-visible flag, comment audience, link scope) is checked on every access, not only when shared.
 14. Ledger entries are append-only and unique per earning trigger.
@@ -269,6 +269,8 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 
 **Granting access (A5.3b).** Project assignments, task assignees, folder restrictions, client grants, share links, client visibility, invitations and role changes all give someone access. Only owners and PMs may grant it, and nobody may grant more than their own role allows (a PM manages editors, scriptwriters and clients only).
 
+Better Auth's organization endpoints that our own routes replace are off (`DISABLED_AUTH_PATHS` in `@repo/auth`, which also holds `organization/delete`): they would skip `authorize`, workspace status and audit. A new library endpoint fails a test until it is blocked or listed as kept.
+
 Script and chat access rules join this table with their routes (A5.3b PR 7).
 
 **Scope and stage notes (A5.1):**
@@ -305,7 +307,7 @@ Requests carry the actor's `epoch`; if it differs from the current one, the serv
 - Contract test: snapshot every client/guest endpoint response; fail on any key in the forbidden list.
 - **Review status outside the studio:** client and guest views show only `in_preparation`, `awaiting_review` (client-stage request open), `changes_requested` (asked at the client stage), `approved` and `delivered`. Internal-stage states, decisions and reviewer seats never appear.
 
-### 5.10 `allowedActions` payload (exact shape)
+### 5.10 `_perm` payload (exact shape)
 
 ```ts
 type Perm<A extends string> = {
