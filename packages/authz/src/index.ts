@@ -1,11 +1,13 @@
 /**
  * `@repo/authz`: who may do what (ARCHITECTURE §5). Server-only.
- * `authorize` and `allowedActions` are pure over a loaded `PolicyContext`.
+ * `authorize` and `allowedActions` are pure over a `PolicyContext`, loaded by
+ * `src/load/` through the scoped repository.
  */
 export * from "./actor.js";
 export * from "./actions.js";
 export * from "./policy-context.js";
 export { actorClassesFor, domainActorFor, findSeat, type ClassSubject } from "./actor-classes.js";
+export * from "./load/index.js";
 export { authorize } from "./authorize.js";
 export { allowedActions, toPerm, type AllowedActions } from "./allowed-actions.js";
 export { READ_ONLY_ALLOWED } from "./rules/read-only.js";

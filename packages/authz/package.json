@@ -20,6 +20,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@repo/db": "workspace:*",
     "@repo/domain": "workspace:*",
     "@repo/shared": "workspace:*"
   },
