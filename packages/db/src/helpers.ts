@@ -76,8 +76,10 @@ export interface ResolveTenantContextInput {
 /**
  * Resolves a verified `TenantContext` for a user against a workspace slug.
  * Never trusts client-supplied `activeOrganizationId` across subdomain mismatches.
- * Returns `null` if the workspace does not exist, is suspended, or the user is neither
- * a member of that workspace nor a platform admin.
+ * Returns `null` if the workspace does not exist, is suspended, or the user is not a
+ * member of it. This is the one place tenant routes learn who is asking, so it is
+ * where D17 holds: a platform admin acts here only as the member they are, and
+ * `isPlatformAdmin` is always false. Platform powers exist under `/api/v1/platform/*`.
  */
 export async function resolveTenantContext(
   handle: Database,
@@ -92,7 +94,6 @@ export async function resolveTenantContext(
   const [user] = await db
     .select({
       id: users.id,
-      isPlatformAdmin: users.isPlatformAdmin,
       deletedAt: users.deletedAt,
     })
     .from(users)
@@ -115,18 +116,6 @@ export async function resolveTenantContext(
     .limit(1);
 
   if (!membership) {
-    if (user.isPlatformAdmin) {
-      return {
-        workspaceId: workspace.id,
-        workspaceSlug: workspace.slug,
-        workspaceStatus: workspace.status,
-        userId: user.id,
-        role: "platform_admin",
-        isPlatformAdmin: true,
-        clientId: null,
-        allowedProjectIds: [],
-      };
-    }
     return null;
   }
 
@@ -150,7 +139,7 @@ export async function resolveTenantContext(
     workspaceStatus: workspace.status,
     userId: user.id,
     role: membership.role,
-    isPlatformAdmin: user.isPlatformAdmin,
+    isPlatformAdmin: false,
     clientId: membership.clientId ?? null,
     allowedProjectIds,
   };

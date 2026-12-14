@@ -524,7 +524,11 @@ describe("billing moves", () => {
       status: "open",
       dueAt: new Date(Date.now() - 8 * 86_400_000),
     });
-    const grace = await asOwnerA("POST", "/billing/run-grace-check");
+    const grace = await app.inject({
+      method: "POST",
+      url: "/api/v1/platform/workspaces/a/billing/run-grace-check",
+      headers: { cookie: platformCookie },
+    });
     expect(grace.statusCode, grace.body).toBe(200);
     expect(await workspaceA()).toMatchObject({ status: "read_only", rowVersion: before.rowVersion + 2 });
 

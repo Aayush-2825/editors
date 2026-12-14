@@ -1,16 +1,13 @@
 import { requireWorkspaceMember, type AppAuth } from "@repo/auth";
+import { actorUserId } from "@repo/authz";
 import { getBillingProvider, verifyHmacSha256 } from "@repo/billing";
-import { overdueLockPath } from "@repo/domain";
 import {
-  and,
   desc,
   eq,
   generateId,
-  lt,
   storageUsageSnapshots,
   versions as versionsTable,
   workspaceInvoices,
-  workspaceMembers,
   workspaceResources,
   workspaces,
   writeAuditLog,
@@ -23,9 +20,8 @@ import {
   billingWebhookSchema,
   canManageBilling,
   computeStorageQuotaState,
-  createInvoiceSchema,
-  GRACE_PERIOD_DAYS,
   isDerivedPreviewKey,
+  planCheckoutSchema,
   purchaseStorageSchema,
   type BillingProviderName,
   type WorkspaceRole,
@@ -33,9 +29,14 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { createInvoice, ownerNotifier, planPrice } from "../commands/billing.js";
 import { workspaces as workspaceCommands } from "../commands/index.js";
 import { ApiHttpError } from "../lib/errors.js";
+import { idempotently } from "../lib/idempotency.js";
+import { requireRequestAuthz } from "../middleware/authz.js";
 import {
+  getClientIp,
+  getUserAgent,
   requireAuthenticatedActor,
   resolveVerifiedTenantContext,
 } from "../middleware/auth-tenant.js";
@@ -54,39 +55,7 @@ const BILLING_ROLES: readonly WorkspaceRole[] = ["platform_admin", "agency_owner
 export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsyncZod {
   const repository = createRepository(deps.db);
 
-  const notifyWorkspaceOwners = async (
-    workspaceId: string,
-    input: {
-      type: "payment_overdue" | "billing" | "storage_alert";
-      title: string;
-      body: string;
-      linkUrl?: string;
-      dedupeKey?: string;
-    },
-  ) => {
-    if (!deps.notificationService) return;
-    const owners = await repository
-      .systemScope(workspaceId, "notify workspace owners")
-      .select({ userId: workspaceMembers.userId })
-      .from(workspaceMembers)
-      .where(
-        and(
-          eq(workspaceMembers.workspaceId, workspaceId),
-          eq(workspaceMembers.role, "agency_owner"),
-        ),
-      );
-    for (const owner of owners) {
-      await deps.notificationService.notify({
-        workspaceId,
-        userId: owner.userId,
-        type: input.type,
-        title: input.title,
-        body: input.body,
-        linkUrl: input.linkUrl,
-        dedupeKey: input.dedupeKey,
-      });
-    }
-  };
+  const notifyWorkspaceOwners = ownerNotifier(repository, deps.notificationService);
 
   return async (app) => {
     app.get("/api/v1/workspace/billing", async (request) => {
@@ -211,60 +180,35 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
       };
     });
 
+    // §5.7: paying is allowed in a read-only workspace. The body names only the
+    // provider; anything else the client sends (an amount) is dropped.
     app.post(
       "/api/v1/workspace/billing/invoices",
-      {
-        schema: {
-          body: createInvoiceSchema,
-        },
-      },
+      { schema: { body: planCheckoutSchema } },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, BILLING_ROLES);
-        if (!canManageBilling(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Billing access denied.");
-        }
-
-        const [ws] = await repo
-          .select({ name: workspaces.name })
-          .from(workspaces)
-          .where(eq(workspaces.id, ctx.workspaceId))
-          .limit(1);
-
-        const provider = getBillingProvider(request.body.provider);
-        const session = await provider.createCheckoutSession({
-          workspaceId: ctx.workspaceId,
-          workspaceName: ws?.name ?? ctx.workspaceSlug,
-          amountCents: request.body.amountCents,
-          currency: request.body.currency,
-          successUrl: `${deps.domainConfig.appUrl}/billing`,
-          cancelUrl: `${deps.domainConfig.appUrl}/billing`,
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo, actor } = authz;
+        await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "billing_pay");
+        const userId = actorUserId(actor)!;
+        return idempotently(repo, request, reply, userId, async (complete) => {
+          const { amountCents, currency, tierName } = await planPrice(repo);
+          return createInvoice(
+            repo,
+            {
+              amountCents,
+              currency,
+              provider: request.body.provider,
+              appUrl: deps.domainConfig.appUrl,
+              audit: {
+                actorUserId: userId,
+                ipAddress: getClientIp(request),
+                userAgent: getUserAgent(request),
+              },
+              metadata: { plan: tierName },
+            },
+            complete,
+          );
         });
-
-        const [created] = await repo
-          .insert(workspaceInvoices)
-          .values({
-            id: generateId(),
-            workspaceId: ctx.workspaceId,
-            provider: request.body.provider,
-            externalId: session.externalId,
-            amountCents: request.body.amountCents,
-            currency: request.body.currency,
-            status: "open",
-            dueAt: request.body.dueAt
-              ? new Date(request.body.dueAt)
-              : new Date(Date.now() + 7 * 86_400_000),
-          })
-          .returning();
-
-        return reply.status(201).send({ invoice: created, checkoutUrl: session.checkoutUrl });
       },
     );
 
@@ -341,97 +285,6 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
       },
     );
 
-    app.post("/api/v1/workspace/billing/run-grace-check", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      const repo = repository.scoped(ctx);
-      requireWorkspaceMember(ctx, BILLING_ROLES);
-      if (!canManageBilling(ctx.role, ctx.isPlatformAdmin)) {
-        throw new ApiHttpError(403, "FORBIDDEN", "Billing access denied.");
-      }
-
-      const cutoff = new Date(Date.now() - GRACE_PERIOD_DAYS * 86_400_000);
-      const overdue = await repo
-        .select({ id: workspaceInvoices.id, dueAt: workspaceInvoices.dueAt })
-        .from(workspaceInvoices)
-        .where(
-          and(
-            eq(workspaceInvoices.workspaceId, ctx.workspaceId),
-            eq(workspaceInvoices.status, "open"),
-            lt(workspaceInvoices.dueAt, cutoff),
-          ),
-        );
-
-      // Remind the owner while the grace period is still running.
-      const openInvoices = await repo
-        .select({
-          id: workspaceInvoices.id,
-          dueAt: workspaceInvoices.dueAt,
-          amountCents: workspaceInvoices.amountCents,
-        })
-        .from(workspaceInvoices)
-        .where(
-          and(
-            eq(workspaceInvoices.workspaceId, ctx.workspaceId),
-            eq(workspaceInvoices.status, "open"),
-          ),
-        );
-
-      for (const invoice of openInvoices) {
-        const daysRemaining = Math.max(
-          0,
-          Math.ceil((invoice.dueAt.getTime() - Date.now()) / 86_400_000),
-        );
-        await notifyWorkspaceOwners(ctx.workspaceId, {
-          type: "payment_overdue",
-          title: daysRemaining > 0
-            ? `Invoice due in ${daysRemaining} day${daysRemaining === 1 ? "" : "s"}`
-            : "Payment overdue — grace period running",
-          body:
-            daysRemaining > 0
-              ? `Payment for invoice ${invoice.id} is due in ${daysRemaining} day${daysRemaining === 1 ? "" : "s"}. The workspace stays writable until the grace period ends.`
-              : `Payment for invoice ${invoice.id} is overdue. After ${GRACE_PERIOD_DAYS} days the workspace becomes read-only until the payment is confirmed.`,
-          linkUrl: "/billing",
-          dedupeKey: `billing-reminder:${invoice.id}:${daysRemaining}`,
-        });
-      }
-
-      if (overdue.length > 0) {
-        for (const inv of overdue) {
-          await repo
-            .update(workspaceInvoices)
-            .set({ status: "overdue" })
-            .where(eq(workspaceInvoices.id, inv.id));
-        }
-        // Stepped lock (§4.4): active → past_due → read_only, each step a
-        // versioned, audited system move in one transaction.
-        await workspaceCommands.runSystemBillingCommands(
-          repo,
-          (row) => overdueLockPath(row.status),
-          {
-            actorUserId: actor.userId,
-            action: "workspace.grace_read_only",
-            metadata: { overdueCount: overdue.length },
-          },
-        );
-
-        await notifyWorkspaceOwners(ctx.workspaceId, {
-          type: "payment_overdue",
-          title: "Workspace is now read-only",
-          body: `The grace period of ${GRACE_PERIOD_DAYS} days ended with ${overdue.length} unpaid invoice${overdue.length === 1 ? "" : "s"}. Uploads, edits and comments are paused until the payment is confirmed. Existing files and playback stay available.`,
-          linkUrl: "/billing",
-          dedupeKey: `billing-read-only:${overdue.map((i) => i.id).join("-")}`,
-        });
-      }
-
-      return { transitionedToReadOnly: overdue.length > 0, overdueCount: overdue.length };
-    });
-
     app.post(
       "/api/v1/webhooks/billing/:provider",
       {
@@ -444,6 +297,9 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
       },
       async (request) => {
         const secret = deps.webhookSecret ?? process.env.BILLING_WEBHOOK_SECRET;
+        if (!secret && deps.domainConfig.nodeEnv === "production") {
+          throw new ApiHttpError(401, "INVALID_SIGNATURE", "Webhook signature invalid.");
+        }
         if (secret) {
           const sig = String(request.headers["x-billing-signature"] ?? "");
           if (!verifyHmacSha256(JSON.stringify(request.body), sig, secret)) {

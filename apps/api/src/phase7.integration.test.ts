@@ -47,6 +47,7 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
   const ownerEmail = `owner-p7-${runTag}@example.com`;
   const editorEmail = `editor-p7-${runTag}@example.com`;
   const clientEmail = `client-p7-${runTag}@example.com`;
+  const platformEmail = `platform-p7-${runTag}@example.com`;
   const password = "Phase7Password!123";
 
   const domainConfig: DomainConfig = {
@@ -63,6 +64,7 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
   let ownerCookies = "";
   let editorCookies = "";
   let clientCookies = "";
+  let platformCookies = "";
 
   beforeAll(async () => {
     const auth = createAuth({
@@ -148,13 +150,19 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
     ownerCookies = await signUpRole(ownerEmail, "Owner P7", "agency_owner");
     editorCookies = await signUpRole(editorEmail, "Editor P7", "editor");
     clientCookies = await signUpRole(clientEmail, "Client P7", "client_reviewer");
+
+    // A platform operator: signed up like anyone, then taken out of the workspace.
+    platformCookies = await signUpRole(platformEmail, "Platform P7", "editor");
+    const [operator] = await dbHandle.db.select({ id: users.id }).from(users).where(eq(users.email, platformEmail));
+    await dbHandle.db.delete(workspaceMembers).where(eq(workspaceMembers.userId, operator!.id));
+    await dbHandle.db.update(users).set({ isPlatformAdmin: true }).where(eq(users.id, operator!.id));
   });
 
   afterAll(async () => {
     const testUsers = await dbHandle.db
       .select({ id: users.id })
       .from(users)
-      .where(inArray(users.email, [ownerEmail, editorEmail, clientEmail]));
+      .where(inArray(users.email, [ownerEmail, editorEmail, clientEmail, platformEmail]));
     const userIds = testUsers.map((u) => u.id);
     if (userIds.length > 0) {
       await dbHandle.db.delete(sessions).where(inArray(sessions.userId, userIds));
@@ -217,8 +225,8 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
 
     const graceRes = await app.inject({
       method: "POST",
-      url: "/api/v1/workspace/billing/run-grace-check",
-      headers: { host: `${workspaceSlug}.localhost:4000`, cookie: ownerCookies },
+      url: `/api/v1/platform/workspaces/${workspaceId}/billing/run-grace-check`,
+      headers: { cookie: platformCookies },
     });
     expect(graceRes.statusCode).toBe(200);
     expect((graceRes.json() as { transitionedToReadOnly: boolean }).transitionedToReadOnly).toBe(true);

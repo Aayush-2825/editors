@@ -16,6 +16,7 @@ import {
   shareLinks,
   versions as versionsTable,
   workspaceMembers,
+  workspaceResources,
   workspaces,
 } from "./schema/tables.js";
 
@@ -135,29 +136,41 @@ export async function findScriptWorkspace(
 
 /**
  * Exempt: the platform billing console shows storage used per workspace, and
- * platform code may not read tenant content (D17). Returns totals only.
- * Derived preview files are not billed.
+ * platform code may not read tenant content (D17). Returns totals only, of one
+ * workspace or all. Versions and workspace resources are billed; derived
+ * preview files are counted apart.
  */
 export async function sumBilledStorageByWorkspace(
   db: Database,
-): Promise<{ workspaceId: string; billedBytes: number }[]> {
-  const versions = await rawDatabase(db)
-    .select({
-      workspaceId: versionsTable.workspaceId,
-      sizeBytes: versionsTable.sizeBytes,
-      sourceKey: versionsTable.originalKey,
-    })
-    .from(versionsTable);
+  workspaceId?: string,
+): Promise<{ workspaceId: string; billedBytes: number; previewBytes: number }[]> {
+  const raw = rawDatabase(db);
+  const [versions, resources] = await Promise.all([
+    raw
+      .select({
+        workspaceId: versionsTable.workspaceId,
+        sizeBytes: versionsTable.sizeBytes,
+        sourceKey: versionsTable.originalKey,
+      })
+      .from(versionsTable)
+      .where(workspaceId ? eq(versionsTable.workspaceId, workspaceId) : undefined),
+    raw
+      .select({ workspaceId: workspaceResources.workspaceId, sizeBytes: workspaceResources.sizeBytes })
+      .from(workspaceResources)
+      .where(workspaceId ? eq(workspaceResources.workspaceId, workspaceId) : undefined),
+  ]);
 
-  const totals = new Map<string, number>();
-  for (const version of versions) {
-    if (version.sourceKey && isDerivedPreviewKey(version.sourceKey)) continue;
-    totals.set(
-      version.workspaceId,
-      (totals.get(version.workspaceId) ?? 0) + Number(version.sizeBytes ?? 0),
-    );
+  const totals = new Map<string, { billedBytes: number; previewBytes: number }>();
+  const add = (id: string, size: number | null, preview: boolean) => {
+    const total = totals.get(id) ?? { billedBytes: 0, previewBytes: 0 };
+    total[preview ? "previewBytes" : "billedBytes"] += Number(size ?? 0);
+    totals.set(id, total);
+  };
+  for (const v of versions) {
+    add(v.workspaceId, v.sizeBytes, Boolean(v.sourceKey && isDerivedPreviewKey(v.sourceKey)));
   }
-  return Array.from(totals, ([workspaceId, billedBytes]) => ({ workspaceId, billedBytes }));
+  for (const r of resources) add(r.workspaceId, r.sizeBytes, false);
+  return Array.from(totals, ([id, total]) => ({ workspaceId: id, ...total }));
 }
 
 /** Exempt: provider deliveries are de-duplicated before any workspace is trusted. */

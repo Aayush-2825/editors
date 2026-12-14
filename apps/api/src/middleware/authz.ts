@@ -1,0 +1,159 @@
+/**
+ * Request-scoped authorization (ARCHITECTURE §5): the caller's `Actor` is
+ * resolved once per request and every decision goes through `@repo/authz`.
+ * Routes switch to these helpers in A5.3b.
+ */
+import type { AppAuth } from "@repo/auth";
+import {
+  allowedActions,
+  authorize,
+  httpDenial,
+  loadActor,
+  loadGuestActor,
+  loadPolicyContext,
+  type Action,
+  type Actor,
+  type AllowedActions,
+  type Decision,
+  type Denial,
+  type PolicyContext,
+  type PolicyRefs,
+  type ResourceAction,
+  type ResourceKind,
+  type ResourceRef,
+} from "@repo/authz";
+import { createRepository, type Database, type ScopedRepository } from "@repo/db";
+import type { FastifyRequest } from "fastify";
+import type { DomainConfig } from "../lib/domain.js";
+import { ApiHttpError } from "../lib/errors.js";
+import { requireAuthenticatedActor, resolveVerifiedTenantContext } from "./auth-tenant.js";
+
+const MESSAGES = {
+  403: "You do not have permission to perform this action.",
+  404: "Not found.",
+  409: "The resource is not in a state that allows this.",
+} as const;
+
+/** A refused `authorize` decision, answered as `httpDenial` maps it (§5.4). */
+export class AuthzDeniedError extends ApiHttpError {
+  public readonly reason: Denial["reason"];
+
+  constructor(denial: Denial) {
+    const { status, code, reason } = httpDenial(denial);
+    super(status, code, MESSAGES[status]);
+    this.name = "AuthzDeniedError";
+    this.reason = reason;
+  }
+}
+
+export function assertAllowed(decision: Decision): void {
+  if (!decision.allow) throw new AuthzDeniedError(decision);
+}
+
+const REF_KEYS = {
+  project: "projectIds",
+  task: "taskIds",
+  deliverable: "deliverableIds",
+  version: "versionIds",
+  comment: "commentIds",
+  review_request: "requestIds",
+  share_link: "shareLinkIds",
+  payout_request: "payoutRequestIds",
+  workspace: null, // Every context carries the workspace.
+} as const satisfies Record<ResourceKind, keyof PolicyRefs | null>;
+
+export interface RequestAuthz {
+  readonly actor: Actor;
+  readonly repo: ScopedRepository;
+  /** For pages: load once, then decide each row from the returned context. */
+  load: (refs: PolicyRefs) => Promise<PolicyContext>;
+  /** For one resource: loads it and throws `AuthzDeniedError` unless allowed. */
+  authorize: <K extends ResourceKind>(
+    resource: ResourceRef & { readonly kind: K },
+    action: ResourceAction<K>,
+  ) => Promise<PolicyContext>;
+  /** Throws `AuthzDeniedError` unless allowed, against an already loaded context. */
+  assert: (policy: PolicyContext, resource: ResourceRef, action: Action) => void;
+  allowedActions: <K extends ResourceKind>(
+    policy: PolicyContext,
+    resource: ResourceRef & { readonly kind: K },
+  ) => AllowedActions<ResourceAction<K>>;
+}
+
+function bind(repo: ScopedRepository, actor: Actor): RequestAuthz {
+  const load = (refs: PolicyRefs) => loadPolicyContext(repo, actor, refs);
+  const assert: RequestAuthz["assert"] = (policy, resource, action) =>
+    assertAllowed(authorize(policy, resource, action));
+  return {
+    actor,
+    repo,
+    load,
+    assert,
+    allowedActions,
+    authorize: async (resource, action) => {
+      const key = REF_KEYS[resource.kind];
+      const policy = await load(key ? { [key]: [resource.id] } : {});
+      assert(policy, resource, action);
+      return policy;
+    },
+  };
+}
+
+export interface AuthzDeps {
+  db: Database;
+  auth: Pick<AppAuth, "api">;
+  domainConfig: DomainConfig;
+}
+
+const byRequest = new WeakMap<FastifyRequest, Promise<RequestAuthz>>();
+
+function once(request: FastifyRequest, resolve: () => Promise<RequestAuthz>): Promise<RequestAuthz> {
+  let pending = byRequest.get(request);
+  if (!pending) {
+    pending = resolve();
+    byRequest.set(request, pending);
+  }
+  return pending;
+}
+
+/**
+ * The signed-in caller of a tenant route. Someone with no membership gets 403,
+ * platform admins included (D17); per-resource denials follow `authorize`.
+ */
+export function requireRequestAuthz(deps: AuthzDeps, request: FastifyRequest): Promise<RequestAuthz> {
+  return once(request, async () => {
+    const user = await requireAuthenticatedActor(deps.auth, deps.db, request);
+    const tenant = await resolveVerifiedTenantContext(deps.db, request, user, deps.domainConfig);
+    const repo = createRepository(deps.db).scoped(tenant);
+    const actor = await loadActor(repo, user);
+    if (!actor || actor.kind === "platform_admin") {
+      throw new ApiHttpError(403, "FORBIDDEN", "You do not have access to this workspace.");
+    }
+    return bind(repo, actor);
+  });
+}
+
+/**
+ * A guest behind a signed share-link session. The caller has verified the
+ * cookie and resolved the link's workspace. Guests are never treated as
+ * email-verified: verification belongs to the session and arrives with B6, so
+ * the identity row, shared by anyone typing that email, proves nothing (D10).
+ */
+export function requireGuestAuthz(
+  db: Database,
+  request: FastifyRequest,
+  session: { readonly workspaceId: string; readonly shareLinkId: string; readonly guestId: string },
+): Promise<RequestAuthz> {
+  return once(request, async () => {
+    const repo = createRepository(db).systemScope(session.workspaceId, "guest share link");
+    const actor = await loadGuestActor(repo, session);
+    if (!actor) {
+      throw new ApiHttpError(
+        401,
+        "GUEST_SESSION_REQUIRED",
+        "Enter your name and email to review or comment on this share link.",
+      );
+    }
+    return bind(repo, { ...actor, emailVerified: false });
+  });
+}

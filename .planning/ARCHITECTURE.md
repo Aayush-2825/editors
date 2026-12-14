@@ -62,14 +62,14 @@
 | D7 | New version while a request is open | Allowed. When the new version reaches `processing_status = ready` (**not** at upload completion), in that same transaction the open request on the previous current version is closed `superseded`. If transcode fails nothing is superseded and the previous review continues. Comments and decisions are preserved. Uploads to a `delivered` deliverable are refused (`409 DELIVERABLE_DELIVERED`) until a PM/owner reopens it: `authorize` denies `upload` with reason `state` and code `DELIVERABLE_DELIVERED` (HTTP 409 per §5.4), and `_perm` shows the upload disabled. |
 | D8 | Old comments on new versions | Never moved or re-timed. (A linked carry-over checklist is a Review Pro feature.) |
 | D9 | Comment audience defaults | Staff top-level comments: **internal**. Client/guest comments: **client**. Replies inherit the parent's audience. Only PM/owner can change audience. |
-| D10 | Guest reviewer identity | Guests may comment with name + email. Guests may **decide** only after verifying their email by 6-digit OTP, and only if that email is an assigned reviewer on the open client-stage request. |
+| D10 | Guest reviewer identity | Guests may comment with name + email. Guests may **decide** only after verifying their email by 6-digit OTP, and only if that email is an assigned reviewer on the open client-stage request. Verification is bound to the guest's session (signed cookie or `guest_sessions`), never to a shared `email_verified` flag on `guest_identities`: anyone can type someone else's address. |
 | D11 | Duplicate uploads | System suggests "new version of X"; never merges automatically. |
 | D12 | Read-only exceptions | Allowlist in §5.7. |
 | D13 | Single-owner payout | If the requester is also the **only** owner, self-settlement is allowed, flagged `self_settled = true` and audited. If another owner exists, a different owner must settle. |
 | D14 | Existing dev data | **Wipe and re-seed** (§7.4). No merge tool in Phase 4.5. |
 | D15 | Chat & Docs in Gate 1 | **Not in Gate 1.** No auto-created conversations, no chat system posts, no task threads, no doc skeletons in templates until their phases. Inbox + activity cover Gate 1 communication. |
 | D16 | Frame precision claim | "Timecode within ±1 frame on supported browsers" for 4.5. "Frame-accurate" is not claimed until the Review Pro validation suite passes (§9). |
-| D17 | Platform admin in 4.5 | Platform admins may use only `/platform/*` (workspace metadata and the manual billing console, F11). They have **no** access to tenant content routes; `@repo/authz` denies them. Platform admins may read aggregate usage numbers (for example total storage bytes per workspace), never content rows. Support grants arrive in Phase 7. |
+| D17 | Platform admin in 4.5 | Platform admins may use only `/platform/*` (workspace metadata and the manual billing console, F11). They have **no** access to tenant content routes; `@repo/authz` denies them. Platform admins may read aggregate usage numbers (for example total storage bytes per workspace), never content rows. On tenant routes the flag grants nothing: a platform admin who is also a member acts only as that member. The tenant owner keeps self-serve plan payment (`POST /api/v1/workspace/billing/invoices`, action `billing_pay`): the amount comes from the plan, the request takes an `Idempotency-Key`, and only the signed provider webhook marks it paid. The grace check is a state transition, so it is not a tenant route: it runs from `/platform/*` and hourly in the worker. Support grants arrive in Phase 7. |
 | D18 | Identifier type | All ids stay `text` holding UUID strings (matches existing tables and Better Auth `generateId`). New tables use `text` primary keys generated with `randomUUID()` plus `CHECK (id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')`. Wherever §7.2 shows `uuid(...)` read `text(...)`. Exceptions: `outbox_events.id` and `processed_events.event_id` are bigint. |
 
 ---
@@ -192,6 +192,8 @@ Project membership, assigned task ids and client grants are **loaded**, not embe
 
 ### 5.4 `authorize()` and batched policy context
 
+Resolving the tenant comes first: a signed-in user with no membership in the requested workspace gets **403**, before any resource is looked up. Denials for a particular resource follow `authorize` (404, 403 or 409).
+
 ```ts
 // @repo/authz
 loadPolicyContext(repo: ScopedRepository, actor: Actor, refs: {
@@ -249,7 +251,7 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 ### 5.7 Read-only workspace (billing lock)
 
 Blocked: uploads (presign refused), creating/editing projects, tasks, comments, decisions, share links, payouts.
-**Allowed (allowlist):** sign-in/out, session revoke, 2FA/security settings, revoke share links, revoke members, mark notifications read/archive, billing page + provider portal + webhooks, data export, viewing and playback, existing share-link viewing.
+**Allowed (allowlist):** sign-in/out, session revoke, 2FA/security settings, revoke share links, revoke members, mark notifications read/archive, billing page + the owner paying the plan (`billing_pay`) + provider portal + webhooks, data export, viewing and playback, existing share-link viewing.
 
 ### 5.8 Revocation semantics
 
@@ -679,7 +681,7 @@ Universal: entry class rules (§5.1) · scoped repository · `authorize` · doma
 - **Tests:** reading within delay window cancels the email; cross-tab read sync; no notification for inaccessible targets.
 
 ### F11 Manual billing console (platform admin)
-- Table of workspaces: plan, setup fee status, latest usage snapshot (GB), included, status, amount due (manual), actions: record payment, record setup fee paid/waived, set status `past_due`/`read_only`/`active`, extend grace. All audited. Read-only enforcement (§5.7) works end-to-end from manual status changes. Automated metering/webhooks are Phase 7.
+- Table of workspaces: plan, setup fee status, latest usage snapshot (GB), included, status, amount due (manual), actions: record payment, record setup fee paid/waived, set status `past_due`/`read_only`/`active`, extend grace. All audited. Read-only enforcement (§5.7) works end-to-end from manual status changes. Automated metering/webhooks are Phase 7. The plan price the owner pays is `planConfig.priceCents` and `currency`, set from the platform workspace settings; while it is unset, payment answers `409 PLAN_PRICE_NOT_SET`.
 
 ### F12 Payout accrual & settlement
 - Earning only via F5 final approval (D6). Editor "Owed now" lists contributing deliverables. Settlement per D13.
@@ -818,6 +820,7 @@ Generated permission matrix (roles × actions × states) · tenant fuzz (cross-w
 ---
 
 ## Changelog
+- **v1.3, A5.3a:** tenant owner invoice route stays (`billing_pay`, D17, §5.7); plan price in `planConfig` (F11); no membership is 403 (§5.4); guest verification is bound to the session (D10).
 - **v1.3, A5.1 review:** §5.10 examples follow the transition tables (PM may cancel, amend reviewers and set client visibility; the requester may amend reviewers); clients decide on and see client-stage requests only (§5.6); `state` denials may carry a domain code and then answer 409 (§5.4 error mapping, D7); `amend_reviewers` by requester, PM or owner (§4.2); task assignment is task-scoped and the loader loads assigned task ids (§5.2, §5.4, §5.6).
 - **v1.3:** resolved the agent's pre-flight questions: client-stage cancel returns to `internal_approved`; `changes_requested` is a dead end for that version; task recompute no longer re-enters `changes_requested`; status-row selection; `delivered_at`; D17 (platform admin locked out of tenant routes), D18 (text UUID ids); `rate_mode` handling; scoped-repository injection and allowed helpers; comments author columns; reviewer_id wording; workspace-prefixed object keys; DB roles scheduled in A4; BlockNote 0.57.1 kept as legacy; billing states match code.
 - **v1.2:** added `internal_approved` review status (internal→client path no longer deadlocks); supersede moved to version-ready; task `recomputeTaskStatus` and reopen transitions; one earning per deliverable with defined payee; Uppy 6 `signRequest` protocol rewritten with HeadObject finalization; composite FK additions (§7.2b); bigint outbox id + partial index; `last_seq` only for snapshots; idempotency in-progress claims; editor client-audience comments limited to replies; role-downgrade reviewer ineligibility; per-link guest cookies; tombstone projection rule; playback authorization (§9.4); layout `@theme` tokens; VFR detection/clamp; Chromium-only CI timing test; BlockNote not installed before Phase 6; reduced screenshot requirement.

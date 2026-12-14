@@ -93,7 +93,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           userId: actor.userId,
           email: actor.email,
           name: actor.name,
-          isPlatformAdmin: actor.isPlatformAdmin,
+          isPlatformAdmin: ctx.isPlatformAdmin,
           twoFactorEnabled: actor.twoFactorEnabled,
           workspaceId: ctx.workspaceId,
           workspaceSlug: ctx.workspaceSlug,

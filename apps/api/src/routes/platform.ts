@@ -26,6 +26,7 @@ import {
   createWorkspaceSchema,
   setupFeeStatusSchema,
   updateWorkspaceStatusSchema,
+  workspacePlanConfigSchema,
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -358,10 +359,14 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
             .object({
               setupFeeStatus: setupFeeStatusSchema.optional(),
               payoutsEnabled: z.boolean().optional(),
+              priceCents: workspacePlanConfigSchema.shape.priceCents,
+              currency: workspacePlanConfigSchema.shape.currency,
             })
             .refine(
               (data) =>
-                data.setupFeeStatus !== undefined || data.payoutsEnabled !== undefined,
+                data.setupFeeStatus !== undefined ||
+                data.payoutsEnabled !== undefined ||
+                data.priceCents !== undefined,
               { message: "At least one setting field must be provided." },
             ),
         },
@@ -390,6 +395,15 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
             ...(request.body.payoutsEnabled !== undefined
               ? { payoutsEnabled: request.body.payoutsEnabled }
               : {}),
+            ...(request.body.priceCents !== undefined
+              ? {
+                  planConfig: {
+                    ...existing.planConfig,
+                    priceCents: request.body.priceCents,
+                    currency: request.body.currency ?? existing.planConfig.currency ?? "USD",
+                  },
+                }
+              : {}),
             updatedAt: new Date(),
           })
           .where(eq(workspaces.id, workspaceId))
@@ -407,6 +421,8 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
           metadata: {
             setupFeeStatus: updated?.setupFeeStatus,
             payoutsEnabled: updated?.payoutsEnabled,
+            priceCents: updated?.planConfig.priceCents,
+            currency: updated?.planConfig.currency,
           },
         });
 

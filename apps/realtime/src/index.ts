@@ -434,7 +434,7 @@ export function createRealtimeServer(options?: {
       if (
         !canViewScriptByVisibility({
           role: member.role,
-          isPlatformAdmin: Boolean(sessionResult.user.isPlatformAdmin),
+          isPlatformAdmin: false, // D17: platform admins act as the member they are.
           userId: sessionResult.user.id,
           visibility: script.visibility,
           createdByUserId: script.createdByUserId,
@@ -447,7 +447,7 @@ export function createRealtimeServer(options?: {
 
       if (
         ws.status === "read_only" ||
-        !canEditScript(member.role, Boolean(sessionResult.user.isPlatformAdmin))
+        !canEditScript(member.role)
       ) {
         ctx.connectionConfig.readOnly = true;
       }

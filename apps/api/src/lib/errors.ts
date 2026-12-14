@@ -2,8 +2,12 @@ export class ApiHttpError extends Error {
   public readonly statusCode: number;
   public readonly code: string;
 
-  constructor(statusCode: number, code: string, message: string) {
+  /** Response headers that go with the error, such as `Retry-After`. */
+  public readonly headers?: Record<string, string>;
+
+  constructor(statusCode: number, code: string, message: string, headers?: Record<string, string>) {
     super(message);
+    this.headers = headers;
     this.name = "ApiHttpError";
     this.statusCode = statusCode;
     this.code = code;

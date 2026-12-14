@@ -35,9 +35,13 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
   - Upload needs a project assignment or an assigned task: an unassigned editor or scriptwriter gets `not_member` (404). Today any of them can upload to any project.
   - A deliverable that is approved or delivered, or has review or ledger history, can be archived but not deleted (§5.6).
 - A5 increments `permission_epoch` on member removal, role change, and project assignment or client grant removal. It does not change reviewer seats or sockets.
+- A5.3b also: on `/admin`, drop the shell's workspace search and switcher (they call tenant routes; see `apps/web/src/__tests__/platform-pages.test.ts`), and stop the shell showing platform-admin navigation on tenant pages.
 - A6 also: mark reviewer seats `ineligible` when a member or client grant is removed or a role change means the user can no longer decide; ALL-rule requests recompute over eligible reviewers, and the PM is notified when none remain (§4.2, §5.8).
 - A8 also: evict realtime sockets when the epoch moves (member removed → that user's sockets in the workspace; assignment or grant removed → the project rooms), on all instances (§5.8).
 - B2 also: cursor pagination on list endpoints. A5 proves a constant query count for whole lists (1 vs 50 rows) without pagination.
+
+**Baseline chores** (not tied to a milestone)
+- Flaky parallel test run: one `pnpm test` had 5 `@repo/db` suites fail to load while every test that ran passed (seen 2026-12-14 in A5.3a). A second parallel run, `pnpm --filter @repo/db test` alone and `turbo run test --concurrency=1` were clean. Cause not found; suspect contention creating throwaway test databases.
 
 **Exit criteria 4.5A:** API-level Playwright/Vitest run of §12.1 steps 1–12 passes with seeded users, using only HTTP (no UI), plus the §12.2 matrix subset (permissions, tenant fuzz, concurrency, idempotency, relay).
 
@@ -54,8 +58,8 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 | B3 | **Request review + Decide UI** (F3, F5): dialogs, reviewer picker, rule selector, due date | Editor sees no decision buttons; PM/clients do when eligible |
 | B4 | **Inbox rebuild** (F10): tabs, grouping, actions, read/unread/archive, email suppression | "Needs my review" works from live data; cross-tab sync |
 | B5 | **Kanban** (F9): `@dnd-kit/core`+`sortable`, transition vs reorder endpoints, system-column locks | Keyboard + mouse drag; snap-back messages; stale move → 409 handled |
-| B6 | **Send to client + share registry** (F6, F7, F8): single command, link scope validation, guest OTP, revoke semantics, Shares tab shows scope/status/last opened | Client and guest see only the sent version |
-| B7 | **Manual billing console** (F11) + read-only enforcement UI | Status change locks uploads in <5 s; allowlist actions still work |
+| B6 | **Send to client + share registry** (F6, F7, F8): single command, link scope validation, guest OTP, revoke semantics, Shares tab shows scope/status/last opened. Guest verification is bound to the session (signed cookie or `guest_sessions`), never a shared `email_verified` on `guest_identities` (D10) | Client and guest see only the sent version |
+| B7 | **Manual billing console** (F11) + read-only enforcement UI; set each workspace's plan price (`priceCents`); platform endpoint to resend an expired owner invitation | Status change locks uploads in <5 s; allowlist actions still work |
 | B8 | **Audit log UI**: actor, action, target link, before→after | No entry without actor and target |
 | B9 | **Gate 1 certification**: full §12.1 scenario via UI Playwright + §12.2 matrix + screenshots (§11.4) | All green on a fresh seed |
 

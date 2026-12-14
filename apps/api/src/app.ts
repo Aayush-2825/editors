@@ -22,6 +22,7 @@ import type { Redis } from "ioredis";
 import { isAllowedCorsOrigin, type DomainConfig } from "./lib/domain.js";
 import { ApiHttpError } from "./lib/errors.js";
 import { DomainError, domainErrorBody } from "./lib/domain-errors.js";
+import { AuthzDeniedError } from "./middleware/authz.js";
 import {
   registerBetterAuthRoutes,
   type BetterAuthHandlerLike,
@@ -37,6 +38,7 @@ import { createMeRoutes } from "./routes/me.js";
 import { createNotificationRoutes } from "./routes/notifications.js";
 import { createOnboardingRoutes } from "./routes/onboarding.js";
 import { createPayoutRoutes } from "./routes/payouts.js";
+import { createPlatformBillingRoutes } from "./routes/platform-billing.js";
 import { createPlatformRoutes } from "./routes/platform.js";
 import { createProjectFolderRoutes } from "./routes/project-folders.js";
 import { createProjectRoutes } from "./routes/projects.js";
@@ -121,6 +123,7 @@ export async function buildApiServer(
       "Authorization",
       "X-Requested-With",
       "X-Workspace-Slug",
+      "Idempotency-Key",
     ],
     origin: (origin, callback) => {
       void isAllowedCorsOrigin(
@@ -147,6 +150,16 @@ export async function buildApiServer(
     if (error instanceof DomainError) {
       return reply.status(error.httpStatus).send(domainErrorBody(error));
     }
+
+    if (error instanceof AuthzDeniedError) {
+      return reply.status(error.statusCode).send({
+        code: error.code,
+        message: error.message,
+        reason: error.reason,
+      });
+    }
+
+    if (error instanceof ApiHttpError && error.headers) reply.headers(error.headers);
 
     if (error instanceof AuthPolicyError || error instanceof ApiHttpError) {
       return reply.status(error.statusCode).send({
@@ -244,6 +257,15 @@ export async function buildApiServer(
       domainConfig: deps.domainConfig,
       workspaceCache,
       sendEmail: deps.sendEmail,
+    }),
+  );
+
+  await app.register(
+    createPlatformBillingRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+      notificationService,
     }),
   );
 

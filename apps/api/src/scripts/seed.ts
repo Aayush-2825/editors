@@ -27,6 +27,7 @@ import {
   projects,
   tasks,
   users,
+  DEFAULT_PLAN_CONFIG,
   deliverables,
   versions,
   workspaceMembers,
@@ -145,6 +146,7 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
     slug: SEED_WORKSPACE.slug,
     status: "active" as const,
     setupFeeStatus: "waived" as const,
+    planConfig: { ...DEFAULT_PLAN_CONFIG, priceCents: 9900, currency: "USD" },
     payoutsEnabled: false,
   };
 

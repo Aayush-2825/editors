@@ -2,6 +2,7 @@ import type { SetupFeeStatus } from "@repo/billing";
 import { createDb } from "@repo/db";
 import { createStorageClient, type SignedUrlOptions } from "@repo/storage";
 import { Redis } from "ioredis";
+import { createGraceWorker, scheduleGraceCheck } from "./billing/grace-worker.js";
 import { createSmtpTransport } from "./email/transport.js";
 import { createEmailWorker } from "./email/worker.js";
 import { createDigestWorker, scheduleDailyDigest } from "./digest/digest-worker.js";
@@ -78,6 +79,29 @@ void scheduleDailyDigest(redis)
     );
   });
 
+const graceWorker = createGraceWorker({ connection: redis, db: dbHandle.db });
+
+graceWorker.on("completed", (job, locked) => {
+  if (locked.length > 0) {
+    console.log(`[worker] Grace check ${job.id ?? "unknown"} locked ${locked.length} workspace(s)`);
+  }
+});
+
+graceWorker.on("failed", (job, err) => {
+  console.error(`[worker] Grace check ${job?.id ?? "unknown"} failed: ${err.message}`);
+});
+
+void scheduleGraceCheck(redis)
+  .then(() => {
+    console.log("[worker] Billing grace check scheduled hourly");
+  })
+  .catch((err) => {
+    console.error(
+      "[worker] Could not schedule the billing grace check:",
+      err instanceof Error ? err.message : String(err),
+    );
+  });
+
 const storage = createStorageClient({
   endpoint: env.s3Endpoint,
   region: env.s3Region,
@@ -145,6 +169,7 @@ async function shutdown(signal: string): Promise<void> {
     await emailWorker.close();
     await videoWorker.close();
     await digestWorker.close();
+    await graceWorker.close();
   } catch (err) {
     console.error("[worker] Error closing workers:", err);
   }
