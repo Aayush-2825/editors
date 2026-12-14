@@ -3,8 +3,14 @@ name: CI
 on:
   pull_request:
     branches: [phase-4.5/setup]
+    paths-ignore:
+      - "**/*.md"
+      - ".planning/**"
   push:
     branches: ["phase-4.5/**"]
+    paths-ignore:
+      - "**/*.md"
+      - ".planning/**"
 
 permissions:
   contents: read
@@ -16,7 +22,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint-typecheck:
+    name: Lint & Typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Version comes from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Cache Turborepo
+        uses: actions/cache@v4
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-lint-typecheck-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-turbo-lint-typecheck-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-
+            ${{ runner.os }}-turbo-
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm check-types
+
+      - run: pnpm lint
+
   checks:
+    name: Build & Test
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -60,6 +98,15 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      - name: Cache Turborepo
+        uses: actions/cache@v4
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-checks-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-turbo-checks-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-
+            ${{ runner.os }}-turbo-
+
       - run: pnpm install --frozen-lockfile
 
       # Random per run, so no role password lives in the repository.
@@ -75,10 +122,6 @@ jobs:
             echo "MIGRATOR_DATABASE_URL=postgresql://app_migrator:$migrator@localhost:5432/agency_workspace"
             echo "DATABASE_URL=postgresql://app_runtime:$runtime@localhost:5432/agency_workspace"
           } >> "$GITHUB_ENV"
-
-      - run: pnpm check-types
-
-      - run: pnpm lint
 
       - name: Build packages under test
         run: >-
