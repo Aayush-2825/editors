@@ -1,0 +1,211 @@
+/**
+ * Response shapes (§5.9). The client and guest types are declared on their own,
+ * never derived from the staff ones, so an internal field cannot reach them by
+ * being added to a staff view. No type here has a staff email, a rate, a
+ * storage key or workload.
+ */
+import type { ReviewRequestStatus } from "@repo/domain";
+import type {
+  ApprovalRuleValue,
+  CommentAudience,
+  ProcessingStatus,
+  ProjectStatus,
+  ReviewerState,
+  ReviewStageValue,
+  ReviewStatus,
+} from "@repo/shared";
+import type { Perm, ResourceAction } from "../../actions.js";
+
+/** Name and role, never email (D1). */
+export interface PersonView {
+  name: string;
+  role: string | null;
+}
+
+export interface ReviewerView {
+  kind: "user" | "guest";
+  /** For a guest seat: the email in staff views, null in client and guest views. */
+  name: string | null;
+  role: string | null;
+  state: ReviewerState;
+}
+
+export type AuthorKind = "member" | "client" | "guest";
+
+/** A deleted comment keeps only its author's kind (Invariant 7). */
+export interface AuthorView {
+  kind: AuthorKind;
+  name: string | null;
+  role: string | null;
+}
+
+export interface AnnotationView {
+  id: string;
+  frame: number;
+  aspectRatio: string;
+  elements: unknown[];
+}
+
+/* Staff */
+
+export interface StaffProjectView {
+  id: string;
+  clientId: string | null;
+  name: string;
+  description: string | null;
+  status: ProjectStatus;
+  dueAt: string | null;
+  _perm: Perm<ResourceAction<"project">>;
+}
+
+export interface StaffDeliverableView {
+  id: string;
+  projectId: string;
+  taskId: string | null;
+  name: string;
+  folderName: string | null;
+  status: ReviewStatus;
+  isArchived: boolean;
+  deliveredAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  versionCount: number;
+  currentVersion: { id: string; versionNumber: number; reviewStatus: ReviewStatus } | null;
+  _perm: Perm<ResourceAction<"deliverable">>;
+}
+
+export interface StaffReviewRequestView {
+  id: string;
+  versionId: string;
+  stage: ReviewStageValue;
+  status: ReviewRequestStatus;
+  rule: ApprovalRuleValue;
+  isFinal: boolean;
+  message: string | null;
+  dueAt: string | null;
+  requestedBy: PersonView | null;
+  reviewers: ReviewerView[];
+  _perm: Perm<ResourceAction<"review_request">>;
+}
+
+export interface StaffVersionView {
+  id: string;
+  deliverableId: string;
+  versionNumber: number;
+  processingStatus: ProcessingStatus;
+  reviewStatus: ReviewStatus;
+  isClientVisible: boolean;
+  clientDownloadEnabled: boolean;
+  sizeBytes: number;
+  transcodeError: string | null;
+  durationFrames: number | null;
+  fpsNum: number | null;
+  fpsDen: number | null;
+  width: number | null;
+  height: number | null;
+  createdAt: string;
+  uploadedBy: PersonView | null;
+  openRequest: Omit<StaffReviewRequestView, "_perm"> | null;
+  _perm: Perm<ResourceAction<"version">>;
+}
+
+export interface StaffCommentView {
+  id: string;
+  versionId: string;
+  parentId: string | null;
+  audience: CommentAudience;
+  frame: number | null;
+  frameEnd: number | null;
+  body: Record<string, unknown> | null;
+  plainText: string | null;
+  annotations: AnnotationView[];
+  author: AuthorView;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+  deleted: boolean;
+  replyCount: number;
+  _perm: Perm<ResourceAction<"comment">>;
+}
+
+/* Client */
+
+export interface ClientProjectView {
+  id: string;
+  name: string;
+  status: ProjectStatus;
+  dueAt: string | null;
+  _perm: Perm<ResourceAction<"project">>;
+}
+
+export interface ClientDeliverableView {
+  id: string;
+  projectId: string;
+  name: string;
+  /** Of the newest ready version the client may see, never of an internal one. */
+  status: ReviewStatus | null;
+  deliveredAt: string | null;
+  versionCount: number;
+  currentVersion: { id: string; versionNumber: number; reviewStatus: ReviewStatus } | null;
+  _perm: Perm<ResourceAction<"deliverable">>;
+}
+
+export interface ClientReviewRequestView {
+  id: string;
+  versionId: string;
+  stage: "client";
+  status: ReviewRequestStatus;
+  message: string | null;
+  dueAt: string | null;
+  requestedBy: PersonView | null;
+  reviewers: ReviewerView[];
+  _perm: Perm<ResourceAction<"review_request">>;
+}
+
+export interface ClientVersionView {
+  id: string;
+  deliverableId: string;
+  versionNumber: number;
+  processingStatus: ProcessingStatus;
+  reviewStatus: ReviewStatus;
+  durationFrames: number | null;
+  fpsNum: number | null;
+  fpsDen: number | null;
+  width: number | null;
+  height: number | null;
+  createdAt: string;
+  openRequest: Omit<ClientReviewRequestView, "_perm"> | null;
+  _perm: Perm<ResourceAction<"version">>;
+}
+
+export interface ClientCommentView {
+  id: string;
+  versionId: string;
+  parentId: string | null;
+  frame: number | null;
+  frameEnd: number | null;
+  body: Record<string, unknown> | null;
+  plainText: string | null;
+  annotations: AnnotationView[];
+  author: AuthorView;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+  deleted: boolean;
+  /** Replies the client can see. */
+  replyCount: number;
+  _perm: Perm<ResourceAction<"comment">>;
+}
+
+/* Guest: what a client sees, and less of the project. */
+
+export interface GuestProjectView {
+  id: string;
+  name: string;
+  _perm: Perm<ResourceAction<"project">>;
+}
+
+export type GuestDeliverableView = ClientDeliverableView;
+export type GuestReviewRequestView = ClientReviewRequestView;
+export type GuestVersionView = ClientVersionView;
+export type GuestCommentView = ClientCommentView;
