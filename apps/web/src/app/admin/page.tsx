@@ -76,7 +76,7 @@ import {
   TableRow,
   toast,
 } from "@repo/ui";
-import { AppStudioFrame } from "@/components/studio/app-studio-frame";
+import { PlatformShell } from "@/components/studio/platform-shell";
 import {
   api,
   ApiClientError,
@@ -163,11 +163,12 @@ export default function PlatformAdminPage() {
   React.useEffect(() => {
     let active = true;
     fetchAll()
-      .then(({ meData, wsData, arData }) => {
+      .then(({ meData, wsData, arData, billingData }) => {
         if (!active) return;
         setMe(meData);
         setWorkspaces(wsData.workspaces);
         setAccessRequests(arData.accessRequests);
+        setBillingRows(billingData.workspaces);
       })
       .catch((err) => {
         if (!active) return;
@@ -362,18 +363,7 @@ export default function PlatformAdminPage() {
       : 0;
 
   return (
-    <AppStudioFrame
-      mode="control-plane"
-      workspaceName="Control Plane"
-      breadcrumbs={[{ label: "Platform Admin" }, { label: "Agency Workspaces" }]}
-      memberships={
-        me?.memberships.map((m) => ({
-          id: m.id,
-          workspaceName: m.workspaceName,
-          workspaceSlug: m.workspaceSlug,
-          role: m.role,
-        })) ?? []
-      }
+    <PlatformShell
       user={
         me
           ? {
@@ -1191,7 +1181,7 @@ export default function PlatformAdminPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </AppStudioFrame>
+    </PlatformShell>
   );
 }
 

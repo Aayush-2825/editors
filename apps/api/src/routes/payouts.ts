@@ -1,10 +1,5 @@
-import {
-  requireActiveWritableWorkspace,
-  requireWorkspaceMember,
-  resolveActorClasses,
-  type AppAuth,
-} from "@repo/auth";
-import { userActor } from "@repo/domain";
+import type { AppAuth } from "@repo/auth";
+import { actorUserId, authorize, domainActorFor, toPerm } from "@repo/authz";
 import {
   and,
   asc,
@@ -21,33 +16,24 @@ import {
   workspaces,
   type Database,
   type ScopedRepository,
-  createRepository,
   sumOrZero,
   gte,
 } from "@repo/db";
 import {
-  canManagePayouts,
-  canRequestPayout,
-  canSendEditorTip,
-  canViewPayouts,
   createLedgerAdjustmentSchema,
   createPayoutRequestSchema,
   reviewPayoutRequestSchema,
   upsertCompensationProfileSchema,
-  type WorkspaceRole,
 } from "@repo/shared";
+import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { payouts as payoutCommands } from "../commands/index.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
-import {
-  getClientIp,
-  getUserAgent,
-  requireAuthenticatedActor,
-  resolveVerifiedTenantContext,
-} from "../middleware/auth-tenant.js";
+import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
+import { assertAllowed, requireRequestAuthz } from "../middleware/authz.js";
 
 export interface PayoutRoutesDeps {
   db: Database;
@@ -55,91 +41,86 @@ export interface PayoutRoutesDeps {
   domainConfig: DomainConfig;
 }
 
-const PAYOUT_VIEW_ROLES: readonly WorkspaceRole[] = [
-  "agency_owner",
-  "project_manager",
-  "editor",
-];
+/** Balances for a set of editors in a fixed number of queries. */
+async function editorBalances(
+  repo: Pick<ScopedRepository, "select">,
+  editorUserIds: readonly string[],
+) {
+  const monthStart = new Date();
+  monthStart.setUTCDate(1);
+  monthStart.setUTCHours(0, 0, 0, 0);
 
-export function createPayoutRoutes(
-  deps: PayoutRoutesDeps,
-): FastifyPluginAsyncZod {
-  async function computeEditorBalance(
-    txOrDb: Pick<ScopedRepository, "select">,
-    workspaceId: string,
-    editorUserId: string,
-  ) {
-    const [earnedRow] = await txOrDb
-      .select({
-        total: sumOrZero(editorLedgerEntries.amountCents),
-      })
-      .from(editorLedgerEntries)
-      .where(
-        and(
-          eq(editorLedgerEntries.workspaceId, workspaceId),
-          eq(editorLedgerEntries.editorUserId, editorUserId),
-        ),
-      );
+  const ofLedger = inArray(editorLedgerEntries.editorUserId, [...editorUserIds]);
+  const earned = await repo
+    .select({
+      userId: editorLedgerEntries.editorUserId,
+      entryType: editorLedgerEntries.entryType,
+      total: sumOrZero(editorLedgerEntries.amountCents),
+    })
+    .from(editorLedgerEntries)
+    .where(ofLedger)
+    .groupBy(editorLedgerEntries.editorUserId, editorLedgerEntries.entryType);
+  const thisMonth = await repo
+    .select({
+      userId: editorLedgerEntries.editorUserId,
+      total: sumOrZero(editorLedgerEntries.amountCents),
+    })
+    .from(editorLedgerEntries)
+    .where(and(ofLedger, gte(editorLedgerEntries.createdAt, monthStart)))
+    .groupBy(editorLedgerEntries.editorUserId);
+  const claimed = await repo
+    .select({
+      userId: payoutRequests.editorUserId,
+      total: sumOrZero(payoutRequests.amountCents),
+    })
+    .from(payoutRequests)
+    .where(
+      and(
+        inArray(payoutRequests.editorUserId, [...editorUserIds]),
+        inArray(payoutRequests.status, ["pending", "approved", "paid"]),
+      ),
+    )
+    .groupBy(payoutRequests.editorUserId);
 
-    const [tipsRow] = await txOrDb
-      .select({
-        total: sumOrZero(editorLedgerEntries.amountCents),
-      })
-      .from(editorLedgerEntries)
-      .where(
-        and(
-          eq(editorLedgerEntries.workspaceId, workspaceId),
-          eq(editorLedgerEntries.editorUserId, editorUserId),
-          eq(editorLedgerEntries.entryType, "tip"),
-        ),
-      );
-
-    const [claimedRow] = await txOrDb
-      .select({
-        total: sumOrZero(payoutRequests.amountCents),
-      })
-      .from(payoutRequests)
-      .where(
-        and(
-          eq(payoutRequests.workspaceId, workspaceId),
-          eq(payoutRequests.editorUserId, editorUserId),
-          inArray(payoutRequests.status, ["pending", "approved", "paid"]),
-        ),
-      );
-
-    const monthStart = new Date();
-    monthStart.setUTCDate(1);
-    monthStart.setUTCHours(0, 0, 0, 0);
-
-    const [monthRow] = await txOrDb
-      .select({
-        total: sumOrZero(editorLedgerEntries.amountCents),
-      })
-      .from(editorLedgerEntries)
-      .where(
-        and(
-          eq(editorLedgerEntries.workspaceId, workspaceId),
-          eq(editorLedgerEntries.editorUserId, editorUserId),
-          gte(editorLedgerEntries.createdAt, monthStart),
-        ),
-      );
-
-    const totalEarnedCents = Number(earnedRow?.total ?? 0);
-    const totalTipsCents = Number(tipsRow?.total ?? 0);
-    const totalClaimedCents = Number(claimedRow?.total ?? 0);
-    const approvedThisMonthCents = Number(monthRow?.total ?? 0);
-    const owedNowCents = Math.max(0, totalEarnedCents - totalClaimedCents);
-
+  return (userId: string) => {
+    const mine = earned.filter((row) => row.userId === userId);
+    const totalEarnedCents = mine.reduce((sum, row) => sum + Number(row.total), 0);
+    const totalTipsCents = Number(mine.find((row) => row.entryType === "tip")?.total ?? 0);
+    const totalClaimedCents = Number(claimed.find((row) => row.userId === userId)?.total ?? 0);
     return {
       totalEarnedCents,
       totalTipsCents,
       totalClaimedCents,
-      approvedThisMonthCents,
-      owedNowCents,
+      approvedThisMonthCents: Number(thisMonth.find((row) => row.userId === userId)?.total ?? 0),
+      owedNowCents: Math.max(0, totalEarnedCents - totalClaimedCents),
     };
-  }
+  };
+}
 
-  const repository = createRepository(deps.db);
+export function createPayoutRoutes(
+  deps: PayoutRoutesDeps,
+): FastifyPluginAsyncZod {
+  /** The caller, once `action` on the workspace is allowed. */
+  const allowed = async (
+    request: FastifyRequest,
+    action: "view_payouts" | "manage_payouts" | "request_payout",
+  ) => {
+    const authz = await requireRequestAuthz(deps, request);
+    const { repo } = authz;
+    const ref = { kind: "workspace", id: repo.workspaceId } as const;
+    const policy = await authz.authorize(ref, action);
+    return {
+      authz,
+      repo,
+      userId: actorUserId(authz.actor)!,
+      workspaceId: repo.workspaceId,
+      permitted: authz.allowedActions(policy, ref),
+      audit: {
+        ipAddress: getClientIp(request),
+        userAgent: getUserAgent(request),
+      },
+    };
+  };
 
   return async (app) => {
     app.get(
@@ -152,36 +133,17 @@ export function createPayoutRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, PAYOUT_VIEW_ROLES);
-
-        if (!canViewPayouts(ctx.role) || ctx.isPlatformAdmin) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Payouts are not available for your role.",
-          );
-        }
+        const { authz, repo, userId, workspaceId, permitted } = await allowed(request, "view_payouts");
 
         const [ws] = await repo
           .select({ payoutsEnabled: workspaces.payoutsEnabled })
           .from(workspaces)
-          .where(eq(workspaces.id, ctx.workspaceId))
+          .where(eq(workspaces.id, workspaceId))
           .limit(1);
 
-        const isManager =
-          ctx.role === "agency_owner" || ctx.role === "project_manager";
+        const seesAll = permitted.actions.includes("view_all_payouts");
 
-        const targetEditorId = isManager
-          ? request.query.editorUserId
-          : actor.userId;
+        const targetEditorId = seesAll ? request.query.editorUserId : userId;
 
         const editorMembers = await repo
           .select({
@@ -194,9 +156,9 @@ export function createPayoutRoutes(
           .innerJoin(users, eq(workspaceMembers.userId, users.id))
           .where(
             and(
-              eq(workspaceMembers.workspaceId, ctx.workspaceId),
+              eq(workspaceMembers.workspaceId, workspaceId),
               inArray(workspaceMembers.role, ["editor", "project_manager", "agency_owner"]),
-              ...(!isManager ? [eq(workspaceMembers.userId, actor.userId)] : []),
+              ...(!seesAll ? [eq(workspaceMembers.userId, userId)] : []),
             ),
           )
           .orderBy(asc(users.name));
@@ -204,33 +166,30 @@ export function createPayoutRoutes(
         const profiles = await repo
           .select()
           .from(editorCompensationProfiles)
-          .where(eq(editorCompensationProfiles.workspaceId, ctx.workspaceId));
+          .where(eq(editorCompensationProfiles.workspaceId, workspaceId));
 
         const profileByUser = new Map(profiles.map((p) => [p.userId, p]));
 
-        const editors = await Promise.all(
-          editorMembers.map(async (m) => {
-            const balance = await computeEditorBalance(
-              repo,
-              ctx.workspaceId,
-              m.userId,
-            );
-            const prof = profileByUser.get(m.userId);
-            return {
-              userId: m.userId,
-              name: m.name,
-              email: m.email,
-              role: m.role,
-              rateMode: prof?.rateMode ?? "per_deliverable",
-              rateCents: prof?.rateCents ?? 0,
-              currency: prof?.currency ?? "USD",
-              ...balance,
-            };
-          }),
+        const balanceOf = await editorBalances(
+          repo,
+          editorMembers.map((m) => m.userId),
         );
+        const editors = editorMembers.map((m) => {
+          const prof = profileByUser.get(m.userId);
+          return {
+            userId: m.userId,
+            name: m.name,
+            email: m.email,
+            role: m.role,
+            rateMode: prof?.rateMode ?? "per_deliverable",
+            rateCents: prof?.rateCents ?? 0,
+            currency: prof?.currency ?? "USD",
+            ...balanceOf(m.userId),
+          };
+        });
 
         const ledgerConditions = [
-          eq(editorLedgerEntries.workspaceId, ctx.workspaceId),
+          eq(editorLedgerEntries.workspaceId, workspaceId),
         ];
         if (targetEditorId) {
           ledgerConditions.push(
@@ -258,7 +217,7 @@ export function createPayoutRoutes(
           .limit(50);
 
         const requestConditions = [
-          eq(payoutRequests.workspaceId, ctx.workspaceId),
+          eq(payoutRequests.workspaceId, workspaceId),
         ];
         if (targetEditorId) {
           requestConditions.push(
@@ -289,11 +248,21 @@ export function createPayoutRoutes(
           .orderBy(desc(payoutRequests.createdAt))
           .limit(50);
 
+        // One load for the page: each row says who may settle or reject it.
+        const rowPolicy = await authz.load({ payoutRequestIds: requests.map((r) => r.id) });
+
         return {
           payoutsEnabled: ws?.payoutsEnabled ?? false,
           editors,
           ledgerEntries,
-          requests,
+          requests: requests.map((row) => ({
+            ...row,
+            _perm: toPerm(
+              authz.allowedActions(rowPolicy, { kind: "payout_request", id: row.id }),
+              row.rowVersion,
+            ),
+          })),
+          _perm: toPerm(permitted),
         };
       },
     );
@@ -306,33 +275,27 @@ export function createPayoutRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
+        const { repo, userId, workspaceId, audit } = await allowed(request, "manage_payouts");
+        const { payoutsEnabled } = request.body;
 
-        if (!canManagePayouts(ctx.role) || ctx.isPlatformAdmin) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only agency owners can change workspace payout settings.",
-          );
-        }
+        await repo.transaction(async (tx) => {
+          await tx
+            .update(workspaces)
+            .set({ payoutsEnabled, updatedAt: new Date() })
+            .where(eq(workspaces.id, workspaceId));
+          await tx.insert(auditLogs).values({
+            id: generateId(),
+            workspaceId,
+            actorUserId: userId,
+            action: "payout.settings_updated",
+            targetType: "workspace",
+            targetId: workspaceId,
+            ...audit,
+            metadata: { payoutsEnabled },
+          });
+        });
 
-        await repo
-          .update(workspaces)
-          .set({
-            payoutsEnabled: request.body.payoutsEnabled,
-            updatedAt: new Date(),
-          })
-          .where(eq(workspaces.id, ctx.workspaceId));
-
-        return { payoutsEnabled: request.body.payoutsEnabled };
+        return { payoutsEnabled };
       },
     );
 
@@ -345,30 +308,14 @@ export function createPayoutRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canManagePayouts(ctx.role) || ctx.isPlatformAdmin) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only agency owners can configure editor compensation rates.",
-          );
-        }
+        const { repo, userId, workspaceId, audit } = await allowed(request, "manage_payouts");
 
         const [member] = await repo
           .select({ id: workspaceMembers.id })
           .from(workspaceMembers)
           .where(
             and(
-              eq(workspaceMembers.workspaceId, ctx.workspaceId),
+              eq(workspaceMembers.workspaceId, workspaceId),
               eq(workspaceMembers.userId, request.params.userId),
             ),
           )
@@ -382,63 +329,53 @@ export function createPayoutRoutes(
           );
         }
 
-        const [existing] = await repo
-          .select({ id: editorCompensationProfiles.id })
-          .from(editorCompensationProfiles)
-          .where(
-            and(
-              eq(editorCompensationProfiles.workspaceId, ctx.workspaceId),
-              eq(editorCompensationProfiles.userId, request.params.userId),
-            ),
-          )
-          .limit(1);
+        const profile = await repo.transaction(async (tx) => {
+          const [existing] = await tx
+            .select({ id: editorCompensationProfiles.id })
+            .from(editorCompensationProfiles)
+            .where(eq(editorCompensationProfiles.userId, request.params.userId))
+            .limit(1);
 
-        const now = new Date();
-        let profile;
-        if (existing) {
-          const [updated] = await repo
-            .update(editorCompensationProfiles)
-            .set({
-              rateMode: request.body.rateMode,
-              rateCents: request.body.rateCents,
-              currency: request.body.currency,
-              updatedAt: now,
-            })
-            .where(eq(editorCompensationProfiles.id, existing.id))
-            .returning();
-          profile = updated!;
-        } else {
-          const [created] = await repo
-            .insert(editorCompensationProfiles)
-            .values({
-              id: generateId(),
-              workspaceId: ctx.workspaceId,
-              userId: request.params.userId,
-              rateMode: request.body.rateMode,
-              rateCents: request.body.rateCents,
-              currency: request.body.currency,
-              createdAt: now,
-              updatedAt: now,
-            })
-            .returning();
-          profile = created!;
-        }
-
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action: "payout.profile_updated",
-          targetType: "editor_compensation_profile",
-          targetId: profile.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            editorUserId: request.params.userId,
+          const now = new Date();
+          const rate = {
             rateMode: request.body.rateMode,
             rateCents: request.body.rateCents,
             currency: request.body.currency,
-          },
+            updatedAt: now,
+          };
+          const [saved] = existing
+            ? await tx
+                .update(editorCompensationProfiles)
+                .set(rate)
+                .where(eq(editorCompensationProfiles.id, existing.id))
+                .returning()
+            : await tx
+                .insert(editorCompensationProfiles)
+                .values({
+                  id: generateId(),
+                  workspaceId,
+                  userId: request.params.userId,
+                  ...rate,
+                  createdAt: now,
+                })
+                .returning();
+
+          await tx.insert(auditLogs).values({
+            id: generateId(),
+            workspaceId,
+            actorUserId: userId,
+            action: "payout.profile_updated",
+            targetType: "editor_compensation_profile",
+            targetId: saved!.id,
+            ...audit,
+            metadata: {
+              editorUserId: request.params.userId,
+              rateMode: request.body.rateMode,
+              rateCents: request.body.rateCents,
+              currency: request.body.currency,
+            },
+          });
+          return saved!;
         });
 
         return { profile };
@@ -453,23 +390,7 @@ export function createPayoutRoutes(
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canSendEditorTip(ctx.role) || ctx.isPlatformAdmin) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only agency owners can send editor tips or adjustments.",
-          );
-        }
+        const { repo, userId, workspaceId, audit } = await allowed(request, "manage_payouts");
 
         if (
           request.body.entryType === "tip" &&
@@ -487,7 +408,7 @@ export function createPayoutRoutes(
           .from(workspaceMembers)
           .where(
             and(
-              eq(workspaceMembers.workspaceId, ctx.workspaceId),
+              eq(workspaceMembers.workspaceId, workspaceId),
               eq(workspaceMembers.userId, request.body.editorUserId),
             ),
           )
@@ -504,39 +425,37 @@ export function createPayoutRoutes(
         await assertInWorkspace(repo, "project", request.body.projectId);
         await assertInWorkspace(repo, "task", request.body.taskId);
 
-        const [entry] = await repo
-          .insert(editorLedgerEntries)
-          .values({
+        const entry = await repo.transaction(async (tx) => {
+          const [created] = await tx
+            .insert(editorLedgerEntries)
+            .values({
+              id: generateId(),
+              workspaceId,
+              editorUserId: request.body.editorUserId,
+              projectId: request.body.projectId ?? null,
+              taskId: request.body.taskId ?? null,
+              entryType: request.body.entryType,
+              amountCents: request.body.amountCents,
+              currency: request.body.currency,
+              note: request.body.note,
+              createdById: userId,
+            })
+            .returning();
+          await tx.insert(auditLogs).values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
-            editorUserId: request.body.editorUserId,
-            projectId: request.body.projectId ?? null,
-            taskId: request.body.taskId ?? null,
-            entryType: request.body.entryType,
-            amountCents: request.body.amountCents,
-            currency: request.body.currency,
-            note: request.body.note,
-            createdById: actor.userId,
-          })
-          .returning();
-
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action:
-            request.body.entryType === "tip"
-              ? "payout.tip_sent"
-              : "payout.ledger_adjusted",
-          targetType: "editor_ledger_entry",
-          targetId: entry!.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            editorUserId: request.body.editorUserId,
-            amountCents: request.body.amountCents,
-            currency: request.body.currency,
-          },
+            workspaceId,
+            actorUserId: userId,
+            action: request.body.entryType === "tip" ? "payout.tip_sent" : "payout.ledger_adjusted",
+            targetType: "editor_ledger_entry",
+            targetId: created!.id,
+            ...audit,
+            metadata: {
+              editorUserId: request.body.editorUserId,
+              amountCents: request.body.amountCents,
+              currency: request.body.currency,
+            },
+          });
+          return created!;
         });
 
         return reply.status(201).send({ entry });
@@ -551,23 +470,7 @@ export function createPayoutRoutes(
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canRequestPayout(ctx.role) || ctx.isPlatformAdmin) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only editors can submit payout requests.",
-          );
-        }
+        const { repo, userId, workspaceId, audit } = await allowed(request, "request_payout");
 
         const created = await repo.transaction(async (tx) => {
           // Transactional row lock on workspace_members prevents concurrent requests
@@ -577,8 +480,8 @@ export function createPayoutRoutes(
             .from(workspaceMembers)
             .where(
               and(
-                eq(workspaceMembers.workspaceId, ctx.workspaceId),
-                eq(workspaceMembers.userId, actor.userId),
+                eq(workspaceMembers.workspaceId, workspaceId),
+                eq(workspaceMembers.userId, userId),
               ),
             )
             .for("update");
@@ -590,11 +493,7 @@ export function createPayoutRoutes(
             );
           }
 
-          const balance = await computeEditorBalance(
-            tx,
-            ctx.workspaceId,
-            actor.userId,
-          );
+          const balance = (await editorBalances(tx, [userId]))(userId);
 
           if (request.body.amountCents > balance.owedNowCents) {
             throw new ApiHttpError(
@@ -609,8 +508,8 @@ export function createPayoutRoutes(
             .from(editorCompensationProfiles)
             .where(
               and(
-                eq(editorCompensationProfiles.workspaceId, ctx.workspaceId),
-                eq(editorCompensationProfiles.userId, actor.userId),
+                eq(editorCompensationProfiles.workspaceId, workspaceId),
+                eq(editorCompensationProfiles.userId, userId),
               ),
             )
             .limit(1);
@@ -619,8 +518,8 @@ export function createPayoutRoutes(
             .insert(payoutRequests)
             .values({
               id: generateId(),
-              workspaceId: ctx.workspaceId,
-              editorUserId: actor.userId,
+              workspaceId: workspaceId,
+              editorUserId: userId,
               amountCents: request.body.amountCents,
               currency: prof?.currency ?? "USD",
               payoutMethod: request.body.payoutMethod,
@@ -630,22 +529,21 @@ export function createPayoutRoutes(
             })
             .returning();
 
-          return reqRow!;
-        });
+          await tx.insert(auditLogs).values({
+            id: generateId(),
+            workspaceId,
+            actorUserId: userId,
+            action: "payout.request_submitted",
+            targetType: "payout_request",
+            targetId: reqRow!.id,
+            ...audit,
+            metadata: {
+              amountCents: reqRow!.amountCents,
+              payoutMethod: reqRow!.payoutMethod,
+            },
+          });
 
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action: "payout.request_submitted",
-          targetType: "payout_request",
-          targetId: created.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            amountCents: created.amountCents,
-            payoutMethod: created.payoutMethod,
-          },
+          return reqRow!;
         });
 
         return reply.status(201).send({ request: created });
@@ -661,51 +559,32 @@ export function createPayoutRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const ref = { kind: "payout_request", id: request.params.requestId } as const;
+        const policy = await authz.load({ payoutRequestIds: [ref.id] });
+        const decision = authorize(
+          policy,
+          ref,
+          request.body.status === "rejected" ? "payout_reject" : "payout_settle",
         );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canManagePayouts(ctx.role) || ctx.isPlatformAdmin) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only agency owners can review or settle payout requests.",
-          );
-        }
-
-        const [existing] = await repo
-          .select({ editorUserId: payoutRequests.editorUserId })
-          .from(payoutRequests)
-          .where(eq(payoutRequests.id, request.params.requestId))
-          .limit(1);
-        if (!existing) {
-          throw new ApiHttpError(
-            404,
-            "PAYOUT_REQUEST_NOT_FOUND",
-            "Payout request not found.",
-          );
-        }
+        // A request in the wrong state goes on to the command, which answers with
+        // the current row (§6.6). A read-only workspace is refused here (§5.7).
+        if (!decision.allow && decision.reason !== "state") assertAllowed(decision);
 
         // §4.4, D13: the payout machine decides; audited in the same transaction.
         const updated = await payoutCommands.review(repo, {
-          requestId: request.params.requestId,
+          requestId: ref.id,
           to: request.body.status,
           expectedRowVersion: request.body.expectedRowVersion,
           externalReference: request.body.externalReference,
           note: request.body.note,
-          actor: userActor(
-            actor.userId,
-            resolveActorClasses(ctx, { requesterId: existing.editorUserId }),
-          ),
-          workspaceStatus: ctx.workspaceStatus,
+          actor: domainActorFor(authz.actor, {
+            payoutRequesterId: policy.payoutRequests.get(ref.id)!.requesterId,
+          })!,
+          workspaceStatus: policy.workspace.status,
           audit: {
-            actorUserId: actor.userId,
+            actorUserId: actorUserId(authz.actor)!,
             ipAddress: getClientIp(request),
             userAgent: getUserAgent(request),
           },

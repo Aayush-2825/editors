@@ -4,6 +4,7 @@ import {
   auditLogs,
   clients,
   desc,
+  editorLedgerEntries,
   eq,
   generateId,
   inArray,
@@ -17,6 +18,7 @@ import {
   count,
   deliverables,
   not,
+  or,
 } from "@repo/db";
 import { actorUserId, toPerm, visibleProjectIds, visibleTaskCondition } from "@repo/authz";
 import { createProjectSchema, updateProjectSchema } from "@repo/shared";
@@ -38,6 +40,13 @@ const LEDGER_FOREIGN_KEYS = [
   "editor_ledger_entries_ws_deliverable_fk",
   "editor_ledger_entries_ws_review_request_fk",
 ];
+
+const ledgerEntriesBlockDelete = () =>
+  new ApiHttpError(
+    409,
+    "PROJECT_HAS_LEDGER_ENTRIES",
+    "This project has payout ledger entries, which are permanent, so it cannot be deleted. Archive it instead.",
+  );
 
 export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsyncZod {
   return async (app) => {
@@ -401,6 +410,34 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
               );
             }
 
+            // Ledger rows are permanent (Invariant 14), and their project and task
+            // FKs would be nulled by the delete. Locking those rows first holds off
+            // an entry being written against them until the delete is done.
+            await tx
+              .select({ id: projects.id })
+              .from(projects)
+              .where(eq(projects.id, request.params.projectId))
+              .for("update");
+            const projectTasks = await tx
+              .select({ id: tasks.id })
+              .from(tasks)
+              .where(eq(tasks.projectId, request.params.projectId))
+              .for("update");
+            const [entry] = await tx
+              .select({ id: editorLedgerEntries.id })
+              .from(editorLedgerEntries)
+              .where(
+                or(
+                  eq(editorLedgerEntries.projectId, request.params.projectId),
+                  inArray(
+                    editorLedgerEntries.taskId,
+                    projectTasks.map((task) => task.id),
+                  ),
+                ),
+              )
+              .limit(1);
+            if (entry) throw ledgerEntriesBlockDelete();
+
             const [row] = await tx
               .delete(projects)
               .where(
@@ -428,11 +465,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           .catch((error: unknown) => {
             // The ledger is append-only (Invariant 14), so its rows block the delete.
             if (isForeignKeyViolation(error, LEDGER_FOREIGN_KEYS)) {
-              throw new ApiHttpError(
-                409,
-                "PROJECT_HAS_LEDGER_ENTRIES",
-                "This project has payout ledger entries, which are permanent, so it cannot be deleted. Archive it instead.",
-              );
+              throw ledgerEntriesBlockDelete();
             }
             // Review records have no cascade either.
             if (isForeignKeyViolation(error)) {

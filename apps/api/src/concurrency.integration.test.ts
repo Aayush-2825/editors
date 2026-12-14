@@ -444,11 +444,8 @@ describe("D13: settling an owner's own payout request", () => {
         status: "approved",
         expectedRowVersion: 0,
       });
-      expect(response.statusCode).toBe(409);
-      expect(response.json()).toMatchObject({
-        code: "INVALID_TRANSITION",
-        reason: "another_owner_must_settle",
-      });
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toMatchObject({ code: "FORBIDDEN", reason: "separation_of_duties" });
     } finally {
       await handle.db
         .update(workspaceMembers)

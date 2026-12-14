@@ -1157,12 +1157,12 @@ export default function TeamManagementPage() {
                               Copy link
                             </Button>
                             {/* Owner and PM invitations are cancelled by whoever may send them. */}
-                            {teamActions.includes("grant_privileged_role") ||
-                            (inv.role !== "agency_owner" && inv.role !== "project_manager") ? (
+                            {teamActions.includes("manage_team") &&
+                            (teamActions.includes("grant_privileged_role") ||
+                              (inv.role !== "agency_owner" && inv.role !== "project_manager")) ? (
                               <Button
                                 variant="destructive"
                                 size="sm"
-                                disabled={isReadOnly}
                                 onClick={() => void handleRevokeInvitation(inv.id)}
                               >
                                 Revoke

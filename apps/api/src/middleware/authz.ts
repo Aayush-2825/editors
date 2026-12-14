@@ -24,11 +24,15 @@ import {
   type ResourceKind,
   type ResourceRef,
 } from "@repo/authz";
-import { createRepository, type Database, type ScopedRepository } from "@repo/db";
+import { createRepository, type Database, type ScopedRepository, type TenantContext } from "@repo/db";
 import type { FastifyRequest } from "fastify";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
-import { requireAuthenticatedActor, resolveVerifiedTenantContext } from "./auth-tenant.js";
+import {
+  requireAuthenticatedActor,
+  resolveVerifiedTenantContext,
+  type AuthenticatedActor,
+} from "./auth-tenant.js";
 
 const MESSAGES = {
   403: "You do not have permission to perform this action.",
@@ -67,6 +71,8 @@ const REF_KEYS = {
 
 export interface RequestAuthz {
   readonly actor: Actor;
+  /** The signed-in account and its tenant; absent for a share-link guest. */
+  readonly signedIn?: { readonly user: AuthenticatedActor; readonly tenant: TenantContext };
   readonly repo: ScopedRepository;
   /** For pages: load once, then decide each row from the returned context. */
   load: (refs: PolicyRefs) => Promise<PolicyContext>;
@@ -83,12 +89,13 @@ export interface RequestAuthz {
   ) => AllowedActions<ResourceAction<K>>;
 }
 
-function bind(repo: ScopedRepository, actor: Actor): RequestAuthz {
+function bind(repo: ScopedRepository, actor: Actor, signedIn?: RequestAuthz["signedIn"]): RequestAuthz {
   const load = (refs: PolicyRefs) => loadPolicyContext(repo, actor, refs);
   const assert: RequestAuthz["assert"] = (policy, resource, action) =>
     assertAllowed(authorize(policy, resource, action));
   return {
     actor,
+    ...(signedIn ? { signedIn } : {}),
     repo,
     load,
     assert,
@@ -132,7 +139,7 @@ export function requireRequestAuthz(deps: AuthzDeps, request: FastifyRequest): P
     if (!actor || actor.kind === "platform_admin") {
       throw new ApiHttpError(403, "FORBIDDEN", "You do not have access to this workspace.");
     }
-    return bind(repo, actor);
+    return bind(repo, actor, { user, tenant });
   });
 }
 

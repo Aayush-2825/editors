@@ -4,7 +4,7 @@
  * then filter by this. A list built this way holds exactly the rows `view`
  * allows one at a time.
  */
-import { inArray, tasks } from "@repo/db";
+import { deliverables, inArray, tasks } from "@repo/db";
 import type { PolicyContext } from "../policy-context.js";
 import { among, anyOf } from "./conditions.js";
 
@@ -22,5 +22,18 @@ export function visibleTaskCondition(ctx: PolicyContext) {
   if (ctx.memberProjectIds === null) return undefined;
   return (
     anyOf(among(tasks.projectId, [...ctx.memberProjectIds]), among(tasks.id, [...ctx.assignedTaskIds])) ?? none
+  );
+}
+
+/** A `deliverables` condition; `undefined` is every deliverable (owners and PMs). */
+export function visibleDeliverableCondition(ctx: PolicyContext) {
+  const none = inArray(deliverables.id, []);
+  if (ctx.actor.kind !== "member") return none;
+  if (ctx.memberProjectIds === null) return undefined;
+  return (
+    anyOf(
+      among(deliverables.projectId, [...ctx.memberProjectIds]),
+      among(deliverables.taskId, [...ctx.assignedTaskIds]),
+    ) ?? none
   );
 }

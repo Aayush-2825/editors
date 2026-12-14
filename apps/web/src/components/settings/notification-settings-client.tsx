@@ -53,6 +53,7 @@ export function NotificationSettingsClient({
   const [me, setMe] = React.useState<MeResponse | null>(null);
   const [preferences, setPreferences] =
     React.useState<NotificationPreferencesRow | null>(null);
+  const [allowed, setAllowed] = React.useState<string[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
 
@@ -71,6 +72,7 @@ export function NotificationSettingsClient({
         const prefs = await api.getNotificationPreferences(slug);
         if (!active) return;
         setPreferences(prefs.preferences);
+        setAllowed(prefs._perm.actions);
       } catch {
         // Fall back to the empty state; the page stays usable.
       } finally {
@@ -104,6 +106,7 @@ export function NotificationSettingsClient({
     try {
       const res = await api.updateNotificationPreferences(patch, slug);
       setPreferences(res.preferences);
+      setAllowed(res._perm.actions);
       toast.success("Notification preferences saved.");
     } catch {
       toast.error("Could not save notification preferences.");
@@ -112,6 +115,7 @@ export function NotificationSettingsClient({
     }
   };
 
+  const canManage = allowed.includes("manage_notifications");
   const quietHoursStart = preferences?.quietHoursStart ?? null;
   const quietHoursEnd = preferences?.quietHoursEnd ?? null;
 
@@ -134,7 +138,7 @@ export function NotificationSettingsClient({
       <Switch
         id={id}
         checked={checked}
-        disabled={saving || loading}
+        disabled={saving || loading || !canManage}
         onCheckedChange={(value) => onChange(Boolean(value))}
       />
     </div>
@@ -269,7 +273,7 @@ export function NotificationSettingsClient({
                             ? "off"
                             : String(quietHoursStart)
                         }
-                        disabled={saving}
+                        disabled={saving || !canManage}
                         onValueChange={(value) =>
                           void patchPreferences({
                             quietHoursStart: value === "off" ? null : Number(value),
@@ -297,7 +301,7 @@ export function NotificationSettingsClient({
                         value={
                           quietHoursEnd === null ? "off" : String(quietHoursEnd)
                         }
-                        disabled={saving || quietHoursStart === null}
+                        disabled={saving || !canManage || quietHoursStart === null}
                         onValueChange={(value) =>
                           void patchPreferences({
                             quietHoursEnd: value === "off" ? null : Number(value),

@@ -1,5 +1,5 @@
-import { requireWorkspaceMember, type AppAuth } from "@repo/auth";
-import { actorUserId } from "@repo/authz";
+import type { AppAuth } from "@repo/auth";
+import { actorUserId, toPerm } from "@repo/authz";
 import { verifyHmacSha256 } from "@repo/billing";
 import {
   desc,
@@ -18,13 +18,11 @@ import { findBillingWebhookEvent, recordBillingWebhookEvent } from "@repo/db/loo
 import {
   BILLING_PROVIDERS,
   billingWebhookSchema,
-  canManageBilling,
   computeStorageQuotaState,
   isDerivedPreviewKey,
   planCheckoutSchema,
   purchaseStorageSchema,
   type BillingProviderName,
-  type WorkspaceRole,
 } from "@repo/shared";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
@@ -41,12 +39,7 @@ import {
 import { ApiHttpError } from "../lib/errors.js";
 import { idempotently } from "../lib/idempotency.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
-import {
-  getClientIp,
-  getUserAgent,
-  requireAuthenticatedActor,
-  resolveVerifiedTenantContext,
-} from "../middleware/auth-tenant.js";
+import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import type { NotificationService } from "../services/notifications.js";
 
 export interface BillingRoutesDeps {
@@ -57,32 +50,18 @@ export interface BillingRoutesDeps {
   notificationService?: NotificationService;
 }
 
-const BILLING_ROLES: readonly WorkspaceRole[] = ["agency_owner"];
-
 export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsyncZod {
   const repository = createRepository(deps.db);
 
   const notifyWorkspaceOwners = ownerNotifier(repository, deps.notificationService);
 
-  /** Who may read billing: the owner of the workspace the request names. */
+  /** Who may read billing (§5.6 `view_billing`), and what they may do there. */
   const billingReader = async (request: FastifyRequest) => {
-    const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-    const ctx = await resolveVerifiedTenantContext(
-      deps.db,
-      request,
-      actor,
-      deps.domainConfig,
-    );
-    const repo = repository.scoped(ctx);
-    requireWorkspaceMember(ctx, BILLING_ROLES);
-    if (!canManageBilling(ctx.role, ctx.isPlatformAdmin)) {
-      throw new ApiHttpError(
-        403,
-        "FORBIDDEN",
-        "Only agency owners can view and manage billing.",
-      );
-    }
-    return { ctx, repo };
+    const authz = await requireRequestAuthz(deps, request);
+    const { repo } = authz;
+    const ref = { kind: "workspace", id: repo.workspaceId } as const;
+    const policy = await authz.authorize(ref, "view_billing");
+    return { repo, workspaceId: repo.workspaceId, _perm: toPerm(authz.allowedActions(policy, ref)) };
   };
 
   const recentInvoices = (repo: ScopedRepository, workspaceId: string) =>
@@ -95,18 +74,18 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
 
   return async (app) => {
     app.get("/api/v1/workspace/billing/invoices", async (request) => {
-      const { ctx, repo } = await billingReader(request);
-      return { invoices: await recentInvoices(repo, ctx.workspaceId) };
+      const { repo, workspaceId, _perm } = await billingReader(request);
+      return { invoices: await recentInvoices(repo, workspaceId), _perm };
     });
 
     app.get("/api/v1/workspace/billing", async (request) => {
-      const { ctx, repo } = await billingReader(request);
+      const { repo, workspaceId, _perm } = await billingReader(request);
 
       const [ws, versions, resources, snapshots, invoices] = await Promise.all([
         repo
           .select({ planConfig: workspaces.planConfig, status: workspaces.status })
           .from(workspaces)
-          .where(eq(workspaces.id, ctx.workspaceId))
+          .where(eq(workspaces.id, workspaceId))
           .limit(1),
         repo
           .select({
@@ -114,18 +93,18 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
             sourceKey: versionsTable.originalKey,
           })
           .from(versionsTable)
-          .where(eq(versionsTable.workspaceId, ctx.workspaceId)),
+          .where(eq(versionsTable.workspaceId, workspaceId)),
         repo
           .select({ sizeBytes: workspaceResources.sizeBytes })
           .from(workspaceResources)
-          .where(eq(workspaceResources.workspaceId, ctx.workspaceId)),
+          .where(eq(workspaceResources.workspaceId, workspaceId)),
         repo
           .select()
           .from(storageUsageSnapshots)
-          .where(eq(storageUsageSnapshots.workspaceId, ctx.workspaceId))
+          .where(eq(storageUsageSnapshots.workspaceId, workspaceId))
           .orderBy(desc(storageUsageSnapshots.snapshotDate))
           .limit(30),
-        recentInvoices(repo, ctx.workspaceId),
+        recentInvoices(repo, workspaceId),
       ]);
 
       let billedBytes = 0;
@@ -181,7 +160,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
       const dayStamp = new Date().toISOString().slice(0, 10);
       for (const threshold of thresholds) {
         if (usagePercent < threshold.percent) continue;
-        await notifyWorkspaceOwners(ctx.workspaceId, {
+        await notifyWorkspaceOwners(workspaceId, {
           type: "storage_alert",
           title: threshold.title,
           body: threshold.body,
@@ -198,6 +177,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
         quotaState,
         snapshots,
         invoices,
+        _perm,
       };
     });
 

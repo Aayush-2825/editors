@@ -36,7 +36,7 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
   - A deliverable that is approved or delivered, or has review or ledger history, can be archived but not deleted (§5.6).
 - A5 increments `permission_epoch` on member removal, role change, and project assignment or client grant removal. It does not change reviewer seats or sockets.
 - A5.3b also: on `/admin`, drop the shell's workspace search and switcher (they call tenant routes; see `apps/web/src/__tests__/platform-pages.test.ts`), and stop the shell showing platform-admin navigation on tenant pages.
-- **A5.3b ships as eight PRs**, each based on the merged one before: PR 0 foundation (actions, loader, route inventory), 1 reviews, comments and share links, 2 videos, deliverables and uploads, 3 projects and tasks, 4 members and clients (3 and 4 may merge if small), 5 notifications, settings, search and the admin shell, 6 billing and payouts, 7 chat, scripts, guides, library and cleanup.
+- **A5.3b ships as eight PRs**, each based on the merged one before: PR 0 foundation (actions, loader, route inventory), 1 reviews, comments and share links, 2 videos, deliverables and uploads, 3 projects and tasks, 4 members and clients (3 and 4 may merge if small), 5 notifications, settings, search and the admin shell, 6 billing and payouts, 7 chat, scripts, guides, library and cleanup. (5 and 6 shipped together, on branch `A5.3b-4-notifications-settings`.)
 - **A5.3b decisions** (approved):
   - Missing actions are added to `@repo/authz` and recorded in ARCHITECTURE §5.6. Script and chat access rules move there unchanged in PR 7, with parity tests only.
   - `POST /api/v1/workspace/videos/assets/:assetId/archive` (with `expectedRowVersion` and an audit row) is added; unarchive is B2.

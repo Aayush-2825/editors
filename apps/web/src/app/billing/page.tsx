@@ -129,6 +129,9 @@ export default function BillingPage() {
     }
   };
 
+  // Actions come from the server; paying stays allowed in a read-only workspace.
+  const can = (action: string) => Boolean(data?._perm.actions.includes(action));
+
   const pricePerGbCents = data?.planConfig.storagePricePerGbCents;
   const storagePriceLabel =
     pricePerGbCents === undefined
@@ -225,12 +228,16 @@ export default function BillingPage() {
                 </p>
               </div>
               <div className="mt-4 flex flex-wrap gap-2">
-                <Button size="sm" variant="brand" disabled={busy} onClick={() => void handleCheckout("stripe")}>
-                  Pay via Stripe
-                </Button>
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => void handleCheckout("razorpay")}>
-                  Razorpay
-                </Button>
+                {can("billing_pay") ? (
+                  <>
+                    <Button size="sm" variant="brand" disabled={busy} onClick={() => void handleCheckout("stripe")}>
+                      Pay via Stripe
+                    </Button>
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => void handleCheckout("razorpay")}>
+                      Razorpay
+                    </Button>
+                  </>
+                ) : null}
                 <Button
                   size="sm"
                   variant="outline"
@@ -243,43 +250,45 @@ export default function BillingPage() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-border bg-[#141417] p-5">
-            <div className="mb-3 flex items-center gap-2">
-              <HardDriveIcon className="size-4 text-[#FACC15]" />
-              <h3 className="text-sm font-medium text-foreground">
-                Add storage capacity
-              </h3>
+          {can("billing_purchase_storage") ? (
+            <div className="rounded-2xl border border-border bg-[#141417] p-5">
+              <div className="mb-3 flex items-center gap-2">
+                <HardDriveIcon className="size-4 text-[#FACC15]" />
+                <h3 className="text-sm font-medium text-foreground">
+                  Add storage capacity
+                </h3>
+              </div>
+              <Field>
+                <FieldLabel htmlFor="storage-gb">Extra gigabytes</FieldLabel>
+                <FieldDescription>
+                  Capacity is added to the workspace entitlement only after the
+                  payment is confirmed by the provider webhook. {storagePriceLabel}
+                </FieldDescription>
+                <FieldContent>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Input
+                      id="storage-gb"
+                      type="number"
+                      min={1}
+                      max={1000}
+                      step={1}
+                      value={storageGb}
+                      onChange={(event) => setStorageGb(event.target.value)}
+                      className="w-32"
+                    />
+                    <Button
+                      size="sm"
+                      variant="brand"
+                      disabled={busy || pricePerGbCents === undefined}
+                      onClick={() => void handlePurchaseStorage()}
+                    >
+                      Purchase storage
+                    </Button>
+                  </div>
+                </FieldContent>
+              </Field>
             </div>
-            <Field>
-              <FieldLabel htmlFor="storage-gb">Extra gigabytes</FieldLabel>
-              <FieldDescription>
-                Capacity is added to the workspace entitlement only after the
-                payment is confirmed by the provider webhook. {storagePriceLabel}
-              </FieldDescription>
-              <FieldContent>
-                <div className="flex flex-wrap items-center gap-3">
-                  <Input
-                    id="storage-gb"
-                    type="number"
-                    min={1}
-                    max={1000}
-                    step={1}
-                    value={storageGb}
-                    onChange={(event) => setStorageGb(event.target.value)}
-                    className="w-32"
-                  />
-                  <Button
-                    size="sm"
-                    variant="brand"
-                    disabled={busy || pricePerGbCents === undefined}
-                    onClick={() => void handlePurchaseStorage()}
-                  >
-                    Purchase storage
-                  </Button>
-                </div>
-              </FieldContent>
-            </Field>
-          </div>
+          ) : null}
 
           <div className="rounded-2xl border border-border bg-[#141417] p-5">
             <h3 className="mb-3 text-sm font-medium text-foreground">

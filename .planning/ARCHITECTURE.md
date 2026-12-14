@@ -261,10 +261,10 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 | version · `delete_version` | owner, PM, uploader | `state` with review history, or as the current version of an approved or delivered deliverable |
 | member · `update_member`, `remove_member` | owner; PM for editors, scriptwriters and clients | |
 | payout_request · `payout_reject` | owner | pending only |
-| workspace · `view`, `manage_notifications` | any member or client | |
-| workspace · `view_studio`, `save_dashboard` | staff | |
+| workspace · `view`, `manage_notifications` | any member or client | `view` covers the current-workspace read and search; search results are limited to what the caller may view, and clients match names only, through the client projections |
+| workspace · `view_studio`, `save_dashboard` | staff | `view_studio` includes the activity feed |
 | workspace · `claim_project` | owner, PM | claiming is a self-assignment |
-| workspace · `manage_projects`, `view_team`, `manage_team`, `view_team_workload`, `view_share_links`, `view_all_payouts`, `manage_library`, `manage_guides` | owner, PM | `manage_projects` includes workflow statuses and custom fields |
+| workspace · `manage_projects`, `view_team`, `manage_team`, `view_team_workload`, `view_share_links`, `view_all_payouts`, `manage_library`, `manage_guides` | owner, PM | `manage_projects` includes workflow statuses and custom fields; `view_team` includes the member, client and audit-log lists, `manage_team` creating a client |
 | workspace · `grant_privileged_role`, `manage_payouts`, `view_billing` | owner | granting the owner or PM role |
 | workspace · `view_payouts` | owner, PM, editor | |
 | workspace · `request_payout` | editor | |
@@ -859,6 +859,7 @@ Generated permission matrix (roles × actions × states) · tenant fuzz (cross-w
 ---
 
 ## Changelog
+- **v1.3, A5.3b PR 4:** which reads and writes `view`, `view_studio`, `view_team` and `manage_team` cover (§5.6). No new actions.
 - **v1.3, A5.3b:** actions for the rest of today's routes (§5.6 "Other actions"), a `member` resource, and `_perm` examples with `set_download_access` and `delete_version` (§5.10).
 - **v1.3, A5.3a-2:** server-priced storage purchases (F11); payment confirmation rules and `lock_source`; the `subscription.storage_purchased` webhook is removed.
 - **v1.3, A5.3a:** tenant owner invoice route stays (`billing_pay`, D17, §5.7); plan price in `planConfig` (F11); no membership is 403 (§5.4); guest verification is bound to the session (D10).
