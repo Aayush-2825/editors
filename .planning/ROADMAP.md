@@ -42,6 +42,7 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 
 **Baseline chores** (not tied to a milestone)
 - Flaky parallel test run: one `pnpm test` had 5 `@repo/db` suites fail to load while every test that ran passed (seen 2026-12-14 in A5.3a). A second parallel run, `pnpm --filter @repo/db test` alone and `turbo run test --concurrency=1` were clean. Cause not found; suspect contention creating throwaway test databases.
+- Later CI step: CI does not run the `apps/worker` tests (they need a Mailpit service), the `apps/web` tests or the `apps/realtime` tests. Add all three.
 
 **Exit criteria 4.5A:** API-level Playwright/Vitest run of §12.1 steps 1–12 passes with seeded users, using only HTTP (no UI), plus the §12.2 matrix subset (permissions, tenant fuzz, concurrency, idempotency, relay).
 
@@ -59,7 +60,7 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 | B4 | **Inbox rebuild** (F10): tabs, grouping, actions, read/unread/archive, email suppression | "Needs my review" works from live data; cross-tab sync |
 | B5 | **Kanban** (F9): `@dnd-kit/core`+`sortable`, transition vs reorder endpoints, system-column locks | Keyboard + mouse drag; snap-back messages; stale move → 409 handled |
 | B6 | **Send to client + share registry** (F6, F7, F8): single command, link scope validation, guest OTP, revoke semantics, Shares tab shows scope/status/last opened. Guest verification is bound to the session (signed cookie or `guest_sessions`), never a shared `email_verified` on `guest_identities` (D10) | Client and guest see only the sent version |
-| B7 | **Manual billing console** (F11) + read-only enforcement UI; set each workspace's plan price (`priceCents`); platform endpoint to resend an expired owner invitation; set the storage price (`storagePricePerGbCents`) from the console; void an unpaid storage invoice (three abandoned checkouts block further purchases); the grace check must also lock on invoices that `invoice.payment_failed` marked `overdue` (today it reads only `open` ones) | Status change locks uploads in <5 s; allowlist actions still work |
+| B7 | **Do first:** (1) a job that voids a storage invoice still unpaid after 7 days, so abandoned checkouts stop counting against the limit of three (three of them block further purchases today); (2) fix the grace check, which reads only `open` invoices: a failed plan payment marks the invoice `overdue` and the workspace `past_due`, and nothing ever locks it (`it.todo` in `billing-pay.integration.test.ts`). Then: **manual billing console** (F11) + read-only enforcement UI; set each workspace's plan price (`priceCents`); platform endpoint to resend an expired owner invitation; set the storage price (`storagePricePerGbCents`) from the console | Status change locks uploads in <5 s; allowlist actions still work |
 | B8 | **Audit log UI**: actor, action, target link, before→after | No entry without actor and target |
 | B9 | **Gate 1 certification**: full §12.1 scenario via UI Playwright + §12.2 matrix + screenshots (§11.4) | All green on a fresh seed |
 
