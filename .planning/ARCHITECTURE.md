@@ -258,11 +258,14 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 | member · `update_member`, `remove_member` | owner; PM for editors, scriptwriters and clients | |
 | payout_request · `payout_reject` | owner | pending only |
 | workspace · `view`, `manage_notifications` | any member or client | |
-| workspace · `view_studio`, `claim_project`, `save_dashboard` | staff | |
+| workspace · `view_studio`, `save_dashboard` | staff | |
+| workspace · `claim_project` | owner, PM | claiming is a self-assignment |
 | workspace · `manage_projects`, `view_team`, `manage_team`, `view_team_workload`, `view_share_links`, `view_all_payouts`, `manage_library`, `manage_guides` | owner, PM | `manage_projects` includes workflow statuses and custom fields |
 | workspace · `grant_privileged_role`, `manage_payouts`, `view_billing` | owner | granting the owner or PM role |
 | workspace · `view_payouts` | owner, PM, editor | |
 | workspace · `request_payout` | editor | |
+
+**Granting access (A5.3b).** Project assignments, task assignees, folder restrictions, client grants, share links, client visibility, invitations and role changes all give someone access. Only owners and PMs may grant it, and nobody may grant more than their own role allows (a PM manages editors, scriptwriters and clients only).
 
 Script and chat access rules join this table with their routes (A5.3b PR 7).
 

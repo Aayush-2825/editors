@@ -128,10 +128,11 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "remove_member":
       return manageMember(actor, target);
     case "view_studio":
-    case "claim_project":
     case "save_dashboard":
       return allowRoles(actor, STAFF);
     case "manage_projects":
+    // Claiming assigns yourself to a project: a grant, so managers only.
+    case "claim_project":
     case "view_team":
     case "manage_team":
     case "view_team_workload":

@@ -522,7 +522,7 @@ export const WORKSPACE_RULES = {
   view: [...STAFF, "client"],
   view_studio: STAFF,
   manage_projects: MANAGERS,
-  claim_project: STAFF,
+  claim_project: MANAGERS,
   view_team: MANAGERS,
   manage_team: MANAGERS,
   grant_privileged_role: OWNER_ONLY,
