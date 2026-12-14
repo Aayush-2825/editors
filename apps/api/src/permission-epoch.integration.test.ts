@@ -13,7 +13,7 @@ import {
 } from "@repo/db/testing";
 import type { InjectOptions } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { app, asOwnerA, cookie, handle, startHarness, stopHarness } from "../test/fixtures.js";
+import { asOwnerA, handle, startHarness, stopHarness } from "../test/fixtures.js";
 
 const epochOf = async (memberId: string) => {
   const [row] = await handle.db
@@ -71,16 +71,10 @@ describe("permission_epoch", () => {
     await expectBump(memberId, () => ok("PATCH", `/members/${memberId}/role`, { role: "scriptwriter" }));
   });
 
-  it("moves on a role change through Better Auth's organization endpoint", async () => {
-    await expectBump(memberId, async () => {
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/auth/organization/update-member-role",
-        headers: { cookie, origin: "http://localhost:3000" },
-        payload: { memberId, role: "scriptwriter", organizationId: "a" },
-      });
-      expect(response.statusCode, response.body).toBe(200);
-    });
+  it("moves on a role change written outside the app route", async () => {
+    await expectBump(memberId, () =>
+      handle.db.update(workspaceMembers).set({ role: "scriptwriter" }).where(eq(workspaceMembers.id, memberId)),
+    );
   });
 
   it("moves when a member's client changes", async () => {

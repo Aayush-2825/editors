@@ -208,7 +208,7 @@ describe("/api/auth/organization", () => {
     );
   });
 
-  it.fails("invite-member: a PM cannot invite a PM", async () => {
+  it("invite-member: a PM cannot invite a PM", async () => {
     const response = await as("pm", "POST", `${ORG}/invite-member`, {
       organizationId: "a",
       email: "second-pm@starship.test",
@@ -217,7 +217,7 @@ describe("/api/auth/organization", () => {
     refused(response.statusCode);
   });
 
-  it.fails("update-member-role: a PM cannot make an editor a PM", async () => {
+  it("update-member-role: a PM cannot make an editor a PM", async () => {
     await as("pm", "POST", `${ORG}/update-member-role`, {
       organizationId: "a",
       memberId: "m-editor2",
@@ -226,12 +226,12 @@ describe("/api/auth/organization", () => {
     expect(await roleOf("editor2")).toBe("editor");
   });
 
-  it.fails("remove-member: a PM cannot remove another PM", async () => {
+  it("remove-member: a PM cannot remove another PM", async () => {
     await as("pm", "POST", `${ORG}/remove-member`, { organizationId: "a", memberIdOrEmail: "m-pm2" });
     expect(await roleOf("pm2")).toBe("project_manager");
   });
 
-  it.fails("update: an owner cannot lift their own billing lock", async () => {
+  it("update: an owner cannot lift their own billing lock", async () => {
     await handle.db.update(workspaces).set({ status: "read_only" }).where(eq(workspaces.id, "a"));
     await as("owner", "POST", `${ORG}/update`, { organizationId: "a", data: { status: "active" } });
     expect(await workspaceStatus()).toBe("read_only");
