@@ -22,10 +22,8 @@ import {
   canAccessScriptsArea,
   canAccessWorkspaceChat,
   canManageBilling,
-  canViewPayouts,
   type WorkspaceRole,
 } from "@repo/shared";
-import { hasClientRoleHint } from "@repo/auth-client";
 import {
   Button,
   Dialog,
@@ -189,11 +187,9 @@ export function AppStudioFrame({
     propMemberships ?? sessionCtx?.me?.memberships ?? fetchedMemberships;
 
   const role: WorkspaceRole | null = effectiveUser?.role ?? null;
-  const canManageTeam = hasClientRoleHint(role, [
-    "platform_admin",
-    "agency_owner",
-    "project_manager",
-  ]);
+  // Tenant navigation is what the server allows (§5.10). A read-only lock
+  // still lets these pages be read, so they stay listed.
+  const allowed = new Set(sessionCtx?.currentWorkspace?._perm?.actions ?? []);
 
   const navItems: StudioNavItem[] =
     mode === "control-plane"
@@ -258,7 +254,7 @@ export function AppStudioFrame({
             icon: FolderKanbanIcon,
             active: pathname.startsWith("/projects"),
           },
-          ...(canViewPayouts(role)
+          ...(allowed.has("view_payouts")
             ? [
                 {
                   id: "payouts",
@@ -318,7 +314,7 @@ export function AppStudioFrame({
                 } satisfies StudioNavItem,
               ]
             : []),
-          ...(canManageTeam
+          ...(allowed.has("view_team")
             ? [
                 {
                   id: "team",
@@ -330,7 +326,7 @@ export function AppStudioFrame({
                 } satisfies StudioNavItem,
               ]
             : []),
-          ...(canManageBilling(role, effectiveIsPlatformAdmin)
+          ...(allowed.has("view_billing")
             ? [
                 {
                   id: "billing",
@@ -352,19 +348,6 @@ export function AppStudioFrame({
             active: pathname.startsWith("/settings"),
             section: "utility",
           },
-          ...(effectiveIsPlatformAdmin || role === "platform_admin"
-            ? [
-                {
-                  id: "platform-admin",
-                  label: "Platform Admin",
-                  shortLabel: "Admin",
-                  href: "/admin",
-                  icon: Building2Icon,
-                  active: pathname.startsWith("/admin"),
-                  section: "utility" as const,
-                } satisfies StudioNavItem,
-              ]
-            : []),
         ];
 
   const workspaceOptions: StudioWorkspaceOption[] = memberships.map((m) => ({

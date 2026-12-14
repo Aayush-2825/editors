@@ -200,45 +200,70 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`GET ${WORKSPACE}/workload`]: { url: "/workload" },
   [`GET ${WORKSPACE}/workload/export.csv`]: { url: "/workload/export.csv" },
   // Billing.
+  [`GET ${WORKSPACE}/billing`]: { url: "/billing" },
+  [`GET ${WORKSPACE}/billing/invoices`]: { url: "/billing/invoices" },
   [`POST ${WORKSPACE}/billing/invoices`]: { url: "/billing/invoices", payload: {} },
   [`POST ${WORKSPACE}/billing/storage`]: { url: "/billing/storage", payload: { gigabytes: 1 } },
+  // Payouts.
+  [`GET ${WORKSPACE}/payouts/summary`]: { url: "/payouts/summary" },
+  [`PATCH ${WORKSPACE}/payouts/settings`]: { url: "/payouts/settings", payload: { payoutsEnabled: true } },
+  [`PUT ${WORKSPACE}/payouts/profiles/:userId`]: {
+    url: "/payouts/profiles/user-a",
+    payload: { rateMode: "per_task", rateCents: 1, currency: "USD" },
+  },
+  [`POST ${WORKSPACE}/payouts/ledger`]: {
+    url: "/payouts/ledger",
+    payload: { editorUserId: "user-a", entryType: "tip", amountCents: 1, currency: "USD", note: "tip" },
+  },
+  [`POST ${WORKSPACE}/payouts/requests`]: {
+    url: "/payouts/requests",
+    payload: { amountCents: 1, payoutMethod: "Wise", payoutDetails: "account" },
+  },
+  [`PATCH ${WORKSPACE}/payouts/requests/:requestId`]: {
+    url: "/payouts/requests/payout-a",
+    payload: { status: "approved", expectedRowVersion: 0 },
+  },
+  // Notifications, search and the studio.
+  [`GET ${WORKSPACE}/notifications`]: { url: "/notifications" },
+  [`POST ${WORKSPACE}/notifications/:notificationId/read`]: { url: "/notifications/notification-a/read" },
+  [`POST ${WORKSPACE}/notifications/read-all`]: { url: "/notifications/read-all" },
+  [`GET ${WORKSPACE}/notification-preferences`]: { url: "/notification-preferences" },
+  [`PATCH ${WORKSPACE}/notification-preferences`]: {
+    url: "/notification-preferences",
+    payload: { emailDailyDigest: false },
+  },
+  [`GET ${WORKSPACE}/search`]: { url: "/search?q=cut" },
+  [`GET ${WORKSPACE}/activity`]: { url: "/activity" },
+  [`GET ${WORKSPACE}/current`]: { url: "/current" },
+  [`GET ${WORKSPACE}/dashboard/layout`]: { url: "/dashboard/layout" },
+  [`PUT ${WORKSPACE}/dashboard/layout`]: {
+    url: "/dashboard/layout",
+    payload: { root: { props: {} }, content: [] },
+  },
+  // Team.
+  [`GET ${WORKSPACE}/members`]: { url: "/members" },
+  [`GET ${WORKSPACE}/clients`]: { url: "/clients" },
+  [`POST ${WORKSPACE}/clients`]: { url: "/clients", payload: { name: "New client" } },
+  [`GET ${WORKSPACE}/audit-logs`]: { url: "/audit-logs" },
 };
 
 /**
- * Tenant routes still on the old role checks. Each A5.3b PR moves its routes to
- * `TENANT`; the last one deletes this list. Never add to it.
+ * Tenant routes still on the old role checks: chat, scripts, guides and library
+ * (A5.3b PR 7, which deletes this list). Never add to it.
  */
 const PENDING = [
-  ...each(`${WORKSPACE}/activity`, "GET"),
-  ...each(`${WORKSPACE}/audit-logs`, "GET"),
-  ...each(`${WORKSPACE}/billing`, "GET"),
-  ...each(`${WORKSPACE}/billing/invoices`, "GET"),
   ...each(`${WORKSPACE}/channels`, "GET", "POST"),
   ...each(`${WORKSPACE}/channels/:channelId/messages`, "GET", "POST"),
   ...each(`${WORKSPACE}/channels/:channelId/read`, "POST"),
-  ...each(`${WORKSPACE}/clients`, "GET", "POST"),
-  ...each(`${WORKSPACE}/current`, "GET"),
-  ...each(`${WORKSPACE}/dashboard/layout`, "GET", "PUT"),
   ...each(`${WORKSPACE}/dms`, "POST"),
   ...each(`${WORKSPACE}/guides`, "GET", "POST"),
   ...each(`${WORKSPACE}/guides/:guideId`, "PATCH"),
   ...each(`${WORKSPACE}/guides/:guideId/read`, "POST"),
   ...each(`${WORKSPACE}/library`, "GET", "POST"),
   ...each(`${WORKSPACE}/library/:resourceId`, "DELETE"),
-  ...each(`${WORKSPACE}/members`, "GET"),
   ...each(`${WORKSPACE}/messages/:messageId`, "PATCH", "DELETE"),
   ...each(`${WORKSPACE}/messages/:messageId/pin`, "PATCH"),
   ...each(`${WORKSPACE}/messages/:messageId/reactions`, "POST"),
-  ...each(`${WORKSPACE}/notification-preferences`, "GET", "PATCH"),
-  ...each(`${WORKSPACE}/notifications`, "GET"),
-  ...each(`${WORKSPACE}/notifications/:notificationId/read`, "POST"),
-  ...each(`${WORKSPACE}/notifications/read-all`, "POST"),
-  ...each(`${WORKSPACE}/payouts/ledger`, "POST"),
-  ...each(`${WORKSPACE}/payouts/profiles/:userId`, "PUT"),
-  ...each(`${WORKSPACE}/payouts/requests`, "POST"),
-  ...each(`${WORKSPACE}/payouts/requests/:requestId`, "PATCH"),
-  ...each(`${WORKSPACE}/payouts/settings`, "PATCH"),
-  ...each(`${WORKSPACE}/payouts/summary`, "GET"),
   ...each(`${WORKSPACE}/scripts`, "GET", "POST"),
   ...each(`${WORKSPACE}/scripts/:scriptId`, "GET", "PATCH"),
   ...each(`${WORKSPACE}/scripts/:scriptId/approve`, "POST"),
@@ -247,7 +272,6 @@ const PENDING = [
   ...each(`${WORKSPACE}/scripts/:scriptId/convert-to-project`, "POST"),
   ...each(`${WORKSPACE}/scripts/:scriptId/versions`, "POST"),
   ...each(`${WORKSPACE}/scripts/:scriptId/versions/:versionId/restore`, "POST"),
-  ...each(`${WORKSPACE}/search`, "GET"),
 ];
 
 /** Throwaway routes that show the check itself works. */

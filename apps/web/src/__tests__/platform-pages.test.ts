@@ -7,12 +7,6 @@ import { api } from "../lib/api-client";
 /** The signed-in user's own identity: no tenant data. */
 const IDENTITY = ["/api/v1/me"];
 
-/**
- * The shared studio shell on `/admin` still has the workspace search box and
- * switcher. A5.3b removes them from platform pages.
- */
-const SHELL_EXCEPTIONS = ["/api/v1/workspace/search", "/api/v1/auth/handoff"];
-
 const methodsUsedBy = (file: string) => {
   const source = readFileSync(path.resolve(__dirname, "..", file), "utf8");
   return [...new Set([...source.matchAll(/(?<!typeof )\bapi\.(\w+)\(/g)].map((m) => m[1]!))];
@@ -41,8 +35,15 @@ describe("platform console API calls", () => {
     expect(paths.filter((p) => !p.startsWith("/api/v1/platform/") && !IDENTITY.includes(p))).toEqual([]);
   });
 
-  it("the shell around it has only the known exceptions", async () => {
-    const paths = await pathsOf(methodsUsedBy("components/studio/app-studio-frame.tsx"));
-    expect(paths.filter((p) => !IDENTITY.includes(p)).sort()).toEqual([...SHELL_EXCEPTIONS].sort());
+  it("its own shell calls no tenant route", async () => {
+    const source = readFileSync(path.resolve(__dirname, "..", "app/admin/page.tsx"), "utf8");
+    expect(source).not.toContain("AppStudioFrame");
+    const paths = await pathsOf(methodsUsedBy("components/studio/platform-shell.tsx"));
+    expect(paths.filter((p) => !IDENTITY.includes(p))).toEqual([]);
+    // No search box, workspace switcher or notification feed to reach one with.
+    const shell = readFileSync(path.resolve(__dirname, "..", "components/studio/platform-shell.tsx"), "utf8");
+    for (const tenantOnly of ["searchWorkspace", "createAuthHandoff", "useWorkspaceNotifications"]) {
+      expect(shell).not.toContain(tenantOnly);
+    }
   });
 });

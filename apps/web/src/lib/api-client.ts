@@ -132,6 +132,7 @@ export interface WorkspaceCurrentResponse {
   workspace: WorkspaceSummary;
   actor: CurrentActor;
   allowedProjectIds: string[];
+  _perm: Perm;
 }
 
 /** What the server lets this caller do with one object (§5.9). */
@@ -483,9 +484,11 @@ export interface PayoutRequestRow {
   note: string | null;
   reviewedAt: string | null;
   createdAt: string;
+  _perm: Perm;
 }
 
 export interface PayoutSummaryResponse {
+  _perm: Perm;
   payoutsEnabled: boolean;
   editors: PayoutEditorSummaryRow[];
   ledgerEntries: PayoutLedgerEntryRow[];
@@ -1652,7 +1655,7 @@ export const api = {
       workspaceSlug: slug,
     }),
   getNotificationPreferences: (slug?: string | null) =>
-    apiRequest<{ preferences: NotificationPreferencesRow }>(
+    apiRequest<{ preferences: NotificationPreferencesRow; _perm: Perm }>(
       "/api/v1/workspace/notification-preferences",
       { workspaceSlug: slug },
     ),
@@ -1660,7 +1663,7 @@ export const api = {
     input: UpdateNotificationPreferencesInput,
     slug?: string | null,
   ) =>
-    apiRequest<{ preferences: NotificationPreferencesRow }>(
+    apiRequest<{ preferences: NotificationPreferencesRow; _perm: Perm }>(
       "/api/v1/workspace/notification-preferences",
       {
         method: "PATCH",
@@ -1847,6 +1850,7 @@ export const api = {
   // Phase 7: Billing, Library, Guides
   getWorkspaceBilling: (slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       planConfig: {
         tierName: string;
         storageQuotaBytes: number;

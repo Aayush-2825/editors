@@ -2,13 +2,7 @@
 
 import * as React from "react";
 import { GiftIcon, WalletIcon } from "lucide-react";
-import {
-  canManagePayouts,
-  canRequestPayout,
-  canSendEditorTip,
-  PAYOUT_RATE_MODES,
-  type PayoutRateMode,
-} from "@repo/shared";
+import { PAYOUT_RATE_MODES, type PayoutRateMode } from "@repo/shared";
 import {
   Button,
   Input,
@@ -26,6 +20,7 @@ import {
   api,
   ApiClientError,
   type PayoutSummaryResponse,
+  type Perm,
   type WorkspaceCurrentResponse,
 } from "@/lib/api-client";
 
@@ -35,6 +30,11 @@ function formatCents(cents: number, currency = "USD"): string {
     currency,
   }).format(cents / 100);
 }
+
+/** Shown disabled when only the read-only lock stops it (§5.10). */
+const offers = (perm: Perm, action: string) =>
+  perm.actions.includes(action) || perm.denied?.[action] === "read_only";
+const locked = (perm: Perm, action: string) => perm.denied?.[action] === "read_only";
 
 export function PayoutsWorkspaceClient() {
   const [workspace, setWorkspace] =
@@ -51,13 +51,13 @@ export function PayoutsWorkspaceClient() {
   const [reqNote, setReqNote] = React.useState("");
   const [submittingReq, setSubmittingReq] = React.useState(false);
 
-  // Send tip / bonus form (for agency_owner / project_manager)
+  // Send tip / bonus form
   const [tipEditorId, setTipEditorId] = React.useState("");
   const [tipAmountDollars, setTipAmountDollars] = React.useState("");
   const [tipNote, setTipNote] = React.useState("");
   const [sendingTip, setSendingTip] = React.useState(false);
 
-  // Rate configuration (for agency_owner)
+  // Rate configuration
   const [rateEditorId, setRateEditorId] = React.useState("");
   const [rateMode, setRateMode] =
     React.useState<PayoutRateMode>("per_deliverable");
@@ -116,11 +116,10 @@ export function PayoutsWorkspaceClient() {
     };
   }, []);
 
-  const role = workspace?.actor.role ?? null;
-  const isPlatformAdmin = workspace?.actor.isPlatformAdmin ?? false;
-  const isOwner = !isPlatformAdmin && canManagePayouts(role);
-  const canTip = !isPlatformAdmin && canSendEditorTip(role);
-  const canRequest = !isPlatformAdmin && canRequestPayout(role);
+  const perm: Perm = summary?._perm ?? { actions: [] };
+  const canManage = offers(perm, "manage_payouts");
+  const manageLocked = locked(perm, "manage_payouts");
+  const canRequest = offers(perm, "request_payout");
 
   const myRow = React.useMemo(() => {
     if (!summary || !workspace) return null;
@@ -282,10 +281,11 @@ export function PayoutsWorkspaceClient() {
           : undefined
       }
       headerActions={
-        isOwner && summary ? (
+        canManage && summary ? (
           <Button
             type="button"
             size="sm"
+            disabled={manageLocked}
             variant={summary.payoutsEnabled ? "secondary" : "brand"}
             onClick={() => {
               void handleToggleEnabled();
@@ -399,14 +399,14 @@ export function PayoutsWorkspaceClient() {
                     placeholder="December cuts payout"
                   />
                 </div>
-                <Button type="submit" disabled={submittingReq}>
+                <Button type="submit" disabled={submittingReq || locked(perm, "request_payout")}>
                   {submittingReq ? "Submitting..." : "Submit Payout Request"}
                 </Button>
               </form>
             ) : null}
 
-            {/* Send Tip / Bonus Form (Agency Owner only) */}
-            {canTip ? (
+            {/* Send Tip / Bonus Form */}
+            {canManage ? (
               <form
                 onSubmit={handleSendTip}
                 className="space-y-3 rounded-md border border-border bg-card p-4"
@@ -455,15 +455,15 @@ export function PayoutsWorkspaceClient() {
                     required
                   />
                 </div>
-                <Button type="submit" variant="brand" disabled={sendingTip}>
+                <Button type="submit" variant="brand" disabled={sendingTip || manageLocked}>
                   {sendingTip ? "Sending..." : "Send Tip"}
                 </Button>
               </form>
             ) : null}
           </div>
 
-          {/* Compensation Profile Setup (Owner only) */}
-          {isOwner ? (
+          {/* Compensation Profile Setup */}
+          {canManage ? (
             <form
               onSubmit={handleSaveRate}
               className="flex flex-wrap items-end gap-3 rounded-md border border-border bg-card p-4"
@@ -514,7 +514,7 @@ export function PayoutsWorkspaceClient() {
                   required
                 />
               </div>
-              <Button type="submit" variant="outline" disabled={savingRate}>
+              <Button type="submit" variant="outline" disabled={savingRate || manageLocked}>
                 {savingRate ? "Saving..." : "Save Rate"}
               </Button>
             </form>
@@ -549,13 +549,15 @@ export function PayoutsWorkspaceClient() {
                           : ""}
                       </p>
                     </div>
-                    {isOwner &&
-                    (req.status === "pending" || req.status === "approved") ? (
+                    {(req.status === "pending" && offers(req._perm, "payout_reject")) ||
+                    ((req.status === "pending" || req.status === "approved") &&
+                      offers(req._perm, "payout_settle")) ? (
                       <div className="flex items-center gap-1.5">
-                        {req.status === "pending" ? (
+                        {req.status === "pending" && offers(req._perm, "payout_settle") ? (
                           <Button
                             size="sm"
                             variant="outline"
+                            disabled={locked(req._perm, "payout_settle")}
                             onClick={() => {
                               void handleReviewRequest(req.id, req.rowVersion, "approved");
                             }}
@@ -564,10 +566,11 @@ export function PayoutsWorkspaceClient() {
                           </Button>
                         ) : null}
                         {/* mark_paid runs from approved only (§4.4). */}
-                        {req.status === "approved" ? (
+                        {req.status === "approved" && offers(req._perm, "payout_settle") ? (
                           <Button
                             size="sm"
                             variant="secondary"
+                            disabled={locked(req._perm, "payout_settle")}
                             onClick={() => {
                               void handleReviewRequest(req.id, req.rowVersion, "paid");
                             }}
@@ -575,10 +578,11 @@ export function PayoutsWorkspaceClient() {
                             Mark Paid
                           </Button>
                         ) : null}
-                        {req.status === "pending" ? (
+                        {req.status === "pending" && offers(req._perm, "payout_reject") ? (
                           <Button
                             size="sm"
                             variant="ghost"
+                            disabled={locked(req._perm, "payout_reject")}
                             className="text-destructive"
                             onClick={() => {
                               void handleReviewRequest(req.id, req.rowVersion, "rejected");

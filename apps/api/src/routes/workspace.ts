@@ -1,6 +1,4 @@
 import {
-  requireActiveWritableWorkspace,
-  requireWorkspaceMember,
   type AppAuth,
   type SendAuthEmailFn,
 } from "@repo/auth";
@@ -24,7 +22,6 @@ import {
   workspaceMembers,
   workspaces,
   type Database,
-  createRepository,
   equalsIgnoreCase,
 } from "@repo/db";
 import {
@@ -46,8 +43,6 @@ import { externalMedia } from "../lib/external-media.js";
 import {
   getClientIp,
   getUserAgent,
-  requireAuthenticatedActor,
-  resolveVerifiedTenantContext,
 } from "../middleware/auth-tenant.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
 
@@ -62,27 +57,21 @@ export interface WorkspaceRoutesDeps {
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Giving one of these needs `grant_privileged_role` as well (§5.6). */
 const PRIVILEGED_ROLES: ReadonlySet<string> = new Set(["agency_owner", "project_manager"]);
-const MANAGEMENT_ROLES = ["agency_owner", "project_manager"] as const;
 
 export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginAsyncZod {
-  const repository = createRepository(deps.db);
-
   return async (app) => {
     app.get("/api/v1/workspace/current", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      const repo = repository.scoped(ctx);
-      requireWorkspaceMember(ctx);
+      const authz = await requireRequestAuthz(deps, request);
+      const { repo } = authz;
+      const ref = { kind: "workspace", id: repo.workspaceId } as const;
+      const policy = await authz.authorize(ref, "view");
+      // The response also describes the signed-in account and its tenant.
+      const { user, tenant: ctx } = authz.signedIn!;
 
       const [workspace] = await repo
         .select()
         .from(workspaces)
-        .where(eq(workspaces.id, ctx.workspaceId))
+        .where(eq(workspaces.id, repo.workspaceId))
         .limit(1);
 
       if (!workspace) {
@@ -92,11 +81,11 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
       return {
         workspace,
         actor: {
-          userId: actor.userId,
-          email: actor.email,
-          name: actor.name,
+          userId: user.userId,
+          email: user.email,
+          name: user.name,
           isPlatformAdmin: ctx.isPlatformAdmin,
-          twoFactorEnabled: actor.twoFactorEnabled,
+          twoFactorEnabled: user.twoFactorEnabled,
           workspaceId: ctx.workspaceId,
           workspaceSlug: ctx.workspaceSlug,
           workspaceStatus: ctx.workspaceStatus,
@@ -104,6 +93,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           clientId: ctx.clientId,
         },
         allowedProjectIds: ctx.allowedProjectIds,
+        _perm: toPerm(authz.allowedActions(policy, ref)),
       };
     });
 
@@ -181,15 +171,10 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
     });
 
     app.get("/api/v1/workspace/members", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      const repo = repository.scoped(ctx);
-      requireWorkspaceMember(ctx, MANAGEMENT_ROLES);
+      const authz = await requireRequestAuthz(deps, request);
+      const { repo } = authz;
+      const workspaceId = repo.workspaceId;
+      await authz.authorize({ kind: "workspace", id: workspaceId }, "view_team");
 
       const rows = await repo
         .select({
@@ -206,7 +191,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         })
         .from(workspaceMembers)
         .innerJoin(users, eq(workspaceMembers.userId, users.id))
-        .where(eq(workspaceMembers.workspaceId, ctx.workspaceId));
+        .where(eq(workspaceMembers.workspaceId, workspaceId));
 
       const accessRows = await repo
         .select({
@@ -214,7 +199,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           projectId: clientProjectAccess.projectId,
         })
         .from(clientProjectAccess)
-        .where(eq(clientProjectAccess.workspaceId, ctx.workspaceId));
+        .where(eq(clientProjectAccess.workspaceId, workspaceId));
 
       const accessMap = new Map<string, string[]>();
       for (const access of accessRows) {
@@ -715,20 +700,15 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
     );
 
     app.get("/api/v1/workspace/clients", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      const repo = repository.scoped(ctx);
-      requireWorkspaceMember(ctx, MANAGEMENT_ROLES);
+      const authz = await requireRequestAuthz(deps, request);
+      const { repo } = authz;
+      const workspaceId = repo.workspaceId;
+      await authz.authorize({ kind: "workspace", id: workspaceId }, "view_team");
 
       const rows = await repo
         .select()
         .from(clients)
-        .where(eq(clients.workspaceId, ctx.workspaceId))
+        .where(eq(clients.workspaceId, workspaceId))
         .orderBy(desc(clients.createdAt));
 
       return { clients: rows };
@@ -742,22 +722,17 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx, MANAGEMENT_ROLES);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        await authz.authorize({ kind: "workspace", id: workspaceId }, "manage_team");
 
         const clientId = generateId();
         const [created] = await repo
           .insert(clients)
           .values({
             id: clientId,
-            workspaceId: ctx.workspaceId,
+            workspaceId: workspaceId,
             name: request.body.name,
             company: request.body.company ?? null,
             contactEmail: request.body.contactEmail ?? null,
@@ -766,8 +741,8 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
 
         await repo.insert(auditLogs).values({
           id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
+          workspaceId: workspaceId,
+          actorUserId: actorUserId(authz.actor),
           action: "client.created",
           targetType: "client",
           targetId: clientId,
@@ -882,20 +857,15 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, MANAGEMENT_ROLES);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        await authz.authorize({ kind: "workspace", id: workspaceId }, "view_team");
 
         const rows = await repo
           .select()
           .from(auditLogs)
-          .where(eq(auditLogs.workspaceId, ctx.workspaceId))
+          .where(eq(auditLogs.workspaceId, workspaceId))
           .orderBy(desc(auditLogs.createdAt))
           .limit(request.query.limit)
           .offset(request.query.offset);
