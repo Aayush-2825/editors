@@ -163,11 +163,12 @@ export default function PlatformAdminPage() {
   React.useEffect(() => {
     let active = true;
     fetchAll()
-      .then(({ meData, wsData, arData }) => {
+      .then(({ meData, wsData, arData, billingData }) => {
         if (!active) return;
         setMe(meData);
         setWorkspaces(wsData.workspaces);
         setAccessRequests(arData.accessRequests);
+        setBillingRows(billingData.workspaces);
       })
       .catch((err) => {
         if (!active) return;
