@@ -279,6 +279,7 @@ describe("allowlisted routes", () => {
     const headers = { cookie: String(guest.headers["set-cookie"]).split(";")[0]! };
     const before = await snapshotB();
     const base = "/api/v1/share/token-a";
+    // The link may comment and download, so another workspace's version is simply missing.
     const attempts: [InjectOptions["method"], string, object?][] = [
       ["GET", `${base}/hls/version-b/master.m3u8`],
       ["GET", `${base}/hls/version-b/720p.m3u8`],
@@ -292,8 +293,7 @@ describe("allowlisted routes", () => {
         headers,
         ...(payload ? { payload } : {}),
       });
-      // A link without the permission refuses before it looks anything up.
-      expect([403, 404], `${method} ${url} → ${response.body}`).toContain(response.statusCode);
+      expect(response.statusCode, `${method} ${url} → ${response.body}`).toBe(404);
       expect(response.body).not.toContain(B_MARK);
     }
     expect(await snapshotB()).toEqual(before);

@@ -20,8 +20,8 @@ export function durationMsOf(version: {
 /**
  * A deliverable row as the `asset` the API has always returned. Visibility now
  * lives on versions, so the caller passes whether any version is client-visible.
- * Columns the old shape never had (the payee among them) are left out: client
- * reviewers receive this too.
+ * Columns the old shape never had (the payee among them) are left out. This is
+ * a staff shape: clients and guests get the projections in `external-media.ts`.
  */
 export function toAssetWire(
   row: typeof deliverables.$inferSelect,

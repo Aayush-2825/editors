@@ -62,7 +62,7 @@ export interface WorkspaceRoutesDeps {
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Giving one of these needs `grant_privileged_role` as well (§5.6). */
 const PRIVILEGED_ROLES: ReadonlySet<string> = new Set(["agency_owner", "project_manager"]);
-const MANAGEMENT_ROLES = ["platform_admin", "agency_owner", "project_manager"] as const;
+const MANAGEMENT_ROLES = ["agency_owner", "project_manager"] as const;
 
 export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginAsyncZod {
   const repository = createRepository(deps.db);
@@ -389,20 +389,14 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
     );
 
     app.get("/api/v1/workspace/invitations", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      const repo = repository.scoped(ctx);
-      requireWorkspaceMember(ctx, MANAGEMENT_ROLES);
+      const authz = await requireRequestAuthz(deps, request);
+      const { repo } = authz;
+      await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "view_team");
 
       const rows = await repo
         .select()
         .from(invitations)
-        .where(eq(invitations.workspaceId, ctx.workspaceId))
+        .where(eq(invitations.workspaceId, repo.workspaceId))
         .orderBy(desc(invitations.createdAt));
 
       return { invitations: rows };
@@ -416,15 +410,11 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx, MANAGEMENT_ROLES);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const ref = { kind: "workspace", id: workspaceId } as const;
+        const policy = await authz.authorize(ref, "manage_team");
 
         const [existing] = await repo
           .select()
@@ -432,7 +422,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           .where(
             and(
               eq(invitations.id, request.params.invitationId),
-              eq(invitations.workspaceId, ctx.workspaceId),
+              eq(invitations.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -440,6 +430,8 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         if (!existing) {
           throw new ApiHttpError(404, "INVITATION_NOT_FOUND", "Invitation not found.");
         }
+        // Cancelling takes what sending that invitation would (§5.6).
+        if (PRIVILEGED_ROLES.has(existing.role)) authz.assert(policy, ref, "grant_privileged_role");
 
         const [updated] = await repo
           .update(invitations)
@@ -447,15 +439,15 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           .where(
             and(
               eq(invitations.id, existing.id),
-              eq(invitations.workspaceId, ctx.workspaceId),
+              eq(invitations.workspaceId, workspaceId),
             ),
           )
           .returning();
 
         await repo.insert(auditLogs).values({
           id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
+          workspaceId: workspaceId,
+          actorUserId: actorUserId(authz.actor),
           action: "member.invitation_canceled",
           targetType: "invitation",
           targetId: existing.id,

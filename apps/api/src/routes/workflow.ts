@@ -1,8 +1,5 @@
-import {
-  requireActiveWritableWorkspace,
-  requireWorkspaceMember,
-  type AppAuth,
-} from "@repo/auth";
+import type { AppAuth } from "@repo/auth";
+import { actorUserId } from "@repo/authz";
 import {
   and,
   asc,
@@ -11,27 +8,20 @@ import {
   eq,
   generateId,
   workflowStatuses,
-  createRepository,
   type Database,
 } from "@repo/db";
 import {
-  canManageProjectsAndWorkflow,
   createCustomFieldDefinitionSchema,
   createWorkflowStatusSchema,
-  INTERNAL_TENANT_ROLES,
   updateWorkflowStatusSchema,
-  type WorkspaceRole,
 } from "@repo/shared";
+import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
-import {
-  getClientIp,
-  getUserAgent,
-  requireAuthenticatedActor,
-  resolveVerifiedTenantContext,
-} from "../middleware/auth-tenant.js";
+import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
+import { requireRequestAuthz } from "../middleware/authz.js";
 import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
 
 export interface WorkflowRoutesDeps {
@@ -40,25 +30,17 @@ export interface WorkflowRoutesDeps {
   domainConfig: DomainConfig;
 }
 
-const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
-  "platform_admin",
-  ...INTERNAL_TENANT_ROLES,
-];
-
 export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsyncZod {
-  const repository = createRepository(deps.db);
+  /** Owners and PMs shape the workflow; all staff read it (§5.6). */
+  async function authorized(request: FastifyRequest, action: "view_studio" | "manage_projects") {
+    const authz = await requireRequestAuthz(deps, request);
+    await authz.authorize({ kind: "workspace", id: authz.repo.workspaceId }, action);
+    return { repo: authz.repo, workspaceId: authz.repo.workspaceId, userId: actorUserId(authz.actor) };
+  }
 
   return async (app) => {
     app.get("/api/v1/workspace/workflow-statuses", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      const repo = repository.scoped(ctx);
-      requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
+      const { repo } = await authorized(request, "view_studio");
 
       const statuses = await ensureWorkspaceWorkflowStatuses(repo);
       return { statuses };
@@ -72,23 +54,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only agency owners or project managers can customize workflow statuses.",
-          );
-        }
+        const { repo, workspaceId, userId } = await authorized(request, "manage_projects");
 
         const existing = await ensureWorkspaceWorkflowStatuses(repo);
         const nextPosition =
@@ -102,7 +68,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
           .insert(workflowStatuses)
           .values({
             id,
-            workspaceId: ctx.workspaceId,
+            workspaceId: workspaceId,
             label: request.body.label,
             systemCategory: request.body.systemCategory,
             color: request.body.color,
@@ -113,8 +79,8 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
 
         await repo.insert(auditLogs).values({
           id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
+          workspaceId: workspaceId,
+          actorUserId: userId,
           action: "workflow_status.created",
           targetType: "workflow_status",
           targetId: id,
@@ -139,23 +105,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only agency owners or project managers can update workflow statuses.",
-          );
-        }
+        const { repo, workspaceId } = await authorized(request, "manage_projects");
 
         const [existing] = await repo
           .select()
@@ -163,7 +113,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
           .where(
             and(
               eq(workflowStatuses.id, request.params.statusId),
-              eq(workflowStatuses.workspaceId, ctx.workspaceId),
+              eq(workflowStatuses.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -184,7 +134,7 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
           .where(
             and(
               eq(workflowStatuses.id, existing.id),
-              eq(workflowStatuses.workspaceId, ctx.workspaceId),
+              eq(workflowStatuses.workspaceId, workspaceId),
             ),
           )
           .returning();
@@ -194,20 +144,12 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
     );
 
     app.get("/api/v1/workspace/custom-fields", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      const repo = repository.scoped(ctx);
-      requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
+      const { repo, workspaceId } = await authorized(request, "view_studio");
 
       const fields = await repo
         .select()
         .from(customFieldDefinitions)
-        .where(eq(customFieldDefinitions.workspaceId, ctx.workspaceId))
+        .where(eq(customFieldDefinitions.workspaceId, workspaceId))
         .orderBy(asc(customFieldDefinitions.createdAt));
 
       return { fields };
@@ -221,29 +163,13 @@ export function createWorkflowRoutes(deps: WorkflowRoutesDeps): FastifyPluginAsy
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only agency owners or project managers can define custom fields.",
-          );
-        }
+        const { repo, workspaceId } = await authorized(request, "manage_projects");
 
         const [created] = await repo
           .insert(customFieldDefinitions)
           .values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
+            workspaceId: workspaceId,
             name: request.body.name,
             key: request.body.key,
             fieldType: request.body.fieldType,

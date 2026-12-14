@@ -1,8 +1,4 @@
-import {
-  requireActiveWritableWorkspace,
-  requireWorkspaceMember,
-  type AppAuth,
-} from "@repo/auth";
+import type { AppAuth } from "@repo/auth";
 import {
   and,
   auditLogs,
@@ -10,36 +6,24 @@ import {
   desc,
   eq,
   generateId,
+  inArray,
   projectMemberAssignments,
   projects,
   tasks,
   workflowStatuses,
   workspaceMembers,
-  createRepository,
   type Database,
   countWhere,
   count,
   not,
-  inArray,
 } from "@repo/db";
-import { actorUserId } from "@repo/authz";
-import {
-  canManageProjectsAndWorkflow,
-  createProjectSchema,
-  INTERNAL_TENANT_ROLES,
-  updateProjectSchema,
-  type WorkspaceRole,
-} from "@repo/shared";
+import { actorUserId, toPerm, visibleProjectIds, visibleTaskCondition } from "@repo/authz";
+import { createProjectSchema, updateProjectSchema } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError, isForeignKeyViolation } from "../lib/errors.js";
-import {
-  getClientIp,
-  getUserAgent,
-  requireAuthenticatedActor,
-  resolveVerifiedTenantContext,
-} from "../middleware/auth-tenant.js";
+import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
 import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
 
@@ -49,30 +33,21 @@ export interface ProjectRoutesDeps {
   domainConfig: DomainConfig;
 }
 
-const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
-  "platform_admin",
-  ...INTERNAL_TENANT_ROLES,
-];
-
 const LEDGER_FOREIGN_KEYS = [
   "editor_ledger_entries_ws_deliverable_fk",
   "editor_ledger_entries_ws_review_request_fk",
 ];
 
 export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsyncZod {
-  const repository = createRepository(deps.db);
-
   return async (app) => {
     app.get("/api/v1/workspace/projects", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      const repo = repository.scoped(ctx);
-      requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
+      const authz = await requireRequestAuthz(deps, request);
+      const { repo } = authz;
+      const workspaceId = repo.workspaceId;
+      const userId = actorUserId(authz.actor)!;
+      const workspaceRef = { kind: "workspace", id: workspaceId } as const;
+      const policy = await authz.authorize(workspaceRef, "view_studio");
+      const visible = visibleProjectIds(policy);
 
       const projectRows = await repo
         .select({
@@ -92,12 +67,14 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         .from(projects)
         .leftJoin(
           clients,
+          and(eq(projects.clientId, clients.id), eq(clients.workspaceId, workspaceId)),
+        )
+        .where(
           and(
-            eq(projects.clientId, clients.id),
-            eq(clients.workspaceId, ctx.workspaceId),
+            eq(projects.workspaceId, workspaceId),
+            visible === null ? undefined : inArray(projects.id, visible),
           ),
         )
-        .where(eq(projects.workspaceId, ctx.workspaceId))
         .orderBy(desc(projects.updatedAt));
 
       const countsRows = await repo
@@ -110,7 +87,8 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         })
         .from(tasks)
         .innerJoin(workflowStatuses, eq(tasks.statusId, workflowStatuses.id))
-        .where(eq(tasks.workspaceId, ctx.workspaceId))
+        // Someone assigned only a task counts only what they can open.
+        .where(and(eq(tasks.workspaceId, workspaceId), visibleTaskCondition(policy)))
         .groupBy(tasks.projectId);
 
       const countsMap = new Map(
@@ -132,20 +110,15 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         )
         .where(
           and(
-            eq(projectMemberAssignments.workspaceId, ctx.workspaceId),
-            eq(workspaceMembers.userId, actor.userId),
+            eq(projectMemberAssignments.workspaceId, workspaceId),
+            eq(workspaceMembers.userId, userId),
           ),
         );
 
       const taskAssignedRows = await repo
         .selectDistinct({ projectId: tasks.projectId })
         .from(tasks)
-        .where(
-          and(
-            eq(tasks.workspaceId, ctx.workspaceId),
-            eq(tasks.assigneeId, actor.userId),
-          ),
-        );
+        .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.assigneeId, userId)));
 
       const assignedProjectIds = new Set<string>([
         ...assignmentRows.map((a) => a.projectId),
@@ -158,6 +131,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         if (!list.includes(a.folderName)) list.push(a.folderName);
         foldersByProject.set(a.projectId, list);
       }
+      const perms = await authz.load({ projectIds: projectRows.map((row) => row.id) });
 
       return {
         projects: projectRows.map((row) => ({
@@ -166,7 +140,9 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           openTasks: countsMap.get(row.id)?.openTasks ?? 0,
           isAssignedToMe: assignedProjectIds.has(row.id),
           assignedFolders: foldersByProject.get(row.id) ?? [],
+          _perm: toPerm(authz.allowedActions(perms, { kind: "project", id: row.id })),
         })),
+        _perm: toPerm(authz.allowedActions(policy, workspaceRef)),
       };
     });
 
@@ -178,15 +154,14 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const ref = { kind: "project", id: request.params.projectId } as const;
+        const policy = await authz.authorize(ref, "view");
+        const workspaceRef = { kind: "workspace", id: workspaceId } as const;
+        // The staff row: a client granted the project has the portal instead.
+        authz.assert(policy, workspaceRef, "view_studio");
 
         const [project] = await repo
           .select({
@@ -208,13 +183,13 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
             clients,
             and(
               eq(projects.clientId, clients.id),
-              eq(clients.workspaceId, ctx.workspaceId),
+              eq(clients.workspaceId, workspaceId),
             ),
           )
           .where(
             and(
               eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
+              eq(projects.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -225,7 +200,11 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
 
         const statuses = await ensureWorkspaceWorkflowStatuses(repo);
 
-        return { project, statuses };
+        return {
+          project: { ...project, _perm: toPerm(authz.allowedActions(policy, ref)) },
+          statuses,
+          _perm: toPerm(authz.allowedActions(policy, workspaceRef)),
+        };
       },
     );
 
@@ -237,23 +216,10 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only agency owners or project managers can create projects.",
-          );
-        }
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        await authz.authorize({ kind: "workspace", id: workspaceId }, "manage_projects");
 
         if (request.body.clientId) {
           const [clientRow] = await repo
@@ -262,7 +228,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
             .where(
               and(
                 eq(clients.id, request.body.clientId),
-                eq(clients.workspaceId, ctx.workspaceId),
+                eq(clients.workspaceId, workspaceId),
               ),
             )
             .limit(1);
@@ -283,13 +249,13 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           .insert(projects)
           .values({
             id: projectId,
-            workspaceId: ctx.workspaceId,
+            workspaceId: workspaceId,
             clientId: request.body.clientId ?? null,
             name: request.body.name,
             description: request.body.description ?? null,
             status: request.body.status,
             dueAt: request.body.dueAt ? new Date(request.body.dueAt) : null,
-            createdById: actor.userId,
+            createdById: actorUserId(authz.actor),
             createdAt: now,
             updatedAt: now,
           })
@@ -299,8 +265,8 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
 
         await repo.insert(auditLogs).values({
           id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
+          workspaceId: workspaceId,
+          actorUserId: actorUserId(authz.actor),
           action: "project.created",
           targetType: "project",
           targetId: projectId,
@@ -325,23 +291,11 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only agency owners or project managers can update projects.",
-          );
-        }
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const ref = { kind: "project", id: request.params.projectId } as const;
+        await authz.authorize(ref, "update");
 
         const [existing] = await repo
           .select()
@@ -349,7 +303,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           .where(
             and(
               eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
+              eq(projects.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -365,7 +319,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
             .where(
               and(
                 eq(clients.id, request.body.clientId),
-                eq(clients.workspaceId, ctx.workspaceId),
+                eq(clients.workspaceId, workspaceId),
               ),
             )
             .limit(1);
@@ -402,15 +356,15 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           .where(
             and(
               eq(projects.id, existing.id),
-              eq(projects.workspaceId, ctx.workspaceId),
+              eq(projects.workspaceId, workspaceId),
             ),
           )
           .returning();
 
         await repo.insert(auditLogs).values({
           id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
+          workspaceId: workspaceId,
+          actorUserId: actorUserId(authz.actor),
           action: "project.updated",
           targetType: "project",
           targetId: existing.id,
@@ -431,30 +385,18 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only agency owners or project managers can delete projects.",
-          );
-        }
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const ref = { kind: "project", id: request.params.projectId } as const;
+        await authz.authorize(ref, "delete");
 
         const [deleted] = await repo
           .delete(projects)
           .where(
             and(
               eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
+              eq(projects.workspaceId, workspaceId),
             ),
           )
           .returning({ id: projects.id, name: projects.name })
@@ -467,6 +409,14 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
                 "This project has payout ledger entries, which are permanent, so it cannot be deleted. Archive it instead.",
               );
             }
+            // Review records have no cascade either.
+            if (isForeignKeyViolation(error)) {
+              throw new ApiHttpError(
+                409,
+                "PROJECT_HAS_REVIEW_HISTORY",
+                "This project has review history, so it cannot be deleted. Archive it instead.",
+              );
+            }
             throw error;
           });
 
@@ -476,8 +426,8 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
 
         await repo.insert(auditLogs).values({
           id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
+          workspaceId: workspaceId,
+          actorUserId: actorUserId(authz.actor),
           action: "project.deleted",
           targetType: "project",
           targetId: deleted.id,

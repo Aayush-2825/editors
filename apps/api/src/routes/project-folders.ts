@@ -1,8 +1,4 @@
-import {
-  requireActiveWritableWorkspace,
-  requireWorkspaceMember,
-  type AppAuth,
-} from "@repo/auth";
+import type { AppAuth } from "@repo/auth";
 import {
   and,
   asc,
@@ -10,6 +6,7 @@ import {
   clientProjectAccess,
   eq,
   generateId,
+  inArray,
   isNull,
   projectFolders,
   projectMemberAssignments,
@@ -18,31 +15,21 @@ import {
   deliverables,
   versions,
   workspaceMembers,
-  createRepository,
   type Database,
 } from "@repo/db";
 import { actorUserId, toPerm } from "@repo/authz";
 import {
   assignProjectMemberSchema,
-  canManageProjectsAndWorkflow,
-  canMutateTasks,
   createProjectFolderSchema,
-  INTERNAL_TENANT_ROLES,
   updateProjectClientAccessSchema,
   updateVideoAssetSchema,
-  type WorkspaceRole,
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { toAssetWire } from "../lib/media-wire.js";
-import {
-  getClientIp,
-  getUserAgent,
-  requireAuthenticatedActor,
-  resolveVerifiedTenantContext,
-} from "../middleware/auth-tenant.js";
+import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
 
 export interface ProjectFolderRoutesDeps {
@@ -51,16 +38,9 @@ export interface ProjectFolderRoutesDeps {
   domainConfig: DomainConfig;
 }
 
-const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
-  "platform_admin",
-  ...INTERNAL_TENANT_ROLES,
-];
-
 export function createProjectFolderRoutes(
   deps: ProjectFolderRoutesDeps,
 ): FastifyPluginAsyncZod {
-  const repository = createRepository(deps.db);
-
   return async (app) => {
     app.get(
       "/api/v1/workspace/projects/:projectId/folders",
@@ -70,23 +50,27 @@ export function createProjectFolderRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const { projectId } = request.params;
+        const policy = await authz.authorize({ kind: "project", id: projectId }, "view");
+        authz.assert(policy, { kind: "workspace", id: workspaceId }, "view_studio");
 
-        const [project] = await repo
-          .select({ id: projects.id })
-          .from(projects)
-          .where(eq(projects.id, request.params.projectId))
-          .limit(1);
-        if (!project) {
-          throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
+        // A task alone shows the project, not its other content: only the
+        // folders that hold that task's deliverables.
+        let own: string[] | null = null;
+        if (policy.memberProjectIds !== null && !policy.memberProjectIds.has(projectId)) {
+          const rows = await repo
+            .select({ folderName: deliverables.folderName })
+            .from(deliverables)
+            .where(
+              and(
+                eq(deliverables.projectId, projectId),
+                inArray(deliverables.taskId, [...policy.assignedTaskIds]),
+              ),
+            );
+          own = rows.flatMap((row) => row.folderName ?? []);
         }
 
         const folders = await repo
@@ -94,8 +78,9 @@ export function createProjectFolderRoutes(
           .from(projectFolders)
           .where(
             and(
-              eq(projectFolders.workspaceId, ctx.workspaceId),
-              eq(projectFolders.projectId, request.params.projectId),
+              eq(projectFolders.workspaceId, workspaceId),
+              eq(projectFolders.projectId, projectId),
+              own === null ? undefined : inArray(projectFolders.name, own),
             ),
           )
           .orderBy(asc(projectFolders.name));
@@ -113,41 +98,19 @@ export function createProjectFolderRoutes(
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canMutateTasks(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Permission denied.");
-        }
-
-        const [project] = await repo
-          .select({ id: projects.id })
-          .from(projects)
-          .where(
-            and(
-              eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-
-        if (!project) {
-          throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
-        }
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const ref = { kind: "project", id: request.params.projectId } as const;
+        const policy = await authz.authorize(ref, "create_folder");
+        const project = policy.projects.get(ref.id)!;
 
         const [existing] = await repo
           .select()
           .from(projectFolders)
           .where(
             and(
-              eq(projectFolders.workspaceId, ctx.workspaceId),
+              eq(projectFolders.workspaceId, workspaceId),
               eq(projectFolders.projectId, project.id),
               eq(projectFolders.name, request.body.name),
             ),
@@ -162,10 +125,10 @@ export function createProjectFolderRoutes(
           .insert(projectFolders)
           .values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
+            workspaceId: workspaceId,
             projectId: project.id,
             name: request.body.name,
-            createdById: actor.userId,
+            createdById: actorUserId(authz.actor),
           })
           .returning();
 
@@ -184,19 +147,10 @@ export function createProjectFolderRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Permission denied.");
-        }
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        await authz.authorize({ kind: "project", id: request.params.projectId }, "delete_folder");
 
         const [deleted] = await repo
           .delete(projectFolders)
@@ -204,7 +158,7 @@ export function createProjectFolderRoutes(
             and(
               eq(projectFolders.id, request.params.folderId),
               eq(projectFolders.projectId, request.params.projectId),
-              eq(projectFolders.workspaceId, ctx.workspaceId),
+              eq(projectFolders.workspaceId, workspaceId),
             ),
           )
           .returning();
@@ -218,7 +172,7 @@ export function createProjectFolderRoutes(
           .set({ folderName: null, updatedAt: new Date() })
           .where(
             and(
-              eq(deliverables.workspaceId, ctx.workspaceId),
+              eq(deliverables.workspaceId, workspaceId),
               eq(deliverables.projectId, request.params.projectId),
               eq(deliverables.folderName, deleted.name),
             ),
@@ -289,15 +243,10 @@ export function createProjectFolderRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        await authz.authorize({ kind: "project", id: request.params.projectId }, "view_members");
 
         const [project] = await repo
           .select({ id: projects.id, clientId: projects.clientId })
@@ -305,7 +254,7 @@ export function createProjectFolderRoutes(
           .where(
             and(
               eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
+              eq(projects.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -326,7 +275,7 @@ export function createProjectFolderRoutes(
           })
           .from(workspaceMembers)
           .innerJoin(users, eq(workspaceMembers.userId, users.id))
-          .where(eq(workspaceMembers.workspaceId, ctx.workspaceId))
+          .where(eq(workspaceMembers.workspaceId, workspaceId))
           .orderBy(asc(users.name));
 
         const accessRows = await repo
@@ -334,7 +283,7 @@ export function createProjectFolderRoutes(
           .from(clientProjectAccess)
           .where(
             and(
-              eq(clientProjectAccess.workspaceId, ctx.workspaceId),
+              eq(clientProjectAccess.workspaceId, workspaceId),
               eq(clientProjectAccess.projectId, project.id),
             ),
           );
@@ -349,7 +298,7 @@ export function createProjectFolderRoutes(
           .from(projectMemberAssignments)
           .where(
             and(
-              eq(projectMemberAssignments.workspaceId, ctx.workspaceId),
+              eq(projectMemberAssignments.workspaceId, workspaceId),
               eq(projectMemberAssignments.projectId, project.id),
             ),
           );

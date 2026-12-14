@@ -62,7 +62,6 @@ export interface ScriptRoutesDeps {
 }
 
 const SCRIPT_ROLES: readonly WorkspaceRole[] = [
-  "platform_admin",
   ...INTERNAL_TENANT_ROLES,
 ];
 

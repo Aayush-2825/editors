@@ -62,7 +62,7 @@ export function createSearchRoutes(
           deps.domainConfig,
         );
         const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
+        requireWorkspaceMember(ctx, WORKSPACE_ROLES);
 
         const { q, limit } = request.query;
         const likePattern = `%${q}%`;

@@ -34,7 +34,6 @@ export interface LibraryRoutesDeps {
 }
 
 const LIBRARY_ROLES: readonly WorkspaceRole[] = [
-  "platform_admin",
   ...INTERNAL_TENANT_ROLES,
 ];
 

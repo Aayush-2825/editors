@@ -36,7 +36,6 @@ export interface GuideRoutesDeps {
 }
 
 const GUIDE_ROLES: readonly WorkspaceRole[] = [
-  "platform_admin",
   ...INTERNAL_TENANT_ROLES,
 ];
 
