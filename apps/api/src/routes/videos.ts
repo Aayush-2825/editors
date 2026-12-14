@@ -4,6 +4,7 @@ import {
   requireWorkspaceMember,
   type AppAuth,
 } from "@repo/auth";
+import { actorUserId, authorize, toPerm, type ResourceAction } from "@repo/authz";
 import {
   and,
   asc,
@@ -25,13 +26,13 @@ import {
   users,
   versions,
   videoAnnotations,
+  workspaceMembers,
   workspaces,
   type Database,
   type ScopedRepository,
 } from "@repo/db";
 import {
   canDeleteVideoAsset,
-  canManageProjectsAndWorkflow,
   canUploadVideoAsset,
   completeVideoUploadSchema,
   createVideoCommentSchema,
@@ -47,11 +48,13 @@ import {
   getQuantizedPresignTtl,
   type StorageClient,
 } from "@repo/storage";
+import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { createComment } from "../commands/comments.js";
+import { externalMedia } from "../lib/external-media.js";
 import { moveProcessing } from "../commands/versions.js";
 import { ApiHttpError, isForeignKeyViolation } from "../lib/errors.js";
 import { toAssetWire, toCommentWire, toVersionWire } from "../lib/media-wire.js";
@@ -61,6 +64,7 @@ import {
   requireAuthenticatedActor,
   resolveVerifiedTenantContext,
 } from "../middleware/auth-tenant.js";
+import { requireRequestAuthz } from "../middleware/authz.js";
 import {
   rewriteMasterPlaylist,
   rewriteVariantPlaylist,
@@ -113,52 +117,31 @@ function requireStorage(storage?: StorageClient): StorageClient {
 }
 
 export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod {
-  async function assertVersionAccess(
-    repo: ScopedRepository,
-    ctx: NonNullable<Awaited<ReturnType<typeof resolveVerifiedTenantContext>>>,
-    versionId: string,
-  ) {
+  const repository = createRepository(deps.db);
+
+  /** A live version and its deliverable; call only after `authorize` allowed it. */
+  async function versionRow(repo: ScopedRepository, versionId: string) {
     const [row] = await repo
-      .select({
-        version: versions,
-        asset: deliverables,
-        projectClientId: projects.clientId,
-      })
+      .select({ version: versions, asset: deliverables })
       .from(versions)
       .innerJoin(deliverables, eq(versions.deliverableId, deliverables.id))
-      .innerJoin(projects, eq(deliverables.projectId, projects.id))
-      .where(
-        and(
-          eq(versions.id, versionId),
-          eq(versions.workspaceId, ctx.workspaceId),
-          isNull(versions.deletedAt),
-          isNull(deliverables.deletedAt),
-        ),
-      )
+      .where(and(eq(versions.id, versionId), isNull(versions.deletedAt), isNull(deliverables.deletedAt)))
       .limit(1);
-
     if (!row) {
       throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
     }
-
-    if (ctx.role === "client_reviewer") {
-      assertClientScope(ctx, {
-        clientId: row.projectClientId,
-        projectId: row.asset.projectId,
-      });
-      if (!row.version.isClientVisible) {
-        throw new ApiHttpError(
-          403,
-          "FORBIDDEN",
-          "This video cut is not shared with clients.",
-        );
-      }
-    }
-
     return row;
   }
 
-  const repository = createRepository(deps.db);
+  async function versionFor(
+    request: FastifyRequest,
+    versionId: string,
+    action: ResourceAction<"version">,
+  ) {
+    const authz = await requireRequestAuthz(deps, request);
+    await authz.authorize({ kind: "version", id: versionId }, action);
+    return { authz, ...(await versionRow(authz.repo, versionId)) };
+  }
 
   async function deleteStoredFiles(rows: (typeof versions.$inferSelect)[]) {
     const keys = rows
@@ -868,40 +851,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only agency owners or project managers can change client visibility.",
-          );
-        }
-
-        const [version] = await repo
-          .select()
-          .from(versions)
-          .where(
-            and(
-              eq(versions.id, request.params.versionId),
-              eq(versions.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-
-        if (!version) {
-          throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
-        }
-
-        const [updated] = await repo
+        const { authz, version } = await versionFor(request, request.params.versionId, "set_client_visible");
+        const [updated] = await authz.repo
           .update(versions)
           .set({
             isClientVisible: request.body.isClientVisible,
@@ -922,43 +873,43 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, WORKSPACE_ROLES);
-
-        const row = await assertVersionAccess(repo, ctx, request.params.versionId);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo, actor } = authz;
+        const ref = { kind: "version", id: request.params.versionId } as const;
+        const policy = await authz.load({ versionIds: [ref.id], commentVersionIds: [ref.id] });
+        authz.assert(policy, ref, "view");
+        const row = await versionRow(repo, ref.id);
 
         const allVersions = await repo
           .select()
           .from(versions)
-          .where(
-            and(
-              eq(versions.deliverableId, row.asset.id),
-              eq(versions.workspaceId, ctx.workspaceId),
-              isNull(versions.deletedAt),
-              ...(ctx.role === "client_reviewer" ? [eq(versions.isClientVisible, true)] : []),
-            ),
-          )
+          .where(and(eq(versions.deliverableId, row.asset.id), isNull(versions.deletedAt)))
           .orderBy(desc(versions.versionNumber));
+
+        // Clients get the projections: no keys, no uploader ids, no internal review.
+        if (actor.kind === "client") {
+          const media = await externalMedia(
+            authz,
+            {
+              deliverableIds: [row.asset.id],
+              versionIds: allVersions.map((v) => v.id),
+              withComments: true,
+            },
+            deps.storage,
+          );
+          return {
+            deliverable: media.deliverables[0]!,
+            version: media.versions.find((v) => v.id === ref.id)!,
+            versions: media.versions,
+            comments: media.comments.filter((comment) => comment.versionId === ref.id),
+          };
+        }
 
         const commentRows = await repo
           .select({ comment: comments, authorName: users.name })
           .from(comments)
           .leftJoin(users, eq(comments.authorUserId, users.id))
-          .where(
-            and(
-              eq(comments.versionId, row.version.id),
-              eq(comments.workspaceId, ctx.workspaceId),
-              isNull(comments.deletedAt),
-              ...(ctx.role === "client_reviewer" ? [eq(comments.audience, "client")] : []),
-            ),
-          )
+          .where(and(eq(comments.versionId, row.version.id), isNull(comments.deletedAt)))
           .orderBy(asc(comments.frame), asc(comments.createdAt));
 
         const guestIds = commentRows.flatMap((c) => c.comment.guestIdentityId ?? []);
@@ -971,24 +922,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             : [];
         const guestNames = new Map(guests.map((g) => [g.id, g.name]));
 
-        const allAnnotations = await repo
+        const annotations = await repo
           .select()
           .from(videoAnnotations)
-          .where(
-            and(
-              eq(videoAnnotations.versionId, row.version.id),
-              eq(videoAnnotations.workspaceId, ctx.workspaceId),
-            ),
-          )
+          .where(eq(videoAnnotations.versionId, row.version.id))
           .orderBy(asc(videoAnnotations.timestampMs));
-
-        const visibleCommentIds = new Set(commentRows.map((c) => c.comment.id));
-        const annotations =
-          ctx.role === "client_reviewer"
-            ? allAnnotations.filter(
-                (ann) => !ann.commentId || visibleCommentIds.has(ann.commentId),
-              )
-            : allAnnotations;
 
         const posterUrl =
           row.version.posterKey && deps.storage
@@ -998,11 +936,20 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
               )
             : null;
 
+        const perm = (kind: "version" | "deliverable" | "comment", id: string, rowVersion?: number) =>
+          toPerm(authz.allowedActions(policy, { kind, id }), rowVersion);
+
         return {
-          asset: toAssetWire(row.asset, {
-            isClientVisible: allVersions.some((v) => v.isClientVisible),
-          }),
-          version: toVersionWire(row.version),
+          asset: {
+            ...toAssetWire(row.asset, {
+              isClientVisible: allVersions.some((v) => v.isClientVisible),
+            }),
+            _perm: perm("deliverable", row.asset.id, row.asset.rowVersion),
+          },
+          version: {
+            ...toVersionWire(row.version),
+            _perm: perm("version", row.version.id, row.version.rowVersion),
+          },
           versions: allVersions.map(toVersionWire),
           posterUrl,
           comments: commentRows.map(({ comment, authorName }) => {
@@ -1012,10 +959,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             return {
               ...toCommentWire(comment, row.version, guestName),
               authorName,
-              authorDisplayName:
-                ctx.role === "client_reviewer" && comment.authorUserId
-                  ? "Studio Team"
-                  : (authorName ?? guestName ?? "Reviewer"),
+              authorDisplayName: authorName ?? guestName ?? "Reviewer",
+              _perm: perm("comment", comment.id),
             };
           }),
           annotations,
@@ -1033,28 +978,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, WORKSPACE_ROLES);
-
+        const row = await versionFor(request, request.params.versionId, "download");
         const storage = requireStorage(deps.storage);
-        const row = await assertVersionAccess(repo, ctx, request.params.versionId);
-        if (
-          ctx.role === "client_reviewer" &&
-          !row.version.clientDownloadEnabled
-        ) {
-          throw new ApiHttpError(
-            403,
-            "CLIENT_DOWNLOAD_DISABLED",
-            "Client downloads are disabled for this video.",
-          );
-        }
         const origName =
           row.version.originalKey.split("/").pop() ??
           `${row.asset.name}-v${row.version.versionNumber}.mp4`;
@@ -1076,30 +1001,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx, [
-          "platform_admin",
-          "agency_owner",
-          "project_manager",
-        ]);
-
-        const row = await assertVersionAccess(repo, ctx, request.params.versionId);
-        const [updated] = await repo
+        const { authz, version } = await versionFor(request, request.params.versionId, "set_download_access");
+        const [updated] = await authz.repo
           .update(versions)
           .set({ clientDownloadEnabled: request.body.clientDownloadEnabled })
-          .where(
-            and(
-              eq(versions.id, row.version.id),
-              eq(versions.workspaceId, ctx.workspaceId),
-            ),
-          )
+          .where(eq(versions.id, version.id))
           .returning();
 
         return { version: toVersionWire(updated!) };
@@ -1114,18 +1020,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, WORKSPACE_ROLES);
-
+        const row = await versionFor(request, request.params.versionId, "view");
         const storage = requireStorage(deps.storage);
-        const row = await assertVersionAccess(repo, ctx, request.params.versionId);
 
         if (!row.version.hlsMasterKey) {
           throw new ApiHttpError(
@@ -1159,20 +1055,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, WORKSPACE_ROLES);
-
+        const row = await versionFor(request, request.params.versionId, "view");
         const storage = requireStorage(deps.storage);
-        const row = await assertVersionAccess(repo, ctx, request.params.versionId);
         const prefix = buildPreviewPrefix(
-          ctx.workspaceId,
+          row.authz.repo.workspaceId,
           row.asset.id,
           row.version.versionNumber,
         );
@@ -1198,24 +1084,14 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, WORKSPACE_ROLES);
-
+        const row = await versionFor(request, request.params.versionId, "view");
         const storage = requireStorage(deps.storage);
-        const row = await assertVersionAccess(repo, ctx, request.params.versionId);
         if (!row.version.vttSpriteKey) {
           throw new ApiHttpError(404, "VTT_NOT_FOUND", "Thumbnail sprites not ready.");
         }
 
         const prefix = buildPreviewPrefix(
-          ctx.workspaceId,
+          row.authz.repo.workspaceId,
           row.asset.id,
           row.version.versionNumber,
         );
@@ -1238,26 +1114,21 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        const row = await assertVersionAccess(repo, ctx, request.params.versionId);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo, actor } = authz;
+        const ref = { kind: "version", id: request.params.versionId } as const;
+        const policy = await authz.authorize(ref, "comment");
+        const row = await versionRow(repo, ref.id);
+        const userId = actorUserId(actor)!;
         const { comment, annotation } = await createComment(repo, {
           version: row.version,
           author:
-            ctx.role === "client_reviewer"
-              ? { kind: "client", userId: actor.userId }
+            actor.kind === "client"
+              ? { kind: "client", userId }
               : {
                   kind: "staff",
-                  userId: actor.userId,
-                  mayChooseAudience: canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin),
+                  userId,
+                  mayChooseAudience: authorize(policy, ref, "comment_client").allow,
                 },
           body: request.body.body,
           timestampMs: request.body.timestampMs,
@@ -1267,29 +1138,35 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           annotation: request.body.annotation,
         });
         const commentId = comment.id;
+        const [author] = await repo
+          .select({ name: users.name })
+          .from(workspaceMembers)
+          .innerJoin(users, eq(users.id, workspaceMembers.userId))
+          .where(eq(workspaceMembers.userId, userId))
+          .limit(1);
 
         // The uploader and the project team need to know that feedback landed.
         const reviewerRecipients = new Set<string>();
-        if (row.version.uploadedBy !== actor.userId) {
+        if (row.version.uploadedBy !== userId) {
           reviewerRecipients.add(row.version.uploadedBy);
         }
-        if (row.asset.createdById && row.asset.createdById !== actor.userId) {
+        if (row.asset.createdById && row.asset.createdById !== userId) {
           reviewerRecipients.add(row.asset.createdById);
         }
-        for (const userId of reviewerRecipients) {
+        for (const recipientId of reviewerRecipients) {
           // users is global, so read it through the asset that named this person.
           const [recipient] = await repo
             .select({ id: users.id, name: users.name, email: users.email })
             .from(deliverables)
-            .innerJoin(users, eq(users.id, userId))
+            .innerJoin(users, eq(users.id, recipientId))
             .where(eq(deliverables.id, row.asset.id))
             .limit(1);
           if (!recipient) continue;
           await deps.notificationService?.notify({
-            workspaceId: ctx.workspaceId,
+            workspaceId: repo.workspaceId,
             userId: recipient.id,
             type: "video_comment",
-            title: `${actor.name} commented on ${row.asset.name}`,
+            title: `${author?.name ?? "Someone"} commented on ${row.asset.name}`,
             body: request.body.body.slice(0, 140),
             linkUrl: `/projects/${encodeURIComponent(row.asset.projectId)}/videos/${encodeURIComponent(row.version.id)}`,
             recipientEmail: recipient.email,
@@ -1298,6 +1175,17 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           });
         }
 
+        if (actor.kind === "client") {
+          const media = await externalMedia(authz, {
+            deliverableIds: [row.asset.id],
+            versionIds: [ref.id],
+            withComments: true,
+          });
+          return reply.status(201).send({
+            comment: media.comments.find((c) => c.id === commentId),
+            annotation: null,
+          });
+        }
         return reply
           .status(201)
           .send({ comment: toCommentWire(comment, row.version), annotation });

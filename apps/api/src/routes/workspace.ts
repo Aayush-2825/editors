@@ -1,10 +1,10 @@
 import {
-  assertClientScope,
   requireActiveWritableWorkspace,
   requireWorkspaceMember,
   type AppAuth,
   type SendAuthEmailFn,
 } from "@repo/auth";
+import { toClientView } from "@repo/authz";
 import {
   and,
   auditLogs,
@@ -16,12 +16,11 @@ import {
   inArray,
   invitations,
   isNull,
+  or,
   projects,
-  tasks,
   users,
   deliverables as deliverablesTable,
   versions as versionsTable,
-  workflowStatuses,
   workspaceMembers,
   workspaces,
   type Database,
@@ -36,6 +35,7 @@ import {
   invitationInputSchema,
   roleUpdateSchema,
 } from "@repo/shared";
+import type { StorageClient } from "@repo/storage";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import {
@@ -44,19 +44,21 @@ import {
 } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { ApiHttpError } from "../lib/errors.js";
-import { durationMsOf } from "../lib/media-wire.js";
+import { externalMedia } from "../lib/external-media.js";
 import {
   getClientIp,
   getUserAgent,
   requireAuthenticatedActor,
   resolveVerifiedTenantContext,
 } from "../middleware/auth-tenant.js";
+import { requireRequestAuthz } from "../middleware/authz.js";
 
 export interface WorkspaceRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
   sendEmail: SendAuthEmailFn;
+  storage?: StorageClient;
 }
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -106,16 +108,9 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
     });
 
     app.get("/api/v1/workspace/portal", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      const repo = repository.scoped(ctx);
-      requireWorkspaceMember(ctx);
-      assertClientScope(ctx, { clientId: ctx.clientId });
+      const authz = await requireRequestAuthz(deps, request);
+      const { repo, actor } = authz;
+      await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "view");
 
       const [workspace] = await repo
         .select({
@@ -125,126 +120,63 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           status: workspaces.status,
         })
         .from(workspaces)
-        .where(eq(workspaces.id, ctx.workspaceId))
+        .where(eq(workspaces.id, repo.workspaceId))
         .limit(1);
 
-      let boundClient = null;
-      if (ctx.clientId) {
-        const [clientRow] = await repo
-          .select({
-            id: clients.id,
-            name: clients.name,
-            company: clients.company,
-          })
-          .from(clients)
-          .where(
-            and(
-              eq(clients.id, ctx.clientId),
-              eq(clients.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-        boundClient = clientRow ?? null;
+      // The portal is the client's view; staff have their own pages.
+      if (actor.kind !== "client") {
+        return { workspace, client: null, projects: [], deliverables: [], versions: [] };
       }
 
-      const portalProjectFilters = [eq(projects.workspaceId, ctx.workspaceId)];
-      if (ctx.clientId) {
-        portalProjectFilters.push(eq(projects.clientId, ctx.clientId));
-      }
-      if (ctx.allowedProjectIds.length > 0) {
-        portalProjectFilters.push(
-          inArray(projects.id, [...ctx.allowedProjectIds]),
-        );
-      }
+      const [client] = await repo
+        .select({ id: clients.id, name: clients.name, company: clients.company })
+        .from(clients)
+        .where(eq(clients.id, actor.clientId))
+        .limit(1);
 
-      const portalProjects = ctx.clientId
-        ? await repo
-            .select({
-              id: projects.id,
-              name: projects.name,
-              status: projects.status,
-              dueAt: projects.dueAt,
-              updatedAt: projects.updatedAt,
-            })
-            .from(projects)
-            .where(and(...portalProjectFilters))
-            .orderBy(desc(projects.updatedAt))
-        : [];
-
-      const portalProjectIds = portalProjects.map((p) => p.id);
-      const portalDeliverables =
-        portalProjectIds.length > 0
+      // Candidates only: the projections drop every project without a grant.
+      const candidates = await repo
+        .select({ id: projects.id })
+        .from(projects)
+        .where(or(eq(projects.clientId, actor.clientId), isNull(projects.clientId)))
+        .orderBy(desc(projects.updatedAt));
+      const projectIds = candidates.map((p) => p.id);
+      const shared =
+        projectIds.length > 0
           ? await repo
-              .select({
-                id: tasks.id,
-                projectId: tasks.projectId,
-                title: tasks.title,
-                statusLabel: workflowStatuses.label,
-                systemCategory: workflowStatuses.systemCategory,
-                statusColor: workflowStatuses.color,
-                dueAt: tasks.dueAt,
-                updatedAt: tasks.updatedAt,
-              })
-              .from(tasks)
-              .innerJoin(workflowStatuses, eq(tasks.statusId, workflowStatuses.id))
-              .where(
-                and(
-                  eq(tasks.workspaceId, ctx.workspaceId),
-                  inArray(tasks.projectId, portalProjectIds),
-                ),
-              )
-              .orderBy(desc(tasks.updatedAt))
-          : [];
-
-      const portalVideosRaw =
-        portalProjectIds.length > 0
-          ? await repo
-              .select({
-                assetId: deliverablesTable.id,
-                versionId: versionsTable.id,
-                projectId: deliverablesTable.projectId,
-                title: deliverablesTable.name,
-                folderName: deliverablesTable.folderName,
-                versionNumber: versionsTable.versionNumber,
-                durationFrames: versionsTable.durationFrames,
-                fpsNum: versionsTable.fpsNum,
-                fpsDen: versionsTable.fpsDen,
-                transcodeStatus: versionsTable.processingStatus,
-                updatedAt: versionsTable.updatedAt,
-              })
+              .select({ versionId: versionsTable.id, deliverableId: deliverablesTable.id })
               .from(versionsTable)
               .innerJoin(deliverablesTable, eq(versionsTable.deliverableId, deliverablesTable.id))
               .where(
                 and(
-                  eq(deliverablesTable.workspaceId, ctx.workspaceId),
-                  inArray(deliverablesTable.projectId, portalProjectIds),
+                  inArray(deliverablesTable.projectId, projectIds),
                   eq(versionsTable.isClientVisible, true),
                   isNull(deliverablesTable.deletedAt),
                   isNull(versionsTable.deletedAt),
                 ),
               )
-              .orderBy(desc(versionsTable.versionNumber), desc(versionsTable.updatedAt))
+              .orderBy(desc(versionsTable.updatedAt))
           : [];
 
-      const seenAssetIds = new Set<string>();
-      const portalVideos = portalVideosRaw.filter((v) => {
-        if (seenAssetIds.has(v.assetId)) return false;
-        seenAssetIds.add(v.assetId);
-        return true;
-      }).map(({ durationFrames, fpsNum, fpsDen, ...video }) => ({
-        ...video,
-        assetKind: "edit" as const,
-        durationMs: durationMsOf({ durationFrames, fpsNum, fpsDen }),
-      }));
+      const media = await externalMedia(
+        authz,
+        {
+          projectIds,
+          deliverableIds: [...new Set(shared.map((row) => row.deliverableId))],
+          versionIds: shared.map((row) => row.versionId),
+        },
+        deps.storage,
+      );
+      const current = new Set(media.deliverables.map((d) => d.currentVersion?.id));
 
       return {
         workspace,
-        role: ctx.role,
-        client: boundClient,
-        allowedProjectIds: ctx.allowedProjectIds,
-        projects: portalProjects,
-        deliverables: portalDeliverables,
-        videos: portalVideos,
+        client: client ?? null,
+        projects: projectIds
+          .map((id) => toClientView.project(media.policy, media.data, id))
+          .filter((project) => project !== null),
+        deliverables: media.deliverables,
+        versions: media.versions.filter((v) => current.has(v.id)),
       };
     });
 

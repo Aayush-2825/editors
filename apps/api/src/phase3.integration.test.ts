@@ -1,5 +1,9 @@
 import { createAuth, createRedisClient, type SendAuthEmailFn } from "@repo/auth";
 import {
+  and,
+  clientProjectAccess,
+  comments,
+  versions,
   clients,
   createDb,
   editorLedgerEntries,
@@ -323,12 +327,31 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       },
     });
 
+    // A client sees only the projects they are granted.
+    const [reviewerMember] = await dbHandle.db
+      .select({ id: workspaceMembers.id, clientId: workspaceMembers.clientId })
+      .from(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.role, "client_reviewer")));
+    await dbHandle.db
+      .insert(clientProjectAccess)
+      .values({
+        id: generateId(),
+        workspaceId,
+        clientId: reviewerMember!.clientId!,
+        memberId: reviewerMember!.id,
+        projectId,
+      })
+      .onConflictDoNothing();
+
     const reviewerBlocked = await app.inject({
       method: "GET",
       url: `/api/v1/workspace/videos/versions/${initBody.versionId}`,
       headers: { cookie: reviewerCookies, "x-workspace-slug": workspaceSlug },
     });
-    expect(reviewerBlocked.statusCode).toBe(403);
+    expect(reviewerBlocked.statusCode).toBe(404);
+
+    // Visibility changes only once a version is ready.
+    await dbHandle.db.update(versions).set({ processingStatus: "ready" }).where(eq(versions.id, initBody.versionId));
 
     // Toggle client visibility ON
     const visRes = await app.inject({
@@ -354,11 +377,11 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
     });
     expect(portalRes.statusCode).toBe(200);
     const portalBody = portalRes.json() as {
-      videos: Array<{ versionId: string; title: string }>;
+      deliverables: Array<{ currentVersion: { id: string } | null }>;
     };
-    expect(portalBody.videos.some((v) => v.versionId === initBody.versionId)).toBe(true);
+    expect(portalBody.deliverables.some((d) => d.currentVersion?.id === initBody.versionId)).toBe(true);
 
-    // Another client's project video is strictly blocked (403)
+    // Another client's project video is hidden (404)
     const otherClientId = generateId();
     const otherProjId = generateId();
     await dbHandle.db.insert(clients).values({
@@ -392,7 +415,7 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       url: `/api/v1/workspace/videos/versions/${otherInit.versionId}`,
       headers: { cookie: reviewerCookies, "x-workspace-slug": workspaceSlug },
     });
-    expect(crossClientRes.statusCode).toBe(403);
+    expect(crossClientRes.statusCode).toBe(404);
     expect(reviewerAllowed.statusCode).toBe(200);
     const detail = reviewerAllowed.json() as { comments: unknown[] };
     expect(detail.comments).toHaveLength(0); // internal note stays hidden!
@@ -459,7 +482,12 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
     const { comment } = first.json() as { comment: { id: string } };
     const reply = await guestComment({ body: "And the outro", parentId: comment.id });
     expect(reply.statusCode).toBe(201);
-    expect(reply.json()).toMatchObject({ comment: { visibility: "client" } });
+    expect(reply.json()).toMatchObject({ comment: { parentId: comment.id, author: { kind: "guest" } } });
+    const written = await dbHandle.db
+      .select({ audience: comments.audience })
+      .from(comments)
+      .where(eq(comments.versionId, initBody.versionId));
+    expect(written.filter((row) => row.audience === "client")).toHaveLength(2);
 
     const guestView = await app.inject({
       method: "GET",
@@ -467,10 +495,10 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       headers: { cookie: guestCookie },
     });
     expect(guestView.statusCode).toBe(200);
-    const seen = (guestView.json() as { comments: Array<{ body: string; guestName: string }> })
+    const seen = (guestView.json() as { comments: Array<{ plainText: string; author: { name: string } }> })
       .comments;
-    expect(seen.map((c) => c.body).sort()).toEqual(["And the outro", "Tighten the intro"]);
-    expect(new Set(seen.map((c) => c.guestName)).size).toBe(1);
+    expect(seen.map((c) => c.plainText).sort()).toEqual(["And the outro", "Tighten the intro"]);
+    expect(new Set(seen.map((c) => c.author.name)).size).toBe(1);
 
     // RBAC: client_reviewer cannot upload or delete assets; agency_owner can delete
     const reviewerHeaders = {
@@ -612,13 +640,12 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
     expect(detailRes.statusCode).toBe(200);
     const detailBody = detailRes.json() as {
       versions: Array<{ id: string }>;
-      comments: Array<{ body: string; visibility: string }>;
-      annotations: Array<{ id: string }>;
+      comments: Array<{ plainText: string; annotations: unknown[] }>;
     };
-    expect(detailBody.comments.some((c) => c.visibility === "internal")).toBe(
-      false,
-    );
-    expect(detailBody.annotations.length).toBe(0);
+    const internal = await dbHandle.db.select().from(comments).where(eq(comments.audience, "internal"));
+    expect(internal.length).toBeGreaterThan(0);
+    for (const note of internal) expect(detailRes.body).not.toContain(note.id);
+    expect(detailBody.comments.flatMap((c) => c.annotations)).toEqual([]);
     expect(detailBody.versions.some((ver) => ver.id === v2.versionId)).toBe(
       false,
     );
@@ -636,10 +663,10 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       },
     });
     expect(clientCommentRes.statusCode).toBe(201);
-    expect(
-      (clientCommentRes.json() as { comment: { visibility: string } }).comment
-        .visibility,
-    ).toBe("client");
+    const posted = (clientCommentRes.json() as { comment: { id: string; author: { kind: string } } }).comment;
+    expect(posted.author.kind).toBe("client");
+    const [stored] = await dbHandle.db.select().from(comments).where(eq(comments.id, posted.id));
+    expect(stored!.audience).toBe("client");
 
     // 4. client_reviewer cannot reach hidden v2 via detail/thumbnail, playlist, or download
     const v2DetailRes = await app.inject({
@@ -647,21 +674,21 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       url: `/api/v1/workspace/videos/versions/${v2.versionId}`,
       headers: reviewerHeaders,
     });
-    expect(v2DetailRes.statusCode).toBe(403);
+    expect(v2DetailRes.statusCode).toBe(404);
 
     const v2PlaylistRes = await app.inject({
       method: "GET",
       url: `/api/v1/workspace/videos/versions/${v2.versionId}/hls/master.m3u8`,
       headers: reviewerHeaders,
     });
-    expect(v2PlaylistRes.statusCode).toBe(403);
+    expect(v2PlaylistRes.statusCode).toBe(404);
 
     const v2DownloadRes = await app.inject({
       method: "GET",
       url: `/api/v1/workspace/videos/versions/${v2.versionId}/download`,
       headers: reviewerHeaders,
     });
-    expect(v2DownloadRes.statusCode).toBe(403);
+    expect(v2DownloadRes.statusCode).toBe(404);
   });
 
   it("keeps a video that the payout ledger points at, and its files", async () => {

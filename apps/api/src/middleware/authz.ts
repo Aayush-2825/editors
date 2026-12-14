@@ -7,6 +7,7 @@
 import type { AppAuth } from "@repo/auth";
 import {
   allowedActions,
+  anonymousGuest,
   authorize,
   httpDenial,
   loadActor,
@@ -136,7 +137,10 @@ export function requireRequestAuthz(deps: AuthzDeps, request: FastifyRequest): P
 }
 
 /**
- * A guest behind a signed share-link session. The caller has verified the
+ * A guest behind a signed share-link session, or with `guestId: null` whoever
+ * holds a link without a passcode and has given no name (view-only).
+ *
+ * The caller has verified the
  * cookie and resolved the link's workspace. Guests are never treated as
  * email-verified: verification belongs to the session and arrives with B6, so
  * the identity row, shared by anyone typing that email, proves nothing (D10).
@@ -144,11 +148,13 @@ export function requireRequestAuthz(deps: AuthzDeps, request: FastifyRequest): P
 export function requireGuestAuthz(
   db: Database,
   request: FastifyRequest,
-  session: { readonly workspaceId: string; readonly shareLinkId: string; readonly guestId: string },
+  session: { readonly workspaceId: string; readonly shareLinkId: string; readonly guestId: string | null },
 ): Promise<RequestAuthz> {
   return once(request, async () => {
     const repo = createRepository(db).systemScope(session.workspaceId, "guest share link");
-    const actor = await loadGuestActor(repo, session);
+    const { guestId, shareLinkId } = session;
+    if (guestId === null) return bind(repo, anonymousGuest(repo, shareLinkId));
+    const actor = await loadGuestActor(repo, { guestId, shareLinkId });
     if (!actor) {
       throw new ApiHttpError(
         401,

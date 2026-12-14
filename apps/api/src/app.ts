@@ -282,6 +282,7 @@ export async function buildApiServer(
       auth: deps.auth,
       domainConfig: deps.domainConfig,
       sendEmail: deps.sendEmail,
+      storage: deps.storage,
     }),
   );
 

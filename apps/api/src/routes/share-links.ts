@@ -1,38 +1,27 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import {
-  requireActiveWritableWorkspace,
-  requireWorkspaceMember,
-  resolveActorClasses,
-  type AppAuth,
-} from "@repo/auth";
-import { userActor } from "@repo/domain";
+import type { AppAuth } from "@repo/auth";
+import { actorUserId, authorize, domainActorFor, toPerm, type ResourceAction } from "@repo/authz";
 import {
   and,
-  asc,
   auditLogs,
-  comments,
   createRepository,
   deliverables,
   desc,
   eq,
   generateId,
-  guestIdentities,
   inArray,
   isNull,
   shareLinks,
   versions,
-  videoAnnotations,
   workspaces,
   type Database,
   type ScopedRepository,
 } from "@repo/db";
 import { findShareLinkByTokenHash } from "@repo/db/lookups";
 import {
-  canManageProjectsAndWorkflow,
   createShareLinkSchema,
   createVideoCommentSchema,
   guestSessionSchema,
-  isWorkspaceWritable,
   revokeShareLinkSchema,
 } from "@repo/shared";
 import {
@@ -49,13 +38,10 @@ import { createComment } from "../commands/comments.js";
 import { enterShareLink } from "../commands/guests.js";
 import { shareLinks as shareLinkCommands } from "../commands/index.js";
 import { ApiHttpError } from "../lib/errors.js";
-import { shareScopeWire, toCommentWire, toVersionWire } from "../lib/media-wire.js";
-import {
-  getClientIp,
-  getUserAgent,
-  requireAuthenticatedActor,
-  resolveVerifiedTenantContext,
-} from "../middleware/auth-tenant.js";
+import { externalMedia } from "../lib/external-media.js";
+import { shareScopeWire } from "../lib/media-wire.js";
+import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
+import { assertAllowed, requireGuestAuthz, requireRequestAuthz } from "../middleware/authz.js";
 import {
   rewriteMasterPlaylist,
   rewriteVariantPlaylist,
@@ -259,6 +245,40 @@ export function createShareLinkRoutes(
     return claims;
   }
 
+  /** The guest of this request: named when a valid session says so, else view-only. */
+  function shareAuthz(
+    request: FastifyRequest,
+    link: typeof shareLinks.$inferSelect,
+    claims = verifyGuestClaims(request.headers.cookie, link.id, deps.cookieSecret),
+  ) {
+    return requireGuestAuthz(deps.db, request, {
+      workspaceId: link.workspaceId,
+      shareLinkId: link.id,
+      guestId: claims?.guestId ?? null,
+    });
+  }
+
+  /** A version of this link, authorized for the guest; anything else answers 404. */
+  async function sharedVersion(
+    request: FastifyRequest,
+    link: typeof shareLinks.$inferSelect,
+    repo: ScopedRepository,
+    versionId: string,
+    action: ResourceAction<"version">,
+  ) {
+    const authz = await shareAuthz(request, link);
+    await authz.authorize({ kind: "version", id: versionId }, action);
+    const [version] = await repo
+      .select()
+      .from(versions)
+      .where(and(eq(versions.id, versionId), isNull(versions.deletedAt)))
+      .limit(1);
+    if (!version) {
+      throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video not found.");
+    }
+    return version;
+  }
+
   return async (app) => {
     // Share entry is limited per IP (route config) and per link, so rotating
     // addresses cannot guess a passcode or flood one link.
@@ -276,32 +296,26 @@ export function createShareLinkRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx);
-
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Permission denied.");
-        }
-
-        const conditions = [eq(shareLinks.workspaceId, ctx.workspaceId)];
-        if (request.query.projectId) {
-          conditions.push(eq(shareLinks.projectId, request.query.projectId));
-        }
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "view_share_links");
+        const { projectId } = request.query;
 
         const links = await repo
           .select()
           .from(shareLinks)
-          .where(and(...conditions))
+          .where(projectId ? eq(shareLinks.projectId, projectId) : undefined)
           .orderBy(desc(shareLinks.createdAt));
+        const policy = await authz.load({
+          shareLinkIds: links.map((l) => l.id),
+          projectIds: projectId ? [projectId] : [],
+        });
 
         return {
+          // Creating a link is decided on the project being listed.
+          ...(projectId
+            ? { _perm: toPerm(authz.allowedActions(policy, { kind: "project", id: projectId })) }
+            : {}),
           shareLinks: links.map((l) => ({
             id: l.id,
             scope: shareScopeWire(l.scopeType),
@@ -317,6 +331,7 @@ export function createShareLinkRoutes(
             revokedAt: l.revokedAt,
             rowVersion: l.rowVersion,
             createdAt: l.createdAt,
+            _perm: toPerm(authz.allowedActions(policy, { kind: "share_link", id: l.id }), l.rowVersion),
           })),
         };
       },
@@ -330,25 +345,33 @@ export function createShareLinkRoutes(
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only agency owners or project managers can create share links.",
-          );
-        }
-
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const userId = actorUserId(authz.actor)!;
         const body = request.body;
+
+        // A folder link without a folder name is a link to the whole project.
+        const scopeType =
+          body.scope === "video" ? "deliverable" : body.folderName ? "folder" : "project";
+        if (scopeType === "deliverable" && !body.assetId) {
+          throw new ApiHttpError(400, "SHARE_SCOPE_INCOMPLETE", "Choose the video to share.");
+        }
+        if (scopeType !== "deliverable" && !body.projectId) {
+          throw new ApiHttpError(400, "SHARE_SCOPE_INCOMPLETE", "Choose the project to share.");
+        }
+        const policy = await authz.authorize(
+          scopeType === "deliverable"
+            ? { kind: "deliverable", id: body.assetId! }
+            : { kind: "project", id: body.projectId! },
+          "share_link_create",
+        );
+        await assertInWorkspace(repo, "asset", body.assetId);
+        await assertInWorkspace(repo, "project", body.projectId);
+
+        const projectId =
+          scopeType === "deliverable"
+            ? policy.deliverables.get(body.assetId!)!.projectId
+            : body.projectId!;
         const rawToken = randomBytes(24).toString("base64url");
         const tokenHash = hashShareToken(rawToken);
         const id = generateId();
@@ -356,32 +379,11 @@ export function createShareLinkRoutes(
           ? hashPasscode(body.passcode, id)
           : null;
 
-        await assertInWorkspace(repo, "asset", body.assetId);
-        await assertInWorkspace(repo, "project", body.projectId);
-
-        // A folder link without a folder name is a link to the whole project.
-        const scopeType =
-          body.scope === "video" ? "deliverable" : body.folderName ? "folder" : "project";
-        let projectId = body.projectId ?? null;
-        if (scopeType === "deliverable") {
-          if (!body.assetId) {
-            throw new ApiHttpError(400, "SHARE_SCOPE_INCOMPLETE", "Choose the video to share.");
-          }
-          const [deliverable] = await repo
-            .select({ projectId: deliverables.projectId })
-            .from(deliverables)
-            .where(eq(deliverables.id, body.assetId))
-            .limit(1);
-          projectId = deliverable!.projectId;
-        } else if (!projectId) {
-          throw new ApiHttpError(400, "SHARE_SCOPE_INCOMPLETE", "Choose the project to share.");
-        }
-
         const [created] = await repo
           .insert(shareLinks)
           .values({
             id,
-            workspaceId: ctx.workspaceId,
+            workspaceId: repo.workspaceId,
             tokenHash,
             scopeType,
             mode: body.mode,
@@ -393,14 +395,14 @@ export function createShareLinkRoutes(
             canComment: body.canComment,
             canApprove: body.canApprove,
             canDownload: body.canDownload,
-            createdById: actor.userId,
+            createdById: userId,
           })
           .returning();
 
         await repo.insert(auditLogs).values({
           id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
+          workspaceId: repo.workspaceId,
+          actorUserId: userId,
           action: "share_link.created",
           targetType: "share_link",
           targetId: id,
@@ -438,29 +440,22 @@ export function createShareLinkRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        // Revoke is on the §5.7 read-only allowlist: the command checks the
-        // workspace status against the share-link machine, not this route.
-        requireWorkspaceMember(ctx);
-
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Permission denied.");
-        }
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const ref = { kind: "share_link", id: request.params.shareLinkId } as const;
+        const policy = await authz.load({ shareLinkIds: [ref.id] });
+        const decision = authorize(policy, ref, "share_link_revoke");
+        // A link in the wrong state goes on to the command, which answers with the
+        // current row (§6.6). Revoking also works in a read-only workspace (§5.7).
+        if (!decision.allow && decision.reason !== "state") assertAllowed(decision);
 
         const shareLink = await shareLinkCommands.revoke(repo, {
-          shareLinkId: request.params.shareLinkId,
+          shareLinkId: ref.id,
           expectedRowVersion: request.body.expectedRowVersion,
-          actor: userActor(actor.userId, resolveActorClasses(ctx)),
-          workspaceStatus: ctx.workspaceStatus,
+          actor: domainActorFor(authz.actor)!,
+          workspaceStatus: policy.workspace.status,
           audit: {
-            actorUserId: actor.userId,
+            actorUserId: actorUserId(authz.actor)!,
             ipAddress: getClientIp(request),
             userAgent: getUserAgent(request),
           },
@@ -487,103 +482,42 @@ export function createShareLinkRoutes(
           deps.cookieSecret,
         );
 
+        const base = {
+          workspaceName: workspace.name,
+          scope: shareScopeWire(link.scopeType),
+          mode: link.mode,
+        };
         if (link.passcodeHash && !guest) {
           return {
+            ...base,
             requiresPasscode: true,
             requiresGuestEntry: true,
-            workspaceName: workspace.name,
-            scope: shareScopeWire(link.scopeType),
-            mode: link.mode,
-            assets: [],
+            deliverables: [],
+            versions: [],
+            comments: [],
           };
         }
 
         const { assets, versions: shared } = await resolveShareAssetsAndVersions(repo, link);
-        const versionIds = shared.map((v) => v.id);
-        const versionById = new Map(shared.map((v) => [v.id, v]));
-
-        const commentRows =
-          versionIds.length > 0
-            ? await repo
-                .select()
-                .from(comments)
-                .where(
-                  and(
-                    eq(comments.workspaceId, link.workspaceId),
-                    inArray(comments.versionId, versionIds),
-                    eq(comments.audience, "client"),
-                    isNull(comments.deletedAt),
-                  ),
-                )
-                .orderBy(asc(comments.frame), asc(comments.createdAt))
-            : [];
-
-        const guestIds = commentRows.flatMap((c) => c.guestIdentityId ?? []);
-        const guests =
-          guestIds.length > 0
-            ? await repo
-                .select({ id: guestIdentities.id, name: guestIdentities.displayName })
-                .from(guestIdentities)
-                .where(inArray(guestIdentities.id, guestIds))
-            : [];
-        const guestNames = new Map(guests.map((g) => [g.id, g.name]));
-
-        // A drawing goes only with a comment the guest can read (Invariant 13).
-        const visibleCommentIds = new Set(commentRows.map((c) => c.id));
-        const annotations =
-          versionIds.length > 0
-            ? (
-                await repo
-                  .select()
-                  .from(videoAnnotations)
-                  .where(
-                    and(
-                      eq(videoAnnotations.workspaceId, link.workspaceId),
-                      inArray(videoAnnotations.versionId, versionIds),
-                    ),
-                  )
-              ).filter((a) => !a.commentId || visibleCommentIds.has(a.commentId))
-            : [];
+        const authz = await shareAuthz(request, link, guest);
+        const media = await externalMedia(
+          authz,
+          {
+            deliverableIds: assets.map((asset) => asset.id),
+            versionIds: shared.map((v) => v.id),
+            withComments: true,
+          },
+          deps.storage,
+        );
 
         return {
+          ...base,
           requiresPasscode: false,
           requiresGuestEntry: !guest,
           guest: guest ? { name: guest.name, email: guest.email } : null,
-          workspaceName: workspace.name,
-          scope: shareScopeWire(link.scopeType),
-          mode: link.mode,
-          canComment: link.mode === "review" && link.canComment,
-          canApprove: link.mode === "review" && link.canApprove,
-          canDownload: link.canDownload,
-          assets: assets.map((asset) => ({
-            id: asset.id,
-            title: asset.name,
-            folderName: asset.folderName,
-            versions: shared
-              .filter((v) => v.deliverableId === asset.id)
-              .map((v) => {
-                const wire = toVersionWire(v);
-                return {
-                  id: wire.id,
-                  versionNumber: wire.versionNumber,
-                  durationMs: wire.durationMs,
-                  fps: wire.fps,
-                  width: wire.width,
-                  height: wire.height,
-                  transcodeStatus: wire.transcodeStatus,
-                };
-              }),
-          })),
-          comments: commentRows.map((c) => {
-            const guestName = c.guestIdentityId ? (guestNames.get(c.guestIdentityId) ?? null) : null;
-            return {
-              ...toCommentWire(c, versionById.get(c.versionId)!, guestName),
-              authorDisplayName: guestName ?? "Studio Team",
-            };
-          }),
-          annotations,
-          // Review is being rebuilt; the field stays so the screen keeps its shape.
-          approvals: [],
+          deliverables: media.deliverables,
+          versions: media.versions,
+          comments: media.comments,
         };
       },
     );
@@ -665,9 +599,8 @@ export function createShareLinkRoutes(
           throw new ApiHttpError(503, "STORAGE_UNAVAILABLE", "Storage not configured.");
         }
 
-        const { versions: shared } = await resolveShareAssetsAndVersions(repo, link);
-        const version = shared.find((v) => v.id === request.params.versionId);
-        if (!version || !version.hlsMasterKey) {
+        const version = await sharedVersion(request, link, repo, request.params.versionId, "view");
+        if (!version.hlsMasterKey) {
           throw new ApiHttpError(404, "HLS_NOT_READY", "HLS preview not available.");
         }
 
@@ -705,11 +638,7 @@ export function createShareLinkRoutes(
           throw new ApiHttpError(503, "STORAGE_UNAVAILABLE", "Storage not configured.");
         }
 
-        const { versions: shared } = await resolveShareAssetsAndVersions(repo, link);
-        const version = shared.find((v) => v.id === request.params.versionId);
-        if (!version) {
-          throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video not found.");
-        }
+        const version = await sharedVersion(request, link, repo, request.params.versionId, "view");
 
         const prefix = buildPreviewPrefix(
           link.workspaceId,
@@ -742,24 +671,11 @@ export function createShareLinkRoutes(
         },
       },
       async (request, reply) => {
-        const { link, workspace, repo } = await resolveActiveShareLink(
-          request.params.token,
-        );
-        if (!isWorkspaceWritable(workspace.status)) {
-          throw new ApiHttpError(403, "WORKSPACE_READ_ONLY", "Workspace is read-only.");
-        }
-        if (!link.canComment) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Comments are disabled on this link.");
-        }
-
+        const { link, repo } = await resolveActiveShareLink(request.params.token);
         const guest = requireGuestSession(request, link.id);
-        const { versions: shared } = await resolveShareAssetsAndVersions(repo, link);
-        const version = shared.find((v) => v.id === request.params.versionId);
-        if (!version) {
-          throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
-        }
+        const version = await sharedVersion(request, link, repo, request.params.versionId, "comment");
 
-        const { comment, annotation, guestName } = await createComment(repo, {
+        const { comment } = await createComment(repo, {
           version,
           author: { kind: "guest", shareLinkId: link.id, email: guest.email, name: guest.name },
           body: request.body.body,
@@ -769,9 +685,14 @@ export function createShareLinkRoutes(
           annotation: request.body.annotation,
         });
 
+        const media = await externalMedia(await shareAuthz(request, link, guest), {
+          deliverableIds: [version.deliverableId],
+          versionIds: [version.id],
+          withComments: true,
+        });
         return reply
           .status(201)
-          .send({ comment: toCommentWire(comment, version, guestName), annotation });
+          .send({ comment: media.comments.find((c) => c.id === comment.id), annotation: null });
       },
     );
 
@@ -799,13 +720,7 @@ export function createShareLinkRoutes(
         if (link.passcodeHash) {
           requireGuestSession(request, link.id);
         }
-        if (!link.canDownload) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Downloads are disabled on this share link.",
-          );
-        }
+        const version = await sharedVersion(request, link, repo, request.params.versionId, "download");
         if (!deps.storage) {
           throw new ApiHttpError(
             503,
@@ -813,17 +728,13 @@ export function createShareLinkRoutes(
             "Object storage is not configured.",
           );
         }
+        const [asset] = await repo
+          .select({ name: deliverables.name })
+          .from(deliverables)
+          .where(eq(deliverables.id, version.deliverableId))
+          .limit(1);
 
-        const { assets, versions: shared } = await resolveShareAssetsAndVersions(repo, link);
-        const version = shared.find((v) => v.id === request.params.versionId);
-        const asset = version
-          ? assets.find((a) => a.id === version.deliverableId)
-          : undefined;
-        if (!version || !asset) {
-          throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video not found.");
-        }
-
-        const safeFileName = `${asset.name.replace(/[^a-zA-Z0-9._-]+/g, "-")}-v${version.versionNumber}.mp4`;
+        const safeFileName = `${asset!.name.replace(/[^a-zA-Z0-9._-]+/g, "-")}-v${version.versionNumber}.mp4`;
         const downloadUrl = await deps.storage.presignGetObject(
           version.originalKey,
           900,

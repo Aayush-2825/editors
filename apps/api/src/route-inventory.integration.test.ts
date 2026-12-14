@@ -25,6 +25,7 @@ vi.mock("@repo/authz", async (importOriginal) => {
 const WORKSPACE = "/api/v1/workspace";
 const SHARE = "/api/v1/share/:token";
 const PLATFORM = "/api/v1/platform";
+const VERSION = `${WORKSPACE}/videos/versions/:versionId`;
 
 const each = (url: string, ...methods: string[]) => methods.map((method) => `${method} ${url}`);
 const AUTH_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
@@ -78,11 +79,39 @@ const PLATFORM_ROUTES = [
   `POST ${PLATFORM}/workspaces/:workspaceId/billing/run-grace-check`,
 ];
 
+/** Answer 410 to everyone and read nothing, until review requests replace them. */
+const GONE = [`POST ${VERSION}/review`];
+
 /**
  * Tenant routes on `authorize`, with a request (as workspace A's owner) that
  * reaches the check. `url` is relative to `/api/v1/workspace`.
  */
 const TENANT: Record<string, { url: string; payload?: object }> = {
+  // Reviews, comments and share links.
+  [`GET ${WORKSPACE}/portal`]: { url: "/portal" },
+  [`GET ${VERSION}`]: { url: "/videos/versions/version-a" },
+  [`GET ${VERSION}/download`]: { url: "/videos/versions/version-a/download" },
+  [`GET ${VERSION}/hls/master.m3u8`]: { url: "/videos/versions/version-a/hls/master.m3u8" },
+  [`GET ${VERSION}/hls/:variantName`]: { url: "/videos/versions/version-a/hls/720p.m3u8" },
+  [`GET ${VERSION}/sprites.vtt`]: { url: "/videos/versions/version-a/sprites.vtt" },
+  [`POST ${VERSION}/comments`]: {
+    url: "/videos/versions/version-a/comments",
+    payload: { body: "note", timestampMs: 0, frameNumber: 0 },
+  },
+  [`PATCH ${VERSION}/visibility`]: {
+    url: "/videos/versions/version-a/visibility",
+    payload: { isClientVisible: false },
+  },
+  [`PATCH ${VERSION}/download-access`]: {
+    url: "/videos/versions/version-a/download-access",
+    payload: { clientDownloadEnabled: true },
+  },
+  [`GET ${WORKSPACE}/share-links`]: { url: "/share-links" },
+  [`POST ${WORKSPACE}/share-links`]: { url: "/share-links", payload: { scope: "video", assetId: "asset-a" } },
+  [`DELETE ${WORKSPACE}/share-links/:shareLinkId`]: {
+    url: "/share-links/link-a",
+    payload: { expectedRowVersion: 0 },
+  },
   [`POST ${WORKSPACE}/billing/invoices`]: { url: "/billing/invoices", payload: {} },
   [`POST ${WORKSPACE}/billing/storage`]: { url: "/billing/storage", payload: { gigabytes: 1 } },
 };
@@ -128,7 +157,6 @@ const PENDING = [
   ...each(`${WORKSPACE}/payouts/requests/:requestId`, "PATCH"),
   ...each(`${WORKSPACE}/payouts/settings`, "PATCH"),
   ...each(`${WORKSPACE}/payouts/summary`, "GET"),
-  ...each(`${WORKSPACE}/portal`, "GET"),
   ...each(`${WORKSPACE}/projects`, "GET", "POST"),
   ...each(`${WORKSPACE}/projects/:projectId`, "GET", "PATCH", "DELETE"),
   ...each(`${WORKSPACE}/projects/:projectId/claim`, "POST"),
@@ -148,8 +176,6 @@ const PENDING = [
   ...each(`${WORKSPACE}/scripts/:scriptId/versions`, "POST"),
   ...each(`${WORKSPACE}/scripts/:scriptId/versions/:versionId/restore`, "POST"),
   ...each(`${WORKSPACE}/search`, "GET"),
-  ...each(`${WORKSPACE}/share-links`, "GET", "POST"),
-  ...each(`${WORKSPACE}/share-links/:shareLinkId`, "DELETE"),
   ...each(`${WORKSPACE}/tasks`, "GET", "POST"),
   ...each(`${WORKSPACE}/tasks/:taskId`, "PATCH", "DELETE"),
   ...each(`${WORKSPACE}/tasks/:taskId/move`, "POST"),
@@ -160,15 +186,7 @@ const PENDING = [
   ...each(`${WORKSPACE}/videos/upload/:reservationId/complete`, "POST"),
   ...each(`${WORKSPACE}/videos/upload/:reservationId/parts`, "POST"),
   ...each(`${WORKSPACE}/videos/upload/initiate`, "POST"),
-  ...each(`${WORKSPACE}/videos/versions/:versionId`, "GET", "DELETE"),
-  ...each(`${WORKSPACE}/videos/versions/:versionId/comments`, "POST"),
-  ...each(`${WORKSPACE}/videos/versions/:versionId/download`, "GET"),
-  ...each(`${WORKSPACE}/videos/versions/:versionId/download-access`, "PATCH"),
-  ...each(`${WORKSPACE}/videos/versions/:versionId/hls/:variantName`, "GET"),
-  ...each(`${WORKSPACE}/videos/versions/:versionId/hls/master.m3u8`, "GET"),
-  ...each(`${WORKSPACE}/videos/versions/:versionId/review`, "POST"),
-  ...each(`${WORKSPACE}/videos/versions/:versionId/sprites.vtt`, "GET"),
-  ...each(`${WORKSPACE}/videos/versions/:versionId/visibility`, "PATCH"),
+  ...each(`${WORKSPACE}/videos/versions/:versionId`, "DELETE"),
   ...each(`${WORKSPACE}/workflow-statuses`, "GET", "POST"),
   ...each(`${WORKSPACE}/workflow-statuses/:statusId`, "PATCH"),
   ...each(`${WORKSPACE}/workload`, "GET"),
@@ -236,7 +254,7 @@ const registered = () =>
 
 describe("route inventory", () => {
   it("lists every route exactly once, and nothing that is gone", () => {
-    const listed = [...PUBLIC, ...SELF, ...PLATFORM_ROUTES, ...Object.keys(TENANT), ...PENDING];
+    const listed = [...PUBLIC, ...SELF, ...GONE, ...PLATFORM_ROUTES, ...Object.keys(TENANT), ...PENDING];
     const found = registered();
     expect({
       unlisted: found.filter((route) => !listed.includes(route)).sort(),
@@ -247,6 +265,11 @@ describe("route inventory", () => {
 
   it.each(Object.entries(TENANT))("%s is stopped by authorize", async (route, request) => {
     expect(await unguarded(route.split(" ")[0]!, request.url, request.payload)).toEqual([]);
+  });
+
+  it.each(GONE)("%s answers 410 and nothing else", async () => {
+    const response = await asOwnerA("POST", "/videos/versions/nope/review", {});
+    expect(response.statusCode).toBe(410);
   });
 
   it("catches a route that never asks authorize", async () => {

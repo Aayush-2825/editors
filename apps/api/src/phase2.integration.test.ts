@@ -1,5 +1,6 @@
 import { createAuth, createRedisClient, type SendAuthEmailFn } from "@repo/auth";
 import {
+  clientProjectAccess,
   clients,
   createDb,
   eq,
@@ -267,6 +268,15 @@ describe("apps/api Phase 2 integration tests (Projects, Workflows & Flat Tasks)"
     });
     expect(otherProjRes.statusCode).toBe(201);
 
+    // A client sees only the projects they are granted.
+    const [reviewerMember] = await dbHandle.db
+      .select({ id: workspaceMembers.id })
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.clientId, clientId));
+    await dbHandle.db
+      .insert(clientProjectAccess)
+      .values({ id: generateId(), workspaceId, clientId, memberId: reviewerMember!.id, projectId: acmeProjectId });
+
     // 3. Fetch auto-seeded workflow statuses
     const statusRes = await app.inject({
       method: "GET",
@@ -426,8 +436,8 @@ describe("apps/api Phase 2 integration tests (Projects, Workflows & Flat Tasks)"
       deliverables: Array<Record<string, unknown>>;
     };
     expect(portalBody.projects.map((p) => p.name)).toEqual(["Acme Launch Film"]);
-    expect(portalBody.deliverables).toHaveLength(3);
-    expect(portalBody.deliverables[0]).not.toHaveProperty("assigneeId");
-    expect(portalBody.deliverables[0]).not.toHaveProperty("assigneeName");
+    // Tasks are studio work: nothing of them reaches the portal.
+    expect(portalBody.deliverables).toEqual([]);
+    expect(portalRes.body).not.toContain(targetTaskId);
   });
 });
