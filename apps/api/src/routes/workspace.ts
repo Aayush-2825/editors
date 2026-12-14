@@ -419,30 +419,34 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         // Cancelling takes what sending that invitation would (§5.6).
         if (PRIVILEGED_ROLES.has(existing.role)) authz.assert(policy, ref, "grant_privileged_role");
 
-        const [updated] = await repo
-          .update(invitations)
-          .set({ status: "canceled" })
-          .where(
-            and(
-              eq(invitations.id, existing.id),
-              eq(invitations.workspaceId, workspaceId),
-            ),
-          )
-          .returning();
+        const updated = await repo.transaction(async (tx) => {
+          const [canceled] = await tx
+            .update(invitations)
+            .set({ status: "canceled" })
+            .where(
+              and(
+                eq(invitations.id, existing.id),
+                eq(invitations.workspaceId, workspaceId),
+              ),
+            )
+            .returning();
 
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: workspaceId,
-          actorUserId: actorUserId(authz.actor),
-          action: "member.invitation_canceled",
-          targetType: "invitation",
-          targetId: existing.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            email: existing.email,
-            previousStatus: existing.status,
-          },
+          await tx.insert(auditLogs).values({
+            id: generateId(),
+            workspaceId: workspaceId,
+            actorUserId: actorUserId(authz.actor),
+            action: "member.invitation_canceled",
+            targetType: "invitation",
+            targetId: existing.id,
+            ipAddress: getClientIp(request),
+            userAgent: getUserAgent(request),
+            metadata: {
+              email: existing.email,
+              previousStatus: existing.status,
+            },
+          });
+
+          return canceled;
         });
 
         return { invitation: updated };
@@ -728,29 +732,33 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         await authz.authorize({ kind: "workspace", id: workspaceId }, "manage_team");
 
         const clientId = generateId();
-        const [created] = await repo
-          .insert(clients)
-          .values({
-            id: clientId,
-            workspaceId: workspaceId,
-            name: request.body.name,
-            company: request.body.company ?? null,
-            contactEmail: request.body.contactEmail ?? null,
-          })
-          .returning();
+        const created = await repo.transaction(async (tx) => {
+          const [client] = await tx
+            .insert(clients)
+            .values({
+              id: clientId,
+              workspaceId: workspaceId,
+              name: request.body.name,
+              company: request.body.company ?? null,
+              contactEmail: request.body.contactEmail ?? null,
+            })
+            .returning();
 
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: workspaceId,
-          actorUserId: actorUserId(authz.actor),
-          action: "client.created",
-          targetType: "client",
-          targetId: clientId,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            name: request.body.name,
-          },
+          await tx.insert(auditLogs).values({
+            id: generateId(),
+            workspaceId: workspaceId,
+            actorUserId: actorUserId(authz.actor),
+            action: "client.created",
+            targetType: "client",
+            targetId: clientId,
+            ipAddress: getClientIp(request),
+            userAgent: getUserAgent(request),
+            metadata: {
+              name: request.body.name,
+            },
+          });
+
+          return client;
         });
 
         return reply.status(201).send({ client: created });

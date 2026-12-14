@@ -163,6 +163,8 @@ describe("one refusal per route", () => {
     // Someone else's notification does not exist for the caller.
     ["pm", "POST", "/notifications/notification-a/read", 404],
     ["client", "GET", "/activity", 403],
+    ["editor", "GET", "/activity", 403],
+    ["scriptwriter", "GET", "/activity", 403],
     ["client", "GET", "/dashboard/layout", 403],
     ["client", "PUT", "/dashboard/layout", 403, () => LAYOUT],
     ["editor", "GET", "/members", 403],

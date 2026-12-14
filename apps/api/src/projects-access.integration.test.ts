@@ -150,13 +150,17 @@ describe("lists hold what the caller may view", () => {
   });
 
   it("board, counts and export are scoped the same way", async () => {
-    const board = (await as("tasked", "GET", "/tasks/kanban")).json() as {
+    const kanban = await as("tasked", "GET", "/tasks/kanban");
+    expect(kanban.statusCode, kanban.body).toBe(200);
+    const board = kanban.json() as {
       columns: Record<string, { tasks: { id: string }[]; totalCount: number }>;
     };
     expect(Object.values(board.columns).flatMap((c) => c.tasks.map((t) => t.id))).toEqual(["task-mine"]);
     expect(Object.values(board.columns).reduce((sum, c) => sum + c.totalCount, 0)).toBe(1);
 
-    const list = (await as("tasked", "GET", "/projects")).json() as { projects: { totalTasks: number }[] };
+    const projectList = await as("tasked", "GET", "/projects");
+    expect(projectList.statusCode, projectList.body).toBe(200);
+    const list = projectList.json() as { projects: { totalTasks: number }[] };
     expect(list.projects.map((p) => p.totalTasks)).toEqual([1]);
 
     const csv = await as("tasked", "GET", "/tasks/export.csv");
@@ -168,10 +172,11 @@ describe("lists hold what the caller may view", () => {
   });
 
   it("a task alone shows only the folders of that task's videos", async () => {
-    const names = async (who: Who) =>
-      ((await as(who, "GET", "/projects/project-a/folders")).json() as { folders: { name: string }[] }).folders.map(
-        (f) => f.name,
-      );
+    const names = async (who: Who) => {
+      const response = await as(who, "GET", "/projects/project-a/folders");
+      expect(response.statusCode, response.body).toBe(200);
+      return (response.json() as { folders: { name: string }[] }).folders.map((f) => f.name);
+    };
     expect(await names("tasked")).toEqual(["Selects"]);
     expect((await names("editor")).length).toBeGreaterThan(1);
   });
@@ -368,6 +373,7 @@ describe("per-folder assignment (deferred)", () => {
       folderName: "Selects",
     });
     const list = await as("pm", "GET", "/projects/project-other/members");
+    expect(list.statusCode, list.body).toBe(200);
     const member = (list.json() as { members: { id: string; isAssignedToProject: boolean }[] }).members.find(
       (m) => m.id === "m-outsider",
     );
