@@ -364,7 +364,11 @@ interface VerificationContext {
  * same tables without `authorize`, workspace status or our audit rows, so they
  * answer 404 over HTTP. `delete` has no route of ours: nothing may call it.
  * `accept-invitation` is replaced too: ours also refuses a read-only or
- * suspended workspace. Sign-in and sign-out flows stay.
+ * suspended workspace. `leave` and `reject-invitation` change membership with no
+ * audit row, epoch bump or socket eviction. `list`, `set-active` and
+ * `list-user-invitations` return workspace billing fields and invitation
+ * internals to any member. The web app calls none of these. Sign-in and sign-out
+ * flows stay.
  */
 export const DISABLED_AUTH_PATHS = [
   "/organization/create",
@@ -382,6 +386,11 @@ export const DISABLED_AUTH_PATHS = [
   "/organization/get-organization",
   "/organization/get-active-member",
   "/organization/get-active-member-role",
+  "/organization/leave",
+  "/organization/reject-invitation",
+  "/organization/list",
+  "/organization/set-active",
+  "/organization/list-user-invitations",
 ] as const;
 
 export function createAuth(options: CreateAuthOptions) {
@@ -696,10 +705,12 @@ export function createAuth(options: CreateAuthOptions) {
                 type: "string",
                 required: false,
                 defaultValue: "in_house",
+                input: false,
               },
               clientId: {
                 type: "string",
                 required: false,
+                input: false,
               },
             },
           },
@@ -713,14 +724,17 @@ export function createAuth(options: CreateAuthOptions) {
                 type: "string",
                 required: false,
                 defaultValue: "in_house",
+                input: false,
               },
               clientId: {
                 type: "string",
                 required: false,
+                input: false,
               },
               projectIds: {
                 type: "string[]",
                 required: false,
+                input: false,
               },
             },
           },

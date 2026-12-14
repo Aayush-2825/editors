@@ -96,13 +96,6 @@ const READS: Record<string, () => Read> = {
     path: "/refresh-token",
     payload: { accountId: ownerAccountId, userId: ownerId },
   }),
-  "organization/list": () => ({ method: "GET", path: "/organization/list" }),
-  "organization/list-user-invitations": () => ({ method: "GET", path: "/organization/list-user-invitations" }),
-  "organization/list-user-invitations?email": () => ({
-    method: "GET",
-    path: "/organization/list-user-invitations?email=invitee@a.test",
-  }),
-  "organization/set-active": () => ({ method: "POST", path: "/organization/set-active", payload: { organizationId: "a" } }),
   "organization/has-permission": () => ({
     method: "POST",
     path: "/organization/has-permission",
@@ -142,12 +135,6 @@ describe("kept endpoints return the caller's own data", () => {
 
   it("the reads really answer", async () => {
     expect((await call("editor", READS["get-session"]!())).body).toContain("editor@starship.test");
-    expect((await call("editor", READS["organization/list"]!())).body).toContain("studio-a");
-    expect((await call("invitee", READS["organization/list-user-invitations"]!())).body).toContain("invite-mine");
-    expect((await call("editor", READS["organization/set-active"]!())).body).toContain("studio-a");
-    // A client is not a member of another workspace.
-    const other = await call("client", { method: "POST", path: "/organization/set-active", payload: { organizationId: "b" } });
-    expect(other.statusCode).toBe(403);
   });
 
   it.each(["account-info", "get-access-token", "refresh-token"])(
@@ -170,12 +157,5 @@ describe("kept endpoints return the caller's own data", () => {
     expect(response.statusCode, response.body).toBe(200);
     expect(decodeURIComponent(response.body)).toContain("client@starship.test");
     expectOwnDataOnly("client", decodeURIComponent(response.body));
-  });
-
-  /** It returns the member it removed; run last, it ends the editor's membership. */
-  it("organization/leave answers about the caller only", async () => {
-    const response = await call("editor", { method: "POST", path: "/organization/leave", payload: { organizationId: "a" } });
-    expect(response.statusCode, response.body).toBe(200);
-    expectOwnDataOnly("editor", response.body);
   });
 });
