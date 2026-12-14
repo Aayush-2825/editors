@@ -411,13 +411,13 @@ describe("apps/api Invitation role & security integration tests", () => {
       .where(eq(users.email, email));
     expect(row?.verified).toBe(false);
 
-    // Better Auth's own accept endpoint is mounted too.
+    // Better Auth's own accept endpoint is off.
     const ownAccept = await postAuth(
       "/organization/accept-invitation",
       { invitationId },
       squatterCookie,
     );
-    expect(ownAccept.statusCode).toBe(403);
+    expect(ownAccept.statusCode).toBe(404);
     expect(await membershipsOf(email)).toHaveLength(0);
   });
 

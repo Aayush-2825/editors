@@ -363,13 +363,15 @@ interface VerificationContext {
  * Better Auth endpoints our own routes replace (§5.6). They write and read the
  * same tables without `authorize`, workspace status or our audit rows, so they
  * answer 404 over HTTP. `delete` has no route of ours: nothing may call it.
- * `accept-invitation` and every sign-in and sign-out flow stay.
+ * `accept-invitation` is replaced too: ours also refuses a read-only or
+ * suspended workspace. Sign-in and sign-out flows stay.
  */
 export const DISABLED_AUTH_PATHS = [
   "/organization/create",
   "/organization/update",
   "/organization/delete",
   "/organization/invite-member",
+  "/organization/accept-invitation",
   "/organization/cancel-invitation",
   "/organization/get-invitation",
   "/organization/list-invitations",

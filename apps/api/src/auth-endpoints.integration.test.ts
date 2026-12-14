@@ -31,7 +31,6 @@ const KEPT = [
   "/list-sessions",
   "/magic-link/verify",
   "/ok",
-  "/organization/accept-invitation",
   "/organization/check-slug",
   "/organization/has-permission",
   "/organization/leave",
@@ -124,6 +123,7 @@ const BLOCKED: Record<(typeof DISABLED_AUTH_PATHS)[number], { method: "GET" | "P
     method: "POST",
     input: { organizationId: "a", email: "new@starship.test", role: "editor" },
   },
+  "/organization/accept-invitation": { method: "POST", input: { invitationId: "invite-a" } },
   "/organization/cancel-invitation": { method: "POST", input: { invitationId: "invite-a" } },
   "/organization/get-invitation": { method: "GET", input: { id: "invite-a" } },
   "/organization/list-invitations": { method: "GET", input: { organizationId: "a" } },
@@ -204,18 +204,83 @@ describe("the app's own routes still work", () => {
     expect((await workspaceCall("PATCH", "/members/m-editor/role", { role: "scriptwriter" })).statusCode).toBe(200);
     expect((await workspaceCall("DELETE", "/members/m-editor")).statusCode).toBe(200);
   });
+});
 
-  it("an invited person can accept", async () => {
-    await workspaceCall("POST", "/invitations", { email: "joiner@starship.test", role: "editor" });
-    const [invitation] = await handle.db.select().from(invitations).where(eq(invitations.email, "joiner@starship.test"));
-    const { email, id } = await addUser("joiner");
-    const accepted = await app.inject({
-      method: "POST",
-      url: `/api/v1/invitations/${invitation!.id}/accept`,
-      headers: { ...HEADERS, cookie: await signIn(email) },
+/** Our accept route is the only one; the library's answers 404 even to the invitee. */
+describe("accepting an invitation", () => {
+  let next = 0;
+
+  /** A pending invitation and a signed-in account for its address. */
+  async function invited(verified = true) {
+    const who = `guest${++next}`;
+    const [owner] = await handle.db.select().from(users).where(eq(users.email, "maya@starship.test"));
+    await handle.db.insert(invitations).values({
+      id: `invite-${who}`,
+      workspaceId: "a",
+      email: `${who}@starship.test`,
+      role: "editor",
+      inviterId: owner!.id,
+      expiresAt: new Date(Date.now() + 86_400_000),
     });
-    expect(accepted.statusCode, accepted.body).toBe(200);
-    const members = await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.userId, id));
-    expect(members).toHaveLength(1);
+    const { email, id } = await addUser(who);
+    const cookie = await signIn(email);
+    if (!verified) await handle.db.update(users).set({ emailVerified: false }).where(eq(users.id, id));
+    return { id, cookie, invitation: `invite-${who}` };
+  }
+
+  const accept = (invitation: string, cookie: string) =>
+    app.inject({
+      method: "POST",
+      url: `/api/v1/invitations/${invitation}/accept`,
+      headers: { ...HEADERS, cookie },
+    });
+
+  async function expectNotJoined(userId: string, invitation: string) {
+    expect(await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.userId, userId))).toEqual([]);
+    const [row] = await handle.db.select().from(invitations).where(eq(invitations.id, invitation));
+    expect(row!.status).toBe("pending");
+  }
+
+  it("a verified invited user joins", async () => {
+    const { id, cookie, invitation } = await invited();
+    const response = await accept(invitation, cookie);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.userId, id))).toHaveLength(1);
+  });
+
+  it("an unverified account cannot accept", async () => {
+    const { id, cookie, invitation } = await invited(false);
+    expect((await accept(invitation, cookie)).statusCode).toBe(403);
+    await expectNotJoined(id, invitation);
+  });
+
+  it.each(["read_only", "suspended"] as const)("a %s workspace refuses acceptance", async (status) => {
+    const { id, cookie, invitation } = await invited();
+    await handle.db.update(workspaces).set({ status }).where(eq(workspaces.id, "a"));
+    try {
+      expect((await accept(invitation, cookie)).statusCode).toBe(403);
+      await expectNotJoined(id, invitation);
+    } finally {
+      await handle.db.update(workspaces).set({ status: "active" }).where(eq(workspaces.id, "a"));
+    }
+  });
+
+  it("a user cannot accept an invitation addressed to someone else", async () => {
+    const theirs = await invited();
+    const me = await invited();
+    expect((await accept(theirs.invitation, me.cookie)).statusCode).toBe(403);
+    await expectNotJoined(me.id, theirs.invitation);
+  });
+
+  it("the invitee cannot use the library's endpoint", async () => {
+    const { id, cookie, invitation } = await invited();
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/auth/organization/accept-invitation",
+      headers: { ...HEADERS, cookie },
+      payload: { invitationId: invitation },
+    });
+    expect(response.statusCode).toBe(404);
+    await expectNotJoined(id, invitation);
   });
 });
