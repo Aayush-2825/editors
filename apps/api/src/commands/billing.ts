@@ -23,6 +23,7 @@ import {
   type ScopedRepository,
 } from "@repo/db";
 import { BYTES_PER_GB_DECIMAL, GRACE_PERIOD_DAYS, type BillingProviderName } from "@repo/shared";
+import { buildWorkspaceAppUrl, type DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import type { Complete } from "../lib/idempotency.js";
 import type { NotificationService } from "../services/notifications.js";
@@ -59,7 +60,8 @@ export interface NewInvoice {
   readonly currency: string;
   readonly provider: BillingProviderName;
   readonly dueAt?: string;
-  readonly appUrl: string;
+  /** The provider returns the payer to this workspace's billing page. */
+  readonly domainConfig: Pick<DomainConfig, "appUrl" | "rootDomain">;
   readonly audit: AuditSource;
   readonly metadata?: Record<string, unknown>;
   /** A storage purchase: the GB the invoice buys. */
@@ -75,19 +77,20 @@ export const OPEN_STORAGE_INVOICE_LIMIT = 3;
  */
 export async function createInvoice(repo: ScopedRepository, input: NewInvoice, complete: Complete) {
   const [workspace] = await repo
-    .select({ name: workspaces.name })
+    .select({ name: workspaces.name, slug: workspaces.slug })
     .from(workspaces)
     .where(eq(workspaces.id, repo.workspaceId))
     .limit(1);
   if (!workspace) throw new ApiHttpError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
 
+  const billingPage = `${buildWorkspaceAppUrl(workspace.slug, input.domainConfig)}/billing`;
   const session = await getBillingProvider(input.provider).createCheckoutSession({
     workspaceId: repo.workspaceId,
     workspaceName: workspace.name,
     amountCents: input.amountCents,
     currency: input.currency,
-    successUrl: `${input.appUrl}/billing`,
-    cancelUrl: `${input.appUrl}/billing`,
+    successUrl: billingPage,
+    cancelUrl: billingPage,
   });
 
   return repo.transaction(async (tx) => {

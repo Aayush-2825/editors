@@ -100,6 +100,15 @@ describe("owner plan payment", () => {
   });
 });
 
+describe("checkout return link", () => {
+  it("goes back to the workspace's own host, not the root domain", async () => {
+    const response = await pay({ provider: "manual" });
+    expect((response.json() as { checkoutUrl: string }).checkoutUrl).toBe(
+      "http://studio-a.localhost:3000/billing",
+    );
+  });
+});
+
 describe("listing invoices", () => {
   const list = () =>
     app.inject({

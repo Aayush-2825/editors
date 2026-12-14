@@ -219,7 +219,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
               amountCents,
               currency,
               provider: request.body.provider,
-              appUrl: deps.domainConfig.appUrl,
+              domainConfig: deps.domainConfig,
               audit: {
                 actorUserId: userId,
                 ipAddress: getClientIp(request),
@@ -253,7 +253,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
               currency,
               provider,
               storageGb: gigabytes,
-              appUrl: deps.domainConfig.appUrl,
+              domainConfig: deps.domainConfig,
               audit: {
                 actorUserId: userId,
                 ipAddress: getClientIp(request),
