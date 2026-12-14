@@ -6,6 +6,7 @@
 import {
   clientProjectAccess,
   deliverables,
+  editorLedgerEntries,
   eq,
   generateId,
   projectFolders,
@@ -124,8 +125,11 @@ const taskIds = async (who: Who, query = "") => {
   expect(response.statusCode, response.body).toBe(200);
   return (response.json() as { tasks: { id: string }[] }).tasks.map((t) => t.id).sort();
 };
-const projectIds = async (who: Who) =>
-  ((await as(who, "GET", "/projects")).json() as { projects: { id: string }[] }).projects.map((p) => p.id).sort();
+const projectIds = async (who: Who) => {
+  const response = await as(who, "GET", "/projects");
+  expect(response.statusCode, response.body).toBe(200);
+  return (response.json() as { projects: { id: string }[] }).projects.map((p) => p.id).sort();
+};
 
 describe("lists hold what the caller may view", () => {
   const all = ["task-a", "task-mine", "task-other"];
@@ -313,6 +317,28 @@ describe("deleting a project with finished work", () => {
     expect(await handle.db.select().from(deliverables).where(eq(deliverables.projectId, id))).toHaveLength(1);
   });
 
+  it.each(["project", "task"] as const)("is refused for a ledger entry on the %s alone", async (scope) => {
+    const id = await projectWith({ status: "draft" });
+    await handle.db.insert(tasks).values({ id: `task-${id}`, workspaceId: "a", projectId: id, statusId: backlog, title: id });
+    await handle.db.insert(editorLedgerEntries).values({
+      id: `entry-${id}`,
+      workspaceId: "a",
+      editorUserId: userIds.editor,
+      entryType: "earning",
+      accrualMode: "per_task",
+      amountCents: 500,
+      note: "Task earning",
+      ...(scope === "project" ? { projectId: id } : { taskId: `task-${id}` }),
+    });
+    const response = await as("owner", "DELETE", `/projects/${id}`);
+    expect(response.statusCode, response.body).toBe(409);
+    expect(response.json()).toMatchObject({ code: "PROJECT_HAS_LEDGER_ENTRIES" });
+    expect(await exists(id)).toBe(true);
+    const [entry] = await handle.db.select().from(editorLedgerEntries).where(eq(editorLedgerEntries.id, `entry-${id}`));
+    expect(entry).toMatchObject({ deliverableId: null, reviewRequestId: null });
+    expect(scope === "project" ? entry!.projectId : entry!.taskId).not.toBeNull();
+  });
+
   it("is allowed while its videos are drafts", async () => {
     const id = await projectWith({ status: "draft" });
     expect(await status("pm", "DELETE", `/projects/${id}`)).toBe(200);
@@ -355,16 +381,20 @@ describe("per-folder assignment (deferred)", () => {
 describe("_perm", () => {
   type Perm = { actions: string[] };
   it("says what each caller may do", async () => {
+    const read = async <T>(who: Who, url: string) => {
+      const response = await as(who, "GET", url);
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json() as T;
+    };
     const tasksFor = async (who: Who) =>
-      ((await as(who, "GET", "/tasks")).json() as { tasks: { id: string; _perm: Perm }[] }).tasks.find(
-        (t) => t.id === "task-mine",
-      )!._perm.actions;
+      (await read<{ tasks: { id: string; _perm: Perm }[] }>(who, "/tasks")).tasks.find((t) => t.id === "task-mine")!
+        ._perm.actions;
     expect(await tasksFor("pm")).toEqual(expect.arrayContaining(["update", "delete", "assign"]));
     expect(await tasksFor("tasked")).toEqual(expect.arrayContaining(["update", "delete"]));
     expect(await tasksFor("tasked")).not.toContain("assign");
 
-    const project = async (who: Who) =>
-      (await as(who, "GET", "/projects/project-a")).json() as { project: { _perm: Perm }; _perm: Perm };
+    const project = (who: Who) =>
+      read<{ project: { _perm: Perm }; _perm: Perm }>(who, "/projects/project-a");
     expect((await project("pm")).project._perm.actions).toEqual(
       expect.arrayContaining(["create_task", "assign", "manage_access"]),
     );
