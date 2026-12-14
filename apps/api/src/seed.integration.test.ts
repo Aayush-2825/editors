@@ -18,6 +18,13 @@ import {
   workspaces,
   type DbClientHandle,
   type TestDatabase,
+  comments,
+  editorLedgerEntries,
+  guestIdentities,
+  reviewDecisions,
+  reviewRequestReviewers,
+  reviewRequests,
+  shareLinks,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SEED_USERS, SEED_WORKSPACE } from "./scripts/seed-data.js";
@@ -81,7 +88,7 @@ describe("db:seed", () => {
     return { seedDeps, uploads, jobs };
   }
 
-  it("creates the demo workspace with five users, one project and a two-version deliverable", async () => {
+  it("creates the demo workspace with five users, one project and two deliverables", async () => {
     const { seedDeps, uploads, jobs } = deps("demo");
     const result = await runSeed(seedDeps);
     expect(result.created).toBe(true);
@@ -94,7 +101,7 @@ describe("db:seed", () => {
     expect(await count(handle, projectMemberAssignments)).toBe(3);
     expect(await count(handle, clientProjectAccess)).toBe(1);
     expect(await count(handle, tasks)).toBe(2);
-    expect(await count(handle, deliverables)).toBe(1);
+    expect(await count(handle, deliverables)).toBe(2);
     expect(await count(handle, workflowStatuses)).toBeGreaterThan(0);
 
     const members = await handle.db
@@ -114,21 +121,33 @@ describe("db:seed", () => {
     expect(grant?.projectName).toBe("Spring Launch");
 
     const versions = await handle.db
-      .select()
+      .select({
+        id: versionsTable.id,
+        deliverable: deliverables.name,
+        number: versionsTable.versionNumber,
+        processing: versionsTable.processingStatus,
+        originalKey: versionsTable.originalKey,
+      })
       .from(versionsTable)
-      .orderBy(versionsTable.versionNumber);
-    expect(versions.map((v) => v.versionNumber)).toEqual([1, 2]);
-    expect(new Set(versions.map((v) => v.deliverableId)).size).toBe(1);
-    expect(versions.every((v) => v.processingStatus === "processing" && !v.isClientVisible)).toBe(true);
+      .innerJoin(deliverables, eq(deliverables.id, versionsTable.deliverableId))
+      .orderBy(deliverables.name, versionsTable.versionNumber);
+    expect(versions.map((v) => [v.deliverable, v.number])).toEqual([
+      ["Hero film 60s", 1],
+      ["Hero film 60s", 2],
+      ["Reel 1 – 9:16", 1],
+    ]);
+    // Left for the worker to finish.
+    expect(versions.every((v) => v.processing === "processing")).toBe(true);
     expect(uploads).toEqual(versions.map((v) => v.originalKey));
     expect(jobs.map((j) => j.versionId)).toEqual(versions.map((v) => v.id));
     expect(jobs.every((j) => j.workspaceId === result.workspaceId)).toBe(true);
+    expect(result.versionIds).toEqual(versions.map((v) => v.id));
 
     const [audit] = await handle.db
       .select()
       .from(auditLogs)
       .where(eq(auditLogs.action, "seed.completed"));
-    expect(audit?.metadata).toMatchObject({ profile: "demo", users: 5, versions: 2 });
+    expect(audit?.metadata).toMatchObject({ profile: "demo", users: 5, versions: 3 });
   }, 60_000);
 
   it("uses realistic copy with no placeholder words", async () => {
@@ -139,9 +158,105 @@ describe("db:seed", () => {
       ...(await handle.db.select({ name: projects.name, d: projects.description }).from(projects)),
       ...(await handle.db.select({ t: tasks.title, d: tasks.description }).from(tasks)),
       ...(await handle.db.select({ t: deliverables.name }).from(deliverables)),
+      ...(await handle.db.select({ t: comments.plainText }).from(comments)),
+      ...(await handle.db.select({ t: reviewDecisions.reason }).from(reviewDecisions)),
+      ...(await handle.db.select({ t: guestIdentities.displayName }).from(guestIdentities)),
+      ...(await handle.db.select({ t: shareLinks.label }).from(shareLinks)),
     ];
     const offending = rows.flatMap(seededStrings).filter((s) => PLACEHOLDER_WORDS.test(s));
     expect(offending).toEqual([]);
+  });
+
+  it("leaves the hero film with a closed, approved review history", async () => {
+    const userId = async (email: string) =>
+      (await handle.db.select({ id: users.id }).from(users).where(eq(users.email, email)))[0]!.id;
+    const [pm, editor, client] = await Promise.all(
+      ["daniel", "priya", "sofia"].map((name) => userId(`${name}@starship.test`)),
+    );
+
+    const [hero] = await handle.db
+      .select()
+      .from(deliverables)
+      .where(eq(deliverables.name, "Hero film 60s"));
+    const [v1, v2] = await handle.db
+      .select()
+      .from(versionsTable)
+      .where(eq(versionsTable.deliverableId, hero!.id))
+      .orderBy(versionsTable.versionNumber);
+    expect(hero).toMatchObject({
+      status: "approved",
+      currentVersionId: v2!.id,
+      payableEditorId: editor,
+      deliveredAt: null,
+    });
+    expect(v1).toMatchObject({ reviewStatus: "superseded", isClientVisible: false });
+    expect(v2).toMatchObject({ reviewStatus: "approved", isClientVisible: true });
+
+    const requests = await handle.db.select().from(reviewRequests).orderBy(reviewRequests.createdAt);
+    expect(
+      requests.map((r) => [r.versionId, r.stage, r.isFinal, r.statusBefore, r.status]),
+    ).toEqual([
+      [v1!.id, "internal", false, "draft", "changes_requested"],
+      [v2!.id, "internal", false, "draft", "approved"],
+      [v2!.id, "client", true, "internal_approved", "approved"],
+    ]);
+    expect(requests.every((r) => r.closedAt !== null)).toBe(true);
+
+    const decisions = await handle.db
+      .select()
+      .from(reviewDecisions)
+      .orderBy(reviewDecisions.createdAt);
+    expect(decisions.map((d) => [d.decision, d.decidedByKind, d.decidedById])).toEqual([
+      ["request_changes", "member", pm],
+      ["approve", "member", pm],
+      ["approve", "client", client],
+    ]);
+
+    // Invariant 6: the uploader never reviews their own version.
+    const seats = await handle.db.select().from(reviewRequestReviewers);
+    expect(seats.map((s) => s.userId)).not.toContain(editor);
+    const onClientRequest = seats.filter((s) => s.requestId === requests[2]!.id);
+    expect(new Map(onClientRequest.map((s) => [s.userId ?? s.guestEmail, s.state]))).toEqual(
+      new Map([
+        [client, "approved"],
+        ["owen@nimbusfoods.test", "pending"],
+      ]),
+    );
+
+    const [guest] = await handle.db.select().from(guestIdentities);
+    expect(guest).toMatchObject({ email: "owen@nimbusfoods.test" });
+    expect(guest!.verifiedAt).not.toBeNull();
+
+    const notes = await handle.db.select().from(comments).orderBy(comments.createdAt);
+    expect(notes.map((c) => [c.versionId, c.audience, c.authorUserId ?? c.guestIdentityId])).toEqual(
+      [
+        [v1!.id, "internal", pm],
+        [v1!.id, "internal", editor],
+        [v2!.id, "client", guest!.id],
+        [v2!.id, "client", client],
+      ],
+    );
+    expect(notes[1]!.parentId).toBe(notes[0]!.id);
+    expect(notes[0]!.frame).toBe(40);
+
+    expect(await count(handle, editorLedgerEntries)).toBe(0);
+  });
+
+  it("leaves the reel as a draft that nobody has been asked to review", async () => {
+    const [reel] = await handle.db
+      .select()
+      .from(deliverables)
+      .where(eq(deliverables.name, "Reel 1 – 9:16"));
+    const [version, ...others] = await handle.db
+      .select()
+      .from(versionsTable)
+      .where(eq(versionsTable.deliverableId, reel!.id));
+    expect(others).toEqual([]);
+    expect(reel).toMatchObject({ status: "draft", currentVersionId: version!.id });
+    expect(version).toMatchObject({ reviewStatus: "draft", isClientVisible: false });
+    expect(
+      await handle.db.$count(reviewRequests, eq(reviewRequests.deliverableId, reel!.id)),
+    ).toBe(0);
   });
 
   it("is a no-op on a second run", async () => {
@@ -151,7 +266,7 @@ describe("db:seed", () => {
     expect(uploads).toEqual([]);
     expect(jobs).toEqual([]);
     expect(await count(handle, users)).toBe(5);
-    expect(await count(handle, versionsTable)).toBe(2);
+    expect(await count(handle, versionsTable)).toBe(3);
   });
 
   it("e2e profile seeds workspace, users and project only", async () => {
