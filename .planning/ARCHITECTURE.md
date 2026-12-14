@@ -251,6 +251,8 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 | project · `create_task`, `create_folder` | staff | editors and scriptwriters need project membership, not only a task |
 | task · `update` | staff who see it | status changes are still domain commands |
 | task · `delete` | staff who see it | approved, delivered and archived: owner, PM |
+| version · `comment_client` | owner, PM, client; guest if the link allows | a new top-level comment the client can read (D9) |
+| any · guest without a name | view and download only | a link without a passcode, before the guest form |
 | deliverable · `update` | staff who see it | `state` when archived |
 | deliverable · `upload_client_visible` | owner, PM | sharing at upload time is a visibility change (§5.5 #2) |
 | version · `set_download_access` | owner, PM | |
@@ -321,7 +323,7 @@ type Perm<A extends string> = {
   "reviewStatus": "in_review",
   "openRequest": { "id": "rr_…", "stage": "internal", "rule": "any", "isFinal": false, "dueAt": "…",
                    "reviewers": [{ "kind": "user", "name": "Priya", "role": "project_manager", "state": "pending" }] },
-  "_perm": { "actions": ["view","download","comment","comment_internal","resolve","set_client_visible",
+  "_perm": { "actions": ["view","download","comment","comment_internal","comment_client","resolve","set_client_visible",
                          "cancel_request","amend_reviewers","approve","request_changes","set_download_access"],
              "denied": { "request_review_internal": "state", "request_review_client": "state",
                          "delete_version": "state" },

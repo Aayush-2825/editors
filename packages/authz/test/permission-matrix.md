@@ -17,6 +17,7 @@ The actor holds a pending seat on the open internal request and did not upload t
 | download | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | link_permission → 403 FORBIDDEN |
 | comment | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | comment_internal | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| comment_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | ✅ |
 | resolve | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | set_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | set_download_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
@@ -395,6 +396,7 @@ As the first table, with the workspace in `read_only` (§5.7).
 | download | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | link_permission → 403 FORBIDDEN |
 | comment | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN |
 | comment_internal | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| comment_client | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN |
 | resolve | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | set_client_visible | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | set_download_access | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |

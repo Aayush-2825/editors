@@ -36,6 +36,8 @@ export interface GuestActor {
   /** Lowercase, as stored in `guest_identities.email`. */
   readonly email: string;
   readonly emailVerified: boolean;
+  /** Has the link but has not entered a name: view-only. */
+  readonly anonymous?: boolean;
 }
 
 /**

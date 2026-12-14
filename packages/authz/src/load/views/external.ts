@@ -66,6 +66,7 @@ function externalViews(audience: "client" | "guest") {
         id: row.id,
         projectId: row.projectId,
         name: row.name,
+        folderName: row.folderName,
         status,
         deliveredAt: iso(row.deliveredAt),
         versionCount: shown.length,
@@ -76,7 +77,13 @@ function externalViews(audience: "client" | "guest") {
       };
     },
 
-    version(ctx: PolicyContext, data: ViewData, id: string): ClientVersionView | null {
+    /** `posterUrls` holds signed URLs by version id; the caller signs them. */
+    version(
+      ctx: PolicyContext,
+      data: ViewData,
+      id: string,
+      posterUrls?: ReadonlyMap<string, string>,
+    ): ClientVersionView | null {
       const row = visible(ctx, audience, "version", id, data.versions.get(id));
       if (!row) return null;
       // Internal-stage requests are invisible to clients and guests (§5.6).
@@ -95,6 +102,7 @@ function externalViews(audience: "client" | "guest") {
         width: row.width,
         height: row.height,
         createdAt: row.createdAt.toISOString(),
+        posterUrl: posterUrls?.get(id) ?? null,
         openRequest: open ? requestBody(data, open) : null,
         _perm: perm(ctx, "version", id, row.rowVersion),
       };

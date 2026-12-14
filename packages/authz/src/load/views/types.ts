@@ -153,6 +153,7 @@ export interface ClientDeliverableView {
   id: string;
   projectId: string;
   name: string;
+  folderName: string | null;
   /** Of the newest ready version the client may see, never of an internal one. */
   status: ClientReviewStatus | null;
   deliveredAt: string | null;
@@ -185,6 +186,8 @@ export interface ClientVersionView {
   width: number | null;
   height: number | null;
   createdAt: string;
+  /** A short-lived signed URL, never a storage key (§9.4). */
+  posterUrl: string | null;
   openRequest: Omit<ClientReviewRequestView, "_perm"> | null;
   _perm: Perm<ResourceAction<"version">>;
 }

@@ -120,6 +120,10 @@ export const VERSION_RULES = {
   },
   comment: { who: EVERYONE, link: (s) => s.link.mode === "review" && s.link.canComment },
   comment_internal: { who: STAFF },
+  comment_client: {
+    who: [...MANAGERS, "client", "guest"],
+    link: (s) => s.link.mode === "review" && s.link.canComment,
+  },
   resolve: { who: ["owner", "pm", "editor"] },
   set_client_visible: { who: MANAGERS, state: ready },
   set_download_access: { who: MANAGERS },

@@ -38,6 +38,10 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
       return comment(ctx, target);
     case "comment_internal":
       return actor.kind === "member" ? ALLOW : deny("role");
+    // A new top-level comment the client can read. Staff need to be managers (D9).
+    case "comment_client":
+      if (actor.kind === "member" && !isManager(actor)) return deny("role");
+      return comment(ctx, target);
     case "resolve":
       return resolve(actor, target);
     case "change_audience":
@@ -130,8 +134,8 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "view_studio":
     case "save_dashboard":
       return allowRoles(actor, STAFF);
+    // `claim_project` assigns yourself to a project: a grant, so managers only.
     case "manage_projects":
-    // Claiming assigns yourself to a project: a grant, so managers only.
     case "claim_project":
     case "view_team":
     case "manage_team":
@@ -228,7 +232,8 @@ function comment(ctx: PolicyContext, target: Target): Decision {
   const { actor } = ctx;
   if (actor.kind === "guest") {
     const link = ctx.shareLinks.get(actor.shareLinkId);
-    if (!link || link.mode !== "review" || !link.canComment) return deny("link_permission");
+    // Someone who has not given a name may only view and download.
+    if (actor.anonymous || !link || link.mode !== "review" || !link.canComment) return deny("link_permission");
   }
   // A reply inherits its parent's audience (D9); visibility already hid
   // internal threads from clients and guests. Tombstones take no replies.
