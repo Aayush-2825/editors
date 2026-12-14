@@ -255,6 +255,7 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 | version · `comment_client` | owner, PM, client; guest if the link allows | a new top-level comment the client can read (D9) |
 | any · guest without a name | view and download only | a link without a passcode, before the guest form |
 | deliverable · `update` | staff who see it | `state` when archived |
+| deliverable · `manage_upload` | owner, PM | completing, aborting or signing parts of an upload someone else started; whoever started it needs only `upload` |
 | deliverable · `upload_client_visible` | owner, PM | sharing at upload time is a visibility change (§5.5 #2) |
 | version · `set_download_access` | owner, PM | |
 | version · `delete_version` | owner, PM, uploader | `state` with review history, or as the current version of an approved or delivered deliverable |
