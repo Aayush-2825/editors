@@ -1,7 +1,8 @@
 /**
  * Request-scoped authorization (ARCHITECTURE §5): the caller's `Actor` is
  * resolved once per request and every decision goes through `@repo/authz`.
- * Routes switch to these helpers in A5.3b.
+ * Routes switch to these helpers in A5.3b; `route-inventory.integration.test.ts`
+ * lists the ones still to switch.
  */
 import type { AppAuth } from "@repo/auth";
 import {
@@ -59,6 +60,7 @@ const REF_KEYS = {
   review_request: "requestIds",
   share_link: "shareLinkIds",
   payout_request: "payoutRequestIds",
+  member: "memberIds",
   workspace: null, // Every context carries the workspace.
 } as const satisfies Record<ResourceKind, keyof PolicyRefs | null>;
 
