@@ -27,4 +27,10 @@ describe("worker environment validation", () => {
       /S3_ENDPOINT must be a valid absolute URL/,
     );
   });
+
+  it("has no default database: a missing DATABASE_URL stops startup", () => {
+    expect(() => loadWorkerEnv({ ...validEnv, DATABASE_URL: undefined })).toThrow(
+      /Missing required environment variables: DATABASE_URL\./,
+    );
+  });
 });

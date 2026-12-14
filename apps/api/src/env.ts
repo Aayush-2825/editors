@@ -68,14 +68,19 @@ export function loadApiEnv(source: NodeJS.ProcessEnv = process.env): ApiEnv {
   const portRaw = Number(source.PORT ?? 4000);
   const rateLimitMaxRaw = Number(source.RATE_LIMIT_MAX ?? 120);
   const rateLimitWindowRaw = Number(source.RATE_LIMIT_WINDOW_MS ?? 60_000);
+  // No default: scripts load this without `validateApiEnv`, and must never guess a database.
+  const databaseUrl = source.DATABASE_URL?.trim();
+  if (!databaseUrl) {
+    throw new Error(
+      "DATABASE_URL is not set. Set it to the app_runtime connection string in the repository .env file (see .env.example).",
+    );
+  }
 
   return {
     nodeEnv: source.NODE_ENV ?? "development",
     host: source.HOST ?? (process.platform === "win32" ? "::" : "0.0.0.0"),
     port: Number.isFinite(portRaw) && portRaw > 0 ? portRaw : 4000,
-    databaseUrl:
-      source.DATABASE_URL ??
-      "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace",
+    databaseUrl,
     redisUrl: source.REDIS_URL ?? "redis://localhost:6379",
     rootDomain: (source.ROOT_DOMAIN ?? "localhost").toLowerCase(),
     appDomain: (source.APP_DOMAIN ?? "app.yourdomain.com").toLowerCase(),

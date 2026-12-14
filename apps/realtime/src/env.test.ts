@@ -23,4 +23,10 @@ describe("realtime environment validation", () => {
       /BETTER_AUTH_SECRET must be at least 32 characters/,
     );
   });
+
+  it("has no default database: a missing DATABASE_URL stops startup", () => {
+    expect(() => validateRealtimeEnv({ ...validEnv, DATABASE_URL: undefined })).toThrow(
+      /Missing required environment variables: DATABASE_URL\./,
+    );
+  });
 });
