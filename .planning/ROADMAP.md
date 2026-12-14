@@ -59,7 +59,7 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 | B4 | **Inbox rebuild** (F10): tabs, grouping, actions, read/unread/archive, email suppression | "Needs my review" works from live data; cross-tab sync |
 | B5 | **Kanban** (F9): `@dnd-kit/core`+`sortable`, transition vs reorder endpoints, system-column locks | Keyboard + mouse drag; snap-back messages; stale move → 409 handled |
 | B6 | **Send to client + share registry** (F6, F7, F8): single command, link scope validation, guest OTP, revoke semantics, Shares tab shows scope/status/last opened. Guest verification is bound to the session (signed cookie or `guest_sessions`), never a shared `email_verified` on `guest_identities` (D10) | Client and guest see only the sent version |
-| B7 | **Manual billing console** (F11) + read-only enforcement UI; set each workspace's plan price (`priceCents`); platform endpoint to resend an expired owner invitation | Status change locks uploads in <5 s; allowlist actions still work |
+| B7 | **Manual billing console** (F11) + read-only enforcement UI; set each workspace's plan price (`priceCents`); platform endpoint to resend an expired owner invitation; set the storage price (`storagePricePerGbCents`) from the console; void an unpaid storage invoice (three abandoned checkouts block further purchases); the grace check must also lock on invoices that `invoice.payment_failed` marked `overdue` (today it reads only `open` ones) | Status change locks uploads in <5 s; allowlist actions still work |
 | B8 | **Audit log UI**: actor, action, target link, before→after | No entry without actor and target |
 | B9 | **Gate 1 certification**: full §12.1 scenario via UI Playwright + §12.2 matrix + screenshots (§11.4) | All green on a fresh seed |
 
