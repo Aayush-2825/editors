@@ -142,6 +142,8 @@ export default function TeamManagementPage() {
   const [invitations, setInvitations] = React.useState<
     WorkspaceInvitationRow[]
   >([]);
+  /** What the server says may be done with the team (Invariant 11). */
+  const [teamActions, setTeamActions] = React.useState<string[]>([]);
   const [clients, setClients] = React.useState<WorkspaceClientRow[]>([]);
   const [auditLogs, setAuditLogs] = React.useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -216,6 +218,7 @@ export default function TeamManagementPage() {
       setCurrent(wsCurrent);
       setMembers(mRes.members);
       setInvitations(iRes.invitations);
+      setTeamActions(iRes._perm?.actions ?? []);
       setClients(cRes.clients);
       setAuditLogs(aRes.auditLogs);
     } catch (err) {
@@ -237,6 +240,7 @@ export default function TeamManagementPage() {
         setCurrent(wsCurrent);
         setMembers(mRes.members);
         setInvitations(iRes.invitations);
+        setTeamActions(iRes._perm?.actions ?? []);
         setClients(cRes.clients);
         setAuditLogs(aRes.auditLogs);
       })
@@ -1152,14 +1156,18 @@ export default function TeamManagementPage() {
                               <CopyIcon data-icon="inline-start" />
                               Copy link
                             </Button>
-                            <Button
-                              variant="destructive"
-                              size="sm"
-                              disabled={isReadOnly}
-                              onClick={() => void handleRevokeInvitation(inv.id)}
-                            >
-                              Revoke
-                            </Button>
+                            {/* Owner and PM invitations are cancelled by whoever may send them. */}
+                            {teamActions.includes("grant_privileged_role") ||
+                            (inv.role !== "agency_owner" && inv.role !== "project_manager") ? (
+                              <Button
+                                variant="destructive"
+                                size="sm"
+                                disabled={isReadOnly}
+                                onClick={() => void handleRevokeInvitation(inv.id)}
+                              >
+                                Revoke
+                              </Button>
+                            ) : null}
                           </div>
                         ) : null}
                       </div>

@@ -155,9 +155,6 @@ export function ProjectMembersDialog({
                       </p>
                       <p className="truncate text-xs text-muted-foreground">
                         {member.email}
-                        {member.assignedFolders.length > 0
-                          ? ` · Folders: ${member.assignedFolders.join(", ")}`
-                          : ""}
                       </p>
                     </div>
                   </div>

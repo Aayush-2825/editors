@@ -651,10 +651,6 @@ export function ProjectsDirectoryClient() {
                       {project.isAssignedToMe ? (
                         <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-foreground">
                           Assigned
-                          {project.assignedFolders &&
-                          project.assignedFolders.length > 0
-                            ? `: ${project.assignedFolders.join(", ")}`
-                            : ""}
                         </span>
                       ) : null}
                     </div>

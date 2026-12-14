@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import {
   CopyIcon,
+  ArchiveIcon,
   DownloadIcon,
   FileIcon,
   FilmIcon,
@@ -98,6 +99,8 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
     string | null
   >(null);
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
+  const [confirmArchiveAssetId, setConfirmArchiveAssetId] = React.useState<string | null>(null);
+  const [archivingId, setArchivingId] = React.useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const canUploadEdit = projectActions.includes("upload");
@@ -280,6 +283,24 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
       );
     } finally {
       setCreatingShare(false);
+    }
+  };
+
+  const handleArchiveAsset = async (asset: VideoAssetRow) => {
+    const rowVersion = asset._perm?.rowVersion;
+    if (rowVersion === undefined) return;
+    setArchivingId(asset.id);
+    try {
+      await api.archiveVideoAsset(asset.id, rowVersion);
+      toast.success(`Archived "${asset.title}".`);
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError ? err.message : "Could not archive asset.",
+      );
+    } finally {
+      setConfirmArchiveAssetId(null);
+      setArchivingId(null);
+      await loadData();
     }
   };
 
@@ -667,6 +688,8 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
             const actions = asset._perm?.actions ?? [];
             const canUploadNewVersion = actions.includes("upload");
             const canDeleteAsset = actions.includes("delete_deliverable");
+            // What may not be deleted (approved, delivered, reviewed) can be archived.
+            const canArchiveAsset = actions.includes("archive");
             const canDeleteLatestVersion =
               asset.versions.length > 1 &&
               (latest._perm?.actions.includes("delete_version") ?? false);
@@ -694,6 +717,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
                       {asset.versions.length === 1 ? "" : "s"}) ·{" "}
                       {latest.transcodeStatus}
                       {latest.isClientVisible ? " · Client visible" : " · Internal"}
+                      {asset.isArchived ? " · Archived" : ""}
                     </span>
                   </div>
                 </Link>
@@ -774,6 +798,43 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
                       <Trash2Icon className="size-3.5" />
                       Delete v{latest.versionNumber}
                     </Button>
+                  ) : null}
+
+                  {/* No unarchive yet, so the click is confirmed like a delete. */}
+                  {canArchiveAsset ? (
+                    confirmArchiveAssetId === asset.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={archivingId === asset.id}
+                          onClick={() => {
+                            void handleArchiveAsset(asset);
+                          }}
+                        >
+                          {archivingId === asset.id ? "Archiving..." : "Confirm archive"}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setConfirmArchiveAssetId(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setConfirmArchiveAssetId(asset.id)}
+                      >
+                        <ArchiveIcon className="size-3.5" />
+                        Archive
+                      </Button>
+                    )
                   ) : null}
 
                   {canDeleteAsset ? (

@@ -52,10 +52,16 @@ describe("ProjectVideosPanel", () => {
 
   it("offers nothing the server did not allow", async () => {
     await panel([], [], []);
-    for (const name of ["Download", "Download all", "Add folder", "Delete folder Selects", "Upload videos"]) {
+    for (const name of ["Download", "Download all", "Add folder", "Delete folder Selects", "Upload videos", "Archive"]) {
       expect([name, shown(name)]).toEqual([name, false]);
     }
     expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("offers Archive where the server allows it, without Delete", async () => {
+    await panel([], ["archive"], []);
+    expect(shown("Archive")).toBe(true);
+    expect(shown(/^Delete/)).toBe(false);
   });
 
   it("offers download and each folder action the server allowed", async () => {

@@ -778,11 +778,7 @@ export function StudioPuckDashboard({
                 items={assignedProjects.slice(0, 6).map((proj) => ({
                   id: proj.id,
                   title: proj.name,
-                  subtitle: `${proj.openTasks} open task${proj.openTasks === 1 ? "" : "s"}${
-                    proj.assignedFolders?.length
-                      ? ` · ${proj.assignedFolders.length} folder${proj.assignedFolders.length === 1 ? "" : "s"}`
-                      : ""
-                  }`,
+                  subtitle: `${proj.openTasks} open task${proj.openTasks === 1 ? "" : "s"}`,
                   badgeLabel: proj.status === "active" ? "Active" : proj.status,
                   badgeTone: proj.status === "active" ? ("green" as const) : ("neutral" as const),
                   actionSlot: (

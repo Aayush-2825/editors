@@ -247,7 +247,6 @@ export interface WorkspaceProjectRow {
   totalTasks: number;
   openTasks: number;
   isAssignedToMe?: boolean;
-  assignedFolders?: string[];
 }
 
 export interface WorkflowStatusRow {
@@ -379,7 +378,6 @@ export interface ProjectMemberRow {
   email: string;
   hasProjectAccess: boolean;
   isAssignedToProject: boolean;
-  assignedFolders: string[];
 }
 
 export interface ShareLinkRow {
@@ -793,7 +791,7 @@ export const api = {
       workspaceSlug: slug,
     }),
   listInvitations: (slug?: string | null) =>
-    apiRequest<{ invitations: WorkspaceInvitationRow[] }>(
+    apiRequest<{ invitations: WorkspaceInvitationRow[]; _perm?: Perm }>(
       "/api/v1/workspace/invitations",
       { workspaceSlug: slug },
     ),
@@ -1264,6 +1262,15 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
+  archiveVideoAsset: (assetId: string, expectedRowVersion: number, slug?: string | null) =>
+    apiRequest<{ asset: VideoAssetRow }>(
+      `/api/v1/workspace/videos/assets/${encodeURIComponent(assetId)}/archive`,
+      {
+        method: "POST",
+        body: JSON.stringify({ expectedRowVersion }),
+        workspaceSlug: slug,
+      },
+    ),
   deleteVideoAsset: (assetId: string, slug?: string | null) =>
     apiRequest<{ deleted: boolean; assetId: string }>(
       `/api/v1/workspace/videos/assets/${encodeURIComponent(assetId)}`,
@@ -1301,13 +1308,12 @@ export const api = {
     ),
   updateProjectMemberAssignment: (
     projectId: string,
-    input: { memberId: string; folderName?: string | null; assigned: boolean },
+    input: { memberId: string; assigned: boolean },
     slug?: string | null,
   ) =>
     apiRequest<{
       memberId: string;
       projectId: string;
-      folderName: string | null;
       assigned: boolean;
     }>(
       `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/member-assignments`,
