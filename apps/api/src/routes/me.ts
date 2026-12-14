@@ -251,18 +251,16 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
           throw new ApiHttpError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
         }
 
-        if (!actor.isPlatformAdmin) {
-          const [member] = await repository
-            .systemScope(ws.workspaceId, "check membership for session handoff")
-            .select({ id: workspaceMembers.id })
-            .from(workspaceMembers)
-            .where(
-              eq(workspaceMembers.userId, actor.userId),
-            )
-            .limit(1);
-          if (!member) {
-            throw new ApiHttpError(403, "FORBIDDEN", "Not a member of this workspace.");
-          }
+        const [member] = await repository
+          .systemScope(ws.workspaceId, "check membership for session handoff")
+          .select({ id: workspaceMembers.id })
+          .from(workspaceMembers)
+          .where(
+            eq(workspaceMembers.userId, actor.userId),
+          )
+          .limit(1);
+        if (!member) {
+          throw new ApiHttpError(403, "FORBIDDEN", "Not a member of this workspace.");
         }
 
         const rawCookie = request.headers.cookie ?? "";

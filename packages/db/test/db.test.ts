@@ -152,8 +152,7 @@ describe("@repo/db tenant resolution and GDPR helpers", () => {
       userId: adminId,
       workspaceSlug: `test-studio-${suffix}`,
     });
-    expect(adminCtx?.role).toBe("platform_admin");
-    expect(adminCtx?.isPlatformAdmin).toBe(true);
+    expect(adminCtx).toBeNull(); // D17: not a member, so no tenant access.
 
     const exported = await exportUserGdprData(handle.db, userId);
     expect(exported?.user.email).toBe(`client-${suffix}@example.com`);
