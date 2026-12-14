@@ -1,20 +1,31 @@
 import { Suspense } from "react";
 import { headers } from "next/headers";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { AuthFrame } from "@/components/auth/auth-frame";
 import { SignInForm } from "@/components/auth/sign-in-form";
+import { formatSignInError, isLinkErrorCode } from "@/lib/auth-errors";
 import { resolveHostContext } from "@/lib/tenant";
 
 export default async function SignInPage({
   searchParams,
 }: {
-  searchParams: Promise<{ redirect?: string; email?: string }>;
+  searchParams: Promise<{ redirect?: string; email?: string; error?: string }>;
 }) {
   const hdrs = await headers();
   const hostCtx = resolveHostContext(
     hdrs.get("x-forwarded-host") ?? hdrs.get("host"),
   );
   const params = await searchParams;
+
+  if (params.error && isLinkErrorCode(params.error)) {
+    const query = new URLSearchParams({ error: params.error });
+    if (params.email) query.set("email", params.email);
+    if (params.redirect) query.set("redirect", params.redirect);
+    redirect(`/auth/link-expired?${query.toString()}`);
+  }
+
+  const initialError = formatSignInError(params.error);
 
   return (
     <AuthFrame
@@ -45,6 +56,7 @@ export default async function SignInPage({
           workspaceSlug={hostCtx.slug}
           redirectTo={params.redirect ?? null}
           defaultEmail={params.email ?? ""}
+          initialError={initialError}
         />
       </Suspense>
     </AuthFrame>

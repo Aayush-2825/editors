@@ -190,7 +190,13 @@ describe("tenant host & proxy resolution", () => {
       "http://localhost:3000/sign-in?redirect=%2Fadmin",
     );
 
-    for (const pub of ["/sign-in", "/accept-invite?id=123", "/share/tok1", "/forgot-password"]) {
+    for (const pub of [
+      "/sign-in",
+      "/auth/link-expired",
+      "/accept-invite?id=123",
+      "/share/tok1",
+      "/forgot-password",
+    ]) {
       const res = proxy(
         new NextRequest(`http://acme.localhost:3000${pub}`, {
           headers: { host: "acme.localhost:3000" },
@@ -198,6 +204,46 @@ describe("tenant host & proxy resolution", () => {
       );
       expect(res.status).toBe(200);
     }
+
+    const workspacesSignedOut = proxy(
+      new NextRequest("http://localhost:3000/auth/workspaces", {
+        headers: { host: "localhost:3000" },
+      }),
+    );
+    expect(workspacesSignedOut.status).toBe(307);
+    expect(workspacesSignedOut.headers.get("location")).toBe(
+      "http://localhost:3000/sign-in?redirect=%2Fauth%2Fworkspaces",
+    );
+
+    const rootExpiredError = proxy(
+      new NextRequest("http://localhost:3000/?error=INVALID_TOKEN", {
+        headers: { host: "localhost:3000" },
+      }),
+    );
+    expect(rootExpiredError.status).toBe(307);
+    expect(rootExpiredError.headers.get("location")).toBe(
+      "http://localhost:3000/auth/link-expired?error=INVALID_TOKEN",
+    );
+
+    const tenantRootExpiredError = proxy(
+      new NextRequest("http://acme.localhost:3000/?error=TOKEN_EXPIRED", {
+        headers: { host: "acme.localhost:3000" },
+      }),
+    );
+    expect(tenantRootExpiredError.status).toBe(307);
+    expect(tenantRootExpiredError.headers.get("location")).toBe(
+      "http://acme.localhost:3000/auth/link-expired?error=TOKEN_EXPIRED",
+    );
+
+    const rootAccessDeniedError = proxy(
+      new NextRequest("http://localhost:3000/?error=access_denied", {
+        headers: { host: "localhost:3000" },
+      }),
+    );
+    expect(rootAccessDeniedError.status).toBe(307);
+    expect(rootAccessDeniedError.headers.get("location")).toBe(
+      "http://localhost:3000/sign-in?error=access_denied",
+    );
 
     const authedRes = proxy(
       new NextRequest("http://acme.localhost:3000/projects", {
