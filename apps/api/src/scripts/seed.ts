@@ -146,7 +146,12 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
     slug: SEED_WORKSPACE.slug,
     status: "active" as const,
     setupFeeStatus: "waived" as const,
-    planConfig: { ...DEFAULT_PLAN_CONFIG, priceCents: 9900, currency: "USD" },
+    planConfig: {
+      ...DEFAULT_PLAN_CONFIG,
+      priceCents: 9900,
+      currency: "USD",
+      storagePricePerGbCents: 500,
+    },
     payoutsEnabled: false,
   };
 

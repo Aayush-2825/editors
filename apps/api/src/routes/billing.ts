@@ -29,7 +29,7 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
-import { createInvoice, ownerNotifier, planPrice } from "../commands/billing.js";
+import { createInvoice, ownerNotifier, planPrice, storagePrice } from "../commands/billing.js";
 import { workspaces as workspaceCommands } from "../commands/index.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { idempotently } from "../lib/idempotency.js";
@@ -212,75 +212,36 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
       },
     );
 
+    // The amount is the plan's price times the GB; a client amount is dropped.
+    // Capacity is only granted by the confirmed payment webhook.
     app.post(
       "/api/v1/workspace/billing/storage",
-      {
-        schema: {
-          body: purchaseStorageSchema,
-        },
-      },
+      { schema: { body: purchaseStorageSchema } },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, BILLING_ROLES);
-        if (!canManageBilling(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Billing access denied.");
-        }
-
-        const [ws] = await repo
-          .select({ name: workspaces.name })
-          .from(workspaces)
-          .where(eq(workspaces.id, ctx.workspaceId))
-          .limit(1);
-
-        const provider = getBillingProvider(request.body.provider);
-        const session = await provider.createCheckoutSession({
-          workspaceId: ctx.workspaceId,
-          workspaceName: ws?.name ?? ctx.workspaceSlug,
-          amountCents: request.body.amountCents,
-          currency: request.body.currency,
-          successUrl: `${deps.domainConfig.appUrl}/billing`,
-          cancelUrl: `${deps.domainConfig.appUrl}/billing`,
-        });
-
-        // Capacity is only granted by the confirmed payment webhook.
-        const [created] = await repo
-          .insert(workspaceInvoices)
-          .values({
-            id: generateId(),
-            workspaceId: ctx.workspaceId,
-            provider: request.body.provider,
-            externalId: session.externalId,
-            amountCents: request.body.amountCents,
-            currency: request.body.currency,
-            status: "open",
-            dueAt: new Date(Date.now() + 7 * 86_400_000),
-          })
-          .returning();
-
-        await writeAuditLog(repo, {
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action: "billing.storage_purchase_requested",
-          targetType: "workspace",
-          targetId: ctx.workspaceId,
-          metadata: {
-            gigabytes: request.body.gigabytes,
-            amountCents: request.body.amountCents,
-            invoiceId: created?.id ?? null,
-          },
-        });
-
-        return reply.status(201).send({
-          invoice: created,
-          checkoutUrl: session.checkoutUrl,
-          gigabytes: request.body.gigabytes,
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo, actor } = authz;
+        await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "billing_purchase_storage");
+        const userId = actorUserId(actor)!;
+        const { gigabytes, provider } = request.body;
+        return idempotently(repo, request, reply, userId, async (complete) => {
+          const { amountCents, currency, pricePerGbCents } = await storagePrice(repo, gigabytes);
+          return createInvoice(
+            repo,
+            {
+              amountCents,
+              currency,
+              provider,
+              storageGb: gigabytes,
+              appUrl: deps.domainConfig.appUrl,
+              audit: {
+                actorUserId: userId,
+                ipAddress: getClientIp(request),
+                userAgent: getUserAgent(request),
+              },
+              metadata: { pricePerGbCents },
+            },
+            complete,
+          );
         });
       },
     );

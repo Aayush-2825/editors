@@ -9,6 +9,8 @@ import {
   auditLogs,
   eq,
   generateId,
+  inArray,
+  isNotNull,
   lt,
   workspaceInvoices,
   workspaceMembers,
@@ -56,7 +58,12 @@ export interface NewInvoice {
   readonly appUrl: string;
   readonly audit: AuditSource;
   readonly metadata?: Record<string, unknown>;
+  /** A storage purchase: the GB the invoice buys. */
+  readonly storageGb?: number;
 }
+
+/** A workspace may have this many storage invoices awaiting payment. */
+export const OPEN_STORAGE_INVOICE_LIMIT = 3;
 
 /**
  * The invoice, its audit row and the stored idempotent response commit
@@ -80,6 +87,27 @@ export async function createInvoice(repo: ScopedRepository, input: NewInvoice, c
   });
 
   return repo.transaction(async (tx) => {
+    if (input.storageGb) {
+      // Purchases take turns on the workspace row, so the limit counts them all.
+      await tx
+        .select({ id: workspaces.id })
+        .from(workspaces)
+        .where(eq(workspaces.id, repo.workspaceId))
+        .for("update");
+      const unpaid = await tx
+        .select({ id: workspaceInvoices.id })
+        .from(workspaceInvoices)
+        .where(
+          and(isNotNull(workspaceInvoices.storageGb), inArray(workspaceInvoices.status, ["open", "overdue"])),
+        );
+      if (unpaid.length >= OPEN_STORAGE_INVOICE_LIMIT) {
+        throw new ApiHttpError(
+          409,
+          "STORAGE_INVOICE_LIMIT",
+          `You have ${OPEN_STORAGE_INVOICE_LIMIT} unpaid storage invoices. Pay one, or contact support, before buying more.`,
+        );
+      }
+    }
     const [created] = await tx
       .insert(workspaceInvoices)
       .values({
@@ -89,13 +117,14 @@ export async function createInvoice(repo: ScopedRepository, input: NewInvoice, c
         amountCents: input.amountCents,
         currency: input.currency,
         status: "open",
+        storageGb: input.storageGb ?? null,
         dueAt: input.dueAt ? new Date(input.dueAt) : new Date(Date.now() + 7 * 86_400_000),
       })
       .returning();
     await tx.insert(auditLogs).values({
       id: generateId(),
       actorUserId: input.audit.actorUserId,
-      action: "billing.invoice_created",
+      action: input.storageGb ? "billing.storage_purchase_requested" : "billing.invoice_created",
       targetType: "invoice",
       targetId: created!.id,
       ipAddress: input.audit.ipAddress ?? null,
@@ -104,6 +133,7 @@ export async function createInvoice(repo: ScopedRepository, input: NewInvoice, c
         amountCents: input.amountCents,
         currency: input.currency,
         provider: input.provider,
+        ...(input.storageGb ? { gigabytes: input.storageGb } : {}),
         ...input.metadata,
       },
     });
@@ -129,6 +159,28 @@ export async function planPrice(repo: ScopedRepository) {
     );
   }
   return { amountCents: plan.priceCents, currency: plan.currency ?? "USD", tierName: plan.tierName };
+}
+
+/** What `gigabytes` of extra storage cost; 409 until the platform has priced it. */
+export async function storagePrice(repo: ScopedRepository, gigabytes: number) {
+  const [workspace] = await repo
+    .select({ planConfig: workspaces.planConfig })
+    .from(workspaces)
+    .where(eq(workspaces.id, repo.workspaceId))
+    .limit(1);
+  const plan = workspace?.planConfig;
+  if (!plan?.storagePricePerGbCents) {
+    throw new ApiHttpError(
+      409,
+      "STORAGE_PRICE_NOT_SET",
+      "Extra storage has no price yet. Contact support to add it.",
+    );
+  }
+  return {
+    amountCents: gigabytes * plan.storagePricePerGbCents,
+    currency: plan.currency ?? "USD",
+    pricePerGbCents: plan.storagePricePerGbCents,
+  };
 }
 
 /**

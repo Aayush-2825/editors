@@ -99,16 +99,11 @@ export const planCheckoutSchema = z.object({
 });
 
 /**
- * Storage purchase request.
- *
- * The amount is supplied by the caller because commercial pricing is not
- * published yet; the server only validates the capacity and records the
- * invoice. Capacity is granted by the payment webhook, never by the request.
+ * The owner buying extra storage. The server prices it from the plan, and the
+ * capacity is granted by the payment webhook, never by the request.
  */
 export const purchaseStorageSchema = z.object({
-  gigabytes: z.number().int().min(1).max(100_000),
-  amountCents: z.number().int().positive(),
-  currency: z.string().trim().min(3).max(8).default("USD"),
+  gigabytes: z.number().int().min(1).max(1000),
   provider: z.enum(BILLING_PROVIDERS).default("manual"),
 });
 
