@@ -291,10 +291,7 @@ export function createProjectFolderRoutes(
         const accessSet = new Set(accessRows.map((a) => a.memberId));
 
         const assignmentRows = await repo
-          .select({
-            memberId: projectMemberAssignments.memberId,
-            folderName: projectMemberAssignments.folderName,
-          })
+          .select({ memberId: projectMemberAssignments.memberId })
           .from(projectMemberAssignments)
           .where(
             and(
@@ -302,18 +299,8 @@ export function createProjectFolderRoutes(
               eq(projectMemberAssignments.projectId, project.id),
             ),
           );
-
-        const assignedFoldersMap = new Map<string, Set<string>>();
-        const assignedProjectSet = new Set<string>();
-        for (const row of assignmentRows) {
-          if (row.folderName === null) {
-            assignedProjectSet.add(row.memberId);
-          } else {
-            const set = assignedFoldersMap.get(row.memberId) ?? new Set<string>();
-            set.add(row.folderName);
-            assignedFoldersMap.set(row.memberId, set);
-          }
-        }
+        // Any row grants the whole project, folder-era ones included.
+        const assignedProjectSet = new Set(assignmentRows.map((row) => row.memberId));
 
         return {
           members: members.map((m) => ({
@@ -321,7 +308,6 @@ export function createProjectFolderRoutes(
             hasProjectAccess:
               m.role !== "client_reviewer" ? true : accessSet.has(m.id),
             isAssignedToProject: assignedProjectSet.has(m.id),
-            assignedFolders: Array.from(assignedFoldersMap.get(m.id) ?? []),
           })),
         };
       },
@@ -368,23 +354,18 @@ export function createProjectFolderRoutes(
           );
         }
 
-        const folderName = request.body.folderName?.trim() || null;
-        const folderCond = folderName
-          ? eq(projectMemberAssignments.folderName, folderName)
-          : isNull(projectMemberAssignments.folderName);
+        // Removing takes every row, so none from the folder era is left granting access.
+        const theirs = and(
+          eq(projectMemberAssignments.workspaceId, workspaceId),
+          eq(projectMemberAssignments.projectId, project.id),
+          eq(projectMemberAssignments.memberId, member.id),
+        );
 
         if (request.body.assigned) {
           const [existing] = await repo
             .select({ id: projectMemberAssignments.id })
             .from(projectMemberAssignments)
-            .where(
-              and(
-                eq(projectMemberAssignments.workspaceId, workspaceId),
-                eq(projectMemberAssignments.projectId, project.id),
-                eq(projectMemberAssignments.memberId, member.id),
-                folderCond,
-              ),
-            )
+            .where(theirs)
             .limit(1);
 
           if (!existing) {
@@ -393,21 +374,11 @@ export function createProjectFolderRoutes(
               workspaceId: workspaceId,
               projectId: project.id,
               memberId: member.id,
-              folderName,
               assignedById: actorUserId(authz.actor),
             });
           }
         } else {
-          await repo
-            .delete(projectMemberAssignments)
-            .where(
-              and(
-                eq(projectMemberAssignments.workspaceId, workspaceId),
-                eq(projectMemberAssignments.projectId, project.id),
-                eq(projectMemberAssignments.memberId, member.id),
-                folderCond,
-              ),
-            );
+          await repo.delete(projectMemberAssignments).where(theirs);
         }
 
         await repo.insert(auditLogs).values({
@@ -421,7 +392,6 @@ export function createProjectFolderRoutes(
           userAgent: getUserAgent(request),
           metadata: {
             memberId: member.id,
-            folderName,
             assigned: request.body.assigned,
           },
         });
@@ -429,7 +399,6 @@ export function createProjectFolderRoutes(
         return {
           memberId: member.id,
           projectId: project.id,
-          folderName,
           assigned: request.body.assigned,
         };
       },

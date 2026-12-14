@@ -15,6 +15,7 @@ import {
   type Database,
   countWhere,
   count,
+  deliverables,
   not,
 } from "@repo/db";
 import { actorUserId, toPerm, visibleProjectIds, visibleTaskCondition } from "@repo/authz";
@@ -101,7 +102,6 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
       const assignmentRows = await repo
         .select({
           projectId: projectMemberAssignments.projectId,
-          folderName: projectMemberAssignments.folderName,
         })
         .from(projectMemberAssignments)
         .innerJoin(
@@ -124,13 +124,6 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         ...assignmentRows.map((a) => a.projectId),
         ...taskAssignedRows.map((t) => t.projectId),
       ]);
-      const foldersByProject = new Map<string, string[]>();
-      for (const a of assignmentRows) {
-        if (!a.folderName) continue;
-        const list = foldersByProject.get(a.projectId) ?? [];
-        if (!list.includes(a.folderName)) list.push(a.folderName);
-        foldersByProject.set(a.projectId, list);
-      }
       const perms = await authz.load({ projectIds: projectRows.map((row) => row.id) });
 
       return {
@@ -139,7 +132,6 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           totalTasks: countsMap.get(row.id)?.totalTasks ?? 0,
           openTasks: countsMap.get(row.id)?.openTasks ?? 0,
           isAssignedToMe: assignedProjectIds.has(row.id),
-          assignedFolders: foldersByProject.get(row.id) ?? [],
           _perm: toPerm(authz.allowedActions(perms, { kind: "project", id: row.id })),
         })),
         _perm: toPerm(authz.allowedActions(policy, workspaceRef)),
@@ -391,15 +383,48 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         const ref = { kind: "project", id: request.params.projectId } as const;
         await authz.authorize(ref, "delete");
 
-        const [deleted] = await repo
-          .delete(projects)
-          .where(
-            and(
-              eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, workspaceId),
-            ),
-          )
-          .returning({ id: projects.id, name: projects.name })
+        // The check, the delete and the audit row are one transaction; the lock
+        // holds off an approval until the delete is done.
+        const deleted = await repo
+          .transaction(async (tx) => {
+            const work = await tx
+              .select({ status: deliverables.status, deliveredAt: deliverables.deliveredAt })
+              .from(deliverables)
+              .where(eq(deliverables.projectId, request.params.projectId))
+              .for("update");
+            // The rule for deleting one of them (§5.6): approved and delivered work is archived.
+            if (work.some((row) => row.status === "approved" || row.deliveredAt !== null)) {
+              throw new ApiHttpError(
+                409,
+                "PROJECT_HAS_APPROVED_DELIVERABLES",
+                "This project has approved or delivered videos, so it cannot be deleted. Archive it instead.",
+              );
+            }
+
+            const [row] = await tx
+              .delete(projects)
+              .where(
+                and(
+                  eq(projects.id, request.params.projectId),
+                  eq(projects.workspaceId, workspaceId),
+                ),
+              )
+              .returning({ id: projects.id, name: projects.name });
+            if (row) {
+              await tx.insert(auditLogs).values({
+                id: generateId(),
+                workspaceId: workspaceId,
+                actorUserId: actorUserId(authz.actor),
+                action: "project.deleted",
+                targetType: "project",
+                targetId: row.id,
+                ipAddress: getClientIp(request),
+                userAgent: getUserAgent(request),
+                metadata: { name: row.name },
+              });
+            }
+            return row;
+          })
           .catch((error: unknown) => {
             // The ledger is append-only (Invariant 14), so its rows block the delete.
             if (isForeignKeyViolation(error, LEDGER_FOREIGN_KEYS)) {
@@ -423,18 +448,6 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         if (!deleted) {
           throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
         }
-
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: workspaceId,
-          actorUserId: actorUserId(authz.actor),
-          action: "project.deleted",
-          targetType: "project",
-          targetId: deleted.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: { name: deleted.name },
-        });
 
         return { deleted: true, projectId: deleted.id };
       },

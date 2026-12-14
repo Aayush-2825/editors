@@ -4,7 +4,7 @@ import {
   type AppAuth,
   type SendAuthEmailFn,
 } from "@repo/auth";
-import { actorUserId, toClientView } from "@repo/authz";
+import { actorUserId, toClientView, toPerm } from "@repo/authz";
 import {
   and,
   auditLogs,
@@ -391,7 +391,8 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
     app.get("/api/v1/workspace/invitations", async (request) => {
       const authz = await requireRequestAuthz(deps, request);
       const { repo } = authz;
-      await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "view_team");
+      const ref = { kind: "workspace", id: repo.workspaceId } as const;
+      const policy = await authz.authorize(ref, "view_team");
 
       const rows = await repo
         .select()
@@ -399,7 +400,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         .where(eq(invitations.workspaceId, repo.workspaceId))
         .orderBy(desc(invitations.createdAt));
 
-      return { invitations: rows };
+      return { invitations: rows, _perm: toPerm(authz.allowedActions(policy, ref)) };
     });
 
     app.delete(

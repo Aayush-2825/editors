@@ -225,9 +225,9 @@ export const updateProjectClientAccessSchema = z.object({
   granted: z.boolean(),
 });
 
-export const assignProjectMemberSchema = z.object({
+/** Strict: per-folder assignment is deferred, so `folderName` is refused, not ignored. */
+export const assignProjectMemberSchema = z.strictObject({
   memberId: z.string().trim().min(1),
-  folderName: z.string().trim().max(120).nullable().optional(),
   assigned: z.boolean(),
 });
 

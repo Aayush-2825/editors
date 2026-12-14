@@ -9,6 +9,7 @@ import {
   eq,
   generateId,
   projectFolders,
+  projectMemberAssignments,
   projects,
   reviewRequests,
   tasks,
@@ -284,6 +285,70 @@ describe("per route", () => {
       expect([url, response.statusCode]).toEqual([url, 403]);
       expect(response.json()).toMatchObject({ reason: "read_only" });
     }
+  });
+});
+
+describe("deleting a project with finished work", () => {
+  let next = 0;
+
+  /** A project holding one video in `state`. */
+  async function projectWith(state: { status?: "draft" | "approved"; deliveredAt?: Date }) {
+    const id = `finished-${++next}`;
+    await handle.db.insert(projects).values({ id, workspaceId: "a", name: id });
+    await handle.db.insert(deliverables).values({ id: `asset-${id}`, workspaceId: "a", projectId: id, name: id, ...state });
+    return id;
+  }
+  const exists = async (id: string) =>
+    (await handle.db.select().from(projects).where(eq(projects.id, id))).length === 1;
+
+  it.each([
+    ["approved", { status: "approved" as const }],
+    ["delivered", { deliveredAt: new Date() }],
+  ])("is refused for %s videos, and nothing is removed", async (_name, state) => {
+    const id = await projectWith(state);
+    const response = await as("owner", "DELETE", `/projects/${id}`);
+    expect(response.statusCode, response.body).toBe(409);
+    expect(response.json()).toMatchObject({ code: "PROJECT_HAS_APPROVED_DELIVERABLES" });
+    expect(await exists(id)).toBe(true);
+    expect(await handle.db.select().from(deliverables).where(eq(deliverables.projectId, id))).toHaveLength(1);
+  });
+
+  it("is allowed while its videos are drafts", async () => {
+    const id = await projectWith({ status: "draft" });
+    expect(await status("pm", "DELETE", `/projects/${id}`)).toBe(200);
+    expect(await exists(id)).toBe(false);
+  });
+});
+
+describe("per-folder assignment (deferred)", () => {
+  const assignments = () =>
+    handle.db.select().from(projectMemberAssignments).where(eq(projectMemberAssignments.memberId, "m-outsider"));
+  const put = (body: object) =>
+    as("pm", "PUT", "/projects/project-other/member-assignments", { memberId: "m-outsider", ...body });
+
+  it("refuses a folderName and writes nothing", async () => {
+    for (const folderName of ["Selects", null]) {
+      expect((await put({ assigned: true, folderName })).statusCode).toBe(400);
+    }
+    expect(await assignments()).toEqual([]);
+  });
+
+  it("shows a folder-era row as assigned, and removing it removes the access", async () => {
+    await handle.db.insert(projectMemberAssignments).values({
+      id: "legacy",
+      workspaceId: "a",
+      projectId: "project-other",
+      memberId: "m-outsider",
+      folderName: "Selects",
+    });
+    const list = await as("pm", "GET", "/projects/project-other/members");
+    const member = (list.json() as { members: { id: string; isAssignedToProject: boolean }[] }).members.find(
+      (m) => m.id === "m-outsider",
+    );
+    expect(member).toMatchObject({ isAssignedToProject: true });
+    expect(member).not.toHaveProperty("assignedFolders");
+    expect((await put({ assigned: false })).statusCode).toBe(200);
+    expect(await assignments()).toEqual([]);
   });
 });
 
