@@ -221,6 +221,7 @@ type DenyReason = 'not_found' | 'not_member' | 'role' | 'state' | 'separation_of
 
 | Action | Owner / PM | Editor (assigned project) | Scriptwriter (assigned) | Client (granted project) | Guest (link) |
 |---|---|---|---|---|---|
+| Upload version | ✅ | ✅ | ✅ (parity) | ❌ | ❌ |
 | View version | ✅ | ✅ | ✅ | only `is_client_visible` | only client-visible versions in link scope |
 | Download original | ✅ | ✅ | ✅ | if workspace allows | if link `can_download` |
 | Comment (client audience) | ✅ | replies to existing client threads only | replies to existing client threads only | ✅ | if link `can_comment` |
@@ -237,6 +238,7 @@ Link permissions are a ceiling; they never grant more than the request assignmen
 - *Assigned project* means a `project_member_assignments` row for the project (any folder). Owners and PMs are workspace-wide.
 - Task assignment is **task-scoped**: an editor or scriptwriter assigned a task, without project membership, may view that task's project (the project itself) and the task, and may see and act on (upload, `request_review_*`, comment, …) only the deliverables under tasks assigned to them. Other deliverables, tasks and comments in the project answer 404; creating a new deliverable in the project needs project membership.
 - Clients, like guests, decide only on **client-stage** requests; an internal-stage request is invisible to them (404).
+- *Upload version* keeps what the app does today (A5.2 parity): scriptwriters upload versions, within the same project and task scope as editors.
 
 ### 5.7 Read-only workspace (billing lock)
 

@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { authorize } from "../src/authorize.js";
 import type { Actor } from "../src/actor.js";
-import type { ResourceRef, Action } from "../src/actions.js";
+import { httpDenial, type ResourceRef, type Action } from "../src/actions.js";
 import {
   IDS,
   client,
@@ -383,14 +383,105 @@ describe("generated permission matrix", () => {
   });
 });
 
+/** The HTTP answer (§5.4) for one profile in the default world. */
+function answer(profile: Profile, edit: (actor: Actor) => (w: World) => void, ref: ResourceRef, action: Action) {
+  const actor = actorFor(profile);
+  const decision = authorize(ctxFor(actor, edit(actor)), ref, action);
+  return decision.allow ? "allowed" : httpDenial(decision);
+}
+
+const downloadFlags =
+  (clientDownload: boolean, canDownload: boolean) =>
+  (actor: Actor): ((w: World) => void) =>
+    scenario({ clientDownload, link: { ...DEFAULT_LINK, canDownload } })(actor);
+
+/** The version is internal; a sibling keeps the deliverable itself visible. */
+const internalVersion = (actor: Actor) => (w: World) => {
+  scenario({ clientVisible: false })(actor)(w);
+  w.deliverables[0]!.hasClientVisibleVersion = true;
+};
+
+const deliverableWith =
+  (patch: Partial<World["deliverables"][number]>, workspace: VersionState["workspace"] = "active") =>
+  () =>
+  (w: World) => {
+    w.workspace.status = workspace;
+    Object.assign(w.deliverables[0]!, patch);
+  };
+
+describe("named cases, as HTTP answers", () => {
+  const version: ResourceRef = { kind: "version", id: "v-1" };
+
+  it("a client downloads once the version allows it", () => {
+    expect(answer("client", downloadFlags(true, true), version, "download")).toBe("allowed");
+    expect(answer("client", downloadFlags(false, true), version, "download")).toMatchObject({
+      status: 403,
+      reason: "role",
+    });
+  });
+
+  it("a guest needs the link's can_download and the version's flag", () => {
+    for (const clientDownload of BOOLS) {
+      for (const canDownload of BOOLS) {
+        const result = answer("guest", downloadFlags(clientDownload, canDownload), version, "download");
+        if (clientDownload && canDownload) expect(result).toBe("allowed");
+        else expect(result).toMatchObject({ status: 403, reason: "link_permission" });
+      }
+    }
+  });
+
+  it("a version that is not client-visible is 404 for clients and guests", () => {
+    for (const profile of ["client", "guest"] as const) {
+      expect(answer(profile, internalVersion, version, "view")).toEqual({
+        status: 404,
+        code: "NOT_FOUND",
+        reason: "visibility",
+      });
+    }
+  });
+
+  it("uploading to a delivered deliverable is 409 DELIVERABLE_DELIVERED", () => {
+    for (const profile of ["owner", "pm", "editor", "scriptwriter"] as const) {
+      const edit = deliverableWith({ delivered: true, status: "approved" });
+      expect(answer(profile, edit, { kind: "deliverable", id: "d-1" }, "upload")).toEqual({
+        status: 409,
+        code: "DELIVERABLE_DELIVERED",
+        reason: "state",
+      });
+    }
+  });
+});
+
 /* ------------------------------------------------------------------ */
 /* Reviewable snapshot                                                 */
 /* ------------------------------------------------------------------ */
 
 const cell = (actor: Actor, edit: (w: World) => void, ref: ResourceRef, action: Action): string => {
   const decision = authorize(ctxFor(actor, edit), ref, action);
-  return decision.allow ? "✅" : `${decision.reason} (${decision.status})`;
+  if (decision.allow) return "✅";
+  const http = httpDenial(decision);
+  return `${http.reason} → ${http.status} ${http.code}`;
 };
+
+interface StateRow {
+  readonly label: string;
+  readonly ref: ResourceRef;
+  readonly action: Action;
+  readonly edit: (actor: Actor) => (w: World) => void;
+}
+
+/** One row per resource state, one column per profile. */
+function stateTable(title: string, note: string, states: readonly StateRow[]): string {
+  const header = `| State | ${PROFILES.join(" | ")} |\n|---|${PROFILES.map(() => "---").join("|")}|`;
+  const rows = states.map(
+    ({ label, ref, action, edit }) =>
+      `| ${label} | ${PROFILES.map((p) => {
+        const actor = actorFor(p);
+        return cell(actor, edit(actor), ref, action);
+      }).join(" | ")} |`,
+  );
+  return `### ${title}\n\n${note}\n\n${header}\n${rows.join("\n")}\n`;
+}
 
 function table(
   title: string,
@@ -457,6 +548,136 @@ function taskScopeTable(): string {
   return `### Task-scoped access (Q5)\n\nNo project assignment. "task A only": the actor is assigned t-1 and acts on t-2's resources; "task B": the actor is assigned t-2.\n\n${header}\n${rows.join("\n")}\n`;
 }
 
+const DELIVERABLE: ResourceRef = { kind: "deliverable", id: "d-1" };
+const TASK: ResourceRef = { kind: "task", id: "t-1" };
+const PROJECT: ResourceRef = { kind: "project", id: "p-1" };
+const LINK: ResourceRef = { kind: "share_link", id: "l-1" };
+const PAYOUT: ResourceRef = { kind: "payout_request", id: "po-1" };
+
+const taskWith =
+  (category: (typeof TASK_CATEGORIES)[number], workspace: VersionState["workspace"] = "active") =>
+  () =>
+  (w: World) => {
+    w.workspace.status = workspace;
+    w.tasks[0]!.category = category;
+  };
+
+const linkWith =
+  (status: "active" | "revoked" | "expired", workspace: VersionState["workspace"] = "active") =>
+  () =>
+  (w: World) => {
+    w.workspace.status = workspace;
+    w.shareLinks[0]!.status = status;
+  };
+
+const payoutWith =
+  (
+    status: PayoutState["status"],
+    { self = false, owners = 1, workspace = "active" as VersionState["workspace"] } = {},
+  ) =>
+  (actor: Actor) =>
+  (w: World) => {
+    const uid = userIdOf(actor);
+    w.workspace.status = workspace;
+    w.payouts[0]!.status = status;
+    w.payouts[0]!.requesterId = self && uid ? uid : IDS.otherEditor;
+    w.workspace.ownerUserIds = owners === 1 ? [IDS.owner] : [IDS.owner, "u-second-owner"];
+  };
+
+const createdBy =
+  (own: boolean, workspace: VersionState["workspace"] = "active") =>
+  (actor: Actor) =>
+  (w: World) => {
+    w.workspace.status = workspace;
+    w.deliverables[0]!.createdById = own ? (userIdOf(actor) ?? SOMEONE) : SOMEONE;
+  };
+
+function downloadTable(): string {
+  return stateTable(
+    "Download: version flag and link permission",
+    "A client needs the version's `client_download_enabled`; a guest needs that flag and the link's `can_download`.",
+    BOOLS.flatMap((flag) =>
+      BOOLS.map((canDownload) => ({
+        label: `client_download_enabled=${flag}, can_download=${canDownload}`,
+        ref: { kind: "version", id: "v-1" } as const,
+        action: "download" as const,
+        edit: downloadFlags(flag, canDownload),
+      })),
+    ),
+  );
+}
+
+function actionTables(): string[] {
+  const approved = { status: "approved" } as const;
+  const on = (ref: ResourceRef, action: Action) => (label: string, edit: StateRow["edit"]) => ({
+    label,
+    ref,
+    action,
+    edit,
+  });
+
+  const deliver = on(DELIVERABLE, "deliver");
+  const deliverTask = on(TASK, "deliver");
+  const reopen = on(DELIVERABLE, "reopen");
+  const reopenTask = on(TASK, "reopen");
+  const archive = on(DELIVERABLE, "archive");
+  const archiveTask = on(TASK, "archive");
+  const remove = on(DELIVERABLE, "delete_deliverable");
+  const revoke = on(LINK, "share_link_revoke");
+  const settle = on(PAYOUT, "payout_settle");
+
+  return [
+    stateTable("deliver", "PM or owner, once approved (F8).", [
+      deliver("deliverable approved", deliverableWith(approved)),
+      deliver("deliverable in_review", deliverableWith({ status: "in_review" })),
+      deliver("deliverable delivered", deliverableWith({ ...approved, delivered: true })),
+      deliver("deliverable archived", deliverableWith({ ...approved, isArchived: true })),
+      deliver("deliverable approved, read_only", deliverableWith(approved, "read_only")),
+      ...TASK_CATEGORIES.map((c) => deliverTask(`task ${c}`, taskWith(c))),
+    ]),
+    stateTable("reopen", "PM or owner, from delivered (§4.3).", [
+      reopen("deliverable delivered", deliverableWith({ ...approved, delivered: true })),
+      reopen("deliverable not delivered", deliverableWith(approved)),
+      reopen("deliverable delivered, read_only", deliverableWith({ ...approved, delivered: true }, "read_only")),
+      ...TASK_CATEGORIES.map((c) => reopenTask(`task ${c}`, taskWith(c))),
+    ]),
+    stateTable("archive", "PM or owner, from anything not yet archived.", [
+      archive("deliverable active", deliverableWith({})),
+      archive("deliverable archived", deliverableWith({ isArchived: true })),
+      archive("deliverable active, read_only", deliverableWith({}, "read_only")),
+      ...TASK_CATEGORIES.map((c) => archiveTask(`task ${c}`, taskWith(c))),
+    ]),
+    stateTable("delete_deliverable", "PM, owner, or the staff member who created it.", [
+      remove("created by the actor", createdBy(true)),
+      remove("created by someone else", createdBy(false)),
+      remove("created by the actor, read_only", createdBy(true, "read_only")),
+      remove("created by the actor, suspended", createdBy(true, "suspended")),
+    ]),
+    stateTable("share_link_create", "PM or owner only (§5.5 #2).", [
+      { label: "on a deliverable", ref: DELIVERABLE, action: "share_link_create", edit: deliverableWith({}) },
+      { label: "on a project", ref: PROJECT, action: "share_link_create", edit: deliverableWith({}) },
+      { label: "on a deliverable, read_only", ref: DELIVERABLE, action: "share_link_create", edit: deliverableWith({}, "read_only") },
+    ]),
+    stateTable("share_link_revoke", "PM or owner; still allowed in a read-only workspace (§5.7).", [
+      revoke("link active", linkWith("active")),
+      revoke("link revoked", linkWith("revoked")),
+      revoke("link expired", linkWith("expired")),
+      revoke("link active, read_only", linkWith("active", "read_only")),
+      revoke("link active, suspended", linkWith("active", "suspended")),
+    ]),
+    stateTable("payout_settle", "Owner only; D13 for an owner's own request. The request is someone else's unless stated.", [
+      settle("pending", payoutWith("pending")),
+      settle("approved", payoutWith("approved")),
+      settle("paid", payoutWith("paid")),
+      settle("rejected", payoutWith("rejected")),
+      settle("cancelled", payoutWith("cancelled")),
+      settle("pending, own request, only owner", payoutWith("pending", { self: true })),
+      settle("pending, own request, two owners", payoutWith("pending", { self: true, owners: 2 })),
+      settle("pending, read_only", payoutWith("pending", { workspace: "read_only" })),
+    ]),
+  ];
+}
+
 it("permission-matrix.md matches the rules", async () => {
   const md = [
     "# Permission matrix (generated)",
@@ -466,7 +687,7 @@ it("permission-matrix.md matches the rules", async () => {
     "",
     "Editors and scriptwriters are assigned to the project; the client holds a grant; the guest",
     "is verified on a review link that allows comment, approve and download. A cell shows ✅ or",
-    "`reason (status)`.",
+    "`reason → HTTP status and code` (`httpDenial`, §5.4).",
     "",
     table(
       "Version: internal review open",
@@ -511,6 +732,21 @@ it("permission-matrix.md matches the rules", async () => {
       scenario({}),
     ),
     taskScopeTable(),
+    downloadTable(),
+    table(
+      "Version: not client-visible (Invariant 13)",
+      "Another version of the deliverable is client-visible; this one is not.",
+      ["view", "download", "comment"],
+      { kind: "version", id: "v-1" },
+      internalVersion,
+    ),
+    stateTable("Upload to a deliverable", "D7: a delivered deliverable refuses uploads until reopened.", [
+      { label: "open", ref: DELIVERABLE, action: "upload", edit: deliverableWith({}) },
+      { label: "delivered", ref: DELIVERABLE, action: "upload", edit: deliverableWith({ status: "approved", delivered: true }) },
+      { label: "archived", ref: DELIVERABLE, action: "upload", edit: deliverableWith({ isArchived: true }) },
+      { label: "delivered, read_only", ref: DELIVERABLE, action: "upload", edit: deliverableWith({ delivered: true }, "read_only") },
+    ]),
+    ...actionTables(),
     table(
       "Version: read-only workspace",
       "As the first table, with the workspace in `read_only` (§5.7).",
