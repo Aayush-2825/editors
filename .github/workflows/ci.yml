@@ -3,6 +3,8 @@ name: CI
 on:
   pull_request:
     branches: [phase-4.5/setup]
+  push:
+    branches: ["phase-4.5/**"]
 
 permissions:
   contents: read
