@@ -68,7 +68,8 @@ export const reviewRequestMachine = defineMachine<ReviewRequestStatus, ReviewReq
       from: "open",
       to: "open",
       command: "amend_reviewers",
-      actors: ["requester", "pm"],
+      // §4.2 "requester/PM": PM includes the owner, as in every other PM row (Q9, A5.1).
+      actors: ["requester", "pm", "owner"],
       effects: ["audit"],
     },
   ],

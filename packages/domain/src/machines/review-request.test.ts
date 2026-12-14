@@ -7,7 +7,7 @@ import {
   type RuleDecision,
   type RuleReviewer,
 } from "./review-request.js";
-import { SYSTEM_ACTOR } from "../actors.js";
+import { SYSTEM_ACTOR, userActor } from "../actors.js";
 
 const reviewers = (...ids: string[]): RuleReviewer[] => ids.map((id) => ({ id, eligible: true }));
 const approve = (reviewerId: string): RuleDecision => ({ reviewerId, decision: "approve" });
@@ -113,6 +113,22 @@ describe("completionCommand", () => {
       });
       expect(result.to).toBe(outcome);
       expect(result.effects).toContain("recompute_task");
+    }
+  });
+});
+
+describe("amend_reviewers (§4.2, Q9)", () => {
+  it("lets the requester, a PM or an owner add reviewers to an open request", () => {
+    for (const actorClass of ["requester", "pm", "owner"] as const) {
+      const actor = userActor(`user-${actorClass}`, [actorClass]);
+      expect(reviewRequestMachine.allowedCommands("open", actor)).toContain("amend_reviewers");
+    }
+  });
+
+  it("refuses reviewers, assignees and platform admins", () => {
+    for (const actorClass of ["reviewer", "assignee", "platform_admin"] as const) {
+      const actor = userActor(`user-${actorClass}`, [actorClass]);
+      expect(reviewRequestMachine.allowedCommands("open", actor)).not.toContain("amend_reviewers");
     }
   });
 });
