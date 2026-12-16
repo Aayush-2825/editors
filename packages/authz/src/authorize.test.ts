@@ -80,7 +80,7 @@ describe("separation of duties (§5.5)", () => {
     const decided = ctxFor(pm(), (w) => {
       openRequest(w).reviewers[0]!.state = "approved";
     });
-    expect(authorize(decided, version(), "approve")).toEqual(denied("state"));
+    expect(authorize(decided, version(), "approve")).toEqual(conflict("ALREADY_DECIDED"));
     const closed = ctxFor(pm(), (w) => {
       openRequest(w).status = "approved";
     });
