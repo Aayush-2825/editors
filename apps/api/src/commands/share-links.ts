@@ -95,4 +95,33 @@ export async function revoke(
   });
 }
 
-export const shareLinks = { revoke };
+export interface CreateShareLinkInput {
+  readonly values: typeof shareLinksTable.$inferInsert;
+  /** Written to the audit row: what the caller asked for. */
+  readonly requested: { readonly scope: string; readonly mode: string; readonly assetId: string | null };
+  readonly audit: AuditSource;
+}
+
+/**
+ * `shareLinks.create`: the link and its audit row commit together (Invariant 9).
+ * No `Idempotency-Key`: a replayed 201 would have to store the raw token, and
+ * only its hash is kept at rest.
+ */
+export async function create(repo: ScopedRepository, input: CreateShareLinkInput): Promise<ShareLinkRow> {
+  return repo.transaction(async (tx) => {
+    const [created] = await tx.insert(shareLinksTable).values(input.values).returning();
+    await tx.insert(auditLogs).values({
+      id: generateId(),
+      actorUserId: input.audit.actorUserId,
+      action: "share_link.created",
+      targetType: "share_link",
+      targetId: created!.id,
+      ipAddress: input.audit.ipAddress ?? null,
+      userAgent: input.audit.userAgent ?? null,
+      metadata: input.requested,
+    });
+    return created!;
+  });
+}
+
+export const shareLinks = { revoke, create };

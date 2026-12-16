@@ -3,7 +3,6 @@ import type { AppAuth } from "@repo/auth";
 import { actorUserId, authorize, domainActorFor, toPerm, type ResourceAction } from "@repo/authz";
 import {
   and,
-  auditLogs,
   createRepository,
   deliverables,
   desc,
@@ -379,9 +378,8 @@ export function createShareLinkRoutes(
           ? hashPasscode(body.passcode, id)
           : null;
 
-        const [created] = await repo
-          .insert(shareLinks)
-          .values({
+        const created = await shareLinkCommands.create(repo, {
+          values: {
             id,
             workspaceId: repo.workspaceId,
             tokenHash,
@@ -396,35 +394,21 @@ export function createShareLinkRoutes(
             canApprove: body.canApprove,
             canDownload: body.canDownload,
             createdById: userId,
-          })
-          .returning();
-
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: repo.workspaceId,
-          actorUserId: userId,
-          action: "share_link.created",
-          targetType: "share_link",
-          targetId: id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            scope: body.scope,
-            mode: body.mode,
-            assetId: body.assetId ?? null,
           },
+          requested: { scope: body.scope, mode: body.mode, assetId: body.assetId ?? null },
+          audit: { actorUserId: userId, ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
         });
 
         return reply.status(201).send({
           shareLink: {
-            id: created!.id,
-            scope: shareScopeWire(created!.scopeType),
-            mode: created!.mode,
-            canComment: created!.canComment,
-            canApprove: created!.canApprove,
-            canDownload: created!.canDownload,
-            expiresAt: created!.expiresAt,
-            rowVersion: created!.rowVersion,
+            id: created.id,
+            scope: shareScopeWire(created.scopeType),
+            mode: created.mode,
+            canComment: created.canComment,
+            canApprove: created.canApprove,
+            canDownload: created.canDownload,
+            expiresAt: created.expiresAt,
+            rowVersion: created.rowVersion,
           },
           token: rawToken,
         });

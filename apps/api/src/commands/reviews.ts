@@ -1,0 +1,664 @@
+/**
+ * Review commands (ARCHITECTURE §4.2, §6.6): request, decide, cancel, amend
+ * and seat reconciliation. Callers authorize first. Each command locks the
+ * chain deliverable → request → version → task, checks the caller's copy,
+ * runs the `@repo/domain` machines, writes through `updateVersioned` and
+ * audits, all in one transaction. The shared engine lives in `@repo/commands`.
+ */
+import { cachedGrants, deny, domainActorFor, loadActor, seatEligible, type Actor } from "@repo/authz";
+import {
+  closeRequestUndecided,
+  completeRequest,
+  evaluateRequest,
+  lockReviewChain,
+  recomputeTask,
+  ReviewNotFoundError,
+  syncDeliverableStatus,
+  taskSnapshot,
+  writeReviewAudit,
+  type ReviewChain,
+  type RequestRow,
+  type VersionRow,
+} from "@repo/commands";
+import {
+  and,
+  comments,
+  eq,
+  generateId,
+  inArray,
+  isNull,
+  reviewDecisions,
+  reviewRequestReviewers,
+  reviewRequests,
+  users,
+  versions,
+  workspaceMembers,
+  type ScopedRepository,
+} from "@repo/db";
+import { reviewRequestMachine, SYSTEM_ACTOR, versionReviewMachine } from "@repo/domain";
+import type {
+  AmendReviewersInput,
+  CreateReviewRequestInput,
+  ReviewDecisionValue,
+  ReviewerInput,
+  ReviewStageValue,
+  StaffReviewRequestView,
+  StaffReviewerView,
+  WorkspaceStatus,
+} from "@repo/shared";
+import { ApiHttpError } from "../lib/errors.js";
+import { AuthzDeniedError } from "../middleware/authz.js";
+import { assertFresh, assertWritableFor, type AuditSource } from "./support.js";
+
+type Complete = (tx: ScopedRepository, body: object) => Promise<void>;
+
+const REVIEWER_CAP = 20;
+
+const notFound = (what: string) => new ApiHttpError(404, "NOT_FOUND", `${what} not found.`);
+
+/** The package's missing-row error, answered as the 404 the route would give. */
+async function translated<T>(what: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof ReviewNotFoundError) throw notFound(what);
+    throw error;
+  }
+}
+
+const versionRef = (row: Pick<VersionRow, "id" | "reviewStatus" | "rowVersion">) => ({
+  id: row.id,
+  reviewStatus: row.reviewStatus,
+  rowVersion: row.rowVersion,
+});
+
+const requestRef = (row: Pick<RequestRow, "id" | "status" | "rowVersion">) => ({
+  id: row.id,
+  status: row.status,
+  rowVersion: row.rowVersion,
+});
+
+/** The staff projection of one request with its seats (§5.10). Never sent to clients. */
+export async function loadRequestView(tx: ScopedRepository, requestId: string): Promise<StaffReviewRequestView> {
+  const [row] = await tx
+    .select({ request: reviewRequests, requesterName: users.name })
+    .from(reviewRequests)
+    .innerJoin(users, eq(users.id, reviewRequests.requestedBy))
+    .where(eq(reviewRequests.id, requestId))
+    .limit(1);
+  if (!row) throw notFound("Review request");
+  const seats = await tx
+    .select({
+      seat: reviewRequestReviewers,
+      name: users.name,
+      role: workspaceMembers.role,
+    })
+    .from(reviewRequestReviewers)
+    .leftJoin(users, eq(users.id, reviewRequestReviewers.userId))
+    .leftJoin(workspaceMembers, eq(workspaceMembers.userId, reviewRequestReviewers.userId))
+    .where(eq(reviewRequestReviewers.requestId, requestId))
+    .orderBy(reviewRequestReviewers.createdAt, reviewRequestReviewers.id);
+  const { request } = row;
+  const reviewers: StaffReviewerView[] = seats.map(({ seat, name, role }) => ({
+    id: seat.id,
+    kind: seat.userId ? "user" : "guest",
+    userId: seat.userId,
+    guestEmail: seat.guestEmail,
+    name: name ?? seat.guestEmail ?? "",
+    role: role ?? null,
+    state: seat.state,
+  }));
+  return {
+    id: request.id,
+    versionId: request.versionId,
+    stage: request.stage,
+    rule: request.rule,
+    isFinal: request.isFinal,
+    status: request.status,
+    message: request.message,
+    dueAt: request.dueAt ? request.dueAt.toISOString() : null,
+    requestedBy: { id: request.requestedBy, name: row.requesterName },
+    reviewers,
+    rowVersion: request.rowVersion,
+  };
+}
+
+/** The open request of a version as staff see it, or null. */
+export async function loadOpenRequestView(tx: ScopedRepository, versionId: string) {
+  const [open] = await tx
+    .select({ id: reviewRequests.id })
+    .from(reviewRequests)
+    .where(and(eq(reviewRequests.versionId, versionId), eq(reviewRequests.status, "open")))
+    .limit(1);
+  return open ? loadRequestView(tx, open.id) : null;
+}
+
+interface SeatInput {
+  readonly userId: string | null;
+  readonly guestEmail: string | null;
+}
+
+/**
+ * Who may hold a seat (D3, §4.2): owners and PMs on an internal request, never
+ * the uploader; clients with a grant on the project, or guests by email, on a
+ * client request. Everyone else, and anyone listed twice, is refused.
+ */
+async function resolveSeats(
+  tx: ScopedRepository,
+  input: {
+    readonly stage: ReviewStageValue;
+    readonly projectId: string;
+    readonly uploadedBy: string;
+    readonly reviewers: readonly ReviewerInput[];
+    readonly alreadySeated?: ReadonlySet<string>;
+  },
+): Promise<SeatInput[]> {
+  const seats: SeatInput[] = [];
+  const seen = new Set<string>();
+  const refused: string[] = [];
+  for (const reviewer of input.reviewers) {
+    const key = "userId" in reviewer ? `u:${reviewer.userId}` : `g:${reviewer.guestEmail}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (input.alreadySeated?.has(key)) {
+      refused.push(`${key.slice(2)} already has a seat`);
+      continue;
+    }
+    if ("guestEmail" in reviewer) {
+      if (input.stage === "client") seats.push({ userId: null, guestEmail: reviewer.guestEmail });
+      else refused.push(`${reviewer.guestEmail} cannot review internally`);
+      continue;
+    }
+    const actor = await loadActor(tx, { userId: reviewer.userId });
+    const eligible = seatEligible({
+      actor,
+      grantedProjectIds: actor ? (cachedGrants(actor)?.memberProjectIds ?? null) : null,
+      stage: input.stage,
+      projectId: input.projectId,
+      uploadedBy: input.uploadedBy,
+    });
+    if (eligible) seats.push({ userId: reviewer.userId, guestEmail: null });
+    else refused.push(`${reviewer.userId} cannot review at the ${input.stage} stage`);
+  }
+  if (refused.length > 0) {
+    throw new ApiHttpError(422, "REVIEWER_NOT_ELIGIBLE", `Not eligible: ${refused.join("; ")}.`);
+  }
+  return seats;
+}
+
+function seatRows(requestId: string, seats: readonly SeatInput[]) {
+  return seats.map((seat) => ({
+    id: generateId(),
+    requestId,
+    userId: seat.userId,
+    guestEmail: seat.guestEmail,
+  }));
+}
+
+export interface RequestReviewInput {
+  readonly versionId: string;
+  readonly body: CreateReviewRequestInput;
+  readonly actor: Actor;
+  readonly workspaceStatus: WorkspaceStatus;
+  readonly audit: AuditSource;
+  readonly complete?: Complete;
+}
+
+/** `reviews.request` (§4.2): opens a request, moves the version, deliverable and task. */
+export async function requestReview(repo: ScopedRepository, input: RequestReviewInput) {
+  const { body, actor } = input;
+  if (actor.kind !== "member") throw new AuthzDeniedError(deny("role"));
+  const command = body.stage === "internal" ? "open_internal_review" : "open_client_review";
+  assertWritableFor(versionReviewMachine, command, input.workspaceStatus);
+
+  // D3: a client request is ANY and final; only managers may choose ALL or final internal.
+  const manager = actor.role === "agency_owner" || actor.role === "project_manager";
+  const optionsAllowed =
+    body.stage === "client"
+      ? (body.rule ?? "any") === "any" && (body.isFinal ?? true) === true
+      : manager || ((body.rule ?? "any") === "any" && (body.isFinal ?? false) === false);
+  if (!optionsAllowed) {
+    throw new ApiHttpError(422, "REVIEW_OPTION_NOT_ALLOWED", "That approval rule or final flag is not allowed here.");
+  }
+  const rule = body.stage === "client" ? "any" : (body.rule ?? "any");
+  const isFinal = body.stage === "client" ? true : (body.isFinal ?? false);
+
+  return translated("Version", () =>
+    repo.transaction(async (tx) => {
+      const chain = await lockReviewChain(tx, { versionId: input.versionId });
+      const { version, deliverable } = chain;
+      assertFresh("version", version, body.expectedRowVersion, versionRef);
+
+      const move = versionReviewMachine.transition({
+        from: version.reviewStatus,
+        command,
+        actor: SYSTEM_ACTOR,
+        context: { processingStatus: version.processingStatus, requireInternalReview: true },
+      });
+      const seats = await resolveSeats(tx, {
+        stage: body.stage,
+        projectId: deliverable.projectId,
+        uploadedBy: version.uploadedBy,
+        reviewers: body.reviewers,
+      });
+
+      const requestId = generateId();
+      await tx.insert(reviewRequests).values({
+        id: requestId,
+        projectId: deliverable.projectId,
+        deliverableId: deliverable.id,
+        versionId: version.id,
+        stage: body.stage,
+        rule,
+        isFinal,
+        statusBefore: version.reviewStatus as "draft" | "internal_approved",
+        requestedBy: actor.userId,
+        message: body.message ?? null,
+        dueAt: body.dueAt ? new Date(body.dueAt) : null,
+      });
+      await tx.insert(reviewRequestReviewers).values(seatRows(requestId, seats));
+      const updated = await tx.updateVersioned(versions, {
+        id: version.id,
+        expectedRowVersion: version.rowVersion,
+        set: { reviewStatus: move.to, updatedAt: new Date() },
+      });
+      await syncDeliverableStatus(tx, deliverable.id);
+      const source = { ...input.audit, cause: "review_requested" };
+      if (deliverable.taskId) await recomputeTask(tx, deliverable.taskId, source);
+      await writeReviewAudit(tx, input.audit, {
+        action: "review_request.created",
+        targetType: "review_request",
+        targetId: requestId,
+        metadata: {
+          stage: body.stage,
+          rule,
+          isFinal,
+          versionId: version.id,
+          reviewers: seats.length,
+          version: { from: version.reviewStatus, to: move.to },
+        },
+      });
+      // A8: outbox review.requested.
+
+      const response = {
+        reviewRequest: await loadRequestView(tx, requestId),
+        version: versionRef(updated),
+        task: await taskSnapshot(tx, deliverable.taskId),
+      };
+      await input.complete?.(tx, response);
+      return response;
+    }),
+  );
+}
+
+export interface DecideInput {
+  readonly requestId: string;
+  readonly decision: ReviewDecisionValue;
+  readonly reason?: string;
+  /** Checked only when sent (ARCHITECTURE §6.6, A6). */
+  readonly expectedRowVersion?: number;
+  readonly actor: Actor;
+  readonly workspaceStatus: WorkspaceStatus;
+  readonly audit: AuditSource;
+  readonly complete?: Complete;
+}
+
+/** `reviews.decide` (§4.2): records the decision, then the rule decides whether the request closes. */
+export async function decide(repo: ScopedRepository, input: DecideInput) {
+  const { actor } = input;
+  if (actor.kind !== "member" && actor.kind !== "client" && actor.kind !== "guest") {
+    throw new AuthzDeniedError(deny("role"));
+  }
+  const decidedBy =
+    actor.kind === "guest"
+      ? { kind: "guest" as const, id: actor.guestId }
+      : { kind: actor.kind, id: actor.userId };
+
+  return translated("Review request", () =>
+    repo.transaction(async (tx) => {
+      const chain = await lockReviewChain(tx, { requestId: input.requestId });
+      const { request, version, deliverable } = chain;
+      if (!request) throw notFound("Review request");
+      // Read-only workspaces refuse this earlier, in `authorize`; this is the backstop.
+      assertWritableFor(null, null, input.workspaceStatus);
+
+      if (request.status !== "open") throw new AuthzDeniedError(deny("state", "REQUEST_CLOSED"));
+      if (input.expectedRowVersion !== undefined) {
+        assertFresh("review_request", request, input.expectedRowVersion, requestRef);
+      }
+
+      const seats = await tx
+        .select()
+        .from(reviewRequestReviewers)
+        .where(eq(reviewRequestReviewers.requestId, request.id));
+      const seat = seats.find((candidate) =>
+        actor.kind === "guest"
+          ? candidate.guestEmail === actor.email.toLowerCase()
+          : candidate.userId === actor.userId,
+      );
+      if (!seat || seat.state === "ineligible") throw new AuthzDeniedError(deny("not_assigned_reviewer"));
+      if (seat.state !== "pending") throw new AuthzDeniedError(deny("state", "ALREADY_DECIDED"));
+
+      const reason = input.reason?.trim() || null;
+      if (input.decision === "request_changes" && !reason) {
+        const own = await tx
+          .select({ id: comments.id })
+          .from(comments)
+          .where(
+            and(
+              eq(comments.versionId, version.id),
+              isNull(comments.deletedAt),
+              isNull(comments.resolvedAt),
+              actor.kind === "guest"
+                ? eq(comments.guestIdentityId, actor.guestId)
+                : eq(comments.authorUserId, actor.userId),
+            ),
+          )
+          .limit(1);
+        if (own.length === 0) {
+          throw new ApiHttpError(
+            422,
+            "REASON_REQUIRED",
+            "Say why, or leave a comment on this version, before requesting changes.",
+          );
+        }
+      }
+
+      const decisionId = generateId();
+      const inserted = await tx
+        .insert(reviewDecisions)
+        .values({
+          id: decisionId,
+          requestId: request.id,
+          reviewerId: seat.id,
+          decision: input.decision,
+          reason,
+          decidedByKind: decidedBy.kind,
+          decidedById: decidedBy.id,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (inserted.length === 0) throw new AuthzDeniedError(deny("state", "ALREADY_DECIDED"));
+      await tx
+        .update(reviewRequestReviewers)
+        .set({
+          state: input.decision === "approve" ? "approved" : "changes_requested",
+          updatedAt: new Date(),
+        })
+        .where(eq(reviewRequestReviewers.id, seat.id));
+
+      const { outcome } = await evaluateRequest(tx, request);
+      const source = { ...input.audit };
+      await writeReviewAudit(tx, source, {
+        action: "review_request.decided",
+        targetType: "review_request",
+        targetId: request.id,
+        metadata: {
+          decision: input.decision,
+          decisionId,
+          seatId: seat.id,
+          decidedBy,
+          outcome: outcome.outcome,
+          versionId: version.id,
+        },
+      });
+
+      let response;
+      if (outcome.outcome === "open") {
+        // Every decision bumps the request (event_seq feeds A8), whether or not it closes.
+        const bumped = await tx.updateVersioned(reviewRequests, {
+          id: request.id,
+          expectedRowVersion: request.rowVersion,
+          set: { updatedAt: new Date() },
+        });
+        response = {
+          decision: { id: decisionId, decision: input.decision, reason, createdAt: new Date().toISOString() },
+          reviewRequest: await loadRequestView(tx, bumped.id),
+          version: versionRef(version),
+          task: await taskSnapshot(tx, deliverable.taskId),
+        };
+      } else {
+        const closure = await completeRequest(tx, { ...chain, request }, outcome.outcome, source);
+        response = {
+          decision: { id: decisionId, decision: input.decision, reason, createdAt: new Date().toISOString() },
+          reviewRequest: await loadRequestView(tx, closure.request.id),
+          version: versionRef(closure.version),
+          task: closure.task,
+        };
+      }
+      // A8: outbox review.decided (+ review.completed).
+      await input.complete?.(tx, response);
+      return response;
+    }),
+  );
+}
+
+export interface CancelInput {
+  readonly requestId: string;
+  readonly expectedRowVersion: number;
+  readonly reason?: string;
+  readonly actor: Actor;
+  readonly workspaceStatus: WorkspaceStatus;
+  readonly audit: AuditSource;
+}
+
+function domainActorOf(actor: Actor, chain: ReviewChain & { request: RequestRow }) {
+  return domainActorFor(actor, {
+    request: {
+      id: chain.request.id,
+      versionId: chain.request.versionId,
+      stage: chain.request.stage,
+      status: chain.request.status,
+      requestedBy: chain.request.requestedBy,
+      reviewers: [],
+    },
+    task: chain.task
+      ? {
+          id: chain.task.id,
+          projectId: chain.task.projectId,
+          assigneeId: chain.task.assigneeId,
+          category: chain.task.category,
+        }
+      : null,
+  });
+}
+
+/** `reviews.cancel` (§4.2): the version returns to the status it had when the request opened. */
+export async function cancel(repo: ScopedRepository, input: CancelInput) {
+  assertWritableFor(reviewRequestMachine, "cancel", input.workspaceStatus);
+  return translated("Review request", () =>
+    repo.transaction(async (tx) => {
+      const chain = await lockReviewChain(tx, { requestId: input.requestId });
+      const { request } = chain;
+      if (!request) throw notFound("Review request");
+      assertFresh("review_request", request, input.expectedRowVersion, requestRef);
+      const domainActor = domainActorOf(input.actor, { ...chain, request });
+      if (!domainActor) throw new AuthzDeniedError(deny("role"));
+      const closure = await closeRequestUndecided(tx, { ...chain, request }, "cancel", domainActor, input.audit, input.reason);
+      return {
+        reviewRequest: await loadRequestView(tx, closure.request.id),
+        version: versionRef(closure.version),
+        task: closure.task,
+      };
+    }),
+  );
+}
+
+export interface AmendInput {
+  readonly requestId: string;
+  readonly body: AmendReviewersInput;
+  readonly actor: Actor;
+  readonly workspaceStatus: WorkspaceStatus;
+  readonly audit: AuditSource;
+}
+
+/** `reviews.amend` (§4.2): add seats, or remove pending ones; may close an ALL request. */
+export async function amendReviewers(repo: ScopedRepository, input: AmendInput) {
+  assertWritableFor(reviewRequestMachine, "amend_reviewers", input.workspaceStatus);
+  const { body } = input;
+  return translated("Review request", () =>
+    repo.transaction(async (tx) => {
+      const chain = await lockReviewChain(tx, { requestId: input.requestId });
+      const { request, version, deliverable } = chain;
+      if (!request) throw notFound("Review request");
+      assertFresh("review_request", request, body.expectedRowVersion, requestRef);
+      const domainActor = domainActorOf(input.actor, { ...chain, request });
+      if (!domainActor) throw new AuthzDeniedError(deny("role"));
+      reviewRequestMachine.transition({ from: request.status, command: "amend_reviewers", actor: domainActor });
+
+      const current = await tx
+        .select()
+        .from(reviewRequestReviewers)
+        .where(eq(reviewRequestReviewers.requestId, request.id));
+
+      const removeIds = new Set(body.remove ?? []);
+      const removing = current.filter((seat) => removeIds.has(seat.id));
+      if (removing.length !== removeIds.size) throw notFound("Reviewer seat");
+      if (removing.some((seat) => seat.state !== "pending")) {
+        throw new ApiHttpError(409, "SEAT_DECIDED", "A reviewer who has decided cannot be removed.");
+      }
+
+      const remaining = current.filter((seat) => !removeIds.has(seat.id));
+      const seated = new Set(
+        remaining.map((seat) => (seat.userId ? `u:${seat.userId}` : `g:${seat.guestEmail}`)),
+      );
+      const added = await resolveSeats(tx, {
+        stage: request.stage,
+        projectId: deliverable.projectId,
+        uploadedBy: version.uploadedBy,
+        reviewers: body.add ?? [],
+        alreadySeated: seated,
+      });
+      if (remaining.length + added.length === 0) {
+        throw new ApiHttpError(422, "REVIEWER_NOT_ELIGIBLE", "A request needs at least one reviewer.");
+      }
+      if (remaining.length + added.length > REVIEWER_CAP) {
+        throw new ApiHttpError(422, "REVIEWER_NOT_ELIGIBLE", `A request has at most ${REVIEWER_CAP} reviewers.`);
+      }
+
+      if (removing.length > 0) {
+        await tx.delete(reviewRequestReviewers).where(inArray(reviewRequestReviewers.id, [...removeIds]));
+      }
+      if (added.length > 0) await tx.insert(reviewRequestReviewers).values(seatRows(request.id, added));
+
+      const bumped = await tx.updateVersioned(reviewRequests, {
+        id: request.id,
+        expectedRowVersion: request.rowVersion,
+        set: { updatedAt: new Date() },
+      });
+      await writeReviewAudit(tx, input.audit, {
+        action: "review_request.reviewers_amended",
+        targetType: "review_request",
+        targetId: request.id,
+        metadata: {
+          added: added.map((seat) => seat.userId ?? seat.guestEmail),
+          removed: removing.map((seat) => seat.userId ?? seat.guestEmail),
+        },
+      });
+      // Removing the last holdout can complete an ALL request.
+      const { outcome } = await evaluateRequest(tx, bumped);
+      if (outcome.outcome !== "open") {
+        await completeRequest(tx, { ...chain, request: bumped }, outcome.outcome, {
+          ...input.audit,
+          cause: "reviewers_amended",
+        });
+      }
+      // A8: outbox review.reviewers_amended.
+      const [versionNow] = await tx.select().from(versions).where(eq(versions.id, version.id)).limit(1);
+      return {
+        reviewRequest: await loadRequestView(tx, request.id),
+        version: versionRef(versionNow!),
+        task: await taskSnapshot(tx, deliverable.taskId),
+      };
+    }),
+  );
+}
+
+export type SeatCause = "role_changed" | "member_removed" | "assignment_removed" | "grant_removed";
+
+/**
+ * After any command that moves a user's access (§5.8): seats the user holds on
+ * open requests that they can no longer decide become `ineligible` (one way,
+ * Q4). The rule is evaluated again, so an ALL request waiting on that user can
+ * close; with nobody left the request stays open and is audited for the PM.
+ * Runs inside the caller's transaction, after its grant writes.
+ */
+export async function reconcile(
+  tx: ScopedRepository,
+  input: { readonly userIds: readonly string[]; readonly cause: SeatCause; readonly audit: AuditSource },
+): Promise<void> {
+  if (input.userIds.length === 0) return;
+  const held = await tx
+    .select({ requestId: reviewRequests.id, deliverableId: reviewRequests.deliverableId })
+    .from(reviewRequestReviewers)
+    .innerJoin(reviewRequests, eq(reviewRequests.id, reviewRequestReviewers.requestId))
+    .where(and(inArray(reviewRequestReviewers.userId, [...input.userIds]), eq(reviewRequests.status, "open")));
+  // One order for every locker: deliverable, then request.
+  const requests = [...new Map(held.map((row) => [row.requestId, row])).values()].sort(
+    (a, b) => (a.deliverableId + a.requestId).localeCompare(b.deliverableId + b.requestId),
+  );
+
+  for (const { requestId } of requests) {
+    const chain = await lockReviewChain(tx, { requestId });
+    const { request } = chain;
+    if (!request || request.status !== "open") continue;
+    const seats = await tx
+      .select()
+      .from(reviewRequestReviewers)
+      .where(
+        and(
+          eq(reviewRequestReviewers.requestId, request.id),
+          inArray(reviewRequestReviewers.userId, [...input.userIds]),
+        ),
+      );
+    const source = { ...input.audit, cause: input.cause };
+    let changed = false;
+    for (const seat of seats) {
+      if (seat.state === "ineligible" || seat.userId === null) continue;
+      const actor = await loadActor(tx, { userId: seat.userId });
+      const eligible = seatEligible({
+        actor,
+        grantedProjectIds: actor ? (cachedGrants(actor)?.memberProjectIds ?? null) : null,
+        stage: request.stage,
+        projectId: request.projectId,
+        uploadedBy: chain.version.uploadedBy,
+      });
+      if (eligible) continue;
+      await tx
+        .update(reviewRequestReviewers)
+        .set({ state: "ineligible", updatedAt: new Date() })
+        .where(eq(reviewRequestReviewers.id, seat.id));
+      await writeReviewAudit(tx, source, {
+        action: "review_request.reviewer_ineligible",
+        targetType: "review_request",
+        targetId: request.id,
+        metadata: { seatId: seat.id, userId: seat.userId, previousState: seat.state, cause: input.cause },
+      });
+      changed = true;
+    }
+    if (!changed) continue;
+
+    const { outcome } = await evaluateRequest(tx, request);
+    if (outcome.outcome === "open") {
+      await tx.updateVersioned(reviewRequests, {
+        id: request.id,
+        expectedRowVersion: request.rowVersion,
+        set: { updatedAt: new Date() },
+      });
+      if (outcome.noEligibleReviewers) {
+        // A8: outbox review.no_eligible_reviewers (notify the PM).
+        await writeReviewAudit(tx, source, {
+          action: "review_request.no_eligible_reviewers",
+          targetType: "review_request",
+          targetId: request.id,
+          metadata: { cause: input.cause },
+        });
+      }
+    } else {
+      await completeRequest(tx, { ...chain, request }, outcome.outcome, source);
+    }
+  }
+}
+
+export const reviews = { requestReview, decide, cancel, amendReviewers, loadRequestView, loadOpenRequestView };
+export const reviewSeats = { reconcile };
