@@ -264,6 +264,7 @@ export const DELIVERABLE_RULES = {
     state: (s: DeliverableState) => s.status !== "approved" && !s.delivered && !s.history,
   },
   share_link_create: { who: MANAGERS },
+  set_payable_editor: { who: MANAGERS },
 } as const;
 
 export function expectedDeliverable(

@@ -19,6 +19,7 @@ import {
   type Database,
   count,
   deliverables,
+  editorLedgerEntries,
 } from "@repo/db";
 import {
   createTaskSchema,
@@ -33,7 +34,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { tasks as taskCommands } from "../commands/index.js";
-import { ApiHttpError } from "../lib/errors.js";
+import { ApiHttpError, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
 import { orderKeyAtEnd, orderKeyAtIndex } from "../lib/order-keys.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
@@ -608,6 +609,13 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           if (!locked) {
             throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
           }
+          // A per-task earning is permanent (Invariant 14); the task lock holds off a new one.
+          const [entry] = await tx
+            .select({ id: editorLedgerEntries.id })
+            .from(editorLedgerEntries)
+            .where(eq(editorLedgerEntries.taskId, locked.id))
+            .limit(1);
+          if (entry) throw ledgerEntriesExist("task");
           await tx.delete(tasks).where(and(eq(tasks.id, locked.id), eq(tasks.workspaceId, workspaceId)));
           await tx.insert(auditLogs).values({
             id: generateId(),
@@ -621,6 +629,9 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
             metadata: { title: locked.title },
           });
           return locked;
+        }).catch((error: unknown) => {
+          if (isLedgerForeignKeyViolation(error)) throw ledgerEntriesExist("task");
+          throw error;
         });
 
         return { deleted: true, taskId: existing.id };

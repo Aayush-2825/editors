@@ -533,7 +533,6 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
     ).toBe(true);
   });
 
-  // D6: implemented by A8 (earnings accrue on final review approval only).
-  it.todo("earning created once on final approval");
-  it.todo("later approvals of newer versions do not pay again");
+  // D6 accrual (A8) is tested where final approvals happen: reviews.integration.test.ts
+  // ("A8: outbox events and D6 earnings") and @repo/commands ledger.db.test.ts.
 });

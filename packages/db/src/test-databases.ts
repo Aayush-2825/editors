@@ -2,8 +2,10 @@
  * Database access for tests: a migrator handle for DDL, throwaway databases and
  * removing history, and a runtime handle with the rights the services have.
  */
+import { inArray } from "drizzle-orm";
 import { createDb, type DbClientHandle } from "./client.js";
 import { resetDatabase } from "./maintenance.js";
+import { editorLedgerEntries } from "./schema/tables.js";
 
 /** Repo root `.env` (from `src/` and `dist/`). Variables already set win. */
 function loadRootEnv(): void {
@@ -95,4 +97,20 @@ export async function createTestDatabase(
       await admin.close();
     },
   };
+}
+
+/**
+ * Test cleanup: deletes the workspaces' ledger rows as `app_migrator`. Ledger
+ * rows are permanent (Invariant 14): `app_runtime` cannot delete them and no
+ * FK cascades into them, so a test workspace that earned anything cannot be
+ * deleted until they are gone.
+ */
+export async function purgeLedgerForTests(workspaceIds: readonly string[], migratorUrl = testDatabaseUrls().migrator): Promise<void> {
+  if (workspaceIds.length === 0) return;
+  const handle = createDb(migratorUrl);
+  try {
+    await handle.db.delete(editorLedgerEntries).where(inArray(editorLedgerEntries.workspaceId, [...workspaceIds]));
+  } finally {
+    await handle.close();
+  }
 }

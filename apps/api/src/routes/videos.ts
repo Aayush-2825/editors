@@ -27,6 +27,7 @@ import {
 } from "@repo/db";
 import {
   createVideoCommentSchema,
+  setPayableEditorSchema,
   updateVideoVisibilitySchema,
 } from "@repo/shared";
 import {
@@ -41,6 +42,7 @@ import type { DomainConfig } from "../lib/domain.js";
 import { createComment } from "../commands/comments.js";
 import { reviews } from "../commands/reviews.js";
 import { archiveDeliverable, deleteDeliverable, deleteVersion } from "../commands/deliverables.js";
+import { setPayableEditor } from "../commands/payable-editor.js";
 import { derivedKeyOrNull, ownObjectKeyOrNull, requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
 import { externalMedia } from "../lib/external-media.js";
 import { ApiHttpError } from "../lib/errors.js";
@@ -667,6 +669,27 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           audit: auditSource(request, authz),
         });
         return { asset: wire(archived) };
+      },
+    );
+
+    // D6 (A8): who the deliverable's earning goes to. Owner or PM.
+    app.put(
+      "/api/v1/workspace/deliverables/:deliverableId/payable-editor",
+      {
+        schema: {
+          params: z.object({ deliverableId: z.string().min(1) }),
+          body: setPayableEditorSchema,
+        },
+      },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        await authz.authorize({ kind: "deliverable", id: request.params.deliverableId }, "set_payable_editor");
+        return setPayableEditor(authz.repo, {
+          deliverableId: request.params.deliverableId,
+          userId: request.body.userId,
+          expectedRowVersion: request.body.expectedRowVersion,
+          audit: auditSource(request, authz),
+        });
       },
     );
 

@@ -17,6 +17,7 @@ import {
   users,
   workspaceMembers,
   workspaces,
+  purgeLedgerForTests,
   testDatabaseUrls,
 } from "@repo/db/testing";
 import type { StorageClient } from "@repo/storage";
@@ -269,6 +270,7 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       .where(inArray(users.email, [ownerEmail, reviewerEmail, `p3-seed-${runTag}@example.com`]));
     const uids = userRows.map((u) => u.id);
 
+    await purgeLedgerForTests([workspaceId]);
     await dbHandle.db.delete(workspaces).where(eq(workspaces.id, workspaceId));
     if (uids.length > 0) {
       await dbHandle.db.delete(sessions).where(inArray(sessions.userId, uids));
@@ -677,8 +679,8 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       `/api/v1/workspace/videos/versions/${versionId}`,
     ]) {
       const res = await app.inject({ method: "DELETE", url, headers });
-      expect(res.statusCode).toBe(403);
-      expect(res.json()).toMatchObject({ reason: "state" });
+      expect(res.statusCode, `${url} ${res.body}`).toBe(409);
+      expect(res.json()).toMatchObject({ code: "LEDGER_ENTRIES_EXIST" });
     }
     expect(deletedKeys).toEqual([]);
 
@@ -689,7 +691,7 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       headers,
     });
     expect(projectDelete.statusCode, projectDelete.body).toBe(409);
-    expect(projectDelete.json()).toMatchObject({ code: "PROJECT_HAS_LEDGER_ENTRIES" });
+    expect(projectDelete.json()).toMatchObject({ code: "LEDGER_ENTRIES_EXIST" });
 
     const detail = await app.inject({
       method: "GET",

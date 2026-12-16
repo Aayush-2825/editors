@@ -337,11 +337,49 @@ describe("deleting a project with finished work", () => {
     });
     const response = await as("owner", "DELETE", `/projects/${id}`);
     expect(response.statusCode, response.body).toBe(409);
-    expect(response.json()).toMatchObject({ code: "PROJECT_HAS_LEDGER_ENTRIES" });
+    expect(response.json()).toMatchObject({ code: "LEDGER_ENTRIES_EXIST" });
     expect(await exists(id)).toBe(true);
     const [entry] = await handle.db.select().from(editorLedgerEntries).where(eq(editorLedgerEntries.id, `entry-${id}`));
     expect(entry).toMatchObject({ deliverableId: null, reviewRequestId: null });
     expect(scope === "project" ? entry!.projectId : entry!.taskId).not.toBeNull();
+  });
+
+  it("is refused for a ledger entry on one of its videos alone", async () => {
+    const id = await projectWith({ status: "draft" });
+    await handle.db.insert(editorLedgerEntries).values({
+      id: `entry-${id}`,
+      workspaceId: "a",
+      editorUserId: userIds.editor,
+      deliverableId: `asset-${id}`,
+      entryType: "adjustment",
+      amountCents: 500,
+      note: "Revision fee",
+    });
+    const response = await as("owner", "DELETE", `/projects/${id}`);
+    expect(response.statusCode, response.body).toBe(409);
+    expect(response.json()).toMatchObject({ code: "LEDGER_ENTRIES_EXIST" });
+    expect(await exists(id)).toBe(true);
+  });
+
+  it("refuses deleting a task a per-task earning points at, and keeps both", async () => {
+    const id = await projectWith({ status: "draft" });
+    await handle.db.insert(tasks).values({ id: `task-${id}`, workspaceId: "a", projectId: id, statusId: backlog, title: id });
+    await handle.db.insert(editorLedgerEntries).values({
+      id: `entry-${id}`,
+      workspaceId: "a",
+      editorUserId: userIds.editor,
+      projectId: id,
+      taskId: `task-${id}`,
+      entryType: "earning",
+      accrualMode: "per_task",
+      amountCents: 500,
+      note: "Task earning",
+    });
+    const response = await as("owner", "DELETE", `/tasks/task-${id}`);
+    expect(response.statusCode, response.body).toBe(409);
+    expect(response.json()).toMatchObject({ code: "LEDGER_ENTRIES_EXIST" });
+    expect(await handle.db.select().from(tasks).where(eq(tasks.id, `task-${id}`))).toHaveLength(1);
+    expect(await handle.db.select().from(editorLedgerEntries).where(eq(editorLedgerEntries.taskId, `task-${id}`))).toHaveLength(1);
   });
 
   it("is allowed while its videos are drafts", async () => {

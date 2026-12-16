@@ -28,3 +28,4 @@ export {
 export { countOtherOpenRequests, moveTaskAsSystem, recomputeTask, taskSnapshot } from "./task.js";
 export { markVersionReady, markVersionReadyIn, type VersionReadyResult, type VersionReadySet } from "./version-ready.js";
 export { enqueueTranscodeIn, TRANSCODE_REQUESTED_EVENT, type TranscodeRequestPayload } from "./transcode-request.js";
+export type { EarningOutcome, EventActor } from "@repo/events";
