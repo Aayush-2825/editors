@@ -98,7 +98,7 @@ export default function PortalVideoReviewPage() {
             versions={detail.versions}
             comments={toPlayerComments(detail.comments, detail.version)}
             annotations={toPlayerAnnotations(detail.comments, detail.version)}
-            approvals={[]}
+            openRequest={null}
             canComment={detail.version._perm.actions.includes("comment")}
             canDownload={detail.version._perm.actions.includes("download")}
             onDownload={async () => {

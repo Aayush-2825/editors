@@ -84,7 +84,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
   const [shareFolderOpen, setShareFolderOpen] = React.useState(false);
   const [shareMode, setShareMode] = React.useState<ShareLinkMode>("review");
   const [shareCanComment, setShareCanComment] = React.useState(true);
-  const [shareCanApprove, setShareCanApprove] = React.useState(true);
+  const [shareCanApprove, setShareCanApprove] = React.useState(false);
   const [shareCanDownload, setShareCanDownload] = React.useState(true);
   const [sharePasscode, setSharePasscode] = React.useState("");
   const [creatingShare, setCreatingShare] = React.useState(false);

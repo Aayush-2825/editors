@@ -59,7 +59,8 @@ export function ProjectSharesPanel({ projectId }: ProjectSharesPanelProps) {
   const [selectedAssetId, setSelectedAssetId] = React.useState<string>("");
   const [selectedFolder, setSelectedFolder] = React.useState<string>("all");
   const [canComment, setCanComment] = React.useState(true);
-  const [canApprove, setCanApprove] = React.useState(true);
+  // Off unless asked for: a guest cannot decide before B6, so the box would promise too much.
+  const [canApprove, setCanApprove] = React.useState(false);
   const [canDownload, setCanDownload] = React.useState(false);
   const [passcode, setPasscode] = React.useState("");
   const [expiresDate, setExpiresDate] = React.useState("");

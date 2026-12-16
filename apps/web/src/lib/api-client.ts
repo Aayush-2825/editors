@@ -30,7 +30,6 @@ import type {
   PayoutRequestStatus,
   ProjectStatus,
   PuckDashboardLayout,
-  ReviewDecision,
   ReviewPayoutRequestInput,
   RoleUpdateInput,
   SetupFeeStatus,
@@ -343,13 +342,28 @@ export interface VideoAnnotationRow {
   elements: NormalizedAnnotationElement[];
 }
 
-export interface VideoApprovalRow {
+/** The open review request of a version, as staff see it (§5.10). */
+export interface OpenReviewRequest {
   id: string;
   versionId: string;
-  decision: ReviewDecision;
-  note: string | null;
-  guestName: string | null;
-  createdAt: string;
+  stage: "internal" | "client";
+  rule: "any" | "all";
+  isFinal: boolean;
+  status: string;
+  message: string | null;
+  dueAt: string | null;
+  requestedBy: { id: string; name: string };
+  reviewers: Array<{
+    id: string;
+    kind: "user" | "guest";
+    userId: string | null;
+    guestEmail: string | null;
+    name: string;
+    role: string | null;
+    state: "pending" | "approved" | "changes_requested" | "ineligible";
+  }>;
+  rowVersion: number;
+  _perm?: Perm;
 }
 
 export interface VideoVersionDetailResponse {
@@ -359,7 +373,8 @@ export interface VideoVersionDetailResponse {
   posterUrl: string | null;
   comments: VideoCommentRow[];
   annotations: VideoAnnotationRow[];
-  approvals: VideoApprovalRow[];
+  /** `null` when no review is open on this version. */
+  openRequest: OpenReviewRequest | null;
 }
 
 export interface ProjectFolderRow {
@@ -1167,20 +1182,6 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
-  submitVideoReview: (
-    versionId: string,
-    decision: ReviewDecision,
-    note?: string,
-    slug?: string | null,
-  ) =>
-    apiRequest<{ approval: VideoApprovalRow }>(
-      `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/review`,
-      {
-        method: "POST",
-        body: JSON.stringify({ decision, note }),
-        workspaceSlug: slug,
-      },
-    ),
   createShareLink: (
     input: {
       scope: ShareLinkScope;
@@ -1362,19 +1363,6 @@ export const api = {
       {
         method: "POST",
         body: JSON.stringify(input),
-      },
-    ),
-  submitShareReview: (
-    token: string,
-    versionId: string,
-    decision: ReviewDecision,
-    note?: string,
-  ) =>
-    apiRequest<{ approval: VideoApprovalRow }>(
-      `/api/v1/share/${encodeURIComponent(token)}/versions/${encodeURIComponent(versionId)}/review`,
-      {
-        method: "POST",
-        body: JSON.stringify({ decision, note }),
       },
     ),
 
