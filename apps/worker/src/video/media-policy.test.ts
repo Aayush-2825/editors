@@ -24,11 +24,11 @@ describe("decideFrameRate", () => {
   it("clamps the proxy to 60 fps by halving and keeps the source timing", () => {
     expect(decideFrameRate({ rFrameRate: "120/1", avgFrameRate: "120/1" })).toEqual({
       source: { num: 120, den: 1 },
-      proxy: { num: 120, den: 2 },
+      proxy: { num: 60, den: 1 },
       vfr: false,
     });
     const ntsc = decideFrameRate({ rFrameRate: "120000/1001", avgFrameRate: "120000/1001" });
-    expect(ntsc.proxy.num / ntsc.proxy.den).toBeCloseTo(59.94, 2);
+    expect(ntsc.proxy).toEqual({ num: 60000, den: 1001 });
     const vfr = decideFrameRate({ rFrameRate: "1000/1", avgFrameRate: "118/1" });
     expect(vfr.vfr).toBe(true);
     expect(vfr.proxy.num / vfr.proxy.den).toBeLessThanOrEqual(60);
@@ -42,6 +42,34 @@ describe("decideFrameRate", () => {
     expect(() => decideFrameRate({ rFrameRate: "0/0", avgFrameRate: "0/0" })).toThrow(MediaRejectedError);
     expect(() => decideFrameRate({})).toThrow("no usable frame rate");
     expect(() => decideFrameRate({ rFrameRate: "600/1", avgFrameRate: "1/2" })).toThrow(MediaRejectedError);
+  });
+});
+
+describe("decideFrameRate bounds", () => {
+  it("rejects a constant source below 1 fps, like a variable one", () => {
+    expect(() => decideFrameRate({ rFrameRate: "1/2", avgFrameRate: "1/2" })).toThrow(MediaRejectedError);
+    expect(() => decideFrameRate({ rFrameRate: "1/2" })).toThrow(MediaRejectedError);
+    expect(decideFrameRate({ rFrameRate: "1/1", avgFrameRate: "1/1" }).source).toEqual({ num: 1, den: 1 });
+  });
+
+  it("rejects a source above 1000 fps, but a bogus r_frame_rate on a VFR source is replaced by the average", () => {
+    expect(() => decideFrameRate({ rFrameRate: "1001/1", avgFrameRate: "1001/1" })).toThrow(MediaRejectedError);
+    expect(() => decideFrameRate({ rFrameRate: "90000/1" })).toThrow(MediaRejectedError);
+    expect(decideFrameRate({ rFrameRate: "1000/1", avgFrameRate: "1000/1" }).proxy).toEqual({ num: 125, den: 4 });
+    expect(decideFrameRate({ rFrameRate: "90000/1", avgFrameRate: "30/1" }).source).toEqual({ num: 30, den: 1 });
+  });
+
+  it("rejects a numerator or denominator above 2147483647", () => {
+    expect(() => decideFrameRate({ rFrameRate: "2147483648/2147483647" })).toThrow(MediaRejectedError);
+    expect(() => decideFrameRate({ rFrameRate: "30/2147483648" })).toThrow(MediaRejectedError);
+    expect(() => decideFrameRate({ rFrameRate: "4294967296/4294967296" })).toThrow(MediaRejectedError);
+    expect(decideFrameRate({ rFrameRate: "2147483647/2147483647" }).source).toEqual({ num: 2147483647, den: 2147483647 });
+  });
+
+  it("reduces by the GCD when halving, so no needless 2x denominator survives", () => {
+    expect(decideFrameRate({ rFrameRate: "240/1" }).proxy).toEqual({ num: 60, den: 1 });
+    expect(decideFrameRate({ rFrameRate: "240000/1001" }).proxy).toEqual({ num: 60000, den: 1001 });
+    expect(decideFrameRate({ rFrameRate: "300/1" }).proxy).toEqual({ num: 75, den: 2 });
   });
 });
 
@@ -95,6 +123,14 @@ describe("assertJobKeys", () => {
     ["another workspace", { previewPrefix: "workspaces/ws-2/derived/ver-1/p1" }],
     ["another version", { previewPrefix: "workspaces/ws-1/derived/ver-2/p1" }],
     ["the legacy previews layout", { previewPrefix: "workspaces/ws-1/previews/a/v1" }],
+    ["an encoded dot", { previewPrefix: "workspaces/ws-1/derived/ver-1/%2e%2e/p1" }],
+    ["an encoded slash", { previewPrefix: "workspaces/ws-1/derived/ver-1/p1%2Fx" }],
+    ["an encoded backslash (upper case)", { previewPrefix: "workspaces/ws-1/derived/ver-1/p1%5Cx" }],
+    ["an empty segment", { previewPrefix: "workspaces/ws-1/derived/ver-1//p1" }],
+    ["a query", { previewPrefix: "workspaces/ws-1/derived/ver-1/p1?x=1" }],
+    ["a fragment", { previewPrefix: "workspaces/ws-1/derived/ver-1/p1#x" }],
+    ["an original with an encoded dot", { originalObjectKey: "workspaces/ws-1/uploads/%2E%2E/original" }],
+    ["an original with an empty segment", { originalObjectKey: "workspaces/ws-1//uploads/original" }],
     ["traversal", { previewPrefix: "workspaces/ws-1/derived/ver-1/../../ws-2/derived/x/p1" }],
     ["a bare version folder", { previewPrefix: "workspaces/ws-1/derived/ver-1/" }],
     ["an original in another workspace", { originalObjectKey: "workspaces/ws-2/uploads/s/original" }],

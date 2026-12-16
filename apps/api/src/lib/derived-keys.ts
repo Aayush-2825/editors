@@ -1,4 +1,4 @@
-import { derivedKeyDirectory, isWorkspaceDerivedKey } from "@repo/storage";
+import { derivedKeyDirectory, isWorkspaceDerivedKey, isWorkspaceObjectKey } from "@repo/storage";
 import { ApiHttpError } from "./errors.js";
 
 /**
@@ -17,4 +17,16 @@ export function requireDerivedFolder(key: string | null | undefined, workspaceId
 /** The key if it is a derived key of this workspace, else null (for optional assets such as a poster). */
 export function derivedKeyOrNull(key: string | null | undefined, workspaceId: string): string | null {
   return isWorkspaceDerivedKey(key, workspaceId) ? key : null;
+}
+
+/** The stored original of a version, proven to lie under this workspace before it is signed or deleted. */
+export function requireOwnObjectKey(key: string | null | undefined, workspaceId: string): string {
+  if (!isWorkspaceObjectKey(key, workspaceId)) {
+    throw new ApiHttpError(404, "MEDIA_UNAVAILABLE", "Media is not available.");
+  }
+  return key;
+}
+
+export function ownObjectKeyOrNull(key: string | null | undefined, workspaceId: string): string | null {
+  return isWorkspaceObjectKey(key, workspaceId) ? key : null;
 }

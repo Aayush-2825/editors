@@ -28,6 +28,25 @@ export function buildPreviewPrefix(
   return `workspaces/${workspaceId}/previews/${assetId}/v${versionNumber}`;
 }
 
+/** Encoded `.`, `/` and `\` (any case): a signer or proxy that decodes later would turn them into traversal. */
+const ENCODED_PATH_CHARS = /%(?:2e|2f|5c)/i;
+
+/** No backslash, empty segment, `?`, `#`, encoded dot or separator, and no `.` or `..` segment. */
+export function isPlainKeySyntax(key: string): boolean {
+  if (key.includes("\\") || key.includes("//") || key.includes("?") || key.includes("#")) return false;
+  if (ENCODED_PATH_CHARS.test(key)) return false;
+  return key.split("/").every((segment) => segment !== "." && segment !== "..");
+}
+
+/**
+ * A relative path read from a stored playlist (a segment or sprite name) before it is joined to a
+ * folder and signed. Plain segments only: no `..`, absolute or URL form, query, fragment or encoding tricks.
+ */
+export function isSafeRelativePath(rel: string): boolean {
+  if (!rel || rel.startsWith("/") || rel.includes("..")) return false;
+  return isPlainKeySyntax(rel);
+}
+
 /** Bump when the encode output changes; a re-run under a new value writes a new prefix. */
 export const DERIVED_PIPELINE_VERSION = "p1";
 
@@ -51,15 +70,13 @@ export function buildWorkspaceDerivedRoot(workspaceId: string): string {
  */
 export function isWorkspaceDerivedKey(key: string | null | undefined, workspaceId: string): key is string {
   if (!key || !key.startsWith(buildWorkspaceDerivedRoot(workspaceId))) return false;
-  if (key.includes("\\") || key.includes("//") || key.includes("?") || key.includes("#")) return false;
-  return key.split("/").every((segment) => segment !== "." && segment !== "..");
+  return isPlainKeySyntax(key);
 }
 
 /** True for any plain key under this workspace's `workspaces/{ws}/` root (originals, uploads, derived). */
 export function isWorkspaceObjectKey(key: string | null | undefined, workspaceId: string): key is string {
   if (!key || !key.startsWith(`workspaces/${workspaceId}/`)) return false;
-  if (key.includes("\\") || key.includes("//") || key.includes("?") || key.includes("#")) return false;
-  return key.split("/").every((segment) => segment !== "." && segment !== "..");
+  return isPlainKeySyntax(key);
 }
 
 /** The folder of a validated derived key, without trailing slash (siblings live under it). */

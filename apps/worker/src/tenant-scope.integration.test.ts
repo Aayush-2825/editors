@@ -1,4 +1,6 @@
 /** The worker jobs that visit every workspace must keep each one to itself. */
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { tmpdir } from "node:os";
 import {
   notificationPreferences,
@@ -160,8 +162,9 @@ describe("video transcode job", () => {
   const version = async () =>
     (await handle.db.select().from(versions).where(eq(versions.id, "v-a")))[0]!;
 
-  it("rejects a job whose output prefix points at another workspace, before touching storage", async () => {
+  it("rejects a job whose output prefix points at another workspace, before any status change, directory or storage read", async () => {
     const download = vi.fn(async () => undefined);
+    const before = await version();
     await expect(
       run(download, {
         originalObjectKey: "workspaces/a/uploads/s-1/original",
@@ -169,6 +172,19 @@ describe("video transcode job", () => {
       }),
     ).rejects.toThrow("not this version's derived folder");
     expect(download).not.toHaveBeenCalled();
+    // Rejected before the work directory exists, and a pending version is left as it was.
+    expect(existsSync(path.join(tmpdir(), "v-a-job-1"))).toBe(false);
+    expect(await version()).toMatchObject({ processingStatus: before.processingStatus, rowVersion: before.rowVersion });
+  });
+
+  it("fails a version that is already processing when its job is rejected", async () => {
+    await handle.db.update(versions).set({ processingStatus: "processing" }).where(eq(versions.id, "v-a"));
+    await expect(
+      run(async () => undefined, {
+        originalObjectKey: "workspaces/a/uploads/s-1/original",
+        previewPrefix: "workspaces/a/derived/v-a/%2e%2e/p1",
+      }),
+    ).rejects.toThrow("not this version's derived folder");
     expect(await version()).toMatchObject({ processingStatus: "failed" });
   });
 

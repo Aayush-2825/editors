@@ -107,6 +107,17 @@ export function createVideoTranscodeProcessor(deps: {
 
     const repo = createRepository(deps.db).systemScope(workspaceId, "video transcode");
 
+    // The payload is queue data: prove it stays inside this workspace before any read, status change or
+    // directory. A rejected job fails its version (if it is processing) and never touches storage.
+    try {
+      assertJobKeys(job.data);
+    } catch (err) {
+      await moveProcessing(repo, versionId, "mark_failed", {
+        transcodeError: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    }
+
     // A late job for a deleted, trashed or already finished version does nothing.
     if (!(await startProcessing(repo, versionId))) {
       return { workspaceId, versionId, skipped: true as const };
@@ -115,8 +126,6 @@ export function createVideoTranscodeProcessor(deps: {
     await mkdir(workDir, { recursive: true });
 
     try {
-      // The payload is queue data: prove it stays inside this workspace before touching storage.
-      assertJobKeys(job.data);
       await deps.storage.getObjectToFile(originalObjectKey, inputPath);
       const metadata = await probeVideoMetadata(inputPath);
       const outputs = await transcodeToHlsAndAssets(inputPath, outDir, metadata);

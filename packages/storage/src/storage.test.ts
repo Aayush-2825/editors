@@ -5,6 +5,7 @@ import {
   buildPreviewPrefix,
   derivedKeyDirectory,
   isWorkspaceDerivedKey,
+  isSafeRelativePath,
   isWorkspaceObjectKey,
   getQuantizedPresignTtl,
   isPreviewObjectKey,
@@ -53,5 +54,21 @@ describe("@repo/storage key builders and presign TTL", () => {
     expect(isWorkspaceObjectKey("workspaces/ws-1/../ws-2/x", "ws-1")).toBe(false);
     expect(isWorkspaceObjectKey("originals/x", "ws-1")).toBe(false);
     expect(isWorkspaceObjectKey(undefined, "ws-1")).toBe(false);
+  });
+
+  it.each(["%2e%2e", "%2E", "%2f", "%2F", "%5c", "%5C"])("rejects the encoded separator or dot %s in a stored key", (bad) => {
+    expect(isWorkspaceDerivedKey(`workspaces/ws-1/derived/ver-1/p1/${bad}/master.m3u8`, "ws-1")).toBe(false);
+    expect(isWorkspaceObjectKey(`workspaces/ws-1/uploads/s/${bad}original`, "ws-1")).toBe(false);
+  });
+
+  it.each(["../x.ts", "a/../x.ts", "a\\x.ts", "a//x.ts", "a?x.ts", "a#x", "%2e%2e/x.ts", "a%2Fx.ts", "a%5Cx.ts", "/abs.ts", "https://evil/x.ts", ""])(
+    "isSafeRelativePath rejects %j",
+    (rel) => {
+      expect(isSafeRelativePath(rel)).toBe(false);
+    },
+  );
+
+  it.each(["720p.m3u8", "720p_0000.ts", "sprite.jpg", "sub/dir/seg-1.ts"])("isSafeRelativePath accepts %s", (rel) => {
+    expect(isSafeRelativePath(rel)).toBe(true);
   });
 });

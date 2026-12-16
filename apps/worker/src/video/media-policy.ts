@@ -1,3 +1,5 @@
+import { isPlainKeySyntax } from "@repo/storage";
+
 /**
  * Pure media rules for the worker (ARCHITECTURE §9.1 and §9.3). The worker is the backstop: the
  * API checks file names and sizes, but only ffprobe says what is actually inside the file.
@@ -59,6 +61,9 @@ export function assertAllowedMedia(probed: ProbedStreams): string {
 }
 
 export const MAX_PROXY_FPS = 60;
+/** Above this a "frame rate" is a container artefact, not footage. */
+export const MAX_SOURCE_FPS = 1000;
+const MAX_INT32 = 2_147_483_647;
 
 const STANDARD_RATES: readonly Rational[] = [
   { num: 24000, den: 1001 },
@@ -74,7 +79,7 @@ const STANDARD_RATES: readonly Rational[] = [
 /** ffprobe rates are `num/den`; `0/0` and non-positive values are not rates. */
 export function parseRational(raw: string | undefined): Rational | null {
   const [num, den = 1] = (raw ?? "").split("/").map(Number);
-  if (Number.isInteger(num) && Number.isInteger(den) && num! > 0 && den > 0) return { num: num!, den };
+  if (Number.isSafeInteger(num) && Number.isSafeInteger(den) && num! > 0 && den > 0) return { num: num!, den };
   return null;
 }
 
@@ -102,6 +107,7 @@ export function decideFrameRate(input: { rFrameRate?: string; avgFrameRate?: str
   let vfr = false;
   if (r && avg) {
     vfr = Math.abs(value(r) - value(avg)) / value(avg) > 0.01;
+    if (vfr && value(avg) < 1) throw new MediaRejectedError("The variable frame rate could not be determined.");
     source = vfr ? snapToStandard(avg) : r;
   } else if (r ?? avg) {
     // Only one rate is reported: nothing to compare, so it is taken as constant.
@@ -109,13 +115,30 @@ export function decideFrameRate(input: { rFrameRate?: string; avgFrameRate?: str
   } else {
     throw new MediaRejectedError("The video has no usable frame rate.");
   }
-  if (vfr && value(avg!) < 1) {
-    throw new MediaRejectedError("The variable frame rate could not be determined.");
-  }
+  assertSaneRate(source);
 
-  let proxy = source;
-  while (value(proxy) > MAX_PROXY_FPS + 1e-6) proxy = { num: proxy.num, den: proxy.den * 2 };
+  let proxy = reduce(source);
+  while (value(proxy) > MAX_PROXY_FPS + 1e-6) proxy = reduce({ num: proxy.num, den: proxy.den * 2 });
+  assertSaneRate(proxy);
   return { source, proxy, vfr };
+}
+
+/** The rate that is stored and encoded must be a plausible one that fits a 32-bit rational. */
+function assertSaneRate(rate: Rational): void {
+  if (rate.num > MAX_INT32 || rate.den > MAX_INT32) {
+    throw new MediaRejectedError("The frame rate is out of range.");
+  }
+  if (value(rate) < 1) throw new MediaRejectedError("The frame rate is below 1 fps.");
+  if (value(rate) > MAX_SOURCE_FPS) throw new MediaRejectedError("The frame rate is above 1000 fps.");
+}
+
+function gcd(a: number, b: number): number {
+  return b === 0 ? a : gcd(b, a % b);
+}
+
+function reduce(rate: Rational): Rational {
+  const divisor = gcd(rate.num, rate.den);
+  return { num: rate.num / divisor, den: rate.den / divisor };
 }
 
 function snapToStandard(rate: Rational): Rational {
@@ -137,12 +160,11 @@ export function assertJobKeys(job: {
   originalObjectKey: string;
   previewPrefix: string;
 }): void {
-  const plain = (key: string) => !key.includes("\\") && key.split("/").every((s) => s !== ".." && s !== ".");
   const derivedRoot = `workspaces/${job.workspaceId}/derived/${job.versionId}/`;
-  if (!job.previewPrefix.startsWith(derivedRoot) || !plain(job.previewPrefix) || job.previewPrefix.endsWith("/")) {
+  if (!job.previewPrefix.startsWith(derivedRoot) || !isPlainKeySyntax(job.previewPrefix) || job.previewPrefix.endsWith("/")) {
     throw new MediaRejectedError("The output prefix is not this version's derived folder.");
   }
-  if (!job.originalObjectKey.startsWith(`workspaces/${job.workspaceId}/`) || !plain(job.originalObjectKey)) {
+  if (!job.originalObjectKey.startsWith(`workspaces/${job.workspaceId}/`) || !isPlainKeySyntax(job.originalObjectKey)) {
     throw new MediaRejectedError("The original is not in this workspace.");
   }
 }

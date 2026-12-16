@@ -193,7 +193,7 @@ async function make(
       workspaceId: "a",
       deliverableId: id,
       versionNumber: n,
-      originalKey: "a/made.mp4",
+      originalKey: "workspaces/a/uploads/made/original",
       uploadedBy: userIds[options.uploader ?? "pm"],
     });
   }

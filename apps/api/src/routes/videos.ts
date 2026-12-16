@@ -41,7 +41,7 @@ import type { DomainConfig } from "../lib/domain.js";
 import { createComment } from "../commands/comments.js";
 import { reviews } from "../commands/reviews.js";
 import { archiveDeliverable, deleteDeliverable, deleteVersion } from "../commands/deliverables.js";
-import { derivedKeyOrNull, requireDerivedFolder } from "../lib/derived-keys.js";
+import { derivedKeyOrNull, ownObjectKeyOrNull, requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
 import { externalMedia } from "../lib/external-media.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { toAssetWire, toCommentWire, toVersionWire } from "../lib/media-wire.js";
@@ -160,11 +160,9 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
   async function deleteStoredFiles(rows: (typeof versions.$inferSelect)[]) {
     const keys = rows
       .flatMap((v) => [
-        v.originalKey,
-        ...[v.hlsMasterKey, v.posterKey, v.vttSpriteKey].filter((key) =>
-          // A poisoned derived key must never make this delete another workspace's object.
-          isWorkspaceDerivedKey(key, v.workspaceId),
-        ),
+        // A poisoned key must never make this delete another workspace's object.
+        ownObjectKeyOrNull(v.originalKey, v.workspaceId),
+        ...[v.hlsMasterKey, v.posterKey, v.vttSpriteKey].filter((key) => isWorkspaceDerivedKey(key, v.workspaceId)),
       ])
       .filter((key): key is string => Boolean(key));
     if (!deps.storage || keys.length === 0) return;
@@ -268,8 +266,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           const latest = latestByAsset.get(asset.id);
           if (!latest) continue;
           if (!authorize(media.policy, { kind: "version", id: latest.id }, "download").allow) continue;
-          const fileName = latest.originalFileName ?? (latest.originalKey.split("/").pop() || asset.name);
-          const downloadUrl = await storage.presignGetObject(latest.originalKey, 900, fileName);
+          // A stored key that leaves this workspace is left out, never signed.
+          const originalKey = ownObjectKeyOrNull(latest.originalKey, authz.repo.workspaceId);
+          if (!originalKey) continue;
+          const fileName = latest.originalFileName ?? (originalKey.split("/").pop() || asset.name);
+          const downloadUrl = await storage.presignGetObject(originalKey, 900, fileName);
           files.push({
             assetId: asset.id,
             versionId: latest.id,
@@ -425,13 +426,14 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
       async (request) => {
         const row = await versionFor(request, request.params.versionId, "download");
         const storage = requireStorage(deps.storage);
+        const originalKey = requireOwnObjectKey(row.version.originalKey, row.authz.repo.workspaceId);
         // Sessions store the real name; older rows only have a key to take it from.
         const origName =
           row.version.originalFileName ??
-          row.version.originalKey.split("/").pop() ??
+          originalKey.split("/").pop() ??
           `${row.asset.name}-v${row.version.versionNumber}.mp4`;
         const downloadUrl = await storage.presignGetObject(
-          row.version.originalKey,
+          originalKey,
           900,
           origName,
         );

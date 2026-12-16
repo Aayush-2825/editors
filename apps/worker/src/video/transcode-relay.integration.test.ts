@@ -25,7 +25,7 @@ const payload = (n: number) => ({
   assetId: "as-a",
   versionId: `v-${n}`,
   originalObjectKey: `workspaces/a/uploads/${n}/original`,
-  previewPrefix: "workspaces/a/previews/as-a/v1",
+  previewPrefix: `workspaces/a/derived/v-${n}/p1`,
 });
 
 async function request(n: number) {
@@ -105,6 +105,31 @@ describe("transcode relay", () => {
     expect(add).toHaveBeenCalledTimes(1);
     expect(add.mock.calls[0]![2]).toEqual({ jobId: "v-5" });
     await handle.db.update(outboxEvents).set({ processedAt: new Date() }).where(eq(outboxEvents.id, "ev-5"));
+  });
+
+  it.each([
+    ["another workspace's payload", { workspaceId: "b" }, "workspace"],
+    ["a missing version id", { versionId: undefined }, "versionId"],
+    ["a non-string original key", { originalObjectKey: 7 }, "originalObjectKey"],
+    ["an empty prefix", { previewPrefix: "" }, "previewPrefix"],
+  ])("never queues %s, and leaves the row pending", async (_name, patch, mention) => {
+    const n = 20 + Math.floor(Math.random() * 1000);
+    await handle.db.insert(versions).values({
+      id: `v-${n}`, workspaceId: "a", deliverableId: "as-a", versionNumber: n,
+      originalKey: `workspaces/a/uploads/${n}/original`, uploadedBy: "u1", processingStatus: "processing",
+    });
+    await handle.db.insert(outboxEvents).values({
+      id: `ev-${n}`, workspaceId: "a", eventType: "version.transcode_requested",
+      idempotencyKey: `transcode:v-${n}`, payload: { ...payload(n), ...patch },
+    });
+    const add = vi.fn(async () => undefined);
+    const logged: string[] = [];
+    expect(await relayTranscodeRequests(handle.db, { add } as never, (m) => logged.push(m))).toBe(0);
+    expect(add).not.toHaveBeenCalled();
+    expect(logged.join()).toContain(mention);
+    const [row] = await handle.db.select().from(outboxEvents).where(eq(outboxEvents.id, `ev-${n}`));
+    expect(row!.processedAt).toBeNull();
+    await handle.db.update(outboxEvents).set({ processedAt: new Date() }).where(eq(outboxEvents.id, `ev-${n}`));
   });
 
   it("two relays running at once hand a request over once", async () => {

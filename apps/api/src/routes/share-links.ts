@@ -39,7 +39,7 @@ import { shareLinks as shareLinkCommands } from "../commands/index.js";
 import { reviews } from "../commands/reviews.js";
 import { idempotently } from "../lib/idempotency.js";
 import { assertDecidable, authorizeDecisionAccess, externalStatus } from "./reviews.js";
-import { requireDerivedFolder } from "../lib/derived-keys.js";
+import { requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
 import { shareScopeWire } from "../lib/media-wire.js";
@@ -749,7 +749,7 @@ export function createShareLinkRoutes(
           version.originalFileName ??
           `${asset!.name.replace(/[^a-zA-Z0-9._-]+/g, "-")}-v${version.versionNumber}.mp4`;
         const downloadUrl = await deps.storage.presignGetObject(
-          version.originalKey,
+          requireOwnObjectKey(version.originalKey, link.workspaceId),
           900,
           safeFileName,
         );
