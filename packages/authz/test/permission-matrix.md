@@ -185,6 +185,7 @@ Editors and scriptwriters are assigned to the project; the client holds a grant.
 | update | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | delete | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | view_members | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| view_project_files | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | manage_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | create_folder | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | delete_folder | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |

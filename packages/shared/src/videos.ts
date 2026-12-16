@@ -130,36 +130,6 @@ export function denormalizeExcalidrawElements(
   }));
 }
 
-export const initiateVideoUploadSchema = z.object({
-  projectId: z.string().trim().min(1),
-  taskId: z.string().trim().min(1).nullable().optional(),
-  assetId: z.string().trim().min(1).optional(),
-  title: z.string().trim().min(1).max(200),
-  folderName: z.string().trim().max(120).nullable().optional(),
-  fileName: z.string().trim().min(1).max(255),
-  contentType: z.string().trim().min(1).max(120).default("video/mp4"),
-  fileSizeBytes: z.number().int().positive().max(MAX_VIDEO_UPLOAD_BYTES),
-  assetKind: videoAssetKindSchema.default("edit"),
-  isClientVisible: z.boolean().default(false),
-});
-
-export type InitiateVideoUploadInput = z.infer<typeof initiateVideoUploadSchema>;
-
-export const presignUploadPartsSchema = z.object({
-  partNumbers: z.array(z.number().int().min(1).max(10_000)).min(1).max(100),
-});
-
-export const completeVideoUploadSchema = z.object({
-  parts: z
-    .array(
-      z.object({
-        partNumber: z.number().int().min(1).max(10_000),
-        eTag: z.string().trim().min(1),
-      }),
-    )
-    .min(1),
-});
-
 export const updateVideoVisibilitySchema = z.object({
   isClientVisible: z.boolean(),
 });

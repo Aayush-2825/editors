@@ -25,7 +25,6 @@ import {
   revokeShareLinkSchema,
 } from "@repo/shared";
 import {
-  buildPreviewPrefix,
   getQuantizedPresignTtl,
   type StorageClient,
 } from "@repo/storage";
@@ -40,6 +39,7 @@ import { shareLinks as shareLinkCommands } from "../commands/index.js";
 import { reviews } from "../commands/reviews.js";
 import { idempotently } from "../lib/idempotency.js";
 import { assertDecidable, authorizeDecisionAccess, externalStatus } from "./reviews.js";
+import { requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
 import { shareScopeWire } from "../lib/media-wire.js";
@@ -592,6 +592,7 @@ export function createShareLinkRoutes(
           throw new ApiHttpError(404, "HLS_NOT_READY", "HLS preview not available.");
         }
 
+        requireDerivedFolder(version.hlsMasterKey, link.workspaceId);
         const rawMaster = await deps.storage.getObjectText(version.hlsMasterKey);
         const rewritten = rewriteMasterPlaylist(
           rawMaster,
@@ -628,11 +629,7 @@ export function createShareLinkRoutes(
 
         const version = await sharedVersion(request, link, repo, request.params.versionId, "view");
 
-        const prefix = buildPreviewPrefix(
-          link.workspaceId,
-          version.deliverableId,
-          version.versionNumber,
-        );
+        const prefix = requireDerivedFolder(version.hlsMasterKey, link.workspaceId);
         const rawVariant = await storage.getObjectText(
           `${prefix}/${request.params.variantName}`,
         );
@@ -752,7 +749,7 @@ export function createShareLinkRoutes(
           version.originalFileName ??
           `${asset!.name.replace(/[^a-zA-Z0-9._-]+/g, "-")}-v${version.versionNumber}.mp4`;
         const downloadUrl = await deps.storage.presignGetObject(
-          version.originalKey,
+          requireOwnObjectKey(version.originalKey, link.workspaceId),
           900,
           safeFileName,
         );

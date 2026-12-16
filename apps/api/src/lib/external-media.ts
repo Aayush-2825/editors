@@ -3,6 +3,7 @@
  * from `toClientView` / `toGuestView`, which check `authorize` and pick fields.
  * Routes pass candidate ids; anything the caller may not see is left out.
  */
+import { derivedKeyOrNull } from "./derived-keys.js";
 import {
   authorize,
   loadViewData,
@@ -60,7 +61,7 @@ export async function externalMedia(
     const ttl = getQuantizedPresignTtl();
     await Promise.all(
       refs.versionIds.map(async (id) => {
-        const key = data.versions.get(id)?.posterKey;
+        const key = derivedKeyOrNull(data.versions.get(id)?.posterKey, authz.repo.workspaceId);
         if (key && authorize(policy, { kind: "version", id }, "view").allow) {
           posterUrls.set(id, await storage.presignGetObject(key, ttl));
         }

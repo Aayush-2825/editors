@@ -7,7 +7,7 @@
 import { createAuth } from "@repo/auth";
 import type { InjectOptions } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { asOwnerA, handle, routes, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
+import { asOwnerA, FILE_A, handle, routes, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { requireRequestAuthz } from "./middleware/authz.js";
 
@@ -194,6 +194,10 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     payload: { name: "New" },
   },
   [`DELETE ${WORKSPACE}/projects/:projectId/folders/:folderId`]: { url: "/projects/project-a/folders/folder-a" },
+  [`GET ${WORKSPACE}/projects/:projectId/files`]: { url: "/projects/project-a/files" },
+  [`GET ${WORKSPACE}/projects/:projectId/files/:fileId/download`]: {
+    url: `/projects/project-a/files/${FILE_A}/download`,
+  },
   [`GET ${WORKSPACE}/projects/:projectId/members`]: { url: "/projects/project-a/members" },
   [`GET ${WORKSPACE}/tasks`]: { url: "/tasks" },
   [`GET ${WORKSPACE}/tasks/kanban`]: { url: "/tasks/kanban" },

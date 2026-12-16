@@ -20,6 +20,8 @@ import {
   snapshotB,
   startHarness,
   stopHarness,
+  FILE_A,
+  FILE_B,
   UPLOAD_A,
   UPLOAD_B,
 } from "./fixtures.js";
@@ -31,6 +33,7 @@ const IDS: Record<string, { a: string; b: string }> = {
   assetId: { a: "asset-a", b: "asset-b" },
   channelId: { a: "channel-a", b: "channel-b" },
   commentId: { a: "script-comment-a", b: "script-comment-b" },
+  fileId: { a: FILE_A, b: FILE_B },
   folderId: { a: "folder-a", b: "folder-b" },
   guideId: { a: "guide-a", b: "guide-b" },
   invitationId: { a: "invite-a", b: "invite-b" },
@@ -86,6 +89,8 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`DELETE ${WORKSPACE}/projects/:projectId/folders/:folderId`]: undefined,
   [`PATCH ${WORKSPACE}/videos/assets/:assetId`]: { title: "Taken" },
   [`POST ${WORKSPACE}/videos/assets/:assetId/archive`]: { expectedRowVersion: 0 },
+  [`GET ${WORKSPACE}/projects/:projectId/files`]: undefined,
+  [`GET ${WORKSPACE}/projects/:projectId/files/:fileId/download`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/members`]: undefined,
   [`PUT ${WORKSPACE}/projects/:projectId/member-assignments`]: {
     memberId: "member-a",

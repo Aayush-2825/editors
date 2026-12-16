@@ -9,6 +9,8 @@
  * - `comment_internal` posts an internal-audience comment.
  * - `assign` names or changes a task's assignee, which grants access to the
  *   task; on a project it is naming one on a task created there.
+ * - `view_project_files` lists and downloads a project's non-reviewable files; staff only, never a
+ *   client or guest (A7b).
  * - `manage_upload` finishes or aborts an upload someone else started. Whoever
  *   started it needs only `upload`.
  */
@@ -48,6 +50,7 @@ export const ACTIONS = [
   "manage_upload",
   // Inside a project.
   "view_members",
+  "view_project_files",
   "manage_access",
   "assign",
   "create_folder",
@@ -114,6 +117,7 @@ export const RESOURCE_ACTIONS = {
     "update",
     "delete",
     "view_members",
+    "view_project_files",
     "manage_access",
     "create_folder",
     "delete_folder",

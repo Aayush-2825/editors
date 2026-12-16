@@ -311,6 +311,7 @@ async function seedDeliverable(
       const keys = seedObjectKeys({
         workspaceId,
         assetId,
+        versionId,
         versionNumber: version.versionNumber,
         fileName: version.fileName,
       });

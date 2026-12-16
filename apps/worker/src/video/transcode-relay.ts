@@ -16,6 +16,25 @@ const BATCH = 50;
 
 export type TranscodeQueue = Pick<Queue<VideoTranscodeJobPayload>, "add">;
 
+const REQUIRED_FIELDS = ["workspaceId", "assetId", "versionId", "originalObjectKey", "previewPrefix"] as const;
+
+/**
+ * An outbox payload is data. It must name the workspace the row belongs to and carry every field as a
+ * non-empty string before it reaches the queue; the worker then checks the keys against it again.
+ */
+function checkedPayload(raw: unknown, eventWorkspaceId: string): TranscodeRequestPayload {
+  const payload = (raw ?? {}) as Record<string, unknown>;
+  for (const field of REQUIRED_FIELDS) {
+    if (typeof payload[field] !== "string" || payload[field] === "") {
+      throw new Error(`payload.${field} is missing or not a string`);
+    }
+  }
+  if (payload.workspaceId !== eventWorkspaceId) {
+    throw new Error("payload workspace does not match the event's workspace");
+  }
+  return payload as unknown as TranscodeRequestPayload;
+}
+
 /** One pass; returns how many events were handed to the queue. */
 export async function relayTranscodeRequests(
   db: Database,
@@ -37,7 +56,7 @@ export async function relayTranscodeRequests(
         .limit(1)
         .for("update", { skipLocked: true });
       if (!event) return false;
-      const payload = event.payload as unknown as TranscodeRequestPayload;
+      const payload = checkedPayload(event.payload, event.workspaceId);
       // A failure here rolls the transaction back and leaves the row pending.
       await queue.add("transcode", payload satisfies VideoTranscodeJobPayload, { jobId: payload.versionId });
       await tx.update(outboxEvents).set({ processedAt: new Date() }).where(eq(outboxEvents.id, id));

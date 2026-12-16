@@ -17,6 +17,7 @@ export const READ_ONLY_ALLOWED: ReadonlySet<Action> = new Set<Action>([
   "billing_pay",
   "billing_purchase_storage",
   "view_members",
+  "view_project_files",
   "view_studio",
   "view_team",
   "view_team_workload",

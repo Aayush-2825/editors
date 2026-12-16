@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildDerivedPrefix,
   buildOriginalVideoKey,
   buildPreviewPrefix,
+  derivedKeyDirectory,
+  isWorkspaceDerivedKey,
+  isSafeRelativePath,
+  isWorkspaceObjectKey,
   getQuantizedPresignTtl,
   isPreviewObjectKey,
 } from "./index.js";
@@ -21,5 +26,49 @@ describe("@repo/storage key builders and presign TTL", () => {
     const ttl = getQuantizedPresignTtl(900, 300);
     expect(ttl).toBeGreaterThanOrEqual(60);
     expect(ttl).toBeLessThanOrEqual(900);
+  });
+
+  it("builds the derived prefix from workspace, version and pipeline version", () => {
+    expect(buildDerivedPrefix("ws-1", "ver-1")).toBe("workspaces/ws-1/derived/ver-1/p1");
+    expect(buildDerivedPrefix("ws-1", "ver-1", "p2")).toBe("workspaces/ws-1/derived/ver-1/p2");
+  });
+
+  it("accepts only plain derived keys of the same workspace", () => {
+    const ok = `${buildDerivedPrefix("ws-1", "ver-1")}/master.m3u8`;
+    expect(isWorkspaceDerivedKey(ok, "ws-1")).toBe(true);
+    expect(derivedKeyDirectory(ok)).toBe("workspaces/ws-1/derived/ver-1/p1");
+    expect(isWorkspaceDerivedKey(ok, "ws-2")).toBe(false);
+    expect(isWorkspaceDerivedKey(ok, "ws-")).toBe(false);
+    expect(isWorkspaceDerivedKey("workspaces/ws-2/derived/ver-9/p1/master.m3u8", "ws-1")).toBe(false);
+    expect(isWorkspaceDerivedKey("workspaces/ws-1/previews/a/v1/master.m3u8", "ws-1")).toBe(false);
+    expect(isWorkspaceDerivedKey("workspaces/ws-1/derived/../../ws-2/derived/v/p1/master.m3u8", "ws-1")).toBe(false);
+    expect(isWorkspaceDerivedKey("workspaces/ws-1/derived//x/master.m3u8", "ws-1")).toBe(false);
+    expect(isWorkspaceDerivedKey("workspaces/ws-1/derived/v\\..\\x", "ws-1")).toBe(false);
+    expect(isWorkspaceDerivedKey(null, "ws-1")).toBe(false);
+    expect(isWorkspaceDerivedKey("", "ws-1")).toBe(false);
+  });
+
+  it("accepts any plain key under this workspace root, and nothing else", () => {
+    expect(isWorkspaceObjectKey("workspaces/ws-1/uploads/s/original", "ws-1")).toBe(true);
+    expect(isWorkspaceObjectKey("workspaces/ws-2/uploads/s/original", "ws-1")).toBe(false);
+    expect(isWorkspaceObjectKey("workspaces/ws-1/../ws-2/x", "ws-1")).toBe(false);
+    expect(isWorkspaceObjectKey("originals/x", "ws-1")).toBe(false);
+    expect(isWorkspaceObjectKey(undefined, "ws-1")).toBe(false);
+  });
+
+  it.each(["%2e%2e", "%2E", "%2f", "%2F", "%5c", "%5C"])("rejects the encoded separator or dot %s in a stored key", (bad) => {
+    expect(isWorkspaceDerivedKey(`workspaces/ws-1/derived/ver-1/p1/${bad}/master.m3u8`, "ws-1")).toBe(false);
+    expect(isWorkspaceObjectKey(`workspaces/ws-1/uploads/s/${bad}original`, "ws-1")).toBe(false);
+  });
+
+  it.each(["../x.ts", "a/../x.ts", "a\\x.ts", "a//x.ts", "a?x.ts", "a#x", "%2e%2e/x.ts", "a%2Fx.ts", "a%5Cx.ts", "/abs.ts", "https://evil/x.ts", ""])(
+    "isSafeRelativePath rejects %j",
+    (rel) => {
+      expect(isSafeRelativePath(rel)).toBe(false);
+    },
+  );
+
+  it.each(["720p.m3u8", "720p_0000.ts", "sprite.jpg", "sub/dir/seg-1.ts"])("isSafeRelativePath accepts %s", (rel) => {
+    expect(isSafeRelativePath(rel)).toBe(true);
   });
 });

@@ -5,6 +5,7 @@ import { createRepository, eq, versions, type Database } from "@repo/db";
 import { SYSTEM_ACTOR, versionProcessingMachine, type VersionProcessingCommand } from "@repo/domain";
 import type { StorageClient } from "@repo/storage";
 import { Worker, type ConnectionOptions, type Job } from "bullmq";
+import { assertJobKeys } from "./media-policy.js";
 import { probeVideoMetadata, transcodeToHlsAndAssets } from "./transcode.js";
 
 export const VIDEO_TRANSCODE_QUEUE_NAME = "video-transcode" as const;
@@ -105,6 +106,17 @@ export function createVideoTranscodeProcessor(deps: {
     const outDir = path.join(workDir, "out");
 
     const repo = createRepository(deps.db).systemScope(workspaceId, "video transcode");
+
+    // The payload is queue data: prove it stays inside this workspace before any read, status change or
+    // directory. A rejected job fails its version (if it is processing) and never touches storage.
+    try {
+      assertJobKeys(job.data);
+    } catch (err) {
+      await moveProcessing(repo, versionId, "mark_failed", {
+        transcodeError: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    }
 
     // A late job for a deleted, trashed or already finished version does nothing.
     if (!(await startProcessing(repo, versionId))) {

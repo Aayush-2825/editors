@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { MAX_VIDEO_UPLOAD_BYTES } from "./videos.js";
 import {
   canonicalContentType,
   contentDisposition,
+  createUploadSchema,
   sanitizeFileName,
   uploadPartSizeBytes,
   uploadTotalParts,
@@ -72,5 +74,13 @@ describe("sanitizeFileName with astral characters", () => {
       expect(name.endsWith(".mp4")).toBe(true);
       expect([...name].every((c) => c.codePointAt(0)! < 0xd800 || c.codePointAt(0)! > 0xdfff)).toBe(true);
     }
+  });
+});
+
+describe("createUploadSchema size limit", () => {
+  const base = { intent: "project_file", projectId: "p-1", fileName: "a.pdf", projectFileKind: "doc" } as const;
+  it("accepts 20 GB and refuses one byte more", () => {
+    expect(createUploadSchema.safeParse({ ...base, size: MAX_VIDEO_UPLOAD_BYTES }).success).toBe(true);
+    expect(createUploadSchema.safeParse({ ...base, size: MAX_VIDEO_UPLOAD_BYTES + 1 }).success).toBe(false);
   });
 });
