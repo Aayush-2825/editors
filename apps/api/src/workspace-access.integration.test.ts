@@ -13,7 +13,9 @@ import {
   payoutRequests,
   projectMemberAssignments,
   projects,
+  scriptComments,
   scripts,
+  scriptVersions,
   studioGuides,
   tasks,
   users,
@@ -376,6 +378,49 @@ describe("chat and scripts stay inside the caller's projects", () => {
     }
     expect(await ids("pm", "/channels", "channels")).toContain("channel-other");
     expect(await ids("pm", "/scripts", "scripts")).toContain("script-other");
+  });
+
+  it("refuses writes to a script the caller cannot open, as GET does", async () => {
+    const { db } = handle;
+    const [owner] = await db.select({ id: users.id }).from(users).where(eq(users.email, "maya@starship.test"));
+    await db.insert(scriptVersions).values({
+      id: "version-other",
+      workspaceId: "a",
+      scriptId: "script-other",
+      versionNumber: 1,
+      label: "v1",
+    });
+    await db.insert(scriptComments).values({
+      id: "comment-other",
+      workspaceId: "a",
+      scriptId: "script-other",
+      blockId: "b1",
+      authorUserId: owner!.id,
+      body: "Hello",
+    });
+    const base = "/scripts/script-other";
+    const writes: [Who, Method, string, object?][] = [
+      ["scriptwriter", "PATCH", base, { title: "Taken" }],
+      ["scriptwriter", "POST", `${base}/versions`, { label: "v2" }],
+      ["scriptwriter", "POST", `${base}/versions/version-other/restore`],
+      ["editor", "POST", `${base}/comments`, COMMENT],
+      ["editor", "PATCH", `${base}/comments/comment-other/resolve`],
+    ];
+    for (const [who, method, url, body] of writes) {
+      expect((await as(who, method, url, body)).statusCode, `${who} ${method} ${url}`).toBe(403);
+    }
+    const [row] = await db.select().from(scripts).where(eq(scripts.id, "script-other"));
+    expect(row!.title).toBe("Elsewhere");
+    // Not-found still answers 404 before the row rule.
+    expect((await as("scriptwriter", "PATCH", "/scripts/nope", { title: "x" })).statusCode).toBe(404);
+    // A caller who may open it still writes.
+    expect((await as("pm", "PATCH", base, { title: "Renamed" })).statusCode).toBe(200);
+  });
+
+  it("ignores approvalStatus on a script update, so only approve changes it", async () => {
+    const res = await as("scriptwriter", "PATCH", "/scripts/script-a", { approvalStatus: "approved" });
+    expect(res.statusCode).toBe(200);
+    expect((res.json() as { script: { approvalStatus: string } }).script.approvalStatus).not.toBe("approved");
   });
 
   it("says what each caller may do", async () => {

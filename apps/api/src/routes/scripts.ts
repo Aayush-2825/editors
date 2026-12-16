@@ -71,6 +71,39 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
       return new Set(rows.map((r) => r.projectId));
     }
 
+    /**
+     * Loads a script the caller may open: 404 when it is not in the workspace, 403 when the
+     * visibility row rule hides it (the same answers as GET). Every write route goes through it.
+     */
+    async function loadVisibleScript(
+      repo: ScopedRepository,
+      ctx: { workspaceId: string; userId: string; role: Parameters<typeof canViewScriptByVisibility>[0]["role"] },
+      scriptId: string,
+    ) {
+      const [script] = await repo
+        .select()
+        .from(scripts)
+        .where(and(eq(scripts.id, scriptId), eq(scripts.workspaceId, ctx.workspaceId)))
+        .limit(1);
+      if (!script) {
+        throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
+      }
+      const assignedSet = await loadAssignedProjectSet(repo, ctx.workspaceId, ctx.userId);
+      if (
+        !canViewScriptByVisibility({
+          role: ctx.role,
+          userId: ctx.userId,
+          visibility: script.visibility,
+          createdByUserId: script.createdByUserId,
+          allowedUserIds: script.allowedUserIds ?? [],
+          isAssignedToProject: Boolean(script.projectId && assignedSet.has(script.projectId)),
+        })
+      ) {
+        throw new ApiHttpError(403, "FORBIDDEN", "You do not have access to this script.");
+      }
+      return script;
+    }
+
     app.get("/api/v1/workspace/scripts", async (request) => {
       const { repo, workspaceId, userId, role, _perm } = await requireWorkspaceAuthz(deps, request, "view_studio");
       
@@ -207,21 +240,9 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         },
       },
       async (request) => {
-        const { repo, workspaceId } = await requireWorkspaceAuthz(deps, request, "write_script");
+        const { repo, workspaceId, userId, role } = await requireWorkspaceAuthz(deps, request, "write_script");
         
-        const [existing] = await repo
-          .select()
-          .from(scripts)
-          .where(
-            and(
-              eq(scripts.id, request.params.scriptId),
-              eq(scripts.workspaceId, workspaceId),
-            ),
-          )
-          .limit(1);
-        if (!existing) {
-          throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
-        }
+        const existing = await loadVisibleScript(repo, { workspaceId, userId, role }, request.params.scriptId);
 
         await assertInWorkspace(repo, "project", request.body.projectId);
 
@@ -244,9 +265,6 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             ...(request.body.plainText !== undefined
               ? { plainText: request.body.plainText }
               : {}),
-            ...(request.body.approvalStatus !== undefined
-              ? { approvalStatus: request.body.approvalStatus }
-              : {}),
             updatedAt: new Date(),
           })
           .where(eq(scripts.id, existing.id))
@@ -265,21 +283,9 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         },
       },
       async (request, reply) => {
-        const { repo, workspaceId, userId } = await requireWorkspaceAuthz(deps, request, "write_script");
+        const { repo, workspaceId, userId, role } = await requireWorkspaceAuthz(deps, request, "write_script");
         
-        const [script] = await repo
-          .select()
-          .from(scripts)
-          .where(
-            and(
-              eq(scripts.id, request.params.scriptId),
-              eq(scripts.workspaceId, workspaceId),
-            ),
-          )
-          .limit(1);
-        if (!script) {
-          throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
-        }
+        const script = await loadVisibleScript(repo, { workspaceId, userId, role }, request.params.scriptId);
 
         const latest = await repo
           .select({ versionNumber: scriptVersions.versionNumber })
@@ -319,8 +325,9 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         },
       },
       async (request) => {
-        const { repo, workspaceId } = await requireWorkspaceAuthz(deps, request, "write_script");
-        
+        const { repo, workspaceId, userId, role } = await requireWorkspaceAuthz(deps, request, "write_script");
+        await loadVisibleScript(repo, { workspaceId, userId, role }, request.params.scriptId);
+
         const [ver] = await repo
           .select()
           .from(scriptVersions)
@@ -359,21 +366,9 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         },
       },
       async (request, reply) => {
-        const { repo, workspaceId, userId, name } = await requireWorkspaceAuthz(deps, request, "comment_script");
+        const { repo, workspaceId, userId, role, name } = await requireWorkspaceAuthz(deps, request, "comment_script");
 
-        const [script] = await repo
-          .select()
-          .from(scripts)
-          .where(
-            and(
-              eq(scripts.id, request.params.scriptId),
-              eq(scripts.workspaceId, workspaceId),
-            ),
-          )
-          .limit(1);
-        if (!script) {
-          throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
-        }
+        const script = await loadVisibleScript(repo, { workspaceId, userId, role }, request.params.scriptId);
 
         const [created] = await repo
           .insert(scriptComments)
@@ -407,7 +402,8 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         },
       },
       async (request) => {
-        const { repo, workspaceId, userId } = await requireWorkspaceAuthz(deps, request, "comment_script");
+        const { repo, workspaceId, userId, role } = await requireWorkspaceAuthz(deps, request, "comment_script");
+        await loadVisibleScript(repo, { workspaceId, userId, role }, request.params.scriptId);
 
         const [resolved] = await repo
           .update(scriptComments)

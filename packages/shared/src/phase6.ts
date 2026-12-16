@@ -26,7 +26,6 @@ export const updateScriptSchema = z.object({
   allowedUserIds: z.array(z.string().trim().min(1)).max(50).optional(),
   yjsState: z.string().max(2_000_000).optional(),
   plainText: z.string().max(100_000).optional(),
-  approvalStatus: z.enum(SCRIPT_APPROVAL_STATUSES).optional(),
 });
 export type UpdateScriptInput = z.infer<typeof updateScriptSchema>;
 

@@ -281,7 +281,7 @@ A project with an approved or delivered deliverable is not deleted (`409`); it i
 
 **Chat and scripts (parity, redesigned in their own phase).** Which channel or script someone may open is a row rule on top of the actions above, unchanged from before:
 - Channels: workspace channels for all staff; project channels for owners, PMs and staff on the project (assignment or a task in it); DMs for their two members. Messages: authors edit their own; a DM between editors or scriptwriters needs a shared project.
-- Scripts: owners and PMs see all; others see their own, `workspace` ones, `project` ones for projects they are assigned to, and `restricted` ones that list them. The row rule guards reading only, not writes.
+- Scripts: owners and PMs see all; others see their own, `workspace` ones, `project` ones for projects they are assigned to, and `restricted` ones that list them. The row rule guards writes as well as reads: edit, versions, restore, comments and comment resolve answer 404 for a missing script and 403 for one the caller cannot open, as GET does. Approval changes only through `approve_script` (`POST .../approve`); `PATCH` takes no `approvalStatus`.
 
 **Scope and stage notes (A5.1):**
 - *Assigned project* means a `project_member_assignments` row for the project (any folder). Owners and PMs are workspace-wide.
@@ -865,6 +865,7 @@ Generated permission matrix (roles × actions × states) · tenant fuzz (cross-w
 ---
 
 ## Changelog
+- **v1.3, A5.3b-6:** script writes apply the visibility row rule; `PATCH /scripts/:id` no longer accepts `approvalStatus` (§5.6).
 - **v1.3, A5.3b PR 4:** which reads and writes `view`, `view_studio`, `view_team` and `manage_team` cover (§5.6). No new actions.
 - **v1.3, A5.3b:** actions for the rest of today's routes (§5.6 "Other actions"), a `member` resource, and `_perm` examples with `set_download_access` and `delete_version` (§5.10).
 - **v1.3, A5.3a-2:** server-priced storage purchases (F11); payment confirmation rules and `lock_source`; the `subscription.storage_purchased` webhook is removed.

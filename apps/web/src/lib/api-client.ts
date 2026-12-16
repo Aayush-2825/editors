@@ -1772,7 +1772,6 @@ export const api = {
       allowedUserIds?: string[];
       yjsState?: string;
       plainText?: string;
-      approvalStatus?: "draft" | "in_review" | "approved";
     },
     slug?: string | null,
   ) =>
