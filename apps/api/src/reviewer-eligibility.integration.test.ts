@@ -239,7 +239,7 @@ describe("seats follow access", () => {
       headers: HEADERS,
       payload: { email: "pm2@starship.test", password: PASSWORD },
     });
-    expect(again.statusCode).toBeGreaterThanOrEqual(400);
+    expect(again.statusCode, again.body).toBe(401);
     expect(again.headers["set-cookie"] ?? []).toHaveLength(0);
   });
 

@@ -3,7 +3,8 @@
  * writes its audit row in the same transaction as the change (Invariant 9).
  */
 import { deny } from "@repo/authz";
-import { auditLogs, deliverables, eq, generateId, versions, workspaceMembers, type ScopedRepository } from "@repo/db";
+import { recomputeTask, SYSTEM_SOURCE, syncDeliverableStatus } from "@repo/commands";
+import { and, auditLogs, deliverables, desc, eq, generateId, versions, workspaceMembers, type ScopedRepository } from "@repo/db";
 import { isForeignKeyViolation } from "../lib/errors.js";
 import { AuthzDeniedError } from "../middleware/authz.js";
 import { versioned, type AuditSource } from "./support.js";
@@ -97,6 +98,8 @@ export async function deleteVersion(
   const { version, deliverable, audit } = input;
   return repo
     .transaction(async (tx) => {
+      // Deliverable first, like every review command.
+      await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.id, deliverable.id)).limit(1).for("update");
       const siblings = await tx
         .select({ id: versions.id })
         .from(versions)
@@ -107,14 +110,23 @@ export async function deleteVersion(
         input.assertLast();
         await tx.delete(deliverables).where(eq(deliverables.id, deliverable.id));
       } else {
-        // `current_version_id` must not point at a version that is gone.
+        // `current_version_id` must not point at a version that is gone: the newest
+        // remaining ready one takes over, and the deliverable and task follow it.
+        await tx.delete(versions).where(eq(versions.id, version.id));
         if (deliverable.currentVersionId === version.id) {
+          const [next] = await tx
+            .select({ id: versions.id })
+            .from(versions)
+            .where(and(eq(versions.deliverableId, deliverable.id), eq(versions.processingStatus, "ready")))
+            .orderBy(desc(versions.versionNumber))
+            .limit(1);
           await tx
             .update(deliverables)
-            .set({ currentVersionId: null, updatedAt: new Date() })
+            .set({ currentVersionId: next?.id ?? null, ...(next ? {} : { status: "draft" as const }), updatedAt: new Date() })
             .where(eq(deliverables.id, deliverable.id));
+          if (next) await syncDeliverableStatus(tx, deliverable.id);
+          if (deliverable.taskId) await recomputeTask(tx, deliverable.taskId, SYSTEM_SOURCE("version_deleted"));
         }
-        await tx.delete(versions).where(eq(versions.id, version.id));
       }
 
       await record(tx, audit, {

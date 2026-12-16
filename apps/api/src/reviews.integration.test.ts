@@ -425,7 +425,7 @@ describe("guests before B6", () => {
       headers: { origin: "http://localhost:3000" },
       payload: { name: "Gina", email: "gina@example.com" },
     });
-    expect(entered.statusCode, entered.body).toBeLessThan(300);
+    expect(entered.statusCode, entered.body).toBe(200);
     const guestCookie = [entered.headers["set-cookie"] ?? []].flat().map((c) => c.split(";")[0]).join("; ");
     const denied = await app.inject({
       method: "POST",
@@ -456,6 +456,11 @@ describe("cancel and amend", () => {
     expect((await as("writer", "POST", `/review-requests/${requestId}/cancel`, { expectedRowVersion: row.rowVersion }, null)).statusCode).toBe(404);
     const done = await as("editor", "POST", `/review-requests/${requestId}/cancel`, { expectedRowVersion: row.rowVersion }, null);
     expect(done.statusCode, done.body).toBe(200);
+    expect(json(done)).toMatchObject({
+      reviewRequest: { id: requestId, status: "cancelled", rowVersion: row.rowVersion + 1 },
+      version: { id: w.versionId, reviewStatus: "draft" },
+      task: { id: w.taskId, category: "in_progress" },
+    });
     expect((await versionRow(w.versionId)).reviewStatus).toBe("draft");
     expect(await category(w.taskId)).toBe("in_progress");
     const closed = await as("editor", "POST", `/review-requests/${requestId}/cancel`, { expectedRowVersion: (await requestRow(requestId)).rowVersion }, null);
@@ -467,6 +472,10 @@ describe("cancel and amend", () => {
     const clientRequest = await open(v, "pm2", { stage: "client", reviewers: [{ userId: ids.client }] });
     const cancelled = await as("pm", "POST", `/review-requests/${clientRequest}/cancel`, { expectedRowVersion: (await requestRow(clientRequest)).rowVersion }, null);
     expect(cancelled.statusCode, cancelled.body).toBe(200);
+    expect(json(cancelled)).toMatchObject({
+      reviewRequest: { id: clientRequest, status: "cancelled" },
+      version: { id: v.versionId, reviewStatus: "internal_approved" },
+    });
     expect((await versionRow(v.versionId)).reviewStatus).toBe("internal_approved");
   });
 
@@ -490,11 +499,18 @@ describe("cancel and amend", () => {
 
     const removed = await patch("pm", { remove: [pending.id], add: [{ userId: ids.pm }], expectedRowVersion: await rv() });
     expect(removed.statusCode, removed.body).toBe(200);
+    expect(json(removed).reviewRequest.status).toBe("open");
+    expect(json(removed).reviewRequest.reviewers.map((r: { userId: string }) => r.userId).sort()).toEqual([ids.pm, ids.pm2].sort());
     expect((await requestRow(requestId)).status).toBe("open");
     const last = (await handle.db.select().from(reviewRequestReviewers).where(inArray(reviewRequestReviewers.userId, [ids.pm])))
       .find((s) => s.requestId === requestId)!;
     const closing = await patch("pm", { remove: [last.id], expectedRowVersion: await rv() });
     expect(closing.statusCode, closing.body).toBe(200);
+    expect(json(closing)).toMatchObject({
+      reviewRequest: { id: requestId, status: "approved" },
+      version: { id: w.versionId, reviewStatus: "internal_approved" },
+      task: { id: w.taskId, category: "in_progress" },
+    });
     expect((await requestRow(requestId)).status).toBe("approved");
     expect((await as("editor", "PATCH", `/review-requests/${requestId}/reviewers`, { add: [{ userId: ids.pm }], expectedRowVersion: await rv() }, null)).statusCode).toBe(403);
   });

@@ -77,12 +77,12 @@ async function reviewed(options: { guests: number; rule?: "any" | "all" }) {
 }
 
 /** Queries one request costs at the pool. */
-async function cost(run: () => Promise<{ statusCode: number; body: string }>) {
+async function cost(run: () => Promise<{ statusCode: number; body: string }>, status: number) {
   const spy = vi.spyOn(handle.pool, "query");
   const response = await run();
   const count = spy.mock.calls.length;
   spy.mockRestore();
-  expect(response.statusCode, response.body).toBeLessThan(300);
+  expect(response.statusCode, response.body).toBe(status);
   return count;
 }
 
@@ -93,8 +93,8 @@ describe("review query counts", () => {
     const small = await reviewed({ guests: 0 });
     const large = await reviewed({ guests: 49 });
     await get(`/videos/versions/${small.versionId}`); // warm
-    const one = await cost(() => get(`/videos/versions/${small.versionId}`));
-    const fifty = await cost(() => get(`/videos/versions/${large.versionId}`));
+    const one = await cost(() => get(`/videos/versions/${small.versionId}`), 200);
+    const fifty = await cost(() => get(`/videos/versions/${large.versionId}`), 200);
     expect(one).toBeGreaterThan(0);
     expect(fifty).toBe(one);
   });
@@ -102,9 +102,9 @@ describe("review query counts", () => {
   it("project videos list with 1 and with 50 deliverables, each with an open request", async () => {
     await reviewed({ guests: 1 });
     await get("/projects/project-a/videos");
-    const before = await cost(() => get("/projects/project-a/videos"));
+    const before = await cost(() => get("/projects/project-a/videos"), 200);
     for (let n = 0; n < 49; n++) await reviewed({ guests: 1 });
-    const after = await cost(() => get("/projects/project-a/videos"));
+    const after = await cost(() => get("/projects/project-a/videos"), 200);
     expect(before).toBeGreaterThan(0);
     expect(after).toBe(before);
   });
@@ -119,8 +119,8 @@ describe("review query counts", () => {
         headers: { ...HEADERS, cookie: pmCookie, "idempotency-key": randomUUID() },
         payload: { decision: "approve" },
       });
-    const one = await cost(() => decide(small.requestId));
-    const fifty = await cost(() => decide(large.requestId));
+    const one = await cost(() => decide(small.requestId), 201);
+    const fifty = await cost(() => decide(large.requestId), 201);
     expect(one).toBeGreaterThan(0);
     expect(fifty).toBe(one);
   });

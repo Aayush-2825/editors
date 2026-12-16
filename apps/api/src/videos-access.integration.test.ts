@@ -547,4 +547,15 @@ describe("payable editor and version ready (D6, D7)", () => {
     const [row] = await handle.db.select().from(deliverables).where(eq(deliverables.id, asset.id));
     expect(row!.currentVersionId).toBe(newest.versionId);
   });
+
+  it("deleting the current version makes the newest remaining ready one current and mirrors its status", async () => {
+    const asset = await make({ versions: 2 });
+    await handle.db.update(versions).set({ processingStatus: "ready", reviewStatus: "approved" }).where(eq(versions.id, asset.versions[0]!));
+    await handle.db.update(versions).set({ processingStatus: "ready" }).where(eq(versions.id, asset.versions[1]!));
+    const removed = await as("pm", "DELETE", `/videos/versions/${asset.versions[1]}`);
+    expect(removed.statusCode, removed.body).toBe(200);
+    const [row] = await handle.db.select().from(deliverables).where(eq(deliverables.id, asset.id));
+    expect(row!.currentVersionId).toBe(asset.versions[0]);
+    expect(row!.status).toBe("approved");
+  });
 });
