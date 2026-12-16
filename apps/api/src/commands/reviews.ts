@@ -22,7 +22,9 @@ import {
 } from "@repo/commands";
 import {
   and,
+  clientProjectAccess,
   comments,
+  deliverables,
   eq,
   generateId,
   inArray,
@@ -139,6 +141,29 @@ interface SeatInput {
 }
 
 /**
+ * Locks the seat users' membership and client grants FOR SHARE (ids in order)
+ * so a demotion, removal or un-grant waits for this transaction. Whatever
+ * they then are is what the seat is judged on; the change itself reconciles
+ * after we commit and finds the seat (§5.8).
+ */
+async function lockSeatUsers(tx: ScopedRepository, userIds: readonly string[]): Promise<void> {
+  if (userIds.length === 0) return;
+  const members = await tx
+    .select({ id: workspaceMembers.id })
+    .from(workspaceMembers)
+    .where(inArray(workspaceMembers.userId, [...userIds]))
+    .orderBy(workspaceMembers.id)
+    .for("share");
+  if (members.length === 0) return;
+  await tx
+    .select({ id: clientProjectAccess.id })
+    .from(clientProjectAccess)
+    .where(inArray(clientProjectAccess.memberId, members.map((member) => member.id)))
+    .orderBy(clientProjectAccess.id)
+    .for("share");
+}
+
+/**
  * Who may hold a seat (D3, §4.2): owners and PMs on an internal request, never
  * the uploader; clients with a grant on the project, or guests by email, on a
  * client request. Everyone else, and anyone listed twice, is refused.
@@ -156,6 +181,10 @@ async function resolveSeats(
   const seats: SeatInput[] = [];
   const seen = new Set<string>();
   const refused: string[] = [];
+  await lockSeatUsers(
+    tx,
+    input.reviewers.flatMap((reviewer) => ("userId" in reviewer ? [reviewer.userId] : [])),
+  );
   for (const reviewer of input.reviewers) {
     const key = "userId" in reviewer ? `u:${reviewer.userId}` : `g:${reviewer.guestEmail}`;
     if (seen.has(key)) continue;
@@ -594,18 +623,39 @@ export async function reconcile(
   },
 ): Promise<void> {
   if (input.userIds.length === 0) return;
-  const held = await tx
-    .select({ requestId: reviewRequests.id, deliverableId: reviewRequests.deliverableId })
-    .from(reviewRequestReviewers)
-    .innerJoin(reviewRequests, eq(reviewRequests.id, reviewRequestReviewers.requestId))
-    .where(and(inArray(reviewRequestReviewers.userId, [...input.userIds]), eq(reviewRequests.status, "open")));
-  // One order for every locker: deliverable, then request.
-  const requests = [...new Map(held.map((row) => [row.requestId, row])).values()].sort(
+  const heldBy = () =>
+    tx
+      .select({ requestId: reviewRequests.id, deliverableId: reviewRequests.deliverableId })
+      .from(reviewRequestReviewers)
+      .innerJoin(reviewRequests, eq(reviewRequests.id, reviewRequestReviewers.requestId))
+      .where(and(inArray(reviewRequestReviewers.userId, [...input.userIds]), eq(reviewRequests.status, "open")));
+
+  // Every deliverable first, in ascending id order, before any request, version or
+  // task: two deliverables of one task can then never wait on each other through
+  // the task row (the order every other review command takes them in).
+  const first = await heldBy();
+  const deliverableIds = [...new Set(first.map((row) => row.deliverableId))].sort();
+  if (deliverableIds.length === 0) return;
+  await tx
+    .select({ id: deliverables.id })
+    .from(deliverables)
+    .where(inArray(deliverables.id, deliverableIds))
+    .orderBy(deliverables.id)
+    .for("update");
+  // Re-read under the locks: requests may have closed or been superseded meanwhile.
+  const locked = new Set(deliverableIds);
+  const requests = [...new Map((await heldBy()).filter((row) => locked.has(row.deliverableId)).map((row) => [row.requestId, row])).values()].sort(
     (a, b) => (a.deliverableId + a.requestId).localeCompare(b.deliverableId + b.requestId),
   );
 
   for (const { requestId } of requests) {
-    const chain = await lockReviewChain(tx, { requestId });
+    let chain;
+    try {
+      chain = await lockReviewChain(tx, { requestId });
+    } catch (error) {
+      if (error instanceof ReviewNotFoundError) continue; // deleted while we waited
+      throw error;
+    }
     const { request } = chain;
     if (!request || request.status !== "open") continue;
     const seats = await tx

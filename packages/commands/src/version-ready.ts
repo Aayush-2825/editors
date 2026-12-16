@@ -41,7 +41,9 @@ export async function markVersionReadyIn(
     .where(eq(deliverables.id, found.deliverableId))
     .limit(1)
     .for("update");
+  // Re-validate under the lock: a deliverable deleted since the unlocked read has nothing to ready.
   if (!deliverable) throw new ReviewNotFoundError("deliverable");
+  if (deliverable.deletedAt !== null) return "skipped";
   const openRequests = await tx
     .select()
     .from(reviewRequests)

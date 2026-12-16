@@ -4,6 +4,8 @@
  * Ledger rows and outbox events are A8; their tests are `it.todo` at the end.
  */
 import { randomUUID } from "node:crypto";
+import { markVersionReady } from "@repo/commands";
+import { createRepository } from "@repo/db";
 import {
   auditLogs,
   clientProjectAccess,
@@ -536,6 +538,127 @@ describe("what clients and guests never see of a client-stage request", () => {
       expect(body, name).not.toContain(guestEmail);
       expect(body, name).not.toContain(requestId.slice(0, 0) + '"state"');
     }
+  });
+});
+
+describe("a seat cannot be given to someone being demoted", () => {
+  it("request review waits for an uncommitted demotion and then refuses the seat", async () => {
+    const w = await world();
+    const version = await versionRow(w.versionId);
+    const client = await handle.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("UPDATE workspace_members SET role = 'editor' WHERE id = 'm-pm2'");
+      let settled = false;
+      const pending = as("editor", "POST", `/videos/versions/${w.versionId}/review-requests`, {
+        stage: "internal",
+        reviewers: [{ userId: ids.pm2 }],
+        expectedRowVersion: version.rowVersion,
+      }).then((response) => {
+        settled = true;
+        return response;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(settled, "the request must wait on the member row").toBe(false);
+      await client.query("COMMIT");
+      const response = await pending;
+      expect([response.statusCode, json(response).code]).toEqual([422, "REVIEWER_NOT_ELIGIBLE"]);
+      expect(await handle.db.select().from(reviewRequests).where(eq(reviewRequests.versionId, w.versionId))).toHaveLength(0);
+    } finally {
+      client.release();
+      await handle.db.update(workspaceMembers).set({ role: "project_manager" }).where(eq(workspaceMembers.id, "m-pm2"));
+    }
+  });
+
+  it("racing request review against a real demotion never leaves an eligible-looking seat", async () => {
+    for (let round = 0; round < 3; round++) {
+      const w = await world();
+      const version = await versionRow(w.versionId);
+      const [asked, demoted] = await Promise.all([
+        as("editor", "POST", `/videos/versions/${w.versionId}/review-requests`, {
+          stage: "internal",
+          reviewers: [{ userId: ids.pm2 }, { userId: ids.pm }],
+          expectedRowVersion: version.rowVersion,
+        }),
+        as("owner", "PATCH", "/members/m-pm2/role", { role: "editor" }),
+      ]);
+      expect(demoted.statusCode, demoted.body).toBe(200);
+      expect([201, 422]).toContain(asked.statusCode);
+      if (asked.statusCode === 201) {
+        const seat = (await handle.db.select().from(reviewRequestReviewers).where(eq(reviewRequestReviewers.requestId, json(asked).reviewRequest.id)))
+          .find((row) => row.userId === ids.pm2)!;
+        expect(seat.state).toBe("ineligible");
+      }
+      await handle.db.update(workspaceMembers).set({ role: "project_manager" }).where(eq(workspaceMembers.id, "m-pm2"));
+    }
+  });
+});
+
+describe("concurrent review work", () => {
+  /** Two deliverables of one task, each with an open ALL request seating pm and pm2. */
+  async function twoOnOneTask() {
+    const taskId = generateId();
+    await handle.db.insert(tasks).values({
+      id: taskId, workspaceId: "a", projectId: "project-a", statusId: "status-a-in_review", assigneeId: ids.editor, title: "Pair",
+    });
+    const made: { versionId: string; requestId: string }[] = [];
+    for (const name of ["A", "B"]) {
+      const deliverableId = generateId();
+      const versionId = generateId();
+      await handle.db.insert(deliverables).values({ id: deliverableId, workspaceId: "a", projectId: "project-a", taskId, name, createdById: ids.editor });
+      await handle.db.insert(versions).values({
+        id: versionId, workspaceId: "a", deliverableId, versionNumber: 1, originalKey: `a/${name}.mp4`,
+        uploadedBy: ids.editor, processingStatus: "ready", reviewStatus: "in_review",
+      });
+      await handle.db.update(deliverables).set({ currentVersionId: versionId, status: "in_review" }).where(eq(deliverables.id, deliverableId));
+      const requestId = generateId();
+      await handle.db.insert(reviewRequests).values({
+        id: requestId, workspaceId: "a", projectId: "project-a", deliverableId, versionId,
+        stage: "internal", rule: "all", statusBefore: "draft", requestedBy: ids.editor,
+      });
+      await handle.db.insert(reviewRequestReviewers).values([
+        { id: generateId(), workspaceId: "a", requestId, userId: ids.pm, guestEmail: null },
+        { id: generateId(), workspaceId: "a", requestId, userId: ids.pm2, guestEmail: null },
+      ]);
+      made.push({ versionId, requestId });
+    }
+    return { taskId, made };
+  }
+
+  it("a demotion that reconciles two deliverables of one task does not deadlock with a decision on one of them", async () => {
+    for (let round = 0; round < 4; round++) {
+      const { made } = await twoOnOneTask();
+      const [demoted, decided] = await Promise.all([
+        as("owner", "PATCH", "/members/m-pm2/role", { role: "editor" }),
+        decide("pm", made[1]!.requestId),
+      ]);
+      await handle.db.update(workspaceMembers).set({ role: "project_manager" }).where(eq(workspaceMembers.id, "m-pm2"));
+      expect(demoted.statusCode, demoted.body).toBe(200);
+      expect(decided.statusCode, decided.body).toBe(201);
+      for (const { requestId } of made) {
+        const seat = (await handle.db.select().from(reviewRequestReviewers).where(eq(reviewRequestReviewers.requestId, requestId)))
+          .find((row) => row.userId === ids.pm2)!;
+        expect(seat.state).toBe("ineligible");
+      }
+    }
+  });
+
+  it("two versions becoming ready at once leave the newest current and the older superseded", async () => {
+    const w = await world();
+    const repo = createRepository(handle.db).systemScope("a", "test: concurrent ready");
+    const [v2, v3] = [generateId(), generateId()];
+    for (const [id, n] of [[v2, 2], [v3, 3]] as const) {
+      await handle.db.insert(versions).values({
+        id, workspaceId: "a", deliverableId: w.deliverableId, versionNumber: n, originalKey: `a/${n}.mp4`,
+        uploadedBy: ids.editor, processingStatus: "processing",
+      });
+    }
+    const results = await Promise.all([markVersionReady(repo, { versionId: v2 }), markVersionReady(repo, { versionId: v3 })]);
+    expect(results).toEqual(["ready", "ready"]);
+    expect((await deliverableRow(w.deliverableId)).currentVersionId).toBe(v3);
+    expect((await versionRow(v2)).reviewStatus).toBe("superseded");
+    expect((await versionRow(w.versionId)).reviewStatus).toBe("superseded");
+    expect((await versionRow(v3)).reviewStatus).toBe("draft");
   });
 });
 

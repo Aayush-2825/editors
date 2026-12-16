@@ -71,7 +71,8 @@ export async function lockReviewChain(tx: ScopedRepository, key: ChainKey): Prom
     .where(eq(deliverables.id, deliverableId))
     .limit(1)
     .for("update");
-  if (!deliverable) throw new ReviewNotFoundError("deliverable");
+  // Re-validate under the lock: what the unlocked read found may have been deleted since.
+  if (!deliverable || deliverable.deletedAt !== null) throw new ReviewNotFoundError("deliverable");
 
   const [request] = await tx
     .select()
@@ -81,7 +82,7 @@ export async function lockReviewChain(tx: ScopedRepository, key: ChainKey): Prom
     .for("update");
 
   const [version] = await tx.select().from(versions).where(eq(versions.id, versionId)).limit(1).for("update");
-  if (!version) throw new ReviewNotFoundError("version");
+  if (!version || version.deletedAt !== null) throw new ReviewNotFoundError("version");
 
   const task = deliverable.taskId ? await lockTask(tx, deliverable.taskId) : null;
   return { deliverable, request: request ?? null, version, task };
