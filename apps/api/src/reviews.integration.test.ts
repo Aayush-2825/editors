@@ -1424,16 +1424,36 @@ describe("A8: outbox events and D6 earnings", () => {
     it("sets the payee, audits it and writes deliverable.payable_editor_changed", async () => {
       const w = await payable(null);
       const before = await deliverableRow(w.deliverableId);
-      const response = await put("pm", w.deliverableId, { userId: ids.editor2, expectedRowVersion: before.rowVersion });
+      const response = await put("pm", w.deliverableId, { userId: ids.editor, expectedRowVersion: before.rowVersion });
       expect(response.statusCode, response.body).toBe(200);
       expect(json(response)).toEqual({
-        deliverable: { id: w.deliverableId, payableEditorId: ids.editor2, rowVersion: before.rowVersion + 1 },
+        deliverable: { id: w.deliverableId, payableEditorId: ids.editor, rowVersion: before.rowVersion + 1 },
         earning: null,
       });
       const audit = await handle.db.select().from(auditLogs).where(eq(auditLogs.targetId, w.deliverableId));
       expect(audit.map((row) => row.action)).toContain("deliverable.payable_editor_changed");
       const [event] = (await eventsOf(w.deliverableId)).filter((e) => e.type === "deliverable.payable_editor_changed");
-      expect(event!.payload).toMatchObject({ from: null, to: ids.editor2, earning: null });
+      expect(event!.payload).toMatchObject({ from: null, to: ids.editor, earning: null });
+    });
+
+    it("needs a payee who can see the deliverable: assigned to the project or to its task (Q1)", async () => {
+      // editor2 is an editor of the workspace, but neither on project-a nor on this task.
+      const w = await payable(null);
+      const unassigned = await put("pm", w.deliverableId, {
+        userId: ids.editor2,
+        expectedRowVersion: (await deliverableRow(w.deliverableId)).rowVersion,
+      });
+      expect([unassigned.statusCode, json(unassigned).code]).toEqual([422, "PAYEE_NOT_EDITOR"]);
+      expect((await deliverableRow(w.deliverableId)).payableEditorId).toBeNull();
+
+      // Assigned to the deliverable's task, they can see it.
+      await handle.db.update(tasks).set({ assigneeId: ids.editor2 }).where(eq(tasks.id, w.taskId));
+      const tasked = await put("pm", w.deliverableId, {
+        userId: ids.editor2,
+        expectedRowVersion: (await deliverableRow(w.deliverableId)).rowVersion,
+      });
+      expect(tasked.statusCode, tasked.body).toBe(200);
+      expect((await deliverableRow(w.deliverableId)).payableEditorId).toBe(ids.editor2);
     });
 
     it("refuses a payee who is not an editor (422) and a stale copy (409 STALE_RESOURCE)", async () => {
@@ -1445,6 +1465,74 @@ describe("A8: outbox events and D6 earnings", () => {
       expect([stranger.statusCode, json(stranger).code]).toEqual([422, "PAYEE_NOT_EDITOR"]);
       const stale = await put("pm", w.deliverableId, { userId: ids.editor, expectedRowVersion: rowVersion + 5 });
       expect([stale.statusCode, json(stale).code]).toEqual([409, "STALE_RESOURCE"]);
+    });
+
+    it("is refused while the workspace is read_only (403), and changes nothing", async () => {
+      const w = await payable(null);
+      await handle.db.update(workspaces).set({ status: "read_only" }).where(eq(workspaces.id, "a"));
+      try {
+        const response = await put("owner", w.deliverableId, {
+          userId: ids.editor,
+          expectedRowVersion: (await deliverableRow(w.deliverableId)).rowVersion,
+        });
+        expect(response.statusCode, response.body).toBe(403);
+      } finally {
+        await handle.db.update(workspaces).set({ status: "active" }).where(eq(workspaces.id, "a"));
+      }
+      expect((await deliverableRow(w.deliverableId)).payableEditorId).toBeNull();
+      expect((await eventsOf(w.deliverableId)).filter((e) => e.type === "deliverable.payable_editor_changed")).toHaveLength(0);
+    });
+
+    it("clears the payee with userId: null", async () => {
+      const w = await payable(ids.editor);
+      const before = await deliverableRow(w.deliverableId);
+      const response = await put("pm", w.deliverableId, { userId: null, expectedRowVersion: before.rowVersion });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(json(response)).toEqual({
+        deliverable: { id: w.deliverableId, payableEditorId: null, rowVersion: before.rowVersion + 1 },
+        earning: null,
+      });
+      const [event] = (await eventsOf(w.deliverableId)).filter((e) => e.type === "deliverable.payable_editor_changed");
+      expect(event!.payload).toMatchObject({ from: ids.editor, to: null, earning: null });
+    });
+
+    it("refuses an editor of another workspace (422), even one who exists and is an editor there", async () => {
+      const w = await payable(null);
+      const outsider = generateId();
+      await handle.db.insert(users).values({ id: outsider, name: "Bea", email: `bea-${outsider}@b.test`, emailVerified: true });
+      await handle.db.insert(workspaceMembers).values({ id: `m-b-${outsider}`, workspaceId: "b", userId: outsider, role: "editor" });
+      const response = await put("owner", w.deliverableId, {
+        userId: outsider,
+        expectedRowVersion: (await deliverableRow(w.deliverableId)).rowVersion,
+      });
+      expect([response.statusCode, json(response).code]).toEqual([422, "PAYEE_NOT_EDITOR"]);
+      expect((await deliverableRow(w.deliverableId)).payableEditorId).toBeNull();
+    });
+
+    it("racing a final approval pays exactly once, whichever commits first", async () => {
+      for (let round = 0; round < 3; round++) {
+        const w = await payable(null);
+        const requestId = await open(w, "pm", { isFinal: true, reviewers: [{ userId: ids.pm2 }] });
+        const rowVersion = (await deliverableRow(w.deliverableId)).rowVersion;
+        const [set, decided] = await Promise.all([
+          put("owner", w.deliverableId, { userId: ids.editor, expectedRowVersion: rowVersion }),
+          decide("pm2", requestId),
+        ]);
+        expect(decided.statusCode, decided.body).toBe(201);
+        if (set.statusCode !== 200) {
+          // The approval committed first and moved the deliverable: the client retries with the fresh copy.
+          expect([set.statusCode, json(set).code]).toEqual([409, "STALE_RESOURCE"]);
+          const retried = await put("owner", w.deliverableId, {
+            userId: ids.editor,
+            expectedRowVersion: (await deliverableRow(w.deliverableId)).rowVersion,
+          });
+          expect(retried.statusCode, retried.body).toBe(200);
+          expect(json(retried).earning).toMatchObject({ status: "accrued" });
+        }
+        const earnings = await earningsOf(w.deliverableId);
+        expect(earnings).toHaveLength(1);
+        expect(earnings[0]).toMatchObject({ editorUserId: ids.editor, reviewRequestId: requestId, amountCents: PAY });
+      }
     });
 
     it("pays a final approval that had no payee once one is set, then fixes the payee (409 EARNING_ACCRUED)", async () => {

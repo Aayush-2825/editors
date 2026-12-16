@@ -2,8 +2,12 @@
  * `deliverables.set_payable_editor` (A8, D6): who a deliverable's earning goes
  * to. Callers authorize first.
  *
+ * The payee must be an active editor who can see the deliverable (Q1):
+ * assigned to its project, or the assignee of its task.
+ *
  * Lock order (§6.6): the payee's member row (FOR SHARE, so they cannot be
- * removed or demoted mid-change), then the deliverable. Once an earning
+ * removed or demoted mid-change), then the deliverable; the assignment and
+ * the task are read unlocked after that. Once an earning
  * exists the payee is fixed (`409 EARNING_ACCRUED`): ledger rows are permanent.
  * If the deliverable already passed a final approval with no earning (no payee
  * then, or no rate), setting a payee accrues it now, in the same transaction.
@@ -16,7 +20,9 @@ import {
   editorLedgerEntries,
   eq,
   isNull,
+  projectMemberAssignments,
   reviewRequests,
+  tasks,
   users,
   workspaceMembers,
   type ScopedRepository,
@@ -41,20 +47,39 @@ export const payableEditorWire = (row: DeliverableRow) => ({
 });
 
 const notFound = () => new ApiHttpError(404, "ASSET_NOT_FOUND", "Asset not found.");
+const notPayable = () =>
+  new ApiHttpError(422, "PAYEE_NOT_EDITOR", "Earnings can only go to an editor who works on this video.");
+
+/** Assigned to the deliverable's project, or the assignee of its task. */
+async function canSee(tx: ScopedRepository, deliverable: DeliverableRow, userId: string, memberId: string): Promise<boolean> {
+  const [assignment] = await tx
+    .select({ id: projectMemberAssignments.id })
+    .from(projectMemberAssignments)
+    .where(and(eq(projectMemberAssignments.memberId, memberId), eq(projectMemberAssignments.projectId, deliverable.projectId)))
+    .limit(1);
+  if (assignment) return true;
+  if (!deliverable.taskId) return false;
+  const [task] = await tx
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(and(eq(tasks.id, deliverable.taskId), eq(tasks.assigneeId, userId)))
+    .limit(1);
+  return task !== undefined;
+}
 
 export async function setPayableEditor(repo: ScopedRepository, input: SetPayableEditorInput) {
   return repo.transaction(async (tx) => {
+    let payeeMemberId: string | null = null;
     if (input.userId !== null) {
       const [member] = await tx
-        .select({ role: workspaceMembers.role })
+        .select({ id: workspaceMembers.id, role: workspaceMembers.role })
         .from(workspaceMembers)
         .innerJoin(users, eq(users.id, workspaceMembers.userId))
         .where(and(eq(workspaceMembers.userId, input.userId), isNull(users.deletedAt)))
         .limit(1)
         .for("share", { of: workspaceMembers });
-      if (member?.role !== "editor") {
-        throw new ApiHttpError(422, "PAYEE_NOT_EDITOR", "Earnings can only go to an editor of this workspace.");
-      }
+      if (member?.role !== "editor") throw notPayable();
+      payeeMemberId = member.id;
     }
 
     // Every review command locks the deliverable first, so this serializes with a final approval.
@@ -79,6 +104,7 @@ export async function setPayableEditor(repo: ScopedRepository, input: SetPayable
         "This video's earning is already in the payout ledger, so who it is paid to cannot change.",
       );
     }
+    if (payeeMemberId !== null && !(await canSee(tx, deliverable, input.userId!, payeeMemberId))) throw notPayable();
     if (deliverable.payableEditorId === input.userId) {
       return { deliverable: payableEditorWire(deliverable), earning: null };
     }

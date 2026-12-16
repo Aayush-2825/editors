@@ -443,6 +443,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
               .select({ id: tasks.id })
               .from(tasks)
               .where(eq(tasks.projectId, request.params.projectId))
+              .orderBy(tasks.id)
               .for("update");
             const [entry] = await tx
               .select({ id: editorLedgerEntries.id })

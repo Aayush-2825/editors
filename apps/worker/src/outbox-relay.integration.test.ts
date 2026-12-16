@@ -236,6 +236,29 @@ describe("the encode claim", () => {
     expect((await versionRow(versionId)).transcodeAttempts).toBe(1);
   });
 
+  it("two jobs starting at once on one version: exactly one encodes, the other is delayed", async () => {
+    const { versionId } = await requested();
+    // Stands in for the encode: count who gets past the claim, hold it a moment, then fail.
+    const encoding = createFakeStorage();
+    const fetched = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      throw new Error("no original in the fake store");
+    });
+    encoding.getObjectToFile = fetched;
+    const processor = createVideoTranscodeProcessor({ db: handle.db, storage: encoding, tmpRootDir: "tmp-relay-test" });
+    const moveToDelayed = vi.fn(async () => undefined);
+    const results = await Promise.allSettled([
+      processor({ id: "race-1", data: payloadFor(versionId), moveToDelayed }, "token-1"),
+      processor({ id: "race-2", data: payloadFor(versionId), moveToDelayed }, "token-2"),
+    ]);
+    expect(fetched).toHaveBeenCalledTimes(1);
+    expect(moveToDelayed).toHaveBeenCalledTimes(1);
+    const reasons = results.map((r) => (r.status === "rejected" ? (r.reason as Error).name : "fulfilled")).sort();
+    expect(reasons).toEqual(["DelayedError", "Error"]);
+    // One start was counted; the delayed job did not take the claim.
+    expect((await versionRow(versionId)).transcodeAttempts).toBe(1);
+  });
+
   it("an expired lease is a crashed encode and is taken over, counting the attempt", async () => {
     const { versionId } = await requested();
     await handle.db
