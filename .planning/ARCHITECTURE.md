@@ -406,6 +406,9 @@ Relay (in `apps/worker`): `SELECT … FROM outbox_events WHERE status='pending' 
 - Tables with state: `tasks`, `deliverables`, `versions`, `review_requests`, `share_links`, `payout_requests`, `workspaces` have `row_version int not null default 0` and `event_seq int not null default 0`.
 - Every state command includes `expectedRowVersion`; update uses `WHERE id=$1 AND workspace_id=$2 AND row_version=$3`, sets `row_version = row_version + 1`. 0 rows → `409 STALE_RESOURCE` with current resource in body.
 - **Concurrent decisions:** decide locks the request row (`SELECT … FOR UPDATE`), re-checks `status='open'` and reviewer eligibility, inserts the decision (unique `(request_id, reviewer_id)`, where `reviewer_id` is `review_request_reviewers.id`), evaluates the rule. Second decider after closure → `409 REQUEST_CLOSED`.
+- **Decide exception (A6):** `expectedRowVersion` is optional on decide and is checked only when sent. The real checks are: request `open`, the caller's seat `pending` and eligible, and the request id in the path (a decision always names its request, so a stale tab can never decide a later request on the same version). Every decision still bumps the request's `row_version` and `event_seq`, including one that leaves an ALL request open. Cancel and amend-reviewers keep `expectedRowVersion` required.
+- **Review error codes (A6):** `409 REQUEST_CLOSED` (decide on a request that is no longer open), `409 ALREADY_DECIDED` (seat already decided; a `state` deny code), `409 SEAT_DECIDED` (amend removes a seat that has a decision), `422 REASON_REQUIRED` (request_changes with no reason and no own open comment), `422 REVIEWER_NOT_ELIGIBLE` (seat list), `422 REVIEW_OPTION_NOT_ALLOWED` (`rule: all` / `isFinal` by a non-manager, or non-default options on a client-stage request), `422 FRAME_OUT_OF_RANGE` (comment frame outside `0..duration_frames`).
+- **Seat ineligibility (A6):** the commands that move `permission_epoch` (role change, member removal, project assignment or client grant removal) call seat reconciliation in their own transaction: seats whose holder can no longer decide become `ineligible` (one-way; restore with `amend_reviewers`), ALL requests recompute, and a request left with no eligible seat stays open and is audited `no_eligible_reviewers`.
 - Kanban reorder (position only) does not bump `row_version` (no conflicts on simple reorders); status changes do.
 
 ### 6.7 Idempotency keys
@@ -865,6 +868,7 @@ Generated permission matrix (roles × actions × states) · tenant fuzz (cross-w
 ---
 
 ## Changelog
+- **v1.3, A6:** review endpoints (request, decide, cancel, amend, supersede at version-ready); decide takes an optional `expectedRowVersion` (§6.6); new review error codes and seat-ineligibility hooks (§6.6); `payable_editor_id` is set only to an editor (D6).
 - **v1.3, A5.3b-6:** script writes apply the visibility row rule; `PATCH /scripts/:id` no longer accepts `approvalStatus` (§5.6).
 - **v1.3, A5.3b PR 4:** which reads and writes `view`, `view_studio`, `view_team` and `manage_team` cover (§5.6). No new actions.
 - **v1.3, A5.3b:** actions for the rest of today's routes (§5.6 "Other actions"), a `member` resource, and `_perm` examples with `set_download_access` and `delete_version` (§5.10).
