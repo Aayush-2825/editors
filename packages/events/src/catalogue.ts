@@ -1,0 +1,216 @@
+/**
+ * The event catalogue (ARCHITECTURE §6.4). Every outbox event type, its
+ * aggregate and its payload, at `schema_version` 1. Payloads carry ids and the
+ * facts of the transition only: never names, email addresses, tokens or (apart
+ * from the transcode request, which the worker needs) storage keys. Consumers
+ * load current state when they run.
+ *
+ * A payload is checked when the command appends it and again when the relay
+ * claims it; a stored payload that no longer parses is a poison event.
+ */
+import { z } from "zod";
+
+const id = z.string().min(1);
+const nullableId = id.nullable();
+
+export const EARNING_STATUSES = [
+  "accrued",
+  "already_paid",
+  "no_payee",
+  "no_rate",
+  "payouts_disabled",
+  "not_per_deliverable",
+] as const;
+export type EarningStatus = (typeof EARNING_STATUSES)[number];
+
+/** What a final approval did to the ledger (D6); null when the completion was not a final approval. */
+export const earningOutcomeSchema = z
+  .strictObject({
+    status: z.enum(EARNING_STATUSES),
+    ledgerEntryId: id.optional(),
+    payeeUserId: nullableId,
+  })
+  .nullable();
+export type EarningOutcome = z.infer<typeof earningOutcomeSchema>;
+
+const reviewRef = {
+  requestId: id,
+  projectId: id,
+  deliverableId: id,
+  versionId: id,
+  taskId: nullableId,
+};
+
+export const EVENT_CATALOGUE = {
+  "review.requested": {
+    aggregateType: "review_request",
+    payload: z.strictObject({
+      ...reviewRef,
+      stage: z.enum(["internal", "client"]),
+      rule: z.enum(["any", "all"]),
+      isFinal: z.boolean(),
+      seatIds: z.array(id),
+    }),
+  },
+  "review.decided": {
+    aggregateType: "review_request",
+    payload: z.strictObject({
+      ...reviewRef,
+      decisionId: id,
+      seatId: id,
+      decision: z.enum(["approve", "request_changes"]),
+      decidedBy: z.strictObject({ kind: z.enum(["member", "client", "guest"]), id }),
+      outcome: z.enum(["open", "approved", "changes_requested"]),
+    }),
+  },
+  "review.completed": {
+    aggregateType: "review_request",
+    payload: z.strictObject({
+      ...reviewRef,
+      outcome: z.enum(["approved", "changes_requested"]),
+      stage: z.enum(["internal", "client"]),
+      isFinal: z.boolean(),
+      cause: z.enum(["decision", "seat_ineligible", "reviewers_amended"]),
+      earning: earningOutcomeSchema,
+    }),
+  },
+  "review.cancelled": {
+    aggregateType: "review_request",
+    payload: z.strictObject({
+      ...reviewRef,
+      command: z.enum(["cancel", "expire"]),
+      reason: z.string().nullable(),
+    }),
+  },
+  "review.superseded": {
+    aggregateType: "review_request",
+    payload: z.strictObject({ ...reviewRef, byVersionId: id }),
+  },
+  "review.reviewers_amended": {
+    aggregateType: "review_request",
+    payload: z.strictObject({ ...reviewRef, addedSeatIds: z.array(id), removedSeatIds: z.array(id) }),
+  },
+  "review.no_eligible_reviewers": {
+    aggregateType: "review_request",
+    payload: z.strictObject({ ...reviewRef, cause: z.string().min(1) }),
+  },
+  "version.upload_completed": {
+    aggregateType: "version",
+    payload: z.strictObject({
+      versionId: id,
+      deliverableId: id,
+      projectId: id,
+      taskId: nullableId,
+      versionNumber: z.number().int().positive(),
+      uploadedBy: id,
+      newDeliverable: z.boolean(),
+    }),
+  },
+  "version.transcode_requested": {
+    aggregateType: "version",
+    payload: z.strictObject({
+      workspaceId: id,
+      assetId: id,
+      versionId: id,
+      originalObjectKey: id,
+      previewPrefix: id,
+    }),
+  },
+  "version.ready": {
+    aggregateType: "version",
+    payload: z.strictObject({
+      versionId: id,
+      deliverableId: id,
+      projectId: id,
+      taskId: nullableId,
+      versionNumber: z.number().int().positive(),
+      uploadedBy: id,
+      supersededRequestIds: z.array(id),
+    }),
+  },
+  "version.failed": {
+    aggregateType: "version",
+    payload: z.strictObject({
+      versionId: id,
+      deliverableId: id,
+      projectId: id,
+      taskId: nullableId,
+      versionNumber: z.number().int().positive(),
+      uploadedBy: id,
+    }),
+  },
+  "share_link.created": {
+    aggregateType: "share_link",
+    payload: z.strictObject({
+      shareLinkId: id,
+      projectId: id,
+      scopeType: z.string().min(1),
+      deliverableId: nullableId,
+      mode: z.string().min(1),
+    }),
+  },
+  "share_link.revoked": {
+    aggregateType: "share_link",
+    payload: z.strictObject({ shareLinkId: id, projectId: id }),
+  },
+  "deliverable.payable_editor_changed": {
+    aggregateType: "deliverable",
+    payload: z.strictObject({
+      deliverableId: id,
+      projectId: id,
+      taskId: nullableId,
+      from: nullableId,
+      to: nullableId,
+      earning: earningOutcomeSchema,
+    }),
+  },
+  "member.access_changed": {
+    aggregateType: "workspace_member",
+    payload: z.strictObject({
+      userId: id,
+      change: z.enum(["removed", "role_changed", "grant_removed", "assignment_removed"]),
+      projectIds: z.array(id),
+    }),
+  },
+} as const satisfies Record<string, { aggregateType: string; payload: z.ZodType }>;
+
+export type EventType = keyof typeof EVENT_CATALOGUE;
+export type EventPayload<T extends EventType> = z.infer<(typeof EVENT_CATALOGUE)[T]["payload"]>;
+export type AggregateTypeOf<T extends EventType> = (typeof EVENT_CATALOGUE)[T]["aggregateType"];
+
+export const EVENT_TYPES = Object.keys(EVENT_CATALOGUE) as EventType[];
+export const CURRENT_SCHEMA_VERSION = 1;
+
+export const isEventType = (type: string): type is EventType => Object.hasOwn(EVENT_CATALOGUE, type);
+
+/** Who caused an event (§6.4); `system` events name their cause as the id. */
+export type EventActor = { kind: "member" | "client" | "guest" | "system"; id: string } | null;
+
+export type ParsedPayload =
+  | { readonly ok: true; readonly type: EventType; readonly payload: Record<string, unknown> }
+  | { readonly ok: false; readonly error: string };
+
+/**
+ * Checks a stored event against the catalogue: known type, known schema
+ * version, matching aggregate, valid payload. Anything else is poison.
+ */
+export function parseEventPayload(event: {
+  readonly type: string;
+  readonly schemaVersion: number;
+  readonly aggregateType: string;
+  readonly payload: unknown;
+}): ParsedPayload {
+  if (!isEventType(event.type)) return { ok: false, error: `unknown event type ${event.type}` };
+  if (event.schemaVersion !== CURRENT_SCHEMA_VERSION) {
+    return { ok: false, error: `${event.type} has no schema version ${event.schemaVersion}` };
+  }
+  const entry = EVENT_CATALOGUE[event.type];
+  if (event.aggregateType !== entry.aggregateType) {
+    return { ok: false, error: `${event.type} belongs to ${entry.aggregateType}, not ${event.aggregateType}` };
+  }
+  const parsed = entry.payload.safeParse(event.payload);
+  if (!parsed.success) {
+    return { ok: false, error: `${event.type} payload: ${z.prettifyError(parsed.error).slice(0, 1000)}` };
+  }
+  return { ok: true, type: event.type, payload: parsed.data as Record<string, unknown> };
+}
