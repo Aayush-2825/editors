@@ -9,6 +9,7 @@ import { workspaceBillingMachine } from "./workspace-billing.js";
 
 export * from "./notification.js";
 export * from "./payout-request.js";
+export * from "./review-completion.js";
 export * from "./review-request.js";
 export * from "./share-link.js";
 export * from "./task.js";

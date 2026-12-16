@@ -322,7 +322,9 @@ function decide(ctx: PolicyContext, target: Target): Decision {
   const seat = findSeat(actor, request);
   if (!seat || seat.state === "ineligible") return deny("not_assigned_reviewer");
   if (actor.kind === "guest" && !actor.emailVerified) return deny("email_unverified");
-  return seat.state === "pending" && request.status === "open" ? ALLOW : deny("state");
+  // A closed request answers REQUEST_CLOSED (409) whatever the seat says (§6.6, A6).
+  if (request.status !== "open") return deny("state", "REQUEST_CLOSED");
+  return seat.state === "pending" ? ALLOW : deny("state", "ALREADY_DECIDED");
 }
 
 function taskCommand(actor: Actor, target: Target, command: "deliver" | "reopen" | "archive"): Decision {

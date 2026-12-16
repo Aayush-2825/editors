@@ -466,7 +466,8 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       headers: { cookie: guestCookie },
       payload: { decision: "approved", note: "Looks great" },
     });
-    expect(guestApproveRes.statusCode).toBe(410);
+    // The old decide endpoint is gone; guests decide through review requests (B6).
+    expect(guestApproveRes.statusCode).toBe(404);
 
     // A guest writes to the client audience, under one identity per link and email,
     // and never receives the studio's internal comment or its drawings.

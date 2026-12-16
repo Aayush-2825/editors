@@ -109,7 +109,7 @@ export default function VideoReviewPage() {
             versions={detail.versions}
             comments={detail.comments}
             annotations={detail.annotations}
-            approvals={detail.approvals}
+            openRequest={detail.openRequest}
             canComment={can.includes("comment")}
             canToggleVisibility={can.includes("set_client_visible")}
             canChooseVisibility

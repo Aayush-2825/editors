@@ -73,6 +73,22 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 
   The web app calls none of the `/api/auth/organization/*` endpoints. The org-endpoints PR (before PR 2) also blocked `create`, `accept-invitation` (it added members to a `read_only` workspace; the web app uses our accept route), `cancel-invitation`, `get-invitation`, `list-invitations`, `list-members`, `get-full-organization`, `get-organization`, `get-active-member` and `get-active-member-role` (a client could read staff emails through the member reads).
 - A6 also: mark reviewer seats `ineligible` when a member or client grant is removed or a role change means the user can no longer decide; ALL-rule requests recompute over eligible reviewers, and the PM is notified when none remain (§4.2, §5.8).
+- **A6 decisions** (approved): shared review code lives in the server-only `@repo/commands` (used by the API and the worker). Seat ineligibility hooks into the commands that bump the epoch (role change, member removal, assignment and grant removal), not into the DB triggers. A6 writes audit rows only; outbox events, consumers and the D6 earning are A8 (`it.todo` tests listed in the A6 PR). `payable_editor_id` is set only to an editor: the task assignee if the task has one, else the uploader; null when that person is not an editor. Deferred: `expiresAt` and the expiry job, comment audience-change and resolve routes (B2/B3), request/decide UI (B3).
+- B6 also: `422 EMPTY_SCOPE` when creating a share link whose scope has no client-visible version (F6).
+- Later: per-workspace `requireInternalReview` setting (D2 is locked to required, so a one-person workspace cannot reach the client stage today).
+- Later: `Idempotency-Key` on `POST /share-links`. A replayed 201 would have to store the raw token in `idempotency_keys`, and only its hash is kept at rest; needs a derived-token design first (A6 made the create atomic with its audit row instead).
+- Later: `Idempotency-Key` on comment create (approved in A6 Q7, not built). The response differs for staff, clients and guests and is composed after the transaction, so the stored replay body needs a per-audience projection inside the transaction. The frame range check (422 FRAME_OUT_OF_RANGE) did ship.
+- A7: upload complete idempotency (a retried complete after a crash between commit and enqueue), and the post-commit transcode enqueue: a crash after the commit leaves a `processing` version nothing will encode. Needs an outbox-backed enqueue.
+- A7 also (deferred from the A6 re-review of PR #37; the lock order of ARCHITECTURE §6.6 applies to all of these):
+  - upload/initiate: re-check delivered or archived under the lock, and the storage call made under the deliverable lock
+  - upload/complete: reads before the transaction; unconditional reservation update; same-reservation concurrent test; returns ready when skipped
+  - abort: reads versions unlocked
+  - worker `startProcessing`: unlocked read; race with a concurrent mark-ready or delete
+- B-phase hardening: unlocked reads in `deleteDeliverable`, `tasks.transition` and the same-status `PATCH /tasks/:id`; take them under the §6.6 lock order and re-validate after locking.
+- Later (expiry job): a request whose only seats are guests stays open after its share link is revoked or expires; the job must close or flag it, since no member change reconciles guest seats.
+- B6: re-check the share link (status, expiry, `can_approve`) inside the decide transaction, not only before it; today a link revoked between `authorize` and the commit still lets a guest decision through once guests can decide.
+- Note only: the idempotency claim expires after 60s, so a command slower than that can run twice under one key; and two worker retries of one transcode can overwrite the same S3 preview objects (identical bytes, so harmless today).
+- Later: deactivate and anonymise users who hold review decisions instead of hard-deleting them (`review_request_reviewers.user_id` is NO ACTION).
 - A8 also: evict realtime sockets when the epoch moves (member removed → that user's sockets in the workspace; assignment or grant removed → the project rooms), on all instances (§5.8).
 - B2 also: cursor pagination on list endpoints. A5 proves a constant query count for whole lists (1 vs 50 rows) without pagination.
 - B2 also: unarchive a deliverable (A5.3b adds archive only).

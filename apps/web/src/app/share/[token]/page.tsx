@@ -223,7 +223,7 @@ export default function PublicShareReviewPage() {
               versions={share.versions.filter((v) => v.deliverableId === activeDeliverable.id)}
               comments={toPlayerComments(activeComments, activeVersion)}
               annotations={toPlayerAnnotations(activeComments, activeVersion)}
-              approvals={[]}
+              openRequest={null}
               canComment={can.includes("comment")}
               canApprove={false}
               canDownload={can.includes("download")}

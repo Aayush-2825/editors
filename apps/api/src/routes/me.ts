@@ -23,6 +23,7 @@ import {
   extractTenantSlugFromOrigin,
   type DomainConfig,
 } from "../lib/domain.js";
+import { reviewSeats } from "../commands/reviews.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
   getClientIp,
@@ -117,10 +118,23 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
         }
       }
 
+      // Anonymise first, then close the seats: a request that seated them before the
+      // anonymisation committed is waited for (it holds their `users` row), and one that
+      // starts after it is refused (a deleted account cannot hold a seat). Reconciling
+      // first would leave a window for a pending seat on a deleted account.
+      const audit = { actorUserId: actor.userId, ipAddress: getClientIp(request), userAgent: getUserAgent(request) };
+      const memberships = await listMembershipsForUser(deps.db, actor.userId);
       const result = await anonymizeUserPii(deps.db, actor.userId, {
         ipAddress: getClientIp(request),
         userAgent: getUserAgent(request),
       });
+      for (const membership of memberships) {
+        await repository
+          .systemScope(membership.workspaceId, "close review seats after account deletion")
+          .transaction((tx) =>
+            reviewSeats.reconcile(tx, { userIds: [actor.userId], cause: "member_removed", audit, gone: true }),
+          );
+      }
 
       return result;
     });

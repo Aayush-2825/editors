@@ -456,3 +456,106 @@ describe("task assignees", () => {
     expect((await patch("pm", { assigneeId: userIds.editor })).statusCode).toBe(200);
   });
 });
+
+describe("payable editor and version ready (D6, D7)", () => {
+  const newDeliverable = async (who: Who, body: object = {}) => {
+    const response = await upload(who, body);
+    expect(response.statusCode).toBe(201);
+    const { assetId } = response.json() as { assetId: string };
+    const [row] = await handle.db.select().from(deliverables).where(eq(deliverables.id, assetId));
+    return row!;
+  };
+
+  it("pays the task's assignee when they are an editor", async () => {
+    const [status] = await handle.db.select({ statusId: tasks.statusId }).from(tasks).where(eq(tasks.id, "task-a"));
+    await handle.db.insert(tasks).values({
+      id: "task-editor",
+      workspaceId: "a",
+      projectId: "project-a",
+      statusId: status!.statusId,
+      assigneeId: userIds.tasked,
+      title: "Cut it",
+    });
+    expect((await newDeliverable("pm", { taskId: "task-editor" })).payableEditorId).toBe(userIds.tasked);
+  });
+
+  it("pays the uploader when there is no task and they are an editor", async () => {
+    expect((await newDeliverable("editor")).payableEditorId).toBe(userIds.editor);
+  });
+
+  it("leaves it empty when the uploader is not an editor", async () => {
+    expect((await newDeliverable("pm")).payableEditorId).toBeNull();
+    expect((await newDeliverable("owner")).payableEditorId).toBeNull();
+  });
+
+  it("leaves it empty when the task assignee is not an editor, even if the uploader is", async () => {
+    const [status] = await handle.db.select({ statusId: tasks.statusId }).from(tasks).where(eq(tasks.id, "task-a"));
+    await handle.db.insert(tasks).values({
+      id: "task-writer",
+      workspaceId: "a",
+      projectId: "project-a",
+      statusId: status!.statusId,
+      assigneeId: userIds.writer,
+      title: "Script pass",
+    });
+    expect((await newDeliverable("pm", { taskId: "task-writer" })).payableEditorId).toBeNull();
+  });
+
+  it("a finished upload with nothing to encode becomes the current version and supersedes the previous one", async () => {
+    const asset = await make({ versions: 1 });
+    await handle.db.update(versions).set({ processingStatus: "ready" }).where(eq(versions.id, asset.versions[0]!));
+    const started = await upload("pm", { assetId: asset.id, fileName: "notes.pdf" });
+    expect(started.statusCode).toBe(201);
+    const { reservationId, versionId } = started.json() as { reservationId: string; versionId: string };
+
+    const done = await as("pm", "POST", `/videos/upload/${reservationId}/complete`, {
+      parts: [{ partNumber: 1, eTag: "e" }],
+    });
+    expect(done.statusCode).toBe(200);
+    expect(done.json()).toMatchObject({ transcodeStatus: "ready" });
+
+    const [row] = await handle.db.select().from(deliverables).where(eq(deliverables.id, asset.id));
+    expect(row!.currentVersionId).toBe(versionId);
+    const [old] = await handle.db.select().from(versions).where(eq(versions.id, asset.versions[0]!));
+    expect(old!.reviewStatus).toBe("superseded");
+  });
+
+  it("concurrent initiates on one deliverable get distinct version numbers", async () => {
+    const asset = await make({ versions: 1 });
+    const results = await Promise.all(
+      Array.from({ length: 4 }, () => upload("pm", { assetId: asset.id, fileName: "notes.pdf" })),
+    );
+    expect(results.map((r) => r.statusCode)).toEqual([201, 201, 201, 201]);
+    const numbers = results.map((r) => (r.json() as { versionNumber: number }).versionNumber).sort();
+    expect(numbers).toEqual([2, 3, 4, 5]);
+  });
+
+  it("concurrent completes of two non-video versions of one deliverable both finish, the newest current", async () => {
+    const asset = await make({ versions: 1 });
+    await handle.db.update(versions).set({ processingStatus: "ready" }).where(eq(versions.id, asset.versions[0]!));
+    const started = await Promise.all(
+      [1, 2].map(() => upload("pm", { assetId: asset.id, fileName: "notes.pdf" })),
+    );
+    const bodies = started.map((r) => r.json() as { reservationId: string; versionId: string; versionNumber: number });
+    const done = await Promise.all(
+      bodies.map((b) =>
+        as("pm", "POST", `/videos/upload/${b.reservationId}/complete`, { parts: [{ partNumber: 1, eTag: "e" }] }),
+      ),
+    );
+    expect(done.map((r) => r.statusCode)).toEqual([200, 200]);
+    const newest = bodies.reduce((a, b) => (a.versionNumber > b.versionNumber ? a : b));
+    const [row] = await handle.db.select().from(deliverables).where(eq(deliverables.id, asset.id));
+    expect(row!.currentVersionId).toBe(newest.versionId);
+  });
+
+  it("deleting the current version makes the newest remaining ready one current and mirrors its status", async () => {
+    const asset = await make({ versions: 2 });
+    await handle.db.update(versions).set({ processingStatus: "ready", reviewStatus: "approved" }).where(eq(versions.id, asset.versions[0]!));
+    await handle.db.update(versions).set({ processingStatus: "ready" }).where(eq(versions.id, asset.versions[1]!));
+    const removed = await as("pm", "DELETE", `/videos/versions/${asset.versions[1]}`);
+    expect(removed.statusCode, removed.body).toBe(200);
+    const [row] = await handle.db.select().from(deliverables).where(eq(deliverables.id, asset.id));
+    expect(row!.currentVersionId).toBe(asset.versions[0]);
+    expect(row!.status).toBe("approved");
+  });
+});

@@ -51,7 +51,9 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { createComment } from "../commands/comments.js";
-import { archiveDeliverable, deleteDeliverable, deleteVersion } from "../commands/deliverables.js";
+import { markVersionReadyIn } from "@repo/commands";
+import { reviews } from "../commands/reviews.js";
+import { archiveDeliverable, deleteDeliverable, deleteVersion, payableEditorFor } from "../commands/deliverables.js";
 import { externalMedia } from "../lib/external-media.js";
 import { moveProcessing } from "../commands/versions.js";
 import { ApiHttpError } from "../lib/errors.js";
@@ -406,6 +408,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           let nextVersionNumber = 1;
 
           if (assetId) {
+            // One initiate at a time per deliverable, so version numbers are unique.
+            await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.id, assetId)).limit(1).for("update");
             const [maxVer] = await tx
               .select({ maxV: maxOr(versions.versionNumber, 0) })
               .from(versions)
@@ -422,6 +426,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
               name: body.title,
               folderName: body.folderName ?? null,
               createdById: userId,
+              payableEditorId: await payableEditorFor(tx, {
+                assigneeId: taskId ? (policy.tasks.get(taskId)?.assigneeId ?? null) : null,
+                uploaderId: userId,
+              }),
             });
           }
 
@@ -586,6 +594,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         );
 
         const completed = await repo.transaction(async (tx) => {
+          // Deliverable first, as every review command does, before any version row.
+          await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.id, deliverableId)).limit(1).for("update");
           await tx
             .update(uploadReservations)
             .set({
@@ -595,13 +605,13 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             })
             .where(eq(uploadReservations.id, reservation.id));
 
-          // A video waits in `processing` for the worker; anything else has nothing to encode.
-          const updated = await moveProcessing(
-            tx,
-            version,
-            isVideoFile ? ["start_processing"] : ["start_processing", "mark_ready"],
-            { sizeBytes: actualBytes },
-          );
+          // A video waits in `processing` for the worker; anything else has nothing to
+          // encode, so it is ready now, with D7 (supersede, current version) in this transaction.
+          const processing = await moveProcessing(tx, version, ["start_processing"], {
+            sizeBytes: actualBytes,
+          });
+          if (!isVideoFile) await markVersionReadyIn(tx, { versionId });
+          const updated = { ...processing, processingStatus: isVideoFile ? processing.processingStatus : "ready" };
 
           await tx
             .update(deliverables)
@@ -786,8 +796,13 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
               )
             : null;
 
-        const perm = (kind: "version" | "deliverable" | "comment", id: string, rowVersion?: number) =>
+        const perm = (kind: "version" | "deliverable" | "comment" | "review_request", id: string, rowVersion?: number) =>
           toPerm(authz.allowedActions(policy, { kind, id }), rowVersion);
+
+        const open = await reviews.loadOpenRequestView(repo, row.version.id);
+        const openRequest = open
+          ? { ...open, _perm: perm("review_request", open.id, open.rowVersion) }
+          : null;
 
         return {
           asset: {
@@ -814,8 +829,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             };
           }),
           annotations,
-          // Review is being rebuilt; the field stays so the screen keeps its shape.
-          approvals: [],
+          openRequest,
         };
       },
     );
@@ -1041,15 +1055,6 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           .send({ comment: toCommentWire(comment, row.version), annotation });
       },
     );
-
-    // Decisions come back with review requests (§4.3, F5).
-    app.post("/api/v1/workspace/videos/versions/:versionId/review", async () => {
-      throw new ApiHttpError(
-        410,
-        "REVIEW_REBUILDING",
-        "Review is being rebuilt, so approvals are not available yet.",
-      );
-    });
 
     app.post(
       "/api/v1/workspace/videos/assets/:assetId/archive",

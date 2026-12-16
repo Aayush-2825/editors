@@ -3,7 +3,6 @@ import type { AppAuth } from "@repo/auth";
 import { actorUserId, authorize, domainActorFor, toPerm, type ResourceAction } from "@repo/authz";
 import {
   and,
-  auditLogs,
   createRepository,
   deliverables,
   desc,
@@ -21,6 +20,7 @@ import { findShareLinkByTokenHash } from "@repo/db/lookups";
 import {
   createShareLinkSchema,
   createVideoCommentSchema,
+  decideReviewRequestSchema,
   guestSessionSchema,
   revokeShareLinkSchema,
 } from "@repo/shared";
@@ -37,6 +37,9 @@ import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { createComment } from "../commands/comments.js";
 import { enterShareLink } from "../commands/guests.js";
 import { shareLinks as shareLinkCommands } from "../commands/index.js";
+import { reviews } from "../commands/reviews.js";
+import { idempotently } from "../lib/idempotency.js";
+import { assertDecidable, authorizeDecisionAccess, externalStatus } from "./reviews.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
 import { shareScopeWire } from "../lib/media-wire.js";
@@ -379,9 +382,8 @@ export function createShareLinkRoutes(
           ? hashPasscode(body.passcode, id)
           : null;
 
-        const [created] = await repo
-          .insert(shareLinks)
-          .values({
+        const created = await shareLinkCommands.create(repo, {
+          values: {
             id,
             workspaceId: repo.workspaceId,
             tokenHash,
@@ -396,35 +398,21 @@ export function createShareLinkRoutes(
             canApprove: body.canApprove,
             canDownload: body.canDownload,
             createdById: userId,
-          })
-          .returning();
-
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: repo.workspaceId,
-          actorUserId: userId,
-          action: "share_link.created",
-          targetType: "share_link",
-          targetId: id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            scope: body.scope,
-            mode: body.mode,
-            assetId: body.assetId ?? null,
           },
+          requested: { scope: body.scope, mode: body.mode, assetId: body.assetId ?? null },
+          audit: { actorUserId: userId, ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
         });
 
         return reply.status(201).send({
           shareLink: {
-            id: created!.id,
-            scope: shareScopeWire(created!.scopeType),
-            mode: created!.mode,
-            canComment: created!.canComment,
-            canApprove: created!.canApprove,
-            canDownload: created!.canDownload,
-            expiresAt: created!.expiresAt,
-            rowVersion: created!.rowVersion,
+            id: created.id,
+            scope: shareScopeWire(created.scopeType),
+            mode: created.mode,
+            canComment: created.canComment,
+            canApprove: created.canApprove,
+            canDownload: created.canDownload,
+            expiresAt: created.expiresAt,
+            rowVersion: created.rowVersion,
           },
           token: rawToken,
         });
@@ -696,14 +684,40 @@ export function createShareLinkRoutes(
       },
     );
 
-    // Decisions come back with review requests (§4.3, F5).
-    app.post("/api/v1/share/:token/versions/:versionId/review", async () => {
-      throw new ApiHttpError(
-        410,
-        "REVIEW_REBUILDING",
-        "Review is being rebuilt, so approvals are not available yet.",
-      );
-    });
+    // A guest decides only after the session-bound OTP (D10, B6): until then
+    // `authorize` refuses every guest here, before any command runs.
+    app.post(
+      "/api/v1/share/:token/review-requests/:requestId/decisions",
+      {
+        schema: {
+          params: z.object({ token: z.string().min(1), requestId: z.string().min(1) }),
+          body: decideReviewRequestSchema,
+        },
+      },
+      async (request, reply) => {
+        const { link, repo } = await resolveActiveShareLink(request.params.token);
+        const claims = requireGuestSession(request, link.id);
+        const authz = await shareAuthz(request, link, claims);
+        const policy = await authorizeDecisionAccess(authz, request.params.requestId);
+        const project = (full: Awaited<ReturnType<typeof reviews.decide>>): object => ({
+          version: { id: full.version.id, reviewStatus: externalStatus(full.reviewRequest.status, full.version.reviewStatus) },
+        });
+        return idempotently(repo, request, reply, claims.guestId, async (complete) => {
+          assertDecidable(authz, policy, request.params.requestId, request.body.decision);
+          const full = await reviews.decide(repo, {
+            requestId: request.params.requestId,
+            decision: request.body.decision,
+            reason: request.body.reason,
+            expectedRowVersion: request.body.expectedRowVersion,
+            actor: authz.actor,
+            workspaceStatus: policy.workspace.status,
+            audit: { actorUserId: null, ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+            complete: (tx, body) => complete(tx, project(body as Awaited<ReturnType<typeof reviews.decide>>)),
+          });
+          return project(full);
+        });
+      },
+    );
 
     app.get(
       "/api/v1/share/:token/versions/:versionId/download",

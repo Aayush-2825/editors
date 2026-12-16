@@ -106,6 +106,17 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`POST ${WORKSPACE}/scripts/:scriptId/approve`]: { decision: "approved" },
   [`POST ${WORKSPACE}/scripts/:scriptId/convert-to-project`]: { idempotencyKey: "tenant-fuzz-key" },
   [`DELETE ${WORKSPACE}/share-links/:shareLinkId`]: { expectedRowVersion: 0 },
+  [`POST ${WORKSPACE}/videos/versions/:versionId/review-requests`]: {
+    stage: "internal",
+    reviewers: [{ userId: "user-a" }],
+    expectedRowVersion: 0,
+  },
+  [`POST ${WORKSPACE}/review-requests/:requestId/decisions`]: { decision: "approve" },
+  [`POST ${WORKSPACE}/review-requests/:requestId/cancel`]: { expectedRowVersion: 0 },
+  [`PATCH ${WORKSPACE}/review-requests/:requestId/reviewers`]: {
+    remove: ["seat-a"],
+    expectedRowVersion: 0,
+  },
   [`PATCH ${WORKSPACE}/tasks/:taskId`]: { title: "Taken" },
   [`POST ${WORKSPACE}/tasks/:taskId/move`]: { statusId: "status-a", expectedRowVersion: 0 },
   [`DELETE ${WORKSPACE}/tasks/:taskId`]: undefined,
@@ -151,7 +162,7 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
       "GET /api/v1/share/:token/hls/:versionId/master.m3u8",
       "GET /api/v1/share/:token/hls/:versionId/:variantName",
       "POST /api/v1/share/:token/versions/:versionId/comments",
-      "POST /api/v1/share/:token/versions/:versionId/review",
+      "POST /api/v1/share/:token/review-requests/:requestId/decisions",
       "GET /api/v1/share/:token/versions/:versionId/download",
     ],
   },
@@ -180,12 +191,6 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
       "POST /api/v1/platform/workspaces/:workspaceId/billing/invoices",
       "POST /api/v1/platform/workspaces/:workspaceId/billing/run-grace-check",
     ],
-  },
-  {
-    reason:
-      "Review is being rebuilt: 410 for every id, before any lookup. " +
-      "Covered by the tenant isolation suite.",
-    routes: ["POST /api/v1/workspace/videos/versions/:versionId/review"],
   },
   {
     reason: "Public webhook; `:provider` is a provider name, not an id.",

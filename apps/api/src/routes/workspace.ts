@@ -38,6 +38,8 @@ import {
   type DomainConfig,
 } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
+import { lockMemberRows, lockOwnersAndTarget } from "../commands/member-locks.js";
+import { reviewSeats } from "../commands/reviews.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
 import {
@@ -488,25 +490,6 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Member not found.");
         }
 
-        if (target.role === "agency_owner" && body.role !== "agency_owner") {
-          const owners = await repo
-            .select({ id: workspaceMembers.id })
-            .from(workspaceMembers)
-            .where(
-              and(
-                eq(workspaceMembers.workspaceId, workspaceId),
-                eq(workspaceMembers.role, "agency_owner"),
-              ),
-            );
-          if (owners.length <= 1) {
-            throw new ApiHttpError(
-              409,
-              "LAST_OWNER_PROTECTED",
-              "Cannot demote the last agency_owner of a workspace.",
-            );
-          }
-        }
-
         if (body.role === "client_reviewer" && body.clientId) {
           const [clientRow] = await repo
             .select({ id: clients.id })
@@ -536,6 +519,12 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         const userAgent = getUserAgent(request);
 
         const updated = await repo.transaction(async (tx) => {
+          // Lock order (§6.6): the target and every owner, then re-count under the locks.
+          const { target: locked, owners } = await lockOwnersAndTarget(tx, target.id);
+          if (!locked) throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Member not found.");
+          if (locked.role === "agency_owner" && body.role !== "agency_owner" && owners.length <= 1) {
+            throw new ApiHttpError(409, "LAST_OWNER_PROTECTED", "Cannot demote the last agency_owner of a workspace.");
+          }
           const [member] = await tx
             .update(workspaceMembers)
             .set({
@@ -593,10 +582,17 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             ipAddress,
             userAgent,
             metadata: {
-              previousRole: target.role,
+              previousRole: locked.role,
               nextRole: body.role,
               clientId: nextClientId,
             },
+          });
+
+          // Seats on open review requests follow the new access (§5.8).
+          await reviewSeats.reconcile(tx, {
+            userIds: [target.userId],
+            cause: "role_changed",
+            audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
           });
 
           return member;
@@ -634,25 +630,6 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Member not found.");
         }
 
-        if (target.role === "agency_owner") {
-          const owners = await repo
-            .select({ id: workspaceMembers.id })
-            .from(workspaceMembers)
-            .where(
-              and(
-                eq(workspaceMembers.workspaceId, workspaceId),
-                eq(workspaceMembers.role, "agency_owner"),
-              ),
-            );
-          if (owners.length <= 1) {
-            throw new ApiHttpError(
-              409,
-              "LAST_OWNER_PROTECTED",
-              "Cannot remove the last agency_owner of a workspace.",
-            );
-          }
-        }
-
         const [targetUser] = await repo
           .select({ email: users.email })
           .from(workspaceMembers)
@@ -661,6 +638,12 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           .limit(1);
 
         await repo.transaction(async (tx) => {
+          // Lock order (§6.6): the target and every owner, then re-count under the locks.
+          const { target: locked, owners } = await lockOwnersAndTarget(tx, target.id);
+          if (!locked) throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Member not found.");
+          if (locked.role === "agency_owner" && owners.length <= 1) {
+            throw new ApiHttpError(409, "LAST_OWNER_PROTECTED", "Cannot remove the last agency_owner of a workspace.");
+          }
           await tx
             .delete(workspaceMembers)
             .where(
@@ -696,6 +679,12 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
               removedUserId: target.userId,
               removedRole: target.role,
             },
+          });
+
+          await reviewSeats.reconcile(tx, {
+            userIds: [target.userId],
+            cause: "member_removed",
+            audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
           });
         });
 
@@ -812,6 +801,15 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         await assertInWorkspace(repo, "project", uniqueProjectIds);
 
         await repo.transaction(async (tx) => {
+          // Lock order (§6.6): the member row before any grant is deleted.
+          const [locked] = await lockMemberRows(tx, [target.id]);
+          if (!locked || locked.role !== "client_reviewer" || locked.clientId !== clientId) {
+            throw new ApiHttpError(
+              409,
+              "MEMBER_CHANGED",
+              "This member changed while you were editing. Reload and try again.",
+            );
+          }
           await tx
             .delete(clientProjectAccess)
             .where(
@@ -847,6 +845,12 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
               clientId,
               projectIds: uniqueProjectIds,
             },
+          });
+
+          await reviewSeats.reconcile(tx, {
+            userIds: [target.userId],
+            cause: "grant_removed",
+            audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
           });
         });
 

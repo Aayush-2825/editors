@@ -230,7 +230,12 @@ export const DENY_STATUS = {
  * `DELIVERABLE_DELIVERED` is D7's refusal of uploads to a delivered
  * deliverable (thrown by the upload command from A7).
  */
-export const STATE_DENY_CODES = ["INVALID_TRANSITION", "DELIVERABLE_DELIVERED"] as const;
+export const STATE_DENY_CODES = [
+  "INVALID_TRANSITION",
+  "DELIVERABLE_DELIVERED",
+  "REQUEST_CLOSED",
+  "ALREADY_DECIDED",
+] as const;
 export type StateDenyCode = (typeof STATE_DENY_CODES)[number];
 
 export type Denial = {
