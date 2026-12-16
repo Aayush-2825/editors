@@ -180,7 +180,7 @@ export function createStorageClient(config: StorageConfig): StorageClient {
     async presignMultipartRequest(input) {
       const { method, key, uploadId, partNumber, contentType } = input;
       const expiresIn = Math.min(900, Math.max(60, input.expiresInSeconds));
-      if (method === "POST" && !uploadId && partNumber === undefined) {
+      if (method === "POST" && uploadId === undefined && partNumber === undefined) {
         const type = contentType ?? "application/octet-stream";
         const url = await getSignedUrl(
           s3,
@@ -191,6 +191,8 @@ export function createStorageClient(config: StorageConfig): StorageClient {
       }
       if (!uploadId) return null;
       if (method === "PUT" && partNumber !== undefined) {
+        // S3 allows part numbers 1 to 10000; anything else is not a part.
+        if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000) return null;
         const url = await getSignedUrl(
           s3,
           new UploadPartCommand({ Bucket: config.bucket, Key: key, UploadId: uploadId, PartNumber: partNumber }),

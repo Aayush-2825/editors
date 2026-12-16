@@ -49,4 +49,33 @@ describe("presignMultipartRequest", () => {
     expect(await client.presignMultipartRequest({ method: "DELETE", key, expiresInSeconds: 600 })).toBeNull();
     expect(await client.presignMultipartRequest({ method: "GET", key, uploadId: "u", partNumber: 1, expiresInSeconds: 600 })).toBeNull();
   });
+
+  it("returns null for every disallowed operation", async () => {
+    const sign = (input: Record<string, unknown>) =>
+      client.presignMultipartRequest({ key, expiresInSeconds: 600, ...input } as never);
+    const refused: Array<[string, Record<string, unknown>]> = [
+      ["GET without uploadId (a presigned GetObject)", { method: "GET" }],
+      ["PUT without uploadId (PutObject)", { method: "PUT" }],
+      ["DELETE without uploadId (DeleteObject)", { method: "DELETE" }],
+      ["HEAD", { method: "HEAD", uploadId: "u" }],
+      ["PATCH", { method: "PATCH", uploadId: "u" }],
+      ["lowercase method", { method: "put", uploadId: "u", partNumber: 1 }],
+      ["PUT with uploadId but no part number", { method: "PUT", uploadId: "u" }],
+      ["POST with a part number", { method: "POST", uploadId: "u", partNumber: 1 }],
+      ["DELETE with a part number", { method: "DELETE", uploadId: "u", partNumber: 1 }],
+      ["GET with a part number", { method: "GET", uploadId: "u", partNumber: 1 }],
+      ["part number 0", { method: "PUT", uploadId: "u", partNumber: 0 }],
+      ["negative part number", { method: "PUT", uploadId: "u", partNumber: -1 }],
+      ["fractional part number", { method: "PUT", uploadId: "u", partNumber: 1.5 }],
+      ["part number above 10000", { method: "PUT", uploadId: "u", partNumber: 10001 }],
+      ["NaN part number", { method: "PUT", uploadId: "u", partNumber: Number.NaN }],
+      ["empty upload id", { method: "POST", uploadId: "" }],
+      ["create with a part number", { method: "POST", partNumber: 1 }],
+    ];
+    for (const [label, input] of refused) {
+      expect([label, await sign(input)]).toEqual([label, null]);
+    }
+    expect(await sign({ method: "PUT", uploadId: "u", partNumber: 10000 })).not.toBeNull();
+    expect(await sign({ method: "PUT", uploadId: "u", partNumber: 1 })).not.toBeNull();
+  });
 });

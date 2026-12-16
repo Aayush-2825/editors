@@ -5,6 +5,10 @@
 import {
   auditLogs,
   deliverables,
+  projectFiles as projectFilesTable,
+  tasks,
+  workflowStatuses,
+  workspaceResources,
   eq,
   outboxEvents,
   projectFiles,
@@ -198,12 +202,21 @@ describe("complete", () => {
     expect((await handle.db.select().from(outboxEvents).where(eq(outboxEvents.idempotencyKey, `transcode:${result.versionId}`))).length).toBe(1);
   });
 
-  it("two concurrent completes make one version", async () => {
+  it("two concurrent completes make one version, one outbox row and one audit row", async () => {
     const s = await start();
     finalize(s);
     const [a, b] = await Promise.all([complete(s), complete(s)]);
-    expect([a.statusCode, b.statusCode].sort()).toSatisfy((codes: number[]) => codes[0] === 200 && [200, 409].includes(codes[1]!));
-    expect((await handle.db.select().from(versions).where(eq(versions.originalKey, s.objectKey))).length).toBe(1);
+    const codes = [a.statusCode, b.statusCode].sort();
+    expect(codes[0]).toBe(200);
+    expect([200, 409]).toContain(codes[1]);
+    if (codes[1] === 409) {
+      expect([a, b].find((r) => r.statusCode === 409)!.json()).toMatchObject({ code: "UPLOAD_COMPLETING" });
+    }
+    const rows = await handle.db.select().from(versions).where(eq(versions.originalKey, s.objectKey));
+    expect(rows).toHaveLength(1);
+    const id = rows[0]!.id;
+    expect(await handle.db.select().from(outboxEvents).where(eq(outboxEvents.idempotencyKey, `transcode:${id}`))).toHaveLength(1);
+    expect(await handle.db.select().from(auditLogs).where(eq(auditLogs.targetId, id))).toHaveLength(1);
   });
 
   it("numbers concurrent new versions of one deliverable without a gap or a repeat", async () => {
@@ -339,5 +352,108 @@ describe("file names", () => {
     }
     const [row] = await handle.db.select().from(deliverables).where(eq(deliverables.name, "Cut"));
     expect(row).toBeDefined();
+  });
+});
+
+describe("transient failures leave the session usable", () => {
+  const status = async (id: string) =>
+    (await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, id)))[0]!.status;
+
+  it("a storage error on HeadObject answers 503 and puts the session back to open", async () => {
+    const s = await start();
+    finalize(s);
+    const real = fake.statObject;
+    fake.statObject = async () => {
+      throw new Error("storage down");
+    };
+    try {
+      const res = await call("POST", `/${s.id}/complete`, {});
+      expect(res.statusCode).toBe(503);
+      expect(await status(s.id)).toBe("open");
+    } finally {
+      fake.statObject = real;
+    }
+    expect((await call("POST", `/${s.id}/complete`, {})).statusCode).toBe(200);
+  });
+
+  it("a failure in the commit transaction reopens the session", async () => {
+    const first = await start();
+    finalize(first);
+    const { deliverableId } = (await call("POST", `/${first.id}/complete`, {})).json().result;
+    const s = await start({ intent: "new_version", targetDeliverableId: deliverableId, newDeliverableName: undefined });
+    finalize(s);
+    await handle.db.update(deliverables).set({ deliveredAt: new Date() }).where(eq(deliverables.id, deliverableId));
+    const res = await call("POST", `/${s.id}/complete`, {});
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: "DELIVERABLE_DELIVERED" });
+    expect(await status(s.id)).toBe("open");
+    expect((await handle.db.select().from(versions).where(eq(versions.originalKey, s.objectKey))).length).toBe(0);
+  });
+
+  it("complete against an archived deliverable answers 409", async () => {
+    const first = await start();
+    finalize(first);
+    const { deliverableId } = (await call("POST", `/${first.id}/complete`, {})).json().result;
+    const s = await start({ intent: "new_version", targetDeliverableId: deliverableId, newDeliverableName: undefined });
+    finalize(s);
+    await handle.db.update(deliverables).set({ isArchived: true }).where(eq(deliverables.id, deliverableId));
+    const res = await call("POST", `/${s.id}/complete`, {});
+    expect(res.statusCode).toBe(409);
+    expect(await status(s.id)).toBe("open");
+  });
+});
+
+describe("closed tasks", () => {
+  it.each(["delivered", "archived"] as const)("a new deliverable for a %s task is refused with 409", async (category) => {
+    const id = `status-${category}`;
+    await handle.db.insert(workflowStatuses).values({ id, workspaceId: "a", label: category, systemCategory: category });
+    await handle.db.insert(tasks).values({ id: `task-${category}`, workspaceId: "a", projectId: "project-a", statusId: id, title: category });
+    const res = await initiate({ taskId: `task-${category}` });
+    expect(res.statusCode, res.body).toBe(409);
+    expect(await handle.db.select().from(uploadSessions).where(eq(uploadSessions.status, "open"))).toHaveLength(0);
+  });
+});
+
+describe("hard cap race", () => {
+  it("two concurrent initiates that together exceed the cap: exactly one 201 and one 413", async () => {
+    await handle.db.update(uploadReservations).set({ status: "aborted" }).where(eq(uploadReservations.status, "reserved"));
+    const sum = async (rows: Promise<{ sizeBytes: number | null }[]>) => (await rows).reduce((n, r) => n + Number(r.sizeBytes ?? 0), 0);
+    const used =
+      (await sum(handle.db.select({ sizeBytes: versions.sizeBytes }).from(versions))) +
+      (await sum(handle.db.select({ sizeBytes: projectFilesTable.sizeBytes }).from(projectFilesTable))) +
+      (await sum(handle.db.select({ sizeBytes: workspaceResources.sizeBytes }).from(workspaceResources)));
+    const [ws] = await handle.db.select({ planConfig: workspaces.planConfig }).from(workspaces).where(eq(workspaces.id, "a"));
+    await handle.db
+      .update(workspaces)
+      .set({ planConfig: { ...ws!.planConfig, storageQuotaBytes: used + 1000, burstPercent: 0, overageEnabled: false } })
+      .where(eq(workspaces.id, "a"));
+    try {
+      const results = await Promise.all([initiate({ size: 600 }), initiate({ size: 600 })]);
+      expect(results.map((r) => r.statusCode).sort()).toEqual([201, 413]);
+    } finally {
+      await handle.db.update(workspaces).set({ planConfig: ws!.planConfig }).where(eq(workspaces.id, "a"));
+    }
+  });
+});
+
+describe("guests", () => {
+  it("a share-link guest and an anonymous caller are refused 401 on all five routes", async () => {
+    const guest = await app.inject({ method: "POST", url: "/api/v1/share/token-a/guest", payload: { name: "Sam", email: "sam@client.test" } });
+    const guestCookie = String(guest.headers["set-cookie"]).split(";")[0]!;
+    const s = await start();
+    const calls = [
+      ["POST", `/${s.id}/sign`, { method: "POST", key: s.objectKey }],
+      ["POST", `/${s.id}/started`, { uploadId: "mpu" }],
+      ["GET", `/${s.id}`, undefined],
+      ["POST", `/${s.id}/complete`, {}],
+      ["POST", `/${s.id}/abort`, undefined],
+    ] as const;
+    for (const headers of [{ cookie: guestCookie, "x-workspace-slug": "studio-a" }, {}]) {
+      for (const [method, url, payload] of calls) {
+        const res = await app.inject({ method, url: `/api/v1/workspace/uploads${url}`, headers, ...(payload ? { payload } : {}) });
+        expect([method, url, res.statusCode]).toEqual([method, url, 401]);
+      }
+    }
+    expect((await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, s.id)))[0]!.status).toBe("open");
   });
 });

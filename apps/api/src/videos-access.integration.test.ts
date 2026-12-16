@@ -235,6 +235,40 @@ describe("upload scope", () => {
   });
 });
 
+describe("upload session routes: who is refused", () => {
+  it("answers a client reviewer 403 on all five /uploads/:id routes and changes nothing", async () => {
+    const started = await upload("editor", { assetId: "asset-a" });
+    expect(started.statusCode, started.body).toBe(201);
+    const { id, objectKey } = started.json() as { id: string; objectKey: string };
+    const calls = [
+      ["POST", `/uploads/${id}/sign`, { method: "POST", key: objectKey }],
+      ["POST", `/uploads/${id}/started`, { uploadId: "mpu" }],
+      ["GET", `/uploads/${id}`, undefined],
+      ["POST", `/uploads/${id}/complete`, {}],
+      ["POST", `/uploads/${id}/abort`, undefined],
+    ] as const;
+    for (const [method, url, body] of calls) {
+      expect([method, url, (await as("client", method, url, body)).statusCode]).toEqual([method, url, 403]);
+    }
+    const [row] = await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, id));
+    expect(row!.status).toBe("open");
+  });
+
+  it("answers someone outside the project 404 and a teammate who did not start it 403", async () => {
+    const { id, objectKey } = (await upload("editor", { assetId: "asset-a" })).json() as { id: string; objectKey: string };
+    const calls = [
+      ["POST", `/uploads/${id}/sign`, { method: "POST", key: objectKey }],
+      ["GET", `/uploads/${id}`, undefined],
+      ["POST", `/uploads/${id}/complete`, {}],
+      ["POST", `/uploads/${id}/abort`, undefined],
+    ] as const;
+    for (const [method, url, body] of calls) {
+      expect([url, (await as("outsider", method, url, body)).statusCode]).toEqual([url, 404]);
+      expect([url, (await as("writer", method, url, body)).statusCode]).toEqual([url, 403]);
+    }
+  });
+});
+
 describe("archive", () => {
   const archive = (who: Who, id: string, expectedRowVersion: number) =>
     as(who, "POST", `/videos/assets/${id}/archive`, { expectedRowVersion });

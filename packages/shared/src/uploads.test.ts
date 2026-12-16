@@ -54,3 +54,23 @@ describe("parts and keys", () => {
     expect(uploadTotalParts(20_000_000_000)).toBeLessThanOrEqual(10_000);
   });
 });
+
+describe("sanitizeFileName with astral characters", () => {
+  it("drops lone surrogates so contentDisposition cannot throw", () => {
+    for (const raw of ["a\uD800b.mp4", "\uDC00x.mp4", "clip\uD83D.mp4"]) {
+      const name = sanitizeFileName(raw);
+      expect(() => contentDisposition(name)).not.toThrow();
+      expect(name).not.toMatch(/[\uD800-\uDFFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+    }
+  });
+
+  it("truncates by code point: an emoji straddling the limit is dropped whole", () => {
+    for (let pad = 190; pad <= 200; pad++) {
+      const name = sanitizeFileName(`${"a".repeat(pad)}${"😀".repeat(10)}.mp4`);
+      expect(() => contentDisposition(name)).not.toThrow();
+      expect(name.length).toBeLessThanOrEqual(200);
+      expect(name.endsWith(".mp4")).toBe(true);
+      expect([...name].every((c) => c.codePointAt(0)! < 0xd800 || c.codePointAt(0)! > 0xdfff)).toBe(true);
+    }
+  });
+});

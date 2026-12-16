@@ -3,6 +3,7 @@ import {
   createTestDatabase,
   deliverables,
   eq,
+  inArray,
   outboxEvents,
   projects,
   users,
@@ -76,13 +77,34 @@ describe("transcode relay", () => {
     const down = vi.fn(async () => {
       throw new Error("redis down");
     });
-    await expect(relayTranscodeRequests(handle.db, { add: down } as never)).rejects.toThrow("redis down");
+    const logged: string[] = [];
+    expect(await relayTranscodeRequests(handle.db, { add: down } as never, (m) => logged.push(m))).toBe(0);
+    expect(logged.join()).toContain("redis down");
     const [pending] = await handle.db.select().from(outboxEvents).where(eq(outboxEvents.id, "ev-2"));
     expect(pending!.processedAt).toBeNull();
 
     const up = vi.fn(async () => undefined);
     expect(await relayTranscodeRequests(handle.db, { add: up } as never)).toBe(1);
     expect(up).toHaveBeenCalledWith("transcode", payload(2), { jobId: "v-2" });
+  });
+
+  it("one failing row does not block the rows behind it", async () => {
+    await request(5);
+    await request(6);
+    const add = vi.fn(async (_name: string, _data: unknown, opts: { jobId: string }) => {
+      if (opts.jobId === "v-5") throw new Error("bad payload");
+    });
+    const logged: string[] = [];
+    expect(await relayTranscodeRequests(handle.db, { add } as never, (m) => logged.push(m))).toBe(1);
+    expect(logged).toHaveLength(1);
+    const rows = await handle.db.select().from(outboxEvents).where(inArray(outboxEvents.id, ["ev-5", "ev-6"]));
+    expect(rows.map((r) => [r.id, r.processedAt !== null]).sort()).toEqual([["ev-5", false], ["ev-6", true]]);
+    // The failing one is retried on the next pass, and only it.
+    add.mockClear();
+    await relayTranscodeRequests(handle.db, { add } as never, () => undefined);
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(add.mock.calls[0]![2]).toEqual({ jobId: "v-5" });
+    await handle.db.update(outboxEvents).set({ processedAt: new Date() }).where(eq(outboxEvents.id, "ev-5"));
   });
 
   it("two relays running at once hand a request over once", async () => {
@@ -101,11 +123,11 @@ describe("transcode relay", () => {
 
 describe("startProcessing", () => {
   it("skips a trashed version without touching it", async () => {
-    await request(4);
-    await handle.db.update(versions).set({ deletedAt: new Date() }).where(eq(versions.id, "v-4"));
+    await request(7);
+    await handle.db.update(versions).set({ deletedAt: new Date() }).where(eq(versions.id, "v-7"));
     const storage = createFakeStorage();
     const process = createVideoTranscodeProcessor({ db: handle.db, storage, tmpRootDir: "tmp-relay-test" });
-    const result = await process({ id: "j", data: payload(4) });
+    const result = await process({ id: "j", data: payload(7) });
     expect(result).toMatchObject({ skipped: true });
   });
 });

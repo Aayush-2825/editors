@@ -65,9 +65,12 @@ const gone = () => new ApiHttpError(410, "UPLOAD_EXPIRED", "This upload has expi
 
 const isMissingUpload = (err: unknown) => (err as { name?: string })?.name === "NoSuchUpload";
 
-function stateDenial(deliverable: typeof deliverables.$inferSelect): AuthzDeniedError | null {
+/** The commit-time check; both answers are 409 (the deliverable moved on after the session began). */
+function stateDenial(deliverable: typeof deliverables.$inferSelect): ApiHttpError | AuthzDeniedError | null {
   if (deliverable.deliveredAt) return new AuthzDeniedError(deny("state", "DELIVERABLE_DELIVERED"));
-  if (deliverable.isArchived) return new AuthzDeniedError(deny("state"));
+  if (deliverable.isArchived) {
+    return new ApiHttpError(409, "DELIVERABLE_ARCHIVED", "This video asset is archived.");
+  }
   return null;
 }
 
@@ -120,6 +123,10 @@ export async function prepareUpload(ctx: InitiateContext): Promise<UploadPlan> {
   }
   if (taskId && policy.tasks.get(taskId)?.projectId !== body.projectId) {
     throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
+  }
+  const taskCategory = taskId ? policy.tasks.get(taskId)?.category : undefined;
+  if (taskCategory === "delivered" || taskCategory === "archived") {
+    throw new ApiHttpError(409, "TASK_CLOSED", "This task is delivered or archived; reopen it before adding a video.");
   }
   // Sharing at upload time is a visibility change (§5.5 #2): others' requests are ignored.
   const isClientVisible =
@@ -268,10 +275,13 @@ async function loadSession(authz: RequestAuthz, id: string): Promise<Session> {
 /**
  * Who may continue a session. The starter needs `upload`; someone else needs
  * `manage_upload` on its deliverable (project-level sessions are the starter's alone).
- * `lenient` (abort, and a replay of a finished upload) also tolerates the denials a
- * delivery, archive or read-only lock causes after the start.
+ * `lenient` (abort, and a replay of a finished upload) tolerates the denials a delivery,
+ * archive or read-only lock causes after the start; `state` (complete) tolerates the first
+ * three only, because the commit re-checks the deliverable and answers 409.
  */
-async function sessionAccess(authz: RequestAuthz, session: Session, lenient = false) {
+type AccessMode = "strict" | "state" | "lenient";
+
+async function sessionAccess(authz: RequestAuthz, session: Session, mode: AccessMode = "strict") {
   const own = session.userId === actorUserId(authz.actor);
   const deliverableId = session.targetDeliverableId;
   const policy: PolicyContext = await authz.load({
@@ -286,9 +296,12 @@ async function sessionAccess(authz: RequestAuthz, session: Session, lenient = fa
     ? { kind: "deliverable", id: deliverableId }
     : { kind: "project", id: session.projectId };
   const decision = authorize(policy, ref, "upload");
-  if (!decision.allow && !(lenient && (decision.reason === "state" || decision.reason === "read_only"))) {
-    assertAllowed(decision);
-  }
+  if (decision.allow) return;
+  const tolerated =
+    mode === "lenient"
+      ? decision.reason === "state" || decision.reason === "read_only"
+      : mode === "state" && decision.reason === "state";
+  if (!tolerated) assertAllowed(decision);
 }
 
 // -------------------------------------------------------------------- sign
@@ -400,7 +413,7 @@ async function resultOf(repo: ScopedRepository, session: Session): Promise<(Uplo
 
 export async function getUpload(authz: RequestAuthz, storage: StorageClient | undefined, id: string) {
   const session = await loadSession(authz, id);
-  await sessionAccess(authz, session, true);
+  await sessionAccess(authz, session, "lenient");
   let parts: Array<{ partNumber: number; sizeBytes: number; eTag: string }> = [];
   if (storage && session.status === "open" && session.s3UploadId) {
     try {
@@ -472,6 +485,18 @@ async function cleanAndMark(repo: ScopedRepository, storage: StorageClient, sess
   }
 }
 
+/** Best effort: a transient failure after the claim must not strand the session in `completing`. */
+async function reopen(repo: ScopedRepository, id: string) {
+  try {
+    await repo
+      .update(uploadSessions)
+      .set({ status: "open", updatedAt: new Date() })
+      .where(and(eq(uploadSessions.id, id), eq(uploadSessions.status, "completing")));
+  } catch {
+    // The 60 s stale reclaim in the claim step is the fallback.
+  }
+}
+
 export async function completeUpload(
   authz: RequestAuthz,
   storage: StorageClient,
@@ -480,7 +505,7 @@ export async function completeUpload(
 ): Promise<{ status: "completed"; actualBytes: number; result: UploadResult }> {
   const { repo } = authz;
   let session = await loadSession(authz, id);
-  await sessionAccess(authz, session, session.status === "completed");
+  await sessionAccess(authz, session, session.status === "completed" ? "lenient" : "state");
 
   // 1. Claim (short transaction).
   const claim = await repo.transaction(async (tx) => {
@@ -512,13 +537,11 @@ export async function completeUpload(
   try {
     stat = await storage.statObject(session.objectKey);
   } catch {
+    await reopen(repo, id);
     throw new ApiHttpError(503, "STORAGE_UNAVAILABLE", "Object storage is unreachable.");
   }
   if (!stat) {
-    await repo
-      .update(uploadSessions)
-      .set({ status: "open", updatedAt: new Date() })
-      .where(and(eq(uploadSessions.id, id), eq(uploadSessions.status, "completing")));
+    await reopen(repo, id);
     throw new ApiHttpError(409, "UPLOAD_NOT_FINALIZED", "The upload has not been finalized in storage yet.");
   }
   if (stat.contentLength !== session.sizeBytes) {
@@ -532,7 +555,16 @@ export async function completeUpload(
   const actualBytes = stat.contentLength;
 
   // 3. Commit: project → deliverable → session → versions → task.
-  const result = await repo.transaction(async (tx): Promise<UploadResult | { replayOf: Session }> => {
+  let result: UploadResult | { replayOf: Session };
+  try {
+    result = await commitUpload();
+  } catch (err) {
+    await reopen(repo, id);
+    throw err;
+  }
+
+  async function commitUpload(): Promise<UploadResult | { replayOf: Session }> {
+    return repo.transaction(async (tx): Promise<UploadResult | { replayOf: Session }> => {
     let deliverable: typeof deliverables.$inferSelect | undefined;
     if (session.intent === "new_version") {
       [deliverable] = await tx
@@ -687,7 +719,8 @@ export async function completeUpload(
       .set({ status: "completed", actualBytes, updatedAt: now })
       .where(eq(uploadReservations.id, session.reservationId));
     return outcome;
-  });
+    });
+  }
 
   if ("replayOf" in result) {
     const replay = await resultOf(repo, result.replayOf);
@@ -703,7 +736,7 @@ export async function completeUpload(
 export async function abortUpload(authz: RequestAuthz, storage: StorageClient | undefined, id: string, audit: AuditSource) {
   const { repo } = authz;
   const session = await loadSession(authz, id);
-  await sessionAccess(authz, session, true); // allowed in a read-only workspace
+  await sessionAccess(authz, session, "lenient"); // allowed in a read-only workspace
   const aborted = await repo.transaction(async (tx) => {
     const [row] = await tx.select().from(uploadSessions).where(eq(uploadSessions.id, id)).limit(1).for("update");
     if (!row) throw UPLOAD_NOT_FOUND();

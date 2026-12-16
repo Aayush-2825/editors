@@ -17,11 +17,17 @@ const BATCH = 50;
 export type TranscodeQueue = Pick<Queue<VideoTranscodeJobPayload>, "add">;
 
 /** One pass; returns how many events were handed to the queue. */
-export async function relayTranscodeRequests(db: Database, queue: TranscodeQueue): Promise<number> {
+export async function relayTranscodeRequests(
+  db: Database,
+  queue: TranscodeQueue,
+  log: (message: string) => void = console.error,
+): Promise<number> {
   const pending = await listPendingOutboxEvents(db, TRANSCODE_REQUESTED_EVENT, BATCH);
   let relayed = 0;
   for (const { id, workspaceId } of pending) {
     const repo = createRepository(db).systemScope(workspaceId, "transcode relay");
+    // Each row on its own: one that cannot be queued stays pending (its transaction rolls
+    // back) and the rows behind it still go. Counters and a dead-letter state come with A8.
     const done = await repo.transaction(async (tx) => {
       // SKIP LOCKED: two relays (or a restart overlap) never take the same row.
       const [event] = await tx
@@ -36,6 +42,9 @@ export async function relayTranscodeRequests(db: Database, queue: TranscodeQueue
       await queue.add("transcode", payload satisfies VideoTranscodeJobPayload, { jobId: payload.versionId });
       await tx.update(outboxEvents).set({ processedAt: new Date() }).where(eq(outboxEvents.id, id));
       return true;
+    }).catch((err: unknown) => {
+      log(`[worker] Transcode request ${id} could not be queued: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
     });
     if (done) relayed++;
   }
@@ -47,7 +56,7 @@ export function startTranscodeRelay(db: Database, queue: TranscodeQueue, log: (m
   let running: Promise<void> = Promise.resolve();
   const tick = async () => {
     try {
-      await relayTranscodeRequests(db, queue);
+      await relayTranscodeRequests(db, queue, log);
     } catch (err) {
       log(`[worker] Transcode relay pass failed: ${err instanceof Error ? err.message : String(err)}`);
     }

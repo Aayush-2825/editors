@@ -61,10 +61,12 @@ async function moveProcessing(
 }
 
 /**
- * Puts the version into `processing` in one locked transaction: the status is
- * read under the same lock that changes it, so two jobs cannot both start it.
- * A retried job may find it already `processing`; a deleted or trashed version,
- * or one that already finished, is skipped.
+ * Moves a pending or failed version into `processing` in one locked transaction.
+ * Returns false (job skipped) for a deleted or trashed version or one whose status
+ * does not allow the move (for example `ready`). A version already `processing` returns
+ * true: the API sets that status when the upload completes, so every normal job starts
+ * from it. The lock therefore does not stop two jobs for one version from both encoding;
+ * only the queue's `jobId = versionId` does (see the A7 notes in ROADMAP).
  */
 async function startProcessing(repo: Repo, versionId: string): Promise<boolean> {
   return repo.transaction(async (tx) => {
@@ -104,7 +106,7 @@ export function createVideoTranscodeProcessor(deps: {
 
     const repo = createRepository(deps.db).systemScope(workspaceId, "video transcode");
 
-    // A duplicate or late job for a finished or deleted version does nothing.
+    // A late job for a deleted, trashed or already finished version does nothing.
     if (!(await startProcessing(repo, versionId))) {
       return { workspaceId, versionId, skipped: true as const };
     }

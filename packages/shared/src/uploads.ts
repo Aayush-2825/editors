@@ -48,6 +48,8 @@ export function sanitizeFileName(raw: string): string {
   let name = raw
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "")
+    // Lone UTF-16 surrogates cannot be encoded (encodeURIComponent throws).
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
     .replace(/[\\/]+/g, "-")
     .replace(/\s+/g, " ")
     .trim()
@@ -55,7 +57,14 @@ export function sanitizeFileName(raw: string): string {
   if (name.length > MAX_FILE_NAME_LENGTH) {
     const dot = name.lastIndexOf(".");
     const ext = dot > 0 && name.length - dot <= 12 ? name.slice(dot) : "";
-    name = name.slice(0, MAX_FILE_NAME_LENGTH - ext.length) + ext;
+    // By code point, so a pair that straddles the limit is dropped whole.
+    const budget = MAX_FILE_NAME_LENGTH - ext.length;
+    let base = "";
+    for (const char of name.slice(0, name.length - ext.length)) {
+      if (base.length + char.length > budget) break;
+      base += char;
+    }
+    name = base + ext;
   }
   return name.length > 0 ? name : "file";
 }
