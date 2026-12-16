@@ -25,6 +25,7 @@ import { createProjectSchema, updateProjectSchema } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { reviewSeats } from "../commands/reviews.js";
 import { ApiHttpError, isForeignKeyViolation } from "../lib/errors.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
@@ -333,45 +334,54 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           }
         }
 
-        const [updated] = await repo
-          .update(projects)
-          .set({
-            name: request.body.name ?? existing.name,
-            description:
-              request.body.description === undefined
-                ? existing.description
-                : request.body.description,
-            clientId:
-              request.body.clientId === undefined
-                ? existing.clientId
-                : request.body.clientId,
-            status: request.body.status ?? existing.status,
-            dueAt:
-              request.body.dueAt === undefined
-                ? existing.dueAt
-                : request.body.dueAt
-                  ? new Date(request.body.dueAt)
-                  : null,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(projects.id, existing.id),
-              eq(projects.workspaceId, workspaceId),
-            ),
-          )
-          .returning();
+        const audit = { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) };
+        const updated = await repo.transaction(async (tx) => {
+          const [row] = await tx
+            .update(projects)
+            .set({
+              name: request.body.name ?? existing.name,
+              description:
+                request.body.description === undefined
+                  ? existing.description
+                  : request.body.description,
+              clientId:
+                request.body.clientId === undefined
+                  ? existing.clientId
+                  : request.body.clientId,
+              status: request.body.status ?? existing.status,
+              dueAt:
+                request.body.dueAt === undefined
+                  ? existing.dueAt
+                  : request.body.dueAt
+                    ? new Date(request.body.dueAt)
+                    : null,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(projects.id, existing.id),
+                eq(projects.workspaceId, workspaceId),
+              ),
+            )
+            .returning();
 
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: workspaceId,
-          actorUserId: actorUserId(authz.actor),
-          action: "project.updated",
-          targetType: "project",
-          targetId: existing.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: { status: updated?.status ?? existing.status },
+          await tx.insert(auditLogs).values({
+            id: generateId(),
+            workspaceId: workspaceId,
+            actorUserId: audit.actorUserId,
+            action: "project.updated",
+            targetType: "project",
+            targetId: existing.id,
+            ipAddress: audit.ipAddress,
+            userAgent: audit.userAgent,
+            metadata: { status: row?.status ?? existing.status },
+          });
+
+          // A project that moves to another client takes its open client-stage seats with it (§5.8).
+          if ((row?.clientId ?? null) !== existing.clientId) {
+            await reviewSeats.reconcileProject(tx, { projectId: existing.id, audit });
+          }
+          return row;
         });
 
         return { project: updated };

@@ -10,7 +10,7 @@ const member = (role: "agency_owner" | "project_manager" | "editor" | "scriptwri
   epoch: 0,
 });
 const client: Actor = { kind: "client", userId: "c1", workspaceId: "w", clientId: "cl", epoch: 0 };
-const base = { projectId: "p1", uploadedBy: "up", grantedProjectIds: new Set(["p1"]) };
+const base = { projectId: "p1", projectClientId: "cl", uploadedBy: "up", grantedProjectIds: new Set(["p1"]) };
 
 describe("seatEligible", () => {
   it("internal stage: owner and PM, never the uploader", () => {
@@ -28,6 +28,12 @@ describe("seatEligible", () => {
     expect(seatEligible({ ...base, actor: client, stage: "client" })).toBe(true);
     expect(seatEligible({ ...base, actor: client, stage: "client", grantedProjectIds: new Set() })).toBe(false);
     expect(seatEligible({ ...base, actor: client, stage: "internal" })).toBe(false);
+  });
+
+  it("client stage: the project must belong to the client's own organisation, and the uploader never decides", () => {
+    expect(seatEligible({ ...base, actor: client, stage: "client", projectClientId: "other" })).toBe(false);
+    expect(seatEligible({ ...base, actor: client, stage: "client", projectClientId: null })).toBe(false);
+    expect(seatEligible({ ...base, actor: client, stage: "client", uploadedBy: "c1" })).toBe(false);
   });
 
   it("a removed holder is ineligible", () => {

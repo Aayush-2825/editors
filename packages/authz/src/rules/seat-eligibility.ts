@@ -8,6 +8,8 @@ export interface SeatEligibilityInput {
   readonly grantedProjectIds: ReadonlySet<string> | null;
   readonly stage: ReviewStageValue;
   readonly projectId: string;
+  /** `projects.client_id`: a client actor's own client must match it (§5.4). */
+  readonly projectClientId: string | null;
   /** The version's uploader: never a decider (§5.5 #1). */
   readonly uploadedBy: string;
 }
@@ -25,7 +27,13 @@ export function seatEligible(input: SeatEligibilityInput): boolean {
     return input.stage === "internal" && isManager(actor) && actor.userId !== input.uploadedBy;
   }
   if (actor.kind === "client") {
-    return input.stage === "client" && (input.grantedProjectIds?.has(input.projectId) ?? false);
+    return (
+      input.stage === "client" &&
+      input.projectClientId !== null &&
+      input.projectClientId === actor.clientId &&
+      actor.userId !== input.uploadedBy &&
+      (input.grantedProjectIds?.has(input.projectId) ?? false)
+    );
   }
   return false;
 }

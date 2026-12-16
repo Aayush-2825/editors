@@ -29,6 +29,7 @@ import {
   generateId,
   inArray,
   isNull,
+  projects,
   reviewDecisions,
   reviewRequestReviewers,
   reviewRequests,
@@ -140,6 +141,11 @@ interface SeatInput {
   readonly guestEmail: string | null;
 }
 
+async function projectClientIdOf(tx: ScopedRepository, projectId: string): Promise<string | null> {
+  const [project] = await tx.select({ clientId: projects.clientId }).from(projects).where(eq(projects.id, projectId)).limit(1);
+  return project?.clientId ?? null;
+}
+
 /**
  * Locks the seat users' membership and client grants FOR SHARE (ids in order)
  * so a demotion, removal or un-grant waits for this transaction. Whatever
@@ -185,6 +191,7 @@ async function resolveSeats(
     tx,
     input.reviewers.flatMap((reviewer) => ("userId" in reviewer ? [reviewer.userId] : [])),
   );
+  const projectClientId = await projectClientIdOf(tx, input.projectId);
   for (const reviewer of input.reviewers) {
     const key = "userId" in reviewer ? `u:${reviewer.userId}` : `g:${reviewer.guestEmail}`;
     if (seen.has(key)) continue;
@@ -204,6 +211,7 @@ async function resolveSeats(
       grantedProjectIds: actor ? (cachedGrants(actor)?.memberProjectIds ?? null) : null,
       stage: input.stage,
       projectId: input.projectId,
+      projectClientId,
       uploadedBy: input.uploadedBy,
     });
     if (eligible) seats.push({ userId: reviewer.userId, guestEmail: null });
@@ -689,6 +697,7 @@ export async function reconcile(
       );
     const source = { ...input.audit, cause: input.cause };
     let changed = false;
+    const projectClientId = await projectClientIdOf(tx, request.projectId);
     for (const seat of seats) {
       if (seat.state === "ineligible" || seat.userId === null) continue;
       const actor = input.gone ? null : await loadActor(tx, { userId: seat.userId });
@@ -697,6 +706,7 @@ export async function reconcile(
         grantedProjectIds: actor ? (cachedGrants(actor)?.memberProjectIds ?? null) : null,
         stage: request.stage,
         projectId: request.projectId,
+        projectClientId,
         uploadedBy: chain.version.uploadedBy,
       });
       if (eligible) continue;
@@ -737,4 +747,18 @@ export async function reconcile(
 }
 
 export const reviews = { requestReview, decide, cancel, amendReviewers, loadRequestView, loadOpenRequestView };
-export const reviewSeats = { reconcile };
+/** After a project changes client: everyone seated on its open requests is judged again. */
+export async function reconcileProject(
+  tx: ScopedRepository,
+  input: { readonly projectId: string; readonly audit: AuditSource },
+): Promise<void> {
+  const seated = await tx
+    .select({ userId: reviewRequestReviewers.userId })
+    .from(reviewRequestReviewers)
+    .innerJoin(reviewRequests, eq(reviewRequests.id, reviewRequestReviewers.requestId))
+    .where(and(eq(reviewRequests.projectId, input.projectId), eq(reviewRequests.status, "open")));
+  const userIds = [...new Set(seated.flatMap((row) => row.userId ?? []))];
+  await reconcile(tx, { userIds, cause: "grant_removed", audit: input.audit });
+}
+
+export const reviewSeats = { reconcile, reconcileProject };

@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import {
   auditLogs,
   clientProjectAccess,
+  clients,
   deliverables,
   eq,
   generateId,
@@ -103,7 +104,7 @@ const grant = (who: "client" | "client2") =>
     clientId: "client-a",
     memberId: `m-${who}`,
     projectId: "project-a",
-  });
+  }).onConflictDoNothing();
 
 async function world() {
   const taskId = generateId();
@@ -240,5 +241,22 @@ describe("seats follow access", () => {
     });
     expect(again.statusCode).toBeGreaterThanOrEqual(400);
     expect(again.headers["set-cookie"] ?? []).toHaveLength(0);
+  });
+
+  it("moving a project to another client makes the old client's seat ineligible", async () => {
+    const w = await world();
+    await grant("client");
+    const internal = await open(w, "owner", { reviewers: [{ userId: ids.pm }] });
+    await as("pm", "POST", `/review-requests/${internal}/decisions`, { decision: "approve" });
+    const requestId = await open(w, "owner", { stage: "client", reviewers: [{ userId: ids.client }] });
+    await handle.db.insert(clients).values({ id: "client-z", workspaceId: "a", name: "Zed Co" }).onConflictDoNothing();
+    try {
+      const moved = await as("owner", "PATCH", "/projects/project-a", { clientId: "client-z" });
+      expect(moved.statusCode, moved.body).toBe(200);
+      expect((await seatOf(requestId, "client")).state).toBe("ineligible");
+      expect(await actionsOn(requestId)).toContain("review_request.no_eligible_reviewers");
+    } finally {
+      await handle.db.update(projects).set({ clientId: "client-a" }).where(eq(projects.id, "project-a"));
+    }
   });
 });
