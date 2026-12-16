@@ -1,48 +1,77 @@
-# AGENTS.md — Codec Studio Monorepo Guide
+# AGENTS.md: Codec Studio
 
-Guidance for AI coding agents working in this repository.
+Multi-tenant SaaS workspace for video-editing teams: task management, Frame.io-style review, client sharing, billing. Monorepo: Turborepo + pnpm + TypeScript. This file is the single rules file for every AI coding agent in this repo (Claude Code, Antigravity, others). `CLAUDE.md` only points here.
 
-## 1. Repository & Planning Docs
-Read these before making architectural or UI changes:
-- `.planning/CONTEXT.md` — Product decisions, security invariants, non-goals, and scale targets.
-- `.planning/ROADMAP.md` — Phased execution plan (Phases 0–7) across 3 release gates.
-- `.planning/DESIGN.md` — Visual hierarchy, role-specific home layouts, spacing (`4, 8, 12, 16, 24, 32 px`), and card rules.
-- `.planning/STATE.md` — Current implementation status and verification history.
+## 1. Read first (every new session, in this order)
+1. `.planning/CONTEXT.md`: locked infrastructure and stack
+2. `.planning/ARCHITECTURE.md`: invariants (§1), decisions D1 to D18 (§2), domain model, state machines (§4), authorization (§5), consistency (§6), schema (§7), flows (§8), media (§9), stack (§10), UI guardrails (§11), Gate 1 (§12)
+3. `.planning/ROADMAP.md`: current phase and milestone order
 
-## 2. Monorepo Structure & Boundaries (`turbo boundaries`)
-Package boundaries are strictly enforced (`frontend` / `shared` / `server-only`). Never import server-only packages (`@repo/db`, `@repo/auth`, `@repo/storage`, `@repo/billing`) into `apps/web`:
-- `apps/web` — Next.js 16 (App Router, Tailwind v4, `@repo/ui`, `@repo/auth-client`). Proxies `/api/auth/*` and `/api/v1/*` to `apps/api`.
-- `apps/api` — Fastify v5 + Zod (`fastify-type-provider-zod`), Better Auth mount, REST API (`/api/v1/*`).
-- `apps/worker` — BullMQ worker for email dispatch (Mailpit/SMTP) and FFmpeg HLS video transcoding (`1080p/720p/480p`, poster, VTT sprites).
-- `apps/realtime` — Socket.IO (`/socket.io`, Redis Pub/Sub) and future Hocuspocus (`/yjs`).
-- `packages/shared` — Shared Zod schemas, RBAC helpers, CSV formula escaping, and tenant host utilities.
-- `packages/db` — Drizzle ORM schema (`packages/db/src/schema/tables.ts`), migrations (`drizzle/`), and Postgres pool.
-- `packages/auth` — Better Auth server configuration (`createAuth`), host-only cookies, 2FA, invite-only enforcement.
-- `packages/auth-client` — Browser-safe Better Auth client + role hint helpers.
-- `packages/storage` — S3/R2/RustFS multipart upload & presigned URL client (`originals/` vs `previews/`).
-- `packages/ui` — Shared dark-obsidian design tokens and UI primitives (`PriorityHeroCard`, `KpiTileCard`, `HatchedBarChart`, `DashboardListCard`, `StudioShell`).
-- `packages/billing` — Billing provider abstractions.
+Conflicts: ARCHITECTURE > ROADMAP > CONTEXT for product behaviour; CONTEXT > ARCHITECTURE for infrastructure. `.planning/DESIGN.md` and `.planning/STATE.md` (if present) are secondary: visual detail and status log only. Do not read `.planning/FUTURE_*.md` or `.planning/archive/` unless the current roadmap phase names them. `.planning/CONTEXT.md` and the permission matrix (`packages/authz/test/permission-matrix.md`) outrank any role rules you remember from older docs.
 
-## 3. Essential Commands
-Run from repo root:
-- `pnpm dev` — Start local web (`:3000`), api (`:4000`), realtime (`:4001`, Socket.IO `/socket.io` + Hocuspocus `/yjs`), worker (health `:4002`), and package watches.
-- `pnpm turbo run build check-types lint test` — Full-workspace verification across all 13 packages.
-- `pnpm turbo boundaries` — Verify package boundary tags (`frontend`, `shared`, `server-only`).
-- `pnpm --filter @repo/db exec drizzle-kit push --force` — Push Drizzle schema changes to local Postgres.
-- `pnpm --filter @repo/api test` — Run API integration tests (requires local Postgres + Redis).
+## 2. Repository map and boundaries
+Boundaries are enforced by `pnpm turbo boundaries` (tags: `frontend`, `shared`, `server-only`). Never import server-only packages into `apps/web`.
+- `apps/web`: Next.js (App Router, Tailwind v4). Proxies `/api/auth/*` and `/api/v1/*` to `apps/api`. Renders actions from server `_perm.actions`.
+- `apps/api`: Fastify + Zod. Routes in `src/routes`, commands in `src/commands`, middleware in `src/middleware`.
+- `apps/realtime`: Socket.IO (Redis pub/sub); Hocuspocus is parked until Phase 6.
+- `apps/worker`: BullMQ (email, FFmpeg HLS, scheduled grace-period job).
+- `packages/db`: Drizzle schema, migrations, scoped repository. `packages/domain`: pure state machines and commands. `packages/authz`: `authorize`, `allowedActions`, loader, projections (server-only). `packages/auth`: Better Auth server config. `packages/auth-client`, `packages/shared`, `packages/storage`, `packages/ui`, `packages/billing`, `packages/eslint-config`.
+- Tenancy: the workspace comes from the hostname (`<slug>.localhost:3000` in dev). Session cookies are host-only. Invitation links target the workspace origin.
 
-## 4. Non-Negotiable Invariants
-1. **Multi-Tenancy & Host-Only Cookies:**
-   - Control plane runs on `localhost:3000` (prod `app.<rootDomain>`); agency workspaces run on `<slug>.localhost:3000` (prod `<slug>.<rootDomain>`).
-   - `crossSubDomainCookies.enabled` is `false`: session cookies are host-only. Invitation links MUST target `<slug>.localhost:3000/accept-invite?id=...` (and `/accept-invite` redirects to the invited workspace origin before sign-up/sign-in).
-   - `apps/web/src/proxy.ts` redirects signed-out visitors on protected routes to `/sign-in`.
-2. **6-Role RBAC (`platform_admin`, `agency_owner`, `project_manager`, `editor`, `scriptwriter`, `client_reviewer`):**
-   - Always enforce permissions on the Fastify API (never UI-only).
-   - `editor` & `scriptwriter`: `403` on studio-wide workload (`myProjectsOnly=false`) and workload CSV export; cannot transition tasks into/out of `approved`/`delivered`/`archived`. Scriptwriters can upload scripts/references/cuts and delete only their own assets.
-   - `client_reviewer`: isolated to `/portal` and `/portal/videos/[versionId]`; sees only `isClientVisible = true` versions and `client`-visible comments/annotations; downloads (`GET .../download`) return `403` unless `clientDownloadEnabled = true`.
-   - Payouts: only `editor` can request payouts; only `agency_owner` can set rates, send tips, or approve/reject/mark paid (`platform_admin` gets no tenant payout actions).
-   - Invitations: existing workspace members are rejected (`409`) on invite creation & accept; accepting an invite cancels other pending invites for that email/workspace; a workspace can never lose its last `agency_owner` (`409 LAST_OWNER_PROTECTED`).
-3. **Design Rules (`.planning/DESIGN.md`):**
-   - Spacing scale: `4, 8, 12, 16, 24, 32 px` only (`24px` between sections, `16px` between cards, `8px` under headings).
-   - Uniform `rounded-2xl border border-border bg-[#141417]` cards with no nested borders and no charts inside `PriorityHeroCard`.
-   - Brand name: `"Codec Studio"` on sign-in and platform admin; the agency's workspace name inside its workspace.
+## 3. Hard rules
+- Never weaken an invariant (ARCHITECTURE §1) to make a test pass.
+- Business state changes go through `@repo/domain` with `expectedRowVersion` (`updateVersioned`). Never write a status column from a route handler or component.
+- All DB access goes through the workspace-scoped repository from `@repo/db`. No raw db, `sql` or drizzle imports in apps (ESLint enforces it).
+- Authorization only through `@repo/authz`. Never check `role ===` in handlers or components. Every tenant route calls `authorize` before any write; `route-inventory.integration.test.ts` fails on an unguarded route, so classify new routes (public, self, platform or tenant).
+- A platform admin has powers only on `/api/v1/platform/*` (D17). Inside a workspace a platform admin acts only as their member role.
+- Client and guest responses use the projections (`toClientView`, `toGuestView`). Never return a staff row, storage key, uploader id, internal review state or reviewer seat to them.
+- Audit and ledger writes are in the same transaction as the state change. Emails, notifications and activity go through the outbox once A8 ships; until then do not add new direct sends. Realtime invalidations are emitted after commit.
+- Use text UUIDs for versions and deliverables in code, URLs and FKs. `version_number` is display-only.
+- Library auth endpoints (`/api/auth/*`) are blocked unless classified as kept (see the endpoint classification test). Do not enable a new Better Auth endpoint without classifying it.
+- Billing: payment amounts are always computed server-side from stored plan config; confirmation only by the signed provider webhook (`BILLING_WEBHOOK_SECRET`); payment never lifts an admin lock.
+- Out of scope until Gate 1 passes: chat, docs, comparison viewer, marker export, QC, watermarks, RLS. Do not start them.
+- UI: only `@repo/ui` primitives and the tokens in ARCHITECTURE §11. One primary action per page. No arbitrary Tailwind values, raw hex, marketing text or placeholder copy.
+- Pin library majors per ARCHITECTURE §10 and §10.1. If an installed version conflicts, stop and report.
+
+## 4. Database safety
+- Dev database only. Schema changes are migrations (`packages/db/drizzle`). **Never run `drizzle-kit push`.**
+- Roles: `app_migrator` owns the schema and runs DDL; `app_runtime` has DML only and no UPDATE/DELETE on `audit_logs`, `review_decisions`, `editor_ledger_entries`. Never fall back to a superuser connection string.
+- Destructive steps (`pnpm db:reset`, orphan purge, anything deleting non-seed data) need an explicit yes from the user after you show what will be affected. A migration must never delete data other than seed data.
+- Never print, log or commit passwords, tokens or `.env` contents. Seed passwords come from `SEED_PASSWORD` in `.env`.
+
+## 5. Workflow
+- Work on a branch per milestone, named `phase-4.5/<milestone-id>-<slug>`, from the latest `phase-4.5/setup`.
+- **Before every commit and every push run `git branch --show-current`** and confirm it is your branch. Never commit or push directly to `phase-4.5/setup` or `main`; the pre-push hook blocks it (`ALLOW_SETUP_PUSH=1` is for the user only). Merging happens only through a PR the user merges.
+- Plan first: state the milestone, files, migrations and tests, then wait for approval. Exceptions: mechanical route swaps explicitly released from plan approval by the user, and fully specified small fixes; list every decision you made in the PR description.
+- Commit and push per layer. Keep diffs small and reviewable.
+- Run only the touched test suites plus `pnpm check-types` and `pnpm lint` before reporting. Say exactly what you did not run and why (for example, no local Postgres).
+- Open one PR per milestone and stop. Do not enable auto-fix or auto-merge. Do not poll or wait on CI: report once the PR is open; the user checks `gh pr checks <number>`.
+- Report: what changed, test results, behaviour visible to the web app, anything deferred, and decisions you made. Screenshots only when the milestone asks for them (ARCHITECTURE §11.4).
+- Review-only tasks: do not edit, commit or push. `git fetch origin` first, review the PR's current head, and state the commit SHA you reviewed. Separate verified findings from suspicions.
+
+## 6. Stop and ask when
+- A contract in ARCHITECTURE.md is ambiguous or seems wrong.
+- Existing code or table names conflict with an invariant or with §7.
+- A library version conflicts with §10 or §10.1.
+- You are tempted to add an endpoint, status, action or role the docs do not define.
+- A change would loosen access (a new way to grant access, a new external response field, a new unauthenticated route).
+
+## 7. Tests
+- Assert exact status codes. Never accept `[403, 404]` where only one is correct, never treat any status >= 400 as success, and never assert only that the database is unchanged.
+- Query-count tests must assert the count is above zero before comparing 1 row to 50 rows.
+- Security changes need a test that fails without the fix. New routes need denial tests (wrong role, unassigned editor, client without a grant, read-only workspace).
+- The permission matrix, tenant-fuzz and leak suites must stay green. Do not edit generated snapshots by hand: change the spec, regenerate, review the diff.
+- API integration tests need local Postgres and Redis. CI runs them (`Lint & Typecheck` and `Build & Test` jobs). There is no root `test:e2e` script.
+
+## 8. Commands (from repo root)
+- `pnpm dev`: web (:3000), api (:4000), realtime (:4001), worker (health :4002)
+- `pnpm db:roles`, `pnpm db:migrate`, `pnpm db:seed`; `pnpm db:reset` (guarded, destructive)
+- `pnpm check-types`, `pnpm lint`, `pnpm test`; per package: `pnpm --filter @repo/<name> test`
+- `pnpm turbo boundaries`
+Report any script that differs from this list in your first summary.
+
+## 9. Conventions
+- TypeScript strict. Zod schemas are the source of API types.
+- Commit messages: imperative and scoped (`authz: add reviewer eligibility check`).
+- Never commit secrets, `.env` files or real customer media.
+- Each agent works in its own clone and its own branch. Another agent's open branch is off limits.
