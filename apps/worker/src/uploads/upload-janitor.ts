@@ -25,11 +25,18 @@ import { Queue, Worker, type ConnectionOptions } from "bullmq";
 
 export const UPLOAD_JANITOR_QUEUE_NAME = "upload-janitor";
 const BATCH = 200;
+/** Cleanup tries before a session is left for an operator (A8). */
+export const MAX_CLEANUP_ATTEMPTS = 10;
+
+/** Backoff before the next cleanup try: 2^attempts minutes, at most a day. */
+export const cleanupBackoffMs = (attempts: number) => Math.min(2 ** attempts, 24 * 60) * 60_000;
 
 export interface JanitorResult {
   expired: number;
   cleaned: number;
   failed: number;
+  /** Sessions given up on this run (`cleanup_dead_at` set, with an alert). */
+  dead: number;
 }
 
 export async function runUploadJanitor(
@@ -37,7 +44,7 @@ export async function runUploadJanitor(
   storage: StorageClient,
   now: Date = new Date(),
 ): Promise<JanitorResult> {
-  const result: JanitorResult = { expired: 0, cleaned: 0, failed: 0 };
+  const result: JanitorResult = { expired: 0, cleaned: 0, failed: 0, dead: 0 };
 
   for (const { id, workspaceId } of await listAbandonedUploadSessions(db, now, BATCH)) {
     const repo = createRepository(db).systemScope(workspaceId, "upload expiry");
@@ -68,7 +75,7 @@ export async function runUploadJanitor(
     if (expired) result.expired++;
   }
 
-  for (const { id, workspaceId } of await listUncleanedUploadSessions(db, BATCH)) {
+  for (const { id, workspaceId } of await listUncleanedUploadSessions(db, BATCH, now)) {
     const repo = createRepository(db).systemScope(workspaceId, "upload storage cleanup");
     const [session] = await repo.select().from(uploadSessions).where(eq(uploadSessions.id, id)).limit(1);
     if (!session) continue;
@@ -80,9 +87,25 @@ export async function runUploadJanitor(
         .where(and(eq(uploadSessions.id, id), inArray(uploadSessions.status, ["aborted", "expired"])));
       result.cleaned++;
     } catch (err) {
-      // Left unmarked: the next run tries again.
+      // Counted, then retried with backoff; after the last try it is left for an operator.
+      const error = err instanceof Error ? err.message : String(err);
+      const attempts = session.cleanupAttempts + 1;
+      const dead = attempts >= MAX_CLEANUP_ATTEMPTS;
+      await repo
+        .update(uploadSessions)
+        .set({
+          cleanupAttempts: attempts,
+          cleanupNextAttemptAt: new Date(now.getTime() + cleanupBackoffMs(attempts)),
+          cleanupDeadAt: dead ? now : null,
+        })
+        .where(eq(uploadSessions.id, id));
       result.failed++;
-      console.error(`[worker] Upload cleanup for ${id} failed: ${err instanceof Error ? err.message : String(err)}`);
+      if (dead) {
+        result.dead++;
+        console.error(`[alert] [worker] Upload cleanup for ${id} gave up after ${attempts} attempts: ${error}`);
+      } else {
+        console.error(`[worker] Upload cleanup for ${id} failed (attempt ${attempts}): ${error}`);
+      }
     }
   }
   return result;

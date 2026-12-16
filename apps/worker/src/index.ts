@@ -9,7 +9,7 @@ import { createDigestWorker, scheduleDailyDigest } from "./digest/digest-worker.
 import { loadWorkerEnv } from "./env.js";
 import { createWorkerHealthServer } from "./health.js";
 import { createUploadJanitorWorker, scheduleUploadJanitor } from "./uploads/upload-janitor.js";
-import { startTranscodeRelay } from "./video/transcode-relay.js";
+import { startWorkerOutboxRelay, TRANSCODE_QUEUE, watchOutbox } from "./outbox-relay.js";
 import { createVideoTranscodeWorker, VIDEO_TRANSCODE_QUEUE_NAME } from "./video/video-worker.js";
 import { Queue } from "bullmq";
 
@@ -120,7 +120,7 @@ const videoWorker = createVideoTranscodeWorker({
   concurrency: 1,
 });
 
-// A7a interim: drains the transcode requests written with each version (A8 replaces it).
+// A8: the outbox relay hands each event to the queues its type routes to (§6.4).
 const transcodeQueue = new Queue(VIDEO_TRANSCODE_QUEUE_NAME, {
   connection: redis,
   defaultJobOptions: {
@@ -130,7 +130,11 @@ const transcodeQueue = new Queue(VIDEO_TRANSCODE_QUEUE_NAME, {
     removeOnFail: 500,
   },
 });
-const transcodeRelay = startTranscodeRelay(dbHandle.db, transcodeQueue);
+const outboxRelay = startWorkerOutboxRelay({
+  db: dbHandle.db,
+  queues: { [TRANSCODE_QUEUE]: transcodeQueue },
+});
+const outboxWatch = watchOutbox(dbHandle.db);
 
 const janitorWorker = createUploadJanitorWorker({ connection: redis, db: dbHandle.db, storage });
 janitorWorker.on("failed", (job, err) => {
@@ -172,6 +176,7 @@ const healthServer = createWorkerHealthServer({
     service: "worker",
     redisStatus: redis.status,
     emailWorkerRunning: emailWorker.isRunning(),
+    outbox: outboxWatch.stats(),
   }),
 });
 
@@ -190,7 +195,8 @@ async function shutdown(signal: string): Promise<void> {
 
   try {
     await emailWorker.close();
-    await transcodeRelay.stop();
+    await outboxRelay.stop();
+    outboxWatch.stop();
     await transcodeQueue.close();
     await janitorWorker.close();
     await videoWorker.close();

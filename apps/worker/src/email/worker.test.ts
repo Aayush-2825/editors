@@ -156,6 +156,7 @@ describe("worker health server", () => {
         service: "worker",
         redisStatus: "ready",
         emailWorkerRunning: true,
+        outbox: { lagSeconds: 0, pending: 0, dead: 0 },
       }),
     });
 
@@ -172,6 +173,7 @@ describe("worker health server", () => {
         service: "worker",
         redisStatus: "ready",
         emailWorkerRunning: true,
+        outbox: { lagSeconds: 0, pending: 0, dead: 0 },
       });
 
       const notFoundRes = await fetch(`http://127.0.0.1:${address.port}/unknown`);
