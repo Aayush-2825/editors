@@ -32,6 +32,7 @@ import {
 } from "@repo/shared";
 import type { StorageClient } from "@repo/storage";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import type { Redis } from "ioredis";
 import { z } from "zod";
 import {
   buildWorkspaceAppUrl,
@@ -39,6 +40,7 @@ import {
 } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { lockMemberRows, lockOwnersAndTarget } from "../commands/member-locks.js";
+import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
 import { reviewSeats } from "../commands/reviews.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
@@ -54,6 +56,7 @@ export interface WorkspaceRoutesDeps {
   domainConfig: DomainConfig;
   sendEmail: SendAuthEmailFn;
   storage?: StorageClient;
+  redis?: Redis;
 }
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -518,6 +521,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         const ipAddress = getClientIp(request);
         const userAgent = getUserAgent(request);
 
+        const access = new AccessChanges();
         const updated = await repo.transaction(async (tx) => {
           // Lock order (§6.6): the target and every owner, then re-count under the locks.
           const { target: locked, owners } = await lockOwnersAndTarget(tx, target.id);
@@ -595,8 +599,17 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
           });
 
+          await access.record(tx, {
+            memberId: target.id,
+            userId: target.userId,
+            change: "role_changed",
+            epoch: await currentEpoch(tx, target.id),
+            actorUserId: actorUserId(authz.actor),
+          });
+
           return member;
         });
+        await access.publish(deps.redis);
 
         return { member: updated };
       },
@@ -637,6 +650,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           .where(eq(workspaceMembers.id, target.id))
           .limit(1);
 
+        const access = new AccessChanges();
         await repo.transaction(async (tx) => {
           // Lock order (§6.6): the target and every owner, then re-count under the locks.
           const { target: locked, owners } = await lockOwnersAndTarget(tx, target.id);
@@ -686,7 +700,17 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             cause: "member_removed",
             audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
           });
+
+          // The member row is gone; the aggregate seq continues from the last epoch.
+          await access.record(tx, {
+            memberId: target.id,
+            userId: target.userId,
+            change: "removed",
+            epoch: locked.permissionEpoch + 1,
+            actorUserId: actorUserId(authz.actor),
+          });
         });
+        await access.publish(deps.redis);
 
         return { removed: true, memberId: target.id };
       },
@@ -800,6 +824,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
 
         await assertInWorkspace(repo, "project", uniqueProjectIds);
 
+        const access = new AccessChanges();
         await repo.transaction(async (tx) => {
           // Lock order (§6.6): the member row before any grant is deleted.
           const [locked] = await lockMemberRows(tx, [target.id]);
@@ -810,6 +835,10 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
               "This member changed while you were editing. Reload and try again.",
             );
           }
+          const before = await tx
+            .select({ projectId: clientProjectAccess.projectId })
+            .from(clientProjectAccess)
+            .where(eq(clientProjectAccess.memberId, target.id));
           await tx
             .delete(clientProjectAccess)
             .where(
@@ -852,7 +881,21 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             cause: "grant_removed",
             audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
           });
+
+          const kept = new Set(uniqueProjectIds);
+          const removedProjectIds = before.map((row) => row.projectId).filter((id) => !kept.has(id));
+          if (removedProjectIds.length > 0) {
+            await access.record(tx, {
+              memberId: target.id,
+              userId: target.userId,
+              change: "grant_removed",
+              projectIds: removedProjectIds,
+              epoch: await currentEpoch(tx, target.id),
+              actorUserId: actorUserId(authz.actor),
+            });
+          }
         });
+        await access.publish(deps.redis);
 
         return { memberId: target.id, clientId, projectIds: uniqueProjectIds };
       },

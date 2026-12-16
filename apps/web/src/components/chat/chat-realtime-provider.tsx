@@ -98,7 +98,15 @@ export function ChatRealtimeProvider({
     };
     requestJoinRef.current = joinRoom;
     let disconnectedTimer: ReturnType<typeof setTimeout> | null = null;
+    // The server evicts a socket when access changes (§5.8): a removed member or a role
+    // change. socket.io does not reconnect after "io server disconnect", so reconnect
+    // once: the handshake loads the current role, and the channel re-joins below make
+    // consumers refetch. If the handshake is refused with FORBIDDEN, stop for good.
+    let evictionReconnectUsed = false;
+    let forbidden = false;
     const handleConnect = () => {
+      evictionReconnectUsed = false;
+      forbidden = false;
       if (disconnectedTimer) {
         clearTimeout(disconnectedTimer);
         disconnectedTimer = null;
@@ -111,9 +119,15 @@ export function ChatRealtimeProvider({
         if (referenceCount > 0) joinRoom(channelId);
       }
     };
-    const handleDisconnect = () => {
+    const handleDisconnect = (reason?: string) => {
       joinedChannels.current.clear();
       joiningChannels.current.clear();
+      if (reason === "io server disconnect" && !evictionReconnectUsed && !forbidden) {
+        evictionReconnectUsed = true;
+        setConnectionState("connecting");
+        client.connect();
+        return;
+      }
       setConnectionState("reconnecting");
       if (disconnectedTimer) clearTimeout(disconnectedTimer);
       disconnectedTimer = setTimeout(() => {
@@ -124,6 +138,15 @@ export function ChatRealtimeProvider({
     const handleConnectError = (error: Error) => {
       setConnectionState("offline");
       const code = error.message || "connection failed";
+      if (code === "FORBIDDEN") {
+        forbidden = true;
+        if (disconnectedTimer) {
+          clearTimeout(disconnectedTimer);
+          disconnectedTimer = null;
+        }
+        setConnectionError("You no longer have access to live chat in this workspace.");
+        return;
+      }
       setConnectionError(`Live chat connection failed (${code}). Check access and reconnect.`);
     };
     const handleChatError = (payload?: { code?: string; reason?: string }) => {

@@ -43,6 +43,7 @@ import {
 import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from "fastify";
 import type { StorageClient } from "@repo/storage";
 import { createHash } from "node:crypto";
+import type { Redis } from "ioredis";
 import { buildApiServer } from "../src/app.js";
 import type { DomainConfig } from "../src/lib/domain.js";
 
@@ -305,6 +306,7 @@ export async function startHarness() {
 export async function startHarnessWith(
   register?: (app: FastifyInstance) => void,
   storage: StorageClient = unreachableStorage,
+  redis?: Redis,
 ) {
   database = await createTestDatabase("tenant");
   // The API and the assertions run with the rights production services have.
@@ -330,6 +332,7 @@ export async function startHarnessWith(
     rateLimitMax: 1000,
     allowPublicSignUp: true,
     storage,
+    ...(redis ? { redis } : {}),
     onRoute: ({ method, url }) => {
       for (const verb of [method].flat()) routes.push({ method: verb, url });
     },

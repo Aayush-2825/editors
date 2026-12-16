@@ -139,6 +139,9 @@ importers:
       eslint:
         specifier: ^9.39.0
         version: 9.39.5(jiti@2.7.0)
+      socket.io-client:
+        specifier: ^4.8.4
+        version: 4.8.4
       typescript:
         specifier: ^5.8.0
         version: 5.9.3

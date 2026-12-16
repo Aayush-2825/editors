@@ -286,6 +286,7 @@ export async function buildApiServer(
       domainConfig: deps.domainConfig,
       sendEmail: deps.sendEmail,
       storage: deps.storage,
+      redis: deps.redis,
     }),
   );
 
@@ -303,6 +304,7 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
+      redis: deps.redis,
     }),
   );
 
@@ -311,6 +313,7 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
+      redis: deps.redis,
     }),
   );
 

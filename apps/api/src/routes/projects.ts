@@ -24,8 +24,10 @@ import {
 import { actorUserId, toPerm, visibleProjectIds, visibleTaskCondition } from "@repo/authz";
 import { createProjectSchema, updateProjectSchema } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import type { Redis } from "ioredis";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
 import { lockMemberRows } from "../commands/member-locks.js";
 import { reviewSeats } from "../commands/reviews.js";
 import { ApiHttpError, isForeignKeyViolation, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
@@ -37,6 +39,7 @@ export interface ProjectRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
+  redis?: Redis;
 }
 
 
@@ -326,6 +329,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         }
 
         const audit = { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) };
+        const access = new AccessChanges();
         const updated = await repo.transaction(async (tx) => {
           // Lock order (§6.6): the project row, held to commit, before any deliverable. The
           // values below start from this locked row, not the earlier read, so a concurrent
@@ -383,9 +387,26 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           // A project that moves to another client takes its open client-stage seats with it (§5.8).
           if ((row?.clientId ?? null) !== locked.clientId) {
             await reviewSeats.reconcileProject(tx, { projectId: locked.id, audit });
+            // The previous client's users keep their grants but no longer see the project.
+            const holders = await tx
+              .select({ memberId: workspaceMembers.id, userId: workspaceMembers.userId })
+              .from(clientProjectAccess)
+              .innerJoin(workspaceMembers, eq(workspaceMembers.id, clientProjectAccess.memberId))
+              .where(and(eq(clientProjectAccess.projectId, locked.id), eq(clientProjectAccess.clientId, locked.clientId ?? "")));
+            for (const holder of holders) {
+              await access.record(tx, {
+                memberId: holder.memberId,
+                userId: holder.userId,
+                change: "grant_removed",
+                projectIds: [locked.id],
+                epoch: await currentEpoch(tx, holder.memberId),
+                actorUserId: audit.actorUserId,
+              });
+            }
           }
           return row;
         });
+        await access.publish(deps.redis);
 
         return { project: updated };
       },

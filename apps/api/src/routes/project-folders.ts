@@ -25,9 +25,11 @@ import {
   updateVideoAssetSchema,
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import type { Redis } from "ioredis";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { lockMemberRows } from "../commands/member-locks.js";
+import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
 import { reviewSeats } from "../commands/reviews.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { toAssetWire } from "../lib/media-wire.js";
@@ -38,6 +40,7 @@ export interface ProjectFolderRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
+  redis?: Redis;
 }
 
 export function createProjectFolderRoutes(
@@ -363,6 +366,7 @@ export function createProjectFolderRoutes(
           eq(projectMemberAssignments.memberId, member.id),
         );
 
+        const access = new AccessChanges();
         await repo.transaction(async (tx) => {
           // Lock order (§6.6): the member row before any assignment is deleted.
           const [locked] = await lockMemberRows(tx, [member.id]);
@@ -409,7 +413,19 @@ export function createProjectFolderRoutes(
             cause: "assignment_removed",
             audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
           });
+
+          if (!request.body.assigned) {
+            await access.record(tx, {
+              memberId: member.id,
+              userId: member.userId,
+              change: "assignment_removed",
+              projectIds: [project.id],
+              epoch: await currentEpoch(tx, member.id),
+              actorUserId: actorUserId(authz.actor),
+            });
+          }
         });
+        await access.publish(deps.redis);
 
         return {
           memberId: member.id,
@@ -461,6 +477,7 @@ export function createProjectFolderRoutes(
         }
 
         const clientId: string = member.clientId;
+        const access = new AccessChanges();
         await repo.transaction(async (tx) => {
           // Lock order (§6.6): the member row before any grant is deleted.
           const [locked] = await lockMemberRows(tx, [member.id]);
@@ -521,7 +538,19 @@ export function createProjectFolderRoutes(
             cause: "grant_removed",
             audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
           });
+
+          if (!request.body.granted) {
+            await access.record(tx, {
+              memberId: member.id,
+              userId: member.userId,
+              change: "grant_removed",
+              projectIds: [project.id],
+              epoch: await currentEpoch(tx, member.id),
+              actorUserId: actorUserId(authz.actor),
+            });
+          }
         });
+        await access.publish(deps.redis);
 
         return {
           memberId: member.id,

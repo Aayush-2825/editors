@@ -23,6 +23,7 @@ import {
   extractTenantSlugFromOrigin,
   type DomainConfig,
 } from "../lib/domain.js";
+import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
 import { reviewSeats } from "../commands/reviews.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
@@ -128,13 +129,22 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
         ipAddress: getClientIp(request),
         userAgent: getUserAgent(request),
       });
+      const access = new AccessChanges();
       for (const membership of memberships) {
         await repository
           .systemScope(membership.workspaceId, "close review seats after account deletion")
-          .transaction((tx) =>
-            reviewSeats.reconcile(tx, { userIds: [actor.userId], cause: "member_removed", audit, gone: true }),
-          );
+          .transaction(async (tx) => {
+            await reviewSeats.reconcile(tx, { userIds: [actor.userId], cause: "member_removed", audit, gone: true });
+            await access.record(tx, {
+              memberId: membership.id,
+              userId: actor.userId,
+              change: "removed",
+              epoch: (await currentEpoch(tx, membership.id)) + 1,
+              actorUserId: actor.userId,
+            });
+          });
       }
+      await access.publish(deps.redis);
 
       return result;
     });
