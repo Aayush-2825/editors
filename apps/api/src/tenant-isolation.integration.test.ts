@@ -359,6 +359,9 @@ describe("orphan purge references", () => {
   it("collects the media of every workspace, so none of it is deleted", async () => {
     const { versions, reservationKeys } = await loadMediaRows(handle.db);
     expect(versions.map((v) => v.id).sort()).toEqual(["version-a", "version-b"]);
-    expect(reservationKeys.sort()).toEqual(["a/uploading.mp4", "b/uploading.mp4"]);
+    expect(reservationKeys.sort()).toEqual([
+      "workspaces/a/uploads/00000000-0000-4000-8000-0000000000a1/original",
+      "workspaces/b/uploads/00000000-0000-4000-8000-0000000000b1/original",
+    ]);
   });
 });

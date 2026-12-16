@@ -20,6 +20,8 @@ import {
   snapshotB,
   startHarness,
   stopHarness,
+  UPLOAD_A,
+  UPLOAD_B,
 } from "./fixtures.js";
 
 const WORKSPACE = "/api/v1/workspace";
@@ -37,7 +39,7 @@ const IDS: Record<string, { a: string; b: string }> = {
   notificationId: { a: "notification-a", b: "notification-b" },
   projectId: { a: "project-a", b: "project-b" },
   requestId: { a: "payout-a", b: "payout-b" },
-  reservationId: { a: "reservation-a", b: "reservation-b" },
+  id: { a: UPLOAD_A, b: UPLOAD_B },
   resourceId: { a: "resource-a", b: "resource-b" },
   scriptId: { a: "script-a", b: "script-b" },
   shareLinkId: { a: "link-a", b: "link-b" },
@@ -122,11 +124,11 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`DELETE ${WORKSPACE}/tasks/:taskId`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/videos`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/folders/download`]: undefined,
-  [`POST ${WORKSPACE}/videos/upload/:reservationId/parts`]: { partNumbers: [1] },
-  [`POST ${WORKSPACE}/videos/upload/:reservationId/complete`]: {
-    parts: [{ partNumber: 1, eTag: "etag" }],
-  },
-  [`POST ${WORKSPACE}/videos/upload/:reservationId/abort`]: undefined,
+  [`POST ${WORKSPACE}/uploads/:id/sign`]: { method: "POST", key: `workspaces/b/uploads/${UPLOAD_B}/original` },
+  [`POST ${WORKSPACE}/uploads/:id/started`]: { uploadId: "mpu" },
+  [`GET ${WORKSPACE}/uploads/:id`]: undefined,
+  [`POST ${WORKSPACE}/uploads/:id/complete`]: {},
+  [`POST ${WORKSPACE}/uploads/:id/abort`]: undefined,
   [`PATCH ${WORKSPACE}/videos/versions/:versionId/visibility`]: { isClientVisible: false },
   [`GET ${WORKSPACE}/videos/versions/:versionId`]: undefined,
   [`GET ${WORKSPACE}/videos/versions/:versionId/download`]: undefined,

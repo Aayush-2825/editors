@@ -5,15 +5,18 @@
  * caller continues inside `scoped()` or `systemScope()`.
  */
 import { isDerivedPreviewKey } from "@repo/shared";
-import { and, eq, gt } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lt } from "drizzle-orm";
 import { generateId } from "./helpers.js";
 import { rawDatabase, type Database } from "./handle.js";
 import {
   billingWebhookEvents,
   invitations,
   notificationPreferences,
+  outboxEvents,
   scripts,
+  uploadSessions,
   shareLinks,
+  projectFiles as projectFilesTable,
   versions as versionsTable,
   workspaceMembers,
   workspaceResources,
@@ -137,7 +140,7 @@ export async function findScriptWorkspace(
 /**
  * Exempt: the platform billing console shows storage used per workspace, and
  * platform code may not read tenant content (D17). Returns totals only, of one
- * workspace or all. Versions and workspace resources are billed; derived
+ * workspace or all. Versions, project files and workspace resources are billed; derived
  * preview files are counted apart.
  */
 export async function sumBilledStorageByWorkspace(
@@ -145,7 +148,7 @@ export async function sumBilledStorageByWorkspace(
   workspaceId?: string,
 ): Promise<{ workspaceId: string; billedBytes: number; previewBytes: number }[]> {
   const raw = rawDatabase(db);
-  const [versions, resources] = await Promise.all([
+  const [versions, resources, files] = await Promise.all([
     raw
       .select({
         workspaceId: versionsTable.workspaceId,
@@ -158,6 +161,10 @@ export async function sumBilledStorageByWorkspace(
       .select({ workspaceId: workspaceResources.workspaceId, sizeBytes: workspaceResources.sizeBytes })
       .from(workspaceResources)
       .where(workspaceId ? eq(workspaceResources.workspaceId, workspaceId) : undefined),
+    raw
+      .select({ workspaceId: projectFilesTable.workspaceId, sizeBytes: projectFilesTable.sizeBytes })
+      .from(projectFilesTable)
+      .where(workspaceId ? eq(projectFilesTable.workspaceId, workspaceId) : undefined),
   ]);
 
   const totals = new Map<string, { billedBytes: number; previewBytes: number }>();
@@ -170,6 +177,7 @@ export async function sumBilledStorageByWorkspace(
     add(v.workspaceId, v.sizeBytes, Boolean(v.sourceKey && isDerivedPreviewKey(v.sourceKey)));
   }
   for (const r of resources) add(r.workspaceId, r.sizeBytes, false);
+  for (const f of files) add(f.workspaceId, f.sizeBytes, false);
   return Array.from(totals, ([id, total]) => ({ workspaceId: id, ...total }));
 }
 
@@ -195,4 +203,43 @@ export async function recordBillingWebhookEvent(
     .insert(billingWebhookEvents)
     .values({ id: generateId(), ...event })
     .onConflictDoNothing();
+}
+
+/** Exempt: the A7a relay drains every workspace's pending events, then works inside each one. */
+export async function listPendingOutboxEvents(
+  db: Database,
+  eventType: string,
+  limit: number,
+): Promise<{ id: string; workspaceId: string }[]> {
+  return rawDatabase(db)
+    .select({ id: outboxEvents.id, workspaceId: outboxEvents.workspaceId })
+    .from(outboxEvents)
+    .where(and(eq(outboxEvents.eventType, eventType), isNull(outboxEvents.processedAt)))
+    .orderBy(asc(outboxEvents.createdAt))
+    .limit(limit);
+}
+
+/** Exempt: the janitor walks every workspace's abandoned upload sessions, then works inside each one. */
+export async function listAbandonedUploadSessions(
+  db: Database,
+  now: Date,
+  limit: number,
+): Promise<{ id: string; workspaceId: string }[]> {
+  return rawDatabase(db)
+    .select({ id: uploadSessions.id, workspaceId: uploadSessions.workspaceId })
+    .from(uploadSessions)
+    .where(and(inArray(uploadSessions.status, ["open", "completing"]), lt(uploadSessions.expiresAt, now)))
+    .limit(limit);
+}
+
+/** Exempt: as above; sessions already closed whose storage cleanup has not finished. */
+export async function listUncleanedUploadSessions(
+  db: Database,
+  limit: number,
+): Promise<{ id: string; workspaceId: string }[]> {
+  return rawDatabase(db)
+    .select({ id: uploadSessions.id, workspaceId: uploadSessions.workspaceId })
+    .from(uploadSessions)
+    .where(and(inArray(uploadSessions.status, ["aborted", "expired"]), isNull(uploadSessions.storageCleanedAt)))
+    .limit(limit);
 }

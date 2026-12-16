@@ -60,20 +60,35 @@ async function moveProcessing(
   });
 }
 
-/** Puts the version into `processing`; a retried job may already be there. */
+/**
+ * Moves a pending or failed version into `processing` in one locked transaction.
+ * Returns false (job skipped) for a deleted or trashed version or one whose status
+ * does not allow the move (for example `ready`). A version already `processing` returns
+ * true: the API sets that status when the upload completes, so every normal job starts
+ * from it. The lock therefore does not stop two jobs for one version from both encoding;
+ * only the queue's `jobId = versionId` does (see the A7 notes in ROADMAP).
+ */
 async function startProcessing(repo: Repo, versionId: string): Promise<boolean> {
-  const [version] = await repo
-    .select({ processingStatus: versions.processingStatus })
-    .from(versions)
-    .where(eq(versions.id, versionId))
-    .limit(1);
-  if (!version) return false;
-  if (version.processingStatus === "processing") return true;
-  return moveProcessing(
-    repo,
-    versionId,
-    version.processingStatus === "failed" ? "retry" : "start_processing",
-  );
+  return repo.transaction(async (tx) => {
+    const [version] = await tx
+      .select()
+      .from(versions)
+      .where(eq(versions.id, versionId))
+      .limit(1)
+      .for("update");
+    if (!version || version.deletedAt) return false;
+    const from = version.processingStatus;
+    if (from === "processing") return true;
+    const command: VersionProcessingCommand = from === "failed" ? "retry" : "start_processing";
+    if (!versionProcessingMachine.allowedCommands(from, SYSTEM_ACTOR).includes(command)) return false;
+    const { to } = versionProcessingMachine.transition({ from, command, actor: SYSTEM_ACTOR });
+    await tx.updateVersioned(versions, {
+      id: versionId,
+      expectedRowVersion: version.rowVersion,
+      set: { processingStatus: to, updatedAt: new Date() },
+    });
+    return true;
+  });
 }
 
 export function createVideoTranscodeProcessor(deps: {
@@ -91,7 +106,7 @@ export function createVideoTranscodeProcessor(deps: {
 
     const repo = createRepository(deps.db).systemScope(workspaceId, "video transcode");
 
-    // A duplicate or late job for a finished or deleted version does nothing.
+    // A late job for a deleted, trashed or already finished version does nothing.
     if (!(await startProcessing(repo, versionId))) {
       return { workspaceId, versionId, skipped: true as const };
     }

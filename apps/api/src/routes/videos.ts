@@ -11,37 +11,25 @@ import {
 import {
   and,
   asc,
-  auditLogs,
   comments,
   deliverables,
   desc,
   eq,
-  generateId,
-  gt,
   guestIdentities,
   inArray,
   isNull,
-  maxOr,
-  sumOrZero,
-  uploadReservations,
   users,
   versions,
   videoAnnotations,
   workspaceMembers,
-  workspaces,
   type Database,
   type ScopedRepository,
 } from "@repo/db";
 import {
-  completeVideoUploadSchema,
   createVideoCommentSchema,
-  DEFAULT_MULTIPART_CHUNK_BYTES,
-  initiateVideoUploadSchema,
-  presignUploadPartsSchema,
   updateVideoVisibilitySchema,
 } from "@repo/shared";
 import {
-  buildOriginalVideoKey,
   buildPreviewPrefix,
   getQuantizedPresignTtl,
   type StorageClient,
@@ -51,15 +39,13 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { createComment } from "../commands/comments.js";
-import { markVersionReadyIn } from "@repo/commands";
 import { reviews } from "../commands/reviews.js";
-import { archiveDeliverable, deleteDeliverable, deleteVersion, payableEditorFor } from "../commands/deliverables.js";
+import { archiveDeliverable, deleteDeliverable, deleteVersion } from "../commands/deliverables.js";
 import { externalMedia } from "../lib/external-media.js";
-import { moveProcessing } from "../commands/versions.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { toAssetWire, toCommentWire, toVersionWire } from "../lib/media-wire.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
-import { assertAllowed, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
+import { requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 import {
   rewriteMasterPlaylist,
   rewriteVariantPlaylist,
@@ -77,7 +63,6 @@ export interface VideoRoutesDeps {
   notificationService?: NotificationService;
 }
 
-const RESERVATION_TTL_MS = 24 * 60 * 60 * 1000;
 
 function requireStorage(storage?: StorageClient): StorageClient {
   if (!storage) {
@@ -169,25 +154,6 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
       assets: assets.filter((asset) => may("deliverable", asset.id)),
       versions: versionRows.filter((v) => may("version", v.id)),
     };
-  }
-
-  /** A reserved upload and the context that decides who may continue it. */
-  async function reservationFor(request: FastifyRequest, reservationId: string) {
-    const authz = await requireRequestAuthz(deps, request);
-    const [reservation] = await authz.repo
-      .select()
-      .from(uploadReservations)
-      .where(and(eq(uploadReservations.id, reservationId), eq(uploadReservations.status, "reserved")))
-      .limit(1);
-    const deliverableId = reservation?.deliverableId;
-    if (!reservation || !deliverableId) {
-      throw new ApiHttpError(404, "RESERVATION_NOT_FOUND", "Active upload reservation not found.");
-    }
-    const policy = await authz.load({ deliverableIds: [deliverableId] });
-    const ref = { kind: "deliverable", id: deliverableId } as const;
-    // Someone else's upload is not another uploader's to continue or cancel.
-    if (reservation.createdById !== actorUserId(authz.actor)) authz.assert(policy, ref, "manage_upload");
-    return { authz, reservation, deliverableId, policy, ref };
   }
 
   async function deleteStoredFiles(rows: (typeof versions.$inferSelect)[]) {
@@ -295,7 +261,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           const latest = latestByAsset.get(asset.id);
           if (!latest) continue;
           if (!authorize(media.policy, { kind: "version", id: latest.id }, "download").allow) continue;
-          const fileName = latest.originalKey.split("/").pop() || asset.name;
+          const fileName = latest.originalFileName ?? (latest.originalKey.split("/").pop() || asset.name);
           const downloadUrl = await storage.presignGetObject(latest.originalKey, 900, fileName);
           files.push({
             assetId: asset.id,
@@ -307,398 +273,6 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         }
 
         return { files };
-      },
-    );
-
-    app.post(
-      "/api/v1/workspace/videos/upload/initiate",
-      {
-        schema: {
-          body: initiateVideoUploadSchema,
-        },
-      },
-      async (request, reply) => {
-        const authz = await requireRequestAuthz(deps, request);
-        const { repo } = authz;
-        const workspaceId = repo.workspaceId;
-        const userId = actorUserId(authz.actor)!;
-        const body = request.body;
-
-        // A new version needs the deliverable; a new deliverable needs the project.
-        const ref: ResourceRef = body.assetId
-          ? { kind: "deliverable", id: body.assetId }
-          : { kind: "project", id: body.projectId };
-        const taskId = body.assetId ? null : (body.taskId ?? null);
-        const policy = await authz.load({
-          projectIds: [body.projectId],
-          deliverableIds: body.assetId ? [body.assetId] : [],
-          taskIds: taskId ? [taskId] : [],
-        });
-        authz.assert(policy, ref, "upload");
-        if (body.assetId && policy.deliverables.get(body.assetId)?.projectId !== body.projectId) {
-          throw new ApiHttpError(404, "ASSET_NOT_FOUND", "Target video asset not found.");
-        }
-        if (taskId && policy.tasks.get(taskId)?.projectId !== body.projectId) {
-          throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
-        }
-        // Sharing at upload time is a visibility change (§5.5 #2): others' requests are ignored.
-        const isClientVisible =
-          body.isClientVisible && authorize(policy, ref, "upload_client_visible").allow;
-
-        if (body.assetKind === "reference") {
-          throw new ApiHttpError(
-            409,
-            "PROJECT_FILES_UNAVAILABLE",
-            "project files return with the new upload flow in A7",
-          );
-        }
-
-        const storage = requireStorage(deps.storage);
-
-        const reservation = await repo.transaction(async (tx) => {
-          const [ws] = await tx
-            .select({ planConfig: workspaces.planConfig })
-            .from(workspaces)
-            .where(eq(workspaces.id, workspaceId))
-            .limit(1);
-
-          if (!ws) {
-            throw new ApiHttpError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
-          }
-
-          const [billedRow] = await tx
-            .select({
-              total: sumOrZero(versions.sizeBytes),
-            })
-            .from(versions)
-            .where(eq(versions.workspaceId, workspaceId));
-
-          const [reservedRow] = await tx
-            .select({
-              total: sumOrZero(uploadReservations.reservedBytes),
-            })
-            .from(uploadReservations)
-            .where(
-              and(
-                eq(uploadReservations.workspaceId, workspaceId),
-                eq(uploadReservations.status, "reserved"),
-                gt(uploadReservations.expiresAt, new Date()),
-              ),
-            );
-
-          const usedBytes =
-            Number(billedRow?.total ?? 0) + Number(reservedRow?.total ?? 0);
-          const hardCap = Math.floor(
-            ws.planConfig.storageQuotaBytes *
-              (1 + ws.planConfig.burstPercent / 100),
-          );
-
-          if (
-            !ws.planConfig.overageEnabled &&
-            usedBytes + body.fileSizeBytes > hardCap
-          ) {
-            throw new ApiHttpError(
-              413,
-              "QUOTA_EXCEEDED",
-              "Workspace storage burst limit reached. Free space or enable overage billing.",
-            );
-          }
-
-          let assetId = body.assetId;
-          let nextVersionNumber = 1;
-
-          if (assetId) {
-            // One initiate at a time per deliverable, so version numbers are unique.
-            await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.id, assetId)).limit(1).for("update");
-            const [maxVer] = await tx
-              .select({ maxV: maxOr(versions.versionNumber, 0) })
-              .from(versions)
-              .where(eq(versions.deliverableId, assetId));
-
-            nextVersionNumber = (maxVer?.maxV ?? 0) + 1;
-          } else {
-            assetId = generateId();
-            await tx.insert(deliverables).values({
-              id: assetId,
-              workspaceId: workspaceId,
-              projectId: body.projectId,
-              taskId,
-              name: body.title,
-              folderName: body.folderName ?? null,
-              createdById: userId,
-              payableEditorId: await payableEditorFor(tx, {
-                assigneeId: taskId ? (policy.tasks.get(taskId)?.assigneeId ?? null) : null,
-                uploaderId: userId,
-              }),
-            });
-          }
-
-          const versionId = generateId();
-          const objectKey = buildOriginalVideoKey(
-            workspaceId,
-            assetId,
-            nextVersionNumber,
-            body.fileName,
-          );
-          let uploadId: string;
-          try {
-            const created = await storage.createMultipartUpload(
-              objectKey,
-              body.contentType,
-            );
-            uploadId = created.uploadId;
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            throw new ApiHttpError(
-              503,
-              "STORAGE_UNAVAILABLE",
-              `Object storage is unreachable (${msg}). Start MinIO or verify S3_ENDPOINT.`,
-            );
-          }
-
-          await tx.insert(versions).values({
-            id: versionId,
-            workspaceId: workspaceId,
-            deliverableId: assetId,
-            versionNumber: nextVersionNumber,
-            originalKey: objectKey,
-            isClientVisible,
-            uploadedBy: userId,
-          });
-
-          const reservationId = generateId();
-          const [resRow] = await tx
-            .insert(uploadReservations)
-            .values({
-              id: reservationId,
-              workspaceId: workspaceId,
-              deliverableId: assetId,
-              versionId,
-              uploadId,
-              objectKey,
-              reservedBytes: body.fileSizeBytes,
-              status: "reserved",
-              expiresAt: new Date(Date.now() + RESERVATION_TTL_MS),
-              createdById: userId,
-            })
-            .returning();
-
-          return {
-            reservation: resRow!,
-            assetId,
-            versionId,
-            versionNumber: nextVersionNumber,
-          };
-        });
-
-        const totalParts = Math.max(
-          1,
-          Math.ceil(body.fileSizeBytes / DEFAULT_MULTIPART_CHUNK_BYTES),
-        );
-
-        return reply.status(201).send({
-          reservationId: reservation.reservation.id,
-          assetId: reservation.assetId,
-          versionId: reservation.versionId,
-          versionNumber: reservation.versionNumber,
-          uploadId: reservation.reservation.uploadId,
-          objectKey: reservation.reservation.objectKey,
-          chunkSizeBytes: DEFAULT_MULTIPART_CHUNK_BYTES,
-          totalParts,
-        });
-      },
-    );
-
-    app.post(
-      "/api/v1/workspace/videos/upload/:reservationId/parts",
-      {
-        schema: {
-          params: z.object({ reservationId: z.string().min(1) }),
-          body: presignUploadPartsSchema,
-        },
-      },
-      async (request) => {
-        const { authz, reservation, policy, ref } = await reservationFor(
-          request,
-          request.params.reservationId,
-        );
-        authz.assert(policy, ref, "upload");
-        const storage = requireStorage(deps.storage);
-
-        const urls = await Promise.all(
-          request.body.partNumbers.map(async (partNumber) => ({
-            partNumber,
-            url: await storage.presignUploadPart(
-              reservation.objectKey,
-              reservation.uploadId,
-              partNumber,
-              900,
-            ),
-          })),
-        );
-
-        return { parts: urls };
-      },
-    );
-
-    app.post(
-      "/api/v1/workspace/videos/upload/:reservationId/complete",
-      {
-        schema: {
-          params: z.object({ reservationId: z.string().min(1) }),
-          body: completeVideoUploadSchema,
-        },
-      },
-      async (request) => {
-        const { authz, reservation, deliverableId, policy, ref } = await reservationFor(
-          request,
-          request.params.reservationId,
-        );
-        authz.assert(policy, ref, "upload");
-        const { repo } = authz;
-        const workspaceId = repo.workspaceId;
-        const storage = requireStorage(deps.storage);
-
-        const { versionId } = reservation;
-        if (!versionId) {
-          throw new ApiHttpError(404, "RESERVATION_NOT_FOUND", "Active upload reservation not found.");
-        }
-
-        await storage.completeMultipartUpload(
-          reservation.objectKey,
-          reservation.uploadId,
-          request.body.parts,
-        );
-
-        const head = await storage.headObject(reservation.objectKey);
-        const actualBytes =
-          head.contentLength > 0 ? head.contentLength : reservation.reservedBytes;
-
-        const [version] = await repo
-          .select()
-          .from(versions)
-          .where(eq(versions.id, versionId))
-          .limit(1);
-        if (!version) {
-          throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
-        }
-
-        const previewPrefix = buildPreviewPrefix(
-          workspaceId,
-          deliverableId,
-          version.versionNumber,
-        );
-
-        const isVideoFile = /\.(mp4|mov|mkv|webm|avi|m4v|mts|m2ts)$/i.test(
-          reservation.objectKey,
-        );
-
-        const completed = await repo.transaction(async (tx) => {
-          // Deliverable first, as every review command does, before any version row.
-          await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.id, deliverableId)).limit(1).for("update");
-          await tx
-            .update(uploadReservations)
-            .set({
-              status: "completed",
-              actualBytes,
-              updatedAt: new Date(),
-            })
-            .where(eq(uploadReservations.id, reservation.id));
-
-          // A video waits in `processing` for the worker; anything else has nothing to
-          // encode, so it is ready now, with D7 (supersede, current version) in this transaction.
-          const processing = await moveProcessing(tx, version, ["start_processing"], {
-            sizeBytes: actualBytes,
-          });
-          if (!isVideoFile) await markVersionReadyIn(tx, { versionId });
-          const updated = { ...processing, processingStatus: isVideoFile ? processing.processingStatus : "ready" };
-
-          await tx
-            .update(deliverables)
-            .set({ updatedAt: new Date() })
-            .where(eq(deliverables.id, deliverableId));
-
-          await tx.insert(auditLogs).values({
-            id: generateId(),
-            workspaceId: workspaceId,
-            actorUserId: actorUserId(authz.actor),
-            action: "video.uploaded",
-            targetType: "video_version",
-            targetId: versionId,
-            ipAddress: getClientIp(request),
-            userAgent: getUserAgent(request),
-            metadata: {
-              assetId: deliverableId,
-              actualBytes,
-            },
-          });
-
-          return updated;
-        });
-
-        if (isVideoFile) {
-          await deps.videoQueue?.enqueueTranscode({
-            workspaceId: workspaceId,
-            assetId: deliverableId,
-            versionId,
-            originalObjectKey: reservation.objectKey,
-            previewPrefix,
-          });
-        }
-
-        return {
-          completed: true,
-          assetId: deliverableId,
-          versionId,
-          actualBytes,
-          transcodeStatus: completed.processingStatus,
-        };
-      },
-    );
-
-    app.post(
-      "/api/v1/workspace/videos/upload/:reservationId/abort",
-      {
-        schema: {
-          params: z.object({ reservationId: z.string().min(1) }),
-        },
-      },
-      async (request) => {
-        const { authz, reservation, policy, ref } = await reservationFor(
-          request,
-          request.params.reservationId,
-        );
-        // Aborting only cleans up, so a delivery or archive since the start must not strand it.
-        const decision = authorize(policy, ref, "upload");
-        if (!decision.allow && decision.reason !== "state") assertAllowed(decision);
-        const { repo } = authz;
-        const storage = requireStorage(deps.storage);
-
-        await storage.abortMultipartUpload(
-          reservation.objectKey,
-          reservation.uploadId,
-        );
-
-        await repo.transaction(async (tx) => {
-          await tx
-            .update(uploadReservations)
-            .set({ status: "aborted", updatedAt: new Date() })
-            .where(eq(uploadReservations.id, reservation.id));
-
-          if (!reservation.versionId) return;
-          const [version] = await tx
-            .select()
-            .from(versions)
-            .where(eq(versions.id, reservation.versionId))
-            .limit(1);
-          if (version?.processingStatus === "uploading") {
-            await moveProcessing(tx, version, ["start_processing", "mark_failed"], {
-              transcodeError: "Upload aborted",
-            });
-          }
-        });
-
-        return { aborted: true, reservationId: reservation.id };
       },
     );
 
@@ -844,7 +418,9 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
       async (request) => {
         const row = await versionFor(request, request.params.versionId, "download");
         const storage = requireStorage(deps.storage);
+        // Sessions store the real name; older rows only have a key to take it from.
         const origName =
+          row.version.originalFileName ??
           row.version.originalKey.split("/").pop() ??
           `${row.asset.name}-v${row.version.versionNumber}.mp4`;
         const downloadUrl = await storage.presignGetObject(

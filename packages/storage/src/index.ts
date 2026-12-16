@@ -9,3 +9,4 @@ export interface SignedUrlOptions {
 
 export * from "./keys.js";
 export * from "./client.js";
+export * from "./session-cleanup.js";

@@ -22,9 +22,9 @@ next-env.d.ts
 *.p12
 
 # Local uploads / object-storage mirrors
-uploads/
-storage/
-local-storage/
+/uploads/
+/storage/
+/local-storage/
 
 # Python
 __pycache__/

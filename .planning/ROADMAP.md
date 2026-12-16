@@ -78,12 +78,17 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 - Later: per-workspace `requireInternalReview` setting (D2 is locked to required, so a one-person workspace cannot reach the client stage today).
 - Later: `Idempotency-Key` on `POST /share-links`. A replayed 201 would have to store the raw token in `idempotency_keys`, and only its hash is kept at rest; needs a derived-token design first (A6 made the create atomic with its audit row instead).
 - Later: `Idempotency-Key` on comment create (approved in A6 Q7, not built). The response differs for staff, clients and guests and is composed after the transaction, so the stored replay body needs a per-audience projection inside the transaction. The frame range check (422 FRAME_OUT_OF_RANGE) did ship.
+- **A7 ships as A7a (sessions, uploads API, outbox relay, janitor, web; branch `A7a-upload-sessions`) and A7b (VFR and media pipeline, derived layout with stored-key validation, project-file list and download; branch `A7b-media`).** Production R2 CORS must be updated by hand (POST, DELETE, `Content-Type`) before A7a deploys.
 - A7: upload complete idempotency (a retried complete after a crash between commit and enqueue), and the post-commit transcode enqueue: a crash after the commit leaves a `processing` version nothing will encode. Needs an outbox-backed enqueue.
 - A7 also (deferred from the A6 re-review of PR #37; the lock order of ARCHITECTURE §6.6 applies to all of these):
   - upload/initiate: re-check delivered or archived under the lock, and the storage call made under the deliverable lock
   - upload/complete: reads before the transaction; unconditional reservation update; same-reservation concurrent test; returns ready when skipped
   - abort: reads versions unlocked
   - worker `startProcessing`: unlocked read; race with a concurrent mark-ready or delete
+- A7a notes carried forward (do in A8 unless noted):
+  - Janitor and relay list queries order by age or not at all and take a fixed batch (200 and 50): one row that always fails can starve newer ones over time. A8 adds attempt counters, a dead-letter state and an alert; until then a failing row is logged each pass and retried.
+  - `startProcessing` returns true for a version already `processing` (the API sets that status at complete), so its lock does not stop two jobs for one version both encoding. Only the queue `jobId = versionId` prevents a duplicate while a job exists; after it is removed (`removeOnComplete`), a second relay of the same request could re-encode. A8 should claim the encode (a `transcoding_started_at` or attempt row) in `startProcessing`.
+  - Deploy checklist: after the production R2 CORS update, run one real upload on staging (R2, not MinIO): a part over 32 MiB, check `ETag` is exposed, `POST`/`DELETE` preflights pass, `HeadObject` content type matches, and the object is deleted by abort. R2 and RustFS differ on multipart edge cases, and CI uses a fake.
 - B-phase hardening: unlocked reads in `deleteDeliverable`, `tasks.transition` and the same-status `PATCH /tasks/:id`; take them under the §6.6 lock order and re-validate after locking.
 - Later (expiry job): a request whose only seats are guests stays open after its share link is revoked or expires; the job must close or flag it, since no member change reconciles guest seats.
 - B6: re-check the share link (status, expiry, `can_approve`) inside the decide transaction, not only before it; today a link revoked between `authorize` and the commit still lets a guest decision through once guests can decide.
