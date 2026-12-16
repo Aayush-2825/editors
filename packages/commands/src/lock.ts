@@ -1,8 +1,10 @@
 /**
- * Lock order for every review command: deliverable → review request → version
+ * Lock order for every review command (ARCHITECTURE §6.6): deliverable → review request → version
  * → task, each `SELECT … FOR UPDATE`. One order means decide, cancel,
  * supersede and seat reconciliation on the same deliverable queue up instead
  * of deadlocking, and the task lock comes before sibling deliverables are read.
+ * Commands that give out seats take the seat users' member, grant and user rows and
+ * the project first (`lockSeatContext` in the API); see §6.6.
  */
 import {
   and,

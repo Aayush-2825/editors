@@ -3,9 +3,9 @@
  * writes its audit row in the same transaction as the change (Invariant 9).
  */
 import { deny } from "@repo/authz";
-import { recomputeTask, SYSTEM_SOURCE, syncDeliverableStatus } from "@repo/commands";
-import { and, auditLogs, deliverables, desc, eq, generateId, versions, workspaceMembers, type ScopedRepository } from "@repo/db";
-import { isForeignKeyViolation } from "../lib/errors.js";
+import { lockTask, recomputeTask, SYSTEM_SOURCE, syncDeliverableStatus } from "@repo/commands";
+import { and, auditLogs, deliverables, desc, eq, generateId, reviewRequests, versions, workspaceMembers, type ScopedRepository } from "@repo/db";
+import { ApiHttpError, isForeignKeyViolation } from "../lib/errors.js";
 import { AuthzDeniedError } from "../middleware/authz.js";
 import { versioned, type AuditSource } from "./support.js";
 
@@ -90,20 +90,41 @@ export async function deleteDeliverable(
     .catch(refuseHistoryDelete);
 }
 
-/** Removing the only version removes its deliverable too; `assertLast` authorizes that. */
+/**
+ * Removing the only version removes its deliverable too; `assertLast` authorizes that.
+ * Locks in the §6.6 order (deliverable → open requests → versions → task) and decides
+ * from what it reads under those locks: the caller's copies may be older than a version
+ * that became ready, or a deliverable that was deleted, while this waited.
+ */
 export async function deleteVersion(
   repo: ScopedRepository,
   input: { version: Version; deliverable: Deliverable; assertLast: () => void; audit: AuditSource },
 ): Promise<{ assetDeleted: boolean }> {
-  const { version, deliverable, audit } = input;
+  const { version, audit } = input;
+  const gone = () => new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
   return repo
     .transaction(async (tx) => {
-      // Deliverable first, like every review command.
-      await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.id, deliverable.id)).limit(1).for("update");
+      const [deliverable] = await tx
+        .select()
+        .from(deliverables)
+        .where(eq(deliverables.id, input.deliverable.id))
+        .limit(1)
+        .for("update");
+      if (!deliverable || deliverable.deletedAt !== null) throw gone();
+      await tx
+        .select({ id: reviewRequests.id })
+        .from(reviewRequests)
+        .where(and(eq(reviewRequests.deliverableId, deliverable.id), eq(reviewRequests.status, "open")))
+        .orderBy(reviewRequests.id)
+        .for("update");
       const siblings = await tx
         .select({ id: versions.id })
         .from(versions)
-        .where(eq(versions.deliverableId, deliverable.id));
+        .where(eq(versions.deliverableId, deliverable.id))
+        .orderBy(versions.id)
+        .for("update");
+      if (!siblings.some((row) => row.id === version.id)) throw gone();
+      if (deliverable.taskId) await lockTask(tx, deliverable.taskId);
       const assetDeleted = siblings.length <= 1;
 
       if (assetDeleted) {

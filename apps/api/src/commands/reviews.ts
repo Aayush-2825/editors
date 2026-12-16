@@ -1,7 +1,8 @@
 /**
  * Review commands (ARCHITECTURE §4.2, §6.6): request, decide, cancel, amend
- * and seat reconciliation. Callers authorize first. Each command locks the
- * chain deliverable → request → version → task, checks the caller's copy,
+ * and seat reconciliation. Callers authorize first. Each command locks in the
+ * one global order of §6.6 (seat users' member and grant rows and the project
+ * first where it gives out seats, then deliverable → request → version → task), checks the caller's copy,
  * runs the `@repo/domain` machines, writes through `updateVersioned` and
  * audits, all in one transaction. The shared engine lives in `@repo/commands`.
  */
@@ -28,6 +29,7 @@ import {
   eq,
   generateId,
   inArray,
+  isNotNull,
   isNull,
   projects,
   reviewDecisions,
@@ -146,33 +148,78 @@ async function projectClientIdOf(tx: ScopedRepository, projectId: string): Promi
   return project?.clientId ?? null;
 }
 
+/** What `lockSeatContext` read under its locks; seats are judged on this and nothing newer. */
+interface SeatContext {
+  readonly projectClientId: string | null;
+  /** Seat holders with no live account (deleted or anonymised): never eligible. */
+  readonly gone: ReadonlySet<string>;
+}
+
+const userIdsOf = (reviewers: readonly ReviewerInput[]) =>
+  reviewers.flatMap((reviewer) => ("userId" in reviewer ? [reviewer.userId] : []));
+
 /**
- * Locks the seat users' membership and client grants FOR SHARE (ids in order)
- * so a demotion, removal or un-grant waits for this transaction. Whatever
- * they then are is what the seat is judged on; the change itself reconciles
- * after we commit and finds the seat (§5.8).
+ * First step of every command that gives out seats (ARCHITECTURE §6.6, lock order):
+ * the seat users' membership rows, their client grants, their `users` rows and the
+ * project, all FOR SHARE and in ascending id order, BEFORE the deliverable chain.
+ * A demotion, removal, un-grant, account deletion or client change then either
+ * waits for this transaction (and reconciles the seat it finds when it commits) or
+ * commits first and is what the seat is judged on. They hold these rows while
+ * they reconcile, so taking them after the deliverable lock would deadlock.
  */
-async function lockSeatUsers(tx: ScopedRepository, userIds: readonly string[]): Promise<void> {
-  if (userIds.length === 0) return;
-  const members = await tx
-    .select({ id: workspaceMembers.id })
-    .from(workspaceMembers)
-    .where(inArray(workspaceMembers.userId, [...userIds]))
-    .orderBy(workspaceMembers.id)
+async function lockSeatContext(
+  tx: ScopedRepository,
+  input: { readonly projectId: string; readonly userIds: readonly string[] },
+): Promise<SeatContext> {
+  const userIds = [...new Set(input.userIds)].sort();
+  const gone = new Set<string>();
+  if (userIds.length > 0) {
+    const members = await tx
+      .select({ id: workspaceMembers.id })
+      .from(workspaceMembers)
+      .where(inArray(workspaceMembers.userId, userIds))
+      .orderBy(workspaceMembers.id)
+      .for("share");
+    if (members.length > 0) {
+      await tx
+        .select({ id: clientProjectAccess.id })
+        .from(clientProjectAccess)
+        .where(inArray(clientProjectAccess.memberId, members.map((member) => member.id)))
+        .orderBy(clientProjectAccess.id)
+        .for("share");
+    }
+    // `users` is global: it is reached through the membership row, and only its rows are locked.
+    const accounts = await tx
+      .select({ id: users.id, deletedAt: users.deletedAt })
+      .from(workspaceMembers)
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
+      .where(inArray(workspaceMembers.userId, userIds))
+      .orderBy(users.id)
+      .for("share", { of: users });
+    const live = new Set(accounts.filter((account) => account.deletedAt === null).map((account) => account.id));
+    for (const id of userIds) if (!live.has(id)) gone.add(id);
+  }
+  const [project] = await tx
+    .select({ clientId: projects.clientId })
+    .from(projects)
+    .where(eq(projects.id, input.projectId))
+    .limit(1)
     .for("share");
-  if (members.length === 0) return;
-  await tx
-    .select({ id: clientProjectAccess.id })
-    .from(clientProjectAccess)
-    .where(inArray(clientProjectAccess.memberId, members.map((member) => member.id)))
-    .orderBy(clientProjectAccess.id)
-    .for("share");
+  return { projectClientId: project?.clientId ?? null, gone };
+}
+
+/** The deliverable's project cannot change while we hold its lock; if it did before, start again. */
+function assertProjectUnchanged(locked: string, expected: string) {
+  if (locked !== expected) {
+    throw new ApiHttpError(409, "PROJECT_CHANGED", "The video moved to another project. Try again.");
+  }
 }
 
 /**
  * Who may hold a seat (D3, §4.2): owners and PMs on an internal request, never
  * the uploader; clients with a grant on the project, or guests by email, on a
- * client request. Everyone else, and anyone listed twice, is refused.
+ * client request. Everyone else, anyone with a deleted account, and anyone listed
+ * twice, is refused. `context` comes from `lockSeatContext`, taken first.
  */
 async function resolveSeats(
   tx: ScopedRepository,
@@ -181,17 +228,14 @@ async function resolveSeats(
     readonly projectId: string;
     readonly uploadedBy: string;
     readonly reviewers: readonly ReviewerInput[];
+    readonly context: SeatContext;
     readonly alreadySeated?: ReadonlySet<string>;
   },
 ): Promise<SeatInput[]> {
   const seats: SeatInput[] = [];
   const seen = new Set<string>();
   const refused: string[] = [];
-  await lockSeatUsers(
-    tx,
-    input.reviewers.flatMap((reviewer) => ("userId" in reviewer ? [reviewer.userId] : [])),
-  );
-  const projectClientId = await projectClientIdOf(tx, input.projectId);
+  const { context } = input;
   for (const reviewer of input.reviewers) {
     const key = "userId" in reviewer ? `u:${reviewer.userId}` : `g:${reviewer.guestEmail}`;
     if (seen.has(key)) continue;
@@ -205,13 +249,13 @@ async function resolveSeats(
       else refused.push(`${reviewer.guestEmail} cannot review internally`);
       continue;
     }
-    const actor = await loadActor(tx, { userId: reviewer.userId });
+    const actor = context.gone.has(reviewer.userId) ? null : await loadActor(tx, { userId: reviewer.userId });
     const eligible = seatEligible({
       actor,
       grantedProjectIds: actor ? (cachedGrants(actor)?.memberProjectIds ?? null) : null,
       stage: input.stage,
       projectId: input.projectId,
-      projectClientId,
+      projectClientId: context.projectClientId,
       uploadedBy: input.uploadedBy,
     });
     if (eligible) seats.push({ userId: reviewer.userId, guestEmail: null });
@@ -262,8 +306,18 @@ export async function requestReview(repo: ScopedRepository, input: RequestReview
 
   return translated("Version", () =>
     repo.transaction(async (tx) => {
+      // Lock order (§6.6): seat users and project first, then the deliverable chain.
+      const [found] = await tx
+        .select({ projectId: deliverables.projectId })
+        .from(versions)
+        .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
+        .where(eq(versions.id, input.versionId))
+        .limit(1);
+      if (!found) throw new ReviewNotFoundError("version");
+      const context = await lockSeatContext(tx, { projectId: found.projectId, userIds: userIdsOf(body.reviewers) });
       const chain = await lockReviewChain(tx, { versionId: input.versionId });
       const { version, deliverable } = chain;
+      assertProjectUnchanged(deliverable.projectId, found.projectId);
       assertFresh("version", version, body.expectedRowVersion, versionRef);
 
       const move = versionReviewMachine.transition({
@@ -277,6 +331,7 @@ export async function requestReview(repo: ScopedRepository, input: RequestReview
         projectId: deliverable.projectId,
         uploadedBy: version.uploadedBy,
         reviewers: body.reviewers,
+        context,
       });
 
       const requestId = generateId();
@@ -535,9 +590,18 @@ export async function amendReviewers(repo: ScopedRepository, input: AmendInput) 
   const { body } = input;
   return translated("Review request", () =>
     repo.transaction(async (tx) => {
+      // Lock order (§6.6): seat users and project first, then the deliverable chain.
+      const [found] = await tx
+        .select({ projectId: reviewRequests.projectId })
+        .from(reviewRequests)
+        .where(eq(reviewRequests.id, input.requestId))
+        .limit(1);
+      if (!found) throw new ReviewNotFoundError("review_request");
+      const context = await lockSeatContext(tx, { projectId: found.projectId, userIds: userIdsOf(body.add ?? []) });
       const chain = await lockReviewChain(tx, { requestId: input.requestId });
       const { request, version, deliverable } = chain;
       if (!request) throw notFound("Review request");
+      assertProjectUnchanged(deliverable.projectId, found.projectId);
       assertFresh("review_request", request, body.expectedRowVersion, requestRef);
       const domainActor = domainActorOf(input.actor, { ...chain, request });
       if (!domainActor) throw new AuthzDeniedError(deny("role"));
@@ -576,6 +640,7 @@ export async function amendReviewers(repo: ScopedRepository, input: AmendInput) 
         projectId: deliverable.projectId,
         uploadedBy: version.uploadedBy,
         reviewers: body.add ?? [],
+        context,
         alreadySeated: seated,
       });
       if (remaining.length + added.length === 0) {
@@ -651,6 +716,16 @@ export async function reconcile(
   },
 ): Promise<void> {
   if (input.userIds.length === 0) return;
+  // Whoever has no live account holds nothing, whatever the caller said.
+  const closedAccounts = new Set(
+    (
+      await tx
+        .select({ id: users.id })
+        .from(workspaceMembers)
+        .innerJoin(users, eq(users.id, workspaceMembers.userId))
+        .where(and(inArray(workspaceMembers.userId, [...input.userIds]), isNotNull(users.deletedAt)))
+    ).map((row) => row.id),
+  );
   const heldBy = () =>
     tx
       .select({ requestId: reviewRequests.id, deliverableId: reviewRequests.deliverableId })
@@ -700,7 +775,7 @@ export async function reconcile(
     const projectClientId = await projectClientIdOf(tx, request.projectId);
     for (const seat of seats) {
       if (seat.state === "ineligible" || seat.userId === null) continue;
-      const actor = input.gone ? null : await loadActor(tx, { userId: seat.userId });
+      const actor = input.gone || closedAccounts.has(seat.userId) ? null : await loadActor(tx, { userId: seat.userId });
       const eligible = seatEligible({
         actor,
         grantedProjectIds: actor ? (cachedGrants(actor)?.memberProjectIds ?? null) : null,
