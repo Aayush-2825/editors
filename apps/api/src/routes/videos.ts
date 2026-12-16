@@ -51,7 +51,8 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { createComment } from "../commands/comments.js";
-import { archiveDeliverable, deleteDeliverable, deleteVersion } from "../commands/deliverables.js";
+import { markVersionReadyIn } from "@repo/commands";
+import { archiveDeliverable, deleteDeliverable, deleteVersion, payableEditorFor } from "../commands/deliverables.js";
 import { externalMedia } from "../lib/external-media.js";
 import { moveProcessing } from "../commands/versions.js";
 import { ApiHttpError } from "../lib/errors.js";
@@ -422,6 +423,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
               name: body.title,
               folderName: body.folderName ?? null,
               createdById: userId,
+              payableEditorId: await payableEditorFor(tx, {
+                assigneeId: taskId ? (policy.tasks.get(taskId)?.assigneeId ?? null) : null,
+                uploaderId: userId,
+              }),
             });
           }
 
@@ -595,13 +600,13 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             })
             .where(eq(uploadReservations.id, reservation.id));
 
-          // A video waits in `processing` for the worker; anything else has nothing to encode.
-          const updated = await moveProcessing(
-            tx,
-            version,
-            isVideoFile ? ["start_processing"] : ["start_processing", "mark_ready"],
-            { sizeBytes: actualBytes },
-          );
+          // A video waits in `processing` for the worker; anything else has nothing to
+          // encode, so it is ready now, with D7 (supersede, current version) in this transaction.
+          const processing = await moveProcessing(tx, version, ["start_processing"], {
+            sizeBytes: actualBytes,
+          });
+          if (!isVideoFile) await markVersionReadyIn(tx, { versionId });
+          const updated = { ...processing, processingStatus: isVideoFile ? processing.processingStatus : "ready" };
 
           await tx
             .update(deliverables)

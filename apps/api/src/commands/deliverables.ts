@@ -3,7 +3,7 @@
  * writes its audit row in the same transaction as the change (Invariant 9).
  */
 import { deny } from "@repo/authz";
-import { auditLogs, deliverables, eq, generateId, versions, type ScopedRepository } from "@repo/db";
+import { auditLogs, deliverables, eq, generateId, versions, workspaceMembers, type ScopedRepository } from "@repo/db";
 import { isForeignKeyViolation } from "../lib/errors.js";
 import { AuthzDeniedError } from "../middleware/authz.js";
 import { versioned, type AuditSource } from "./support.js";
@@ -126,4 +126,22 @@ export async function deleteVersion(
       return { assetDeleted };
     })
     .catch(refuseHistoryDelete);
+}
+
+/**
+ * D6 payee of a new deliverable: the task's assignee when the task has one,
+ * else the uploader; in both cases only a user who is an editor. Anyone else
+ * leaves it null (a PM or owner sets it before final approval).
+ */
+export async function payableEditorFor(
+  tx: ScopedRepository,
+  input: { readonly assigneeId: string | null; readonly uploaderId: string },
+): Promise<string | null> {
+  const candidate = input.assigneeId ?? input.uploaderId;
+  const [member] = await tx
+    .select({ role: workspaceMembers.role })
+    .from(workspaceMembers)
+    .where(eq(workspaceMembers.userId, candidate))
+    .limit(1);
+  return member?.role === "editor" ? candidate : null;
 }

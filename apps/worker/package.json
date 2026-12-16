@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@repo/billing": "workspace:*",
+    "@repo/commands": "workspace:*",
     "@repo/db": "workspace:*",
     "@repo/domain": "workspace:*",
     "@repo/shared": "workspace:*",

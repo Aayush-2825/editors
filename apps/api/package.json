@@ -24,6 +24,7 @@
     "@repo/auth": "workspace:*",
     "@repo/authz": "workspace:*",
     "@repo/billing": "workspace:*",
+    "@repo/commands": "workspace:*",
     "@repo/db": "workspace:*",
     "@repo/domain": "workspace:*",
     "@repo/shared": "workspace:*",

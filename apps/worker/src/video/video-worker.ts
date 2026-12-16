@@ -1,5 +1,6 @@
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
+import { markVersionReady } from "@repo/commands";
 import { createRepository, eq, versions, type Database } from "@repo/db";
 import { SYSTEM_ACTOR, versionProcessingMachine, type VersionProcessingCommand } from "@repo/domain";
 import type { StorageClient } from "@repo/storage";
@@ -110,18 +111,22 @@ export function createVideoTranscodeProcessor(deps: {
         );
       }
 
-      await moveProcessing(repo, versionId, "mark_ready", {
-        transcodeError: null,
-        hlsMasterKey: `${previewPrefix}/master.m3u8`,
-        posterKey: `${previewPrefix}/poster.jpg`,
-        vttSpriteKey: `${previewPrefix}/sprites.vtt`,
-        fpsNum: metadata.fpsNum,
-        fpsDen: metadata.fpsDen,
-        durationFrames: Math.round(
-          (metadata.durationMs * metadata.fpsNum) / (metadata.fpsDen * 1000),
-        ),
-        width: metadata.width,
-        height: metadata.height,
+      // D7: current version, supersede and task recompute commit with `ready`.
+      await markVersionReady(repo, {
+        versionId,
+        set: {
+          transcodeError: null,
+          hlsMasterKey: `${previewPrefix}/master.m3u8`,
+          posterKey: `${previewPrefix}/poster.jpg`,
+          vttSpriteKey: `${previewPrefix}/sprites.vtt`,
+          fpsNum: metadata.fpsNum,
+          fpsDen: metadata.fpsDen,
+          durationFrames: Math.round(
+            (metadata.durationMs * metadata.fpsNum) / (metadata.fpsDen * 1000),
+          ),
+          width: metadata.width,
+          height: metadata.height,
+        },
       });
 
       return {

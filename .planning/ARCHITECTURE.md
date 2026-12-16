@@ -868,7 +868,7 @@ Generated permission matrix (roles × actions × states) · tenant fuzz (cross-w
 ---
 
 ## Changelog
-- **v1.3, A6:** review endpoints (request, decide, cancel, amend, supersede at version-ready); decide takes an optional `expectedRowVersion` (§6.6); new review error codes and seat-ineligibility hooks (§6.6); `payable_editor_id` is set only to an editor (D6).
+- **v1.3, A6:** review endpoints (request, decide, cancel, amend, supersede at version-ready); decide takes an optional `expectedRowVersion` (§6.6); new review error codes and seat-ineligibility hooks (§6.6); `payable_editor_id` is set only to an editor: the task assignee if the task has one, else the uploader; null when that person is not an editor (D6).
 - **v1.3, A5.3b-6:** script writes apply the visibility row rule; `PATCH /scripts/:id` no longer accepts `approvalStatus` (§5.6).
 - **v1.3, A5.3b PR 4:** which reads and writes `view`, `view_studio`, `view_team` and `manage_team` cover (§5.6). No new actions.
 - **v1.3, A5.3b:** actions for the rest of today's routes (§5.6 "Other actions"), a `member` resource, and `_perm` examples with `set_download_access` and `delete_version` (§5.10).
