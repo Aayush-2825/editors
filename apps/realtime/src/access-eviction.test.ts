@@ -86,8 +86,8 @@ const disconnected = (socket: ClientSocket) =>
 const publish = (event: Omit<AccessChangedEvent, "workspaceId">) =>
   publisher.publish(REALTIME_ACCESS_CHANNEL, JSON.stringify({ workspaceId: WS, ...event }));
 const settle = (ms = 300) => new Promise((resolve) => setTimeout(resolve, ms));
-/** The sockets in a room, across both nodes. */
-const inRoom = async (room: string) => (await nodes[0]!.io.in(room).fetchSockets()).length;
+/** The distinct sockets in a room, across both nodes (de-duplicated: the adapter may report a node's sockets twice). */
+const inRoom = async (room: string) => new Set((await nodes[0]!.io.in(room).fetchSockets()).map((socket) => socket.id)).size;
 
 beforeAll(async () => {
   nodes = [await startNode(), await startNode()];
@@ -130,7 +130,7 @@ describe("access eviction across two realtime instances", () => {
         await joinChannel(socket, "chan-1");
         await joinChannel(socket, `chan-other-${change}`);
       }
-      expect(await inRoom(channelRoom(WS, "chan-1"))).toBeGreaterThanOrEqual(2);
+      expect(await inRoom(channelRoom(WS, "chan-1"))).toBe(2);
       await publish({ userId: user, change, projectIds: ["project-1"] });
       await settle();
       expect(await inRoom(channelRoom(WS, "chan-1"))).toBe(0);
