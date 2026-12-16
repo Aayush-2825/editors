@@ -55,6 +55,13 @@ export function isWorkspaceDerivedKey(key: string | null | undefined, workspaceI
   return key.split("/").every((segment) => segment !== "." && segment !== "..");
 }
 
+/** True for any plain key under this workspace's `workspaces/{ws}/` root (originals, uploads, derived). */
+export function isWorkspaceObjectKey(key: string | null | undefined, workspaceId: string): key is string {
+  if (!key || !key.startsWith(`workspaces/${workspaceId}/`)) return false;
+  if (key.includes("\\") || key.includes("//") || key.includes("?") || key.includes("#")) return false;
+  return key.split("/").every((segment) => segment !== "." && segment !== "..");
+}
+
 /** The folder of a validated derived key, without trailing slash (siblings live under it). */
 export function derivedKeyDirectory(key: string): string {
   return key.slice(0, key.lastIndexOf("/"));

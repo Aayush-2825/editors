@@ -5,6 +5,7 @@ import {
   buildPreviewPrefix,
   derivedKeyDirectory,
   isWorkspaceDerivedKey,
+  isWorkspaceObjectKey,
   getQuantizedPresignTtl,
   isPreviewObjectKey,
 } from "./index.js";
@@ -44,5 +45,13 @@ describe("@repo/storage key builders and presign TTL", () => {
     expect(isWorkspaceDerivedKey("workspaces/ws-1/derived/v\\..\\x", "ws-1")).toBe(false);
     expect(isWorkspaceDerivedKey(null, "ws-1")).toBe(false);
     expect(isWorkspaceDerivedKey("", "ws-1")).toBe(false);
+  });
+
+  it("accepts any plain key under this workspace root, and nothing else", () => {
+    expect(isWorkspaceObjectKey("workspaces/ws-1/uploads/s/original", "ws-1")).toBe(true);
+    expect(isWorkspaceObjectKey("workspaces/ws-2/uploads/s/original", "ws-1")).toBe(false);
+    expect(isWorkspaceObjectKey("workspaces/ws-1/../ws-2/x", "ws-1")).toBe(false);
+    expect(isWorkspaceObjectKey("originals/x", "ws-1")).toBe(false);
+    expect(isWorkspaceObjectKey(undefined, "ws-1")).toBe(false);
   });
 });

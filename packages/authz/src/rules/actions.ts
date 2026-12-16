@@ -126,6 +126,10 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
       return allowRoles(actor, MANAGERS);
     case "view_members":
       return allowRoles(actor, STAFF);
+    // A task alone shows its project, not the project's files.
+    case "view_project_files":
+      if (!inProject(ctx, target)) return deny("role");
+      return allowRoles(actor, STAFF);
     case "create_folder":
     case "create_task":
       if (!inProject(ctx, target)) return deny("role");

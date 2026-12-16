@@ -40,6 +40,7 @@ import { createOnboardingRoutes } from "./routes/onboarding.js";
 import { createPayoutRoutes } from "./routes/payouts.js";
 import { createPlatformBillingRoutes } from "./routes/platform-billing.js";
 import { createPlatformRoutes } from "./routes/platform.js";
+import { createProjectFileRoutes } from "./routes/project-files.js";
 import { createProjectFolderRoutes } from "./routes/project-folders.js";
 import { createProjectRoutes } from "./routes/projects.js";
 import { createReviewRoutes } from "./routes/reviews.js";
@@ -310,6 +311,15 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
+    }),
+  );
+
+  await app.register(
+    createProjectFileRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+      storage: deps.storage,
     }),
   );
 

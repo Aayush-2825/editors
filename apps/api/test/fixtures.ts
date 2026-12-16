@@ -11,6 +11,7 @@ import {
   editorCompensationProfiles,
   editorLedgerEntries,
   payoutRequests,
+  projectFiles,
   uploadReservations,
   uploadSessions,
   workspaceInvoices,
@@ -63,6 +64,8 @@ export const B_MARK = "Borealis";
 let database: TestDatabase;
 export const UPLOAD_A = "00000000-0000-4000-8000-0000000000a1";
 export const UPLOAD_B = "00000000-0000-4000-8000-0000000000b1";
+export const FILE_A = "00000000-0000-4000-8000-0000000000f1";
+export const FILE_B = "00000000-0000-4000-8000-0000000000f2";
 export let handle: DbClientHandle;
 export let app: FastifyInstance;
 export let cookie = "";
@@ -119,6 +122,18 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     originalKey: `${ws}/cut.mp4`,
     uploadedBy: userId,
     isClientVisible: true,
+  });
+  await db.insert(projectFiles).values({
+    id: ws === "a" ? FILE_A : FILE_B,
+    workspaceId: ws,
+    projectId: `project-${ws}`,
+    name: `${mark} brief.pdf`,
+    kind: "doc",
+    // Zero bytes: billing and quota suites expect an unmetered fixture workspace.
+    mimeType: "application/pdf",
+    sizeBytes: 0,
+    objectKey: `workspaces/${ws}/uploads/${ws === "a" ? UPLOAD_A : UPLOAD_B}/original`,
+    uploadedBy: userId,
   });
   await db.insert(comments).values(
     (["client", "internal"] as const).map((audience) => ({
@@ -247,6 +262,7 @@ export async function snapshot(ws: "a" | "b") {
       guideReads,
       clients,
       versions,
+      projectFiles,
       comments,
       guestIdentities,
       scripts,
