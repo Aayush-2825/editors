@@ -85,11 +85,6 @@ export function canonicalContentType(
   return null;
 }
 
-/** Workspace-prefixed key of a session's object (the server fixes it; clients never choose). */
-export function uploadObjectKey(workspaceId: string, sessionId: string): string {
-  return `workspaces/${workspaceId}/uploads/${sessionId}/original`;
-}
-
 export const uploadIntentSchema = z.enum(UPLOAD_SESSION_INTENTS);
 
 const common = {

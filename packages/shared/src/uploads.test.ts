@@ -3,7 +3,6 @@ import {
   canonicalContentType,
   contentDisposition,
   sanitizeFileName,
-  uploadObjectKey,
   uploadPartSizeBytes,
   uploadTotalParts,
 } from "./uploads.js";
@@ -53,8 +52,5 @@ describe("parts and keys", () => {
     expect(uploadPartSizeBytes(1)).toBe(32 * 1024 * 1024);
     expect(uploadTotalParts(1)).toBe(1);
     expect(uploadTotalParts(20_000_000_000)).toBeLessThanOrEqual(10_000);
-  });
-  it("is workspace-prefixed and holds no file name", () => {
-    expect(uploadObjectKey("w", "s")).toBe("workspaces/w/uploads/s/original");
   });
 });
