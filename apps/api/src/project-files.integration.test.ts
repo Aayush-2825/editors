@@ -15,7 +15,7 @@ import {
   workspaceMembers,
   workspaces,
 } from "@repo/db/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { app, FILE_A, FILE_B, handle, PASSWORD, startHarnessWith, stopHarness } from "../test/fixtures.js";
 
 type Who = "owner" | "pm" | "editor" | "outsider" | "tasked" | "writer" | "client" | "ungranted";
@@ -89,6 +89,9 @@ beforeAll(async () => {
   }
 }, 60_000);
 afterAll(stopHarness);
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 beforeEach(async () => {
   await handle.db.update(workspaces).set({ status: "active" }).where(eq(workspaces.id, "a"));
 });
