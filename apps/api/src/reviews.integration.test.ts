@@ -513,6 +513,32 @@ describe("what staff and clients read", () => {
   });
 });
 
+describe("what clients and guests never see of a client-stage request", () => {
+  it("portal, project list, version GET and the share view carry no seats or decisions", async () => {
+    const w = await world();
+    const internal = await open(w, "editor", { reviewers: [{ userId: ids.pm }] });
+    expect((await decide("pm", internal)).statusCode).toBe(201);
+    const guestEmail = "secret-seat@example.com";
+    const requestId = await open(w, "pm2", { stage: "client", reviewers: [{ userId: ids.client }, { guestEmail }] });
+    const link = await as("pm", "POST", "/share-links", { scope: "video", assetId: w.deliverableId, mode: "review", canComment: true }, null);
+    expect(link.statusCode, link.body).toBe(201);
+    const token = json(link).token as string;
+
+    const bodies: Record<string, string> = {
+      versionGet: (await as("client", "GET", `/videos/versions/${w.versionId}`, undefined, null)).body,
+      projectList: (await as("client", "GET", "/projects/project-a/videos", undefined, null)).body,
+      portal: (await as("client", "GET", "/portal", undefined, null)).body,
+      share: (await app.inject({ method: "GET", url: `/api/v1/share/${token}`, headers: { origin: "http://localhost:3000" } })).body,
+    };
+    for (const [name, body] of Object.entries(bodies)) {
+      expect(body, name).toContain(w.versionId); // it is a real view of this version
+      expect(body, name).not.toContain('"reviewers"');
+      expect(body, name).not.toContain(guestEmail);
+      expect(body, name).not.toContain(requestId.slice(0, 0) + '"state"');
+    }
+  });
+});
+
 describe("A8 consumers", () => {
   it.todo("request review writes review.requested to the outbox in the same transaction");
   it.todo("decide writes review.decided and review.completed");

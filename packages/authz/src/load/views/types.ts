@@ -170,7 +170,7 @@ export interface ClientReviewRequestView {
   message: string | null;
   dueAt: string | null;
   requestedBy: PersonView | null;
-  reviewers: ReviewerView[];
+  /** No seats and no decisions: who else was asked, and what they said, stays inside (Invariant 12). */
   _perm: Perm<ResourceAction<"review_request">>;
 }
 
