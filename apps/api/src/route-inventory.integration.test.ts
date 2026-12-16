@@ -48,7 +48,8 @@ const PUBLIC = [
   `GET ${SHARE}/hls/:versionId/master.m3u8`,
   `GET ${SHARE}/hls/:versionId/:variantName`,
   `POST ${SHARE}/versions/:versionId/comments`,
-  `POST ${SHARE}/versions/:versionId/review`,
+  // A guest decision: refused by `authorize` until the session OTP ships (B6).
+  `POST ${SHARE}/review-requests/:requestId/decisions`,
   `GET ${SHARE}/versions/:versionId/download`,
   "POST /api/v1/webhooks/billing/:provider",
 ];
@@ -79,9 +80,6 @@ const PLATFORM_ROUTES = [
   `POST ${PLATFORM}/workspaces/:workspaceId/billing/run-grace-check`,
 ];
 
-/** Answer 410 to everyone and read nothing, until review requests replace them. */
-const GONE = [`POST ${VERSION}/review`];
-
 /**
  * Tenant routes on `authorize`, with a request (as workspace A's owner) that
  * reaches the check. `url` is relative to `/api/v1/workspace`.
@@ -105,6 +103,22 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`PATCH ${VERSION}/download-access`]: {
     url: "/videos/versions/version-a/download-access",
     payload: { clientDownloadEnabled: true },
+  },
+  [`POST ${VERSION}/review-requests`]: {
+    url: "/videos/versions/version-a/review-requests",
+    payload: { stage: "internal", reviewers: [{ userId: "user-a" }], expectedRowVersion: 0 },
+  },
+  [`POST ${WORKSPACE}/review-requests/:requestId/decisions`]: {
+    url: "/review-requests/request-a/decisions",
+    payload: { decision: "approve" },
+  },
+  [`POST ${WORKSPACE}/review-requests/:requestId/cancel`]: {
+    url: "/review-requests/request-a/cancel",
+    payload: { expectedRowVersion: 0 },
+  },
+  [`PATCH ${WORKSPACE}/review-requests/:requestId/reviewers`]: {
+    url: "/review-requests/request-a/reviewers",
+    payload: { remove: ["seat-a"], expectedRowVersion: 0 },
   },
   [`GET ${WORKSPACE}/share-links`]: { url: "/share-links" },
   [`POST ${WORKSPACE}/share-links`]: { url: "/share-links", payload: { scope: "video", assetId: "asset-a" } },
@@ -352,7 +366,7 @@ const registered = () =>
 
 describe("route inventory", () => {
   it("lists every route exactly once, and nothing that is gone", () => {
-    const listed = [...PUBLIC, ...SELF, ...GONE, ...PLATFORM_ROUTES, ...Object.keys(TENANT)];
+    const listed = [...PUBLIC, ...SELF, ...PLATFORM_ROUTES, ...Object.keys(TENANT)];
     const found = registered();
     expect({
       unlisted: found.filter((route) => !listed.includes(route)).sort(),
@@ -363,11 +377,6 @@ describe("route inventory", () => {
 
   it.each(Object.entries(TENANT))("%s is stopped by authorize", async (route, request) => {
     expect(await unguarded(route.split(" ")[0]!, request.url, request.payload)).toEqual([]);
-  });
-
-  it.each(GONE)("%s answers 410 and nothing else", async () => {
-    const response = await asOwnerA("POST", "/videos/versions/nope/review", {});
-    expect(response.statusCode).toBe(410);
   });
 
   it("catches a route that never asks authorize", async () => {

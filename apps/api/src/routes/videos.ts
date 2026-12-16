@@ -52,6 +52,7 @@ import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { createComment } from "../commands/comments.js";
 import { markVersionReadyIn } from "@repo/commands";
+import { reviews } from "../commands/reviews.js";
 import { archiveDeliverable, deleteDeliverable, deleteVersion, payableEditorFor } from "../commands/deliverables.js";
 import { externalMedia } from "../lib/external-media.js";
 import { moveProcessing } from "../commands/versions.js";
@@ -791,8 +792,13 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
               )
             : null;
 
-        const perm = (kind: "version" | "deliverable" | "comment", id: string, rowVersion?: number) =>
+        const perm = (kind: "version" | "deliverable" | "comment" | "review_request", id: string, rowVersion?: number) =>
           toPerm(authz.allowedActions(policy, { kind, id }), rowVersion);
+
+        const open = await reviews.loadOpenRequestView(repo, row.version.id);
+        const openRequest = open
+          ? { ...open, _perm: perm("review_request", open.id, open.rowVersion) }
+          : null;
 
         return {
           asset: {
@@ -819,8 +825,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             };
           }),
           annotations,
-          // Review is being rebuilt; the field stays so the screen keeps its shape.
-          approvals: [],
+          openRequest,
         };
       },
     );
@@ -1046,15 +1051,6 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           .send({ comment: toCommentWire(comment, row.version), annotation });
       },
     );
-
-    // Decisions come back with review requests (§4.3, F5).
-    app.post("/api/v1/workspace/videos/versions/:versionId/review", async () => {
-      throw new ApiHttpError(
-        410,
-        "REVIEW_REBUILDING",
-        "Review is being rebuilt, so approvals are not available yet.",
-      );
-    });
 
     app.post(
       "/api/v1/workspace/videos/assets/:assetId/archive",

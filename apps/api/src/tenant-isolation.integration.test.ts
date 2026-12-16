@@ -72,6 +72,14 @@ describe("cross-tenant access", () => {
     ["POST", "/share-links", { scope: "video", mode: "review", assetId: "asset-b" }],
     ["POST", "/share-links", { scope: "folder", mode: "review", projectId: "project-b" }],
     ["DELETE", "/share-links/link-b", { expectedRowVersion: 0 }],
+    [
+      "POST",
+      "/videos/versions/version-b/review-requests",
+      { stage: "internal", reviewers: [{ userId: "user-b" }], expectedRowVersion: 0 },
+    ],
+    ["POST", "/review-requests/request-b/decisions", { decision: "approve" }],
+    ["POST", "/review-requests/request-b/cancel", { expectedRowVersion: 0 }],
+    ["PATCH", "/review-requests/request-b/reviewers", { remove: ["seat-b"], expectedRowVersion: 0 }],
     ["POST", "/scripts", { title: "Planted", projectId: "project-b" }],
     ["GET", "/scripts/script-b"],
     ["PATCH", "/scripts/script-b", { title: "Taken" }],
@@ -96,12 +104,10 @@ describe("cross-tenant access", () => {
     expect(await snapshotB()).toEqual(before);
   });
 
-  it("answers a decide call 410 before looking anything up, and changes nothing", async () => {
+  it("no longer has the old decide endpoint", async () => {
     const before = await snapshotB();
-    const response = await asOwnerA("POST", "/videos/versions/version-b/review", {
-      decision: "approved",
-    });
-    expect(response.statusCode, response.body).toBe(410);
+    const response = await asOwnerA("POST", "/videos/versions/version-b/review", { decision: "approved" });
+    expect(response.statusCode, response.body).toBe(404);
     expect(await snapshotB()).toEqual(before);
   });
 

@@ -28,6 +28,8 @@ export interface CreateCommentInput {
     workspaceId: string;
     fpsNum: number | null;
     fpsDen: number | null;
+    /** Known once the file is probed; a frame past it is refused (F4). */
+    durationFrames?: number | null;
   };
   readonly author: CommentAuthor;
   readonly body: string;
@@ -48,6 +50,10 @@ const toRichText = (text: string) => ({
 export async function createComment(repo: ScopedRepository, input: CreateCommentInput) {
   const { version, author } = input;
   const authorUserId = author.kind === "guest" ? null : author.userId;
+  const lastFrame = version.durationFrames;
+  if (lastFrame !== undefined && lastFrame !== null && input.frameNumber > lastFrame) {
+    throw new ApiHttpError(422, "FRAME_OUT_OF_RANGE", `Frame ${input.frameNumber} is past the end of the video.`);
+  }
 
   return repo.transaction(async (tx) => {
     let inherited: CommentAudience | undefined;
