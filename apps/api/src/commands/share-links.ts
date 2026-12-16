@@ -1,3 +1,4 @@
+import { appendEvent, eventActorOf } from "@repo/commands";
 import { auditLogs, eq, generateId, shareLinks as shareLinksTable, type ScopedRepository } from "@repo/db";
 import { shareLinkMachine, type Actor, type ShareLinkStatus } from "@repo/domain";
 import type { WorkspaceStatus } from "@repo/shared";
@@ -90,6 +91,12 @@ export async function revoke(
       userAgent: input.audit.userAgent ?? null,
       metadata: { command: result.command, scope: existing.scopeType, mode: existing.mode },
     });
+    await appendEvent(tx, {
+      type: "share_link.revoked",
+      aggregate: { id: updated.id, seq: updated.eventSeq },
+      actor: eventActorOf(input.audit),
+      payload: { shareLinkId: updated.id, projectId: updated.projectId },
+    });
 
     return toShareLinkView(updated);
   });
@@ -119,6 +126,18 @@ export async function create(repo: ScopedRepository, input: CreateShareLinkInput
       ipAddress: input.audit.ipAddress ?? null,
       userAgent: input.audit.userAgent ?? null,
       metadata: input.requested,
+    });
+    await appendEvent(tx, {
+      type: "share_link.created",
+      aggregate: { id: created!.id, seq: created!.eventSeq },
+      actor: eventActorOf(input.audit),
+      payload: {
+        shareLinkId: created!.id,
+        projectId: created!.projectId,
+        scopeType: created!.scopeType,
+        deliverableId: created!.deliverableId,
+        mode: created!.mode,
+      },
     });
     return created!;
   });

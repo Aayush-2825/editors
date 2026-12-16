@@ -2,10 +2,10 @@ import type { AppAuth } from "@repo/auth";
 import {
   and,
   asc,
+  auditLogs,
   desc,
   eq,
   generateId,
-  outboxEvents,
   projectMemberAssignments,
   projects,
   scriptApprovals,
@@ -510,33 +510,43 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
         }
 
-        // Idempotency check via outbox_events
-        const [existingOutbox] = await repo
-          .select()
-          .from(outboxEvents)
-          .where(
-            and(
-              eq(outboxEvents.workspaceId, workspaceId),
-              eq(outboxEvents.idempotencyKey, request.body.idempotencyKey),
-            ),
-          )
-          .limit(1);
-
-        if (existingOutbox && existingOutbox.payload?.projectId) {
-          const [existingProj] = await repo
-            .select()
-            .from(projects)
-            .where(eq(projects.id, String(existingOutbox.payload.projectId)))
-            .limit(1);
-          if (existingProj) {
-            return {
-              project: existingProj,
-              tasksCreated: Number(existingOutbox.payload.tasksCreated ?? 0),
-            };
-          }
-        }
-
+        // A8: idempotent through the script itself, not the outbox. The script row is
+        // locked first, so two concurrent converts cannot both create a project; a
+        // converted script returns its project, whatever key the retry carries.
         const result = await repo.transaction(async (tx) => {
+          const [locked] = await tx
+            .select()
+            .from(scripts)
+            .where(eq(scripts.id, script.id))
+            .limit(1)
+            .for("update");
+          if (!locked) throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
+          if (locked.convertedProjectId) {
+            const [existingProj] = await tx
+              .select()
+              .from(projects)
+              .where(eq(projects.id, locked.convertedProjectId))
+              .limit(1);
+            if (existingProj) {
+              const [converted] = await tx
+                .select({ metadata: auditLogs.metadata })
+                .from(auditLogs)
+                .where(
+                  and(
+                    eq(auditLogs.action, "script.converted_to_project"),
+                    eq(auditLogs.targetId, script.id),
+                  ),
+                )
+                .orderBy(desc(auditLogs.createdAt))
+                .limit(1);
+              return {
+                replay: true as const,
+                project: existingProj,
+                tasksCreated: Number(converted?.metadata.tasksCreated ?? 0),
+              };
+            }
+          }
+
           const projectId = generateId();
           const [proj] = await tx
             .insert(projects)
@@ -604,15 +614,6 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             })
             .where(eq(scripts.id, script.id));
 
-          await tx.insert(outboxEvents).values({
-            id: generateId(),
-            workspaceId,
-            eventType: "script.converted_to_project",
-            idempotencyKey: request.body.idempotencyKey,
-            payload: { scriptId: script.id, projectId, tasksCreated },
-            processedAt: new Date(),
-          });
-
           await writeAuditLog(tx, {
             workspaceId,
             actorUserId: userId,
@@ -627,10 +628,11 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             },
           });
 
-          return { project: proj, tasksCreated };
+          return { replay: false as const, project: proj, tasksCreated };
         });
 
-        return reply.status(201).send(result);
+        const { replay, ...body } = result;
+        return reply.status(replay ? 200 : 201).send(body);
       },
     );
   };

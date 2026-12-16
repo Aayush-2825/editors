@@ -8,8 +8,11 @@
  */
 import { cachedGrants, deny, domainActorFor, loadActor, seatEligible, type Actor } from "@repo/authz";
 import {
+  appendEvent,
   closeRequestUndecided,
   completeRequest,
+  eventActorOf,
+  reviewRef,
   evaluateRequest,
   lockReviewChain,
   recomputeTask,
@@ -348,7 +351,9 @@ export async function requestReview(repo: ScopedRepository, input: RequestReview
         message: body.message ?? null,
         dueAt: body.dueAt ? new Date(body.dueAt) : null,
       });
-      await tx.insert(reviewRequestReviewers).values(seatRows(requestId, seats));
+      const seatIds = (await tx.insert(reviewRequestReviewers).values(seatRows(requestId, seats)).returning({ id: reviewRequestReviewers.id })).map(
+        (seat) => seat.id,
+      );
       const updated = await tx.updateVersioned(versions, {
         id: version.id,
         expectedRowVersion: version.rowVersion,
@@ -370,7 +375,22 @@ export async function requestReview(repo: ScopedRepository, input: RequestReview
           version: { from: version.reviewStatus, to: move.to },
         },
       });
-      // A8: outbox review.requested.
+      await appendEvent(tx, {
+        type: "review.requested",
+        aggregate: { id: requestId, seq: 0 },
+        actor: eventActorOf(input.audit),
+        payload: {
+          requestId,
+          projectId: deliverable.projectId,
+          deliverableId: deliverable.id,
+          versionId: version.id,
+          taskId: deliverable.taskId,
+          stage: body.stage,
+          rule,
+          isFinal,
+          seatIds,
+        },
+      });
 
       const response = {
         reviewRequest: await loadRequestView(tx, requestId),
@@ -480,7 +500,7 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
         .where(eq(reviewRequestReviewers.id, seat.id));
 
       const { outcome } = await evaluateRequest(tx, request);
-      const source = { ...input.audit };
+      const source = { ...input.audit, eventActor: { kind: decidedBy.kind, id: decidedBy.id } };
       await writeReviewAudit(tx, source, {
         action: "review_request.decided",
         targetType: "review_request",
@@ -492,6 +512,21 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
           decidedBy,
           outcome: outcome.outcome,
           versionId: version.id,
+        },
+      });
+      // Both branches below bump the request exactly once (an open request here, or its
+      // completion), so the decision carries the request's next event_seq.
+      await appendEvent(tx, {
+        type: "review.decided",
+        aggregate: { id: request.id, seq: request.eventSeq + 1 },
+        actor: eventActorOf(source),
+        payload: {
+          ...reviewRef(request, deliverable.taskId),
+          decisionId,
+          seatId: seat.id,
+          decision: input.decision,
+          decidedBy,
+          outcome: outcome.outcome,
         },
       });
 
@@ -518,7 +553,6 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
           task: closure.task,
         };
       }
-      // A8: outbox review.decided (+ review.completed).
       await input.complete?.(tx, response);
       return response;
     }),
@@ -653,7 +687,8 @@ export async function amendReviewers(repo: ScopedRepository, input: AmendInput) 
       if (removing.length > 0) {
         await tx.delete(reviewRequestReviewers).where(inArray(reviewRequestReviewers.id, [...removeIds]));
       }
-      if (added.length > 0) await tx.insert(reviewRequestReviewers).values(seatRows(request.id, added));
+      const addedRows = seatRows(request.id, added);
+      if (addedRows.length > 0) await tx.insert(reviewRequestReviewers).values(addedRows);
 
       const bumped = await tx.updateVersioned(reviewRequests, {
         id: request.id,
@@ -669,23 +704,35 @@ export async function amendReviewers(repo: ScopedRepository, input: AmendInput) 
           removed: removing.map((seat) => seat.userId ?? seat.guestEmail),
         },
       });
+      await appendEvent(tx, {
+        type: "review.reviewers_amended",
+        aggregate: { id: bumped.id, seq: bumped.eventSeq },
+        actor: eventActorOf(input.audit),
+        payload: {
+          ...reviewRef(bumped, deliverable.taskId),
+          addedSeatIds: addedRows.map((seat) => seat.id),
+          removedSeatIds: removing.map((seat) => seat.id),
+        },
+      });
       // Removing the last holdout can complete an ALL request.
       const { outcome } = await evaluateRequest(tx, bumped);
+      const amendSource = { ...input.audit, cause: "reviewers_amended" };
       if (outcome.outcome !== "open") {
-        await completeRequest(tx, { ...chain, request: bumped }, outcome.outcome, {
-          ...input.audit,
-          cause: "reviewers_amended",
-        });
+        await completeRequest(tx, { ...chain, request: bumped }, outcome.outcome, amendSource, "reviewers_amended");
       } else if (outcome.noEligibleReviewers) {
-        // A8: outbox review.no_eligible_reviewers (notify the PM).
-        await writeReviewAudit(tx, { ...input.audit, cause: "reviewers_amended" }, {
+        await writeReviewAudit(tx, amendSource, {
           action: "review_request.no_eligible_reviewers",
           targetType: "review_request",
           targetId: request.id,
           metadata: {},
         });
+        await appendEvent(tx, {
+          type: "review.no_eligible_reviewers",
+          aggregate: { id: bumped.id, seq: bumped.eventSeq },
+          actor: eventActorOf(amendSource),
+          payload: { ...reviewRef(bumped, deliverable.taskId), cause: "reviewers_amended" },
+        });
       }
-      // A8: outbox review.reviewers_amended.
       const [versionNow] = await tx.select().from(versions).where(eq(versions.id, version.id)).limit(1);
       return {
         reviewRequest: await loadRequestView(tx, request.id),
@@ -801,22 +848,27 @@ export async function reconcile(
 
     const { outcome } = await evaluateRequest(tx, request);
     if (outcome.outcome === "open") {
-      await tx.updateVersioned(reviewRequests, {
+      const bumped = await tx.updateVersioned(reviewRequests, {
         id: request.id,
         expectedRowVersion: request.rowVersion,
         set: { updatedAt: new Date() },
       });
       if (outcome.noEligibleReviewers) {
-        // A8: outbox review.no_eligible_reviewers (notify the PM).
         await writeReviewAudit(tx, source, {
           action: "review_request.no_eligible_reviewers",
           targetType: "review_request",
           targetId: request.id,
           metadata: { cause: input.cause },
         });
+        await appendEvent(tx, {
+          type: "review.no_eligible_reviewers",
+          aggregate: { id: bumped.id, seq: bumped.eventSeq },
+          actor: eventActorOf(source),
+          payload: { ...reviewRef(bumped, chain.deliverable.taskId), cause: input.cause },
+        });
       }
     } else {
-      await completeRequest(tx, { ...chain, request }, outcome.outcome, source);
+      await completeRequest(tx, { ...chain, request }, outcome.outcome, source, "seat_ineligible");
     }
   }
 }

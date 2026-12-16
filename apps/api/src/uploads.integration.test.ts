@@ -3,6 +3,7 @@
  * verifies the object and creates the version in one transaction.
  */
 import {
+  and,
   auditLogs,
   deliverables,
   projectFiles as projectFilesTable,
@@ -74,6 +75,11 @@ async function start(over: Record<string, unknown> = {}) {
 }
 const finalize = (s: Started, over = {}) =>
   fake.finalize(s.objectKey, { contentLength: 1000, contentType: s.contentType, ...over });
+
+
+/** The A8 outbox row asking for a version's transcode. */
+const transcodeEventOf = (versionId: string) =>
+  and(eq(outboxEvents.type, "version.transcode_requested"), eq(outboxEvents.aggregateId, versionId));
 
 describe("initiate", () => {
   it("writes a session and a reservation, and nothing else", async () => {
@@ -190,7 +196,7 @@ describe("complete", () => {
 
     const [version] = await handle.db.select().from(versions).where(eq(versions.id, result.versionId));
     expect(version).toMatchObject({ originalKey: s.objectKey, originalFileName: "cut.mp4", sizeBytes: 1000, processingStatus: "processing" });
-    const outbox = await handle.db.select().from(outboxEvents).where(eq(outboxEvents.idempotencyKey, `transcode:${result.versionId}`));
+    const outbox = await handle.db.select().from(outboxEvents).where(transcodeEventOf(result.versionId));
     expect(outbox.length).toBe(1);
     const audit = await handle.db.select().from(auditLogs).where(eq(auditLogs.targetId, result.versionId));
     expect(audit.map((a) => a.action)).toEqual(["video.uploaded"]);
@@ -199,7 +205,7 @@ describe("complete", () => {
     expect(replay.statusCode).toBe(200);
     expect(replay.json()).toEqual(res.json());
     expect((await handle.db.select().from(versions).where(eq(versions.deliverableId, result.deliverableId))).length).toBe(1);
-    expect((await handle.db.select().from(outboxEvents).where(eq(outboxEvents.idempotencyKey, `transcode:${result.versionId}`))).length).toBe(1);
+    expect((await handle.db.select().from(outboxEvents).where(transcodeEventOf(result.versionId))).length).toBe(1);
   });
 
   it("two concurrent completes make one version, one outbox row and one audit row", async () => {
@@ -215,7 +221,7 @@ describe("complete", () => {
     const rows = await handle.db.select().from(versions).where(eq(versions.originalKey, s.objectKey));
     expect(rows).toHaveLength(1);
     const id = rows[0]!.id;
-    expect(await handle.db.select().from(outboxEvents).where(eq(outboxEvents.idempotencyKey, `transcode:${id}`))).toHaveLength(1);
+    expect(await handle.db.select().from(outboxEvents).where(transcodeEventOf(id))).toHaveLength(1);
     expect(await handle.db.select().from(auditLogs).where(eq(auditLogs.targetId, id))).toHaveLength(1);
   });
 
@@ -289,7 +295,7 @@ describe("complete", () => {
     const { projectFileId } = res.json().result as { projectFileId: string };
     const [file] = await handle.db.select().from(projectFiles).where(eq(projectFiles.id, projectFileId));
     expect(file).toMatchObject({ objectKey: s.objectKey, sizeBytes: 1000 });
-    expect((await handle.db.select().from(outboxEvents).where(eq(outboxEvents.eventType, "version.transcode_requested"))).every((e) => !JSON.stringify(e.payload).includes(s.objectKey))).toBe(true);
+    expect((await handle.db.select().from(outboxEvents).where(eq(outboxEvents.type, "version.transcode_requested"))).every((e) => !JSON.stringify(e.payload).includes(s.objectKey))).toBe(true);
   });
 });
 

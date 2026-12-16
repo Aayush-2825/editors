@@ -13,7 +13,10 @@ import {
   versionReviewMachine,
   type Actor,
 } from "@repo/domain";
+import type { EarningOutcome } from "@repo/events";
 import { writeReviewAudit, type ReviewAuditSource } from "./audit.js";
+import { appendEvent, eventActorOf } from "./events.js";
+import { accrueDeliverableEarning } from "./ledger.js";
 import type { DeliverableRow, RequestRow, ReviewChain, VersionRow } from "./lock.js";
 import { countOtherOpenRequests, moveTaskAsSystem, recomputeTask, taskSnapshot } from "./task.js";
 
@@ -42,6 +45,22 @@ export interface RequestClosure {
   readonly version: VersionRow;
   readonly deliverable: DeliverableRow;
   readonly task: Awaited<ReturnType<typeof taskSnapshot>>;
+  /** What a final approval did to the ledger (D6); null otherwise. */
+  readonly earning?: EarningOutcome;
+}
+
+/** Why a request completed, for `review.completed`. */
+export type CompletionCause = "decision" | "seat_ineligible" | "reviewers_amended";
+
+/** The ids every review event carries. */
+export function reviewRef(request: Pick<RequestRow, "id" | "projectId" | "deliverableId" | "versionId">, taskId: string | null) {
+  return {
+    requestId: request.id,
+    projectId: request.projectId,
+    deliverableId: request.deliverableId,
+    versionId: request.versionId,
+    taskId,
+  };
 }
 
 type OpenChain = ReviewChain & { readonly request: RequestRow };
@@ -58,14 +77,15 @@ async function finish(
 
 /**
  * A rule outcome closes the request (§4.2): request, version, deliverable
- * mirror and task, in the caller's transaction. A8 adds the outbox event and
- * the D6 ledger earning here (`isFinal` and approved).
+ * mirror and task, the D6 earning when a final request is approved, the audit
+ * row and `review.completed`, all in the caller's transaction (§6.1).
  */
 export async function completeRequest(
   tx: ScopedRepository,
   chain: OpenChain,
   outcome: "approved" | "changes_requested",
   source: ReviewAuditSource,
+  cause: CompletionCause = "decision",
 ): Promise<RequestClosure> {
   const { request, version } = chain;
   const plan = completionPlan({ outcome, stage: request.stage, isFinal: request.isFinal });
@@ -109,6 +129,17 @@ export async function completeRequest(
     }
   }
 
+  // D6: the deliverable row is locked (lockReviewChain), so its payee cannot change under us.
+  const earning =
+    outcome === "approved" && request.isFinal
+      ? await accrueDeliverableEarning(tx, {
+          deliverable: chain.deliverable,
+          payeeUserId: chain.deliverable.payableEditorId,
+          requestId: request.id,
+          source,
+        })
+      : null;
+
   await writeReviewAudit(tx, source, {
     action: "review_request.completed",
     targetType: "review_request",
@@ -121,10 +152,24 @@ export async function completeRequest(
       request: { from: request.status, to: requestMove.to },
       version: { from: version.reviewStatus, to: versionMove.to },
       deliverable: { from: chain.deliverable.status, to: closure.deliverable.status },
+      cause,
+      earning,
     },
   });
-  // A8: outbox review.completed; D6 ledger earning when isFinal and approved.
-  return { ...closure, task: await taskSnapshot(tx, taskId) };
+  await appendEvent(tx, {
+    type: "review.completed",
+    aggregate: { id: closedRequest.id, seq: closedRequest.eventSeq },
+    actor: eventActorOf(source),
+    payload: {
+      ...reviewRef(request, taskId),
+      outcome,
+      stage: request.stage,
+      isFinal: request.isFinal,
+      cause,
+      earning,
+    },
+  });
+  return { ...closure, task: await taskSnapshot(tx, taskId), earning };
 }
 
 /**
@@ -174,6 +219,11 @@ export async function closeRequestUndecided(
       version: { from: version.reviewStatus, to: versionMove.to },
     },
   });
-  // A8: outbox review.cancelled.
+  await appendEvent(tx, {
+    type: "review.cancelled",
+    aggregate: { id: closedRequest.id, seq: closedRequest.eventSeq },
+    actor: eventActorOf(source),
+    payload: { ...reviewRef(request, chain.deliverable.taskId), command, reason: reason ?? null },
+  });
   return { ...closure, task: await taskSnapshot(tx, chain.deliverable.taskId) };
 }

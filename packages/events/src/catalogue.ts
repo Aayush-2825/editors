@@ -143,7 +143,7 @@ export const EVENT_CATALOGUE = {
     aggregateType: "share_link",
     payload: z.strictObject({
       shareLinkId: id,
-      projectId: id,
+      projectId: nullableId,
       scopeType: z.string().min(1),
       deliverableId: nullableId,
       mode: z.string().min(1),
@@ -151,7 +151,7 @@ export const EVENT_CATALOGUE = {
   },
   "share_link.revoked": {
     aggregateType: "share_link",
-    payload: z.strictObject({ shareLinkId: id, projectId: id }),
+    payload: z.strictObject({ shareLinkId: id, projectId: nullableId }),
   },
   "deliverable.payable_editor_changed": {
     aggregateType: "deliverable",

@@ -3,7 +3,16 @@
  * (ARCHITECTURE §4, §6). Server-only.
  */
 export { SYSTEM_SOURCE, writeReviewAudit, type ReviewAuditSource } from "./audit.js";
-export { closeRequestUndecided, completeRequest, syncDeliverableStatus, type RequestClosure } from "./complete.js";
+export {
+  closeRequestUndecided,
+  completeRequest,
+  reviewRef,
+  syncDeliverableStatus,
+  type CompletionCause,
+  type RequestClosure,
+} from "./complete.js";
+export { appendEvent, eventActorOf, InvalidEventError, type AppendEventInput } from "./events.js";
+export { accrueDeliverableEarning, accrueTaskEarning, type DeliverableEarningInput, type TaskEarningInput } from "./ledger.js";
 export { ReviewNotFoundError } from "./errors.js";
 export { evaluateRequest } from "./evaluate.js";
 export {
