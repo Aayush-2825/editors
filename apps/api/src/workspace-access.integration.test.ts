@@ -394,7 +394,7 @@ describe("chat and scripts stay inside the caller's projects", () => {
       workspaceId: "a",
       scriptId: "script-other",
       blockId: "b1",
-      authorUserId: userIds.owner,
+      authorUserId: "user-a",
       body: "Hello",
     });
     const base = "/scripts/script-other";
