@@ -776,7 +776,8 @@ function actionTables(): string[] {
         remove("created by someone else", createdBy(false)),
         remove("approved", createdBy(true, { status: "approved" })),
         remove("delivered", createdBy(true, { delivered: true })),
-        remove("has a review request or ledger row", createdBy(true, { hasHistory: true })),
+        remove("has a review request", createdBy(true, { hasHistory: true })),
+        remove("has a ledger row", createdBy(true, { hasHistory: true, hasLedgerEntries: true })),
         remove("no history, read_only", createdBy(true, {}, "read_only")),
         remove("no history, suspended", createdBy(true, {}, "suspended")),
       ],
@@ -785,6 +786,11 @@ function actionTables(): string[] {
       { label: "on a deliverable", ref: DELIVERABLE, action: "share_link_create", edit: deliverableWith({}) },
       { label: "on a project", ref: PROJECT, action: "share_link_create", edit: deliverableWith({}) },
       { label: "on a deliverable, read_only", ref: DELIVERABLE, action: "share_link_create", edit: deliverableWith({}, "read_only") },
+    ]),
+    stateTable("set_payable_editor", "PM or owner, whatever the deliverable's state; blocked while read-only (A8, D6).", [
+      { label: "deliverable draft", ref: DELIVERABLE, action: "set_payable_editor", edit: deliverableWith({}) },
+      { label: "deliverable approved", ref: DELIVERABLE, action: "set_payable_editor", edit: deliverableWith(approved) },
+      { label: "deliverable draft, read_only", ref: DELIVERABLE, action: "set_payable_editor", edit: deliverableWith({}, "read_only") },
     ]),
     stateTable("share_link_revoke", "PM or owner; still allowed in a read-only workspace (§5.7).", [
       revoke("link active", linkWith("active")),

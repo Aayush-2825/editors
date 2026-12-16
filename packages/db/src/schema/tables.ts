@@ -4,7 +4,10 @@ import {
   DECIDED_BY_KINDS,
   DEFAULT_BURST_PERCENT,
   DEFAULT_STORAGE_QUOTA_BYTES,
+  EMAIL_DELIVERY_STATUSES,
+  EMAIL_RECIPIENT_KINDS,
   IDEMPOTENCY_KEY_STATUSES,
+  OUTBOX_EVENT_STATUSES,
   PAYOUT_RATE_MODES,
   PAYOUT_REQUEST_STATUSES,
   PROCESSING_STATUSES,
@@ -24,6 +27,9 @@ import {
   WORKSPACE_STATUSES,
   type ApprovalRuleValue,
   type DecidedByKind,
+  type EmailDeliveryStatus,
+  type EmailRecipientKind,
+  type OutboxEventStatus,
   type IdempotencyKeyStatus,
   type ProcessingStatus,
   type ProjectFileKind,
@@ -80,6 +86,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -773,6 +780,9 @@ export const versions = pgTable(
       .default("uploading"),
     reviewStatus: text("review_status").$type<ReviewStatus>().notNull().default("draft"),
     transcodeError: text("transcode_error"),
+    /** A8: an encode in flight holds this; another job for the version skips until it passes. */
+    transcodeClaimedUntil: timestamp("transcode_claimed_until", { withTimezone: true }),
+    transcodeAttempts: integer("transcode_attempts").notNull().default(0),
     isClientVisible: boolean("is_client_visible").notNull().default(false),
     clientDownloadEnabled: boolean("client_download_enabled").notNull().default(false),
     /** Who uploaded it; a version keeps its uploader, so users with versions are not hard-deleted. */
@@ -1066,21 +1076,21 @@ export const editorLedgerEntries = pgTable(
   "editor_ledger_entries",
   {
     id: text("id").primaryKey(),
+    // Invariant 14: no foreign key may delete or rewrite a ledger row. Every
+    // reference is NO ACTION, so deleting what a row points at fails instead
+    // (referential actions run as the table owner and would bypass the
+    // REVOKE UPDATE, DELETE on `app_runtime`).
     workspaceId: text("workspace_id")
       .notNull()
-      .references(() => workspaces.id, { onDelete: "cascade" }),
+      .references(() => workspaces.id),
     editorUserId: text("editor_user_id")
       .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    projectId: text("project_id").references(() => projects.id, {
-      onDelete: "set null",
-    }),
-    taskId: text("task_id").references(() => tasks.id, {
-      onDelete: "set null",
-    }),
-    /** D6 per-deliverable earning. The ledger is append-only (Invariant 14), so NO ACTION. */
+      .references(() => users.id),
+    projectId: text("project_id").references(() => projects.id),
+    taskId: text("task_id").references(() => tasks.id),
+    /** D6 per-deliverable earning. */
     deliverableId: text("deliverable_id"),
-    /** Final request that triggered the earning; history, so NO ACTION. */
+    /** Final request that triggered the earning. */
     reviewRequestId: text("review_request_id"),
     entryType: text("entry_type").$type<LedgerEntryType>().notNull(),
     /** Rate mode an automatic earning accrued under; null for manual entries. */
@@ -1088,14 +1098,12 @@ export const editorLedgerEntries = pgTable(
     amountCents: integer("amount_cents").notNull(),
     currency: text("currency").notNull().default("USD"),
     note: text("note").notNull(),
-    createdById: text("created_by_id").references(() => users.id, {
-      onDelete: "set null",
-    }),
+    createdById: text("created_by_id").references(() => users.id),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     // editor_ledger_entries_ws_project_fk, editor_ledger_entries_ws_task_fk:
-    // ON DELETE SET NULL (col), raw SQL in 0008.
+    // composite, NO ACTION, raw SQL (0008, made NO ACTION in 0017).
     foreignKey({
       name: "editor_ledger_entries_ws_deliverable_fk",
       columns: [table.workspaceId, table.deliverableId],
@@ -1328,9 +1336,15 @@ export const notifications = pgTable(
     readAt: timestamp("read_at", { withTimezone: true }),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     emailSentAt: timestamp("email_sent_at", { withTimezone: true }),
+    /** The outbox event that produced it (A8); null for direct sends. */
+    sourceEventId: bigint("source_event_id", { mode: "bigint" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    // One Inbox row per recipient, event and type, even if a consumer runs twice.
+    uniqueIndex("notifications_source_event_uidx")
+      .on(table.workspaceId, table.userId, table.sourceEventId, table.type)
+      .where(sql`${table.sourceEventId} IS NOT NULL`),
     foreignKey({
       name: "notifications_ws_project_fk",
       columns: [table.workspaceId, table.projectId],
@@ -1531,28 +1545,91 @@ export const scriptApprovals = pgTable(
   ],
 );
 
+/**
+ * Transactional outbox (ARCHITECTURE §6.4, §7.2). A row is written in the same
+ * transaction as the state change it describes; the worker relay claims rows
+ * with SKIP LOCKED and publishes them to the consumer queues.
+ */
 export const outboxEvents = pgTable(
   "outbox_events",
+  {
+    /** D18 exception: bigint identity, so polling follows commit order closely. */
+    id: bigint("id", { mode: "bigint" }).primaryKey().generatedAlwaysAsIdentity(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    schemaVersion: integer("schema_version").notNull().default(1),
+    aggregateType: text("aggregate_type").notNull(),
+    aggregateId: text("aggregate_id").notNull(),
+    /** The aggregate row's `event_seq` after the command's update. */
+    aggregateSeq: integer("aggregate_seq").notNull(),
+    actor: jsonb("actor").$type<{ kind: string; id: string } | null>(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    status: text("status").$type<OutboxEventStatus>().notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+    claimedUntil: timestamp("claimed_until", { withTimezone: true }),
+    lastError: text("last_error"),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+  },
+  (table) => [
+    check("outbox_events_status_check", sql`${table.status} IN (${oneOf(OUTBOX_EVENT_STATUSES)})`),
+    // The relay's poll: pending rows, and claimed rows whose claim ran out.
+    index("outbox_pending")
+      .on(table.nextAttemptAt, table.id)
+      .where(sql`${table.status} IN ('pending', 'claimed')`),
+    index("outbox_events_occurred_idx").on(table.occurredAt),
+    index("outbox_events_aggregate_idx").on(table.aggregateType, table.aggregateId),
+  ],
+);
+
+/**
+ * Consumer deduplication (§6.5). Not a tenant table (Invariant 1): reached only
+ * through the consumer helpers in `@repo/db`.
+ */
+export const processedEvents = pgTable(
+  "processed_events",
+  {
+    consumer: text("consumer").notNull(),
+    eventId: bigint("event_id", { mode: "bigint" }).notNull(),
+    processedAt: timestamp("processed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ name: "processed_events_pkey", columns: [table.consumer, table.eventId] })],
+);
+
+/** One row per email an event sends (§6.5); its id is the provider idempotency key. */
+export const emailDeliveries = pgTable(
+  "email_deliveries",
   {
     id: text("id").primaryKey(),
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
-    eventType: text("event_type").notNull(),
-    idempotencyKey: text("idempotency_key").notNull(),
-    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
-    processedAt: timestamp("processed_at", { withTimezone: true }),
+    eventId: bigint("event_id", { mode: "bigint" }).notNull(),
+    recipientKind: text("recipient_kind").$type<EmailRecipientKind>().notNull(),
+    /** A user id, or a lowercased address for `email`; addresses of users are read at send time. */
+    recipient: text("recipient").notNull(),
+    template: text("template").notNull(),
+    status: text("status").$type<EmailDeliveryStatus>().notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    providerMessageId: text("provider_message_id"),
+    lastError: text("last_error"),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex("outbox_events_ws_idem_uidx").on(
-      table.workspaceId,
-      table.idempotencyKey,
+    uuidCheck("email_deliveries_id_uuid_check", table.id),
+    unique("email_deliveries_ws_id_key").on(table.workspaceId, table.id),
+    uniqueIndex("email_deliveries_once_uidx").on(table.eventId, table.recipient, table.template),
+    check("email_deliveries_status_check", sql`${table.status} IN (${oneOf(EMAIL_DELIVERY_STATUSES)})`),
+    check(
+      "email_deliveries_recipient_kind_check",
+      sql`${table.recipientKind} IN (${oneOf(EMAIL_RECIPIENT_KINDS)})`,
     ),
-    // A7a interim relay (replaced in A8): the unprocessed rows of one type, oldest first.
-    index("outbox_events_pending_idx")
-      .on(table.eventType, table.createdAt)
-      .where(sql`${table.processedAt} IS NULL`),
+    index("email_deliveries_status_idx").on(table.status, table.updatedAt),
   ],
 );
 
@@ -1697,9 +1774,10 @@ export const guideReads = pgTable(
  * ---------------------------------------------------------------------------
  */
 
-/** D18: a text id must hold a UUID string. */
-const uuidCheck = (name: string, column: AnyPgColumn) =>
-  check(name, sql`${column} ~* ${sql.raw(`'${UUID_TEXT_PATTERN}'`)}`);
+/** D18: a text id must hold a UUID string (a declaration, so tables above may use it). */
+function uuidCheck(name: string, column: AnyPgColumn) {
+  return check(name, sql`${column} ~* ${sql.raw(`'${UUID_TEXT_PATTERN}'`)}`);
+}
 
 export const reviewRequests = pgTable(
   "review_requests",
@@ -1940,6 +2018,10 @@ export const uploadSessions = pgTable(
     projectFileKind: text("project_file_kind").$type<ProjectFileKind>(),
     failureCode: text("failure_code"),
     storageCleanedAt: timestamp("storage_cleaned_at", { withTimezone: true }),
+    /** A8 janitor counters: a cleanup that keeps failing backs off, then stops with an alert. */
+    cleanupAttempts: integer("cleanup_attempts").notNull().default(0),
+    cleanupNextAttemptAt: timestamp("cleanup_next_attempt_at", { withTimezone: true }),
+    cleanupDeadAt: timestamp("cleanup_dead_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

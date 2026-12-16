@@ -31,6 +31,7 @@ const WORKSPACE = "/api/v1/workspace";
 /** Path parameter → the id that workspace B owns, and A's id of the same kind. */
 const IDS: Record<string, { a: string; b: string }> = {
   assetId: { a: "asset-a", b: "asset-b" },
+  deliverableId: { a: "asset-a", b: "asset-b" },
   channelId: { a: "channel-a", b: "channel-b" },
   commentId: { a: "script-comment-a", b: "script-comment-b" },
   fileId: { a: FILE_A, b: FILE_B },
@@ -89,6 +90,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`DELETE ${WORKSPACE}/projects/:projectId/folders/:folderId`]: undefined,
   [`PATCH ${WORKSPACE}/videos/assets/:assetId`]: { title: "Taken" },
   [`POST ${WORKSPACE}/videos/assets/:assetId/archive`]: { expectedRowVersion: 0 },
+  [`PUT ${WORKSPACE}/deliverables/:deliverableId/payable-editor`]: { userId: null, expectedRowVersion: 0 },
   [`GET ${WORKSPACE}/projects/:projectId/files`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/files/:fileId/download`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/members`]: undefined,

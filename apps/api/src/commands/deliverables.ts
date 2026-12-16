@@ -5,7 +5,7 @@
 import { deny } from "@repo/authz";
 import { lockTask, recomputeTask, SYSTEM_SOURCE, syncDeliverableStatus } from "@repo/commands";
 import { and, auditLogs, deliverables, desc, eq, generateId, reviewRequests, versions, workspaceMembers, type ScopedRepository } from "@repo/db";
-import { ApiHttpError, isForeignKeyViolation } from "../lib/errors.js";
+import { ApiHttpError, isForeignKeyViolation, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
 import { AuthzDeniedError } from "../middleware/authz.js";
 import { versioned, type AuditSource } from "./support.js";
 
@@ -13,14 +13,10 @@ import { versioned, type AuditSource } from "./support.js";
  * Review requests and ledger rows are permanent (Invariant 14, `NO ACTION`
  * FKs). `authorize` refuses first; these catch one written in between.
  */
-const HISTORY_FOREIGN_KEYS = [
-  "editor_ledger_entries_ws_deliverable_fk",
-  "editor_ledger_entries_ws_review_request_fk",
-  "rr_version_consistent",
-  "rr_deliverable_project_consistent",
-];
+const HISTORY_FOREIGN_KEYS = ["rr_version_consistent", "rr_deliverable_project_consistent"];
 
 function refuseHistoryDelete(error: unknown): never {
+  if (isLedgerForeignKeyViolation(error)) throw ledgerEntriesExist("video");
   if (isForeignKeyViolation(error, HISTORY_FOREIGN_KEYS)) throw new AuthzDeniedError(deny("state"));
   throw error;
 }

@@ -8,7 +8,7 @@
  * while a lock is held.
  */
 import { actorUserId, deny, authorize, type PolicyContext, type ResourceRef } from "@repo/authz";
-import { enqueueTranscodeIn, lockTask, moveTaskAsSystem } from "@repo/commands";
+import { appendEvent, enqueueTranscodeIn, eventActorOf, lockTask, moveTaskAsSystem } from "@repo/commands";
 import {
   and,
   auditLogs,
@@ -710,6 +710,21 @@ export async function completeUpload(
         targetType: "video_version",
         targetId: versionId,
         metadata: { assetId: deliverableId, actualBytes, uploadSessionId: id },
+      });
+      const [seq] = await tx.select({ eventSeq: versions.eventSeq }).from(versions).where(eq(versions.id, versionId)).limit(1);
+      await appendEvent(tx, {
+        type: "version.upload_completed",
+        aggregate: { id: versionId, seq: seq!.eventSeq },
+        actor: eventActorOf(audit),
+        payload: {
+          versionId,
+          deliverableId,
+          projectId: session.projectId,
+          taskId,
+          versionNumber,
+          uploadedBy: session.userId,
+          newDeliverable: !deliverable,
+        },
       });
       outcome = { kind: "version", versionId, deliverableId, versionNumber };
     }

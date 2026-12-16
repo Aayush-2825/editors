@@ -94,6 +94,12 @@ export interface DeliverableFacts {
    * FKs are NO ACTION), so it can be archived but not deleted.
    */
   readonly hasHistory: boolean;
+  /**
+   * A ledger row points at it (part of `hasHistory`). Deleting it is refused
+   * with `409 LEDGER_ENTRIES_EXIST` rather than a plain `state` denial (A8).
+   * Absent means no.
+   */
+  readonly hasLedgerEntries?: boolean;
   /** `deliverables.current_version_id`. */
   readonly currentVersionId: string | null;
   /** At least one live version is client-visible: clients and guests may see the deliverable. */

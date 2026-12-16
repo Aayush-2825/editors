@@ -128,6 +128,7 @@ jobs:
           pnpm turbo run build
           --filter=@repo/db... --filter=@repo/domain... --filter=@repo/authz...
           --filter=@repo/auth... --filter=@repo/shared... --filter=@repo/api...
+          --filter=@repo/events...
 
       - name: Create the database roles
         run: pnpm --filter @repo/db db:roles
@@ -140,7 +141,7 @@ jobs:
         run: >-
           pnpm --filter @repo/db --filter @repo/domain --filter @repo/authz
           --filter @repo/auth --filter @repo/shared --filter @repo/storage
-          --filter @repo/commands --filter @repo/eslint-config test
+          --filter @repo/commands --filter @repo/events --filter @repo/eslint-config test
 
       - name: API integration tests
         run: pnpm --filter @repo/api test

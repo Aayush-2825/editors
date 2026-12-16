@@ -9,6 +9,7 @@ const TABLES_WITHOUT_WORKSPACE: Record<string, string> = {
   verifications: "email and reset tokens exist before any membership",
   two_factor: "a second factor belongs to a user",
   workspaces: "the tenant itself",
+  processed_events: "consumer bookkeeping shared by every workspace (Invariant 1)",
 };
 
 /** Tables whose `workspace_id` may be NULL because they also hold platform rows. */
@@ -20,6 +21,7 @@ const TABLES_WITH_OPTIONAL_WORKSPACE: Record<string, string> = {
 };
 
 const GLOBAL_USER = "points at the global users table, which has no workspace_id";
+const OUTBOX_EVENT = "an outbox event id; consumer records outlive pruned events, so no key";
 
 /** `*_id` columns that deliberately have no composite key. */
 const EXEMPT_COLUMNS: Record<string, string> = {
@@ -40,6 +42,8 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "editor_compensation_profiles.user_id": GLOBAL_USER,
   "editor_ledger_entries.created_by_id": GLOBAL_USER,
   "editor_ledger_entries.editor_user_id": GLOBAL_USER,
+  "email_deliveries.event_id": OUTBOX_EVENT,
+  "email_deliveries.provider_message_id": "message id issued by the email provider",
   "guide_reads.user_id": GLOBAL_USER,
   "idempotency_keys.actor_id": "member, client or guest identity id: no single parent table",
   "invitations.inviter_id": GLOBAL_USER,
@@ -47,7 +51,10 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "messages.author_user_id": GLOBAL_USER,
   "messages.pinned_by_user_id": GLOBAL_USER,
   "notification_preferences.user_id": GLOBAL_USER,
+  "notifications.source_event_id": OUTBOX_EVENT,
   "notifications.target_id": "polymorphic reference to the notification's subject",
+  "outbox_events.aggregate_id": "polymorphic: the id of whichever row the event is about",
+  "processed_events.event_id": OUTBOX_EVENT,
   "notifications.user_id": GLOBAL_USER,
   "payout_requests.editor_user_id": GLOBAL_USER,
   "payout_requests.reviewed_by_id": GLOBAL_USER,
@@ -86,8 +93,6 @@ const EXEMPT_COLUMNS: Record<string, string> = {
  */
 const SET_NULL_COLUMN_FKS: Record<string, string> = {
   deliverables_ws_task_fk: "task_id",
-  editor_ledger_entries_ws_project_fk: "project_id",
-  editor_ledger_entries_ws_task_fk: "task_id",
   invitations_ws_client_fk: "client_id",
   project_files_ws_task_fk: "task_id",
   projects_ws_client_fk: "client_id",
@@ -99,6 +104,7 @@ const SET_NULL_COLUMN_FKS: Record<string, string> = {
 
 /** Tables created from A4 on: text ids must hold a UUID string (D18). */
 const D18_TABLES = [
+  "email_deliveries",
   "guest_identities",
   "project_files",
   "review_decisions",

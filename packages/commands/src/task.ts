@@ -20,6 +20,7 @@ import {
   type TaskContext,
 } from "@repo/domain";
 import { writeReviewAudit, type ReviewAuditSource } from "./audit.js";
+import { accrueTaskEarning } from "./ledger.js";
 import { lockTask } from "./lock.js";
 
 /** Open requests on the task's deliverables, not counting `exceptRequestId`. */
@@ -87,6 +88,13 @@ export async function moveTaskAsSystem(
       rowVersion: updated.rowVersion,
     },
   });
+  // D6 `per_task`: a system move into approved pays the assignee once per (task, editor).
+  if (result.to === "approved") {
+    await accrueTaskEarning(tx, {
+      task: { id: task.id, projectId: task.projectId, assigneeId: task.assigneeId, title: task.title },
+      source,
+    });
+  }
   return true;
 }
 

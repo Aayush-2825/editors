@@ -16,6 +16,8 @@ import {
 } from "@repo/db";
 import { reviewRequestMachine, SYSTEM_ACTOR, versionProcessingMachine, versionReviewMachine } from "@repo/domain";
 import { SYSTEM_SOURCE, writeReviewAudit, type ReviewAuditSource } from "./audit.js";
+import { reviewRef } from "./complete.js";
+import { appendEvent, eventActorOf } from "./events.js";
 import { ReviewNotFoundError } from "./errors.js";
 import { lockTask, type VersionRow } from "./lock.js";
 import { recomputeTask } from "./task.js";
@@ -72,6 +74,7 @@ export async function markVersionReadyIn(
   const others = all.filter((row) => row.id !== version.id && row.processingStatus === "ready");
   const newerExists = others.some((row) => row.versionNumber > version.versionNumber);
 
+  const supersededRequestIds: string[] = [];
   const supersede = async (row: VersionRow): Promise<VersionRow> => {
     if (!versionReviewMachine.allowedCommands(row.reviewStatus, SYSTEM_ACTOR).includes("supersede")) return row;
     const move = versionReviewMachine.transition({ from: row.reviewStatus, command: "supersede", actor: SYSTEM_ACTOR });
@@ -82,11 +85,12 @@ export async function markVersionReadyIn(
         command: "supersede",
         actor: SYSTEM_ACTOR,
       });
-      await tx.updateVersioned(reviewRequests, {
+      const closed = await tx.updateVersioned(reviewRequests, {
         id: request.id,
         expectedRowVersion: request.rowVersion,
         set: { status: requestMove.to, closedAt: new Date(), updatedAt: new Date() },
       });
+      supersededRequestIds.push(request.id);
       await writeReviewAudit(tx, source, {
         action: "review_request.superseded",
         targetType: "review_request",
@@ -98,7 +102,12 @@ export async function markVersionReadyIn(
           version: { from: row.reviewStatus, to: move.to },
         },
       });
-      // A8: outbox review.superseded.
+      await appendEvent(tx, {
+        type: "review.superseded",
+        aggregate: { id: closed.id, seq: closed.eventSeq },
+        actor: eventActorOf(source),
+        payload: { ...reviewRef(request, deliverable.taskId), byVersionId: version.id },
+      });
     }
     return tx.updateVersioned(versions, {
       id: row.id,
@@ -128,7 +137,31 @@ export async function markVersionReadyIn(
   }
 
   if (deliverable.taskId) await recomputeTask(tx, deliverable.taskId, source);
-  // A8: outbox version.ready.
+  await writeReviewAudit(tx, source, {
+    action: "version.ready",
+    targetType: "version",
+    targetId: version.id,
+    metadata: {
+      deliverableId: deliverable.id,
+      processingStatus: { from: version.processingStatus, to: "ready" },
+      currentVersionId: { from: deliverable.currentVersionId, to: currentId },
+      supersededRequestIds,
+    },
+  });
+  await appendEvent(tx, {
+    type: "version.ready",
+    aggregate: { id: current.id, seq: current.eventSeq },
+    actor: eventActorOf(source),
+    payload: {
+      versionId: version.id,
+      deliverableId: deliverable.id,
+      projectId: deliverable.projectId,
+      taskId: deliverable.taskId,
+      versionNumber: version.versionNumber,
+      uploadedBy: version.uploadedBy,
+      supersededRequestIds,
+    },
+  });
   return "ready";
 }
 

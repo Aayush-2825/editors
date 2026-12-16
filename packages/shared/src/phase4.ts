@@ -186,6 +186,14 @@ export type CreateLedgerAdjustmentInput = z.infer<
   typeof createLedgerAdjustmentSchema
 >;
 
+/** `PUT .../deliverables/:deliverableId/payable-editor` (A8, D6): who the deliverable's earning goes to. */
+export const setPayableEditorSchema = z.object({
+  userId: z.string().trim().min(1).nullable(),
+  expectedRowVersion: z.number().int().min(0),
+});
+
+export type SetPayableEditorInput = z.infer<typeof setPayableEditorSchema>;
+
 export const createPayoutRequestSchema = z.object({
   amountCents: z.number().int().positive().max(100_000_000),
   payoutMethod: z.string().trim().min(1).max(60),

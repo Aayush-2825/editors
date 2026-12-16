@@ -297,11 +297,14 @@ describe("archive", () => {
 
 describe("delete refusals", () => {
   /** Both the deliverable and its current version are kept. */
-  async function expectKept(asset: { id: string; versions: string[] }) {
+  async function expectKept(
+    asset: { id: string; versions: string[] },
+    refusal: { status: number; body: object } = { status: 403, body: { reason: "state" } },
+  ) {
     for (const url of [`/videos/assets/${asset.id}`, `/videos/versions/${asset.versions.at(-1)!}`]) {
       const response = await as("owner", "DELETE", url);
-      expect([url, response.statusCode]).toEqual([url, 403]);
-      expect(response.json()).toMatchObject({ reason: "state" });
+      expect([url, response.statusCode]).toEqual([url, refusal.status]);
+      expect(response.json()).toMatchObject(refusal.body);
     }
     expect(await exists(asset.id)).toBe(true);
     const rows = await handle.db.select().from(versions).where(eq(versions.deliverableId, asset.id));
@@ -345,7 +348,8 @@ describe("delete refusals", () => {
       amountCents: 1,
       note: "kept",
     });
-    await expectKept(asset);
+    // A8: ledger rows are permanent, and the refusal says so.
+    await expectKept(asset, { status: 409, body: { code: "LEDGER_ENTRIES_EXIST" } });
   });
 
   it("per route: only owners, PMs and whoever made it", async () => {

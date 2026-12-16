@@ -5,6 +5,7 @@ import {
   createRepository,
   deliverables,
   eq,
+  outboxEvents,
   projects,
   reviewDecisions,
   reviewRequestReviewers,
@@ -16,7 +17,7 @@ import {
   workspaces,
   type ScopedRepository,
 } from "@repo/db";
-import { createTestDatabase, type TestDatabase } from "@repo/db/testing";
+import { createTestDatabase, writtenByTransaction, type TestDatabase } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { completeRequest, evaluateRequest, lockReviewChain, markVersionReady, SYSTEM_SOURCE } from "./index.js";
 
@@ -154,6 +155,29 @@ describe("markVersionReady (D7)", () => {
     expect(await taskCategory(w.taskId)).toBe("in_progress");
     const audit = await repo.select().from(auditLogs).where(eq(auditLogs.targetId, request.id));
     expect(audit.map((row) => row.action)).toEqual(["review_request.superseded"]);
+
+    // §6.1: ready, the supersede, the mirror, their audit rows and events are one transaction.
+    const readyAudit = await repo.select().from(auditLogs).where(eq(auditLogs.targetId, v2));
+    expect(readyAudit.map((row) => row.action)).toEqual(["version.ready"]);
+    const events = [
+      ...(await repo.select().from(outboxEvents).where(eq(outboxEvents.aggregateId, request.id))),
+      ...(await repo.select().from(outboxEvents).where(eq(outboxEvents.aggregateId, v2))),
+    ];
+    expect(events.map((event) => event.type).sort()).toEqual(["review.superseded", "version.ready"]);
+    expect(events.find((event) => event.type === "version.ready")!.payload).toMatchObject({
+      versionId: v2,
+      supersededRequestIds: [request.id],
+    });
+    const db = database.runtime.db;
+    const written = [
+      ...(await writtenByTransaction(db, "versions", [v2, w.versionIds[0]!])),
+      ...(await writtenByTransaction(db, "review_requests", [request.id])),
+      ...(await writtenByTransaction(db, "deliverables", [w.deliverableId])),
+      ...(await writtenByTransaction(db, "audit_logs", [...audit, ...readyAudit].map((row) => row.id))),
+      ...(await writtenByTransaction(db, "outbox_events", events.map((event) => event.id))),
+    ];
+    expect(written).toHaveLength(8);
+    expect(new Set(written).size).toBe(1);
   });
 
   it("keeps an approved version approved and returns an approved task to in_progress", async () => {

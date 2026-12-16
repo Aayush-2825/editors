@@ -28,7 +28,7 @@ import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { lockMemberRows } from "../commands/member-locks.js";
 import { reviewSeats } from "../commands/reviews.js";
-import { ApiHttpError, isForeignKeyViolation } from "../lib/errors.js";
+import { ApiHttpError, isForeignKeyViolation, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
 import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
@@ -39,17 +39,6 @@ export interface ProjectRoutesDeps {
   domainConfig: DomainConfig;
 }
 
-const LEDGER_FOREIGN_KEYS = [
-  "editor_ledger_entries_ws_deliverable_fk",
-  "editor_ledger_entries_ws_review_request_fk",
-];
-
-const ledgerEntriesBlockDelete = () =>
-  new ApiHttpError(
-    409,
-    "PROJECT_HAS_LEDGER_ENTRIES",
-    "This project has payout ledger entries, which are permanent, so it cannot be deleted. Archive it instead.",
-  );
 
 export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsyncZod {
   return async (app) => {
@@ -447,13 +436,14 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
               );
             }
 
-            // Ledger rows are permanent (Invariant 14), and their project and task
-            // FKs would be nulled by the delete. Locking those rows first holds off
-            // an entry being written against them until the delete is done.
+            // Ledger rows are permanent (Invariant 14) and every FK to them is NO ACTION.
+            // Locking the tasks first holds off a per-task entry until the delete is done;
+            // a per-deliverable entry is held off by the deliverable locks above.
             const projectTasks = await tx
               .select({ id: tasks.id })
               .from(tasks)
               .where(eq(tasks.projectId, request.params.projectId))
+              .orderBy(tasks.id)
               .for("update");
             const [entry] = await tx
               .select({ id: editorLedgerEntries.id })
@@ -465,10 +455,17 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
                     editorLedgerEntries.taskId,
                     projectTasks.map((task) => task.id),
                   ),
+                  inArray(
+                    editorLedgerEntries.deliverableId,
+                    tx
+                      .select({ id: deliverables.id })
+                      .from(deliverables)
+                      .where(eq(deliverables.projectId, request.params.projectId)),
+                  ),
                 ),
               )
               .limit(1);
-            if (entry) throw ledgerEntriesBlockDelete();
+            if (entry) throw ledgerEntriesExist("project");
 
             const [row] = await tx
               .delete(projects)
@@ -496,9 +493,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           })
           .catch((error: unknown) => {
             // The ledger is append-only (Invariant 14), so its rows block the delete.
-            if (isForeignKeyViolation(error, LEDGER_FOREIGN_KEYS)) {
-              throw ledgerEntriesBlockDelete();
-            }
+            if (isLedgerForeignKeyViolation(error)) throw ledgerEntriesExist("project");
             // Review records have no cascade either.
             if (isForeignKeyViolation(error)) {
               throw new ApiHttpError(

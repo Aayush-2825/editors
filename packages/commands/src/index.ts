@@ -3,7 +3,16 @@
  * (ARCHITECTURE §4, §6). Server-only.
  */
 export { SYSTEM_SOURCE, writeReviewAudit, type ReviewAuditSource } from "./audit.js";
-export { closeRequestUndecided, completeRequest, syncDeliverableStatus, type RequestClosure } from "./complete.js";
+export {
+  closeRequestUndecided,
+  completeRequest,
+  reviewRef,
+  syncDeliverableStatus,
+  type CompletionCause,
+  type RequestClosure,
+} from "./complete.js";
+export { appendEvent, eventActorOf, InvalidEventError, type AppendEventInput } from "./events.js";
+export { accrueDeliverableEarning, accrueTaskEarning, type DeliverableEarningInput, type TaskEarningInput } from "./ledger.js";
 export { ReviewNotFoundError } from "./errors.js";
 export { evaluateRequest } from "./evaluate.js";
 export {
@@ -19,3 +28,4 @@ export {
 export { countOtherOpenRequests, moveTaskAsSystem, recomputeTask, taskSnapshot } from "./task.js";
 export { markVersionReady, markVersionReadyIn, type VersionReadyResult, type VersionReadySet } from "./version-ready.js";
 export { enqueueTranscodeIn, TRANSCODE_REQUESTED_EVENT, type TranscodeRequestPayload } from "./transcode-request.js";
+export type { EarningOutcome, EventActor } from "@repo/events";

@@ -88,6 +88,8 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
       return target.deliverable?.isArchived ? deny("state") : ALLOW;
     case "delete_deliverable":
       return deleteDeliverable(actor, target);
+    case "set_payable_editor":
+      return allowRoles(actor, MANAGERS);
     case "share_link_create":
       return isManager(actor) ? ALLOW : deny("role");
     case "share_link_revoke": {
@@ -225,6 +227,7 @@ function deleteDeliverable(actor: Actor, target: Target): Decision {
   if (!deliverable) return deny("not_found");
   const own = actor.kind === "member" && deliverable.createdById === actor.userId;
   if (!isManager(actor) && !own) return deny("role");
+  if (deliverable.hasLedgerEntries) return deny("state", "LEDGER_ENTRIES_EXIST");
   const kept = deliverable.status === "approved" || deliverable.delivered || deliverable.hasHistory;
   return kept ? deny("state") : ALLOW;
 }
