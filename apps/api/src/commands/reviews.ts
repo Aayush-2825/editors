@@ -585,7 +585,13 @@ export type SeatCause = "role_changed" | "member_removed" | "assignment_removed"
  */
 export async function reconcile(
   tx: ScopedRepository,
-  input: { readonly userIds: readonly string[]; readonly cause: SeatCause; readonly audit: AuditSource },
+  input: {
+    readonly userIds: readonly string[];
+    readonly cause: SeatCause;
+    readonly audit: AuditSource;
+    /** The users can no longer act at all (account deleted): no access check, every seat goes. */
+    readonly gone?: boolean;
+  },
 ): Promise<void> {
   if (input.userIds.length === 0) return;
   const held = await tx
@@ -615,7 +621,7 @@ export async function reconcile(
     let changed = false;
     for (const seat of seats) {
       if (seat.state === "ineligible" || seat.userId === null) continue;
-      const actor = await loadActor(tx, { userId: seat.userId });
+      const actor = input.gone ? null : await loadActor(tx, { userId: seat.userId });
       const eligible = seatEligible({
         actor,
         grantedProjectIds: actor ? (cachedGrants(actor)?.memberProjectIds ?? null) : null,

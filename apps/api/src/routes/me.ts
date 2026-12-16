@@ -23,6 +23,7 @@ import {
   extractTenantSlugFromOrigin,
   type DomainConfig,
 } from "../lib/domain.js";
+import { reviewSeats } from "../commands/reviews.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
   getClientIp,
@@ -115,6 +116,17 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
             `Transfer agency_owner role in workspace "${owned.workspaceSlug}" before deleting your account.`,
           );
         }
+      }
+
+      // Their pending seats stop counting before the account is anonymised. The
+      // membership rows stay, so access checks would still pass: say "gone".
+      const audit = { actorUserId: actor.userId, ipAddress: getClientIp(request), userAgent: getUserAgent(request) };
+      for (const membership of await listMembershipsForUser(deps.db, actor.userId)) {
+        await repository
+          .systemScope(membership.workspaceId, "close review seats before account deletion")
+          .transaction((tx) =>
+            reviewSeats.reconcile(tx, { userIds: [actor.userId], cause: "member_removed", audit, gone: true }),
+          );
       }
 
       const result = await anonymizeUserPii(deps.db, actor.userId, {

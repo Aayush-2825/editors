@@ -215,4 +215,30 @@ describe("seats follow access", () => {
     expect((await requestRow(requestId)).status).toBe("open");
     await handle.db.delete(clientProjectAccess).where(inArray(clientProjectAccess.memberId, ["m-none"]));
   });
+
+  it("deleting the account closes the user's seats, revokes sessions and blocks sign-in", async () => {
+    const w = await world();
+    const requestId = await open(w, "owner", { rule: "all", reviewers: [{ userId: ids.pm }, { userId: ids.pm2 }] });
+    await as("pm", "POST", `/review-requests/${requestId}/decisions`, { decision: "approve" });
+    expect((await requestRow(requestId)).status).toBe("open");
+
+    const deleted = await app.inject({ method: "DELETE", url: "/api/v1/me", headers: { ...HEADERS, cookie: cookies.pm2 } });
+    expect(deleted.statusCode, deleted.body).toBe(200);
+
+    expect((await seatOf(requestId, "pm2")).state).toBe("ineligible");
+    expect((await requestRow(requestId)).status).toBe("approved");
+    expect(await actionsOn(requestId)).toContain("review_request.reviewer_ineligible");
+
+    // The old session no longer works, and the account cannot sign in again.
+    const me = await app.inject({ method: "GET", url: "/api/v1/me", headers: { ...HEADERS, cookie: cookies.pm2 } });
+    expect(me.statusCode).toBe(401);
+    const again = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-in/email",
+      headers: HEADERS,
+      payload: { email: "pm2@starship.test", password: PASSWORD },
+    });
+    expect(again.statusCode).toBeGreaterThanOrEqual(400);
+    expect(again.headers["set-cookie"] ?? []).toHaveLength(0);
+  });
 });
