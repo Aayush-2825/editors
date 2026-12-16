@@ -47,6 +47,7 @@ import { createScriptRoutes } from "./routes/scripts.js";
 import { createSearchRoutes } from "./routes/search.js";
 import { createShareLinkRoutes } from "./routes/share-links.js";
 import { createTaskRoutes } from "./routes/tasks.js";
+import { createUploadRoutes } from "./routes/uploads.js";
 import { createVideoRoutes } from "./routes/videos.js";
 import { createWorkflowRoutes } from "./routes/workflow.js";
 import { createWorkloadRoutes } from "./routes/workload.js";
@@ -337,6 +338,15 @@ export async function buildApiServer(
       storage: deps.storage,
       videoQueue: deps.videoQueue,
       notificationService,
+    }),
+  );
+
+  await app.register(
+    createUploadRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+      storage: deps.storage,
     }),
   );
 

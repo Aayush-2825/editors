@@ -1,3 +1,4 @@
+import { contentDisposition } from "@repo/shared";
 import { createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import type { Readable } from "node:stream";
@@ -347,7 +348,7 @@ export function createStorageClient(config: StorageConfig): StorageClient {
           Key: objectKey,
           ...(downloadFileName
             ? {
-                ResponseContentDisposition: `attachment; filename="${downloadFileName.replace(/"/g, "")}"`,
+                ResponseContentDisposition: contentDisposition(downloadFileName),
               }
             : {}),
         }),

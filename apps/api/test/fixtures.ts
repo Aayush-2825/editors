@@ -12,6 +12,7 @@ import {
   editorLedgerEntries,
   payoutRequests,
   uploadReservations,
+  uploadSessions,
   workspaceInvoices,
   eq,
   guestIdentities,
@@ -60,6 +61,8 @@ export const PASSWORD = "TenantIsolation!2026";
 export const B_MARK = "Borealis";
 
 let database: TestDatabase;
+export const UPLOAD_A = "00000000-0000-4000-8000-0000000000a1";
+export const UPLOAD_B = "00000000-0000-4000-8000-0000000000b1";
 export let handle: DbClientHandle;
 export let app: FastifyInstance;
 export let cookie = "";
@@ -202,15 +205,28 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     authorUserId: userId,
     body: `${mark} line note`,
   });
+  const sessionId = ws === "a" ? UPLOAD_A : UPLOAD_B;
   await db.insert(uploadReservations).values({
-    id: `reservation-${ws}`,
+    id: sessionId,
     workspaceId: ws,
     createdById: userId,
-    deliverableId: `asset-${ws}`,
-    versionId: `version-${ws}`,
-    uploadId: `upload-${ws}`,
-    objectKey: `${ws}/uploading.mp4`,
+    objectKey: `workspaces/${ws}/uploads/${sessionId}/original`,
     reservedBytes: 1,
+    expiresAt: new Date(Date.now() + 86_400_000),
+  });
+  await db.insert(uploadSessions).values({
+    id: sessionId,
+    workspaceId: ws,
+    userId,
+    intent: "new_deliverable",
+    newDeliverableName: `${mark} upload`,
+    projectId: `project-${ws}`,
+    objectKey: `workspaces/${ws}/uploads/${sessionId}/original`,
+    sizeBytes: 1,
+    reservationId: sessionId,
+    fileName: "cut.mp4",
+    contentType: "video/mp4",
+    partSizeBytes: 33_554_432,
     expiresAt: new Date(Date.now() + 86_400_000),
   });
 }
@@ -237,6 +253,7 @@ export async function snapshot(ws: "a" | "b") {
       scriptComments,
       scriptVersions,
       uploadReservations,
+      uploadSessions,
       channels,
       messages,
       messageReactions,

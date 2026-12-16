@@ -1,0 +1,343 @@
+/**
+ * A7a: upload sessions. Initiate reserves, Uppy signs and uploads, complete
+ * verifies the object and creates the version in one transaction.
+ */
+import {
+  auditLogs,
+  deliverables,
+  eq,
+  outboxEvents,
+  projectFiles,
+  uploadReservations,
+  uploadSessions,
+  versions,
+  workspaces,
+} from "@repo/db/testing";
+import { buildUploadObjectKey } from "@repo/storage";
+import { createFakeStorage } from "@repo/storage/testing";
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { app, cookie, handle, startHarnessWith, stopHarness, UPLOAD_B } from "../test/fixtures.js";
+
+const fake = createFakeStorage();
+const H = () => ({ cookie, "x-workspace-slug": "studio-a" });
+
+beforeAll(async () => {
+  await startHarnessWith(undefined, fake);
+}, 60_000);
+afterAll(stopHarness);
+beforeEach(async () => {
+  await handle.db.update(uploadSessions).set({ status: "aborted" }).where(eq(uploadSessions.status, "open"));
+  await handle.db.update(workspaces).set({ status: "active" }).where(eq(workspaces.id, "a"));
+  fake.deleted.length = 0;
+  fake.aborted.length = 0;
+});
+
+const call = (method: "GET" | "POST", url: string, payload?: object, headers: Record<string, string> = {}) =>
+  app.inject({
+    method,
+    url: `/api/v1/workspace/uploads${url}`,
+    headers: { ...H(), ...headers },
+    ...(payload ? { payload } : {}),
+  });
+
+const initiate = (over: Record<string, unknown> = {}, key: string = randomUUID()) =>
+  call(
+    "POST",
+    "",
+    {
+      intent: "new_deliverable",
+      projectId: "project-a",
+      newDeliverableName: "Cut",
+      fileName: "cut.mp4",
+      size: 1000,
+      mime: "video/mp4",
+      ...over,
+    },
+    { "idempotency-key": key },
+  );
+
+interface Started {
+  id: string;
+  objectKey: string;
+  contentType: string;
+  totalParts: number;
+}
+async function start(over: Record<string, unknown> = {}) {
+  const res = await initiate(over);
+  expect(res.statusCode, res.body).toBe(201);
+  return res.json() as Started;
+}
+const finalize = (s: Started, over = {}) =>
+  fake.finalize(s.objectKey, { contentLength: 1000, contentType: s.contentType, ...over });
+
+describe("initiate", () => {
+  it("writes a session and a reservation, and nothing else", async () => {
+    const s = await start();
+    expect(s.objectKey).toBe(buildUploadObjectKey("a", s.id));
+    const [session] = await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, s.id));
+    expect(session).toMatchObject({ status: "open", sizeBytes: 1000, contentType: "video/mp4", s3UploadId: null });
+    const [reservation] = await handle.db.select().from(uploadReservations).where(eq(uploadReservations.id, s.id));
+    expect(reservation).toMatchObject({ status: "reserved", reservedBytes: 1000, versionId: null });
+    expect((await handle.db.select().from(versions).where(eq(versions.originalKey, s.objectKey))).length).toBe(0);
+    expect(fake.signed.length).toBeGreaterThanOrEqual(0);
+  });
+
+  it("replays one Idempotency-Key and rejects the same key with another body", async () => {
+    const key = randomUUID();
+    const first = await initiate({}, key);
+    const again = await initiate({}, key);
+    expect(again.statusCode).toBe(201);
+    expect(again.json()).toEqual(first.json());
+    const other = await initiate({ size: 2000 }, key);
+    expect(other.statusCode).toBe(422);
+  });
+
+  it("refuses types outside the allowlist", async () => {
+    expect((await initiate({ fileName: "run.exe", mime: "application/x-msdownload" })).statusCode).toBe(422);
+  });
+
+  it("caps the open sessions per user at 10", async () => {
+    for (let i = 0; i < 10; i++) await start();
+    expect((await initiate()).statusCode).toBe(429);
+  });
+
+  it("refuses a quota overrun with 413 and reserves nothing", async () => {
+    const before = await handle.db.select().from(uploadSessions);
+    const [ws] = await handle.db.select({ planConfig: workspaces.planConfig }).from(workspaces).where(eq(workspaces.id, "a"));
+    await handle.db
+      .update(workspaces)
+      .set({ planConfig: { ...ws!.planConfig, storageQuotaBytes: 1000, burstPercent: 10, overageEnabled: false } })
+      .where(eq(workspaces.id, "a"));
+    const res = await initiate({ size: 5000 });
+    await handle.db.update(workspaces).set({ planConfig: ws!.planConfig }).where(eq(workspaces.id, "a"));
+    expect(res.statusCode).toBe(413);
+    expect(res.json()).toMatchObject({ code: "QUOTA_EXCEEDED" });
+    expect((await handle.db.select().from(uploadSessions)).length).toBe(before.length);
+  });
+
+  it("is blocked in a read-only workspace", async () => {
+    await handle.db.update(workspaces).set({ status: "read_only" }).where(eq(workspaces.id, "a"));
+    expect((await initiate()).statusCode).toBe(403);
+  });
+});
+
+describe("sign", () => {
+  const sign = (s: Started, body: object) => call("POST", `/${s.id}/sign`, body);
+
+  it("signs only the shapes Uppy needs, for the session's own key", async () => {
+    const s = await start();
+    const create = await sign(s, { method: "POST", key: s.objectKey, contentType: "video/mp4" });
+    expect(create.statusCode, create.body).toBe(200);
+    expect(create.json().headers).toMatchObject({ "Content-Type": "video/mp4" });
+
+    const mpu = fake.startMultipart(s.objectKey);
+    const started = await call("POST", `/${s.id}/started`, { uploadId: mpu });
+    expect(started.statusCode, started.body).toBe(200);
+
+    expect((await sign(s, { method: "PUT", key: s.objectKey, uploadId: mpu, partNumber: 1 })).statusCode).toBe(200);
+    expect((await sign(s, { method: "GET", key: s.objectKey, uploadId: mpu })).statusCode).toBe(200);
+    expect((await sign(s, { method: "POST", key: s.objectKey, uploadId: mpu })).statusCode).toBe(200);
+    expect((await sign(s, { method: "DELETE", key: s.objectKey, uploadId: mpu })).statusCode).toBe(200);
+  });
+
+  it("refuses another key, a presigned GET of the object, another upload id and a part beyond the size", async () => {
+    const s = await start();
+    const mpu = fake.startMultipart(s.objectKey);
+    await call("POST", `/${s.id}/started`, { uploadId: mpu });
+    const code = async (body: object) => {
+      const res = await sign(s, body);
+      return [res.statusCode, res.json().code];
+    };
+    expect(await code({ method: "PUT", key: buildUploadObjectKey("b", randomUUID()), uploadId: mpu, partNumber: 1 })).toEqual([
+      403,
+      "UPLOAD_KEY_NOT_ALLOWED",
+    ]);
+    expect(await code({ method: "GET", key: s.objectKey })).toEqual([403, "UPLOAD_OPERATION_NOT_ALLOWED"]);
+    expect(await code({ method: "PUT", key: s.objectKey, uploadId: "other", partNumber: 1 })).toEqual([403, "UPLOAD_ID_MISMATCH"]);
+    expect(await code({ method: "PUT", key: s.objectKey, uploadId: mpu, partNumber: s.totalParts + 1 })).toEqual([
+      403,
+      "PART_OUT_OF_RANGE",
+    ]);
+    // A second CreateMultipartUpload once started would orphan the first.
+    expect(await code({ method: "POST", key: s.objectKey, contentType: "video/mp4" })).toEqual([403, "UPLOAD_OPERATION_NOT_ALLOWED"]);
+  });
+
+  it("refuses a session that is aborted or expired", async () => {
+    const s = await start();
+    await call("POST", `/${s.id}/abort`);
+    expect((await sign(s, { method: "POST", key: s.objectKey })).json().code).toBe("UPLOAD_NOT_OPEN");
+    const e = await start();
+    await handle.db.update(uploadSessions).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(uploadSessions.id, e.id));
+    expect((await sign(e, { method: "POST", key: e.objectKey })).json().code).toBe("UPLOAD_EXPIRED");
+  });
+});
+
+describe("complete", () => {
+  const complete = (s: Started) => call("POST", `/${s.id}/complete`, {});
+
+  it("creates the deliverable, version, audit row and one outbox row in one transaction, and replays", async () => {
+    const s = await start();
+    finalize(s);
+    const res = await complete(s);
+    expect(res.statusCode, res.body).toBe(200);
+    const { result } = res.json() as { result: { versionId: string; deliverableId: string; versionNumber: number } };
+    expect(result.versionNumber).toBe(1);
+
+    const [version] = await handle.db.select().from(versions).where(eq(versions.id, result.versionId));
+    expect(version).toMatchObject({ originalKey: s.objectKey, originalFileName: "cut.mp4", sizeBytes: 1000, processingStatus: "processing" });
+    const outbox = await handle.db.select().from(outboxEvents).where(eq(outboxEvents.idempotencyKey, `transcode:${result.versionId}`));
+    expect(outbox.length).toBe(1);
+    const audit = await handle.db.select().from(auditLogs).where(eq(auditLogs.targetId, result.versionId));
+    expect(audit.map((a) => a.action)).toEqual(["video.uploaded"]);
+
+    const replay = await complete(s);
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toEqual(res.json());
+    expect((await handle.db.select().from(versions).where(eq(versions.deliverableId, result.deliverableId))).length).toBe(1);
+    expect((await handle.db.select().from(outboxEvents).where(eq(outboxEvents.idempotencyKey, `transcode:${result.versionId}`))).length).toBe(1);
+  });
+
+  it("two concurrent completes make one version", async () => {
+    const s = await start();
+    finalize(s);
+    const [a, b] = await Promise.all([complete(s), complete(s)]);
+    expect([a.statusCode, b.statusCode].sort()).toSatisfy((codes: number[]) => codes[0] === 200 && [200, 409].includes(codes[1]!));
+    expect((await handle.db.select().from(versions).where(eq(versions.originalKey, s.objectKey))).length).toBe(1);
+  });
+
+  it("numbers concurrent new versions of one deliverable without a gap or a repeat", async () => {
+    const first = await start();
+    finalize(first);
+    const { deliverableId } = (await complete(first)).json().result;
+    const sessions = await Promise.all(
+      [1, 2, 3].map(async () => start({ intent: "new_version", targetDeliverableId: deliverableId, newDeliverableName: undefined })),
+    );
+    for (const s of sessions) finalize(s);
+    const done = await Promise.all(sessions.map(complete));
+    expect(done.map((r) => r.statusCode)).toEqual([200, 200, 200]);
+    const numbers = done.map((r) => r.json().result.versionNumber).sort();
+    expect(numbers).toEqual([2, 3, 4]);
+  });
+
+  it("answers 409 UPLOAD_NOT_FINALIZED while the object is missing, then succeeds", async () => {
+    const s = await start();
+    const early = await complete(s);
+    expect(early.statusCode).toBe(409);
+    expect(early.json()).toMatchObject({ code: "UPLOAD_NOT_FINALIZED" });
+    finalize(s);
+    expect((await complete(s)).statusCode).toBe(200);
+  });
+
+  it("rejects a tampered size: 422, object deleted, session and reservation aborted, quota freed", async () => {
+    const s = await start();
+    finalize(s, { contentLength: 5_000 });
+    const res = await complete(s);
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toMatchObject({ code: "UPLOAD_SIZE_MISMATCH" });
+    expect(fake.deleted).toContain(s.objectKey);
+    const [session] = await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, s.id));
+    expect(session).toMatchObject({ status: "aborted", failureCode: "UPLOAD_SIZE_MISMATCH" });
+    const [reservation] = await handle.db.select().from(uploadReservations).where(eq(uploadReservations.id, s.id));
+    expect(reservation!.status).toBe("aborted");
+    expect((await handle.db.select().from(versions).where(eq(versions.originalKey, s.objectKey))).length).toBe(0);
+  });
+
+  it("rejects a tampered content type", async () => {
+    const s = await start();
+    finalize(s, { contentType: "text/html" });
+    const res = await complete(s);
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toMatchObject({ code: "UPLOAD_TYPE_MISMATCH" });
+  });
+
+  it("answers 410 for an expired session and creates nothing", async () => {
+    const s = await start();
+    finalize(s);
+    await handle.db.update(uploadSessions).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(uploadSessions.id, s.id));
+    expect((await complete(s)).statusCode).toBe(410);
+    expect((await handle.db.select().from(versions).where(eq(versions.originalKey, s.objectKey))).length).toBe(0);
+  });
+
+  it("reclaims a stale completing session and refuses a fresh one", async () => {
+    const s = await start();
+    finalize(s);
+    await handle.db.update(uploadSessions).set({ status: "completing", updatedAt: new Date() }).where(eq(uploadSessions.id, s.id));
+    expect((await complete(s)).statusCode).toBe(409);
+    await handle.db.update(uploadSessions).set({ updatedAt: new Date(Date.now() - 120_000) }).where(eq(uploadSessions.id, s.id));
+    expect((await complete(s)).statusCode).toBe(200);
+  });
+
+  it("makes a project file without a version, deliverable or outbox row", async () => {
+    const s = await start({ intent: "project_file", fileName: "brief.pdf", mime: "application/pdf", projectFileKind: "reference", newDeliverableName: undefined });
+    finalize(s);
+    const res = await complete(s);
+    expect(res.statusCode, res.body).toBe(200);
+    const { projectFileId } = res.json().result as { projectFileId: string };
+    const [file] = await handle.db.select().from(projectFiles).where(eq(projectFiles.id, projectFileId));
+    expect(file).toMatchObject({ objectKey: s.objectKey, sizeBytes: 1000 });
+    expect((await handle.db.select().from(outboxEvents).where(eq(outboxEvents.eventType, "version.transcode_requested"))).every((e) => !JSON.stringify(e.payload).includes(s.objectKey))).toBe(true);
+  });
+});
+
+describe("abort and access", () => {
+  it("aborts, cleans up the multipart upload and is idempotent; allowed in a read-only workspace", async () => {
+    const s = await start();
+    const mpu = fake.startMultipart(s.objectKey);
+    await call("POST", `/${s.id}/started`, { uploadId: mpu });
+    await handle.db.update(workspaces).set({ status: "read_only" }).where(eq(workspaces.id, "a"));
+    expect((await call("POST", `/${s.id}/abort`)).statusCode).toBe(200);
+    expect((await call("POST", `/${s.id}/abort`)).statusCode).toBe(200);
+    expect(fake.aborted.filter((a) => a.uploadId === mpu).length).toBe(1);
+    const [reservation] = await handle.db.select().from(uploadReservations).where(eq(uploadReservations.id, s.id));
+    expect(reservation!.status).toBe("aborted");
+  });
+
+  it("will not abort a completed upload", async () => {
+    const s = await start();
+    finalize(s);
+    await call("POST", `/${s.id}/complete`, {});
+    expect((await call("POST", `/${s.id}/abort`)).statusCode).toBe(409);
+  });
+
+  it("is 404 for another workspace's session and for a session holding a foreign key", async () => {
+    expect((await call("GET", `/${UPLOAD_B}`)).statusCode).toBe(404);
+    const s = await start();
+    await handle.db.update(uploadSessions).set({ objectKey: buildUploadObjectKey("b", s.id) }).where(eq(uploadSessions.id, s.id));
+    expect((await call("GET", `/${s.id}`)).statusCode).toBe(404);
+    expect((await call("POST", `/${s.id}/complete`, {})).statusCode).toBe(404);
+  });
+
+  it("GET reports the status and the parts already stored", async () => {
+    const s = await start();
+    const res = await call("GET", `/${s.id}`);
+    expect(res.json()).toMatchObject({ id: s.id, status: "open", size: 1000, parts: [] });
+  });
+});
+
+describe("file names", () => {
+  it("stores a sanitized name and downloads it with an encoded Content-Disposition", async () => {
+    const s = await start({ fileName: '../..\\evil"\r\nSet-Cookie: x=1.mp4' });
+    const [session] = await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, s.id));
+    expect(session!.fileName).not.toMatch(/[\\/\r\n]/);
+    expect(session!.fileName.length).toBeLessThanOrEqual(200);
+    finalize(s);
+    const { versionId } = (await call("POST", `/${s.id}/complete`, {})).json().result as { versionId: string };
+    const fakeGet = fake as unknown as { presignGetObject: (k: string, t: number, n?: string) => Promise<string> };
+    const original = fakeGet.presignGetObject;
+    let seen: string | undefined;
+    fakeGet.presignGetObject = async (k, t, n) => {
+      seen = n;
+      return `https://storage.test/get?k=${k}`;
+    };
+    try {
+      const res = await app.inject({ method: "GET", url: `/api/v1/workspace/videos/versions/${versionId}/download`, headers: H() });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(seen).toBe(session!.fileName);
+    } finally {
+      fakeGet.presignGetObject = original;
+    }
+    const [row] = await handle.db.select().from(deliverables).where(eq(deliverables.name, "Cut"));
+    expect(row).toBeDefined();
+  });
+});

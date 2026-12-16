@@ -7,7 +7,7 @@
 import { createAuth } from "@repo/auth";
 import type { InjectOptions } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { asOwnerA, handle, routes, snapshot, startHarnessWith, stopHarness } from "../test/fixtures.js";
+import { asOwnerA, handle, routes, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { requireRequestAuthz } from "./middleware/authz.js";
 
@@ -129,19 +129,25 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   // Videos, deliverables and uploads.
   [`GET ${WORKSPACE}/projects/:projectId/videos`]: { url: "/projects/project-a/videos" },
   [`GET ${WORKSPACE}/projects/:projectId/folders/download`]: { url: "/projects/project-a/folders/download" },
-  [`POST ${WORKSPACE}/videos/upload/initiate`]: {
-    url: "/videos/upload/initiate",
-    payload: { projectId: "project-a", title: "Cut", fileName: "cut.mp4", fileSizeBytes: 1 },
+  [`POST ${WORKSPACE}/uploads`]: {
+    url: "/uploads",
+    payload: {
+      intent: "new_deliverable",
+      projectId: "project-a",
+      newDeliverableName: "Cut",
+      fileName: "cut.mp4",
+      size: 1,
+      mime: "video/mp4",
+    },
   },
-  [`POST ${WORKSPACE}/videos/upload/:reservationId/parts`]: {
-    url: "/videos/upload/reservation-a/parts",
-    payload: { partNumbers: [1] },
+  [`POST ${WORKSPACE}/uploads/:id/sign`]: {
+    url: `/uploads/${UPLOAD_A}/sign`,
+    payload: { method: "POST", key: `workspaces/a/uploads/${UPLOAD_A}/original` },
   },
-  [`POST ${WORKSPACE}/videos/upload/:reservationId/complete`]: {
-    url: "/videos/upload/reservation-a/complete",
-    payload: { parts: [{ partNumber: 1, eTag: "etag" }] },
-  },
-  [`POST ${WORKSPACE}/videos/upload/:reservationId/abort`]: { url: "/videos/upload/reservation-a/abort" },
+  [`POST ${WORKSPACE}/uploads/:id/started`]: { url: `/uploads/${UPLOAD_A}/started`, payload: { uploadId: "mpu" } },
+  [`GET ${WORKSPACE}/uploads/:id`]: { url: `/uploads/${UPLOAD_A}` },
+  [`POST ${WORKSPACE}/uploads/:id/complete`]: { url: `/uploads/${UPLOAD_A}/complete`, payload: {} },
+  [`POST ${WORKSPACE}/uploads/:id/abort`]: { url: `/uploads/${UPLOAD_A}/abort` },
   [`PATCH ${WORKSPACE}/videos/assets/:assetId`]: { url: "/videos/assets/asset-a", payload: { title: "Taken" } },
   [`DELETE ${WORKSPACE}/videos/assets/:assetId`]: { url: "/videos/assets/asset-a" },
   [`POST ${WORKSPACE}/videos/assets/:assetId/archive`]: {

@@ -145,7 +145,7 @@ export interface UploadResult {
 /** `filename*` form (RFC 8187) next to an ASCII fallback, so a file name can never inject a header. */
 export function contentDisposition(fileName: string): string {
   const safe = sanitizeFileName(fileName);
-  const ascii = safe.replace(/[^\x20-\x7e]/g, "_").replace(/["\;%]/g, "_");
+  const ascii = safe.replace(/[^\x20-\x7e]/g, "_").replace(/["\\;%]/g, "_");
   const encoded = encodeURIComponent(safe).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }

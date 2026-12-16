@@ -748,7 +748,9 @@ export function createShareLinkRoutes(
           .where(eq(deliverables.id, version.deliverableId))
           .limit(1);
 
-        const safeFileName = `${asset!.name.replace(/[^a-zA-Z0-9._-]+/g, "-")}-v${version.versionNumber}.mp4`;
+        const safeFileName =
+          version.originalFileName ??
+          `${asset!.name.replace(/[^a-zA-Z0-9._-]+/g, "-")}-v${version.versionNumber}.mp4`;
         const downloadUrl = await deps.storage.presignGetObject(
           version.originalKey,
           900,
