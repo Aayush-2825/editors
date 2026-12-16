@@ -37,8 +37,10 @@ import {
   writtenByTransaction,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { markStaleEmailDeliveriesUnknown } from "@repo/db/outbox";
-import { eventRows, inboxOf, runEmail, runInbox } from "../test/consume.js";
+import { listReplayCandidates, markStaleEmailDeliveriesUnknown, reviveDeadEvents } from "@repo/db/outbox";
+import { EMAIL_QUEUE, INBOX_QUEUE, replayEvents, TRANSCODE_QUEUE, type ReplayQueue } from "@repo/events";
+import { parseConsumerEvent } from "@repo/events/consumers";
+import { consumerEventOf, eventRows, inboxOf, runEmail, runInbox } from "../test/consume.js";
 import { app, handle, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
 
 type Who =
@@ -1824,5 +1826,127 @@ describe("A8b: duplicate delivery", () => {
     expect(row.status).toBe("suppressed");
     expect((await inboxOf(handle, ids.pm2, "review_requested")).filter((n) => n.targetId === requestId)).toHaveLength(1);
     await handle.db.update(notificationPreferences).set({ emailApprovals: true }).where(eq(notificationPreferences.userId, ids.pm2));
+  });
+});
+
+describe("A8b: events:replay", () => {
+  const store = {
+    candidates: (query: Parameters<typeof listReplayCandidates>[1]) => listReplayCandidates(handle.db, query),
+    revive: (ids: readonly string[]) => reviveDeadEvents(handle.db, ids),
+  };
+  const EPOCH = new Date("2000-01-01T00:00:00Z");
+
+  /** A queue that remembers what was added; `states` pretends jobs already exist. */
+  function recordingQueue(states: Record<string, string> = {}) {
+    const added: { jobId: string; data: Record<string, unknown> }[] = [];
+    const retried: string[] = [];
+    const queue: ReplayQueue = {
+      getJob: async (id) =>
+        states[id]
+          ? { getState: async () => states[id]!, retry: async () => void retried.push(id), remove: async () => undefined }
+          : undefined,
+      add: async (_name, data, options) => void added.push({ jobId: options.jobId, data }),
+    };
+    return { queue, added, retried };
+  }
+  const replay = (queueName: string, processedBy: string | undefined, queue: ReplayQueue, extra: object = {}) =>
+    replayEvents({ store, queue, queueName, processedBy, from: EPOCH, workspaceId: "a", log: () => undefined, ...extra });
+
+  /** An approved request whose events the relay already marked published, before any consumer existed. */
+  async function approvedRequest() {
+    const w = await world();
+    const requestId = await open(w, "editor", { reviewers: [{ userId: ids.pm2 }] });
+    expect((await decide("pm2", requestId)).statusCode).toBe(201);
+    await handle.db.update(outboxEvents).set({ status: "published", publishedAt: new Date() }).where(eq(outboxEvents.aggregateId, requestId));
+    return requestId;
+  }
+
+  it("redelivers events whose job was lost; the consumer then does the work once, and a second replay finds nothing", async () => {
+    const requestId = await approvedRequest();
+    expect(await inboxOf(handle, ids.pm2, "review_requested").then((rows) => rows.filter((n) => n.targetId === requestId))).toHaveLength(0);
+    const mine = new Set((await eventRows(handle, [requestId])).map((row) => String(row.id)));
+
+    const first = recordingQueue();
+    const summary = await replay(INBOX_QUEUE, "inbox", first.queue);
+    const forThisRequest = first.added.filter((job) => mine.has(String(job.data.eventId)));
+    expect(forThisRequest.length).toBeGreaterThan(0);
+    expect(summary.readded).toBeGreaterThanOrEqual(forThisRequest.length);
+
+    // The jobs carry the envelope the consumer reads; run them as the worker would.
+    const { consumeInbox } = await import("@repo/events/consumers");
+    for (const job of forThisRequest) await consumeInbox({ db: handle.db }, parseConsumerEvent(job.data));
+    expect((await inboxOf(handle, ids.pm2, "review_requested")).filter((n) => n.targetId === requestId)).toHaveLength(1);
+
+    const second = recordingQueue();
+    await replay(INBOX_QUEUE, "inbox", second.queue);
+    expect(second.added.filter((job) => mine.has(String(job.data.eventId)))).toEqual([]);
+  });
+
+  it("retries a failed job and leaves a waiting one", async () => {
+    const requestId = await approvedRequest();
+    const [requested] = await eventRows(handle, [requestId], ["review.requested"]);
+    const [completed] = await eventRows(handle, [requestId], ["review.completed"]);
+    const f = recordingQueue({ [`evt-${requested!.id}`]: "failed", [`evt-${completed!.id}`]: "waiting" });
+    const summary = await replay(EMAIL_QUEUE, "email", f.queue);
+    expect(f.retried).toEqual([`evt-${requested!.id}`]);
+    expect(f.added.map((job) => job.jobId)).not.toContain(`evt-${completed!.id}`);
+    expect(summary.retried).toBe(1);
+    expect(summary.inFlight).toBe(1);
+  });
+
+  it("--dry-run only counts; --include-dead revives dead events for the relay", async () => {
+    const requestId = await approvedRequest();
+    const [requested] = await eventRows(handle, [requestId], ["review.requested"]);
+    await handle.db.update(outboxEvents).set({ status: "dead", lastError: "poison" }).where(eq(outboxEvents.id, requested!.id));
+    const readStatus = async () => (await handle.db.select().from(outboxEvents).where(eq(outboxEvents.id, requested!.id)))[0]!;
+
+    const withoutDead = await replay(INBOX_QUEUE, "inbox", recordingQueue().queue);
+    expect(withoutDead.revived).toBe(0);
+    expect((await readStatus()).status).toBe("dead");
+
+    const dry = recordingQueue();
+    const counted = await replay(INBOX_QUEUE, "inbox", dry.queue, { includeDead: true, dryRun: true });
+    expect(counted).toMatchObject({ dryRun: true, revived: 1 });
+    expect(dry.added).toEqual([]);
+    expect((await readStatus()).status).toBe("dead");
+
+    const applied = await replay(INBOX_QUEUE, "inbox", recordingQueue().queue, { includeDead: true });
+    expect(applied.revived).toBe(1);
+    expect(await readStatus()).toMatchObject({ status: "pending", attempts: 0, lastError: null });
+  });
+
+  it("skips migrated legacy rows with extra legacyId fields and unknown legacy types, without failing", async () => {
+    const versionId = generateId();
+    const payload = { workspaceId: "a", assetId: generateId(), versionId, originalObjectKey: "a/old.mp4", previewPrefix: `a/derived/${versionId}/` };
+    await handle.db.insert(outboxEvents).values([
+      {
+        workspaceId: "a", type: "version.transcode_requested", aggregateType: "version", aggregateId: versionId,
+        aggregateSeq: 0, payload: { ...payload, legacyId: "old-outbox-id", legacyIdempotencyKey: null },
+        status: "published", publishedAt: new Date(), occurredAt: new Date("2025-06-01T00:00:00Z"),
+      },
+      {
+        workspaceId: "a", type: "script.converted_to_project", aggregateType: "script", aggregateId: generateId(),
+        aggregateSeq: 0, payload: { scriptId: "s", legacyId: "old-2", legacyIdempotencyKey: "key" },
+        status: "published", publishedAt: new Date(), occurredAt: new Date("2025-06-01T00:00:00Z"),
+      },
+    ]);
+    const f = recordingQueue();
+    const summary = await replay(TRANSCODE_QUEUE, undefined, f.queue);
+    expect(summary.skippedLegacy).toBeGreaterThanOrEqual(1);
+    expect(summary.skippedPoison).toBe(0);
+    expect(f.added.map((job) => job.jobId)).not.toContain(versionId);
+  });
+
+  it("limits to a workspace and a window", async () => {
+    const requestId = await approvedRequest();
+    const none = recordingQueue();
+    const other = await replay(INBOX_QUEUE, "inbox", none.queue, { workspaceId: "b" });
+    expect(other.considered).toBe(0);
+    const future = await replay(INBOX_QUEUE, "inbox", none.queue, { from: new Date(Date.now() + 3600_000) });
+    expect(future.considered).toBe(0);
+    const past = await replay(INBOX_QUEUE, "inbox", none.queue, { from: EPOCH, to: new Date("2001-01-01") });
+    expect(past.considered).toBe(0);
+    expect(requestId).toBeDefined();
+    expect(consumerEventOf).toBeDefined();
   });
 });
