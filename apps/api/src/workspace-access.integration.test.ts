@@ -382,6 +382,7 @@ describe("chat and scripts stay inside the caller's projects", () => {
 
   it("refuses writes to a script the caller cannot open, as GET does", async () => {
     const { db } = handle;
+    const [owner] = await db.select({ id: users.id }).from(users).where(eq(users.email, "maya@starship.test"));
     await db.insert(scriptVersions).values({
       id: "version-other",
       workspaceId: "a",
@@ -394,7 +395,7 @@ describe("chat and scripts stay inside the caller's projects", () => {
       workspaceId: "a",
       scriptId: "script-other",
       blockId: "b1",
-      authorUserId: "user-a",
+      authorUserId: owner!.id,
       body: "Hello",
     });
     const base = "/scripts/script-other";
