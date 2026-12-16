@@ -14,13 +14,13 @@ import type {
   CreatePayoutRequestInput,
   CreateProjectInput,
   CreateTaskInput,
+  CreateUploadInput,
   CreateWorkflowStatusInput,
   CreateWorkspaceInput,
   CurrentActor,
   EmploymentType,
   GdprDeleteResult,
   GdprExportPayload,
-  InitiateVideoUploadInput,
   InvitationInput,
   InvitationStatus,
   LedgerEntryType,
@@ -32,6 +32,8 @@ import type {
   PuckDashboardLayout,
   ReviewPayoutRequestInput,
   RoleUpdateInput,
+  SignUploadRequest,
+  UploadResult,
   SetupFeeStatus,
   ShareLinkMode,
   ShareLinkScope,
@@ -54,6 +56,17 @@ import type {
 import { getApiBaseUrl } from "./auth-client";
 export { getApiBaseUrl };
 import { resolveHostContext } from "./tenant";
+
+/** What `POST /workspace/uploads` returns: the reservation Uppy then fills. */
+export interface UploadSession {
+  id: string;
+  intent: "new_version" | "new_deliverable" | "project_file";
+  objectKey: string;
+  contentType: string;
+  partSizeBytes: number;
+  totalParts: number;
+  expiresAt: string;
+}
 
 export class ApiClientError extends Error {
   status: number;
@@ -1043,60 +1056,33 @@ export const api = {
       `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/videos`,
       { workspaceSlug: slug },
     ),
-  initiateVideoUpload: (input: InitiateVideoUploadInput, slug?: string | null) =>
-    apiRequest<{
-      reservationId: string;
-      assetId: string;
-      versionId: string;
-      versionNumber: number;
-      uploadId: string;
-      objectKey: string;
-      chunkSizeBytes: number;
-      totalParts: number;
-    }>("/api/v1/workspace/videos/upload/initiate", {
+  // Upload sessions (A7a): initiate reserves, Uppy signs and uploads, complete verifies.
+  createUpload: (input: CreateUploadInput, idempotencyKey: string, slug?: string | null) =>
+    apiRequest<UploadSession>("/api/v1/workspace/uploads", {
       method: "POST",
       body: JSON.stringify(input),
+      headers: { "Idempotency-Key": idempotencyKey },
       workspaceSlug: slug,
     }),
-  presignUploadParts: (
-    reservationId: string,
-    partNumbers: number[],
-    slug?: string | null,
-  ) =>
-    apiRequest<{ parts: Array<{ partNumber: number; url: string }> }>(
-      `/api/v1/workspace/videos/upload/${encodeURIComponent(reservationId)}/parts`,
-      {
-        method: "POST",
-        body: JSON.stringify({ partNumbers }),
-        workspaceSlug: slug,
-      },
+  signUpload: (id: string, request: SignUploadRequest, slug?: string | null) =>
+    apiRequest<{ url: string; headers?: Record<string, string> }>(
+      `/api/v1/workspace/uploads/${encodeURIComponent(id)}/sign`,
+      { method: "POST", body: JSON.stringify(request), workspaceSlug: slug },
     ),
-  completeVideoUpload: (
-    reservationId: string,
-    parts: Array<{ partNumber: number; eTag: string }>,
-    slug?: string | null,
-  ) =>
-    apiRequest<{
-      completed: boolean;
-      assetId: string;
-      versionId: string;
-      actualBytes: number;
-      transcodeStatus: VideoTranscodeStatus;
-    }>(
-      `/api/v1/workspace/videos/upload/${encodeURIComponent(reservationId)}/complete`,
-      {
-        method: "POST",
-        body: JSON.stringify({ parts }),
-        workspaceSlug: slug,
-      },
+  markUploadStarted: (id: string, uploadId: string, slug?: string | null) =>
+    apiRequest<{ id: string; uploadId: string }>(
+      `/api/v1/workspace/uploads/${encodeURIComponent(id)}/started`,
+      { method: "POST", body: JSON.stringify({ uploadId }), workspaceSlug: slug },
     ),
-  abortVideoUpload: (reservationId: string, slug?: string | null) =>
-    apiRequest<{ aborted: boolean }>(
-      `/api/v1/workspace/videos/upload/${encodeURIComponent(reservationId)}/abort`,
-      {
-        method: "POST",
-        workspaceSlug: slug,
-      },
+  completeUpload: (id: string, slug?: string | null) =>
+    apiRequest<{ status: "completed"; actualBytes: number; result: UploadResult }>(
+      `/api/v1/workspace/uploads/${encodeURIComponent(id)}/complete`,
+      { method: "POST", body: JSON.stringify({}), workspaceSlug: slug },
+    ),
+  abortUpload: (id: string, slug?: string | null) =>
+    apiRequest<{ id: string; status: "aborted" }>(
+      `/api/v1/workspace/uploads/${encodeURIComponent(id)}/abort`,
+      { method: "POST", workspaceSlug: slug },
     ),
   toggleVideoVisibility: (
     versionId: string,

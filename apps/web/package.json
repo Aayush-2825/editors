@@ -22,6 +22,8 @@
     "@repo/shared": "workspace:*",
     "@repo/ui": "workspace:*",
     "@tanstack/react-query": "^5.108.4",
+    "@uppy/aws-s3": "^6.4.0",
+    "@uppy/core": "^6.4.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "hls.js": "^1.7.4",
