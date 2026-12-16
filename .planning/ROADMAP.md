@@ -79,6 +79,11 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 - Later: `Idempotency-Key` on `POST /share-links`. A replayed 201 would have to store the raw token in `idempotency_keys`, and only its hash is kept at rest; needs a derived-token design first (A6 made the create atomic with its audit row instead).
 - Later: `Idempotency-Key` on comment create (approved in A6 Q7, not built). The response differs for staff, clients and guests and is composed after the transaction, so the stored replay body needs a per-audience projection inside the transaction. The frame range check (422 FRAME_OUT_OF_RANGE) did ship.
 - A7: upload complete idempotency (a retried complete after a crash between commit and enqueue), and the post-commit transcode enqueue: a crash after the commit leaves a `processing` version nothing will encode. Needs an outbox-backed enqueue.
+- A7 also (deferred from the A6 re-review of PR #37; the lock order of ARCHITECTURE §6.6 applies to all of these):
+  - upload/initiate: re-check delivered or archived under the lock, and the storage call made under the deliverable lock
+  - upload/complete: reads before the transaction; unconditional reservation update; same-reservation concurrent test; returns ready when skipped
+  - abort: reads versions unlocked
+  - worker `startProcessing`: unlocked read
 - B6: re-check the share link (status, expiry, `can_approve`) inside the decide transaction, not only before it; today a link revoked between `authorize` and the commit still lets a guest decision through once guests can decide.
 - Note only: the idempotency claim expires after 60s, so a command slower than that can run twice under one key; and two worker retries of one transcode can overwrite the same S3 preview objects (identical bytes, so harmless today).
 - Later: deactivate and anonymise users who hold review decisions instead of hard-deleting them (`review_request_reviewers.user_id` is NO ACTION).
