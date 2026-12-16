@@ -10,6 +10,10 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./dist/index.js"
+    },
+    "./consumers": {
+      "types": "./src/consumers/index.ts",
+      "default": "./dist/consumers/index.js"
     }
   },
   "scripts": {
@@ -20,6 +24,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@repo/authz": "workspace:*",
+    "@repo/db": "workspace:*",
     "@repo/shared": "workspace:*",
     "zod": "^4.6.7"
   },

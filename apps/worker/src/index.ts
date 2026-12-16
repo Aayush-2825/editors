@@ -11,6 +11,12 @@ import { createWorkerHealthServer } from "./health.js";
 import { createUploadJanitorWorker, scheduleUploadJanitor } from "./uploads/upload-janitor.js";
 import { startWorkerOutboxRelay, TRANSCODE_QUEUE, watchOutbox } from "./outbox-relay.js";
 import { createVideoTranscodeWorker, VIDEO_TRANSCODE_QUEUE_NAME } from "./video/video-worker.js";
+import {
+  createConsumerQueues,
+  createConsumerWorkers,
+  createEmailDeliver,
+} from "./consumers/consumer-workers.js";
+import { createEmailReconcileWorker, scheduleEmailReconcile } from "./consumers/email-reconcile.js";
 import { Queue } from "bullmq";
 
 export interface WorkerJobPreview {
@@ -130,9 +136,37 @@ const transcodeQueue = new Queue(VIDEO_TRANSCODE_QUEUE_NAME, {
     removeOnFail: 500,
   },
 });
+const consumerQueues = createConsumerQueues(redis);
+const consumerWorkers = createConsumerWorkers({
+  connection: redis,
+  db: dbHandle.db,
+  redis,
+  deliver: createEmailDeliver({
+    db: dbHandle.db,
+    transport: mailTransport,
+    fromAddress: env.emailFrom,
+    appUrl: env.appUrl,
+    rootDomain: env.rootDomain,
+  }),
+});
+for (const worker of consumerWorkers) {
+  worker.on("failed", (job, err) => {
+    // BullMQ keeps the failed job; `pnpm events:replay` re-runs it once fixed.
+    if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
+      console.error(`[alert] [worker] ${worker.name} consumer gave up on ${job.id ?? "unknown"}: ${err.message}`);
+    } else {
+      console.error(`[worker] ${worker.name} consumer job ${job?.id ?? "unknown"} failed: ${err.message}`);
+    }
+  });
+  worker.on("error", (err) => console.error(`[worker] BullMQ ${worker.name} consumer error:`, err.message));
+}
+const emailReconcileWorker = createEmailReconcileWorker({ connection: redis, db: dbHandle.db });
+void scheduleEmailReconcile(redis).catch((err: unknown) => {
+  console.error("[worker] Could not schedule the email reconciliation:", err instanceof Error ? err.message : String(err));
+});
 const outboxRelay = startWorkerOutboxRelay({
   db: dbHandle.db,
-  queues: { [TRANSCODE_QUEUE]: transcodeQueue },
+  queues: { [TRANSCODE_QUEUE]: transcodeQueue, ...consumerQueues },
 });
 const outboxWatch = watchOutbox(dbHandle.db);
 
@@ -198,6 +232,9 @@ async function shutdown(signal: string): Promise<void> {
     await outboxRelay.stop();
     outboxWatch.stop();
     await transcodeQueue.close();
+    await Promise.all(Object.values(consumerQueues).map((queue) => queue.close()));
+    await Promise.all(consumerWorkers.map((worker) => worker.close()));
+    await emailReconcileWorker.close();
     await janitorWorker.close();
     await videoWorker.close();
     await digestWorker.close();
