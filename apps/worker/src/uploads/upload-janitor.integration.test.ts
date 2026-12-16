@@ -1,0 +1,132 @@
+import {
+  createTestDatabase,
+  eq,
+  projects,
+  uploadReservations,
+  uploadSessions,
+  users,
+  workspaces,
+  auditLogs,
+  type DbClientHandle,
+  type TestDatabase,
+} from "@repo/db/testing";
+import { buildUploadObjectKey } from "@repo/storage";
+import { createFakeStorage } from "@repo/storage/testing";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { runUploadJanitor } from "./upload-janitor.js";
+
+let database: TestDatabase;
+let handle: DbClientHandle;
+const HOUR = 3_600_000;
+const sid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+async function session(n: number, over: Partial<typeof uploadSessions.$inferInsert> = {}, ws = "a") {
+  const id = sid(n);
+  const objectKey = buildUploadObjectKey(ws, id);
+  await handle.db.insert(uploadReservations).values({
+    id,
+    workspaceId: ws,
+    createdById: "u1",
+    objectKey,
+    reservedBytes: 10,
+    expiresAt: new Date(Date.now() - HOUR),
+  });
+  await handle.db.insert(uploadSessions).values({
+    id,
+    workspaceId: ws,
+    userId: "u1",
+    intent: "new_deliverable",
+    newDeliverableName: "Cut",
+    projectId: `p-${ws}`,
+    objectKey,
+    sizeBytes: 10,
+    reservationId: id,
+    fileName: "cut.mp4",
+    contentType: "video/mp4",
+    partSizeBytes: 33_554_432,
+    expiresAt: new Date(Date.now() - HOUR),
+    ...over,
+  });
+  return { id, objectKey };
+}
+
+beforeAll(async () => {
+  database = await createTestDatabase("janitor");
+  handle = database.runtime;
+  await handle.db.insert(users).values({ id: "u1", name: "Maya", email: "maya@starship.test" });
+  for (const ws of ["a", "b"]) {
+    await handle.db.insert(workspaces).values({ id: ws, name: `Studio ${ws}`, slug: `studio-${ws}` });
+    await handle.db.insert(projects).values({ id: `p-${ws}`, workspaceId: ws, name: "Film" });
+  }
+}, 60_000);
+afterAll(async () => {
+  await database?.drop();
+});
+
+describe("upload janitor", () => {
+  it("expires an abandoned session, frees its reservation, audits it, and removes its storage; a second run does nothing", async () => {
+    const storage = createFakeStorage();
+    const { id, objectKey } = await session(1, { s3UploadId: "mpu-1" });
+    storage.finalize(objectKey, { contentLength: 10 });
+    storage.startMultipart(objectKey, "mpu-1");
+    const fresh = await session(2, { expiresAt: new Date(Date.now() + HOUR) });
+
+    const first = await runUploadJanitor(handle.db, storage);
+    expect(first).toMatchObject({ expired: 1, failed: 0 });
+    const [row] = await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, id));
+    expect(row).toMatchObject({ status: "expired" });
+    expect(row!.storageCleanedAt).not.toBeNull();
+    const [reservation] = await handle.db.select().from(uploadReservations).where(eq(uploadReservations.id, id));
+    expect(reservation!.status).toBe("expired");
+    expect(storage.deleted).toEqual([objectKey]);
+    expect(storage.aborted.map((a) => a.uploadId)).toEqual(["mpu-1"]);
+    const audit = await handle.db.select().from(auditLogs).where(eq(auditLogs.targetId, id));
+    expect(audit.map((a) => [a.action, a.actorUserId])).toEqual([["upload.expired", null]]);
+    const [still] = await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, fresh.id));
+    expect(still!.status).toBe("open");
+
+    expect(await runUploadJanitor(handle.db, storage)).toEqual({ expired: 0, cleaned: 0, failed: 0 });
+    expect(storage.deleted).toEqual([objectKey]);
+  });
+
+  it("retries storage cleanup for an aborted session whose cleanup failed", async () => {
+    const storage = createFakeStorage();
+    const { id, objectKey } = await session(3, { status: "aborted" });
+    storage.finalize(objectKey, { contentLength: 10 });
+    const real = storage.deleteObjects;
+    storage.deleteObjects = async () => {
+      throw new Error("storage down");
+    };
+    expect(await runUploadJanitor(handle.db, storage)).toMatchObject({ failed: 1, cleaned: 0 });
+    const [pending] = await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, id));
+    expect(pending!.storageCleanedAt).toBeNull();
+
+    storage.deleteObjects = real;
+    expect(await runUploadJanitor(handle.db, storage)).toMatchObject({ cleaned: 1, failed: 0 });
+    expect(storage.deleted).toEqual([objectKey]);
+  });
+
+  it("never touches a key outside the session's own prefix, even if the row holds one", async () => {
+    const storage = createFakeStorage();
+    const victim = buildUploadObjectKey("b", sid(99));
+    storage.finalize(victim, { contentLength: 10 });
+    const { id } = await session(4, { status: "aborted", objectKey: victim });
+    const result = await runUploadJanitor(handle.db, storage);
+    expect(result.failed).toBe(1);
+    expect(storage.deleted).toEqual([]);
+    expect(storage.aborted).toEqual([]);
+    expect(storage.objects.has(victim)).toBe(true);
+    const [row] = await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, id));
+    expect(row!.storageCleanedAt).toBeNull();
+    // Park it so later tests are not affected.
+    await handle.db.update(uploadSessions).set({ storageCleanedAt: new Date() }).where(eq(uploadSessions.id, id));
+  });
+
+  it("does not expire a session a complete finished first", async () => {
+    const storage = createFakeStorage();
+    const { id } = await session(5, { status: "completed" });
+    expect(await runUploadJanitor(handle.db, storage)).toMatchObject({ expired: 0 });
+    const [row] = await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, id));
+    expect(row!.status).toBe("completed");
+  });
+});
