@@ -27,6 +27,7 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { lockMemberRows } from "../commands/member-locks.js";
 import { reviewSeats } from "../commands/reviews.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { toAssetWire } from "../lib/media-wire.js";
@@ -363,6 +364,11 @@ export function createProjectFolderRoutes(
         );
 
         await repo.transaction(async (tx) => {
+          // Lock order (§6.6): the member row before any assignment is deleted.
+          const [locked] = await lockMemberRows(tx, [member.id]);
+          if (!locked || locked.role === "client_reviewer") {
+            throw new ApiHttpError(409, "MEMBER_CHANGED", "This member changed while you were editing. Reload and try again.");
+          }
           if (request.body.assigned) {
             const [existing] = await tx
               .select({ id: projectMemberAssignments.id })
@@ -456,6 +462,11 @@ export function createProjectFolderRoutes(
 
         const clientId: string = member.clientId;
         await repo.transaction(async (tx) => {
+          // Lock order (§6.6): the member row before any grant is deleted.
+          const [locked] = await lockMemberRows(tx, [member.id]);
+          if (!locked || locked.role !== "client_reviewer" || locked.clientId !== clientId) {
+            throw new ApiHttpError(409, "MEMBER_CHANGED", "This member changed while you were editing. Reload and try again.");
+          }
           if (request.body.granted) {
             const [existing] = await tx
               .select({ id: clientProjectAccess.id })

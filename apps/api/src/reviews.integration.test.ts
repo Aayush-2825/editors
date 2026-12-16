@@ -15,6 +15,7 @@ import {
   eq,
   generateId,
   inArray,
+  projectMemberAssignments,
   projects,
   reviewDecisions,
   reviewRequestReviewers,
@@ -28,9 +29,10 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, handle, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
 
-type Who = "owner" | "pm" | "pm2" | "editor" | "editor2" | "writer" | "client" | "client2" | "gone" | "gone2";
+type Who = "owner" | "owner2" | "pm" | "pm2" | "editor" | "editor2" | "writer" | "client" | "client2" | "gone" | "gone2";
 
 const PEOPLE = {
+  owner2: "agency_owner",
   pm: "project_manager",
   pm2: "project_manager",
   editor: "editor",
@@ -468,9 +470,9 @@ describe("cancel and amend", () => {
     const w = await world();
     const requestId = await open(w, "editor", { reviewers: [{ userId: ids.pm }] });
     const row = await requestRow(requestId);
-    expect((await as("pm2", "POST", `/review-requests/${requestId}/cancel`, { expectedRowVersion: row.rowVersion + 3 }, null)).statusCode).toBe(409);
-    expect((await as("client", "POST", `/review-requests/${requestId}/cancel`, { expectedRowVersion: row.rowVersion }, null)).statusCode).toBe(404);
-    expect((await as("writer", "POST", `/review-requests/${requestId}/cancel`, { expectedRowVersion: row.rowVersion }, null)).statusCode).toBe(404);
+    expect((await as("pm2", "POST", `/review-requests/${requestId}/cancel`, { expectedRowVersion: row.rowVersion + 3 }, null)).json().code).toBe("STALE_RESOURCE");
+    expect((await as("client", "POST", `/review-requests/${requestId}/cancel`, { expectedRowVersion: row.rowVersion }, null)).json().code).toBe("NOT_FOUND");
+    expect((await as("writer", "POST", `/review-requests/${requestId}/cancel`, { expectedRowVersion: row.rowVersion }, null)).json().code).toBe("NOT_FOUND");
     const done = await as("editor", "POST", `/review-requests/${requestId}/cancel`, { expectedRowVersion: row.rowVersion }, null);
     expect(done.statusCode, done.body).toBe(200);
     expect(json(done)).toMatchObject({
@@ -504,8 +506,10 @@ describe("cancel and amend", () => {
 
     const bad = await patch("pm", { add: [{ userId: ids.editor }], expectedRowVersion: await rv() });
     expect([bad.statusCode, json(bad).code]).toEqual([422, "REVIEWER_NOT_ELIGIBLE"]);
-    expect((await patch("pm", { add: [{ userId: ids.pm2 }], expectedRowVersion: await rv() })).statusCode).toBe(422);
-    expect((await patch("pm", { remove: ["x"], expectedRowVersion: (await rv()) + 9 })).statusCode).toBe(409);
+    const duplicate = await patch("pm", { add: [{ userId: ids.pm2 }], expectedRowVersion: await rv() });
+    expect([duplicate.statusCode, json(duplicate).code]).toEqual([422, "REVIEWER_NOT_ELIGIBLE"]);
+    const stale = await patch("pm", { remove: ["x"], expectedRowVersion: (await rv()) + 9 });
+    expect([stale.statusCode, json(stale).code]).toEqual([409, "STALE_RESOURCE"]);
 
     expect((await decide("pm2", requestId)).statusCode).toBe(201);
     const seats = await handle.db.select().from(reviewRequestReviewers).where(eq(reviewRequestReviewers.requestId, requestId));
@@ -931,7 +935,7 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
     const asked = await askReview(pair.first.versionId, ["gone"]);
     // The first deliverable already has an open request, so the version cannot open another;
     // use a fresh version for the request and the second request for the amend.
-    expect(asked.statusCode).toBe(409);
+    expect([asked.statusCode, json(asked).code]).toEqual([409, "INVALID_TRANSITION"]);
     const fresh = await world();
     const requested = await askReview(fresh.versionId, ["gone"]);
     expect([requested.statusCode, json(requested).code]).toEqual([422, "REVIEWER_NOT_ELIGIBLE"]);
@@ -996,6 +1000,143 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
       await client.query("ROLLBACK").catch(() => undefined);
       client.release();
     }
+  });
+
+
+  /** A route that removes access must wait for the member row, as request review does by holding it FOR SHARE. */
+  async function waitsOnMemberRow(memberId: string, table: "client_project_access" | "project_member_assignments", run: () => Promise<{ statusCode: number; body: string }>) {
+    const client = await handle.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT id FROM workspace_members WHERE id = $1 FOR SHARE", [memberId]);
+      const { state, done } = settle(run());
+      await pause(600);
+      expect(state.settled, "the route must wait on the member row").toBe(false);
+      // It must not have deleted anything yet: a deleted row would still be locked by it.
+      const probe = await client.query(`SELECT id FROM ${table} WHERE member_id = $1 FOR UPDATE NOWAIT`, [memberId]).then(
+        (result) => result.rowCount,
+        (error: Error) => error.message,
+      );
+      expect(probe, "the route took a grant or assignment row before the member row").toEqual(expect.any(Number));
+      expect(probe, "the probe needs rows to be meaningful").toBeGreaterThan(0);
+      await client.query("COMMIT");
+      const response = await done;
+      expect(response.statusCode, response.body).toBe(200);
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+      client.release();
+    }
+  }
+
+  async function projectWithGrant(options: { approvedVersion?: boolean } = {}) {
+    const projectId = generateId();
+    await handle.db.insert(projects).values({ id: projectId, workspaceId: "a", name: `Race ${projectId.slice(0, 6)}`, clientId: "client-a" });
+    await handle.db.insert(clientProjectAccess).values({ id: generateId(), workspaceId: "a", clientId: "client-a", memberId: "m-client2", projectId });
+    await handle.db.insert(projectMemberAssignments).values({ id: generateId(), workspaceId: "a", projectId, memberId: "m-pm" });
+    const deliverableId = generateId();
+    const versionId = generateId();
+    await handle.db.insert(deliverables).values({ id: deliverableId, workspaceId: "a", projectId, name: "Race", createdById: ids.editor });
+    await handle.db.insert(versions).values({
+      id: versionId, workspaceId: "a", deliverableId, versionNumber: 1, originalKey: "a/race.mp4",
+      uploadedBy: ids.editor, processingStatus: "ready", reviewStatus: options.approvedVersion === false ? "draft" : "internal_approved",
+    });
+    await handle.db.update(deliverables).set({ currentVersionId: versionId }).where(eq(deliverables.id, deliverableId));
+    return { projectId, versionId };
+  }
+
+  const askClient = async (versionId: string) =>
+    as("owner", "POST", `/videos/versions/${versionId}/review-requests`, {
+      stage: "client",
+      reviewers: [{ userId: ids.client2 }],
+      expectedRowVersion: (await versionRow(versionId)).rowVersion,
+    });
+
+  it("PUT /members/:id/client-access locks the member row before deleting grants", async () => {
+    await projectWithGrant();
+    await waitsOnMemberRow("m-client2", "client_project_access", () => as("owner", "PUT", "/members/m-client2/client-access", { projectIds: [] }, null));
+  });
+
+  it("PUT /projects/:id/client-access (granted false) locks the member row before deleting the grant", async () => {
+    const { projectId } = await projectWithGrant();
+    await waitsOnMemberRow("m-client2", "client_project_access", () => as("owner", "PUT", `/projects/${projectId}/client-access`, { memberId: "m-client2", granted: false }, null));
+  });
+
+  it("PUT /projects/:id/member-assignments (assigned false) locks the member row before deleting the assignment", async () => {
+    const { projectId } = await projectWithGrant();
+    await waitsOnMemberRow("m-pm", "project_member_assignments", () => as("owner", "PUT", `/projects/${projectId}/member-assignments`, { memberId: "m-pm", assigned: false }, null));
+  });
+
+  it("DELETE /projects/:id locks the members holding grants or assignments before the project", async () => {
+    const { projectId } = await projectWithGrant({ approvedVersion: false });
+    await waitsOnMemberRow("m-client2", "client_project_access", () => as("owner", "DELETE", `/projects/${projectId}`, undefined, null));
+  });
+
+  it("DELETE /projects/:id racing request review on a project with grants never deadlocks, looped", { timeout: 60_000 }, async () => {
+    for (let round = 0; round < 6; round++) {
+      const { projectId, versionId } = await projectWithGrant();
+      const [deleted, asked] = await Promise.all([as("owner", "DELETE", `/projects/${projectId}`, undefined, null), askClient(versionId)]);
+      if (deleted.statusCode === 200) {
+        expect([asked.statusCode, json(asked).code], asked.body).toEqual([404, "NOT_FOUND"]);
+        expect(await handle.db.select().from(projects).where(eq(projects.id, projectId))).toHaveLength(0);
+      } else {
+        // A request that opened first is permanent history: the project is kept.
+        expect([deleted.statusCode, asked.statusCode], `${deleted.body} ${asked.body}`).toEqual([409, 201]);
+        expect(await handle.db.select().from(projects).where(eq(projects.id, projectId))).toHaveLength(1);
+      }
+    }
+  });
+
+  it("PUT /members/:id/client-access racing request review never deadlocks and leaves no live seat, looped", { timeout: 60_000 }, async () => {
+    for (let round = 0; round < 6; round++) {
+      const { versionId } = await projectWithGrant();
+      const [put, asked] = await Promise.all([
+        as("owner", "PUT", "/members/m-client2/client-access", { projectIds: [] }, null),
+        askClient(versionId),
+      ]);
+      expect(put.statusCode, put.body).toBe(200);
+      if (asked.statusCode === 201) expect(await seatState(json(asked).reviewRequest.id, "client2")).toBe("ineligible");
+      else expect([asked.statusCode, json(asked).code], asked.body).toEqual([422, "REVIEWER_NOT_ELIGIBLE"]);
+    }
+  });
+
+  describe("the last owner", () => {
+    const mayaMemberId = async () =>
+      (await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.userId, ids.owner)))[0]!.id;
+    const ownerCount = async () =>
+      (await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.role, "agency_owner"))).filter((row) => row.workspaceId === "a").length;
+
+    it("two owners demoting each other: exactly one succeeds", { timeout: 60_000 }, async () => {
+      const maya = await mayaMemberId();
+      for (let round = 0; round < 5; round++) {
+        const results = await Promise.all([
+          as("owner", "PATCH", "/members/m-owner2/role", { role: "project_manager" }, null),
+          as("owner2", "PATCH", `/members/${maya}/role`, { role: "project_manager" }, null),
+        ]);
+        await handle.db.update(workspaceMembers).set({ role: "agency_owner" }).where(inArray(workspaceMembers.id, [maya, "m-owner2"]));
+        expect(results.filter((r) => r.statusCode === 200), results.map((r) => r.body).join(" ")).toHaveLength(1);
+        const loser = results.find((r) => r.statusCode !== 200)!;
+        expect([loser.statusCode, json(loser).code]).toEqual([409, "LAST_OWNER_PROTECTED"]);
+      }
+    });
+
+    it("two owners removing each other: exactly one succeeds", { timeout: 60_000 }, async () => {
+      const maya = await mayaMemberId();
+      for (let round = 0; round < 5; round++) {
+        const rows = await handle.db.select().from(workspaceMembers).where(inArray(workspaceMembers.id, [maya, "m-owner2"]));
+        const results = await Promise.all([
+          as("owner", "DELETE", "/members/m-owner2", undefined, null),
+          as("owner2", "DELETE", `/members/${maya}`, undefined, null),
+        ]);
+        const left = await ownerCount();
+        const present = await handle.db.select().from(workspaceMembers).where(inArray(workspaceMembers.id, [maya, "m-owner2"]));
+        const missing = rows.filter((row) => !present.some((p) => p.id === row.id));
+        if (missing.length > 0) await handle.db.insert(workspaceMembers).values(missing);
+        expect(results.filter((r) => r.statusCode === 200), results.map((r) => r.body).join(" ")).toHaveLength(1);
+        expect(left).toBe(1);
+        const loser = results.find((r) => r.statusCode !== 200)!;
+        expect([loser.statusCode, json(loser).code]).toEqual([409, "LAST_OWNER_PROTECTED"]);
+      }
+    });
   });
 
   it("DELETE /tasks/:id locks the task's deliverables before the task: no deadlock with a review command", async () => {

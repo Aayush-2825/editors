@@ -83,7 +83,9 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
   - upload/initiate: re-check delivered or archived under the lock, and the storage call made under the deliverable lock
   - upload/complete: reads before the transaction; unconditional reservation update; same-reservation concurrent test; returns ready when skipped
   - abort: reads versions unlocked
-  - worker `startProcessing`: unlocked read
+  - worker `startProcessing`: unlocked read; race with a concurrent mark-ready or delete
+- B-phase hardening: unlocked reads in `deleteDeliverable`, `tasks.transition` and the same-status `PATCH /tasks/:id`; take them under the §6.6 lock order and re-validate after locking.
+- Later (expiry job): a request whose only seats are guests stays open after its share link is revoked or expires; the job must close or flag it, since no member change reconciles guest seats.
 - B6: re-check the share link (status, expiry, `can_approve`) inside the decide transaction, not only before it; today a link revoked between `authorize` and the commit still lets a guest decision through once guests can decide.
 - Note only: the idempotency claim expires after 60s, so a command slower than that can run twice under one key; and two worker retries of one transcode can overwrite the same S3 preview objects (identical bytes, so harmless today).
 - Later: deactivate and anonymise users who hold review decisions instead of hard-deleting them (`review_request_reviewers.user_id` is NO ACTION).

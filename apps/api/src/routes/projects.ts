@@ -7,6 +7,7 @@ import {
   editorLedgerEntries,
   eq,
   generateId,
+  clientProjectAccess,
   inArray,
   projectMemberAssignments,
   projects,
@@ -25,6 +26,7 @@ import { createProjectSchema, updateProjectSchema } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { lockMemberRows } from "../commands/member-locks.js";
 import { reviewSeats } from "../commands/reviews.js";
 import { ApiHttpError, isForeignKeyViolation } from "../lib/errors.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
@@ -418,7 +420,13 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         // holds off an approval until the delete is done.
         const deleted = await repo
           .transaction(async (tx) => {
-            // Lock order (§6.6): project, then deliverables, then tasks.
+            // Lock order (§6.6): the members holding a grant or assignment here (the delete
+            // cascades to those rows), then project, deliverables, tasks.
+            const holders = await Promise.all([
+              tx.select({ id: clientProjectAccess.memberId }).from(clientProjectAccess).where(eq(clientProjectAccess.projectId, request.params.projectId)),
+              tx.select({ id: projectMemberAssignments.memberId }).from(projectMemberAssignments).where(eq(projectMemberAssignments.projectId, request.params.projectId)),
+            ]);
+            await lockMemberRows(tx, holders.flat().map((row) => row.id));
             await tx
               .select({ id: projects.id })
               .from(projects)
