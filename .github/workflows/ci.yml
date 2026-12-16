@@ -127,7 +127,7 @@ jobs:
         run: >-
           pnpm turbo run build
           --filter=@repo/db... --filter=@repo/domain... --filter=@repo/authz...
-          --filter=@repo/auth... --filter=@repo/shared... --filter=@repo/api^...
+          --filter=@repo/auth... --filter=@repo/shared... --filter=@repo/api...
 
       - name: Create the database roles
         run: pnpm --filter @repo/db db:roles
@@ -139,8 +139,192 @@ jobs:
       - name: Unit tests
         run: >-
           pnpm --filter @repo/db --filter @repo/domain --filter @repo/authz
-          --filter @repo/auth --filter @repo/shared --filter @repo/eslint-config test
+          --filter @repo/auth --filter @repo/shared --filter @repo/storage
+          --filter @repo/commands --filter @repo/eslint-config test
 
-      # Worker (needs Mailpit), web and realtime tests are not run here yet.
       - name: API integration tests
         run: pnpm --filter @repo/api test
+
+  web:
+    name: Web Build & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Version comes from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Cache Turborepo
+        uses: actions/cache@v4
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-web-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-turbo-web-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-
+            ${{ runner.os }}-turbo-
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build web app
+        run: pnpm turbo run build --filter=@repo/web...
+
+      - name: Web and UI tests
+        run: pnpm --filter @repo/web --filter @repo/ui --filter @repo/auth-client test
+
+  realtime:
+    name: Realtime Build & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      REDIS_URL: redis://127.0.0.1:6379
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Version comes from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Cache Turborepo
+        uses: actions/cache@v4
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-realtime-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-turbo-realtime-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-
+            ${{ runner.os }}-turbo-
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build realtime service
+        run: pnpm turbo run build --filter=@repo/realtime...
+
+      - name: Realtime tests
+        run: pnpm --filter @repo/realtime test
+
+  worker:
+    name: Worker Build & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: agency_workspace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d agency_workspace"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      mailpit:
+        image: axllent/mailpit:latest
+        env:
+          MP_ALLOW_INTERNAL_HTTP_REQUESTS: "true"
+        ports:
+          - 1025:1025
+          - 8025:8025
+        options: >-
+          --health-cmd "/mailpit readyz"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 5s
+
+    env:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ci_only_password
+      REDIS_URL: redis://127.0.0.1:6379
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: "1025"
+      MAILPIT_API_URL: http://127.0.0.1:8025
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Version comes from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Cache Turborepo
+        uses: actions/cache@v4
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-worker-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-turbo-worker-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-
+            ${{ runner.os }}-turbo-
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      # Random per run, so no role password lives in the repository.
+      - name: Choose database role passwords
+        run: |
+          migrator="$(openssl rand -hex 24)"
+          runtime="$(openssl rand -hex 24)"
+          echo "::add-mask::$migrator"
+          echo "::add-mask::$runtime"
+          {
+            echo "APP_MIGRATOR_PASSWORD=$migrator"
+            echo "APP_RUNTIME_PASSWORD=$runtime"
+            echo "MIGRATOR_DATABASE_URL=postgresql://app_migrator:$migrator@localhost:5432/agency_workspace"
+            echo "DATABASE_URL=postgresql://app_runtime:$runtime@localhost:5432/agency_workspace"
+          } >> "$GITHUB_ENV"
+
+      - name: Build worker service
+        run: pnpm turbo run build --filter=@repo/worker...
+
+      - name: Create the database roles
+        run: pnpm --filter @repo/db db:roles
+
+      - name: Migrate the test database
+        run: pnpm --filter @repo/db db:migrate:run
+
+      - name: Worker tests
+        run: pnpm --filter @repo/worker test

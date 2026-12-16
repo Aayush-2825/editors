@@ -99,6 +99,7 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 **Baseline chores** (not tied to a milestone)
 - Flaky parallel test run: one `pnpm test` had 5 `@repo/db` suites fail to load while every test that ran passed (seen 2026-12-14 in A5.3a). A second parallel run, `pnpm --filter @repo/db test` alone and `turbo run test --concurrency=1` were clean. Cause not found; suspect contention creating throwaway test databases.
 - Later CI step: CI does not run the `apps/worker` tests (they need a Mailpit service), the `apps/web` tests or the `apps/realtime` tests. Add all three.
+- API suite times out under parallel load locally.
 
 **Exit criteria 4.5A:** API-level Playwright/Vitest run of §12.1 steps 1–12 passes with seeded users, using only HTTP (no UI), plus the §12.2 matrix subset (permissions, tenant fuzz, concurrency, idempotency, relay).
 
