@@ -28,6 +28,38 @@ export function buildPreviewPrefix(
   return `workspaces/${workspaceId}/previews/${assetId}/v${versionNumber}`;
 }
 
+/** Bump when the encode output changes; a re-run under a new value writes a new prefix. */
+export const DERIVED_PIPELINE_VERSION = "p1";
+
+/** `workspaces/{ws}/derived/{versionId}/{pipelineVersion}` (no trailing slash): HLS, poster and sprite output. */
+export function buildDerivedPrefix(
+  workspaceId: string,
+  versionId: string,
+  pipelineVersion: string = DERIVED_PIPELINE_VERSION,
+): string {
+  return `workspaces/${workspaceId}/derived/${versionId}/${pipelineVersion}`;
+}
+
+/** `workspaces/{ws}/derived/`: the only prefix a stored derived key of that workspace may lie under. */
+export function buildWorkspaceDerivedRoot(workspaceId: string): string {
+  return `workspaces/${workspaceId}/derived/`;
+}
+
+/**
+ * True only for a key under this workspace's derived root with plain segments. A stored key is
+ * data: a poisoned row must not make a route read, sign or delete another workspace's object.
+ */
+export function isWorkspaceDerivedKey(key: string | null | undefined, workspaceId: string): key is string {
+  if (!key || !key.startsWith(buildWorkspaceDerivedRoot(workspaceId))) return false;
+  if (key.includes("\\") || key.includes("//") || key.includes("?") || key.includes("#")) return false;
+  return key.split("/").every((segment) => segment !== "." && segment !== "..");
+}
+
+/** The folder of a validated derived key, without trailing slash (siblings live under it). */
+export function derivedKeyDirectory(key: string): string {
+  return key.slice(0, key.lastIndexOf("/"));
+}
+
 export function isPreviewObjectKey(key: string): boolean {
   return /^workspaces\/[^/]+\/previews\//.test(key);
 }

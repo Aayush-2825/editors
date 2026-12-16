@@ -28,6 +28,10 @@ vi.mock("./video/transcode.js", () => ({
     fps: 30,
     fpsNum: 30_000,
     fpsDen: 1_001,
+    proxyFpsNum: 30_000,
+    proxyFpsDen: 1_001,
+    vfr: false,
+    demuxer: "mov",
     width: 1920,
     height: 1080,
     hasAudio: false,
@@ -133,7 +137,13 @@ describe("billing jobs", () => {
 });
 
 describe("video transcode job", () => {
-  const run = (getObjectToFile: () => Promise<void>) =>
+  const run = (
+    getObjectToFile: () => Promise<void>,
+    keys: { originalObjectKey: string; previewPrefix: string } = {
+      originalObjectKey: "workspaces/a/uploads/s-1/original",
+      previewPrefix: "workspaces/a/derived/v-a/p1",
+    },
+  ) =>
     createVideoTranscodeProcessor({
       db: handle.db,
       storage: { getObjectToFile, putObjectFromFile: async () => undefined } as never,
@@ -144,12 +154,23 @@ describe("video transcode job", () => {
         workspaceId: "a",
         assetId: "as-a",
         versionId: "v-a",
-        originalObjectKey: "a/cut.mp4",
-        previewPrefix: "a/preview",
+        ...keys,
       },
     });
   const version = async () =>
     (await handle.db.select().from(versions).where(eq(versions.id, "v-a")))[0]!;
+
+  it("rejects a job whose output prefix points at another workspace, before touching storage", async () => {
+    const download = vi.fn(async () => undefined);
+    await expect(
+      run(download, {
+        originalObjectKey: "workspaces/a/uploads/s-1/original",
+        previewPrefix: "workspaces/b/derived/v-a/p1",
+      }),
+    ).rejects.toThrow("not this version's derived folder");
+    expect(download).not.toHaveBeenCalled();
+    expect(await version()).toMatchObject({ processingStatus: "failed" });
+  });
 
   it("records a failure, then a retry stores the rational frame rate", async () => {
     await expect(run(() => Promise.reject(new Error("no such object")))).rejects.toThrow();

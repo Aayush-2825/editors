@@ -44,7 +44,7 @@ import {
   type UploadResult,
 } from "@repo/shared";
 import {
-  buildPreviewPrefix,
+  buildDerivedPrefix,
   buildUploadObjectKey,
   cleanupSessionStorage,
   isSessionObjectKey,
@@ -698,7 +698,7 @@ export async function completeUpload(
         assetId: deliverableId,
         versionId,
         originalObjectKey: session.objectKey,
-        previewPrefix: buildPreviewPrefix(repo.workspaceId, deliverableId, versionNumber),
+        previewPrefix: buildDerivedPrefix(repo.workspaceId, versionId),
       });
       await tx.insert(auditLogs).values({
         id: generateId(),

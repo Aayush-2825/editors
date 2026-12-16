@@ -5,6 +5,7 @@ import { createRepository, eq, versions, type Database } from "@repo/db";
 import { SYSTEM_ACTOR, versionProcessingMachine, type VersionProcessingCommand } from "@repo/domain";
 import type { StorageClient } from "@repo/storage";
 import { Worker, type ConnectionOptions, type Job } from "bullmq";
+import { assertJobKeys } from "./media-policy.js";
 import { probeVideoMetadata, transcodeToHlsAndAssets } from "./transcode.js";
 
 export const VIDEO_TRANSCODE_QUEUE_NAME = "video-transcode" as const;
@@ -114,6 +115,8 @@ export function createVideoTranscodeProcessor(deps: {
     await mkdir(workDir, { recursive: true });
 
     try {
+      // The payload is queue data: prove it stays inside this workspace before touching storage.
+      assertJobKeys(job.data);
       await deps.storage.getObjectToFile(originalObjectKey, inputPath);
       const metadata = await probeVideoMetadata(inputPath);
       const outputs = await transcodeToHlsAndAssets(inputPath, outDir, metadata);

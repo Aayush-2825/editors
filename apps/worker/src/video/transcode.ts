@@ -3,14 +3,26 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { assertAllowedMedia, decideFrameRate } from "./media-policy.js";
+
 const execFileAsync = promisify(execFile);
+
+/** Inputs are local files only: a crafted playlist or concat input cannot make FFmpeg fetch a URL (§9.3). */
+const INPUT_GUARD = ["-protocol_whitelist", "file,pipe"] as const;
 
 export interface VideoMetadata {
   durationMs: number;
-  /** Rounded rate, for encoder settings only; `fpsNum/fpsDen` is what is stored. */
+  /** Rounded proxy rate, for encoder settings only. */
   fps: number;
+  /** Source timing, stored as probed (a VFR source is snapped to a standard rate). */
   fpsNum: number;
   fpsDen: number;
+  /** The constant rate the proxy is encoded at: the source rate, never above 60 fps. */
+  proxyFpsNum: number;
+  proxyFpsDen: number;
+  vfr: boolean;
+  /** FFmpeg demuxer chosen from the probed container; forced with `-f` on every input. */
+  demuxer: string;
   width: number;
   height: number;
   hasAudio: boolean;
@@ -23,19 +35,11 @@ export interface TranscodeOutputs {
   files: Array<{ localPath: string; relativeKey: string; contentType: string }>;
 }
 
-/** ffprobe rates are `num/den` (e.g. `30000/1001`); unusable values fall back to 24/1. */
-export function parseFrameRate(raw: string | undefined): { num: number; den: number } {
-  const [num, den = 1] = (raw ?? "").split("/").map(Number);
-  if (Number.isInteger(num) && Number.isInteger(den) && num! > 0 && den > 0) {
-    return { num: num!, den };
-  }
-  return { num: 24, den: 1 };
-}
-
 export async function probeVideoMetadata(
   inputPath: string,
 ): Promise<VideoMetadata> {
   const { stdout } = await execFileAsync("ffprobe", [
+    ...INPUT_GUARD,
     "-v",
     "quiet",
     "-print_format",
@@ -46,9 +50,10 @@ export async function probeVideoMetadata(
   ]);
 
   const parsed = JSON.parse(stdout) as {
-    format?: { duration?: string };
+    format?: { duration?: string; format_name?: string };
     streams?: Array<{
       codec_type?: string;
+      codec_name?: string;
       width?: number;
       height?: number;
       r_frame_rate?: string;
@@ -59,15 +64,27 @@ export async function probeVideoMetadata(
   const videoStream = parsed.streams?.find((s) => s.codec_type === "video");
   const audioStream = parsed.streams?.find((s) => s.codec_type === "audio");
   const durationSec = Number(parsed.format?.duration ?? 0);
-  const rate = parseFrameRate(videoStream?.avg_frame_rate ?? videoStream?.r_frame_rate);
+  const demuxer = assertAllowedMedia({
+    formatName: parsed.format?.format_name,
+    videoCodec: videoStream?.codec_name,
+    audioCodec: audioStream?.codec_name,
+  });
+  const rate = decideFrameRate({
+    rFrameRate: videoStream?.r_frame_rate,
+    avgFrameRate: videoStream?.avg_frame_rate,
+  });
 
   return {
     durationMs: Number.isFinite(durationSec)
       ? Math.max(0, Math.round(durationSec * 1000))
       : 0,
-    fps: Math.max(1, Math.round(rate.num / rate.den)),
-    fpsNum: rate.num,
-    fpsDen: rate.den,
+    fps: Math.max(1, Math.round(rate.proxy.num / rate.proxy.den)),
+    fpsNum: rate.source.num,
+    fpsDen: rate.source.den,
+    proxyFpsNum: rate.proxy.num,
+    proxyFpsDen: rate.proxy.den,
+    vfr: rate.vfr,
+    demuxer,
     width: videoStream?.width ?? 1920,
     height: videoStream?.height ?? 1080,
     hasAudio: Boolean(audioStream),
@@ -149,10 +166,20 @@ export async function transcodeToHlsAndAssets(
 
     const args = [
       "-y",
+      ...INPUT_GUARD,
+      "-f",
+      metadata.demuxer,
       "-i",
       inputPath,
+      "-map",
+      "0:v:0",
+      ...(metadata.hasAudio ? ["-map", "0:a:0"] : []),
       "-vf",
       `scale=-2:'min(${profile.height},ih)'`,
+      "-fps_mode",
+      "cfr",
+      "-r",
+      `${metadata.proxyFpsNum}/${metadata.proxyFpsDen}`,
       "-c:v",
       "libx264",
       "-preset",
@@ -207,8 +234,11 @@ export async function transcodeToHlsAndAssets(
   const posterSeek = metadata.durationMs >= 2000 ? "1" : "0";
   await execFileAsync("ffmpeg", [
     "-y",
+    ...INPUT_GUARD,
     "-ss",
     posterSeek,
+    "-f",
+    metadata.demuxer,
     "-i",
     inputPath,
     "-vframes",
@@ -227,6 +257,9 @@ export async function transcodeToHlsAndAssets(
 
   await execFileAsync("ffmpeg", [
     "-y",
+    ...INPUT_GUARD,
+    "-f",
+    metadata.demuxer,
     "-i",
     inputPath,
     "-vf",

@@ -30,8 +30,8 @@ import {
   updateVideoVisibilitySchema,
 } from "@repo/shared";
 import {
-  buildPreviewPrefix,
   getQuantizedPresignTtl,
+  isWorkspaceDerivedKey,
   type StorageClient,
 } from "@repo/storage";
 import type { FastifyRequest } from "fastify";
@@ -41,6 +41,7 @@ import type { DomainConfig } from "../lib/domain.js";
 import { createComment } from "../commands/comments.js";
 import { reviews } from "../commands/reviews.js";
 import { archiveDeliverable, deleteDeliverable, deleteVersion } from "../commands/deliverables.js";
+import { derivedKeyOrNull, requireDerivedFolder } from "../lib/derived-keys.js";
 import { externalMedia } from "../lib/external-media.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { toAssetWire, toCommentWire, toVersionWire } from "../lib/media-wire.js";
@@ -158,7 +159,13 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
   async function deleteStoredFiles(rows: (typeof versions.$inferSelect)[]) {
     const keys = rows
-      .flatMap((v) => [v.originalKey, v.hlsMasterKey, v.posterKey, v.vttSpriteKey])
+      .flatMap((v) => [
+        v.originalKey,
+        ...[v.hlsMasterKey, v.posterKey, v.vttSpriteKey].filter((key) =>
+          // A poisoned derived key must never make this delete another workspace's object.
+          isWorkspaceDerivedKey(key, v.workspaceId),
+        ),
+      ])
       .filter((key): key is string => Boolean(key));
     if (!deps.storage || keys.length === 0) return;
     try {
@@ -363,9 +370,9 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           .orderBy(asc(videoAnnotations.timestampMs));
 
         const posterUrl =
-          row.version.posterKey && deps.storage
+          derivedKeyOrNull(row.version.posterKey, authz.repo.workspaceId) && deps.storage
             ? await deps.storage.presignGetObject(
-                row.version.posterKey,
+                row.version.posterKey!,
                 getQuantizedPresignTtl(),
               )
             : null;
@@ -471,6 +478,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           );
         }
 
+        requireDerivedFolder(row.version.hlsMasterKey, row.authz.repo.workspaceId);
         const rawMaster = await storage.getObjectText(row.version.hlsMasterKey);
         const rewritten = rewriteMasterPlaylist(
           rawMaster,
@@ -497,11 +505,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
       async (request, reply) => {
         const row = await versionFor(request, request.params.versionId, "view");
         const storage = requireStorage(deps.storage);
-        const prefix = buildPreviewPrefix(
-          row.authz.repo.workspaceId,
-          row.asset.id,
-          row.version.versionNumber,
-        );
+        const prefix = requireDerivedFolder(row.version.hlsMasterKey, row.authz.repo.workspaceId);
         const variantKey = `${prefix}/${request.params.variantName}`;
         const rawVariant = await storage.getObjectText(variantKey);
         const ttl = getQuantizedPresignTtl();
@@ -530,11 +534,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           throw new ApiHttpError(404, "VTT_NOT_FOUND", "Thumbnail sprites not ready.");
         }
 
-        const prefix = buildPreviewPrefix(
-          row.authz.repo.workspaceId,
-          row.asset.id,
-          row.version.versionNumber,
-        );
+        const prefix = requireDerivedFolder(row.version.vttSpriteKey, row.authz.repo.workspaceId);
         const rawVtt = await storage.getObjectText(row.version.vttSpriteKey);
         const ttl = getQuantizedPresignTtl();
         const rewritten = await rewriteVttSprite(rawVtt, (relPath) =>
