@@ -30,6 +30,7 @@ import {
   workflowStatuses,
   workspaceMembers,
   workspaces,
+  writtenByTransaction,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, handle, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
@@ -1353,6 +1354,57 @@ describe("A8: outbox events and D6 earnings", () => {
     expect(await earningsOf(w.deliverableId)).toHaveLength(0);
     const completed = (await eventsOf(requestId)).find((e) => e.type === "review.completed")!;
     expect(completed.payload).toMatchObject({ earning: { status: "no_payee", payeeUserId: null } });
+  });
+
+  describe("§6.1: what commits in one transaction (audit completeness)", () => {
+    const xmins = async (table: string, ids: readonly (string | bigint)[]) => {
+      expect(ids.length).toBeGreaterThan(0);
+      const found = await writtenByTransaction(handle.db, table, ids);
+      expect(found).toHaveLength(ids.length);
+      return found;
+    };
+    const auditIds = async (targetId: string, actions: readonly string[]) => {
+      const rows = await handle.db.select().from(auditLogs).where(eq(auditLogs.targetId, targetId));
+      const picked = rows.filter((row) => actions.includes(row.action));
+      expect(picked.map((row) => row.action).sort()).toEqual([...actions].sort());
+      return picked.map((row) => row.id);
+    };
+
+    it("request review: request, seats, version, audit and review.requested", async () => {
+      const w = await payable();
+      const requestId = await open(w, "editor", { reviewers: [{ userId: ids.pm }] });
+      const seats = await handle.db.select().from(reviewRequestReviewers).where(eq(reviewRequestReviewers.requestId, requestId));
+      const events = await eventsOf(requestId);
+      const all = [
+        ...(await xmins("review_requests", [requestId])),
+        ...(await xmins("review_request_reviewers", seats.map((seat) => seat.id))),
+        ...(await xmins("versions", [w.versionId])),
+        ...(await xmins("audit_logs", await auditIds(requestId, ["review_request.created"]))),
+        ...(await xmins("outbox_events", events.map((event) => event.id))),
+      ];
+      expect(new Set(all).size).toBe(1);
+    });
+
+    it("final approval: decision, request, version, deliverable, ledger earning, audit rows and events", async () => {
+      const w = await payable();
+      const requestId = await open(w, "pm", { isFinal: true, reviewers: [{ userId: ids.pm2 }] });
+      expect((await decide("pm2", requestId)).statusCode).toBe(201);
+      const [earning] = await earningsOf(w.deliverableId);
+      const decisions = await decisionsOf(requestId);
+      const events = (await eventsOf(requestId)).filter((event) => event.type !== "review.requested");
+      expect(events.map((event) => event.type)).toEqual(["review.decided", "review.completed"]);
+      const all = [
+        ...(await xmins("review_decisions", decisions.map((d) => d.id))),
+        ...(await xmins("review_requests", [requestId])),
+        ...(await xmins("versions", [w.versionId])),
+        ...(await xmins("deliverables", [w.deliverableId])),
+        ...(await xmins("editor_ledger_entries", [earning!.id])),
+        ...(await xmins("audit_logs", await auditIds(requestId, ["review_request.decided", "review_request.completed"]))),
+        ...(await xmins("audit_logs", await auditIds(earning!.id, ["ledger.earning_accrued"]))),
+        ...(await xmins("outbox_events", events.map((event) => event.id))),
+      ];
+      expect(new Set(all).size).toBe(1);
+    });
   });
 
   describe("PUT /deliverables/:deliverableId/payable-editor", () => {

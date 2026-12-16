@@ -11,8 +11,10 @@ import {
   users,
   workflowStatuses,
   workspaceInvoices,
+  outboxEvents,
   workspaceMembers,
   workspaces,
+  writtenByTransaction,
 } from "@repo/db/testing";
 import type { InjectOptions, LightMyRequestResponse } from "fastify";
 import { createHash, createHmac } from "node:crypto";
@@ -225,6 +227,19 @@ describe("§6.6 concurrent commands: exactly one wins", () => {
     const loser = expectOneWinner(responses);
     expect(loser).toMatchObject({ code: "STALE_RESOURCE", current: { rowVersion: 1, status: "revoked" } });
     expect(JSON.stringify(loser)).not.toContain("tokenHash");
+    // §6.1: the revoke, its audit row and share_link.revoked commit together, once.
+    const audit = await handle.db
+      .select()
+      .from(auditLogs)
+      .where(and(eq(auditLogs.targetId, "c-link-race"), eq(auditLogs.action, "share_link.revoked")));
+    const events = await handle.db.select().from(outboxEvents).where(eq(outboxEvents.aggregateId, "c-link-race"));
+    expect([audit.length, events.map((e) => e.type)]).toEqual([1, ["share_link.revoked"]]);
+    const written = [
+      ...(await writtenByTransaction(handle.db, "share_links", ["c-link-race"])),
+      ...(await writtenByTransaction(handle.db, "audit_logs", [audit[0]!.id])),
+      ...(await writtenByTransaction(handle.db, "outbox_events", [events[0]!.id])),
+    ];
+    expect(new Set(written).size).toBe(1);
   });
 
   it("workspaces.setBillingStatus", async () => {

@@ -17,6 +17,7 @@ import {
   uploadSessions,
   versions,
   workspaces,
+  writtenByTransaction,
 } from "@repo/db/testing";
 import { buildUploadObjectKey } from "@repo/storage";
 import { createFakeStorage } from "@repo/storage/testing";
@@ -200,6 +201,17 @@ describe("complete", () => {
     expect(outbox.length).toBe(1);
     const audit = await handle.db.select().from(auditLogs).where(eq(auditLogs.targetId, result.versionId));
     expect(audit.map((a) => a.action)).toEqual(["video.uploaded"]);
+    // §6.1: one transaction writes the version, closes the session, the audit row and both events.
+    const events = await handle.db.select().from(outboxEvents).where(eq(outboxEvents.aggregateId, result.versionId));
+    expect(events.map((e) => e.type).sort()).toEqual(["version.transcode_requested", "version.upload_completed"]);
+    const written = [
+      ...(await writtenByTransaction(handle.db, "versions", [result.versionId])),
+      ...(await writtenByTransaction(handle.db, "upload_sessions", [s.id])),
+      ...(await writtenByTransaction(handle.db, "audit_logs", audit.map((a) => a.id))),
+      ...(await writtenByTransaction(handle.db, "outbox_events", events.map((e) => e.id))),
+    ];
+    expect(written).toHaveLength(5);
+    expect(new Set(written).size).toBe(1);
 
     const replay = await complete(s);
     expect(replay.statusCode).toBe(200);

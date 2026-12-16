@@ -2,7 +2,7 @@
  * Database access for tests: a migrator handle for DDL, throwaway databases and
  * removing history, and a runtime handle with the rights the services have.
  */
-import { inArray } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 import { createDb, type DbClientHandle } from "./client.js";
 import { resetDatabase } from "./maintenance.js";
 import { editorLedgerEntries } from "./schema/tables.js";
@@ -113,4 +113,22 @@ export async function purgeLedgerForTests(workspaceIds: readonly string[], migra
   } finally {
     await handle.close();
   }
+}
+
+/**
+ * The id of the transaction that last wrote each row (`xmin`), for checking
+ * that writes commit together (§6.1): rows from one transaction share it.
+ */
+export async function writtenByTransaction(
+  db: DbClientHandle["db"],
+  table: string,
+  ids: readonly (string | bigint)[],
+): Promise<string[]> {
+  const result = await db.execute<{ xmin: string }>(
+    sql`SELECT xmin::text AS xmin FROM ${sql.identifier(table)} WHERE id IN (${sql.join(
+      ids.map((id) => sql`${typeof id === "bigint" ? id.toString() : id}`),
+      sql`, `,
+    )})`,
+  );
+  return result.rows.map((row) => row.xmin);
 }

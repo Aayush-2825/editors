@@ -14,6 +14,7 @@ import {
   workflowStatuses,
   workspaceMembers,
   workspaces,
+  purgeLedgerForTests,
   testDatabaseUrls,
 } from "@repo/db/testing";
 import { DEFAULT_WORKFLOW_STATUSES } from "@repo/shared";
@@ -266,6 +267,8 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
       );
     const uids = userRows.map((u) => u.id);
 
+    // Ledger rows are permanent (Invariant 14): only the migrator can clear them for cleanup.
+    await purgeLedgerForTests([workspaceId]);
     await dbHandle.db.delete(workspaces).where(eq(workspaces.id, workspaceId));
     if (uids.length > 0) {
       await dbHandle.db.delete(sessions).where(inArray(sessions.userId, uids));
