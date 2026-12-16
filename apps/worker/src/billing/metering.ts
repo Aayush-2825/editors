@@ -5,6 +5,7 @@ import {
   generateId,
   isNull,
   lt,
+  projectFiles,
   storageUsageSnapshots,
   versions,
   workspaceInvoices,
@@ -34,7 +35,7 @@ export async function computeWorkspaceStorageUsage(
 
   if (!ws) return null;
 
-  const [versionRows, resources] = await Promise.all([
+  const [versionRows, resources, files] = await Promise.all([
     repo
       .select({
         sizeBytes: versions.sizeBytes,
@@ -46,6 +47,10 @@ export async function computeWorkspaceStorageUsage(
       .select({ sizeBytes: workspaceResources.sizeBytes })
       .from(workspaceResources)
       .where(eq(workspaceResources.workspaceId, workspaceId)),
+    repo
+      .select({ sizeBytes: projectFiles.sizeBytes })
+      .from(projectFiles)
+      .where(eq(projectFiles.workspaceId, workspaceId)),
   ]);
 
   let billedBytes = 0;
@@ -60,6 +65,9 @@ export async function computeWorkspaceStorageUsage(
   }
   for (const r of resources) {
     billedBytes += Number(r.sizeBytes ?? 0);
+  }
+  for (const f of files) {
+    billedBytes += Number(f.sizeBytes ?? 0);
   }
 
   const snapshotDate = new Date().toISOString().slice(0, 10);

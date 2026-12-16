@@ -14,6 +14,7 @@ import {
   notificationPreferences,
   scripts,
   shareLinks,
+  projectFiles as projectFilesTable,
   versions as versionsTable,
   workspaceMembers,
   workspaceResources,
@@ -137,7 +138,7 @@ export async function findScriptWorkspace(
 /**
  * Exempt: the platform billing console shows storage used per workspace, and
  * platform code may not read tenant content (D17). Returns totals only, of one
- * workspace or all. Versions and workspace resources are billed; derived
+ * workspace or all. Versions, project files and workspace resources are billed; derived
  * preview files are counted apart.
  */
 export async function sumBilledStorageByWorkspace(
@@ -145,7 +146,7 @@ export async function sumBilledStorageByWorkspace(
   workspaceId?: string,
 ): Promise<{ workspaceId: string; billedBytes: number; previewBytes: number }[]> {
   const raw = rawDatabase(db);
-  const [versions, resources] = await Promise.all([
+  const [versions, resources, files] = await Promise.all([
     raw
       .select({
         workspaceId: versionsTable.workspaceId,
@@ -158,6 +159,10 @@ export async function sumBilledStorageByWorkspace(
       .select({ workspaceId: workspaceResources.workspaceId, sizeBytes: workspaceResources.sizeBytes })
       .from(workspaceResources)
       .where(workspaceId ? eq(workspaceResources.workspaceId, workspaceId) : undefined),
+    raw
+      .select({ workspaceId: projectFilesTable.workspaceId, sizeBytes: projectFilesTable.sizeBytes })
+      .from(projectFilesTable)
+      .where(workspaceId ? eq(projectFilesTable.workspaceId, workspaceId) : undefined),
   ]);
 
   const totals = new Map<string, { billedBytes: number; previewBytes: number }>();
@@ -170,6 +175,7 @@ export async function sumBilledStorageByWorkspace(
     add(v.workspaceId, v.sizeBytes, Boolean(v.sourceKey && isDerivedPreviewKey(v.sourceKey)));
   }
   for (const r of resources) add(r.workspaceId, r.sizeBytes, false);
+  for (const f of files) add(f.workspaceId, f.sizeBytes, false);
   return Array.from(totals, ([id, total]) => ({ workspaceId: id, ...total }));
 }
 

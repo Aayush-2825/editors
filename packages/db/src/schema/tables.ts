@@ -765,6 +765,8 @@ export const versions = pgTable(
     width: integer("width"),
     height: integer("height"),
     contentSha256Partial: text("content_sha256_partial"),
+    /** Sanitised name the uploader sent; keys never contain it. Null on legacy rows. */
+    originalFileName: text("original_file_name"),
     processingStatus: text("processing_status")
       .$type<ProcessingStatus>()
       .notNull()
@@ -817,7 +819,8 @@ export const uploadReservations = pgTable(
     }),
     /** Set on completion. */
     versionId: text("version_id").references(() => versions.id, { onDelete: "cascade" }),
-    uploadId: text("upload_id").notNull(),
+    /** Unused since A7a: the S3 upload id lives on `upload_sessions.s3_upload_id`. */
+    uploadId: text("upload_id"),
     objectKey: text("object_key").notNull(),
     reservedBytes: bigint("reserved_bytes", { mode: "number" }).notNull(),
     actualBytes: bigint("actual_bytes", { mode: "number" }),
@@ -1546,6 +1549,10 @@ export const outboxEvents = pgTable(
       table.workspaceId,
       table.idempotencyKey,
     ),
+    // A7a interim relay (replaced in A8): the unprocessed rows of one type, oldest first.
+    index("outbox_events_pending_idx")
+      .on(table.eventType, table.createdAt)
+      .where(sql`${table.processedAt} IS NULL`),
   ],
 );
 
@@ -1913,11 +1920,26 @@ export const uploadSessions = pgTable(
     newDeliverableName: text("new_deliverable_name"),
     projectId: text("project_id").notNull(),
     objectKey: text("object_key").notNull(),
-    s3UploadId: text("s3_upload_id").notNull(),
+    /** Null until `POST /uploads/:id/started` (Uppy creates the multipart upload itself). */
+    s3UploadId: text("s3_upload_id"),
     sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
     reservationId: text("reservation_id").notNull(),
     status: text("status").$type<UploadSessionStatus>().notNull().default("open"),
     resultVersionId: text("result_version_id"),
+    resultProjectFileId: text("result_project_file_id"),
+    /** Composite FK ON DELETE SET NULL (task_id), raw SQL. */
+    taskId: text("task_id"),
+    folderName: text("folder_name"),
+    isClientVisible: boolean("is_client_visible").notNull().default(false),
+    fileName: text("file_name").notNull(),
+    /** Canonical, from the extension; the object is created with it and `HeadObject` must match. */
+    contentType: text("content_type").notNull(),
+    partSizeBytes: integer("part_size_bytes").notNull(),
+    /** Stored, never trusted. */
+    partialHash: text("partial_hash"),
+    projectFileKind: text("project_file_kind").$type<ProjectFileKind>(),
+    failureCode: text("failure_code"),
+    storageCleanedAt: timestamp("storage_cleaned_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -1953,6 +1975,11 @@ export const uploadSessions = pgTable(
       "upload_sessions_status_check",
       sql`${table.status} IN (${oneOf(UPLOAD_SESSION_STATUSES)})`,
     ),
+    foreignKey({
+      name: "upload_sessions_ws_result_file_fk",
+      columns: [table.workspaceId, table.resultProjectFileId],
+      foreignColumns: [projectFiles.workspaceId, projectFiles.id],
+    }).onDelete("cascade"),
     index("upload_sessions_ws_status_expires_idx").on(
       table.workspaceId,
       table.status,

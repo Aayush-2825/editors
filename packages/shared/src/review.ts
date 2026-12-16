@@ -67,7 +67,7 @@ export type CommentAudience = (typeof COMMENT_AUDIENCES)[number];
 export const UPLOAD_SESSION_INTENTS = ["new_version", "new_deliverable", "project_file"] as const;
 export type UploadSessionIntent = (typeof UPLOAD_SESSION_INTENTS)[number];
 
-export const UPLOAD_SESSION_STATUSES = ["open", "completing", "completed", "aborted"] as const;
+export const UPLOAD_SESSION_STATUSES = ["open", "completing", "completed", "aborted", "expired"] as const;
 export type UploadSessionStatus = (typeof UPLOAD_SESSION_STATUSES)[number];
 
 /** Non-reviewable files kept beside deliverables (`project_files.kind`). */
