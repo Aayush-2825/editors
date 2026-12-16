@@ -519,4 +519,32 @@ describe("payable editor and version ready (D6, D7)", () => {
     const [old] = await handle.db.select().from(versions).where(eq(versions.id, asset.versions[0]!));
     expect(old!.reviewStatus).toBe("superseded");
   });
+
+  it("concurrent initiates on one deliverable get distinct version numbers", async () => {
+    const asset = await make({ versions: 1 });
+    const results = await Promise.all(
+      Array.from({ length: 4 }, () => upload("pm", { assetId: asset.id, fileName: "notes.pdf" })),
+    );
+    expect(results.map((r) => r.statusCode)).toEqual([201, 201, 201, 201]);
+    const numbers = results.map((r) => (r.json() as { versionNumber: number }).versionNumber).sort();
+    expect(numbers).toEqual([2, 3, 4, 5]);
+  });
+
+  it("concurrent completes of two non-video versions of one deliverable both finish, the newest current", async () => {
+    const asset = await make({ versions: 1 });
+    await handle.db.update(versions).set({ processingStatus: "ready" }).where(eq(versions.id, asset.versions[0]!));
+    const started = await Promise.all(
+      [1, 2].map(() => upload("pm", { assetId: asset.id, fileName: "notes.pdf" })),
+    );
+    const bodies = started.map((r) => r.json() as { reservationId: string; versionId: string; versionNumber: number });
+    const done = await Promise.all(
+      bodies.map((b) =>
+        as("pm", "POST", `/videos/upload/${b.reservationId}/complete`, { parts: [{ partNumber: 1, eTag: "e" }] }),
+      ),
+    );
+    expect(done.map((r) => r.statusCode)).toEqual([200, 200]);
+    const newest = bodies.reduce((a, b) => (a.versionNumber > b.versionNumber ? a : b));
+    const [row] = await handle.db.select().from(deliverables).where(eq(deliverables.id, asset.id));
+    expect(row!.currentVersionId).toBe(newest.versionId);
+  });
 });

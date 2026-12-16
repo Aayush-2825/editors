@@ -408,6 +408,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           let nextVersionNumber = 1;
 
           if (assetId) {
+            // One initiate at a time per deliverable, so version numbers are unique.
+            await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.id, assetId)).limit(1).for("update");
             const [maxVer] = await tx
               .select({ maxV: maxOr(versions.versionNumber, 0) })
               .from(versions)
@@ -592,6 +594,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         );
 
         const completed = await repo.transaction(async (tx) => {
+          // Deliverable first, as every review command does, before any version row.
+          await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.id, deliverableId)).limit(1).for("update");
           await tx
             .update(uploadReservations)
             .set({

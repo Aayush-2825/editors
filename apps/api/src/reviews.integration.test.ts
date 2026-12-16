@@ -500,6 +500,43 @@ describe("cancel and amend", () => {
   });
 });
 
+describe("amend and ineligible seats", () => {
+  it("removes an ineligible seat, and audits when only ineligible seats are left", async () => {
+    const w = await world();
+    const requestId = await open(w, "pm", { rule: "all", reviewers: [{ userId: ids.pm2 }, { userId: ids.owner }] });
+    const seats = await handle.db.select().from(reviewRequestReviewers).where(eq(reviewRequestReviewers.requestId, requestId));
+    const ownerSeat = seats.find((s) => s.userId === ids.owner)!;
+    const pm2Seat = seats.find((s) => s.userId === ids.pm2)!;
+    await handle.db.update(reviewRequestReviewers).set({ state: "ineligible" }).where(eq(reviewRequestReviewers.id, ownerSeat.id));
+    const patch = async (body: object) =>
+      as("pm", "PATCH", `/review-requests/${requestId}/reviewers`, { expectedRowVersion: (await requestRow(requestId)).rowVersion, ...body }, null);
+
+    const leftOnlyIneligible = await patch({ remove: [pm2Seat.id] });
+    expect(leftOnlyIneligible.statusCode, leftOnlyIneligible.body).toBe(200);
+    expect((await requestRow(requestId)).status).toBe("open");
+    const audit = await handle.db.select().from(auditLogs).where(eq(auditLogs.targetId, requestId));
+    expect(audit.map((row) => row.action)).toContain("review_request.no_eligible_reviewers");
+
+    const removed = await patch({ remove: [ownerSeat.id], add: [{ userId: ids.pm }] });
+    expect(removed.statusCode, removed.body).toBe(200);
+    const left = await handle.db.select().from(reviewRequestReviewers).where(eq(reviewRequestReviewers.requestId, requestId));
+    expect(left.map((s) => s.userId)).toEqual([ids.pm]);
+  });
+
+  it("still refuses to remove an ineligible seat that has already decided", async () => {
+    const w = await world();
+    const requestId = await open(w, "pm", { rule: "all", reviewers: [{ userId: ids.pm2 }, { userId: ids.owner }] });
+    expect((await decide("owner", requestId)).statusCode).toBe(201);
+    const ownerSeat = (await handle.db.select().from(reviewRequestReviewers).where(eq(reviewRequestReviewers.requestId, requestId)))
+      .find((s) => s.userId === ids.owner)!;
+    await handle.db.update(reviewRequestReviewers).set({ state: "ineligible" }).where(eq(reviewRequestReviewers.id, ownerSeat.id));
+    const response = await as("pm", "PATCH", `/review-requests/${requestId}/reviewers`, {
+      remove: [ownerSeat.id], expectedRowVersion: (await requestRow(requestId)).rowVersion,
+    }, null);
+    expect([response.statusCode, json(response).code]).toEqual([409, "SEAT_DECIDED"]);
+  });
+});
+
 describe("what staff and clients read", () => {
   it("staff get openRequest with seats; a client's version response carries no seats or internal state", async () => {
     const w = await world();

@@ -543,7 +543,19 @@ export async function amendReviewers(repo: ScopedRepository, input: AmendInput) 
       const removeIds = new Set(body.remove ?? []);
       const removing = current.filter((seat) => removeIds.has(seat.id));
       if (removing.length !== removeIds.size) throw notFound("Reviewer seat");
-      if (removing.some((seat) => seat.state !== "pending")) {
+      // Pending and ineligible seats can go; a seat with a decision is history (the decision row
+      // points at it), even if the reviewer has since lost access.
+      const withDecision =
+        removing.length > 0
+          ? await tx
+              .select({ reviewerId: reviewDecisions.reviewerId })
+              .from(reviewDecisions)
+              .where(inArray(reviewDecisions.reviewerId, removing.map((seat) => seat.id)))
+          : [];
+      if (
+        withDecision.length > 0 ||
+        removing.some((seat) => seat.state === "approved" || seat.state === "changes_requested")
+      ) {
         throw new ApiHttpError(409, "SEAT_DECIDED", "A reviewer who has decided cannot be removed.");
       }
 
@@ -590,6 +602,14 @@ export async function amendReviewers(repo: ScopedRepository, input: AmendInput) 
         await completeRequest(tx, { ...chain, request: bumped }, outcome.outcome, {
           ...input.audit,
           cause: "reviewers_amended",
+        });
+      } else if (outcome.noEligibleReviewers) {
+        // A8: outbox review.no_eligible_reviewers (notify the PM).
+        await writeReviewAudit(tx, { ...input.audit, cause: "reviewers_amended" }, {
+          action: "review_request.no_eligible_reviewers",
+          targetType: "review_request",
+          targetId: request.id,
+          metadata: {},
         });
       }
       // A8: outbox review.reviewers_amended.
