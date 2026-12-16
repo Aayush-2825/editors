@@ -27,6 +27,7 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { reviewSeats } from "../commands/reviews.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { toAssetWire } from "../lib/media-wire.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
@@ -361,39 +362,47 @@ export function createProjectFolderRoutes(
           eq(projectMemberAssignments.memberId, member.id),
         );
 
-        if (request.body.assigned) {
-          const [existing] = await repo
-            .select({ id: projectMemberAssignments.id })
-            .from(projectMemberAssignments)
-            .where(theirs)
-            .limit(1);
+        await repo.transaction(async (tx) => {
+          if (request.body.assigned) {
+            const [existing] = await tx
+              .select({ id: projectMemberAssignments.id })
+              .from(projectMemberAssignments)
+              .where(theirs)
+              .limit(1);
 
-          if (!existing) {
-            await repo.insert(projectMemberAssignments).values({
-              id: generateId(),
-              workspaceId: workspaceId,
-              projectId: project.id,
-              memberId: member.id,
-              assignedById: actorUserId(authz.actor),
-            });
+            if (!existing) {
+              await tx.insert(projectMemberAssignments).values({
+                id: generateId(),
+                workspaceId: workspaceId,
+                projectId: project.id,
+                memberId: member.id,
+                assignedById: actorUserId(authz.actor),
+              });
+            }
+          } else {
+            await tx.delete(projectMemberAssignments).where(theirs);
           }
-        } else {
-          await repo.delete(projectMemberAssignments).where(theirs);
-        }
 
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: workspaceId,
-          actorUserId: actorUserId(authz.actor),
-          action: "project.member_assigned",
-          targetType: "project",
-          targetId: project.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            memberId: member.id,
-            assigned: request.body.assigned,
-          },
+          await tx.insert(auditLogs).values({
+            id: generateId(),
+            workspaceId: workspaceId,
+            actorUserId: actorUserId(authz.actor),
+            action: "project.member_assigned",
+            targetType: "project",
+            targetId: project.id,
+            ipAddress: getClientIp(request),
+            userAgent: getUserAgent(request),
+            metadata: {
+              memberId: member.id,
+              assigned: request.body.assigned,
+            },
+          });
+
+          await reviewSeats.reconcile(tx, {
+            userIds: [member.userId],
+            cause: "assignment_removed",
+            audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+          });
         });
 
         return {
@@ -445,53 +454,62 @@ export function createProjectFolderRoutes(
           );
         }
 
-        if (request.body.granted) {
-          const [existing] = await repo
-            .select({ id: clientProjectAccess.id })
-            .from(clientProjectAccess)
-            .where(
-              and(
-                eq(clientProjectAccess.workspaceId, workspaceId),
-                eq(clientProjectAccess.memberId, member.id),
-                eq(clientProjectAccess.projectId, project.id),
-              ),
-            )
-            .limit(1);
+        const clientId: string = member.clientId;
+        await repo.transaction(async (tx) => {
+          if (request.body.granted) {
+            const [existing] = await tx
+              .select({ id: clientProjectAccess.id })
+              .from(clientProjectAccess)
+              .where(
+                and(
+                  eq(clientProjectAccess.workspaceId, workspaceId),
+                  eq(clientProjectAccess.memberId, member.id),
+                  eq(clientProjectAccess.projectId, project.id),
+                ),
+              )
+              .limit(1);
 
-          if (!existing) {
-            await repo.insert(clientProjectAccess).values({
-              id: generateId(),
-              workspaceId: workspaceId,
-              clientId: member.clientId,
-              memberId: member.id,
-              projectId: project.id,
-            });
+            if (!existing) {
+              await tx.insert(clientProjectAccess).values({
+                id: generateId(),
+                workspaceId: workspaceId,
+                clientId,
+                memberId: member.id,
+                projectId: project.id,
+              });
+            }
+          } else {
+            await tx
+              .delete(clientProjectAccess)
+              .where(
+                and(
+                  eq(clientProjectAccess.workspaceId, workspaceId),
+                  eq(clientProjectAccess.memberId, member.id),
+                  eq(clientProjectAccess.projectId, project.id),
+                ),
+              );
           }
-        } else {
-          await repo
-            .delete(clientProjectAccess)
-            .where(
-              and(
-                eq(clientProjectAccess.workspaceId, workspaceId),
-                eq(clientProjectAccess.memberId, member.id),
-                eq(clientProjectAccess.projectId, project.id),
-              ),
-            );
-        }
 
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: workspaceId,
-          actorUserId: actorUserId(authz.actor),
-          action: "project.client_access_updated",
-          targetType: "project",
-          targetId: project.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            memberId: member.id,
-            granted: request.body.granted,
-          },
+          await tx.insert(auditLogs).values({
+            id: generateId(),
+            workspaceId: workspaceId,
+            actorUserId: actorUserId(authz.actor),
+            action: "project.client_access_updated",
+            targetType: "project",
+            targetId: project.id,
+            ipAddress: getClientIp(request),
+            userAgent: getUserAgent(request),
+            metadata: {
+              memberId: member.id,
+              granted: request.body.granted,
+            },
+          });
+
+          await reviewSeats.reconcile(tx, {
+            userIds: [member.userId],
+            cause: "grant_removed",
+            audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+          });
         });
 
         return {

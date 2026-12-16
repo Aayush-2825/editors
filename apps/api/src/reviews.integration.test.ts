@@ -159,6 +159,7 @@ const category = async (taskId: string) => {
   const task = await one(handle.db.select().from(tasks).where(eq(tasks.id, taskId)));
   return (await one(handle.db.select().from(workflowStatuses).where(eq(workflowStatuses.id, task.statusId)))).systemCategory;
 };
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const json = (response: { json: () => unknown }) => response.json() as Record<string, any>;
 
 /** Opens a request as `who` and returns its id. */

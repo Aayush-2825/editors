@@ -38,6 +38,7 @@ import {
   type DomainConfig,
 } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
+import { reviewSeats } from "../commands/reviews.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
 import {
@@ -599,6 +600,13 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             },
           });
 
+          // Seats on open review requests follow the new access (§5.8).
+          await reviewSeats.reconcile(tx, {
+            userIds: [target.userId],
+            cause: "role_changed",
+            audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+          });
+
           return member;
         });
 
@@ -696,6 +704,12 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
               removedUserId: target.userId,
               removedRole: target.role,
             },
+          });
+
+          await reviewSeats.reconcile(tx, {
+            userIds: [target.userId],
+            cause: "member_removed",
+            audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
           });
         });
 
@@ -847,6 +861,12 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
               clientId,
               projectIds: uniqueProjectIds,
             },
+          });
+
+          await reviewSeats.reconcile(tx, {
+            userIds: [target.userId],
+            cause: "grant_removed",
+            audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
           });
         });
 
