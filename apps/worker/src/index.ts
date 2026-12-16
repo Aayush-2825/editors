@@ -8,7 +8,9 @@ import { createEmailWorker } from "./email/worker.js";
 import { createDigestWorker, scheduleDailyDigest } from "./digest/digest-worker.js";
 import { loadWorkerEnv } from "./env.js";
 import { createWorkerHealthServer } from "./health.js";
-import { createVideoTranscodeWorker } from "./video/video-worker.js";
+import { startTranscodeRelay } from "./video/transcode-relay.js";
+import { createVideoTranscodeWorker, VIDEO_TRANSCODE_QUEUE_NAME } from "./video/video-worker.js";
+import { Queue } from "bullmq";
 
 export interface WorkerJobPreview {
   feeStatus: SetupFeeStatus;
@@ -117,6 +119,18 @@ const videoWorker = createVideoTranscodeWorker({
   concurrency: 1,
 });
 
+// A7a interim: drains the transcode requests written with each version (A8 replaces it).
+const transcodeQueue = new Queue(VIDEO_TRANSCODE_QUEUE_NAME, {
+  connection: redis,
+  defaultJobOptions: {
+    attempts: 3,
+    backoff: { type: "exponential", delay: 5_000 },
+    removeOnComplete: 200,
+    removeOnFail: 500,
+  },
+});
+const transcodeRelay = startTranscodeRelay(dbHandle.db, transcodeQueue);
+
 videoWorker.on("completed", (job, result) => {
   console.log(
     `[worker] Video transcode ${job.id ?? "unknown"} (${result.versionId}) ready`,
@@ -167,6 +181,8 @@ async function shutdown(signal: string): Promise<void> {
 
   try {
     await emailWorker.close();
+    await transcodeRelay.stop();
+    await transcodeQueue.close();
     await videoWorker.close();
     await digestWorker.close();
     await graceWorker.close();

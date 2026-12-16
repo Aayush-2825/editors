@@ -5,14 +5,16 @@
  * caller continues inside `scoped()` or `systemScope()`.
  */
 import { isDerivedPreviewKey } from "@repo/shared";
-import { and, eq, gt } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lt } from "drizzle-orm";
 import { generateId } from "./helpers.js";
 import { rawDatabase, type Database } from "./handle.js";
 import {
   billingWebhookEvents,
   invitations,
   notificationPreferences,
+  outboxEvents,
   scripts,
+  uploadSessions,
   shareLinks,
   projectFiles as projectFilesTable,
   versions as versionsTable,
@@ -201,4 +203,43 @@ export async function recordBillingWebhookEvent(
     .insert(billingWebhookEvents)
     .values({ id: generateId(), ...event })
     .onConflictDoNothing();
+}
+
+/** Exempt: the A7a relay drains every workspace's pending events, then works inside each one. */
+export async function listPendingOutboxEvents(
+  db: Database,
+  eventType: string,
+  limit: number,
+): Promise<{ id: string; workspaceId: string }[]> {
+  return rawDatabase(db)
+    .select({ id: outboxEvents.id, workspaceId: outboxEvents.workspaceId })
+    .from(outboxEvents)
+    .where(and(eq(outboxEvents.eventType, eventType), isNull(outboxEvents.processedAt)))
+    .orderBy(asc(outboxEvents.createdAt))
+    .limit(limit);
+}
+
+/** Exempt: the janitor walks every workspace's abandoned upload sessions, then works inside each one. */
+export async function listAbandonedUploadSessions(
+  db: Database,
+  now: Date,
+  limit: number,
+): Promise<{ id: string; workspaceId: string }[]> {
+  return rawDatabase(db)
+    .select({ id: uploadSessions.id, workspaceId: uploadSessions.workspaceId })
+    .from(uploadSessions)
+    .where(and(inArray(uploadSessions.status, ["open", "completing"]), lt(uploadSessions.expiresAt, now)))
+    .limit(limit);
+}
+
+/** Exempt: as above; sessions already closed whose storage cleanup has not finished. */
+export async function listUncleanedUploadSessions(
+  db: Database,
+  limit: number,
+): Promise<{ id: string; workspaceId: string }[]> {
+  return rawDatabase(db)
+    .select({ id: uploadSessions.id, workspaceId: uploadSessions.workspaceId })
+    .from(uploadSessions)
+    .where(and(inArray(uploadSessions.status, ["aborted", "expired"]), isNull(uploadSessions.storageCleanedAt)))
+    .limit(limit);
 }

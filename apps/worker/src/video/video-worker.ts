@@ -60,20 +60,33 @@ async function moveProcessing(
   });
 }
 
-/** Puts the version into `processing`; a retried job may already be there. */
+/**
+ * Puts the version into `processing` in one locked transaction: the status is
+ * read under the same lock that changes it, so two jobs cannot both start it.
+ * A retried job may find it already `processing`; a deleted or trashed version,
+ * or one that already finished, is skipped.
+ */
 async function startProcessing(repo: Repo, versionId: string): Promise<boolean> {
-  const [version] = await repo
-    .select({ processingStatus: versions.processingStatus })
-    .from(versions)
-    .where(eq(versions.id, versionId))
-    .limit(1);
-  if (!version) return false;
-  if (version.processingStatus === "processing") return true;
-  return moveProcessing(
-    repo,
-    versionId,
-    version.processingStatus === "failed" ? "retry" : "start_processing",
-  );
+  return repo.transaction(async (tx) => {
+    const [version] = await tx
+      .select()
+      .from(versions)
+      .where(eq(versions.id, versionId))
+      .limit(1)
+      .for("update");
+    if (!version || version.deletedAt) return false;
+    const from = version.processingStatus;
+    if (from === "processing") return true;
+    const command: VersionProcessingCommand = from === "failed" ? "retry" : "start_processing";
+    if (!versionProcessingMachine.allowedCommands(from, SYSTEM_ACTOR).includes(command)) return false;
+    const { to } = versionProcessingMachine.transition({ from, command, actor: SYSTEM_ACTOR });
+    await tx.updateVersioned(versions, {
+      id: versionId,
+      expectedRowVersion: version.rowVersion,
+      set: { processingStatus: to, updatedAt: new Date() },
+    });
+    return true;
+  });
 }
 
 export function createVideoTranscodeProcessor(deps: {
