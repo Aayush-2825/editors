@@ -10,6 +10,7 @@ Checks that CI cannot make: they need real infrastructure (R2, SMTP, a second re
 - [ ] **`AUTH_RATE_LIMIT`** is unset or `on`. The API refuses to start in production with `off` (A9).
 - [ ] **Cookies**: `NODE_ENV=production`, so session cookies carry `Secure` and the `__Secure-` prefix. They are host-only (no `Domain=`): check in the browser that a session cookie set on the control plane is not sent to a workspace host.
 - [ ] **Trusted proxy hops**: `TRUST_PROXY` names the proxy hops in front of the API (Caddy and the web container; see the A9 notes below). Never `true`.
+- [ ] **Cloudflare proxied DNS** (A9, only if records are proxied): Caddy's `servers { trusted_proxies static <Cloudflare ranges>; trusted_proxies_strict }` lists every range from cloudflare.com/ips (IPv4 and IPv6), and the API side matches the hops that append to `X-Forwarded-For` (see "A9 notes: the proxy chain" below). Without it every request appears to come from a Cloudflare edge address.
 
 ## Staging runs
 
@@ -20,3 +21,25 @@ Checks that CI cannot make: they need real infrastructure (R2, SMTP, a second re
 - [ ] **Client IP through the proxy chain** (A9): from two different networks, the API sees two different client IPs (check the `auth.session.created` audit rows' `ip_address`). A forged `X-Forwarded-For` sent by the browser does not appear. If every request shows the same address, all users share one rate-limit bucket.
 - [ ] **Rate limits** (A9): six magic-link requests for one address inside 15 minutes; the sixth gets `429 RATE_LIMITED` with `Retry-After`, and only five emails arrive.
 - [ ] **Unsigned billing webhook** (A9): `POST /api/v1/webhooks/billing/manual` without a signature gets `401 INVALID_SIGNATURE` and changes nothing.
+
+## A9 notes: the proxy chain
+
+The API takes the client address from `X-Forwarded-For`, reading it right to left and skipping only the hops named in `TRUST_PROXY` (Fastify `trustProxy`, an address list). That address keys the auth rate limits and is written to audit rows. Each proxy that appends to the header is a hop, and the hop list must match the real chain exactly: one hop too few and everyone shares one proxy's address (one rate-limit bucket); one too many and the client can choose its own address.
+
+- **Without Cloudflare proxying** (DNS only): browser → Caddy (172.30.0.10) → API, or browser → Caddy → web (172.30.0.11) → API for server-side calls. `TRUST_PROXY=172.30.0.10,172.30.0.11` (as in `docker-compose.prod.yml`). Caddy trusts no upstream (the default) and drops any `X-Forwarded-For` the browser sends.
+- **With Cloudflare proxying** (orange cloud): browser → Cloudflare edge → Caddy → (web →) API. Caddy's direct peer is now a Cloudflare address, so:
+  1. In the Caddyfile global options, trust Cloudflare and read the header right to left (the left-most entry is whatever the client sent):
+     ```caddy
+     {
+     	servers {
+     		trusted_proxies static <every range from https://www.cloudflare.com/ips-v4 and https://www.cloudflare.com/ips-v6>
+     		trusted_proxies_strict
+     	}
+     }
+     ```
+     Stock Caddy only has the `static` source: when Cloudflare changes its list, this changes too (add it to the ops calendar).
+  2. Then make the hop count match, one of:
+     - **Recommended:** send the API one address. In the API and web site blocks, `reverse_proxy api:4000 { header_up X-Forwarded-For {client_ip} }` (and the same for `web:3000`). Caddy has already resolved `{client_ip}` through the trusted Cloudflare hop, so `TRUST_PROXY` stays `172.30.0.10,172.30.0.11`.
+     - Or keep Caddy appending (the header reaches the API as `client, cloudflare-edge`) and add every Cloudflare range to `TRUST_PROXY` as well, so the edge entry is skipped. Keep the two lists identical.
+  3. Never trust `CF-Connecting-IP` or `X-Forwarded-For` from anything but the Cloudflare ranges: a request that reaches the VPS directly (bypassing Cloudflare) must not be believed. Firewalling 80/443 to the Cloudflare ranges is the simplest guard.
+- **Check on staging** (the "Client IP through the proxy chain" item above): two networks give two different `ip_address` values in `auth.session.created` and in `member.invited` audit rows, both the real public addresses; neither is a Cloudflare or Docker address; a forged `X-Forwarded-For: 1.2.3.4` from the browser never appears.
