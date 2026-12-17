@@ -74,6 +74,10 @@ describe("refused deliveries", () => {
     expectRefused(
       await send(body, { "x-billing-timestamp": ts, "x-billing-signature": signBillingWebhook("wrong-secret", ts, body) }),
     );
+    // The timestamp is signed too: a MAC over the body alone does not pass.
+    const { createHmac } = await import("node:crypto");
+    const bodyOnly = createHmac("sha256", WEBHOOK_SECRET).update(body).digest("hex");
+    expectRefused(await send(body, { "x-billing-timestamp": ts, "x-billing-signature": bodyOnly }));
     await expectUnchanged(event.eventId);
   });
 

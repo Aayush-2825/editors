@@ -260,10 +260,13 @@ describe("the sign-up proof cookie", () => {
     expect(hasSignUpProof(secret, user!.id, "BOUND@nobody.test", cookie)).toBe(true);
     expect(hasSignUpProof(secret, user!.id, "other@nobody.test", cookie)).toBe(false);
     expect(hasSignUpProof(secret, "another-user-id", "bound@nobody.test", cookie)).toBe(false);
-    // The raw auth secret (the old scheme) does not make a valid proof.
+    // The raw auth secret is not the key: a MAC made with it, over the same
+    // message or the old one, is not a proof.
     const { createHmac } = await import("node:crypto");
-    const rawKeyMac = createHmac("sha256", secret).update(`signup-proof:${user!.id}`).digest("base64url");
-    expect(hasSignUpProof(secret, user!.id, "bound@nobody.test", `cs_signup_proof=${user!.id}.${rawKeyMac}`)).toBe(false);
+    for (const message of [`${user!.id}\nbound@nobody.test`, `signup-proof:${user!.id}`]) {
+      const rawKeyMac = createHmac("sha256", secret).update(message).digest("base64url");
+      expect(hasSignUpProof(secret, user!.id, "bound@nobody.test", `cs_signup_proof=${user!.id}.${rawKeyMac}`)).toBe(false);
+    }
   });
 
   it("(b) cleared once verified; renewed by a resend only from the browser holding it", async () => {
@@ -287,6 +290,15 @@ describe("the sign-up proof cookie", () => {
     expect(stranger.statusCode).toBe(200);
     expect(proofCookies(stranger.headers)).toEqual([]);
     expect(stranger.body).toBe(renewed.body);
+    // A proof for another account, or a forged one, renews nothing either.
+    await invite("other-proof", "other-proof@nobody.test");
+    const other = cookiesOf((await signUp({ email: "other-proof@nobody.test", invitationId: ids["other-proof"] })).headers);
+    const [clearedUser] = await handle.db.select().from(users).where(eq(users.email, "cleared@nobody.test"));
+    for (const wrongProof of [other, `cs_signup_proof=${clearedUser!.id}.bm90LWEtbWFj`]) {
+      const response = await resend(wrongProof);
+      expect(response.statusCode).toBe(200);
+      expect(proofCookies(response.headers)).toEqual([]);
+    }
 
     const verified = await openVerificationLink("cleared@nobody.test", cookie);
     expect(proofCookies(verified.headers)).toHaveLength(1);

@@ -96,6 +96,21 @@ describe("per-email verify bucket", () => {
     expect((await signIn(email, nextIp())).statusCode).toBe(401);
   });
 
+  it("the per-address bucket is shared by password and OTP sign-in from one IP", async () => {
+    // Six password and five OTP attempts: neither flow reaches its own per-IP
+    // limit (10 a minute each), but the address has had 11 from this IP.
+    const email = KNOWN;
+    const ip = nextIp();
+    const otp = () => post("/sign-in/email-otp", { email, otp: "000000" }, ip);
+    for (let i = 0; i < 6; i++) expect((await signIn(email, ip)).statusCode).toBe(401);
+    // Better Auth answers a wrong code 400, then 403 once its own attempt
+    // counter for the code is spent; neither is our limit.
+    for (let i = 0; i < 4; i++) expect([400, 403]).toContain((await otp()).statusCode);
+    expectLimited(await otp());
+    // Another address from the same IP is not held back by this one.
+    expect((await signIn(fresh("other-address"), ip)).statusCode).toBe(401);
+  });
+
   it("30 per hour per address across IPs; an unknown address is counted the same", async () => {
     // owner@borealis.test has an account; ceiling@nobody.test does not.
     for (const email of ["owner@borealis.test", "ceiling@nobody.test"]) {
@@ -131,6 +146,18 @@ describe("client address", () => {
   });
 });
 
+describe("per-IP backstop", () => {
+  it("100 auth requests a minute from one IP, on any auth path", async () => {
+    // get-session has no flow limit of its own: only the backstop counts it.
+    const ip = nextIp();
+    const session = () =>
+      app.inject({ method: "GET", url: "/api/auth/get-session", headers: { ...ORIGIN, "x-forwarded-for": ip } });
+    for (let i = 0; i < 100; i++) expect((await session()).statusCode).toBe(200);
+    expectLimited(await session());
+    expectLimited(await magicLink(fresh("backstop"), ip));
+  });
+});
+
 describe("public lookups by secret", () => {
   it("answer the same 429 after 30 a minute", async () => {
     const ip = nextIp();
@@ -138,5 +165,31 @@ describe("public lookups by secret", () => {
       app.inject({ method: "GET", url: "/api/v1/invitations/nope", headers: { "x-forwarded-for": ip } });
     for (let i = 0; i < 30; i++) expect((await lookup()).statusCode).toBe(404);
     expectLimited(await lookup());
+  });
+
+  it("handoff consume: 30 a minute per IP", async () => {
+    const ip = nextIp();
+    const consume = () =>
+      app.inject({
+        method: "GET",
+        url: "/api/v1/auth/handoff/consume?token=not-a-real-token-0000",
+        headers: { "x-forwarded-for": ip },
+      });
+    for (let i = 0; i < 30; i++) expect((await consume()).statusCode).toBe(401);
+    expectLimited(await consume());
+  });
+
+  it("one-click unsubscribe: 30 a minute per IP", async () => {
+    const ip = nextIp();
+    const unsubscribe = () =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/notifications/unsubscribe/not-a-real-token",
+        headers: { "x-forwarded-for": ip },
+      });
+    const first = await unsubscribe();
+    expect(first.statusCode).not.toBe(429);
+    for (let i = 1; i < 30; i++) expect((await unsubscribe()).statusCode).toBe(first.statusCode);
+    expectLimited(await unsubscribe());
   });
 });
