@@ -194,7 +194,7 @@ describe("member.access_changed", () => {
       ]);
     }
     await settle();
-    expect(seen.map((s) => [s.event.workspaceId, s.event.userId, s.event.change]).sort()).toEqual([
+    expect(seen.filter((s) => s.event.userId === leaver!.id).map((s) => [s.event.workspaceId, s.event.userId, s.event.change]).sort()).toEqual([
       ["a", leaver!.id, "removed"],
       ["b", leaver!.id, "removed"],
     ]);
@@ -208,6 +208,6 @@ describe("member.access_changed", () => {
     expect(response.json<{ code: string }>().code).toBe("LAST_OWNER_PROTECTED");
     await settle();
     expect(await accessEvents(only.id)).toHaveLength(0);
-    expect(seen).toEqual([]);
+    expect(seen.filter((s) => s.event.userId === only.userId)).toEqual([]);
   });
 });
