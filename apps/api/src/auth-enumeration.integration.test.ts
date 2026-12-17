@@ -6,6 +6,7 @@
 import type { AuthEmailPayload } from "@repo/shared";
 import { eq, generateId, invitations, users } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createAuth, hasSignUpProof } from "@repo/auth";
 import { app, handle, PASSWORD, startHarnessWith, stopHarness } from "../test/fixtures.js";
 
 const ORIGIN = { origin: "http://localhost:3000" };
@@ -54,6 +55,7 @@ async function openVerificationLink(email: string, cookie?: string) {
     headers: cookie ? { cookie } : {},
   });
   expect(response.statusCode).toBe(302);
+  return response;
 }
 
 beforeAll(async () => {
@@ -142,6 +144,178 @@ describe("the verification link and who created the account", () => {
     const userId = (response.json() as { user: { id: string } }).user.id;
     await openVerificationLink("forged@nobody.test", `cs_signup_proof=${userId}.bm90LWEtbWFj`);
     expect((await signIn("forged@nobody.test", "a-long-password-123")).statusCode).toBe(401);
+  });
+});
+
+/** `Set-Cookie` lines for the proof cookie, value replaced by its shape. */
+const proofCookies = (headers: Record<string, unknown>) =>
+  [headers["set-cookie"] ?? []]
+    .flat()
+    .map(String)
+    .filter((line) => line.startsWith("cs_signup_proof="));
+const shapeOf = (line: string) =>
+  line.replace(/^cs_signup_proof=([^;]*)/, (_m, value: string) =>
+    `cs_signup_proof=${/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(decodeURIComponent(value)) ? "<id>.<mac>" : value}`,
+  );
+/** A sign-up answer with what must differ (ids, timestamps, the address typed) masked. */
+const masked = (body: unknown, email: string) =>
+  JSON.parse(
+    JSON.stringify(body)
+      .replaceAll(email, "<email>")
+      .replace(/"id":"[^"]+"/g, '"id":"<id>"')
+      .replace(/"(createdAt|updatedAt)":"[^"]+"/g, '"$1":"<date>"'),
+  );
+const VARYING_HEADERS = new Set(["date", "content-length", "x-request-id"]);
+const stableHeaders = (headers: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(headers)
+      .filter(([name]) => !VARYING_HEADERS.has(name))
+      .map(([name, value]) => [name, name === "set-cookie" ? [value].flat().map(String).map(shapeOf) : value]),
+  );
+
+describe("the sign-up proof cookie", () => {
+  it("(a) Better Auth sets it identically on every generic 200: new, existing and uninvited", async () => {
+    // The backstop on its own, as production configures it (Secure cookies),
+    // without the API's invitation gate in front: there the uninvited case is
+    // a 200 too.
+    await invite("ba-new", "ba-new@nobody.test");
+    const auth = createAuth({
+      db: handle.db,
+      secret: "proof-cookie-test-secret-0123456789abcdef",
+      baseURL: "https://api.codec.example",
+      appURL: "https://app.codec.example",
+      rootDomain: "codec.example",
+      nodeEnv: "production",
+      allowPublicSignUp: false,
+      requireEmailVerification: true,
+      sendEmail: async () => undefined,
+    });
+    const call = async (email: string) => {
+      const response = await auth.handler(
+        new Request("https://api.codec.example/api/auth/sign-up/email", {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: "https://app.codec.example" },
+          body: JSON.stringify({ name: "New Person", email, password: "a-long-password-123" }),
+        }),
+      );
+      const headers = Object.fromEntries(
+        [...response.headers.entries()].filter(([name]) => name !== "set-cookie"),
+      ) as Record<string, unknown>;
+      headers["set-cookie"] = response.headers.getSetCookie();
+      return { status: response.status, headers, body: await response.json(), email };
+    };
+    const cases = [
+      await call("ba-new@nobody.test"), // invited, no account
+      await call(KNOWN), // has an account
+      await call(`uninvited-${generateId()}@nobody.test`), // neither
+    ];
+    for (const c of cases) {
+      expect(c.status).toBe(200);
+      expect(proofCookies(c.headers)).toHaveLength(1);
+      expect(proofCookies(c.headers).map(shapeOf)).toEqual([
+        "cs_signup_proof=<id>.<mac>; Max-Age=3600; Path=/; HttpOnly; Secure; SameSite=Lax",
+      ]);
+    }
+    const [first, ...rest] = cases;
+    for (const c of rest) {
+      expect(stableHeaders(c.headers)).toEqual(stableHeaders(first!.headers));
+      expect(masked(c.body, c.email)).toEqual(masked(first!.body, first!.email));
+    }
+    // Only the real account's proof verifies; the others name ids that belong to no account.
+    const [realUser] = await handle.db.select().from(users).where(eq(users.email, "ba-new@nobody.test"));
+    expect(realUser).toBeDefined();
+    const cookieOf = (c: (typeof cases)[number]) => proofCookies(c.headers)[0]!.split(";")[0]!;
+    const verifies = (c: (typeof cases)[number], id: string, email: string) =>
+      hasSignUpProof("proof-cookie-test-secret-0123456789abcdef", id, email, cookieOf(c));
+    expect(verifies(cases[0]!, realUser!.id, "ba-new@nobody.test")).toBe(true);
+    const [knownUser] = await handle.db.select().from(users).where(eq(users.email, KNOWN));
+    expect(verifies(cases[1]!, knownUser!.id, KNOWN)).toBe(false);
+    expect((cases[1]!.body as { user: { id: string } }).user.id).not.toBe(knownUser!.id);
+    expect((await handle.db.select().from(users).where(eq(users.email, cases[2]!.email))).length).toBe(0);
+  });
+
+  it("(a) through the API: new and existing match header for header; uninvited is the gate's 403 with no cookie", async () => {
+    await invite("api-new", "api-new@nobody.test");
+    await invite("api-known", KNOWN);
+    const fresh = await signUp({ email: "api-new@nobody.test", invitationId: ids["api-new"] });
+    const existing = await signUp({ email: KNOWN, invitationId: ids["api-known"] });
+    const uninvited = await signUp({ email: `uninvited-${generateId()}@nobody.test` });
+    expect(fresh.statusCode).toBe(200);
+    expect(existing.statusCode).toBe(200);
+    expect(stableHeaders(existing.headers)).toEqual(stableHeaders(fresh.headers));
+    expect(masked(existing.json(), KNOWN)).toEqual(masked(fresh.json(), "api-new@nobody.test"));
+    expect(proofCookies(fresh.headers).map(shapeOf)).toEqual([
+      "cs_signup_proof=<id>.<mac>; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax",
+    ]);
+    expect(uninvited.statusCode).toBe(403);
+    expect(uninvited.headers["set-cookie"]).toBeUndefined();
+  });
+
+  it("(b) bound to the user id and the email, with a key derived for this purpose", async () => {
+    const response = await signUp({ email: "bound@nobody.test", invitationId: (await invite("bound", "bound@nobody.test"), ids.bound) });
+    const cookie = cookiesOf(response.headers);
+    const [user] = await handle.db.select().from(users).where(eq(users.email, "bound@nobody.test"));
+    const secret = "tenant-isolation-test-secret-0123456789";
+    expect(hasSignUpProof(secret, user!.id, "bound@nobody.test", cookie)).toBe(true);
+    expect(hasSignUpProof(secret, user!.id, "BOUND@nobody.test", cookie)).toBe(true);
+    expect(hasSignUpProof(secret, user!.id, "other@nobody.test", cookie)).toBe(false);
+    expect(hasSignUpProof(secret, "another-user-id", "bound@nobody.test", cookie)).toBe(false);
+    // The raw auth secret (the old scheme) does not make a valid proof.
+    const { createHmac } = await import("node:crypto");
+    const rawKeyMac = createHmac("sha256", secret).update(`signup-proof:${user!.id}`).digest("base64url");
+    expect(hasSignUpProof(secret, user!.id, "bound@nobody.test", `cs_signup_proof=${user!.id}.${rawKeyMac}`)).toBe(false);
+  });
+
+  it("(b) cleared once verified; renewed by a resend only from the browser holding it", async () => {
+    await invite("cleared", "cleared@nobody.test");
+    const response = await signUp({ email: "cleared@nobody.test", invitationId: ids.cleared });
+    const cookie = cookiesOf(response.headers);
+
+    const resend = (withCookie?: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/auth/send-verification-email",
+        headers: { ...ORIGIN, ...(withCookie ? { cookie: withCookie } : {}) },
+        payload: { email: "cleared@nobody.test" },
+      });
+    const renewed = await resend(cookie);
+    expect(renewed.statusCode).toBe(200);
+    expect(proofCookies(renewed.headers).map(shapeOf)).toEqual([
+      "cs_signup_proof=<id>.<mac>; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax",
+    ]);
+    const stranger = await resend();
+    expect(stranger.statusCode).toBe(200);
+    expect(proofCookies(stranger.headers)).toEqual([]);
+    expect(stranger.body).toBe(renewed.body);
+
+    const verified = await openVerificationLink("cleared@nobody.test", cookie);
+    expect(proofCookies(verified.headers)).toHaveLength(1);
+    expect(proofCookies(verified.headers)[0]).toMatch(/^cs_signup_proof=; Max-Age=0;/);
+    expect((await signIn("cleared@nobody.test", "a-long-password-123")).statusCode).toBe(200);
+  });
+
+  it("(c) a missing proof is treated like an invalid one: the password is removed", async () => {
+    // Covered for both above ("a forwarded link" and "a forged proof cookie");
+    // here the browser that signed up drops the cookie before verifying.
+    await invite("dropped", "dropped@nobody.test");
+    const response = await signUp({ email: "dropped@nobody.test", invitationId: ids.dropped });
+    expect(proofCookies(response.headers)).toHaveLength(1);
+    await openVerificationLink("dropped@nobody.test", "unrelated=1");
+    expect((await signIn("dropped@nobody.test", "a-long-password-123")).statusCode).toBe(401);
+  });
+
+  it("(d) sign-up answers no sooner than the mail-flow floor, new or existing", async () => {
+    await invite("floor-new", "floor-new@nobody.test");
+    await invite("floor-known", KNOWN);
+    for (const payload of [
+      { email: "floor-new@nobody.test", invitationId: ids["floor-new"] },
+      { email: KNOWN, invitationId: ids["floor-known"] },
+    ]) {
+      const started = Date.now();
+      const response = await signUp(payload);
+      expect(response.statusCode).toBe(200);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(390);
+    }
   });
 });
 

@@ -455,8 +455,13 @@ function AcceptInviteContent() {
             <AlertTitle>Check your inbox</AlertTitle>
             <AlertDescription>
               We sent a link to <span className="font-mono">{invite.email}</span>. Open it in this
-              browser to verify your email and join {invite.workspaceName}. If you already have an
-              account, no email is sent: use Existing account instead.
+              browser within an hour to verify your email and join {invite.workspaceName}. If you
+              open it in another browser or device, the password you set here is removed as a
+              precaution; you can still join from there, then set a new password with{" "}
+              <Link href="/forgot-password" className="underline underline-offset-4">
+                Forgot password
+              </Link>
+              . If you already have an account, no email is sent: use Existing account instead.
             </AlertDescription>
           </Alert>
           <Button

@@ -117,9 +117,12 @@ function takeInvitationId(request: FastifyRequest): string | null {
  * exists) and a quick return (no account) take the same time.
  */
 const MAIL_FLOW_MIN_RESPONSE_MS = 400;
+// Every flow that may send mail answers no sooner than this, sign-up
+// included: a new account sends a verification email, an existing one does
+// not, and the floor hides that difference.
 const MAIL_FLOWS = new Set(
   Object.entries(AUTH_FLOW_RULES)
-    .filter(([path, rule]) => rule.email === "send" && path !== "/sign-up/email")
+    .filter(([, rule]) => rule.email === "send")
     .map(([path]) => path),
 );
 

@@ -23,7 +23,7 @@ import {
   type AuthEmailPayload,
   type AuthMethodsSummary,
 } from "@repo/shared";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
@@ -44,37 +44,72 @@ import {
 /** One answer for every refused sign-up, so it reveals nothing about the address (A9). */
 export const INVITE_REQUIRED_MESSAGE = "Sign-up needs a valid invitation.";
 
+/** How long an emailed verification link works (Better Auth's `emailVerification.expiresIn`). */
+export const EMAIL_VERIFICATION_TTL_SECONDS = 60 * 60;
+
 /**
  * Proof that this browser created the account: set on the sign-up response,
  * checked when the emailed verification link is opened. Sign-up does not sign
  * in when sign-up is invite-only (the response is the same for an address that
  * already has an account), so the session can no longer carry that proof.
+ *
+ * - Every generic sign-up 200 sets it the same way (new account, existing
+ *   account, uninvited). Outside the real case it is bound to the synthetic
+ *   user id Better Auth answers with, which belongs to no account, so it can
+ *   never verify; its presence and shape say nothing.
+ * - HttpOnly, SameSite=Lax, Secure wherever session cookies are, and it lives
+ *   exactly as long as a verification link. A resend from a browser that holds
+ *   a valid proof renews it.
+ * - MAC with a key derived from the auth secret for this purpose only, over
+ *   the user id and the lowercased email.
+ * - Cleared once the account is verified.
+ * - Missing, expired or invalid are all the same: no proof (the creator's
+ *   password is removed when the link is opened without it).
  */
 export const SIGN_UP_PROOF_COOKIE = "cs_signup_proof";
-const SIGN_UP_PROOF_MAX_AGE = 60 * 60 * 24 * 7;
 
-function signUpProofMac(secret: string, userId: string): string {
-  return createHmac("sha256", secret).update(`signup-proof:${userId}`).digest("base64url");
+function signUpProofKey(secret: string): Buffer {
+  return Buffer.from(hkdfSync("sha256", secret, "", "codec/auth/cs_signup_proof/v1", 32));
 }
 
-export function signUpProofValue(secret: string, userId: string): string {
-  return `${userId}.${signUpProofMac(secret, userId)}`;
+function signUpProofMac(secret: string, userId: string, email: string): string {
+  return createHmac("sha256", signUpProofKey(secret))
+    .update(`${userId}\n${email.trim().toLowerCase()}`)
+    .digest("base64url");
 }
 
-/** True when the request carries a valid sign-up proof for `userId`. */
-export function hasSignUpProof(secret: string, userId: string, cookieHeader: string | null): boolean {
-  if (!cookieHeader) return false;
+export function signUpProofValue(secret: string, userId: string, email: string): string {
+  return `${userId}.${signUpProofMac(secret, userId, email)}`;
+}
+
+/** The user ids named by any proof cookies on the request (not yet checked). */
+export function readSignUpProofs(cookieHeader: string | null): Array<{ userId: string; mac: string }> {
+  if (!cookieHeader) return [];
+  const proofs: Array<{ userId: string; mac: string }> = [];
   for (const part of cookieHeader.split(";")) {
     const [name, ...rest] = part.trim().split("=");
     if (name !== SIGN_UP_PROOF_COOKIE) continue;
-    const value = decodeURIComponent(rest.join("="));
+    let value: string;
+    try {
+      value = decodeURIComponent(rest.join("="));
+    } catch {
+      continue;
+    }
     const dot = value.lastIndexOf(".");
-    if (dot <= 0 || value.slice(0, dot) !== userId) continue;
-    const given = Buffer.from(value.slice(dot + 1));
-    const expected = Buffer.from(signUpProofMac(secret, userId));
-    if (given.length === expected.length && timingSafeEqual(given, expected)) return true;
+    if (dot <= 0) continue;
+    proofs.push({ userId: value.slice(0, dot), mac: value.slice(dot + 1) });
   }
-  return false;
+  return proofs;
+}
+
+/** True when the request carries a valid sign-up proof for this user and email. */
+export function hasSignUpProof(secret: string, userId: string, email: string, cookieHeader: string | null): boolean {
+  const expected = Buffer.from(signUpProofMac(secret, userId, email));
+  return readSignUpProofs(cookieHeader).some(({ userId: named, mac }) => {
+    if (named !== userId) return false;
+    const given = Buffer.from(mac);
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  });
 }
 
 /**
@@ -406,7 +441,7 @@ function getHeaderFromContext(
 }
 
 interface VerificationContext {
-  revokeUnprovenAccess: (userId: string, request: Request | undefined) => Promise<void>;
+  revokeUnprovenAccess: (user: { id: string; email: string }, request: Request | undefined) => Promise<void>;
 }
 
 /**
@@ -611,6 +646,7 @@ export function createAuth(options: CreateAuthOptions) {
       },
     },
     emailVerification: {
+      expiresIn: EMAIL_VERIFICATION_TTL_SECONDS,
       sendOnSignUp: true,
       sendOnSignIn: false,
       autoSignInAfterVerification: true,
@@ -619,7 +655,7 @@ export function createAuth(options: CreateAuthOptions) {
       // that neither created it (sign-up proof cookie) nor is signed in to it,
       // whoever created it loses the password and sessions.
       beforeEmailVerification: async (user, request) => {
-        await verification.context!.revokeUnprovenAccess(user.id, request);
+        await verification.context!.revokeUnprovenAccess(user, request);
       },
       sendVerificationEmail: async ({ user, url, token }, request) => {
         const rewrittenUrl = await rewriteAuthUrlToPlatformOrigin(
@@ -672,19 +708,48 @@ export function createAuth(options: CreateAuthOptions) {
         }
       }),
       after: createAuthMiddleware(async (ctx) => {
-        if (ctx.path !== "/sign-up/email") return;
-        const returned = ctx.context.returned as { user?: { id?: unknown } } | undefined;
-        const userId = returned && !(returned instanceof Error) ? returned.user?.id : undefined;
-        if (typeof userId !== "string") return;
-        // Set for the synthetic user of a duplicate too, so both answers match;
-        // that id belongs to no account, so the proof is worthless there.
-        ctx.setCookie(SIGN_UP_PROOF_COOKIE, signUpProofValue(secret, userId), {
-          httpOnly: true,
-          sameSite: "lax",
-          secure: useSecureCookies,
-          path: "/",
-          maxAge: SIGN_UP_PROOF_MAX_AGE,
-        });
+        const setProof = (value: string, maxAge: number) =>
+          ctx.setCookie(SIGN_UP_PROOF_COOKIE, value, {
+            httpOnly: true,
+            sameSite: "lax",
+            secure: useSecureCookies,
+            path: "/",
+            maxAge,
+          });
+
+        if (ctx.path === "/sign-up/email") {
+          const returned = ctx.context.returned as { user?: { id?: unknown; email?: unknown } } | undefined;
+          const user = returned && !(returned instanceof Error) ? returned.user : undefined;
+          if (typeof user?.id !== "string" || typeof user.email !== "string") return;
+          // Also for the synthetic user of a duplicate or uninvited sign-up, so
+          // every answer matches; that id belongs to no account.
+          setProof(signUpProofValue(secret, user.id, user.email), EMAIL_VERIFICATION_TTL_SECONDS);
+          return;
+        }
+
+        const cookieHeader = ctx.headers?.get("cookie") ?? null;
+        const proofs = readSignUpProofs(cookieHeader);
+        if (proofs.length === 0) return;
+
+        if (ctx.path === "/send-verification-email") {
+          // A new link from the browser that created the account: the proof
+          // lives as long as the new link. Without a valid proof nothing changes.
+          const email = (ctx.body as { email?: unknown } | undefined)?.email;
+          if (typeof email !== "string") return;
+          const valid = proofs.find((proof) => hasSignUpProof(secret, proof.userId, email, cookieHeader));
+          if (valid) setProof(signUpProofValue(secret, valid.userId, email), EMAIL_VERIFICATION_TTL_SECONDS);
+          return;
+        }
+
+        if (ctx.path === "/verify-email") {
+          // Done with once the account is verified, whichever way the link went.
+          const [row] = await globalRepo
+            .select({ emailVerified: users.emailVerified })
+            .from(users)
+            .where(eq(users.id, proofs[0]!.userId))
+            .limit(1);
+          if (row?.emailVerified) setProof("", 0);
+        }
       }),
     },
     trustedOrigins: async (request) =>
@@ -1103,8 +1168,9 @@ export function createAuth(options: CreateAuthOptions) {
   });
 
   verification.context = {
-    async revokeUnprovenAccess(userId, request) {
-      if (request && hasSignUpProof(secret, userId, request.headers.get("cookie"))) return;
+    async revokeUnprovenAccess(user, request) {
+      const userId = user.id;
+      if (request && hasSignUpProof(secret, userId, user.email, request.headers.get("cookie"))) return;
       const current = request
         ? await auth.api.getSession({
             headers: request.headers,
