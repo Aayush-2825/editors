@@ -2,7 +2,7 @@
  * Two seeded workspaces on a throwaway database, with the API signed in as the
  * owner of workspace A. Used by the tenant isolation and fuzz suites.
  */
-import { createAuth } from "@repo/auth";
+import { createAuth, type CreateAuthOptions } from "@repo/auth";
 import {
   channels,
   clients,
@@ -308,12 +308,13 @@ export async function startHarnessWith(
   storage: StorageClient = unreachableStorage,
   redis?: Redis,
   serverOptions: Partial<BuildApiServerDeps> = {},
+  authOptions: Partial<CreateAuthOptions> = {},
 ) {
   database = await createTestDatabase("tenant");
   // The API and the assertions run with the rights production services have.
   handle = database.runtime;
 
-  const auth = createAuth({
+  const baseAuthOptions: CreateAuthOptions = {
     db: handle.db,
     secret: "tenant-isolation-test-secret-0123456789",
     baseURL: "http://localhost:4000",
@@ -323,7 +324,12 @@ export async function startHarnessWith(
     allowPublicSignUp: true,
     requireEmailVerification: false,
     sendEmail: async () => undefined,
-  });
+  };
+  // The seed users below are provisioned with public sign-up; the server may
+  // run a different auth configuration (an invite-only one, say).
+  const seedAuth = createAuth(baseAuthOptions);
+  const auth =
+    Object.keys(authOptions).length > 0 ? createAuth({ ...baseAuthOptions, ...authOptions }) : seedAuth;
   app = await buildApiServer({
     db: handle.db,
     auth,
@@ -342,7 +348,7 @@ export async function startHarnessWith(
   await app.ready();
 
   const signUp = async (name: string, email: string) =>
-    (await auth.api.signUpEmail({ body: { name, email, password: PASSWORD } })).user.id;
+    (await seedAuth.api.signUpEmail({ body: { name, email, password: PASSWORD } })).user.id;
   const ownerA = await signUp("Maya Okafor", "maya@starship.test");
   const ownerB = await signUp(`${B_MARK} Owner`, "owner@borealis.test");
   await handle.db.update(users).set({ emailVerified: true });

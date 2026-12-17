@@ -74,15 +74,34 @@ describe("apps/api Invitation role & security integration tests", () => {
     });
   };
 
+  async function pendingInvitationId(email: string) {
+    const [row] = await dbHandle.db
+      .select({ id: invitations.id })
+      .from(invitations)
+      .where(and(eq(invitations.email, email), eq(invitations.status, "pending")))
+      .limit(1);
+    return row?.id;
+  }
+
+  /**
+   * Signs up through the invitation (A9) and signs in: the browser then holds
+   * the sign-up proof cookie and a session, as the web app's does after the
+   * invitee signs in. Invite-only sign-up itself opens no session.
+   */
   async function signUp(email: string, name: string, callbackURL?: string) {
     const res = await app.inject({
       method: "POST",
       url: "/api/auth/sign-up/email",
       headers: { origin: "http://localhost:3000" },
-      payload: { email, password, name, callbackURL },
+      payload: { email, password, name, callbackURL, invitationId: await pendingInvitationId(email) },
     });
     expect(res.statusCode).toBe(200);
-    return extractCookies(res.headers["set-cookie"]);
+    expect(res.json<{ token: string | null }>().token).toBeNull();
+    const signedIn = await signIn(email);
+    expect(signedIn.statusCode).toBe(200);
+    return [extractCookies(res.headers["set-cookie"]), extractCookies(signedIn.headers["set-cookie"])]
+      .filter(Boolean)
+      .join("; ");
   }
 
   /** Opens the emailed link, expecting to be sent on to `redirectsTo`. `cookie` is the clicking browser's session, if it has one. */
@@ -210,7 +229,6 @@ describe("apps/api Invitation role & security integration tests", () => {
       sendEmail: captureEmail,
       redis,
       rateLimitMax: 500,
-      allowPublicSignUp: true,
     });
 
     await dbHandle.db.insert(workspaces).values({
@@ -264,10 +282,15 @@ describe("apps/api Invitation role & security integration tests", () => {
       method: "POST",
       url: "/api/auth/sign-up/email",
       headers: { origin: "http://localhost:3000" },
-      payload: { email: seedOwnerEmail, password, name: "Seed Owner" },
+      payload: {
+        email: seedOwnerEmail,
+        password,
+        name: "Seed Owner",
+        invitationId: await pendingInvitationId(seedOwnerEmail),
+      },
     });
     expect(signUpRes.statusCode).toBe(200);
-    ownerCookies = extractCookies(signUpRes.headers["set-cookie"]);
+    ownerCookies = extractCookies((await signIn(seedOwnerEmail)).headers["set-cookie"]);
 
     const [seedUser] = await dbHandle.db
       .select()

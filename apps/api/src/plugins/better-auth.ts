@@ -8,6 +8,8 @@ export interface RegisterBetterAuthOptions {
   auth: BetterAuthHandlerLike;
   basePath?: string;
   onBeforeAuthRequest?: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
+  /** The least time a response may take (0 for none), to hide what the work was. */
+  minimumResponseMs?: (request: FastifyRequest) => number;
 }
 
 function buildRequestUrl(request: FastifyRequest): string {
@@ -136,6 +138,7 @@ export function registerBetterAuthRoutes(
       }
     }
 
+    const startedAt = Date.now();
     const url = buildRequestUrl(request);
     const headers = buildWebHeaders(request);
     const body = serializeRequestBody(request);
@@ -147,6 +150,9 @@ export function registerBetterAuthRoutes(
     });
 
     const response = await options.auth.handler(webRequest);
+    const floor = options.minimumResponseMs?.(request) ?? 0;
+    const remaining = floor - (Date.now() - startedAt);
+    if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
     await forwardWebResponseToFastify(response, reply);
   };
 

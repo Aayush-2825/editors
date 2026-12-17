@@ -22,6 +22,30 @@ import {
   workspaces,
 } from "./schema/tables.js";
 
+/**
+ * Exempt: sign-up runs before the person belongs to any workspace. True only
+ * for a pending, unexpired invitation with this id addressed to this email
+ * (A9: sign-up is bound to the invitation, not just to an invited address).
+ */
+export async function isInvitationOpenForEmail(
+  db: Database,
+  invitationId: string,
+  email: string,
+): Promise<boolean> {
+  const [invitation] = await rawDatabase(db)
+    .select({ email: invitations.email })
+    .from(invitations)
+    .where(
+      and(
+        eq(invitations.id, invitationId),
+        eq(invitations.status, "pending"),
+        gt(invitations.expiresAt, new Date()),
+      ),
+    )
+    .limit(1);
+  return invitation?.email.trim().toLowerCase() === email.trim().toLowerCase();
+}
+
 /** Exempt: sign-up runs before the person belongs to any workspace. */
 export async function findPendingInvitationByEmail(
   db: Database,

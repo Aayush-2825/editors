@@ -4,11 +4,12 @@ import rateLimit from "@fastify/rate-limit";
 import {
   AuthPolicyError,
   getConfiguredAuthMethods,
+  INVITE_REQUIRED_MESSAGE,
   type AppAuth,
   type SendAuthEmailFn,
 } from "@repo/auth";
 import { pingDatabase, type Database } from "@repo/db";
-import { findPendingInvitationByEmail } from "@repo/db/lookups";
+import { isInvitationOpenForEmail } from "@repo/db/lookups";
 import type { AuthMethodsSummary } from "@repo/shared";
 import { CHAT_EVENTS_CHANNEL } from "@repo/shared";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
@@ -23,7 +24,14 @@ import { isAllowedCorsOrigin, type DomainConfig } from "./lib/domain.js";
 import { ApiHttpError } from "./lib/errors.js";
 import { DomainError, domainErrorBody } from "./lib/domain-errors.js";
 import { AuthzDeniedError } from "./middleware/authz.js";
-import { createRateLimiter, rateLimited, type RateLimiter } from "./plugins/auth-rate-limit.js";
+import {
+  AUTH_FLOW_RULES,
+  authPathOf,
+  createRateLimiter,
+  rateLimited,
+  readBodyEmail,
+  type RateLimiter,
+} from "./plugins/auth-rate-limit.js";
 import {
   registerBetterAuthRoutes,
   type BetterAuthHandlerLike,
@@ -92,13 +100,26 @@ export interface BuildApiServerDeps {
   onRoute?: (route: { method: string | string[]; url: string }) => void;
 }
 
-function extractEmailFromSignUpBody(request: FastifyRequest): string | null {
-  if (!request.body || typeof request.body !== "object") {
-    return null;
-  }
-  const email = (request.body as Record<string, unknown>).email;
-  return typeof email === "string" ? email.trim().toLowerCase() : null;
+/** The invitation a sign-up names; taken off the body before Better Auth sees it. */
+function takeInvitationId(request: FastifyRequest): string | null {
+  const body = request.body;
+  if (!body || typeof body !== "object") return null;
+  const record = body as Record<string, unknown>;
+  const value = record.invitationId;
+  delete record.invitationId;
+  return typeof value === "string" && value.length > 0 && value.length <= 128 ? value : null;
 }
+
+/**
+ * Mail-sending flows answer no faster than this, so a slow send (account
+ * exists) and a quick return (no account) take the same time.
+ */
+const MAIL_FLOW_MIN_RESPONSE_MS = 400;
+const MAIL_FLOWS = new Set(
+  Object.entries(AUTH_FLOW_RULES)
+    .filter(([path, rule]) => rule.email === "send" && path !== "/sign-up/email")
+    .map(([path]) => path),
+);
 
 export async function buildApiServer(
   deps: BuildApiServerDeps,
@@ -243,31 +264,23 @@ export async function buildApiServer(
   registerBetterAuthRoutes(app, {
     auth: deps.auth,
     basePath: "/api/auth",
-    onBeforeAuthRequest: async (request, reply) => {
+    onBeforeAuthRequest: async (request) => {
       await limiter.checkAuthRequest(request);
-      if (
-        !deps.allowPublicSignUp &&
-        request.method === "POST" &&
-        request.url.startsWith("/api/auth/sign-up/")
-      ) {
-        const email = extractEmailFromSignUpBody(request);
-        if (!email) {
-          await reply.status(403).send({
-            code: "INVITE_REQUIRED",
-            message: "Public registration is disabled. Use a workspace invitation.",
-          });
-          return;
-        }
-
-        const pendingInvite = await findPendingInvitationByEmail(deps.db, email);
-
-        if (!pendingInvite) {
-          await reply.status(403).send({
-            code: "INVITE_REQUIRED",
-            message: "Public registration is disabled. Use a workspace invitation.",
-          });
-        }
+      const authPath = authPathOf(request.url);
+      if (request.method !== "POST" || !authPath?.startsWith("/sign-up/")) return;
+      const invitationId = takeInvitationId(request);
+      if (deps.allowPublicSignUp) return;
+      // Sign-up is bound to one invitation: its id and the address it was sent
+      // to. Missing, unknown, mismatched, expired, cancelled and accepted all
+      // get this same answer, so nothing about the address can be learned.
+      const email = readBodyEmail(request);
+      if (!email || !invitationId || !(await isInvitationOpenForEmail(deps.db, invitationId, email))) {
+        throw new ApiHttpError(403, "INVITE_REQUIRED", INVITE_REQUIRED_MESSAGE);
       }
+    },
+    minimumResponseMs: (request) => {
+      const authPath = authPathOf(request.url);
+      return request.method === "POST" && authPath && MAIL_FLOWS.has(authPath) ? MAIL_FLOW_MIN_RESPONSE_MS : 0;
     },
   });
 

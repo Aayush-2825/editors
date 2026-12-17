@@ -401,7 +401,7 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
     await handle.close();
   });
 
-  it("initializes Better Auth context and blocks uninvited public sign-up", async () => {
+  it("initializes Better Auth context and creates no account for an uninvited sign-up", async () => {
     const ctx = await auth.$context;
     expect(ctx.options.appName).toBe("StudioOps");
 
@@ -420,7 +420,16 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
         }),
       }),
     );
-    expect(uninvitedRes.status).toBe(403);
+    // Invite-only sign-up answers like a duplicate (A9): the same generic 200
+    // with no session, and no account is created. The API's gate refuses it
+    // earlier with 403 INVITE_REQUIRED.
+    expect(uninvitedRes.status).toBe(200);
+    expect(((await uninvitedRes.json()) as { token: unknown }).token).toBeNull();
+    const created = await handle.db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, `stranger-${suffix}@example.com`));
+    expect(created).toHaveLength(0);
   });
 
   it("allows sign-up when a valid pending workspace invitation exists and triggers verification email callback", async () => {
@@ -543,7 +552,17 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
       expect(signupRes.status).toBe(200);
       const signupData = (await signupRes.json()) as { user: { id: string } };
       createdUserIds.push(signupData.user.id);
-      let cookieHeader = mergeCookies(jar, signupRes);
+      mergeCookies(jar, signupRes);
+      // Invite-only sign-up opens no session; sign in for one.
+      const firstSignIn = await authWithRedis.handler(
+        new Request("http://localhost:4000/api/auth/sign-in/email", {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: "http://localhost:3000" },
+          body: JSON.stringify({ email, password }),
+        }),
+      );
+      expect(firstSignIn.status).toBe(200);
+      let cookieHeader = mergeCookies(jar, firstSignIn);
       expect(cookieHeader).toContain("session_token=");
 
       // 1. Enable 2FA (returns TOTP URI + 10 backup codes)

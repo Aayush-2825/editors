@@ -113,7 +113,11 @@ describe("apps/api onboarding access requests", () => {
         invitationId,
       },
     });
-    adminCookies = extractCookies(signUp.headers["set-cookie"]);
+    expect(signUp.statusCode).toBe(200);
+    // Invite-only sign-up opens no session (A9): sign in.
+    adminCookies = extractCookies(
+      (await app.inject({ method: "POST", url: "/api/auth/sign-in/email", headers: { host: "localhost:4000" }, payload: { email: adminEmail, password } })).headers["set-cookie"],
+    );
 
     await dbHandle.db
       .update(users)

@@ -131,7 +131,11 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
         headers: { host: `${workspaceSlug}.localhost:4000` },
         payload: { email, password, name, invitationId: invId },
       });
-      const cookies = extractCookies(res.headers["set-cookie"]);
+      expect(res.statusCode).toBe(200);
+      // Invite-only sign-up opens no session (A9): sign in.
+      const cookies = extractCookies(
+        (await app.inject({ method: "POST", url: "/api/auth/sign-in/email", headers: { host: `${workspaceSlug}.localhost:4000` }, payload: { email, password } })).headers["set-cookie"],
+      );
       const [u] = await dbHandle.db
         .select({ id: users.id })
         .from(users)

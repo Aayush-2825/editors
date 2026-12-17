@@ -151,7 +151,10 @@ describe("apps/api notification pipeline integration tests", () => {
         payload: { email, password, name },
       });
       expect(r.statusCode).toBe(200);
-      const cookies = extractCookies(r.headers["set-cookie"]);
+      // Invite-only sign-up opens no session (A9): sign in.
+      const cookies = extractCookies(
+        (await app.inject({ method: "POST", url: "/api/auth/sign-in/email", headers: { origin: "http://localhost:3000" }, payload: { email, password } })).headers["set-cookie"],
+      );
       const [u] = await dbHandle.db
         .select()
         .from(users)

@@ -23,7 +23,9 @@ import {
   type AuthEmailPayload,
   type AuthMethodsSummary,
 } from "@repo/shared";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { betterAuth } from "better-auth";
+import { createAuthMiddleware } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { lastLoginMethod } from "better-auth/plugins";
 import { emailOTP } from "better-auth/plugins/email-otp";
@@ -38,6 +40,42 @@ import {
   createRedisSecondaryStorage,
   type RedisClientLike,
 } from "./redis-storage.js";
+
+/** One answer for every refused sign-up, so it reveals nothing about the address (A9). */
+export const INVITE_REQUIRED_MESSAGE = "Sign-up needs a valid invitation.";
+
+/**
+ * Proof that this browser created the account: set on the sign-up response,
+ * checked when the emailed verification link is opened. Sign-up does not sign
+ * in when sign-up is invite-only (the response is the same for an address that
+ * already has an account), so the session can no longer carry that proof.
+ */
+export const SIGN_UP_PROOF_COOKIE = "cs_signup_proof";
+const SIGN_UP_PROOF_MAX_AGE = 60 * 60 * 24 * 7;
+
+function signUpProofMac(secret: string, userId: string): string {
+  return createHmac("sha256", secret).update(`signup-proof:${userId}`).digest("base64url");
+}
+
+export function signUpProofValue(secret: string, userId: string): string {
+  return `${userId}.${signUpProofMac(secret, userId)}`;
+}
+
+/** True when the request carries a valid sign-up proof for `userId`. */
+export function hasSignUpProof(secret: string, userId: string, cookieHeader: string | null): boolean {
+  if (!cookieHeader) return false;
+  for (const part of cookieHeader.split(";")) {
+    const [name, ...rest] = part.trim().split("=");
+    if (name !== SIGN_UP_PROOF_COOKIE) continue;
+    const value = decodeURIComponent(rest.join("="));
+    const dot = value.lastIndexOf(".");
+    if (dot <= 0 || value.slice(0, dot) !== userId) continue;
+    const given = Buffer.from(value.slice(dot + 1));
+    const expected = Buffer.from(signUpProofMac(secret, userId));
+    if (given.length === expected.length && timingSafeEqual(given, expected)) return true;
+  }
+  return false;
+}
 
 export type SendAuthEmailFn = (payload: AuthEmailPayload) => Promise<void>;
 
@@ -476,20 +514,11 @@ export function createAuth(options: CreateAuthOptions) {
         if (source.method === "admin") {
           return;
         }
+        // Backstop behind the API's sign-up gate; also covers social sign-up,
+        // where the provider has proven the address.
         const email = typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
-        if (!email) {
-          return {
-            error: "INVITE_REQUIRED",
-            errorDescription: "A valid workspace invitation is required to register.",
-          };
-        }
-
-        if (!(await findPendingInvitationByEmail(db, email))) {
-          return {
-            error: "INVITE_REQUIRED",
-            errorDescription:
-              "Public registration is disabled. Please use an active workspace invitation.",
-          };
+        if (!email || !(await findPendingInvitationByEmail(db, email))) {
+          return { error: "INVITE_REQUIRED", errorDescription: INVITE_REQUIRED_MESSAGE };
         }
       },
       // Keep off. A verified account could move itself to an invited address: the
@@ -538,6 +567,10 @@ export function createAuth(options: CreateAuthOptions) {
       maxPasswordLength: 256,
       revokeSessionsOnPasswordReset: true,
       requireEmailVerification,
+      // Invite-only: no session from sign-up, so an address that already has an
+      // account gets the same 200 as a new one (Better Auth's generic duplicate
+      // response). The verification link signs the new user in.
+      autoSignIn: allowPublicSignUp,
       sendResetPassword: async ({ user, url, token }, request) => {
         const rewrittenUrl = await rewriteAuthUrlToPlatformOrigin(
           url,
@@ -568,9 +601,10 @@ export function createAuth(options: CreateAuthOptions) {
       sendOnSignUp: true,
       sendOnSignIn: false,
       autoSignInAfterVerification: true,
-      // Public sign-up lets anyone create an account for an invited address. If
-      // the mailbox owner verifies it from a browser that is not signed in to
-      // that account, whoever created it loses the password and sessions.
+      // Anyone holding a forwarded invitation link can create the account for
+      // the invited address. If the mailbox owner verifies it from a browser
+      // that neither created it (sign-up proof cookie) nor is signed in to it,
+      // whoever created it loses the password and sessions.
       beforeEmailVerification: async (user, request) => {
         await verification.context!.revokeUnprovenAccess(user.id, request);
       },
@@ -599,6 +633,28 @@ export function createAuth(options: CreateAuthOptions) {
           userAgent: request?.headers.get("user-agent") ?? null,
         });
       },
+    },
+    // Library errors (social callback, bad links) land in the app, whose root
+    // page sends link errors to /auth/link-expired and the rest to /sign-in.
+    onAPIError: {
+      errorURL: `${appURL.replace(/\/+$/, "")}/`,
+    },
+    hooks: {
+      after: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/sign-up/email") return;
+        const returned = ctx.context.returned as { user?: { id?: unknown } } | undefined;
+        const userId = returned && !(returned instanceof Error) ? returned.user?.id : undefined;
+        if (typeof userId !== "string") return;
+        // Set for the synthetic user of a duplicate too, so both answers match;
+        // that id belongs to no account, so the proof is worthless there.
+        ctx.setCookie(SIGN_UP_PROOF_COOKIE, signUpProofValue(secret, userId), {
+          httpOnly: true,
+          sameSite: "lax",
+          secure: useSecureCookies,
+          path: "/",
+          maxAge: SIGN_UP_PROOF_MAX_AGE,
+        });
+      }),
     },
     trustedOrigins: async (request) =>
       resolveTrustedOrigins(request, trustedOriginDeps),
@@ -1017,6 +1073,7 @@ export function createAuth(options: CreateAuthOptions) {
 
   verification.context = {
     async revokeUnprovenAccess(userId, request) {
+      if (request && hasSignUpProof(secret, userId, request.headers.get("cookie"))) return;
       const current = request
         ? await auth.api.getSession({
             headers: request.headers,
