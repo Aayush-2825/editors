@@ -21,6 +21,7 @@ import { createHash } from "node:crypto";
 import type { FastifyRequest } from "fastify";
 import type { Redis } from "ioredis";
 import { ApiHttpError } from "../lib/errors.js";
+import { canonicalPathname } from "./better-auth.js";
 
 const MINUTE = 60_000;
 
@@ -133,8 +134,13 @@ export function readBodyEmail(request: FastifyRequest): string | null {
  * query string dropped, repeated and trailing slashes collapsed, lower-cased
  * (the library's router is case-sensitive, so this only widens the match).
  */
+/**
+ * The Better Auth endpoint a URL names, as the library resolves it
+ * (`canonicalPathname`). Non-canonical spellings never get this far: the auth
+ * routes answer them 404 before any check runs.
+ */
 export function authPathOf(url: string, basePath = "/api/auth"): string | null {
-  const pathname = (url.split("?")[0] ?? "").replace(/\/{2,}/g, "/").replace(/\/+$/, "").toLowerCase();
+  const pathname = canonicalPathname(url);
   if (pathname !== basePath && !pathname.startsWith(`${basePath}/`)) return null;
   return pathname.slice(basePath.length) || "/";
 }

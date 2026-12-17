@@ -2,65 +2,13 @@
  * Which `/api/auth/*` endpoints answer. Better Auth's organization endpoints
  * skip `authorize`, so the ones our routes replace are off (`DISABLED_AUTH_PATHS`).
  */
-import { createAuth, DISABLED_AUTH_PATHS } from "@repo/auth";
+import { createAuth, DISABLED_AUTH_PATHS, ENABLED_AUTH_PATHS } from "@repo/auth";
 import { eq, invitations, users, workspaceMembers, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, handle, inviteUser, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
 
-/** Endpoints left on. A new one must be added here or blocked, on purpose. */
-const KEPT = [
-  "/account-info",
-  "/callback/:id",
-  "/change-email",
-  "/change-password",
-  "/delete-user",
-  "/delete-user/callback",
-  "/email-otp/change-email",
-  "/email-otp/check-verification-otp",
-  "/email-otp/request-email-change",
-  "/email-otp/request-password-reset",
-  "/email-otp/reset-password",
-  "/email-otp/send-verification-otp",
-  "/email-otp/verify-email",
-  "/error",
-  "/forget-password/email-otp",
-  "/get-access-token",
-  "/get-session",
-  "/link-social",
-  "/list-accounts",
-  "/list-sessions",
-  "/magic-link/verify",
-  "/ok",
-  "/organization/check-slug",
-  "/organization/has-permission",
-  "/refresh-token",
-  "/request-password-reset",
-  "/reset-password",
-  "/reset-password/:token",
-  "/revoke-other-sessions",
-  "/revoke-session",
-  "/revoke-sessions",
-  "/send-verification-email",
-  "/sign-in/email",
-  "/sign-in/email-otp",
-  "/sign-in/magic-link",
-  "/sign-in/social",
-  "/sign-out",
-  "/sign-up/email",
-  "/two-factor/disable",
-  "/two-factor/enable",
-  "/two-factor/generate-backup-codes",
-  "/two-factor/get-totp-uri",
-  "/two-factor/send-otp",
-  "/two-factor/verify-backup-code",
-  "/two-factor/verify-otp",
-  "/two-factor/verify-totp",
-  "/unlink-account",
-  "/update-session",
-  "/update-user",
-  "/verify-email",
-  "/verify-password",
-];
+/** Endpoints left on (`ENABLED_AUTH_PATHS`). A new one must be added there or blocked, on purpose. */
+const KEPT = ENABLED_AUTH_PATHS;
 
 const HEADERS = { origin: "http://localhost:3000", "x-workspace-slug": "studio-a" };
 const ROLES = { owner: "agency_owner", pm: "project_manager", editor: "editor", client: "client_reviewer" } as const;

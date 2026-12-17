@@ -420,11 +420,10 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
         }),
       }),
     );
-    // Invite-only sign-up answers like a duplicate (A9): the same generic 200
-    // with no session, and no account is created. The API's gate refuses it
-    // earlier with 403 INVITE_REQUIRED.
-    expect(uninvitedRes.status).toBe(200);
-    expect(((await uninvitedRes.json()) as { token: unknown }).token).toBeNull();
+    // Invite-only sign-up needs an invitation, in the library too (A9): the
+    // same 403 the API's gate gives, and no account is created.
+    expect(uninvitedRes.status).toBe(403);
+    expect(await uninvitedRes.json()).toEqual({ code: "INVITE_REQUIRED", message: "Sign-up needs a valid invitation." });
     const created = await handle.db
       .select({ id: users.id })
       .from(users)
@@ -454,8 +453,10 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
       status: "active",
     });
 
+    const invitationId = generateId();
+
     await handle.db.insert(invitations).values({
-      id: generateId(),
+      id: invitationId,
       workspaceId,
       email: invitedEmail,
       role: "editor",
@@ -476,6 +477,7 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
           name: "Invited Editor",
           email: invitedEmail,
           password: "StrongPassword123!",
+          invitationId,
         }),
       }),
     );
@@ -527,8 +529,10 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
         status: "active",
       });
 
+      const invitationId = generateId();
+
       await handle.db.insert(invitations).values({
-        id: generateId(),
+        id: invitationId,
         workspaceId,
         email,
         role: "agency_owner",
@@ -546,7 +550,7 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
             "content-type": "application/json",
             origin: "http://localhost:3000",
           },
-          body: JSON.stringify({ name: "2FA User", email, password }),
+          body: JSON.stringify({ name: "2FA User", email, password, invitationId }),
         }),
       );
       expect(signupRes.status).toBe(200);
@@ -715,8 +719,10 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
       status: "active",
     });
 
+    const invitationId = generateId();
+
     await handle.db.insert(invitations).values({
-      id: generateId(),
+      id: invitationId,
       workspaceId,
       email,
       role: "agency_owner",
@@ -746,7 +752,7 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
           "content-type": "application/json",
           origin: `https://studio-a-${suffix}.studioops.io`,
         },
-        body: JSON.stringify({ name: "Isolated User", email, password }),
+        body: JSON.stringify({ name: "Isolated User", email, password, invitationId }),
       }),
     );
     expect(signupRes.status).toBe(200);
@@ -818,8 +824,10 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
       status: "active",
     });
 
+    const invitationId = generateId();
+
     await handle.db.insert(invitations).values({
-      id: generateId(),
+      id: invitationId,
       workspaceId,
       email,
       role: "editor",
@@ -836,7 +844,7 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
           "content-type": "application/json",
           origin: "http://localhost:3000",
         },
-        body: JSON.stringify({ name: "Editor", email, password }),
+        body: JSON.stringify({ name: "Editor", email, password, invitationId }),
       }),
     );
     expect(signupRes.status).toBe(200);

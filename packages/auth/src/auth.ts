@@ -14,7 +14,7 @@ import {
   type Database,
 } from "@repo/db";
 import { createGlobalRepo } from "@repo/db/global";
-import { findPendingInvitationByEmail } from "@repo/db/lookups";
+import { findPendingInvitationByEmail, isInvitationOpenForEmail } from "@repo/db/lookups";
 import {
   buildControlPlaneOrigin,
   isLocalhostHost,
@@ -478,6 +478,66 @@ export const DISABLED_AUTH_PATHS = [
   "/organization/list-user-invitations",
 ] as const;
 
+/**
+ * Every endpoint the API forwards to Better Auth (default deny, A9 review A).
+ * `:name` matches one path segment. A request for anything else, or for a
+ * kept path spelled any other way, is answered 404 before it reaches the
+ * library. A new endpoint must be added here or to `DISABLED_AUTH_PATHS`.
+ */
+export const ENABLED_AUTH_PATHS = [
+  "/account-info",
+  "/callback/:id",
+  "/change-email",
+  "/change-password",
+  "/delete-user",
+  "/delete-user/callback",
+  "/email-otp/change-email",
+  "/email-otp/check-verification-otp",
+  "/email-otp/request-email-change",
+  "/email-otp/request-password-reset",
+  "/email-otp/reset-password",
+  "/email-otp/send-verification-otp",
+  "/email-otp/verify-email",
+  "/error",
+  "/forget-password/email-otp",
+  "/get-access-token",
+  "/get-session",
+  "/link-social",
+  "/list-accounts",
+  "/list-sessions",
+  "/magic-link/verify",
+  "/ok",
+  "/organization/check-slug",
+  "/organization/has-permission",
+  "/refresh-token",
+  "/request-password-reset",
+  "/reset-password",
+  "/reset-password/:token",
+  "/revoke-other-sessions",
+  "/revoke-session",
+  "/revoke-sessions",
+  "/send-verification-email",
+  "/sign-in/email",
+  "/sign-in/email-otp",
+  "/sign-in/magic-link",
+  "/sign-in/social",
+  "/sign-out",
+  "/sign-up/email",
+  "/two-factor/disable",
+  "/two-factor/enable",
+  "/two-factor/generate-backup-codes",
+  "/two-factor/get-totp-uri",
+  "/two-factor/send-otp",
+  "/two-factor/verify-backup-code",
+  "/two-factor/verify-otp",
+  "/two-factor/verify-totp",
+  "/unlink-account",
+  "/update-session",
+  "/update-user",
+  "/verify-email",
+  "/verify-password",
+] as const;
+
 export function createAuth(options: CreateAuthOptions) {
   const {
     db,
@@ -697,6 +757,26 @@ export function createAuth(options: CreateAuthOptions) {
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== "/update-user" && ctx.path !== "/sign-up/email") return;
         const body = (ctx.body ?? {}) as Record<string, unknown>;
+        if (ctx.path === "/sign-up/email") {
+          // Sign-up is bound to one invitation: its id and the address it was
+          // sent to (A9). Checked here as well as in the API's gate, so it holds
+          // however the request reached the library. Missing, unknown,
+          // mismatched, expired, cancelled and accepted all get this answer.
+          const invitationId = body.invitationId;
+          delete body.invitationId;
+          if (!allowPublicSignUp) {
+            const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+            const open =
+              typeof invitationId === "string" &&
+              invitationId.length > 0 &&
+              invitationId.length <= 128 &&
+              email.length > 0 &&
+              (await isInvitationOpenForEmail(db, invitationId, email));
+            if (!open) {
+              throw new APIError("FORBIDDEN", { code: "INVITE_REQUIRED", message: INVITE_REQUIRED_MESSAGE });
+            }
+          }
+        }
         if (body.image !== undefined && body.image !== null) {
           throw new APIError("BAD_REQUEST", { code: "IMAGE_NOT_ALLOWED", message: "Profile images cannot be set." });
         }

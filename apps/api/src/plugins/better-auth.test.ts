@@ -7,6 +7,7 @@ describe("Better Auth Fastify mount", () => {
     const app = Fastify();
 
     registerBetterAuthRoutes(app, {
+      enabledPaths: ["/sign-in/email", "/sign-up/email"],
       auth: {
         handler: async () => {
           const headers = new Headers({
@@ -53,6 +54,7 @@ describe("Better Auth Fastify mount", () => {
     const app = Fastify();
 
     registerBetterAuthRoutes(app, {
+      enabledPaths: ["/sign-in/email", "/sign-up/email"],
       auth: {
         handler: async () =>
           new Response(JSON.stringify({ shouldNotReach: true }), { status: 200 }),
@@ -83,6 +85,7 @@ describe("Better Auth Fastify mount", () => {
     const app = Fastify();
 
     registerBetterAuthRoutes(app, {
+      enabledPaths: ["/sign-in/email", "/sign-up/email"],
       auth: {
         handler: async (req) => {
           const body = (await req.json()) as { rememberMe?: boolean };

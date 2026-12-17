@@ -8,11 +8,16 @@ import {
 } from "./auth-rate-limit.js";
 
 describe("authPathOf", () => {
-  it("routes the way the library does: no query, collapsed and trailing slashes", () => {
+  it("resolves the path as a URL parser does (the path Better Auth routes on)", () => {
     expect(authPathOf("/api/auth/sign-up/email")).toBe("/sign-up/email");
     expect(authPathOf("/api/auth/sign-up/email?x=1")).toBe("/sign-up/email");
-    expect(authPathOf("/api/auth//sign-up//email/")).toBe("/sign-up/email");
-    expect(authPathOf("/api/auth/Sign-Up/Email")).toBe("/sign-up/email");
+    expect(authPathOf("/api/auth/./sign-up/email")).toBe("/sign-up/email");
+    expect(authPathOf("/api/auth/x/../sign-up/email")).toBe("/sign-up/email");
+    expect(authPathOf("/api/auth/%2e/sign-up/email")).toBe("/sign-up/email");
+    expect(authPathOf("/api/auth\\sign-up\\email")).toBe("/sign-up/email");
+    // Case and empty segments are kept: the library treats them as other paths,
+    // and the auth routes answer them 404 (default deny).
+    expect(authPathOf("/api/auth/Sign-Up/Email")).toBe("/Sign-Up/Email");
     expect(authPathOf("/api/v1/me")).toBeNull();
     expect(authPathOf("/api/authx/sign-in/email")).toBeNull();
   });

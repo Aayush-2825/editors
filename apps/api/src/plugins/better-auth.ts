@@ -7,9 +7,53 @@ export interface BetterAuthHandlerLike {
 export interface RegisterBetterAuthOptions {
   auth: BetterAuthHandlerLike;
   basePath?: string;
+  /**
+   * Endpoints forwarded to the library, relative to `basePath`; `:name` is one
+   * segment. Anything else under `basePath` answers 404 (default deny).
+   */
+  enabledPaths: readonly string[];
   onBeforeAuthRequest?: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
   /** The least time a response may take (0 for none), to hide what the work was. */
   minimumResponseMs?: (request: FastifyRequest) => number;
+}
+
+/**
+ * The path a URL parser resolves (`new URL().pathname`): the one Better Auth
+ * routes on. The gate, the limiter and the response floor all use this.
+ */
+export function canonicalPathname(url: string): string {
+  try {
+    return new URL(url, "http://canonical.invalid").pathname;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * True for a raw path a URL parser would rewrite: dot segments, encoded dots,
+ * slashes or backslashes, backslashes, `;` parameters and empty segments.
+ * Such a path could reach the library as one endpoint while our checks saw
+ * another, so it is refused outright.
+ */
+export function isNonCanonicalPath(rawUrl: string): boolean {
+  const path = rawUrl.split("?")[0] ?? "";
+  return (
+    /(^|\/)\.{1,2}(\/|$)/.test(path) ||
+    /%2e|%2f|%5c/i.test(path) ||
+    path.includes("\\") ||
+    path.includes(";") ||
+    path.includes("//")
+  );
+}
+
+function pathPattern(paths: readonly string[]): RegExp {
+  const alternatives = paths.map((path) =>
+    path
+      .split("/")
+      .map((segment) => (segment.startsWith(":") ? "[^/]+" : segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+      .join("/"),
+  );
+  return new RegExp(`^(?:${alternatives.join("|")})$`);
 }
 
 function buildRequestUrl(request: FastifyRequest): string {
@@ -124,11 +168,36 @@ export async function forwardWebResponseToFastify(
   await reply.send(buffer);
 }
 
+function decodeSafely(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 export function registerBetterAuthRoutes(
   app: FastifyInstance,
   options: RegisterBetterAuthOptions,
 ): void {
   const basePath = (options.basePath ?? "/api/auth").replace(/\/$/, "");
+  const enabled = pathPattern(options.enabledPaths);
+  const underBase = (path: string) => {
+    const lower = path.toLowerCase();
+    return lower === basePath || lower.startsWith(`${basePath}/`) || lower.startsWith(`${basePath}\\`) || lower.startsWith(`${basePath};`);
+  };
+
+  // Before routing: Fastify matches the raw path, Better Auth the parsed one.
+  // Anything under the auth base that is not exactly a kept endpoint is a 404.
+  app.addHook("onRequest", async (request, reply) => {
+    const raw = request.raw.url ?? "";
+    const canonical = canonicalPathname(raw);
+    const rawPath = raw.split("?")[0] ?? "";
+    if (!underBase(rawPath) && !underBase(canonical) && !underBase(decodeSafely(rawPath))) return;
+    if (isNonCanonicalPath(raw) || !canonical.startsWith(`${basePath}/`) || !enabled.test(canonical.slice(basePath.length))) {
+      return reply.callNotFound();
+    }
+  });
 
   const handleAuth = async (request: FastifyRequest, reply: FastifyReply) => {
     if (options.onBeforeAuthRequest) {

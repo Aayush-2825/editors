@@ -3,6 +3,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import {
   AuthPolicyError,
+  ENABLED_AUTH_PATHS,
   getConfiguredAuthMethods,
   INVITE_REQUIRED_MESSAGE,
   type AppAuth,
@@ -103,12 +104,11 @@ export interface BuildApiServerDeps {
 }
 
 /** The invitation a sign-up names; taken off the body before Better Auth sees it. */
-function takeInvitationId(request: FastifyRequest): string | null {
+/** The invitation a sign-up names. Left in the body: Better Auth checks it again and removes it. */
+function readInvitationId(request: FastifyRequest): string | null {
   const body = request.body;
   if (!body || typeof body !== "object") return null;
-  const record = body as Record<string, unknown>;
-  const value = record.invitationId;
-  delete record.invitationId;
+  const value = (body as Record<string, unknown>).invitationId;
   return typeof value === "string" && value.length > 0 && value.length <= 128 ? value : null;
 }
 
@@ -269,12 +269,13 @@ export async function buildApiServer(
   registerBetterAuthRoutes(app, {
     auth: deps.auth,
     basePath: "/api/auth",
+    enabledPaths: ENABLED_AUTH_PATHS,
     onBeforeAuthRequest: async (request) => {
       await limiter.checkAuthRequest(request);
       const authPath = authPathOf(request.url);
       if (request.method !== "POST" || !authPath?.startsWith("/sign-up/")) return;
-      const invitationId = takeInvitationId(request);
       if (deps.allowPublicSignUp) return;
+      const invitationId = readInvitationId(request);
       // Sign-up is bound to one invitation: its id and the address it was sent
       // to. Missing, unknown, mismatched, expired, cancelled and accepted all
       // get this same answer, so nothing about the address can be learned.

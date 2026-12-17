@@ -98,10 +98,10 @@ describe("sign-up needs the invitation", () => {
     }
   });
 
-  it("path variants reach the gate too", async () => {
-    for (const url of ["/api/auth/sign-up/email?x=1", "/api/auth/sign-up/email/", "/api/auth//sign-up/email"]) {
-      const response = await signUp({ email: "nobody@nobody.test" }, url);
-      expect(response.statusCode).toBe(403);
+  it("a query string still reaches the gate; other spellings are 404 (auth-paths suite)", async () => {
+    expect((await signUp({ email: "nobody@nobody.test" }, "/api/auth/sign-up/email?x=1")).statusCode).toBe(403);
+    for (const url of ["/api/auth/sign-up/email/", "/api/auth//sign-up/email"]) {
+      expect((await signUp({ email: "nobody@nobody.test" }, url)).statusCode).toBe(404);
     }
   });
 
@@ -174,11 +174,11 @@ const stableHeaders = (headers: Record<string, unknown>) =>
   );
 
 describe("the sign-up proof cookie", () => {
-  it("(a) Better Auth sets it identically on every generic 200: new, existing and uninvited", async () => {
-    // The backstop on its own, as production configures it (Secure cookies),
-    // without the API's invitation gate in front: there the uninvited case is
-    // a 200 too.
+  it("(a) the library on its own: new and existing match; uninvited is the same 403 as the API's", async () => {
+    // Better Auth as production configures it (Secure cookies), with no API in
+    // front: the invitation check holds there too (A9 review A).
     await invite("ba-new", "ba-new@nobody.test");
+    await invite("ba-known", KNOWN);
     const auth = createAuth({
       db: handle.db,
       secret: "proof-cookie-test-secret-0123456789abcdef",
@@ -190,12 +190,12 @@ describe("the sign-up proof cookie", () => {
       requireEmailVerification: true,
       sendEmail: async () => undefined,
     });
-    const call = async (email: string) => {
+    const call = async (email: string, invitationId?: string) => {
       const response = await auth.handler(
         new Request("https://api.codec.example/api/auth/sign-up/email", {
           method: "POST",
           headers: { "content-type": "application/json", origin: "https://app.codec.example" },
-          body: JSON.stringify({ name: "New Person", email, password: "a-long-password-123" }),
+          body: JSON.stringify({ name: "New Person", email, password: "a-long-password-123", invitationId }),
         }),
       );
       const headers = Object.fromEntries(
@@ -205,10 +205,21 @@ describe("the sign-up proof cookie", () => {
       return { status: response.status, headers, body: await response.json(), email };
     };
     const cases = [
-      await call("ba-new@nobody.test"), // invited, no account
-      await call(KNOWN), // has an account
-      await call(`uninvited-${generateId()}@nobody.test`), // neither
+      await call("ba-new@nobody.test", ids["ba-new"]), // invited, no account
+      await call(KNOWN, ids["ba-known"]), // invited, has an account
     ];
+    const uninvitedEmail = `uninvited-${generateId()}@nobody.test`;
+    const refusals = [
+      await call(uninvitedEmail),
+      await call(uninvitedEmail, ids["ba-new"]), // someone else's invitation
+      await call("ba-new@nobody.test", "no-such-invitation"),
+    ];
+    for (const r of refusals) {
+      expect(r.status).toBe(403);
+      expect(r.body).toEqual({ code: "INVITE_REQUIRED", message: "Sign-up needs a valid invitation." });
+      expect(r.headers["set-cookie"]).toEqual([]);
+    }
+    expect((await handle.db.select().from(users).where(eq(users.email, uninvitedEmail))).length).toBe(0);
     for (const c of cases) {
       expect(c.status).toBe(200);
       expect(proofCookies(c.headers)).toHaveLength(1);
@@ -231,7 +242,6 @@ describe("the sign-up proof cookie", () => {
     const [knownUser] = await handle.db.select().from(users).where(eq(users.email, KNOWN));
     expect(verifies(cases[1]!, knownUser!.id, KNOWN)).toBe(false);
     expect((cases[1]!.body as { user: { id: string } }).user.id).not.toBe(knownUser!.id);
-    expect((await handle.db.select().from(users).where(eq(users.email, cases[2]!.email))).length).toBe(0);
   });
 
   it("(a) through the API: new and existing match header for header; uninvited is the gate's 403 with no cookie", async () => {
