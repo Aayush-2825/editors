@@ -17,13 +17,14 @@ import {
   writtenByTransaction,
 } from "@repo/db/testing";
 import type { InjectOptions, LightMyRequestResponse } from "fastify";
-import { createHash, createHmac } from "node:crypto";
+import { createHash } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   app,
   asOwnerA,
   handle,
   PASSWORD,
+  signedWebhook,
   startHarness,
   stopHarness,
 } from "../test/fixtures.js";
@@ -149,11 +150,7 @@ async function webhook(eventType: string, invoiceId: string) {
     amountCents: invoice!.amountCents,
     currency: invoice!.currency,
   };
-  const secret = process.env.BILLING_WEBHOOK_SECRET;
-  const headers = secret
-    ? { "x-billing-signature": createHmac("sha256", secret).update(JSON.stringify(payload)).digest("hex") }
-    : {};
-  return app.inject({ method: "POST", url: "/api/v1/webhooks/billing/stripe", headers, payload });
+  return signedWebhook("stripe", payload);
 }
 
 async function workspaceA() {

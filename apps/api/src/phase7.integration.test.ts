@@ -16,6 +16,7 @@ import {
 } from "@repo/db/testing";
 import { computeStorageQuotaState, isDerivedPreviewKey } from "@repo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { signedWebhook, WEBHOOK_SECRET } from "../test/fixtures.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
@@ -83,6 +84,7 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
       redis,
       domainConfig,
       rateLimitMax: 1000,
+      billingWebhookSecret: WEBHOOK_SECRET,
       sendEmail: async () => undefined,
       logger: false,
     });
@@ -237,33 +239,19 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
 
     // Webhook invoice.paid restores active and deduplicates replays
     const eventId = `evt-paid-${runTag}`;
-    const wh1 = await app.inject({
-      method: "POST",
-      url: "/api/v1/webhooks/billing/stripe",
-      payload: {
-        eventId,
-        eventType: "invoice.paid",
-        workspaceId,
-        invoiceId: overdueId,
-        amountCents: 9900,
-        currency: "USD",
-      },
-    });
+    const wh1 = await signedWebhook(
+      "stripe",
+      { eventId, eventType: "invoice.paid", workspaceId, invoiceId: overdueId, amountCents: 9900, currency: "USD" },
+      { server: app },
+    );
     expect(wh1.statusCode).toBe(200);
     expect((wh1.json() as { deduplicated: boolean }).deduplicated).toBe(false);
 
-    const wh2 = await app.inject({
-      method: "POST",
-      url: "/api/v1/webhooks/billing/stripe",
-      payload: {
-        eventId,
-        eventType: "invoice.paid",
-        workspaceId,
-        invoiceId: overdueId,
-        amountCents: 9900,
-        currency: "USD",
-      },
-    });
+    const wh2 = await signedWebhook(
+      "stripe",
+      { eventId, eventType: "invoice.paid", workspaceId, invoiceId: overdueId, amountCents: 9900, currency: "USD" },
+      { server: app },
+    );
     expect(wh2.statusCode).toBe(200);
     expect((wh2.json() as { deduplicated: boolean }).deduplicated).toBe(true);
   });

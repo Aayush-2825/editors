@@ -1,6 +1,6 @@
 import type { AppAuth } from "@repo/auth";
 import { actorUserId, toPerm } from "@repo/authz";
-import { verifyHmacSha256 } from "@repo/billing";
+import { verifyBillingWebhook } from "@repo/billing";
 import {
   desc,
   eq,
@@ -25,7 +25,7 @@ import {
   type BillingProviderName,
 } from "@repo/shared";
 import type { FastifyRequest } from "fastify";
-import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import type { FastifyPluginAsyncZod, ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import {
@@ -46,9 +46,13 @@ export interface BillingRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
+  /** No secret: every delivery is refused (401), in every environment. */
   webhookSecret?: string;
   notificationService?: NotificationService;
 }
+
+/** Raw webhook bodies, kept by the webhook route's parser for the signature check. */
+const rawBodies = new WeakMap<FastifyRequest, string>();
 
 export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsyncZod {
   const repository = createRepository(deps.db);
@@ -247,110 +251,127 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
       },
     );
 
-    app.post(
-      "/api/v1/webhooks/billing/:provider",
-      {
-        schema: {
-          params: z.object({
-            provider: z.enum(BILLING_PROVIDERS),
-          }),
-          body: billingWebhookSchema,
-        },
-      },
-      async (request) => {
-        const secret = deps.webhookSecret ?? process.env.BILLING_WEBHOOK_SECRET;
-        if (!secret && deps.domainConfig.nodeEnv === "production") {
-          throw new ApiHttpError(401, "INVALID_SIGNATURE", "Webhook signature invalid.");
-        }
-        if (secret) {
-          const sig = String(request.headers["x-billing-signature"] ?? "");
-          if (!verifyHmacSha256(JSON.stringify(request.body), sig, secret)) {
-            throw new ApiHttpError(401, "INVALID_SIGNATURE", "Webhook signature invalid.");
-          }
-        }
-
-        const { eventId, eventType, workspaceId, invoiceId, amountCents, currency } = request.body;
-        // The delivery log is checked across workspaces; everything else stays
-        // inside the workspace the event names.
-        const repo = repository.systemScope(workspaceId, "billing webhook");
-        if (await findBillingWebhookEvent(deps.db, eventId)) {
-          return { ok: true, deduplicated: true };
-        }
-        const [ws] = await repo
-          .select({ id: workspaces.id })
-          .from(workspaces)
-          .where(eq(workspaces.id, workspaceId))
-          .limit(1);
-        if (!ws) return { ok: true, deduplicated: false };
-
-        // A rejected or failed delivery is not logged, so the provider can retry
-        // it; every change below is safe to repeat.
-        let applied = true;
-        if (eventType === "invoice.paid") {
-          if (!invoiceId || amountCents === undefined || !currency) {
-            throw new ApiHttpError(
-              400,
-              "INVALID_PAYMENT_EVENT",
-              "A payment event needs invoiceId, amountCents and currency.",
-            );
-          }
-          const result = await confirmPayment(repo, { eventId, invoiceId, amountCents, currency });
-          applied = result.outcome === "paid";
-          if (result.outcome === "paid") {
-            await notifyWorkspaceOwners(workspaceId, {
-              type: "billing",
-              title: result.restored
-                ? "Payment confirmed — workspace access restored"
-                : "Payment confirmed",
-              body: result.restored
-                ? "The outstanding invoice was paid. Uploads, edits and comments are available again."
-                : "The invoice was paid and recorded on your workspace account.",
-              linkUrl: "/billing",
-              dedupeKey: `billing-paid:${eventId}`,
+    // The webhook signs its raw bytes, so this route keeps them: its own JSON
+    // parser (encapsulated here) records the body text before parsing it.
+    await app.register(async (plain) => {
+      const webhooks = plain.withTypeProvider<ZodTypeProvider>();
+      const defaultJson = webhooks.getDefaultJsonParser("error", "error");
+      webhooks.removeContentTypeParser("application/json");
+      webhooks.addContentTypeParser("application/json", { parseAs: "string" }, (request, body, done) => {
+        const text = String(body);
+        rawBodies.set(request, text);
+        defaultJson(request, text, done);
+      });
+      webhooks.post(
+        "/api/v1/webhooks/billing/:provider",
+        {
+          schema: {
+            params: z.object({
+              provider: z.enum(BILLING_PROVIDERS),
+            }),
+            body: billingWebhookSchema,
+          },
+          // Before body validation: an unsigned delivery learns nothing, not even
+          // whether its body would have parsed. No secret configured refuses all.
+          preValidation: async (request) => {
+            const header = (name: string) => {
+              const value = request.headers[name];
+              return typeof value === "string" ? value : undefined;
+            };
+            const valid = verifyBillingWebhook({
+              secret: deps.webhookSecret,
+              rawBody: rawBodies.get(request),
+              signature: header("x-billing-signature"),
+              timestamp: header("x-billing-timestamp"),
             });
-            if (result.storageGb) {
+            if (!valid) throw new ApiHttpError(401, "INVALID_SIGNATURE", "Webhook signature invalid.");
+          },
+        },
+        async (request) => {
+
+          const { eventId, eventType, workspaceId, invoiceId, amountCents, currency } = request.body;
+          // The delivery log is checked across workspaces; everything else stays
+          // inside the workspace the event names.
+          const repo = repository.systemScope(workspaceId, "billing webhook");
+          if (await findBillingWebhookEvent(deps.db, eventId)) {
+            return { ok: true, deduplicated: true };
+          }
+          const [ws] = await repo
+            .select({ id: workspaces.id })
+            .from(workspaces)
+            .where(eq(workspaces.id, workspaceId))
+            .limit(1);
+          if (!ws) return { ok: true, deduplicated: false };
+
+          // A rejected or failed delivery is not logged, so the provider can retry
+          // it; every change below is safe to repeat.
+          let applied = true;
+          if (eventType === "invoice.paid") {
+            if (!invoiceId || amountCents === undefined || !currency) {
+              throw new ApiHttpError(
+                400,
+                "INVALID_PAYMENT_EVENT",
+                "A payment event needs invoiceId, amountCents and currency.",
+              );
+            }
+            const result = await confirmPayment(repo, { eventId, invoiceId, amountCents, currency });
+            applied = result.outcome === "paid";
+            if (result.outcome === "paid") {
               await notifyWorkspaceOwners(workspaceId, {
-                type: "storage_alert",
-                title: "Storage capacity added",
-                body: `${result.storageGb} GB was added to the workspace storage entitlement.`,
+                type: "billing",
+                title: result.restored
+                  ? "Payment confirmed — workspace access restored"
+                  : "Payment confirmed",
+                body: result.restored
+                  ? "The outstanding invoice was paid. Uploads, edits and comments are available again."
+                  : "The invoice was paid and recorded on your workspace account.",
                 linkUrl: "/billing",
-                dedupeKey: `billing-storage:${invoiceId}`,
+                dedupeKey: `billing-paid:${eventId}`,
+              });
+              if (result.storageGb) {
+                await notifyWorkspaceOwners(workspaceId, {
+                  type: "storage_alert",
+                  title: "Storage capacity added",
+                  body: `${result.storageGb} GB was added to the workspace storage entitlement.`,
+                  linkUrl: "/billing",
+                  dedupeKey: `billing-storage:${invoiceId}`,
+                });
+              }
+            }
+          } else if (eventType === "invoice.payment_failed" && invoiceId) {
+            const [invoice] = await repo
+              .select({ id: workspaceInvoices.id })
+              .from(workspaceInvoices)
+              .where(eq(workspaceInvoices.id, invoiceId))
+              .limit(1);
+            if (!invoice) throw new ApiHttpError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
+            applied = await failPayment(repo, eventId, invoiceId);
+            if (applied) {
+              await notifyWorkspaceOwners(workspaceId, {
+                type: "payment_overdue",
+                title: "Payment failed",
+                body: `The payment for invoice ${invoiceId} did not go through. Update the payment method to keep the workspace writable during the grace period.`,
+                linkUrl: "/billing",
+                dedupeKey: `billing-failed:${eventId}`,
               });
             }
+          } else if (eventType === "subscription.overage_enabled") {
+            await mergePlanConfig(repo, { overageEnabled: true });
+          } else if (eventType === "subscription.overage_disabled") {
+            await mergePlanConfig(repo, { overageEnabled: false });
           }
-        } else if (eventType === "invoice.payment_failed" && invoiceId) {
-          const [invoice] = await repo
-            .select({ id: workspaceInvoices.id })
-            .from(workspaceInvoices)
-            .where(eq(workspaceInvoices.id, invoiceId))
-            .limit(1);
-          if (!invoice) throw new ApiHttpError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
-          applied = await failPayment(repo, eventId, invoiceId);
-          if (applied) {
-            await notifyWorkspaceOwners(workspaceId, {
-              type: "payment_overdue",
-              title: "Payment failed",
-              body: `The payment for invoice ${invoiceId} did not go through. Update the payment method to keep the workspace writable during the grace period.`,
-              linkUrl: "/billing",
-              dedupeKey: `billing-failed:${eventId}`,
-            });
-          }
-        } else if (eventType === "subscription.overage_enabled") {
-          await mergePlanConfig(repo, { overageEnabled: true });
-        } else if (eventType === "subscription.overage_disabled") {
-          await mergePlanConfig(repo, { overageEnabled: false });
-        }
 
-        await recordBillingWebhookEvent(deps.db, {
-          provider: request.params.provider as BillingProviderName,
-          eventId,
-          workspaceId,
-          eventType,
-          payload: request.body as unknown as Record<string, unknown>,
-        });
+          await recordBillingWebhookEvent(deps.db, {
+            provider: request.params.provider as BillingProviderName,
+            eventId,
+            workspaceId,
+            eventType,
+            payload: request.body as unknown as Record<string, unknown>,
+          });
 
-        return { ok: true, deduplicated: false, applied };
-      },
-    );
+          return { ok: true, deduplicated: false, applied };
+        },
+      );
+    });
   };
 }

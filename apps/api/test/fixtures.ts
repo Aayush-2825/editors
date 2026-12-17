@@ -3,6 +3,7 @@
  * owner of workspace A. Used by the tenant isolation and fuzz suites.
  */
 import { createAuth, type CreateAuthOptions } from "@repo/auth";
+import { signBillingWebhook } from "@repo/billing";
 import {
   channels,
   clients,
@@ -297,6 +298,28 @@ const unreachableStorage = new Proxy({} as StorageClient, {
         },
 });
 
+export const WEBHOOK_SECRET = "test-billing-webhook-secret";
+
+/** A billing webhook delivery signed as a provider signs it (A9: raw body + timestamp). */
+export function signedWebhook(
+  provider: string,
+  payload: object,
+  options: { secret?: string; timestamp?: number; server?: FastifyInstance } = {},
+) {
+  const body = JSON.stringify(payload);
+  const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000);
+  return (options.server ?? app).inject({
+    method: "POST",
+    url: `/api/v1/webhooks/billing/${provider}`,
+    headers: {
+      "content-type": "application/json",
+      "x-billing-timestamp": String(timestamp),
+      "x-billing-signature": signBillingWebhook(options.secret ?? WEBHOOK_SECRET, timestamp, body),
+    },
+    payload: body,
+  });
+}
+
 /** Vitest reads a hook's parameters as fixtures, so this one takes none. */
 export async function startHarness() {
   await startHarnessWith();
@@ -336,6 +359,7 @@ export async function startHarnessWith(
     domainConfig,
     sendEmail: async () => undefined,
     rateLimitMax: 1000,
+    billingWebhookSecret: WEBHOOK_SECRET,
     allowPublicSignUp: true,
     storage,
     ...(redis ? { redis } : {}),

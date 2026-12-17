@@ -87,6 +87,8 @@ export interface BuildApiServerDeps {
    * servers leave it off unless a suite is about it.
    */
   authRateLimit?: boolean;
+  /** Signs billing webhooks; without one every delivery is refused. Defaults to `BILLING_WEBHOOK_SECRET`. */
+  billingWebhookSecret?: string;
   /** Proxy hops whose `X-Forwarded-For` is believed (Fastify `trustProxy`). Default: loopback only. */
   trustProxy?: string;
   authMethods?: AuthMethodsSummary;
@@ -489,6 +491,7 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
+      webhookSecret: deps.billingWebhookSecret ?? process.env.BILLING_WEBHOOK_SECRET,
       notificationService,
     }),
   );

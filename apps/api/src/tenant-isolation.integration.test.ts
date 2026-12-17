@@ -17,6 +17,7 @@ import {
   cookie,
   handle,
   PASSWORD,
+  signedWebhook,
   snapshotB,
   startHarness,
   stopHarness,
@@ -259,17 +260,13 @@ describe("billing, payouts and platform routes", () => {
     async (eventType) => {
       await expectUnchanged(
         () =>
-          app.inject({
-            method: "POST",
-            url: "/api/v1/webhooks/billing/manual",
-            payload: {
-              eventId: `evt-${eventType}`,
-              eventType,
-              workspaceId: "a",
-              invoiceId: "invoice-b",
-              amountCents: 1000,
-              currency: "USD",
-            },
+          signedWebhook("manual", {
+            eventId: `evt-${eventType}`,
+            eventType,
+            workspaceId: "a",
+            invoiceId: "invoice-b",
+            amountCents: 1000,
+            currency: "USD",
           }),
         404,
       );

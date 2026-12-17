@@ -11,7 +11,7 @@ import {
   workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { app, cookie, handle, startHarness, stopHarness } from "../test/fixtures.js";
+import { app, cookie, handle, signedWebhook, startHarness, stopHarness } from "../test/fixtures.js";
 
 beforeAll(startHarness, 60_000);
 afterAll(stopHarness);
@@ -102,11 +102,7 @@ const webhook = (
   paid: { amountCents?: number; currency?: string } = {},
   eventId = `evt-${++events}`,
 ) =>
-  app.inject({
-    method: "POST",
-    url: "/api/v1/webhooks/billing/manual",
-    payload: { eventId, eventType, workspaceId: "a", invoiceId, ...paid },
-  });
+  signedWebhook("manual", { eventId, eventType, workspaceId: "a", invoiceId, ...paid });
 
 const storageInvoice = async (gigabytes: number) => {
   const response = await buy({ gigabytes });
