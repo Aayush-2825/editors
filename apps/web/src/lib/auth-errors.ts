@@ -118,6 +118,10 @@ export function authErrorMessage(error: AuthErrorLike | null | undefined, fallba
       return "Sign-up needs a valid invitation. Open the link in your invitation email.";
     case "INVALID_NAME":
       return "Use a name of 1 to 100 characters without links or special characters.";
+    case "EMAIL_NOT_VERIFIED":
+      return "Verify your email first: open the link we sent you. If it has expired, sign in with an emailed code instead.";
+    case "AUTH_TEMPORARILY_UNAVAILABLE":
+      return "Sign-in is briefly unavailable. Try again in a minute.";
     case "INVALID_EMAIL_OR_PASSWORD":
       return "Invalid email or password.";
     case "PASSWORD_TOO_SHORT":

@@ -557,6 +557,17 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
       const signupData = (await signupRes.json()) as { user: { id: string } };
       createdUserIds.push(signupData.user.id);
       mergeCookies(jar, signupRes);
+      // Sign-in needs a verified address (A9).
+      const unverifiedSignIn = await authWithRedis.handler(
+        new Request("http://localhost:4000/api/auth/sign-in/email", {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: "http://localhost:3000" },
+          body: JSON.stringify({ email, password }),
+        }),
+      );
+      expect(unverifiedSignIn.status).toBe(403);
+      expect(await unverifiedSignIn.json()).toEqual({ code: "EMAIL_NOT_VERIFIED", message: "Email not verified" });
+      await handle.db.update(users).set({ emailVerified: true }).where(eq(users.id, signupData.user.id));
       // Invite-only sign-up opens no session; sign in for one.
       const firstSignIn = await authWithRedis.handler(
         new Request("http://localhost:4000/api/auth/sign-in/email", {
@@ -758,6 +769,8 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
     expect(signupRes.status).toBe(200);
     const signupBody = (await signupRes.json()) as { user: { id: string } };
     createdUserIds.push(signupBody.user.id);
+    // Sign-in needs a verified address (A9); this test is about cookies.
+    await handle.db.update(users).set({ emailVerified: true }).where(eq(users.id, signupBody.user.id));
 
     // 1. rememberMe: false -> session-only cookie (no Max-Age / Expires) and NO Domain=
     const sessionOnlyRes = await prodAuth.handler(

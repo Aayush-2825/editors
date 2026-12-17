@@ -4,9 +4,9 @@
  * account. The server here is invite-only, as in production.
  */
 import type { AuthEmailPayload } from "@repo/shared";
-import { eq, generateId, invitations, users } from "@repo/db/testing";
+import { accounts, and, eq, generateId, invitations, ne, sessions, twoFactor, users } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createAuth, hasSignUpProof } from "@repo/auth";
+import { createAuth, hasSignUpProof, signUpProofValue } from "@repo/auth";
 import { app, handle, PASSWORD, startHarnessWith, stopHarness } from "../test/fixtures.js";
 
 const ORIGIN = { origin: "http://localhost:3000" };
@@ -14,6 +14,7 @@ const KNOWN = "maya@starship.test";
 const sent: AuthEmailPayload[] = [];
 const ids: Record<string, string> = {};
 const DAY = 86_400_000;
+const SECRET = "tenant-isolation-test-secret-0123456789";
 
 const signUp = (payload: Record<string, unknown>, url = "/api/auth/sign-up/email", cookie?: string) =>
   app.inject({
@@ -155,7 +156,7 @@ const proofCookies = (headers: Record<string, unknown>) =>
     .filter((line) => line.startsWith("cs_signup_proof="));
 const shapeOf = (line: string) =>
   line.replace(/^cs_signup_proof=([^;]*)/, (_m, value: string) =>
-    `cs_signup_proof=${/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(decodeURIComponent(value)) ? "<id>.<mac>" : value}`,
+    `cs_signup_proof=${/^[A-Za-z0-9_-]+\.\d{10}\.[A-Za-z0-9_-]{43}$/.test(decodeURIComponent(value)) ? "<id>.<issued>.<mac>" : value}`,
   );
 /** A sign-up answer with what must differ (ids, timestamps, the address typed) masked. */
 const masked = (body: unknown, email: string) =>
@@ -173,7 +174,145 @@ const stableHeaders = (headers: Record<string, unknown>) =>
       .map(([name, value]) => [name, name === "set-cookie" ? [value].flat().map(String).map(shapeOf) : value]),
   );
 
+/** The newest code mailed to `email`. */
+const latestOtp = (email: string) => {
+  const mail = [...sent].reverse().find((m) => m.type === "email_otp" && m.to === email) as { otp?: string } | undefined;
+  expect(mail?.otp).toMatch(/^\d{6}$/);
+  return mail!.otp!;
+};
+
+/** Verifies `email` with a mailed code, from a browser holding `cookie`. */
+async function verifyByOtp(email: string, cookie?: string) {
+  const send = await app.inject({
+    method: "POST",
+    url: "/api/auth/email-otp/send-verification-otp",
+    headers: ORIGIN,
+    payload: { email, type: "email-verification" },
+  });
+  expect(send.statusCode).toBe(200);
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/auth/email-otp/verify-email",
+    headers: { ...ORIGIN, ...(cookie ? { cookie } : {}) },
+    payload: { email, otp: latestOtp(email) },
+  });
+  expect(response.statusCode).toBe(200);
+  return response;
+}
+
+/** What the creator of an unverified account could have set up, written directly. */
+async function plantAccess(userId: string) {
+  const sessionId = generateId();
+  await handle.db.insert(sessions).values({
+    id: sessionId,
+    userId,
+    token: generateId(),
+    expiresAt: new Date(Date.now() + DAY),
+  });
+  await handle.db.insert(twoFactor).values({ id: generateId(), userId, secret: "planted", backupCodes: "planted" });
+  await handle.db.update(users).set({ twoFactorEnabled: true }).where(eq(users.id, userId));
+  return sessionId;
+}
+
+async function accessLeft(userId: string, ownSessionCookie: string) {
+  const [user] = await handle.db.select().from(users).where(eq(users.id, userId));
+  const credential = await handle.db
+    .select({ id: accounts.id })
+    .from(accounts)
+    .where(and(eq(accounts.userId, userId), eq(accounts.providerId, "credential")));
+  const twoFactorRows = await handle.db.select({ id: twoFactor.id }).from(twoFactor).where(eq(twoFactor.userId, userId));
+  // The session the verification itself signs the verifier into, if any, is theirs.
+  const ownToken = /(?:^|; )[^=]*session_token=([^.;]+)/.exec(decodeURIComponent(ownSessionCookie))?.[1] ?? "-";
+  const otherSessions = await handle.db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(and(eq(sessions.userId, userId), ne(sessions.token, ownToken)));
+  return {
+    verified: user!.emailVerified,
+    password: credential.length,
+    sessions: otherSessions.length,
+    twoFactorRows: twoFactorRows.length,
+    twoFactorEnabled: user!.twoFactorEnabled,
+  };
+}
+
+describe("verification is required, and taking over an unverified account gets nothing", () => {
+  const NOTHING = { verified: true, password: 0, sessions: 0, twoFactorRows: 0, twoFactorEnabled: false };
+
+  it("an unverified account cannot sign in with its password", async () => {
+    await invite("unverified", "unverified@nobody.test");
+    expect((await signUp({ email: "unverified@nobody.test", invitationId: ids.unverified })).statusCode).toBe(200);
+    const response = await signIn("unverified@nobody.test", "a-long-password-123");
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toEqual({ code: "EMAIL_NOT_VERIFIED", message: "Email not verified" });
+    expect(cookieNames(response.headers)).toEqual([]);
+  });
+
+  it.each([
+    ["the emailed link", (email: string) => openVerificationLink(email)],
+    ["a mailed code", (email: string) => verifyByOtp(email)],
+  ] as const)("forwarded invite, %s: sign up, sign in, 2FA, then the invitee verifies: nothing is left", async (_label, verify) => {
+    const email = `hijack-${generateId().slice(0, 8)}@nobody.test`;
+    await invite(email, email);
+    const attacker = await signUp({ email, invitationId: ids[email] });
+    expect(attacker.statusCode).toBe(200);
+    const [user] = await handle.db.select().from(users).where(eq(users.email, email));
+    // Sign-in is refused before verification, so 2FA cannot be turned on.
+    expect((await signIn(email, "a-long-password-123")).statusCode).toBe(403);
+    const enable = await app.inject({
+      method: "POST",
+      url: "/api/auth/two-factor/enable",
+      headers: { ...ORIGIN, cookie: cookiesOf(attacker.headers) },
+      payload: { password: "a-long-password-123" },
+    });
+    expect(enable.statusCode).toBe(401);
+    // Whatever access the creator might still have come by, it goes.
+    await plantAccess(user!.id);
+
+    const verified = await verify(email);
+    expect(await accessLeft(user!.id, cookiesOf(verified.headers))).toEqual(NOTHING);
+    expect((await signIn(email, "a-long-password-123")).statusCode).toBe(401);
+  });
+
+  it("the creator verifying by code keeps the password, and the proof is cleared", async () => {
+    await invite("otp-creator", "otp-creator@nobody.test");
+    const response = await signUp({ email: "otp-creator@nobody.test", invitationId: ids["otp-creator"] });
+    const verified = await verifyByOtp("otp-creator@nobody.test", cookiesOf(response.headers));
+    expect(proofCookies(verified.headers)).toHaveLength(1);
+    expect(proofCookies(verified.headers)[0]).toMatch(/^cs_signup_proof=; Max-Age=0;/);
+    expect((await signIn("otp-creator@nobody.test", "a-long-password-123")).statusCode).toBe(200);
+  });
+});
+
 describe("the sign-up proof cookie", () => {
+  it("(b) carries when it was issued, and is not proof after an hour", async () => {
+    await invite("aged", "aged@nobody.test");
+    const response = await signUp({ email: "aged@nobody.test", invitationId: ids.aged });
+    const [user] = await handle.db.select().from(users).where(eq(users.email, "aged@nobody.test"));
+    const now = Math.floor(Date.now() / 1000);
+    const proof = (issuedAt: number) => `cs_signup_proof=${signUpProofValue(SECRET, user!.id, "aged@nobody.test", issuedAt)}`;
+    expect(hasSignUpProof(SECRET, user!.id, "aged@nobody.test", cookiesOf(response.headers))).toBe(true);
+    expect(hasSignUpProof(SECRET, user!.id, "aged@nobody.test", proof(now - 3_000))).toBe(true);
+    expect(hasSignUpProof(SECRET, user!.id, "aged@nobody.test", proof(now - 3_601))).toBe(false);
+    expect(hasSignUpProof(SECRET, user!.id, "aged@nobody.test", proof(now + 3_600))).toBe(false);
+    // The time is under the MAC: moving it forward breaks the proof.
+    const fresh = proof(now - 3_601).replace(`.${now - 3_601}.`, `.${now}.`);
+    expect(hasSignUpProof(SECRET, user!.id, "aged@nobody.test", fresh)).toBe(false);
+    // Through the link: an expired proof is no proof, and the password goes.
+    await openVerificationLink("aged@nobody.test", proof(now - 3_601));
+    expect((await signIn("aged@nobody.test", "a-long-password-123")).statusCode).toBe(401);
+  });
+
+  it("(b) cleared after verification whichever proof cookie names the verified account", async () => {
+    await invite("first-proof", "first-proof@nobody.test");
+    await invite("second-proof", "second-proof@nobody.test");
+    const first = cookiesOf((await signUp({ email: "first-proof@nobody.test", invitationId: ids["first-proof"] })).headers);
+    const second = cookiesOf((await signUp({ email: "second-proof@nobody.test", invitationId: ids["second-proof"] })).headers);
+    const verified = await openVerificationLink("second-proof@nobody.test", `${first}; ${second}`);
+    expect(proofCookies(verified.headers)[0]).toMatch(/^cs_signup_proof=; Max-Age=0;/);
+    expect((await signIn("second-proof@nobody.test", "a-long-password-123")).statusCode).toBe(200);
+  });
+
   it("(a) the library on its own: new and existing match; uninvited is the same 403 as the API's", async () => {
     // Better Auth as production configures it (Secure cookies), with no API in
     // front: the invitation check holds there too (A9 review A).
@@ -187,7 +326,6 @@ describe("the sign-up proof cookie", () => {
       rootDomain: "codec.example",
       nodeEnv: "production",
       allowPublicSignUp: false,
-      requireEmailVerification: true,
       sendEmail: async () => undefined,
     });
     const call = async (email: string, invitationId?: string) => {
@@ -224,7 +362,7 @@ describe("the sign-up proof cookie", () => {
       expect(c.status).toBe(200);
       expect(proofCookies(c.headers)).toHaveLength(1);
       expect(proofCookies(c.headers).map(shapeOf)).toEqual([
-        "cs_signup_proof=<id>.<mac>; Max-Age=3600; Path=/; HttpOnly; Secure; SameSite=Lax",
+        "cs_signup_proof=<id>.<issued>.<mac>; Max-Age=3600; Path=/; HttpOnly; Secure; SameSite=Lax",
       ]);
     }
     const [first, ...rest] = cases;
@@ -255,7 +393,7 @@ describe("the sign-up proof cookie", () => {
     expect(stableHeaders(existing.headers)).toEqual(stableHeaders(fresh.headers));
     expect(masked(existing.json(), KNOWN)).toEqual(masked(fresh.json(), "api-new@nobody.test"));
     expect(proofCookies(fresh.headers).map(shapeOf)).toEqual([
-      "cs_signup_proof=<id>.<mac>; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax",
+      "cs_signup_proof=<id>.<issued>.<mac>; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax",
     ]);
     expect(uninvited.statusCode).toBe(403);
     expect(uninvited.headers["set-cookie"]).toBeUndefined();
@@ -294,7 +432,7 @@ describe("the sign-up proof cookie", () => {
     const renewed = await resend(cookie);
     expect(renewed.statusCode).toBe(200);
     expect(proofCookies(renewed.headers).map(shapeOf)).toEqual([
-      "cs_signup_proof=<id>.<mac>; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax",
+      "cs_signup_proof=<id>.<issued>.<mac>; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax",
     ]);
     const stranger = await resend();
     expect(stranger.statusCode).toBe(200);

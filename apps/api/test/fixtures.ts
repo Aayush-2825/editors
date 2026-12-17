@@ -358,7 +358,6 @@ export async function startHarnessWith(
     rootDomain: "localhost",
     nodeEnv: "test",
     allowPublicSignUp: true,
-    requireEmailVerification: false,
     sendEmail: async () => undefined,
   };
   // The two workspace owners are provisioned server-side, as the seed script

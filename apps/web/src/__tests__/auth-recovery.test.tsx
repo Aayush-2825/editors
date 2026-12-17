@@ -462,6 +462,12 @@ describe("authErrorMessage", () => {
     expect(formatRetryAfter(61)).toBe("in 2 minutes");
     expect(formatRetryAfter(60)).toBe("in 1 minute");
     expect(authErrorMessage({ status: 403, code: "INVITE_REQUIRED" }, "x")).toMatch(/needs a valid invitation/);
+    expect(authErrorMessage({ status: 403, code: "EMAIL_NOT_VERIFIED" }, "x")).toBe(
+      "Verify your email first: open the link we sent you. If it has expired, sign in with an emailed code instead.",
+    );
+    expect(authErrorMessage({ status: 503, code: "AUTH_TEMPORARILY_UNAVAILABLE" }, "x")).toBe(
+      "Sign-in is briefly unavailable. Try again in a minute.",
+    );
     expect(authErrorMessage({ status: 400, code: "USER_ALREADY_EXISTS" }, "fallback")).toBe("fallback");
     expect(authErrorMessage(null, "fallback")).toBe("fallback");
   });

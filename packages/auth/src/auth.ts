@@ -5,9 +5,11 @@ import {
   createRepository,
   eq,
   generateId,
+  inArray,
   invitations,
   isNull,
   isWorkspaceSlugActive,
+  twoFactor as twoFactorTable,
   users,
   workspaceMembers,
   writeAuditLog,
@@ -61,7 +63,8 @@ export const EMAIL_VERIFICATION_TTL_SECONDS = 60 * 60;
  *   exactly as long as a verification link. A resend from a browser that holds
  *   a valid proof renews it.
  * - MAC with a key derived from the auth secret for this purpose only, over
- *   the user id and the lowercased email.
+ *   the user id, the lowercased email and when it was issued; not proof once
+ *   older than a verification link (or issued in the future).
  * - Cleared once the account is verified.
  * - Missing, expired or invalid are all the same: no proof (the creator's
  *   password is removed when the link is opened without it).
@@ -72,20 +75,29 @@ function signUpProofKey(secret: string): Buffer {
   return Buffer.from(hkdfSync("sha256", secret, "", "codec/auth/cs_signup_proof/v1", 32));
 }
 
-function signUpProofMac(secret: string, userId: string, email: string): string {
+function signUpProofMac(secret: string, userId: string, email: string, issuedAt: number): string {
   return createHmac("sha256", signUpProofKey(secret))
-    .update(`${userId}\n${email.trim().toLowerCase()}`)
+    .update(`${userId}\n${email.trim().toLowerCase()}\n${issuedAt}`)
     .digest("base64url");
 }
 
-export function signUpProofValue(secret: string, userId: string, email: string): string {
-  return `${userId}.${signUpProofMac(secret, userId, email)}`;
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+/** `<user id>.<issued at, unix seconds>.<mac>`. */
+export function signUpProofValue(secret: string, userId: string, email: string, issuedAt = nowSeconds()): string {
+  return `${userId}.${issuedAt}.${signUpProofMac(secret, userId, email, issuedAt)}`;
 }
 
-/** The user ids named by any proof cookies on the request (not yet checked). */
-export function readSignUpProofs(cookieHeader: string | null): Array<{ userId: string; mac: string }> {
+export interface SignUpProof {
+  readonly userId: string;
+  readonly issuedAt: number;
+  readonly mac: string;
+}
+
+/** Every proof cookie on the request, parsed but not yet checked. */
+export function readSignUpProofs(cookieHeader: string | null): SignUpProof[] {
   if (!cookieHeader) return [];
-  const proofs: Array<{ userId: string; mac: string }> = [];
+  const proofs: SignUpProof[] = [];
   for (const part of cookieHeader.split(";")) {
     const [name, ...rest] = part.trim().split("=");
     if (name !== SIGN_UP_PROOF_COOKIE) continue;
@@ -95,18 +107,21 @@ export function readSignUpProofs(cookieHeader: string | null): Array<{ userId: s
     } catch {
       continue;
     }
-    const dot = value.lastIndexOf(".");
-    if (dot <= 0) continue;
-    proofs.push({ userId: value.slice(0, dot), mac: value.slice(dot + 1) });
+    const match = /^(.+)\.(\d{1,12})\.([A-Za-z0-9_-]+)$/.exec(value);
+    if (!match) continue;
+    proofs.push({ userId: match[1]!, issuedAt: Number(match[2]), mac: match[3]! });
   }
   return proofs;
 }
 
-/** True when the request carries a valid sign-up proof for this user and email. */
+/** True when the request carries a valid, unexpired sign-up proof for this user and email. */
 export function hasSignUpProof(secret: string, userId: string, email: string, cookieHeader: string | null): boolean {
-  const expected = Buffer.from(signUpProofMac(secret, userId, email));
-  return readSignUpProofs(cookieHeader).some(({ userId: named, mac }) => {
+  const now = nowSeconds();
+  return readSignUpProofs(cookieHeader).some(({ userId: named, issuedAt, mac }) => {
     if (named !== userId) return false;
+    // A minute of clock skew between API instances; never older than a link.
+    if (issuedAt > now + 60 || now - issuedAt > EMAIL_VERIFICATION_TTL_SECONDS) return false;
+    const expected = Buffer.from(signUpProofMac(secret, userId, email, issuedAt));
     const given = Buffer.from(mac);
     return given.length === expected.length && timingSafeEqual(given, expected);
   });
@@ -151,7 +166,6 @@ export interface CreateAuthOptions {
   sendEmail?: SendAuthEmailFn;
   isActiveWorkspaceSlug?: (slug: string) => Promise<boolean>;
   allowPublicSignUp?: boolean;
-  requireEmailVerification?: boolean;
   socialProviders?: AuthSocialProvidersConfig;
   /**
    * Optional extra static trusted origins (e.g., localhost test ports).
@@ -552,7 +566,6 @@ export function createAuth(options: CreateAuthOptions) {
     nodeEnv = process.env.NODE_ENV ?? "development",
     sendEmail = defaultSendEmail,
     allowPublicSignUp = false,
-    requireEmailVerification = false,
     additionalTrustedOrigins = [],
   } = options;
   const globalRepo = createGlobalRepo(db);
@@ -674,7 +687,10 @@ export function createAuth(options: CreateAuthOptions) {
       minPasswordLength: 12,
       maxPasswordLength: 256,
       revokeSessionsOnPasswordReset: true,
-      requireEmailVerification,
+      // Always: an account cannot sign in with its password until its address
+      // is proven, so whoever creates an account from a forwarded invitation
+      // never gets a session (or 2FA) on it (A9 review C).
+      requireEmailVerification: true,
       // Invite-only: no session from sign-up, so an address that already has an
       // account gets the same 200 as a new one (Better Auth's generic duplicate
       // response). The verification link signs the new user in.
@@ -821,14 +837,16 @@ export function createAuth(options: CreateAuthOptions) {
           return;
         }
 
-        if (ctx.path === "/verify-email") {
-          // Done with once the account is verified, whichever way the link went.
-          const [row] = await globalRepo
-            .select({ emailVerified: users.emailVerified })
+        if (ctx.path === "/verify-email" || ctx.path === "/email-otp/verify-email") {
+          // Done with once an account any of them names is verified, by the
+          // link or by a code.
+          const named = [...new Set(proofs.map((proof) => proof.userId))];
+          const verified = await globalRepo
+            .select({ id: users.id })
             .from(users)
-            .where(eq(users.id, proofs[0]!.userId))
+            .where(and(inArray(users.id, named), eq(users.emailVerified, true)))
             .limit(1);
-          if (row?.emailVerified) setProof("", 0);
+          if (verified.length > 0) setProof("", 0);
         }
       }),
     },
@@ -1264,6 +1282,10 @@ export function createAuth(options: CreateAuthOptions) {
         await internalAdapter.deleteAccount(account.id);
       }
       await internalAdapter.deleteUserSessions(userId);
+      // And any second factor set up before the address was proven: it would
+      // lock the owner out, or let its creator back in.
+      await globalRepo.delete(twoFactorTable).where(eq(twoFactorTable.userId, userId));
+      await globalRepo.update(users).set({ twoFactorEnabled: false }).where(eq(users.id, userId));
     },
   };
 

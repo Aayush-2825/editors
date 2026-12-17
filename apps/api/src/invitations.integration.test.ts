@@ -84,9 +84,9 @@ describe("apps/api Invitation role & security integration tests", () => {
   }
 
   /**
-   * Signs up through the invitation (A9) and signs in: the browser then holds
-   * the sign-up proof cookie and a session, as the web app's does after the
-   * invitee signs in. Invite-only sign-up itself opens no session.
+   * Signs up through the invitation (A9). The browser then holds the sign-up
+   * proof cookie and no session: sign-up opens none, and sign-in is refused
+   * until the address is verified.
    */
   async function signUp(email: string, name: string, callbackURL?: string) {
     const res = await app.inject({
@@ -98,10 +98,9 @@ describe("apps/api Invitation role & security integration tests", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json<{ token: string | null }>().token).toBeNull();
     const signedIn = await signIn(email);
-    expect(signedIn.statusCode).toBe(200);
-    return [extractCookies(res.headers["set-cookie"]), extractCookies(signedIn.headers["set-cookie"])]
-      .filter(Boolean)
-      .join("; ");
+    expect(signedIn.statusCode).toBe(403);
+    expect(signedIn.json<{ code: string }>().code).toBe("EMAIL_NOT_VERIFIED");
+    return extractCookies(res.headers["set-cookie"]);
   }
 
   /** Opens the emailed link, expecting to be sent on to `redirectsTo`. `cookie` is the clicking browser's session, if it has one. */
@@ -125,10 +124,10 @@ describe("apps/api Invitation role & security integration tests", () => {
     return extractCookies(res.headers["set-cookie"]);
   }
 
+  /** Signs up, then opens the link from the same browser, which signs it in. */
   async function signUpVerified(email: string, name: string) {
     const cookie = await signUp(email, name);
-    await followVerificationLink(email, cookie);
-    return cookie;
+    return followVerificationLink(email, cookie);
   }
 
   function accept(invitationId: string, cookie: string) {
@@ -278,19 +277,7 @@ describe("apps/api Invitation role & security integration tests", () => {
       inviterId: ownerUserId,
     });
 
-    const signUpRes = await app.inject({
-      method: "POST",
-      url: "/api/auth/sign-up/email",
-      headers: { origin: "http://localhost:3000" },
-      payload: {
-        email: seedOwnerEmail,
-        password,
-        name: "Seed Owner",
-        invitationId: await pendingInvitationId(seedOwnerEmail),
-      },
-    });
-    expect(signUpRes.statusCode).toBe(200);
-    ownerCookies = extractCookies((await signIn(seedOwnerEmail)).headers["set-cookie"]);
+    ownerCookies = await signUpVerified(seedOwnerEmail, "Seed Owner");
 
     const [seedUser] = await dbHandle.db
       .select()
@@ -338,7 +325,7 @@ describe("apps/api Invitation role & security integration tests", () => {
     await dbHandle.pool.end();
   });
 
-  it("refuses an unverified invitee with 403 EMAIL_UNVERIFIED, then accepts once verified", async () => {
+  it("an unverified invitee has no session to accept with; the link signs them in and they accept", async () => {
     const email = `inv-unverified-${runTag}@example.com`;
     const invitationId = await inviteEditor(email);
     const backToInvite = `/accept-invite?id=${invitationId}`;
@@ -348,9 +335,10 @@ describe("apps/api Invitation role & security integration tests", () => {
       sentEmails.filter((e) => e.type === "verification" && e.to === email),
     ).toHaveLength(1);
 
+    // Sign-in is refused until the address is verified, so there is no
+    // session (the 403 EMAIL_UNVERIFIED on accept stays as a second line).
     const refused = await accept(invitationId, cookie);
-    expect(refused.statusCode).toBe(403);
-    expect(refused.json<{ code: string }>().code).toBe("EMAIL_UNVERIFIED");
+    expect(refused.statusCode).toBe(401);
     expect(await membershipsOf(email)).toHaveLength(0);
     const [pending] = await dbHandle.db
       .select({ status: invitations.status })
@@ -358,9 +346,9 @@ describe("apps/api Invitation role & security integration tests", () => {
       .where(eq(invitations.id, invitationId));
     expect(pending?.status).toBe("pending");
 
-    await followVerificationLink(email, cookie, backToInvite);
+    const session = await followVerificationLink(email, cookie, backToInvite);
 
-    const accepted = await accept(invitationId, cookie);
+    const accepted = await accept(invitationId, session);
     expect(accepted.statusCode).toBe(200);
     expect(await membershipsOf(email)).toHaveLength(1);
     // Verifying from the browser that signed up keeps its password.
@@ -392,40 +380,43 @@ describe("apps/api Invitation role & security integration tests", () => {
     const invitationId = await inviteEditor(victimEmail);
     const attacker = await signUp(attackerEmail, "Mover");
 
-    const change = () =>
-      postAuth("/change-email", { newEmail: victimEmail }, attacker);
-    const expectRefused = async () => {
-      const mailBefore = sentEmails.length;
-      const res = await change();
-      expect(res.statusCode).toBe(400);
-      expect(res.json<{ code: string }>().code).toBe("CHANGE_EMAIL_DISABLED");
-      expect(sentEmails).toHaveLength(mailBefore);
-    };
+    // Unverified, the account has no session to ask with.
+    const session = await followVerificationLink(attackerEmail, attacker);
+    const changeAsVerified = () => postAuth("/change-email", { newEmail: victimEmail }, session);
+    const mailBefore = sentEmails.length;
+    const res = await changeAsVerified();
+    expect(res.statusCode).toBe(400);
+    expect(res.json<{ code: string }>().code).toBe("CHANGE_EMAIL_DISABLED");
+    expect(sentEmails).toHaveLength(mailBefore);
 
-    await expectRefused(); // unverified account
-    await followVerificationLink(attackerEmail, attacker);
-    await expectRefused(); // verified account
-
-    expect((await accept(invitationId, attacker)).statusCode).toBe(403);
+    expect((await accept(invitationId, session)).statusCode).toBe(403);
     expect(await membershipsOf(victimEmail)).toHaveLength(0);
   });
 
   it("offers no other endpoint that changes an account's email or verified flag", async () => {
     const { email, invitationId, squatterCookie } = await squat("no-edit");
     const newEmail = `inv-no-edit-new-${runTag}@example.com`;
+    // The squatter has no session at all.
+    const noSession = await app.inject({ method: "GET", url: "/api/auth/get-session", headers: { cookie: squatterCookie } });
+    expect(noSession.statusCode).toBe(200);
+    expect(noSession.json()).toBeNull();
+    // A signed-in, verified account tries each route instead.
+    const otherEmail = `inv-no-edit-other-${runTag}@example.com`;
+    await inviteEditor(otherEmail);
+    const signedIn = await signUpVerified(otherEmail, "Other");
 
-    const update = await postAuth("/update-user", { email: newEmail }, squatterCookie);
+    const update = await postAuth("/update-user", { email: newEmail }, signedIn);
     expect(update.statusCode).toBe(400);
     expect(update.json<{ code: string }>().code).toBe("EMAIL_CAN_NOT_BE_UPDATED");
 
     // Accepted, but the flag is ignored.
-    await postAuth("/update-user", { name: "Renamed", emailVerified: true }, squatterCookie);
+    await postAuth("/update-user", { name: "Renamed", emailVerified: true }, signedIn);
 
     for (const [path, payload] of [
       ["/email-otp/request-email-change", { newEmail }],
       ["/email-otp/change-email", { newEmail, otp: "000000" }],
     ] as const) {
-      expect((await postAuth(path, payload, squatterCookie)).statusCode).toBe(400);
+      expect((await postAuth(path, payload, signedIn)).statusCode).toBe(400);
     }
 
     const [row] = await dbHandle.db
@@ -438,7 +429,7 @@ describe("apps/api Invitation role & security integration tests", () => {
     const ownAccept = await postAuth(
       "/organization/accept-invitation",
       { invitationId },
-      squatterCookie,
+      signedIn,
     );
     expect(ownAccept.statusCode).toBe(404);
     expect(await membershipsOf(email)).toHaveLength(0);

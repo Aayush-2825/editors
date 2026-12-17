@@ -459,7 +459,6 @@ async function main(): Promise<void> {
       realtimeDomain: env.realtimeDomain,
       nodeEnv: env.nodeEnv,
       allowPublicSignUp: true,
-      requireEmailVerification: false,
       sendEmail: async () => {},
     });
 
