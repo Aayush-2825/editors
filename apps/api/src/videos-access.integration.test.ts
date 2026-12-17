@@ -12,13 +12,15 @@ import {
   projects,
   reviewRequests,
   tasks,
-  uploadReservations,
+  uploadSessions,
   users,
   versions,
   workspaceMembers,
   workspaces,
 } from "@repo/db/testing";
 import type { StorageClient } from "@repo/storage";
+import { createFakeStorage } from "@repo/storage/testing";
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { app, handle, PASSWORD, startHarnessWith, stopHarness } from "../test/fixtures.js";
 
@@ -34,15 +36,8 @@ const PEOPLE = {
   client: "client_reviewer",
 } as const;
 
-const storage = {
-  createMultipartUpload: async () => ({ uploadId: generateId() }),
-  presignUploadPart: async () => "https://signed.test/part",
-  completeMultipartUpload: async () => undefined,
-  headObject: async () => ({ contentLength: 10 }),
-  abortMultipartUpload: async () => undefined,
-  presignGetObject: async () => "https://signed.test/get",
-  deleteObjects: async () => undefined,
-} as unknown as StorageClient;
+const fakeStorage = createFakeStorage();
+const storage = fakeStorage as StorageClient;
 
 const cookies = {} as Record<Who, string>;
 const userIds = {} as Record<Who, string>;
@@ -126,25 +121,55 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(stopHarness);
 beforeEach(async () => {
+  // Sessions left open by earlier tests count toward the per-user cap.
+  await handle.db.update(uploadSessions).set({ status: "aborted" }).where(eq(uploadSessions.status, "open"));
   await handle.db.update(workspaces).set({ status: "active" }).where(eq(workspaces.id, "a"));
 });
 
-const as = (who: Who, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: object) =>
+const as = (
+  who: Who,
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+  url: string,
+  payload?: object,
+  extraHeaders: Record<string, string> = {},
+) =>
   app.inject({
     method,
     url: `/api/v1/workspace${url}`,
-    headers: { ...HEADERS, cookie: cookies[who] },
+    headers: { ...HEADERS, ...extraHeaders, cookie: cookies[who] },
     ...(payload ? { payload } : {}),
   });
 
-const upload = (who: Who, body: object = {}) =>
-  as(who, "POST", "/videos/upload/initiate", {
-    projectId: "project-a",
-    title: "Cut",
-    fileName: "cut.mp4",
-    fileSizeBytes: 10,
-    ...body,
-  });
+/** Initiates an upload; `assetId` makes it a new version, else a new deliverable. */
+const upload = (who: Who, body: Record<string, unknown> = {}) => {
+  const { assetId, ...rest } = body;
+  return as(
+    who,
+    "POST",
+    "/uploads",
+    {
+      intent: assetId ? "new_version" : "new_deliverable",
+      projectId: "project-a",
+      ...(assetId ? { targetDeliverableId: assetId } : { newDeliverableName: "Cut" }),
+      fileName: "cut.mp4",
+      size: 10,
+      mime: "video/mp4",
+      ...rest,
+    },
+    { "idempotency-key": randomUUID() },
+  );
+};
+
+/** Initiates, finalizes the object in storage and completes. */
+async function finish(who: Who, body: Record<string, unknown> = {}) {
+  const started = await upload(who, body);
+  expect(started.statusCode, started.body).toBe(201);
+  const session = started.json() as { id: string; objectKey: string };
+  fakeStorage.finalize(session.objectKey, { contentLength: Number(body.size ?? 10), contentType: "video/mp4" });
+  const done = await as(who, "POST", `/uploads/${session.id}/complete`, {});
+  expect(done.statusCode, done.body).toBe(200);
+  return (done.json() as { result: { versionId: string; deliverableId: string; versionNumber: number } }).result;
+}
 
 /** A fresh deliverable with its versions, newest last and current. */
 async function make(
@@ -168,7 +193,7 @@ async function make(
       workspaceId: "a",
       deliverableId: id,
       versionNumber: n,
-      originalKey: "a/made.mp4",
+      originalKey: "workspaces/a/uploads/made/original",
       uploadedBy: userIds[options.uploader ?? "pm"],
     });
   }
@@ -203,69 +228,44 @@ describe("upload scope", () => {
 
   it("takes isClientVisible from owners and PMs only", async () => {
     for (const [who, shared] of [["editor", false], ["writer", false], ["pm", true], ["owner", true]] as const) {
-      const response = await upload(who, { isClientVisible: true });
-      expect(response.statusCode).toBe(201);
-      const { versionId } = response.json() as { versionId: string };
+      const { versionId } = await finish(who, { isClientVisible: true });
       const [row] = await handle.db.select().from(versions).where(eq(versions.id, versionId));
       expect([who, row!.isClientVisible]).toEqual([who, shared]);
     }
   });
+});
 
-  it("checks role and project on parts, complete and abort", async () => {
+describe("upload session routes: who is refused", () => {
+  it("answers a client reviewer 403 on all five /uploads/:id routes and changes nothing", async () => {
     const started = await upload("editor", { assetId: "asset-a" });
-    const { reservationId } = started.json() as { reservationId: string };
+    expect(started.statusCode, started.body).toBe(201);
+    const { id, objectKey } = started.json() as { id: string; objectKey: string };
     const calls = [
-      [`/videos/upload/${reservationId}/parts`, { partNumbers: [1] }],
-      [`/videos/upload/${reservationId}/complete`, { parts: [{ partNumber: 1, eTag: "e" }] }],
-      [`/videos/upload/${reservationId}/abort`, undefined],
+      ["POST", `/uploads/${id}/sign`, { method: "POST", key: objectKey }],
+      ["POST", `/uploads/${id}/started`, { uploadId: "mpu" }],
+      ["GET", `/uploads/${id}`, undefined],
+      ["POST", `/uploads/${id}/complete`, {}],
+      ["POST", `/uploads/${id}/abort`, undefined],
     ] as const;
-    for (const [url, body] of calls) {
-      expect([url, (await as("outsider", "POST", url, body)).statusCode]).toEqual([url, 404]);
-      expect([url, (await as("tasked", "POST", url, body)).statusCode]).toEqual([url, 404]);
-      expect([url, (await as("client", "POST", url, body)).statusCode]).toEqual([url, 403]);
+    for (const [method, url, body] of calls) {
+      expect([method, url, (await as("client", method, url, body)).statusCode]).toEqual([method, url, 403]);
     }
-    const [row] = await handle.db.select().from(uploadReservations).where(eq(uploadReservations.id, reservationId));
-    expect(row!.status).toBe("reserved");
-    expect((await as("editor", "POST", calls[0][0], calls[0][1])).statusCode).toBe(200);
-
-    await handle.db.update(workspaces).set({ status: "read_only" }).where(eq(workspaces.id, "a"));
-    const locked = await as("editor", "POST", calls[0][0], calls[0][1]);
-    expect(locked.statusCode).toBe(403);
-    expect(locked.json()).toMatchObject({ reason: "read_only" });
+    const [row] = await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, id));
+    expect(row!.status).toBe("open");
   });
 
-  it("lets only the uploader, an owner or a PM finish or abort it", async () => {
-    const start = async () =>
-      ((await upload("editor", { assetId: "asset-a" })).json() as { reservationId: string }).reservationId;
-    const reservationId = await start();
-    const url = (step: string) => `/videos/upload/${reservationId}/${step}`;
-    // The writer is on the project and may upload, but this upload is not theirs.
-    for (const [step, body] of [
-      ["parts", { partNumbers: [1] }],
-      ["complete", { parts: [{ partNumber: 1, eTag: "e" }] }],
-      ["abort", undefined],
-    ] as const) {
-      expect([step, (await as("writer", "POST", url(step), body)).statusCode]).toEqual([step, 403]);
+  it("answers someone outside the project 404 and a teammate who did not start it 403", async () => {
+    const { id, objectKey } = (await upload("editor", { assetId: "asset-a" })).json() as { id: string; objectKey: string };
+    const calls = [
+      ["POST", `/uploads/${id}/sign`, { method: "POST", key: objectKey }],
+      ["GET", `/uploads/${id}`, undefined],
+      ["POST", `/uploads/${id}/complete`, {}],
+      ["POST", `/uploads/${id}/abort`, undefined],
+    ] as const;
+    for (const [method, url, body] of calls) {
+      expect([url, (await as("outsider", method, url, body)).statusCode]).toEqual([url, 404]);
+      expect([url, (await as("writer", method, url, body)).statusCode]).toEqual([url, 403]);
     }
-    const [row] = await handle.db.select().from(uploadReservations).where(eq(uploadReservations.id, reservationId));
-    expect(row!.status).toBe("reserved");
-
-    expect((await as("editor", "POST", url("complete"), { parts: [{ partNumber: 1, eTag: "e" }] })).statusCode).toBe(200);
-    for (const who of ["editor", "pm", "owner"] as const) {
-      expect([who, (await as(who, "POST", `/videos/upload/${await start()}/abort`)).statusCode]).toEqual([who, 200]);
-    }
-  });
-
-  it("after delivery, refuses parts but still aborts", async () => {
-    const asset = await make();
-    const started = await upload("editor", { assetId: asset.id });
-    const { reservationId } = started.json() as { reservationId: string };
-    await handle.db.update(deliverables).set({ deliveredAt: new Date() }).where(eq(deliverables.id, asset.id));
-
-    const parts = await as("editor", "POST", `/videos/upload/${reservationId}/parts`, { partNumbers: [1] });
-    expect(parts.statusCode).toBe(409);
-    expect(parts.json()).toMatchObject({ code: "DELIVERABLE_DELIVERED" });
-    expect((await as("editor", "POST", `/videos/upload/${reservationId}/abort`)).statusCode).toBe(200);
   });
 });
 
@@ -297,11 +297,14 @@ describe("archive", () => {
 
 describe("delete refusals", () => {
   /** Both the deliverable and its current version are kept. */
-  async function expectKept(asset: { id: string; versions: string[] }) {
+  async function expectKept(
+    asset: { id: string; versions: string[] },
+    refusal: { status: number; body: object } = { status: 403, body: { reason: "state" } },
+  ) {
     for (const url of [`/videos/assets/${asset.id}`, `/videos/versions/${asset.versions.at(-1)!}`]) {
       const response = await as("owner", "DELETE", url);
-      expect([url, response.statusCode]).toEqual([url, 403]);
-      expect(response.json()).toMatchObject({ reason: "state" });
+      expect([url, response.statusCode]).toEqual([url, refusal.status]);
+      expect(response.json()).toMatchObject(refusal.body);
     }
     expect(await exists(asset.id)).toBe(true);
     const rows = await handle.db.select().from(versions).where(eq(versions.deliverableId, asset.id));
@@ -345,7 +348,8 @@ describe("delete refusals", () => {
       amountCents: 1,
       note: "kept",
     });
-    await expectKept(asset);
+    // A8: ledger rows are permanent, and the refusal says so.
+    await expectKept(asset, { status: 409, body: { code: "LEDGER_ENTRIES_EXIST" } });
   });
 
   it("per route: only owners, PMs and whoever made it", async () => {
@@ -454,5 +458,59 @@ describe("task assignees", () => {
     expect((await patch("outsider", { title: "Taken" })).statusCode).toBe(404);
     expect((await patch("client", { title: "Taken" })).statusCode).toBe(404);
     expect((await patch("pm", { assigneeId: userIds.editor })).statusCode).toBe(200);
+  });
+});
+
+describe("payable editor and version ready (D6, D7)", () => {
+  const newDeliverable = async (who: Who, body: Record<string, unknown> = {}) => {
+    const { deliverableId } = await finish(who, body);
+    const [row] = await handle.db.select().from(deliverables).where(eq(deliverables.id, deliverableId));
+    return row!;
+  };
+
+  it("pays the task's assignee when they are an editor", async () => {
+    const [status] = await handle.db.select({ statusId: tasks.statusId }).from(tasks).where(eq(tasks.id, "task-a"));
+    await handle.db.insert(tasks).values({
+      id: "task-editor",
+      workspaceId: "a",
+      projectId: "project-a",
+      statusId: status!.statusId,
+      assigneeId: userIds.tasked,
+      title: "Cut it",
+    });
+    expect((await newDeliverable("pm", { taskId: "task-editor" })).payableEditorId).toBe(userIds.tasked);
+  });
+
+  it("pays the uploader when there is no task and they are an editor", async () => {
+    expect((await newDeliverable("editor")).payableEditorId).toBe(userIds.editor);
+  });
+
+  it("leaves it empty when the uploader is not an editor", async () => {
+    expect((await newDeliverable("pm")).payableEditorId).toBeNull();
+    expect((await newDeliverable("owner")).payableEditorId).toBeNull();
+  });
+
+  it("leaves it empty when the task assignee is not an editor, even if the uploader is", async () => {
+    const [status] = await handle.db.select({ statusId: tasks.statusId }).from(tasks).where(eq(tasks.id, "task-a"));
+    await handle.db.insert(tasks).values({
+      id: "task-writer",
+      workspaceId: "a",
+      projectId: "project-a",
+      statusId: status!.statusId,
+      assigneeId: userIds.writer,
+      title: "Script pass",
+    });
+    expect((await newDeliverable("pm", { taskId: "task-writer" })).payableEditorId).toBeNull();
+  });
+
+  it("deleting the current version makes the newest remaining ready one current and mirrors its status", async () => {
+    const asset = await make({ versions: 2 });
+    await handle.db.update(versions).set({ processingStatus: "ready", reviewStatus: "approved" }).where(eq(versions.id, asset.versions[0]!));
+    await handle.db.update(versions).set({ processingStatus: "ready" }).where(eq(versions.id, asset.versions[1]!));
+    const removed = await as("pm", "DELETE", `/videos/versions/${asset.versions[1]}`);
+    expect(removed.statusCode, removed.body).toBe(200);
+    const [row] = await handle.db.select().from(deliverables).where(eq(deliverables.id, asset.id));
+    expect(row!.currentVersionId).toBe(asset.versions[0]);
+    expect(row!.status).toBe("approved");
   });
 });

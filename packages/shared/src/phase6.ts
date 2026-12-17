@@ -26,7 +26,6 @@ export const updateScriptSchema = z.object({
   allowedUserIds: z.array(z.string().trim().min(1)).max(50).optional(),
   yjsState: z.string().max(2_000_000).optional(),
   plainText: z.string().max(100_000).optional(),
-  approvalStatus: z.enum(SCRIPT_APPROVAL_STATUSES).optional(),
 });
 export type UpdateScriptInput = z.infer<typeof updateScriptSchema>;
 
@@ -53,10 +52,8 @@ export const convertScriptToProjectSchema = z.object({
 
 export function canAccessScriptsArea(
   role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
 ): boolean {
   return (
-    isPlatformAdmin ||
     role === "agency_owner" ||
     role === "project_manager" ||
     role === "scriptwriter" ||
@@ -64,58 +61,28 @@ export function canAccessScriptsArea(
   );
 }
 
-export function canCreateScript(
-  role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
-): boolean {
-  return (
-    isPlatformAdmin ||
-    role === "agency_owner" ||
-    role === "project_manager" ||
-    role === "scriptwriter"
-  );
-}
-
 export function canEditScript(
   role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
 ): boolean {
   return (
-    isPlatformAdmin ||
     role === "agency_owner" ||
     role === "project_manager" ||
     role === "scriptwriter"
   );
-}
-
-export function canApproveScript(
-  role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
-): boolean {
-  return isPlatformAdmin || role === "agency_owner" || role === "project_manager";
-}
-
-export function canConvertScriptToProject(
-  role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
-): boolean {
-  return isPlatformAdmin || role === "agency_owner" || role === "project_manager";
 }
 
 export function canViewScriptByVisibility(params: {
   role: WorkspaceRole | null | undefined;
-  isPlatformAdmin: boolean;
   userId: string;
   visibility: ScriptVisibility;
   createdByUserId: string | null;
   allowedUserIds: string[];
   isAssignedToProject: boolean;
 }): boolean {
-  if (!canAccessScriptsArea(params.role, params.isPlatformAdmin)) {
+  if (!canAccessScriptsArea(params.role)) {
     return false;
   }
   if (
-    params.isPlatformAdmin ||
     params.role === "agency_owner" ||
     params.role === "project_manager"
   ) {

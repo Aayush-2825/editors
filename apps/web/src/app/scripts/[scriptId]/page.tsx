@@ -16,9 +16,6 @@ import {
   SparklesIcon,
 } from "lucide-react";
 import {
-  canApproveScript,
-  canConvertScriptToProject,
-  canEditScript,
   type ScriptVisibility,
 } from "@repo/shared";
 import { Badge, Button, Input, Skeleton, toast } from "@repo/ui";
@@ -28,6 +25,7 @@ import {
   ApiClientError,
   type WorkspaceCurrentResponse,
 } from "@/lib/api-client";
+import { locked, offers } from "@/lib/perm";
 
 const ScriptBlockNoteEditor = dynamic(
   () =>
@@ -108,11 +106,9 @@ export default function ScriptEditorPage() {
     };
   }, [loadDetail]);
 
-  const role = current?.actor.role ?? null;
-  const isPlatformAdmin = Boolean(current?.actor.isPlatformAdmin);
-  const editable = canEditScript(role, isPlatformAdmin);
-  const approvable = canApproveScript(role, isPlatformAdmin);
-  const convertible = canConvertScriptToProject(role, isPlatformAdmin);
+  const perm = detail?._perm;
+  const editable = Boolean(perm?.actions.includes("write_script"));
+  const commentLocked = locked(perm, "comment_script");
 
   // 5-minute automatic immutable version snapshot per ROADMAP.md
   React.useEffect(() => {
@@ -280,26 +276,28 @@ export default function ScriptEditorPage() {
           <Badge variant={yjsConnected ? "success" : "secondary"}>
             {yjsConnected ? "Live Yjs" : "Syncing"}
           </Badge>
-          {editable ? (
-            <Button size="sm" variant="outline" onClick={handleSave} disabled={saving}>
+          {offers(perm, "write_script") ? (
+            <Button size="sm" variant="outline" onClick={handleSave} disabled={saving || !editable}>
               <SaveIcon className="size-3.5" />
               <span>Save</span>
             </Button>
           ) : null}
-          {approvable ? (
+          {offers(perm, "approve_script") ? (
             <Button
               size="sm"
               variant="brand"
+              disabled={locked(perm, "approve_script")}
               onClick={() => void handleApprove("approved")}
             >
               <CheckCircle2Icon className="size-3.5" />
               <span>Approve</span>
             </Button>
           ) : null}
-          {convertible && !detail?.script.convertedProjectId ? (
+          {offers(perm, "manage_projects") && !detail?.script.convertedProjectId ? (
             <Button
               size="sm"
               variant="outline"
+              disabled={locked(perm, "manage_projects")}
               onClick={() => void handleConvertToProject()}
             >
               <FolderPlusIcon className="size-3.5" />
@@ -470,7 +468,7 @@ export default function ScriptEditorPage() {
                           placeholder="Comment on selected block…"
                           className="h-8 text-xs"
                         />
-                        <Button type="submit" size="sm" disabled={!commentBody.trim()}>
+                        <Button type="submit" size="sm" disabled={!commentBody.trim() || commentLocked}>
                           Post
                         </Button>
                       </form>
@@ -494,6 +492,7 @@ export default function ScriptEditorPage() {
                                   <button
                                     type="button"
                                     onClick={() => void handleResolveComment(c.id)}
+                                    disabled={commentLocked}
                                     className="text-[11px] text-[#FACC15] hover:underline"
                                   >
                                     Resolve

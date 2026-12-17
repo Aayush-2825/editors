@@ -14,13 +14,13 @@ import type {
   CreatePayoutRequestInput,
   CreateProjectInput,
   CreateTaskInput,
+  CreateUploadInput,
   CreateWorkflowStatusInput,
   CreateWorkspaceInput,
   CurrentActor,
   EmploymentType,
   GdprDeleteResult,
   GdprExportPayload,
-  InitiateVideoUploadInput,
   InvitationInput,
   InvitationStatus,
   LedgerEntryType,
@@ -30,9 +30,10 @@ import type {
   PayoutRequestStatus,
   ProjectStatus,
   PuckDashboardLayout,
-  ReviewDecision,
   ReviewPayoutRequestInput,
   RoleUpdateInput,
+  SignUploadRequest,
+  UploadResult,
   SetupFeeStatus,
   ShareLinkMode,
   ShareLinkScope,
@@ -55,6 +56,17 @@ import type {
 import { getApiBaseUrl } from "./auth-client";
 export { getApiBaseUrl };
 import { resolveHostContext } from "./tenant";
+
+/** What `POST /workspace/uploads` returns: the reservation Uppy then fills. */
+export interface UploadSession {
+  id: string;
+  intent: "new_version" | "new_deliverable" | "project_file";
+  objectKey: string;
+  contentType: string;
+  partSizeBytes: number;
+  totalParts: number;
+  expiresAt: string;
+}
 
 export class ApiClientError extends Error {
   status: number;
@@ -343,13 +355,28 @@ export interface VideoAnnotationRow {
   elements: NormalizedAnnotationElement[];
 }
 
-export interface VideoApprovalRow {
+/** The open review request of a version, as staff see it (§5.10). */
+export interface OpenReviewRequest {
   id: string;
   versionId: string;
-  decision: ReviewDecision;
-  note: string | null;
-  guestName: string | null;
-  createdAt: string;
+  stage: "internal" | "client";
+  rule: "any" | "all";
+  isFinal: boolean;
+  status: string;
+  message: string | null;
+  dueAt: string | null;
+  requestedBy: { id: string; name: string };
+  reviewers: Array<{
+    id: string;
+    kind: "user" | "guest";
+    userId: string | null;
+    guestEmail: string | null;
+    name: string;
+    role: string | null;
+    state: "pending" | "approved" | "changes_requested" | "ineligible";
+  }>;
+  rowVersion: number;
+  _perm?: Perm;
 }
 
 export interface VideoVersionDetailResponse {
@@ -359,7 +386,8 @@ export interface VideoVersionDetailResponse {
   posterUrl: string | null;
   comments: VideoCommentRow[];
   annotations: VideoAnnotationRow[];
-  approvals: VideoApprovalRow[];
+  /** `null` when no review is open on this version. */
+  openRequest: OpenReviewRequest | null;
 }
 
 export interface ProjectFolderRow {
@@ -1028,60 +1056,33 @@ export const api = {
       `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/videos`,
       { workspaceSlug: slug },
     ),
-  initiateVideoUpload: (input: InitiateVideoUploadInput, slug?: string | null) =>
-    apiRequest<{
-      reservationId: string;
-      assetId: string;
-      versionId: string;
-      versionNumber: number;
-      uploadId: string;
-      objectKey: string;
-      chunkSizeBytes: number;
-      totalParts: number;
-    }>("/api/v1/workspace/videos/upload/initiate", {
+  // Upload sessions (A7a): initiate reserves, Uppy signs and uploads, complete verifies.
+  createUpload: (input: CreateUploadInput, idempotencyKey: string, slug?: string | null) =>
+    apiRequest<UploadSession>("/api/v1/workspace/uploads", {
       method: "POST",
       body: JSON.stringify(input),
+      headers: { "Idempotency-Key": idempotencyKey },
       workspaceSlug: slug,
     }),
-  presignUploadParts: (
-    reservationId: string,
-    partNumbers: number[],
-    slug?: string | null,
-  ) =>
-    apiRequest<{ parts: Array<{ partNumber: number; url: string }> }>(
-      `/api/v1/workspace/videos/upload/${encodeURIComponent(reservationId)}/parts`,
-      {
-        method: "POST",
-        body: JSON.stringify({ partNumbers }),
-        workspaceSlug: slug,
-      },
+  signUpload: (id: string, request: SignUploadRequest, slug?: string | null) =>
+    apiRequest<{ url: string; headers?: Record<string, string> }>(
+      `/api/v1/workspace/uploads/${encodeURIComponent(id)}/sign`,
+      { method: "POST", body: JSON.stringify(request), workspaceSlug: slug },
     ),
-  completeVideoUpload: (
-    reservationId: string,
-    parts: Array<{ partNumber: number; eTag: string }>,
-    slug?: string | null,
-  ) =>
-    apiRequest<{
-      completed: boolean;
-      assetId: string;
-      versionId: string;
-      actualBytes: number;
-      transcodeStatus: VideoTranscodeStatus;
-    }>(
-      `/api/v1/workspace/videos/upload/${encodeURIComponent(reservationId)}/complete`,
-      {
-        method: "POST",
-        body: JSON.stringify({ parts }),
-        workspaceSlug: slug,
-      },
+  markUploadStarted: (id: string, uploadId: string, slug?: string | null) =>
+    apiRequest<{ id: string; uploadId: string }>(
+      `/api/v1/workspace/uploads/${encodeURIComponent(id)}/started`,
+      { method: "POST", body: JSON.stringify({ uploadId }), workspaceSlug: slug },
     ),
-  abortVideoUpload: (reservationId: string, slug?: string | null) =>
-    apiRequest<{ aborted: boolean }>(
-      `/api/v1/workspace/videos/upload/${encodeURIComponent(reservationId)}/abort`,
-      {
-        method: "POST",
-        workspaceSlug: slug,
-      },
+  completeUpload: (id: string, slug?: string | null) =>
+    apiRequest<{ status: "completed"; actualBytes: number; result: UploadResult }>(
+      `/api/v1/workspace/uploads/${encodeURIComponent(id)}/complete`,
+      { method: "POST", body: JSON.stringify({}), workspaceSlug: slug },
+    ),
+  abortUpload: (id: string, slug?: string | null) =>
+    apiRequest<{ id: string; status: "aborted" }>(
+      `/api/v1/workspace/uploads/${encodeURIComponent(id)}/abort`,
+      { method: "POST", workspaceSlug: slug },
     ),
   toggleVideoVisibility: (
     versionId: string,
@@ -1164,20 +1165,6 @@ export const api = {
       {
         method: "POST",
         body: JSON.stringify(input),
-        workspaceSlug: slug,
-      },
-    ),
-  submitVideoReview: (
-    versionId: string,
-    decision: ReviewDecision,
-    note?: string,
-    slug?: string | null,
-  ) =>
-    apiRequest<{ approval: VideoApprovalRow }>(
-      `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/review`,
-      {
-        method: "POST",
-        body: JSON.stringify({ decision, note }),
         workspaceSlug: slug,
       },
     ),
@@ -1364,19 +1351,6 @@ export const api = {
         body: JSON.stringify(input),
       },
     ),
-  submitShareReview: (
-    token: string,
-    versionId: string,
-    decision: ReviewDecision,
-    note?: string,
-  ) =>
-    apiRequest<{ approval: VideoApprovalRow }>(
-      `/api/v1/share/${encodeURIComponent(token)}/versions/${encodeURIComponent(versionId)}/review`,
-      {
-        method: "POST",
-        body: JSON.stringify({ decision, note }),
-      },
-    ),
 
   // Phase 4: Workload, Puck Dashboards, Payouts & Tips, CSV Export
   getWorkload: (myProjectsOnly = false, slug?: string | null) =>
@@ -1461,6 +1435,7 @@ export const api = {
   // Phase 5: Realtime Chat, Notifications & Postgres FTS
   listChannels: (slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       channels: Array<{
         id: string;
         kind: "workspace" | "project" | "dm";
@@ -1688,6 +1663,7 @@ export const api = {
   // Phase 6: Collaborative Scripting & Idea Conversion
   listScripts: (slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       scripts: Array<{
         id: string;
         title: string;
@@ -1723,6 +1699,7 @@ export const api = {
     }),
   getScript: (scriptId: string, slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       script: {
         id: string;
         title: string;
@@ -1769,7 +1746,6 @@ export const api = {
       allowedUserIds?: string[];
       yjsState?: string;
       plainText?: string;
-      approvalStatus?: "draft" | "in_review" | "approved";
     },
     slug?: string | null,
   ) =>
@@ -1936,6 +1912,7 @@ export const api = {
     }>("/api/v1/platform/billing"),
   listLibraryResources: (slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       resources: Array<{
         id: string;
         title: string;
@@ -1970,6 +1947,7 @@ export const api = {
     ),
   listStudioGuides: (slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       guides: Array<{
         id: string;
         title: string;

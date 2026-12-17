@@ -5,6 +5,8 @@ export interface WorkerHealthStatus {
   service: "worker";
   redisStatus: string;
   emailWorkerRunning: boolean;
+  /** §6.5 outbox metrics; null until the first read. */
+  outbox: { lagSeconds: number; pending: number; dead: number } | null;
 }
 
 export interface CreateWorkerHealthServerOptions {

@@ -20,6 +20,9 @@ export interface WorkerEnv {
   s3AccessKeyId: string;
   s3SecretAccessKey: string;
   transcodeTmpDir: string;
+  /** Where workspace links in emails point: `<slug>.<rootDomain>` on the app's scheme and port. */
+  appUrl: string;
+  rootDomain: string;
 }
 
 export function validateWorkerEnv(source: NodeJS.ProcessEnv = process.env): void {
@@ -76,6 +79,8 @@ export function loadWorkerEnv(source: NodeJS.ProcessEnv = process.env): WorkerEn
     s3Bucket: source.S3_BUCKET ?? "agency-media",
     s3AccessKeyId: source.S3_ACCESS_KEY_ID ?? "minioadmin",
     s3SecretAccessKey: source.S3_SECRET_ACCESS_KEY ?? "minioadmin_change_me",
+    appUrl: source.APP_URL ?? "http://localhost:3000",
+    rootDomain: source.ROOT_DOMAIN ?? "localhost",
     transcodeTmpDir:
       source.TRANSCODE_TMP_DIR ??
       (process.platform === "win32"

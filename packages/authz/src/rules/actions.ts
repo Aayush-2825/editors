@@ -88,6 +88,8 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
       return target.deliverable?.isArchived ? deny("state") : ALLOW;
     case "delete_deliverable":
       return deleteDeliverable(actor, target);
+    case "set_payable_editor":
+      return allowRoles(actor, MANAGERS);
     case "share_link_create":
       return isManager(actor) ? ALLOW : deny("role");
     case "share_link_revoke": {
@@ -126,6 +128,10 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
       return allowRoles(actor, MANAGERS);
     case "view_members":
       return allowRoles(actor, STAFF);
+    // A task alone shows its project, not the project's files.
+    case "view_project_files":
+      if (!inProject(ctx, target)) return deny("role");
+      return allowRoles(actor, STAFF);
     case "create_folder":
     case "create_task":
       if (!inProject(ctx, target)) return deny("role");
@@ -135,7 +141,11 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
       return manageMember(actor, target);
     case "view_studio":
     case "save_dashboard":
+    case "send_message":
+    case "comment_script":
       return allowRoles(actor, STAFF);
+    case "write_script":
+      return allowRoles(actor, SCRIPT_WRITERS);
     // `claim_project` assigns yourself to a project: a grant, so managers only.
     case "manage_projects":
     case "claim_project":
@@ -146,6 +156,9 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "view_all_payouts":
     case "manage_library":
     case "manage_guides":
+    case "manage_channels":
+    case "moderate_messages":
+    case "approve_script":
       return allowRoles(actor, MANAGERS);
     case "grant_privileged_role":
     case "manage_payouts":
@@ -163,6 +176,7 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
 const OWNER: readonly MemberRole[] = ["agency_owner"];
 const MANAGERS: readonly MemberRole[] = ["agency_owner", "project_manager"];
 const STAFF: readonly MemberRole[] = ["agency_owner", "project_manager", "editor", "scriptwriter"];
+const SCRIPT_WRITERS: readonly MemberRole[] = ["agency_owner", "project_manager", "scriptwriter"];
 /** The roles a project manager may invite, change or remove. */
 const PM_MANAGEABLE = new Set(["editor", "scriptwriter", "client_reviewer"]);
 
@@ -213,6 +227,7 @@ function deleteDeliverable(actor: Actor, target: Target): Decision {
   if (!deliverable) return deny("not_found");
   const own = actor.kind === "member" && deliverable.createdById === actor.userId;
   if (!isManager(actor) && !own) return deny("role");
+  if (deliverable.hasLedgerEntries) return deny("state", "LEDGER_ENTRIES_EXIST");
   const kept = deliverable.status === "approved" || deliverable.delivered || deliverable.hasHistory;
   return kept ? deny("state") : ALLOW;
 }
@@ -314,7 +329,9 @@ function decide(ctx: PolicyContext, target: Target): Decision {
   const seat = findSeat(actor, request);
   if (!seat || seat.state === "ineligible") return deny("not_assigned_reviewer");
   if (actor.kind === "guest" && !actor.emailVerified) return deny("email_unverified");
-  return seat.state === "pending" && request.status === "open" ? ALLOW : deny("state");
+  // A closed request answers REQUEST_CLOSED (409) whatever the seat says (§6.6, A6).
+  if (request.status !== "open") return deny("state", "REQUEST_CLOSED");
+  return seat.state === "pending" ? ALLOW : deny("state", "ALREADY_DECIDED");
 }
 
 function taskCommand(actor: Actor, target: Target, command: "deliver" | "reopen" | "archive"): Decision {

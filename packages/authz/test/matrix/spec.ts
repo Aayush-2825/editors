@@ -31,6 +31,7 @@ export const READ_ONLY_ALLOWLIST = [
   "download",
   "share_link_revoke",
   "view_members",
+  "view_project_files",
   "view_studio",
   "view_team",
   "view_team_workload",
@@ -263,6 +264,7 @@ export const DELIVERABLE_RULES = {
     state: (s: DeliverableState) => s.status !== "approved" && !s.delivered && !s.history,
   },
   share_link_create: { who: MANAGERS },
+  set_payable_editor: { who: MANAGERS },
 } as const;
 
 export function expectedDeliverable(
@@ -504,6 +506,7 @@ export const PROJECT_RULES = {
   update: MANAGERS,
   delete: MANAGERS,
   view_members: STAFF,
+  view_project_files: STAFF,
   manage_access: MANAGERS,
   create_folder: STAFF,
   delete_folder: MANAGERS,
@@ -552,6 +555,12 @@ export const WORKSPACE_RULES = {
   save_dashboard: STAFF,
   manage_library: MANAGERS,
   manage_guides: MANAGERS,
+  send_message: STAFF,
+  manage_channels: MANAGERS,
+  moderate_messages: MANAGERS,
+  comment_script: STAFF,
+  write_script: ["owner", "pm", "scriptwriter"],
+  approve_script: MANAGERS,
 } as const satisfies Record<string, readonly Profile[]>;
 
 export function expectedWorkspace(

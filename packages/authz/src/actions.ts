@@ -9,8 +9,11 @@
  * - `comment_internal` posts an internal-audience comment.
  * - `assign` names or changes a task's assignee, which grants access to the
  *   task; on a project it is naming one on a task created there.
+ * - `view_project_files` lists and downloads a project's non-reviewable files; staff only, never a
+ *   client or guest (A7b).
  * - `manage_upload` finishes or aborts an upload someone else started. Whoever
  *   started it needs only `upload`.
+ * - `set_payable_editor` changes who a deliverable's D6 earning goes to (A8).
  */
 
 export const ACTIONS = [
@@ -33,6 +36,7 @@ export const ACTIONS = [
   "reopen",
   "archive",
   "delete_deliverable",
+  "set_payable_editor",
   "share_link_create",
   "share_link_revoke",
   "payout_settle",
@@ -48,6 +52,7 @@ export const ACTIONS = [
   "manage_upload",
   // Inside a project.
   "view_members",
+  "view_project_files",
   "manage_access",
   "assign",
   "create_folder",
@@ -75,6 +80,13 @@ export const ACTIONS = [
   "save_dashboard",
   "manage_library",
   "manage_guides",
+  // Chat and scripts (parity).
+  "send_message",
+  "manage_channels",
+  "moderate_messages",
+  "comment_script",
+  "write_script",
+  "approve_script",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -107,6 +119,7 @@ export const RESOURCE_ACTIONS = {
     "update",
     "delete",
     "view_members",
+    "view_project_files",
     "manage_access",
     "create_folder",
     "delete_folder",
@@ -125,6 +138,7 @@ export const RESOURCE_ACTIONS = {
     "reopen",
     "archive",
     "delete_deliverable",
+    "set_payable_editor",
     "share_link_create",
   ],
   version: [
@@ -175,6 +189,12 @@ export const RESOURCE_ACTIONS = {
     "save_dashboard",
     "manage_library",
     "manage_guides",
+    "send_message",
+    "manage_channels",
+    "moderate_messages",
+    "comment_script",
+    "write_script",
+    "approve_script",
   ],
 } as const satisfies Record<ResourceKind, readonly Action[]>;
 
@@ -215,9 +235,16 @@ export const DENY_STATUS = {
  * Domain error codes a `state` denial can carry. `INVALID_TRANSITION` is the
  * §4 code for a command the transition table does not allow from this state;
  * `DELIVERABLE_DELIVERED` is D7's refusal of uploads to a delivered
- * deliverable (thrown by the upload command from A7).
+ * deliverable (thrown by the upload command from A7). `LEDGER_ENTRIES_EXIST`
+ * refuses deleting what a permanent ledger row points at (Invariant 14, A8).
  */
-export const STATE_DENY_CODES = ["INVALID_TRANSITION", "DELIVERABLE_DELIVERED"] as const;
+export const STATE_DENY_CODES = [
+  "INVALID_TRANSITION",
+  "DELIVERABLE_DELIVERED",
+  "REQUEST_CLOSED",
+  "ALREADY_DECIDED",
+  "LEDGER_ENTRIES_EXIST",
+] as const;
 export type StateDenyCode = (typeof STATE_DENY_CODES)[number];
 
 export type Denial = {

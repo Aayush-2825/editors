@@ -29,15 +29,13 @@ export interface PlatformActor {
 
 /**
  * Checks whether a resolved tenant context satisfies one of the allowed roles.
+ * The platform admin flag grants nothing inside a workspace (D17).
  */
 export function hasRole(
-  context: Pick<TenantContext, "role" | "isPlatformAdmin">,
+  context: Pick<TenantContext, "role">,
   allowed: readonly WorkspaceRole[],
 ): boolean {
-  if (allowed.includes(context.role)) {
-    return true;
-  }
-  return context.isPlatformAdmin && allowed.includes("platform_admin");
+  return allowed.includes(context.role);
 }
 
 /**
@@ -151,9 +149,4 @@ export function assertClientScope(
   }
 }
 
-/**
- * Moved to `@repo/authz` (A5.1); re-exported so routes keep compiling until
- * they switch to `authorize` in A5.3b.
- * @deprecated Import from `@repo/authz`.
- */
-export { PLATFORM_CONSOLE_CLASSES, resolveActorClasses, type ResourceActorClass } from "@repo/authz";
+export { PLATFORM_CONSOLE_CLASSES } from "@repo/authz";

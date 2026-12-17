@@ -4,7 +4,7 @@
  */
 import type { PolicyContext } from "../../policy-context.js";
 import type { ViewData } from "../view-data.js";
-import { commentContent, iso, perm, person, reviewers, visible, type RequestRow } from "./common.js";
+import { commentContent, iso, perm, person, visible, type RequestRow } from "./common.js";
 import type {
   ClientCommentView,
   ClientDeliverableView,
@@ -24,7 +24,6 @@ function requestBody(data: ViewData, request: RequestRow): Omit<ClientReviewRequ
     message: request.message,
     dueAt: iso(request.dueAt),
     requestedBy: person(data, request.requestedBy),
-    reviewers: reviewers(data, request, false),
   };
 }
 

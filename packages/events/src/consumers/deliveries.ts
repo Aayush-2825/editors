@@ -1,0 +1,357 @@
+/**
+ * Who an event notifies and with what (ARCHITECTURE §5 of the A8 plan, F10).
+ * One function serves the Inbox and the email consumer, so the two cannot
+ * disagree about recipients.
+ *
+ * Every recipient's access is re-checked here, when the consumer runs, not
+ * when the event was written: a seat holder who lost access in between gets
+ * nothing (`loadPolicyContext` + `authorize(view)`). The text is written for
+ * the recipient's audience: a client never sees internal review states, and
+ * people appear as a name only (D1).
+ */
+import { authorize, loadActor, loadPolicyContext, type ResourceRef } from "@repo/authz";
+import {
+  deliverables,
+  eq,
+  inArray,
+  projectMemberAssignments,
+  reviewRequestReviewers,
+  reviewRequests,
+  tasks,
+  users,
+  versions,
+  workspaceMembers,
+  type ScopedRepository,
+} from "@repo/db";
+import type { NotificationType } from "@repo/shared";
+import type { EventPayload } from "../catalogue.js";
+import { isEvent, type ConsumerEvent } from "./envelope.js";
+
+export type Audience = "staff" | "client";
+
+export interface Delivery {
+  readonly userId: string;
+  readonly type: NotificationType;
+  /** Also sent by email (subject to preferences). */
+  readonly email: boolean;
+  readonly projectId: string;
+  readonly versionId: string;
+  readonly targetType: "review_request" | "version";
+  readonly targetId: string;
+  readonly groupKey: string;
+  readonly text: (audience: Audience) => { title: string; body: string };
+}
+
+/** A delivery after the access check, with its text and link written for the recipient. */
+export interface ResolvedDelivery extends Delivery {
+  readonly audience: Audience;
+  readonly title: string;
+  readonly body: string;
+  readonly linkUrl: string;
+}
+
+const linkFor = (audience: Audience, d: Pick<Delivery, "projectId" | "versionId">) =>
+  audience === "client"
+    ? `/portal/videos/${encodeURIComponent(d.versionId)}`
+    : `/projects/${encodeURIComponent(d.projectId)}/videos/${encodeURIComponent(d.versionId)}`;
+
+interface ReviewFacts {
+  readonly name: string;
+  readonly versionNumber: number;
+  readonly uploadedBy: string | null;
+  readonly assigneeId: string | null;
+  readonly requestedBy: string | null;
+  readonly stage: "internal" | "client";
+}
+
+type ReviewRef = { requestId?: string; deliverableId: string; versionId: string; taskId: string | null };
+
+async function loadFacts(repo: ScopedRepository, ref: ReviewRef): Promise<ReviewFacts | null> {
+  const [row] = await repo
+    .select({
+      name: deliverables.name,
+      versionNumber: versions.versionNumber,
+      uploadedBy: versions.uploadedBy,
+    })
+    .from(versions)
+    .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
+    .where(eq(versions.id, ref.versionId))
+    .limit(1);
+  if (!row) return null;
+  let assigneeId: string | null = null;
+  if (ref.taskId) {
+    const [task] = await repo.select({ assigneeId: tasks.assigneeId }).from(tasks).where(eq(tasks.id, ref.taskId)).limit(1);
+    assigneeId = task?.assigneeId ?? null;
+  }
+  let requestedBy: string | null = null;
+  let stage: "internal" | "client" = "internal";
+  if (ref.requestId) {
+    const [request] = await repo
+      .select({ requestedBy: reviewRequests.requestedBy, stage: reviewRequests.stage })
+      .from(reviewRequests)
+      .where(eq(reviewRequests.id, ref.requestId))
+      .limit(1);
+    requestedBy = request?.requestedBy ?? null;
+    if (request?.stage === "client") stage = "client";
+  }
+  return {
+    name: row.name,
+    versionNumber: row.versionNumber,
+    uploadedBy: row.uploadedBy,
+    assigneeId,
+    requestedBy,
+    stage,
+  };
+}
+
+async function userName(repo: ScopedRepository, userId: string | null): Promise<string> {
+  if (!userId) return "Someone";
+  const [row] = await repo
+    .select({ name: users.name })
+    .from(workspaceMembers)
+    .innerJoin(users, eq(users.id, workspaceMembers.userId))
+    .where(eq(workspaceMembers.userId, userId))
+    .limit(1);
+  return row?.name ?? "Someone";
+}
+
+/**
+ * "The PM" of a PM item (A8 plan Q4): the requester if they are an owner or PM;
+ * otherwise the project managers assigned to the project; otherwise every owner.
+ */
+export async function pmRecipients(
+  repo: ScopedRepository,
+  input: { projectId: string; requestedBy: string | null },
+): Promise<string[]> {
+  const managers = await repo
+    .select({ id: workspaceMembers.id, userId: workspaceMembers.userId, role: workspaceMembers.role })
+    .from(workspaceMembers)
+    .where(inArray(workspaceMembers.role, ["agency_owner", "project_manager"]));
+  if (input.requestedBy && managers.some((m) => m.userId === input.requestedBy)) return [input.requestedBy];
+  const assigned = await repo
+    .select({ memberId: projectMemberAssignments.memberId })
+    .from(projectMemberAssignments)
+    .where(eq(projectMemberAssignments.projectId, input.projectId));
+  const assignedIds = new Set(assigned.map((a) => a.memberId));
+  const assignedPms = managers.filter((m) => m.role === "project_manager" && assignedIds.has(m.id));
+  if (assignedPms.length > 0) return assignedPms.map((m) => m.userId);
+  return managers.filter((m) => m.role === "agency_owner").map((m) => m.userId);
+}
+
+async function seatUsers(repo: ScopedRepository, requestId: string, filter: { seatIds?: readonly string[]; pending?: boolean }) {
+  const rows = await repo
+    .select({ id: reviewRequestReviewers.id, userId: reviewRequestReviewers.userId, state: reviewRequestReviewers.state })
+    .from(reviewRequestReviewers)
+    .where(eq(reviewRequestReviewers.requestId, requestId));
+  return rows.filter(
+    (seat) =>
+      seat.userId !== null &&
+      (!filter.seatIds || filter.seatIds.includes(seat.id)) &&
+      (!filter.pending || seat.state === "pending"),
+  ) as { id: string; userId: string; state: string }[];
+}
+
+const unique = <T>(values: readonly (T | null | undefined)[]): T[] => [...new Set(values.filter((v): v is T => v != null))];
+
+type Intent = Pick<Delivery, "userId" | "type" | "email" | "text">;
+
+/** The deliveries an event intends, before the access check and the actor exclusion. */
+async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<{
+  readonly list: Intent[];
+  readonly resource: ResourceRef;
+  readonly refs: Pick<Delivery, "projectId" | "versionId" | "targetType" | "targetId" | "groupKey">;
+} | null> {
+  if (isEvent(event, "version.ready") || isEvent(event, "version.failed")) {
+    const p = event.payload;
+    const facts = await loadFacts(repo, p);
+    if (!facts) return null;
+    const ready = event.type === "version.ready";
+    return {
+      resource: { kind: "version", id: p.versionId },
+      refs: { projectId: p.projectId, versionId: p.versionId, targetType: "version", targetId: p.versionId, groupKey: `version:${p.versionId}` },
+      list: [
+        {
+          userId: p.uploadedBy,
+          type: ready ? "version_ready" : "version_failed",
+          email: false,
+          text: () =>
+            ready
+              ? { title: `Version ${p.versionNumber} is ready`, body: `${facts.name} finished processing and can be reviewed.` }
+              : { title: `Version ${p.versionNumber} failed to process`, body: `${facts.name} could not be processed. Upload it again.` },
+        },
+      ],
+    };
+  }
+
+  if (
+    !(
+      isEvent(event, "review.requested") ||
+      isEvent(event, "review.decided") ||
+      isEvent(event, "review.completed") ||
+      isEvent(event, "review.cancelled") ||
+      isEvent(event, "review.superseded") ||
+      isEvent(event, "review.reviewers_amended") ||
+      isEvent(event, "review.no_eligible_reviewers")
+    )
+  ) {
+    return null;
+  }
+  const p = event.payload as EventPayload<"review.requested"> & Record<string, unknown>;
+  const facts = await loadFacts(repo, p);
+  if (!facts) return null;
+  const refs = {
+    projectId: p.projectId,
+    versionId: p.versionId,
+    targetType: "review_request" as const,
+    targetId: p.requestId,
+    groupKey: `review:${p.requestId}`,
+  };
+  const resource: ResourceRef = { kind: "review_request", id: p.requestId };
+  const label = `${facts.name} v${facts.versionNumber}`;
+  const list: Intent[] = [];
+
+  switch (event.type) {
+    case "review.requested":
+    case "review.reviewers_amended": {
+      const requester = await userName(repo, facts.requestedBy);
+      const seatIds = event.type === "review.requested" ? p.seatIds : (event.payload as EventPayload<"review.reviewers_amended">).addedSeatIds;
+      for (const seat of await seatUsers(repo, p.requestId, { seatIds })) {
+        list.push({
+          userId: seat.userId,
+          type: "review_requested",
+          email: true,
+          text: () => ({ title: `Review requested: ${facts.name}`, body: `${requester} asked you to review ${label}.` }),
+        });
+      }
+      break;
+    }
+    case "review.decided": {
+      const d = event.payload as EventPayload<"review.decided">;
+      if (d.outcome !== "open") break; // a closing decision is announced by review.completed
+      if (!facts.requestedBy) break;
+      const seats = await repo
+        .select({ state: reviewRequestReviewers.state })
+        .from(reviewRequestReviewers)
+        .where(eq(reviewRequestReviewers.requestId, p.requestId));
+      const counted = seats.filter((s) => s.state !== "ineligible");
+      const approved = counted.filter((s) => s.state === "approved").length;
+      const decider = d.decidedBy.kind === "guest" ? "A guest" : await userName(repo, d.decidedBy.id);
+      list.push({
+        userId: facts.requestedBy,
+        type: "review_decided",
+        email: false,
+        text: () => ({
+          title: `${decider} ${d.decision === "approve" ? "approved" : "responded to"} ${facts.name}`,
+          body: `${approved} of ${counted.length} approved ${label}.`,
+        }),
+      });
+      break;
+    }
+    case "review.completed": {
+      const c = event.payload as EventPayload<"review.completed">;
+      const type: NotificationType = c.outcome === "approved" ? "review_decided" : "changes_requested";
+      const text = () =>
+        c.outcome === "approved"
+          ? { title: `${facts.name} approved`, body: `${label} was approved.` }
+          : { title: `Changes requested on ${facts.name}`, body: `Changes were requested on ${label}.` };
+      for (const userId of unique([facts.uploadedBy, facts.assigneeId, facts.requestedBy])) {
+        list.push({ userId, type, email: true, text });
+      }
+      if (c.outcome === "approved" && c.stage === "internal" && !c.isFinal) {
+        for (const userId of await pmRecipients(repo, { projectId: p.projectId, requestedBy: facts.requestedBy })) {
+          list.push({
+            userId,
+            type: "send_to_client_ready",
+            email: false,
+            text: () => ({ title: `Ready to send to the client: ${facts.name}`, body: `${label} passed internal review.` }),
+          });
+        }
+      }
+      if (c.outcome === "approved" && c.isFinal && (c.earning?.status === "no_payee" || c.earning?.status === "no_rate")) {
+        const reason = c.earning.status;
+        for (const userId of await pmRecipients(repo, { projectId: p.projectId, requestedBy: facts.requestedBy })) {
+          list.push({
+            userId,
+            type: "payable_editor_missing",
+            email: false,
+            text: () => ({
+              title: `No earning accrued for ${facts.name}`,
+              body:
+                reason === "no_payee"
+                  ? `${label} was approved but has no payable editor. Set one to accrue the earning.`
+                  : `${label} was approved but its payee has no per-deliverable rate. Record the earning as an adjustment.`,
+            }),
+          });
+        }
+      }
+      break;
+    }
+    case "review.cancelled":
+    case "review.superseded": {
+      const cancelled = event.type === "review.cancelled";
+      for (const seat of await seatUsers(repo, p.requestId, { pending: true })) {
+        list.push({
+          userId: seat.userId,
+          type: "review_closed",
+          email: false,
+          text: () => ({
+            title: `Review closed: ${facts.name}`,
+            body: cancelled ? `The review of ${label} was cancelled.` : `${label} was replaced by a newer version.`,
+          }),
+        });
+      }
+      break;
+    }
+    case "review.no_eligible_reviewers": {
+      for (const userId of await pmRecipients(repo, { projectId: p.projectId, requestedBy: facts.requestedBy })) {
+        list.push({
+          userId,
+          type: "no_eligible_reviewers",
+          email: false,
+          text: () => ({ title: `No reviewers left on ${facts.name}`, body: `Nobody who can decide ${label} is left. Add a reviewer or cancel the request.` }),
+        });
+      }
+      break;
+    }
+  }
+  return { list, resource, refs };
+}
+
+function refsFor(resource: ResourceRef) {
+  return resource.kind === "version" ? { versionIds: [resource.id] } : { requestIds: [resource.id] };
+}
+
+/** Who may see the target now, and as what; null when they may not. */
+async function audienceOf(repo: ScopedRepository, userId: string, resource: ResourceRef): Promise<Audience | null> {
+  const actor = await loadActor(repo, { userId });
+  if (!actor || (actor.kind !== "member" && actor.kind !== "client")) return null;
+  const ctx = await loadPolicyContext(repo, actor, refsFor(resource));
+  if (!authorize(ctx, resource, "view").allow) return null;
+  return actor.kind === "client" ? "client" : "staff";
+}
+
+/**
+ * The event's deliveries, minus the actor, minus anyone who can no longer see
+ * the target, one per recipient and type, with text and link for their audience.
+ */
+export async function resolveDeliveries(repo: ScopedRepository, event: ConsumerEvent): Promise<ResolvedDelivery[]> {
+  const planned = await intents(repo, event);
+  if (!planned) return [];
+  const actorUserId = event.actor && (event.actor.kind === "member" || event.actor.kind === "client") ? event.actor.id : null;
+  const audiences = new Map<string, Audience | null>();
+  const seen = new Set<string>();
+  const out: ResolvedDelivery[] = [];
+  for (const intent of planned.list) {
+    if (intent.userId === actorUserId) continue;
+    const key = `${intent.userId}:${intent.type}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!audiences.has(intent.userId)) audiences.set(intent.userId, await audienceOf(repo, intent.userId, planned.resource));
+    const audience = audiences.get(intent.userId);
+    if (!audience) continue;
+    const delivery: Delivery = { ...intent, ...planned.refs };
+    out.push({ ...delivery, audience, ...intent.text(audience), linkUrl: linkFor(audience, delivery) });
+  }
+  return out;
+}
+

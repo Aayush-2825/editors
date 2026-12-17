@@ -17,7 +17,6 @@ import {
 } from "lucide-react";
 import {
   BYTES_PER_GB,
-  DEFAULT_MULTIPART_CHUNK_BYTES,
   type ShareLinkMode,
 } from "@repo/shared";
 import {
@@ -51,6 +50,7 @@ import {
   type ProjectFolderRow,
   type VideoAssetRow,
 } from "@/lib/api-client";
+import { uploadFile } from "@/lib/video-upload";
 
 export interface ProjectVideosPanelProps {
   projectId: string;
@@ -84,7 +84,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
   const [shareFolderOpen, setShareFolderOpen] = React.useState(false);
   const [shareMode, setShareMode] = React.useState<ShareLinkMode>("review");
   const [shareCanComment, setShareCanComment] = React.useState(true);
-  const [shareCanApprove, setShareCanApprove] = React.useState(true);
+  const [shareCanApprove, setShareCanApprove] = React.useState(false);
   const [shareCanDownload, setShareCanDownload] = React.useState(true);
   const [sharePasscode, setSharePasscode] = React.useState("");
   const [creatingShare, setCreatingShare] = React.useState(false);
@@ -335,6 +335,8 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
     }
   };
 
+  const [uploadKind, setUploadKind] = React.useState<"edit" | "file">("edit");
+
   const handleFilesUpload = async (incomingFiles: File[]) => {
     const versionTarget = targetAssetForVersion;
     if (uploading || incomingFiles.length === 0) return;
@@ -355,7 +357,6 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
         });
         setUploadProgress(0);
 
-        let reservationId: string | null = null;
         try {
           const baseTitle = titleInput.trim();
           const computedTitle = versionTarget
@@ -365,69 +366,26 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
                 ? `${baseTitle} (${fileIdx + 1})`
                 : baseTitle
               : file.name.replace(/\.[^.]+$/, "");
+          const folderName =
+            versionTarget?.folderName ??
+            (activeFolder === "all" || activeFolder === "unfiled" ? null : activeFolder);
 
-          const init = await api.initiateVideoUpload({
-            projectId,
-            ...(versionTarget ? { assetId: versionTarget.id } : {}),
-            assetKind: "edit",
-            title: computedTitle,
-            folderName:
-              versionTarget?.folderName ??
-              (activeFolder === "all" || activeFolder === "unfiled"
-                ? null
-                : activeFolder),
-            fileName: file.name,
-            contentType: file.type || "application/octet-stream",
-            fileSizeBytes: file.size,
-            isClientVisible: false,
+          await uploadFile({
+            file,
+            onProgress: setUploadProgress,
+            target: versionTarget
+              ? { intent: "new_version", projectId, targetDeliverableId: versionTarget.id }
+              : uploadKind === "file"
+                ? { intent: "project_file", projectId, projectFileKind: "reference" }
+                : {
+                    intent: "new_deliverable",
+                    projectId,
+                    newDeliverableName: computedTitle,
+                    folderName,
+                  },
           });
-          reservationId = init.reservationId;
-
-          const chunkSize = init.chunkSizeBytes || DEFAULT_MULTIPART_CHUNK_BYTES;
-          const partNumbers = Array.from(
-            { length: init.totalParts },
-            (_, i) => i + 1,
-          );
-          const completedParts: Array<{ partNumber: number; eTag: string }> = [];
-
-          for (let i = 0; i < partNumbers.length; i += 50) {
-            const batch = partNumbers.slice(i, i + 50);
-            const { parts } = await api.presignUploadParts(init.reservationId, batch);
-
-            for (const { partNumber, url } of parts) {
-              const start = (partNumber - 1) * chunkSize;
-              const end = Math.min(file.size, start + chunkSize);
-              const chunk = file.slice(start, end);
-
-              const putRes = await fetch(url, {
-                method: "PUT",
-                body: chunk,
-              });
-              if (!putRes.ok) {
-                throw new Error(
-                  `Part ${partNumber} upload failed (${putRes.status}).`,
-                );
-              }
-              const eTag =
-                putRes.headers.get("etag") ?? putRes.headers.get("ETag");
-              if (!eTag) {
-                throw new Error(
-                  "Missing ETag header from storage bucket CORS.",
-                );
-              }
-              completedParts.push({ partNumber, eTag });
-              setUploadProgress(
-                Math.round((completedParts.length / init.totalParts) * 100),
-              );
-            }
-          }
-
-          await api.completeVideoUpload(init.reservationId, completedParts);
           successCount += 1;
         } catch (err) {
-          if (reservationId) {
-            await api.abortVideoUpload(reservationId).catch(() => undefined);
-          }
           toast.error(
             err instanceof ApiClientError
               ? `${file.name}: ${err.message}`
@@ -581,7 +539,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
         ref={fileInputRef}
         type="file"
         multiple={!targetAssetForVersion}
-        accept={targetAssetForVersion ? undefined : "video/*"}
+        accept={targetAssetForVersion || uploadKind === "file" ? undefined : "video/*"}
         className="hidden"
         onChange={(e) => {
           const selected = Array.from(e.target.files ?? []);
@@ -629,13 +587,13 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
           </div>
           <div className="w-full space-y-1.5 sm:w-48">
             <Label htmlFor="video-upload-kind">Type</Label>
-            {/* Reference files return as project files with the new upload flow (A7). */}
-            <Select value="edit" disabled>
+            <Select value={uploadKind} onValueChange={(value) => setUploadKind(value as "edit" | "file")}>
               <SelectTrigger id="video-upload-kind" className="min-h-11 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="edit">Edit cut</SelectItem>
+                <SelectItem value="file">Project file</SelectItem>
               </SelectContent>
             </Select>
           </div>

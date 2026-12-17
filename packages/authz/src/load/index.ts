@@ -1,4 +1,4 @@
-export { anonymousGuest, loadActor, loadGuestActor, type SessionUser } from "./actor.js";
+export { anonymousGuest, cachedGrants, loadActor, loadGuestActor, type SessionUser } from "./actor.js";
 export { loadPolicyContext, type PolicyRefs } from "./context.js";
 export { visibleDeliverableCondition, visibleProjectIds, visibleTaskCondition } from "./scope.js";
 export { loadViewData, type ViewData, type ViewRefs } from "./view-data.js";

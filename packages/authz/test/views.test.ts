@@ -203,13 +203,14 @@ describe.each([
 });
 
 describe("a client-stage request", () => {
-  it("reaches the client with names and roles only", async () => {
+  it("reaches the client without its seats or decisions", async () => {
     await seed.update(reviewRequests).set({ stage: "client" }).where(eq(reviewRequests.id, UUID.request));
     const { ctx, data } = await load(await userActor(IDS.client));
     const view = toClientView.version(ctx, data, "v-1")!;
     expect(view.reviewStatus).toBe("awaiting_review");
     expect(view.openRequest).toMatchObject({ stage: "client", requestedBy: { name: "Ed", role: "editor" } });
-    expect(view.openRequest!.reviewers.map((r) => r.name).sort()).toEqual(["Olga", "Priya"]);
+    expect(keysOf(view.openRequest).has("reviewers")).toBe(false);
+    expect(JSON.stringify(view)).not.toMatch(/Olga|Priya|pending/);
     await seed.update(reviewRequests).set({ stage: "internal" }).where(eq(reviewRequests.id, UUID.request));
   });
 });

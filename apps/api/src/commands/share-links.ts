@@ -1,3 +1,4 @@
+import { appendEvent, eventActorOf } from "@repo/commands";
 import { auditLogs, eq, generateId, shareLinks as shareLinksTable, type ScopedRepository } from "@repo/db";
 import { shareLinkMachine, type Actor, type ShareLinkStatus } from "@repo/domain";
 import type { WorkspaceStatus } from "@repo/shared";
@@ -90,9 +91,56 @@ export async function revoke(
       userAgent: input.audit.userAgent ?? null,
       metadata: { command: result.command, scope: existing.scopeType, mode: existing.mode },
     });
+    await appendEvent(tx, {
+      type: "share_link.revoked",
+      aggregate: { id: updated.id, seq: updated.eventSeq },
+      actor: eventActorOf(input.audit),
+      payload: { shareLinkId: updated.id, projectId: updated.projectId },
+    });
 
     return toShareLinkView(updated);
   });
 }
 
-export const shareLinks = { revoke };
+export interface CreateShareLinkInput {
+  readonly values: typeof shareLinksTable.$inferInsert;
+  /** Written to the audit row: what the caller asked for. */
+  readonly requested: { readonly scope: string; readonly mode: string; readonly assetId: string | null };
+  readonly audit: AuditSource;
+}
+
+/**
+ * `shareLinks.create`: the link and its audit row commit together (Invariant 9).
+ * No `Idempotency-Key`: a replayed 201 would have to store the raw token, and
+ * only its hash is kept at rest.
+ */
+export async function create(repo: ScopedRepository, input: CreateShareLinkInput): Promise<ShareLinkRow> {
+  return repo.transaction(async (tx) => {
+    const [created] = await tx.insert(shareLinksTable).values(input.values).returning();
+    await tx.insert(auditLogs).values({
+      id: generateId(),
+      actorUserId: input.audit.actorUserId,
+      action: "share_link.created",
+      targetType: "share_link",
+      targetId: created!.id,
+      ipAddress: input.audit.ipAddress ?? null,
+      userAgent: input.audit.userAgent ?? null,
+      metadata: input.requested,
+    });
+    await appendEvent(tx, {
+      type: "share_link.created",
+      aggregate: { id: created!.id, seq: created!.eventSeq },
+      actor: eventActorOf(input.audit),
+      payload: {
+        shareLinkId: created!.id,
+        projectId: created!.projectId,
+        scopeType: created!.scopeType,
+        deliverableId: created!.deliverableId,
+        mode: created!.mode,
+      },
+    });
+    return created!;
+  });
+}
+
+export const shareLinks = { revoke, create };

@@ -32,12 +32,16 @@ import {
 } from "@repo/shared";
 import type { StorageClient } from "@repo/storage";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import type { Redis } from "ioredis";
 import { z } from "zod";
 import {
   buildWorkspaceAppUrl,
   type DomainConfig,
 } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
+import { lockMemberRows, lockOwnersAndTarget } from "../commands/member-locks.js";
+import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
+import { reviewSeats } from "../commands/reviews.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
 import {
@@ -52,6 +56,7 @@ export interface WorkspaceRoutesDeps {
   domainConfig: DomainConfig;
   sendEmail: SendAuthEmailFn;
   storage?: StorageClient;
+  redis?: Redis;
 }
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -419,30 +424,34 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         // Cancelling takes what sending that invitation would (§5.6).
         if (PRIVILEGED_ROLES.has(existing.role)) authz.assert(policy, ref, "grant_privileged_role");
 
-        const [updated] = await repo
-          .update(invitations)
-          .set({ status: "canceled" })
-          .where(
-            and(
-              eq(invitations.id, existing.id),
-              eq(invitations.workspaceId, workspaceId),
-            ),
-          )
-          .returning();
+        const updated = await repo.transaction(async (tx) => {
+          const [canceled] = await tx
+            .update(invitations)
+            .set({ status: "canceled" })
+            .where(
+              and(
+                eq(invitations.id, existing.id),
+                eq(invitations.workspaceId, workspaceId),
+              ),
+            )
+            .returning();
 
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: workspaceId,
-          actorUserId: actorUserId(authz.actor),
-          action: "member.invitation_canceled",
-          targetType: "invitation",
-          targetId: existing.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            email: existing.email,
-            previousStatus: existing.status,
-          },
+          await tx.insert(auditLogs).values({
+            id: generateId(),
+            workspaceId: workspaceId,
+            actorUserId: actorUserId(authz.actor),
+            action: "member.invitation_canceled",
+            targetType: "invitation",
+            targetId: existing.id,
+            ipAddress: getClientIp(request),
+            userAgent: getUserAgent(request),
+            metadata: {
+              email: existing.email,
+              previousStatus: existing.status,
+            },
+          });
+
+          return canceled;
         });
 
         return { invitation: updated };
@@ -484,25 +493,6 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Member not found.");
         }
 
-        if (target.role === "agency_owner" && body.role !== "agency_owner") {
-          const owners = await repo
-            .select({ id: workspaceMembers.id })
-            .from(workspaceMembers)
-            .where(
-              and(
-                eq(workspaceMembers.workspaceId, workspaceId),
-                eq(workspaceMembers.role, "agency_owner"),
-              ),
-            );
-          if (owners.length <= 1) {
-            throw new ApiHttpError(
-              409,
-              "LAST_OWNER_PROTECTED",
-              "Cannot demote the last agency_owner of a workspace.",
-            );
-          }
-        }
-
         if (body.role === "client_reviewer" && body.clientId) {
           const [clientRow] = await repo
             .select({ id: clients.id })
@@ -531,7 +521,14 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         const ipAddress = getClientIp(request);
         const userAgent = getUserAgent(request);
 
+        const access = new AccessChanges();
         const updated = await repo.transaction(async (tx) => {
+          // Lock order (§6.6): the target and every owner, then re-count under the locks.
+          const { target: locked, owners } = await lockOwnersAndTarget(tx, target.id);
+          if (!locked) throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Member not found.");
+          if (locked.role === "agency_owner" && body.role !== "agency_owner" && owners.length <= 1) {
+            throw new ApiHttpError(409, "LAST_OWNER_PROTECTED", "Cannot demote the last agency_owner of a workspace.");
+          }
           const [member] = await tx
             .update(workspaceMembers)
             .set({
@@ -589,14 +586,30 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             ipAddress,
             userAgent,
             metadata: {
-              previousRole: target.role,
+              previousRole: locked.role,
               nextRole: body.role,
               clientId: nextClientId,
             },
           });
 
+          // Seats on open review requests follow the new access (§5.8).
+          await reviewSeats.reconcile(tx, {
+            userIds: [target.userId],
+            cause: "role_changed",
+            audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+          });
+
+          await access.record(tx, {
+            memberId: target.id,
+            userId: target.userId,
+            change: "role_changed",
+            epoch: await currentEpoch(tx, target.id),
+            actorUserId: actorUserId(authz.actor),
+          });
+
           return member;
         });
+        await access.publish(deps.redis);
 
         return { member: updated };
       },
@@ -630,25 +643,6 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Member not found.");
         }
 
-        if (target.role === "agency_owner") {
-          const owners = await repo
-            .select({ id: workspaceMembers.id })
-            .from(workspaceMembers)
-            .where(
-              and(
-                eq(workspaceMembers.workspaceId, workspaceId),
-                eq(workspaceMembers.role, "agency_owner"),
-              ),
-            );
-          if (owners.length <= 1) {
-            throw new ApiHttpError(
-              409,
-              "LAST_OWNER_PROTECTED",
-              "Cannot remove the last agency_owner of a workspace.",
-            );
-          }
-        }
-
         const [targetUser] = await repo
           .select({ email: users.email })
           .from(workspaceMembers)
@@ -656,7 +650,14 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           .where(eq(workspaceMembers.id, target.id))
           .limit(1);
 
+        const access = new AccessChanges();
         await repo.transaction(async (tx) => {
+          // Lock order (§6.6): the target and every owner, then re-count under the locks.
+          const { target: locked, owners } = await lockOwnersAndTarget(tx, target.id);
+          if (!locked) throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Member not found.");
+          if (locked.role === "agency_owner" && owners.length <= 1) {
+            throw new ApiHttpError(409, "LAST_OWNER_PROTECTED", "Cannot remove the last agency_owner of a workspace.");
+          }
           await tx
             .delete(workspaceMembers)
             .where(
@@ -693,7 +694,23 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
               removedRole: target.role,
             },
           });
+
+          await reviewSeats.reconcile(tx, {
+            userIds: [target.userId],
+            cause: "member_removed",
+            audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+          });
+
+          // The member row is gone; the aggregate seq continues from the last epoch.
+          await access.record(tx, {
+            memberId: target.id,
+            userId: target.userId,
+            change: "removed",
+            epoch: locked.permissionEpoch + 1,
+            actorUserId: actorUserId(authz.actor),
+          });
         });
+        await access.publish(deps.redis);
 
         return { removed: true, memberId: target.id };
       },
@@ -728,29 +745,33 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         await authz.authorize({ kind: "workspace", id: workspaceId }, "manage_team");
 
         const clientId = generateId();
-        const [created] = await repo
-          .insert(clients)
-          .values({
-            id: clientId,
-            workspaceId: workspaceId,
-            name: request.body.name,
-            company: request.body.company ?? null,
-            contactEmail: request.body.contactEmail ?? null,
-          })
-          .returning();
+        const created = await repo.transaction(async (tx) => {
+          const [client] = await tx
+            .insert(clients)
+            .values({
+              id: clientId,
+              workspaceId: workspaceId,
+              name: request.body.name,
+              company: request.body.company ?? null,
+              contactEmail: request.body.contactEmail ?? null,
+            })
+            .returning();
 
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: workspaceId,
-          actorUserId: actorUserId(authz.actor),
-          action: "client.created",
-          targetType: "client",
-          targetId: clientId,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            name: request.body.name,
-          },
+          await tx.insert(auditLogs).values({
+            id: generateId(),
+            workspaceId: workspaceId,
+            actorUserId: actorUserId(authz.actor),
+            action: "client.created",
+            targetType: "client",
+            targetId: clientId,
+            ipAddress: getClientIp(request),
+            userAgent: getUserAgent(request),
+            metadata: {
+              name: request.body.name,
+            },
+          });
+
+          return client;
         });
 
         return reply.status(201).send({ client: created });
@@ -803,7 +824,21 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
 
         await assertInWorkspace(repo, "project", uniqueProjectIds);
 
+        const access = new AccessChanges();
         await repo.transaction(async (tx) => {
+          // Lock order (§6.6): the member row before any grant is deleted.
+          const [locked] = await lockMemberRows(tx, [target.id]);
+          if (!locked || locked.role !== "client_reviewer" || locked.clientId !== clientId) {
+            throw new ApiHttpError(
+              409,
+              "MEMBER_CHANGED",
+              "This member changed while you were editing. Reload and try again.",
+            );
+          }
+          const before = await tx
+            .select({ projectId: clientProjectAccess.projectId })
+            .from(clientProjectAccess)
+            .where(eq(clientProjectAccess.memberId, target.id));
           await tx
             .delete(clientProjectAccess)
             .where(
@@ -840,7 +875,27 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
               projectIds: uniqueProjectIds,
             },
           });
+
+          await reviewSeats.reconcile(tx, {
+            userIds: [target.userId],
+            cause: "grant_removed",
+            audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+          });
+
+          const kept = new Set(uniqueProjectIds);
+          const removedProjectIds = before.map((row) => row.projectId).filter((id) => !kept.has(id));
+          if (removedProjectIds.length > 0) {
+            await access.record(tx, {
+              memberId: target.id,
+              userId: target.userId,
+              change: "grant_removed",
+              projectIds: removedProjectIds,
+              epoch: await currentEpoch(tx, target.id),
+              actorUserId: actorUserId(authz.actor),
+            });
+          }
         });
+        await access.publish(deps.redis);
 
         return { memberId: target.id, clientId, projectIds: uniqueProjectIds };
       },

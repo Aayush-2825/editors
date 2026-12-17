@@ -373,6 +373,25 @@ describe("apps/api Phase 6 + Auth Handoff + Discord Chat RBAC integration tests"
     expect(conv2.statusCode).toBe(200);
     expect((conv2.json() as { project: { id: string } }).project.id).toBe(proj1.project.id);
 
+    // A8: the script itself is the idempotency record, so a retry with another key
+    // returns the same project instead of making a second one.
+    const convert = (key: string) =>
+      app.inject({
+        method: "POST",
+        url: `/api/v1/workspace/scripts/${scriptId}/convert-to-project`,
+        headers: { host: `${workspaceSlug}.localhost:4000`, cookie: ownerCookies },
+        payload: { idempotencyKey: key, sectionTitles: ["Intro Hook", "Main Story"] },
+      });
+    const conv3 = await convert(`idem-other-${runTag}`);
+    expect(conv3.statusCode).toBe(200);
+    expect(conv3.json()).toMatchObject({ project: { id: proj1.project.id }, tasksCreated: 2 });
+
+    // Once its project is gone the script converts again; two converts at once make one project.
     await dbHandle.db.delete(projects).where(eq(projects.id, proj1.project.id));
+    const raced = await Promise.all([convert(`idem-race-a-${runTag}`), convert(`idem-race-b-${runTag}`)]);
+    expect(raced.map((res) => res.statusCode).sort()).toEqual([200, 201]);
+    const racedIds = raced.map((res) => (res.json() as { project: { id: string } }).project.id);
+    expect(racedIds[0]).toBe(racedIds[1]);
+    await dbHandle.db.delete(projects).where(eq(projects.id, racedIds[0]!));
   });
 });

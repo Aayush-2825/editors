@@ -132,6 +132,12 @@ What a role may do in an active workspace.
 | save_dashboard | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 | manage_library | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 | manage_guides | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| send_message | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_channels | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| moderate_messages | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| comment_script | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| write_script | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| approve_script | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 
 ### Workspace: read-only
 
@@ -159,6 +165,12 @@ The same actions with the workspace in `read_only` (§5.7).
 | save_dashboard | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 | manage_library | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 | manage_guides | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| send_message | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_channels | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| moderate_messages | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| comment_script | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| write_script | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| approve_script | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 
 ### Project: assigned (A5.3b)
 
@@ -173,6 +185,7 @@ Editors and scriptwriters are assigned to the project; the client holds a grant.
 | update | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | delete | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | view_members | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| view_project_files | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | manage_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | create_folder | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | delete_folder | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
@@ -326,7 +339,8 @@ PM, owner, or the creator, while it is not approved or delivered and has no revi
 | created by someone else | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | approved | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | delivered | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
-| has a review request or ledger row | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| has a review request | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| has a ledger row | state → 409 LEDGER_ENTRIES_EXIST | state → 409 LEDGER_ENTRIES_EXIST | state → 409 LEDGER_ENTRIES_EXIST | state → 409 LEDGER_ENTRIES_EXIST | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | no history, read_only | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | no history, suspended | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN |
 
@@ -339,6 +353,16 @@ PM or owner only (§5.5 #2).
 | on a deliverable | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | on a project | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | on a deliverable, read_only | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+
+### set_payable_editor
+
+PM or owner, whatever the deliverable's state; blocked while read-only (A8, D6).
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| deliverable draft | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| deliverable approved | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| deliverable draft, read_only | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 
 ### share_link_revoke
 

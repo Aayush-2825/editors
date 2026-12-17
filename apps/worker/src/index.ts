@@ -8,7 +8,16 @@ import { createEmailWorker } from "./email/worker.js";
 import { createDigestWorker, scheduleDailyDigest } from "./digest/digest-worker.js";
 import { loadWorkerEnv } from "./env.js";
 import { createWorkerHealthServer } from "./health.js";
-import { createVideoTranscodeWorker } from "./video/video-worker.js";
+import { createUploadJanitorWorker, scheduleUploadJanitor } from "./uploads/upload-janitor.js";
+import { startWorkerOutboxRelay, TRANSCODE_QUEUE, watchOutbox } from "./outbox-relay.js";
+import { createVideoTranscodeWorker, VIDEO_TRANSCODE_QUEUE_NAME } from "./video/video-worker.js";
+import {
+  createConsumerQueues,
+  createConsumerWorkers,
+  createEmailDeliver,
+} from "./consumers/consumer-workers.js";
+import { createEmailReconcileWorker, scheduleEmailReconcile } from "./consumers/email-reconcile.js";
+import { Queue } from "bullmq";
 
 export interface WorkerJobPreview {
   feeStatus: SetupFeeStatus;
@@ -117,6 +126,58 @@ const videoWorker = createVideoTranscodeWorker({
   concurrency: 1,
 });
 
+// A8: the outbox relay hands each event to the queues its type routes to (§6.4).
+const transcodeQueue = new Queue(VIDEO_TRANSCODE_QUEUE_NAME, {
+  connection: redis,
+  defaultJobOptions: {
+    attempts: 3,
+    backoff: { type: "exponential", delay: 5_000 },
+    removeOnComplete: 200,
+    removeOnFail: 500,
+  },
+});
+const consumerQueues = createConsumerQueues(redis);
+const consumerWorkers = createConsumerWorkers({
+  connection: redis,
+  db: dbHandle.db,
+  redis,
+  deliver: createEmailDeliver({
+    db: dbHandle.db,
+    transport: mailTransport,
+    fromAddress: env.emailFrom,
+    appUrl: env.appUrl,
+    rootDomain: env.rootDomain,
+  }),
+});
+for (const worker of consumerWorkers) {
+  worker.on("failed", (job, err) => {
+    // BullMQ keeps the failed job; `pnpm events:replay` re-runs it once fixed.
+    if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
+      console.error(`[alert] [worker] ${worker.name} consumer gave up on ${job.id ?? "unknown"}: ${err.message}`);
+    } else {
+      console.error(`[worker] ${worker.name} consumer job ${job?.id ?? "unknown"} failed: ${err.message}`);
+    }
+  });
+  worker.on("error", (err) => console.error(`[worker] BullMQ ${worker.name} consumer error:`, err.message));
+}
+const emailReconcileWorker = createEmailReconcileWorker({ connection: redis, db: dbHandle.db });
+void scheduleEmailReconcile(redis).catch((err: unknown) => {
+  console.error("[worker] Could not schedule the email reconciliation:", err instanceof Error ? err.message : String(err));
+});
+const outboxRelay = startWorkerOutboxRelay({
+  db: dbHandle.db,
+  queues: { [TRANSCODE_QUEUE]: transcodeQueue, ...consumerQueues },
+});
+const outboxWatch = watchOutbox(dbHandle.db);
+
+const janitorWorker = createUploadJanitorWorker({ connection: redis, db: dbHandle.db, storage });
+janitorWorker.on("failed", (job, err) => {
+  console.error(`[worker] Upload janitor ${job?.id ?? "unknown"} failed: ${err.message}`);
+});
+void scheduleUploadJanitor(redis).catch((err: unknown) => {
+  console.error("[worker] Could not schedule the upload janitor:", err instanceof Error ? err.message : String(err));
+});
+
 videoWorker.on("completed", (job, result) => {
   console.log(
     `[worker] Video transcode ${job.id ?? "unknown"} (${result.versionId}) ready`,
@@ -149,6 +210,7 @@ const healthServer = createWorkerHealthServer({
     service: "worker",
     redisStatus: redis.status,
     emailWorkerRunning: emailWorker.isRunning(),
+    outbox: outboxWatch.stats(),
   }),
 });
 
@@ -167,6 +229,13 @@ async function shutdown(signal: string): Promise<void> {
 
   try {
     await emailWorker.close();
+    await outboxRelay.stop();
+    outboxWatch.stop();
+    await transcodeQueue.close();
+    await Promise.all(Object.values(consumerQueues).map((queue) => queue.close()));
+    await Promise.all(consumerWorkers.map((worker) => worker.close()));
+    await emailReconcileWorker.close();
+    await janitorWorker.close();
     await videoWorker.close();
     await digestWorker.close();
     await graceWorker.close();

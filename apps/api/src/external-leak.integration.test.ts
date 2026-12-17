@@ -28,9 +28,9 @@ const storage = {
 
 const KEYS = {
   originalKey: "a/secret-original.mp4",
-  posterKey: "a/secret-poster.jpg",
-  hlsMasterKey: "a/secret-hls/master.m3u8",
-  hlsPrefix: "a/secret-hls",
+  posterKey: "workspaces/a/derived/version-a/p1/secret-poster.jpg",
+  hlsMasterKey: "workspaces/a/derived/version-a/p1/secret-hls/master.m3u8",
+  hlsPrefix: "workspaces/a/derived/version-a/p1/secret-hls",
 };
 let ownerId = "";
 const requestId = generateId();

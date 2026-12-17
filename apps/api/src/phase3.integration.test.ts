@@ -17,9 +17,12 @@ import {
   users,
   workspaceMembers,
   workspaces,
+  purgeLedgerForTests,
   testDatabaseUrls,
 } from "@repo/db/testing";
 import type { StorageClient } from "@repo/storage";
+import { createFakeStorage } from "@repo/storage/testing";
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApiServer } from "./app.js";
@@ -45,46 +48,65 @@ function extractCookies(setCookieHeader: string | string[] | undefined): string 
 
 const deletedKeys: string[] = [];
 
+const fakeStorage = createFakeStorage();
+
 function createMockStorage(): StorageClient {
-  return {
-    bucket: "test-bucket",
-    async createMultipartUpload() {
-      return { uploadId: "mock-upload-1" };
-    },
-    async presignUploadPart(objectKey, _uploadId, partNumber) {
-      return `https://mock-r2.local/${objectKey}?part=${partNumber}`;
-    },
-    async completeMultipartUpload() {
-      return { eTag: '"mock-etag"' };
-    },
-    async abortMultipartUpload() {},
-    async presignGetObject(objectKey) {
+  return Object.assign(fakeStorage, {
+    async presignGetObject(objectKey: string) {
       return `https://mock-r2.local/${objectKey}?sig=presigned`;
     },
-    async getObjectText(objectKey) {
+    async getObjectText(objectKey: string) {
       if (objectKey.endsWith("master.m3u8")) {
         return "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2950000\n720p.m3u8\n";
       }
       return "#EXTM3U\n#EXTINF:4.0,\n720p_0000.ts\n#EXT-X-ENDLIST\n";
     },
-    async getObjectToFile() {},
-    async putObjectFromFile() {},
-    async putObjectBuffer() {},
-    async headObject() {
-      return { contentLength: 10_000_000 };
-    },
-    async deleteObjects(keys) {
+    async deleteObjects(keys: readonly string[]) {
       deletedKeys.push(...keys);
     },
-    async *listObjects() {},
-    async ensureBucketCors() {},
-  };
+  });
 }
 
 describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibility & Share Links)", () => {
   const dbHandle = createDb(DATABASE_URL);
   const redis = createRedisClient(REDIS_URL);
   let app: FastifyInstance;
+
+
+  /** The whole upload flow (initiate, finalize in storage, complete), as the web app runs it. */
+  async function uploadVideo(
+    headers: Record<string, string>,
+    body: { projectId: string; title: string; fileName: string; size: number; isClientVisible?: boolean; assetId?: string; intent?: string },
+  ) {
+    const intent = body.intent ?? (body.assetId ? "new_version" : "new_deliverable");
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/uploads",
+      headers: { ...headers, "idempotency-key": randomUUID() },
+      payload: {
+        intent,
+        projectId: body.projectId,
+        ...(intent === "new_version" ? { targetDeliverableId: body.assetId } : {}),
+        ...(intent === "new_deliverable" ? { newDeliverableName: body.title } : {}),
+        fileName: body.fileName,
+        size: body.size,
+        mime: "video/mp4",
+        ...(intent === "project_file" ? {} : { isClientVisible: body.isClientVisible ?? false }),
+      },
+    });
+    if (res.statusCode !== 201) return { res, assetId: "", versionId: "" };
+    const session = res.json() as { id: string; objectKey: string; contentType: string };
+    fakeStorage.finalize(session.objectKey, { contentLength: body.size, contentType: session.contentType });
+    const done = await app.inject({
+      method: "POST",
+      url: `/api/v1/workspace/uploads/${session.id}/complete`,
+      headers,
+      payload: {},
+    });
+    expect(done.statusCode, done.body).toBe(200);
+    const result = (done.json() as { result: { deliverableId?: string; versionId?: string } }).result;
+    return { res, assetId: result.deliverableId ?? "", versionId: result.versionId ?? "" };
+  }
 
   const workspaceId = generateId();
   const workspaceSlug = `p3-studio-${runTag}`;
@@ -248,6 +270,7 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       .where(inArray(users.email, [ownerEmail, reviewerEmail, `p3-seed-${runTag}@example.com`]));
     const uids = userRows.map((u) => u.id);
 
+    await purgeLedgerForTests([workspaceId]);
     await dbHandle.db.delete(workspaces).where(eq(workspaces.id, workspaceId));
     if (uids.length > 0) {
       await dbHandle.db.delete(sessions).where(inArray(sessions.userId, uids));
@@ -265,54 +288,22 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
     };
 
     // 1. Quota check rejects upload exceeding 110% burst cap (110 MB)
-    const overQuotaRes = await app.inject({
-      method: "POST",
-      url: "/api/v1/workspace/videos/upload/initiate",
-      headers: ownerHeaders,
-      payload: {
-        projectId,
-        title: "Too Big",
-        fileName: "huge.mp4",
-        fileSizeBytes: 120_000_000,
-      },
+    const overQuota = await uploadVideo(ownerHeaders, {
+      projectId,
+      title: "Too Big",
+      fileName: "huge.mp4",
+      size: 120_000_000,
     });
-    expect(overQuotaRes.statusCode).toBe(413);
+    expect(overQuota.res.statusCode).toBe(413);
 
-    // 2. Valid upload initiate + presign + complete
-    const initRes = await app.inject({
-      method: "POST",
-      url: "/api/v1/workspace/videos/upload/initiate",
-      headers: ownerHeaders,
-      payload: {
-        projectId,
-        title: "Hero Cut",
-        fileName: "hero.mp4",
-        fileSizeBytes: 10_000_000,
-        isClientVisible: false,
-      },
+    // 2. Valid upload: initiate, finalize in storage, complete
+    const initBody = await uploadVideo(ownerHeaders, {
+      projectId,
+      title: "Hero Cut",
+      fileName: "hero.mp4",
+      size: 10_000_000,
     });
-    expect(initRes.statusCode).toBe(201);
-    const initBody = initRes.json() as {
-      reservationId: string;
-      assetId: string;
-      versionId: string;
-    };
-
-    const partsRes = await app.inject({
-      method: "POST",
-      url: `/api/v1/workspace/videos/upload/${initBody.reservationId}/parts`,
-      headers: ownerHeaders,
-      payload: { partNumbers: [1] },
-    });
-    expect(partsRes.statusCode).toBe(200);
-
-    const completeRes = await app.inject({
-      method: "POST",
-      url: `/api/v1/workspace/videos/upload/${initBody.reservationId}/complete`,
-      headers: ownerHeaders,
-      payload: { parts: [{ partNumber: 1, eTag: '"etag-1"' }] },
-    });
-    expect(completeRes.statusCode).toBe(200);
+    expect(initBody.res.statusCode).toBe(201);
 
     // 3. Internal comment vs client comment & client_reviewer isolation
     await app.inject({
@@ -396,20 +387,14 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       name: "Secret Other Project",
       status: "active",
     });
-    const otherInitRes = await app.inject({
-      method: "POST",
-      url: "/api/v1/workspace/videos/upload/initiate",
-      headers: ownerHeaders,
-      payload: {
-        projectId: otherProjId,
-        title: "Secret Client Video",
-        fileName: "secret.mp4",
-        fileSizeBytes: 1024,
-        isClientVisible: true,
-      },
+    const otherInit = await uploadVideo(ownerHeaders, {
+      projectId: otherProjId,
+      title: "Secret Client Video",
+      fileName: "secret.mp4",
+      size: 1024,
+      isClientVisible: true,
     });
-    expect(otherInitRes.statusCode).toBe(201);
-    const otherInit = otherInitRes.json() as { versionId: string };
+    expect(otherInit.res.statusCode).toBe(201);
     const crossClientRes = await app.inject({
       method: "GET",
       url: `/api/v1/workspace/videos/versions/${otherInit.versionId}`,
@@ -466,7 +451,8 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       headers: { cookie: guestCookie },
       payload: { decision: "approved", note: "Looks great" },
     });
-    expect(guestApproveRes.statusCode).toBe(410);
+    // The old decide endpoint is gone; guests decide through review requests (B6).
+    expect(guestApproveRes.statusCode).toBe(404);
 
     // A guest writes to the client audience, under one identity per link and email,
     // and never receives the studio's internal comment or its drawings.
@@ -506,19 +492,13 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       "x-workspace-slug": workspaceSlug,
     };
 
-    const reviewerUploadRes = await app.inject({
-      method: "POST",
-      url: "/api/v1/workspace/videos/upload/initiate",
-      headers: reviewerHeaders,
-      payload: {
-        projectId,
-        title: "Unauthorized Upload",
-        fileName: "unauth.mp4",
-        fileSizeBytes: 1024,
-        assetKind: "edit",
-      },
+    const reviewerUpload = await uploadVideo(reviewerHeaders, {
+      projectId,
+      title: "Unauthorized Upload",
+      fileName: "unauth.mp4",
+      size: 1024,
     });
-    expect(reviewerUploadRes.statusCode).toBe(403);
+    expect(reviewerUpload.res.statusCode).toBe(403);
 
     const reviewerDeleteRes = await app.inject({
       method: "DELETE",
@@ -550,52 +530,23 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
     };
 
     // Create a video with v1 (client-visible) and v2 (hidden)
-    const v1Init = await app.inject({
-      method: "POST",
-      url: "/api/v1/workspace/videos/upload/initiate",
-      headers: ownerHeaders,
-      payload: {
-        projectId,
-        title: "Client Isolation Cut",
-        fileName: "isolation-v1.mp4",
-        fileSizeBytes: 2048,
-        isClientVisible: true,
-      },
+    const v1 = await uploadVideo(ownerHeaders, {
+      projectId,
+      title: "Client Isolation Cut",
+      fileName: "isolation-v1.mp4",
+      size: 2048,
+      isClientVisible: true,
     });
-    expect(v1Init.statusCode).toBe(201);
-    const v1 = v1Init.json() as {
-      assetId: string;
-      versionId: string;
-      reservationId: string;
-    };
-    await app.inject({
-      method: "POST",
-      url: `/api/v1/workspace/videos/upload/${v1.reservationId}/complete`,
-      headers: ownerHeaders,
-      payload: { parts: [{ partNumber: 1, eTag: '"etag-v1"' }] },
+    expect(v1.res.statusCode).toBe(201);
+    const v2 = await uploadVideo(ownerHeaders, {
+      projectId,
+      assetId: v1.assetId,
+      title: "Client Isolation Cut",
+      fileName: "isolation-v2.mp4",
+      size: 2048,
+      isClientVisible: false,
     });
-
-    const v2Init = await app.inject({
-      method: "POST",
-      url: "/api/v1/workspace/videos/upload/initiate",
-      headers: ownerHeaders,
-      payload: {
-        projectId,
-        assetId: v1.assetId,
-        title: "Client Isolation Cut",
-        fileName: "isolation-v2.mp4",
-        fileSizeBytes: 2048,
-        isClientVisible: false,
-      },
-    });
-    expect(v2Init.statusCode).toBe(201);
-    const v2 = v2Init.json() as { versionId: string; reservationId: string };
-    await app.inject({
-      method: "POST",
-      url: `/api/v1/workspace/videos/upload/${v2.reservationId}/complete`,
-      headers: ownerHeaders,
-      payload: { parts: [{ partNumber: 1, eTag: '"etag-v2"' }] },
-    });
+    expect(v2.res.statusCode).toBe(201);
 
     // Post an internal comment WITH an Excalidraw annotation on v1
     const internalCommentRes = await app.inject({
@@ -693,23 +644,18 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
 
   it("keeps a video that the payout ledger points at, and its files", async () => {
     const headers = { cookie: ownerCookies, "x-workspace-slug": workspaceSlug };
-    const upload = (extra: Record<string, unknown>) =>
-      app.inject({
-        method: "POST",
-        url: "/api/v1/workspace/videos/upload/initiate",
-        headers,
-        payload: { projectId, title: "Paid Cut", fileName: "paid.mp4", fileSizeBytes: 2048, ...extra },
-      });
-
-    const reference = await upload({ assetKind: "reference" });
-    expect(reference.statusCode).toBe(409);
-    expect(reference.json()).toMatchObject({
-      message: "project files return with the new upload flow in A7",
+    const reference = await uploadVideo(headers, {
+      projectId,
+      title: "Paid Cut",
+      fileName: "reference.mov",
+      size: 2048,
+      intent: "project_file",
     });
+    expect(reference.res.statusCode).toBe(201);
 
-    const init = await upload({});
-    expect(init.statusCode).toBe(201);
-    const { assetId, versionId } = init.json() as { assetId: string; versionId: string };
+    const init = await uploadVideo(headers, { projectId, title: "Paid Cut", fileName: "paid.mp4", size: 2048 });
+    expect(init.res.statusCode).toBe(201);
+    const { assetId, versionId } = init;
 
     const [owner] = await dbHandle.db
       .select({ id: users.id })
@@ -733,8 +679,8 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       `/api/v1/workspace/videos/versions/${versionId}`,
     ]) {
       const res = await app.inject({ method: "DELETE", url, headers });
-      expect(res.statusCode).toBe(403);
-      expect(res.json()).toMatchObject({ reason: "state" });
+      expect(res.statusCode, `${url} ${res.body}`).toBe(409);
+      expect(res.json()).toMatchObject({ code: "LEDGER_ENTRIES_EXIST" });
     }
     expect(deletedKeys).toEqual([]);
 
@@ -745,7 +691,7 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       headers,
     });
     expect(projectDelete.statusCode, projectDelete.body).toBe(409);
-    expect(projectDelete.json()).toMatchObject({ code: "PROJECT_HAS_LEDGER_ENTRIES" });
+    expect(projectDelete.json()).toMatchObject({ code: "LEDGER_ENTRIES_EXIST" });
 
     const detail = await app.inject({
       method: "GET",

@@ -20,6 +20,10 @@
       "types": "./src/lookups.ts",
       "default": "./dist/lookups.js"
     },
+    "./outbox": {
+      "types": "./src/outbox.ts",
+      "default": "./dist/outbox.js"
+    },
     "./testing": {
       "types": "./src/testing.ts",
       "default": "./dist/testing.js"

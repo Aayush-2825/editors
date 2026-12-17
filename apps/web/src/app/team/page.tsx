@@ -268,7 +268,6 @@ export default function TeamManagementPage() {
     canClientInviteRoleHint(
       actor?.role ?? null,
       roleOption,
-      actor?.isPlatformAdmin ?? false,
     ),
   );
 
@@ -434,7 +433,6 @@ export default function TeamManagementPage() {
         actor?.role ?? null,
         member.role,
         r,
-        actor?.isPlatformAdmin ?? false,
       ),
     );
     const canRemove =
@@ -442,7 +440,6 @@ export default function TeamManagementPage() {
         actor?.role ?? null,
         member.role,
         member.role,
-        actor?.isPlatformAdmin ?? false,
       ) &&
       member.userId !== actor?.userId &&
       !isReadOnly;

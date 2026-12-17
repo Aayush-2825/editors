@@ -1,5 +1,5 @@
 import { canAccessChatChannel, type WorkspaceRole } from "@repo/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { ScopedRepository } from "./repository/scoped.js";
 import {
   channelMembers,
@@ -11,7 +11,6 @@ import {
 export interface ChatChannelAccessActor {
   userId: string;
   role: WorkspaceRole | null | undefined;
-  isPlatformAdmin?: boolean;
 }
 
 export interface ChatChannelAccessTarget {
@@ -21,88 +20,66 @@ export interface ChatChannelAccessTarget {
   projectId: string | null;
 }
 
+/**
+ * The channels the actor may open, in at most three queries however many
+ * channels there are: direct messages need membership; project channels need
+ * the project (managers have every one) or a task in it.
+ */
+export const filterAccessibleChatChannels = async <Channel extends ChatChannelAccessTarget>(
+  repo: ScopedRepository,
+  actor: ChatChannelAccessActor,
+  channels: readonly Channel[],
+): Promise<Channel[]> => {
+  const may = (channel: Channel, facts: { isDmMember?: boolean; isProjectMember?: boolean }) =>
+    canAccessChatChannel({
+      role: actor.role,
+      kind: channel.kind,
+      hasProject: channel.projectId !== null,
+      ...facts,
+    });
+
+  const dmIds = channels.filter((c) => c.kind === "dm").map((c) => c.id);
+  const joined = new Set(
+    dmIds.length === 0
+      ? []
+      : (
+          await repo
+            .select({ channelId: channelMembers.channelId })
+            .from(channelMembers)
+            .where(and(inArray(channelMembers.channelId, dmIds), eq(channelMembers.userId, actor.userId)))
+        ).map((row) => row.channelId),
+  );
+
+  // Only project channels a role alone does not open need the caller's projects.
+  const projectIds = channels
+    .filter((c) => c.kind === "project" && c.projectId !== null && !may(c, {}))
+    .map((c) => c.projectId!);
+  const mine = new Set<string>();
+  if (projectIds.length > 0) {
+    const assigned = await repo
+      .select({ projectId: projectMemberAssignments.projectId })
+      .from(projectMemberAssignments)
+      .innerJoin(workspaceMembers, eq(projectMemberAssignments.memberId, workspaceMembers.id))
+      .where(
+        and(eq(workspaceMembers.userId, actor.userId), inArray(projectMemberAssignments.projectId, projectIds)),
+      );
+    const tasked = await repo
+      .select({ projectId: tasks.projectId })
+      .from(tasks)
+      .where(and(eq(tasks.assigneeId, actor.userId), inArray(tasks.projectId, projectIds)));
+    for (const row of [...assigned, ...tasked]) mine.add(row.projectId);
+  }
+
+  return channels.filter((channel) =>
+    may(channel, {
+      isDmMember: joined.has(channel.id),
+      isProjectMember: channel.projectId !== null && mine.has(channel.projectId),
+    }),
+  );
+};
+
 export const canUserAccessChatChannel = async (
   repo: ScopedRepository,
   actor: ChatChannelAccessActor,
   channel: ChatChannelAccessTarget,
-): Promise<boolean> => {
-  if (channel.kind === "workspace") {
-    return canAccessChatChannel({
-      role: actor.role,
-      isPlatformAdmin: actor.isPlatformAdmin,
-      kind: channel.kind,
-    });
-  }
-
-  if (channel.kind === "dm") {
-    const [membership] = await repo
-      .select({ id: channelMembers.id })
-      .from(channelMembers)
-      .where(
-        and(
-          eq(channelMembers.channelId, channel.id),
-          eq(channelMembers.workspaceId, channel.workspaceId),
-          eq(channelMembers.userId, actor.userId),
-        ),
-      )
-      .limit(1);
-
-    return canAccessChatChannel({
-      role: actor.role,
-      isPlatformAdmin: actor.isPlatformAdmin,
-      kind: channel.kind,
-      isDmMember: Boolean(membership),
-    });
-  }
-
-  if (!channel.projectId) return false;
-  if (
-    canAccessChatChannel({
-      role: actor.role,
-      isPlatformAdmin: actor.isPlatformAdmin,
-      kind: channel.kind,
-      hasProject: true,
-    })
-  ) {
-    return true;
-  }
-
-  const [workspaceMember] = await repo
-    .select({ id: workspaceMembers.id })
-    .from(workspaceMembers)
-    .where(
-      and(
-        eq(workspaceMembers.workspaceId, channel.workspaceId),
-        eq(workspaceMembers.userId, actor.userId),
-      ),
-    )
-    .limit(1);
-  if (!workspaceMember) return false;
-
-  const [assignment] = await repo
-    .select({ id: projectMemberAssignments.id })
-    .from(projectMemberAssignments)
-    .where(
-      and(
-        eq(projectMemberAssignments.workspaceId, channel.workspaceId),
-        eq(projectMemberAssignments.projectId, channel.projectId),
-        eq(projectMemberAssignments.memberId, workspaceMember.id),
-      ),
-    )
-    .limit(1);
-  if (assignment) return true;
-
-  const [assignedTask] = await repo
-    .select({ id: tasks.id })
-    .from(tasks)
-    .where(
-      and(
-        eq(tasks.workspaceId, channel.workspaceId),
-        eq(tasks.projectId, channel.projectId),
-        eq(tasks.assigneeId, actor.userId),
-      ),
-    )
-    .limit(1);
-
-  return Boolean(assignedTask);
-};
+): Promise<boolean> => (await filterAccessibleChatChannels(repo, actor, [channel])).length > 0;

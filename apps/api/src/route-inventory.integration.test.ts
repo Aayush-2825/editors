@@ -7,7 +7,7 @@
 import { createAuth } from "@repo/auth";
 import type { InjectOptions } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { asOwnerA, handle, routes, snapshot, startHarnessWith, stopHarness } from "../test/fixtures.js";
+import { asOwnerA, FILE_A, handle, routes, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { requireRequestAuthz } from "./middleware/authz.js";
 
@@ -48,7 +48,8 @@ const PUBLIC = [
   `GET ${SHARE}/hls/:versionId/master.m3u8`,
   `GET ${SHARE}/hls/:versionId/:variantName`,
   `POST ${SHARE}/versions/:versionId/comments`,
-  `POST ${SHARE}/versions/:versionId/review`,
+  // A guest decision: refused by `authorize` until the session OTP ships (B6).
+  `POST ${SHARE}/review-requests/:requestId/decisions`,
   `GET ${SHARE}/versions/:versionId/download`,
   "POST /api/v1/webhooks/billing/:provider",
 ];
@@ -79,9 +80,6 @@ const PLATFORM_ROUTES = [
   `POST ${PLATFORM}/workspaces/:workspaceId/billing/run-grace-check`,
 ];
 
-/** Answer 410 to everyone and read nothing, until review requests replace them. */
-const GONE = [`POST ${VERSION}/review`];
-
 /**
  * Tenant routes on `authorize`, with a request (as workspace A's owner) that
  * reaches the check. `url` is relative to `/api/v1/workspace`.
@@ -106,6 +104,22 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     url: "/videos/versions/version-a/download-access",
     payload: { clientDownloadEnabled: true },
   },
+  [`POST ${VERSION}/review-requests`]: {
+    url: "/videos/versions/version-a/review-requests",
+    payload: { stage: "internal", reviewers: [{ userId: "user-a" }], expectedRowVersion: 0 },
+  },
+  [`POST ${WORKSPACE}/review-requests/:requestId/decisions`]: {
+    url: "/review-requests/request-a/decisions",
+    payload: { decision: "approve" },
+  },
+  [`POST ${WORKSPACE}/review-requests/:requestId/cancel`]: {
+    url: "/review-requests/request-a/cancel",
+    payload: { expectedRowVersion: 0 },
+  },
+  [`PATCH ${WORKSPACE}/review-requests/:requestId/reviewers`]: {
+    url: "/review-requests/request-a/reviewers",
+    payload: { remove: ["seat-a"], expectedRowVersion: 0 },
+  },
   [`GET ${WORKSPACE}/share-links`]: { url: "/share-links" },
   [`POST ${WORKSPACE}/share-links`]: { url: "/share-links", payload: { scope: "video", assetId: "asset-a" } },
   [`DELETE ${WORKSPACE}/share-links/:shareLinkId`]: {
@@ -115,21 +129,31 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   // Videos, deliverables and uploads.
   [`GET ${WORKSPACE}/projects/:projectId/videos`]: { url: "/projects/project-a/videos" },
   [`GET ${WORKSPACE}/projects/:projectId/folders/download`]: { url: "/projects/project-a/folders/download" },
-  [`POST ${WORKSPACE}/videos/upload/initiate`]: {
-    url: "/videos/upload/initiate",
-    payload: { projectId: "project-a", title: "Cut", fileName: "cut.mp4", fileSizeBytes: 1 },
+  [`POST ${WORKSPACE}/uploads`]: {
+    url: "/uploads",
+    payload: {
+      intent: "new_deliverable",
+      projectId: "project-a",
+      newDeliverableName: "Cut",
+      fileName: "cut.mp4",
+      size: 1,
+      mime: "video/mp4",
+    },
   },
-  [`POST ${WORKSPACE}/videos/upload/:reservationId/parts`]: {
-    url: "/videos/upload/reservation-a/parts",
-    payload: { partNumbers: [1] },
+  [`POST ${WORKSPACE}/uploads/:id/sign`]: {
+    url: `/uploads/${UPLOAD_A}/sign`,
+    payload: { method: "POST", key: `workspaces/a/uploads/${UPLOAD_A}/original` },
   },
-  [`POST ${WORKSPACE}/videos/upload/:reservationId/complete`]: {
-    url: "/videos/upload/reservation-a/complete",
-    payload: { parts: [{ partNumber: 1, eTag: "etag" }] },
-  },
-  [`POST ${WORKSPACE}/videos/upload/:reservationId/abort`]: { url: "/videos/upload/reservation-a/abort" },
+  [`POST ${WORKSPACE}/uploads/:id/started`]: { url: `/uploads/${UPLOAD_A}/started`, payload: { uploadId: "mpu" } },
+  [`GET ${WORKSPACE}/uploads/:id`]: { url: `/uploads/${UPLOAD_A}` },
+  [`POST ${WORKSPACE}/uploads/:id/complete`]: { url: `/uploads/${UPLOAD_A}/complete`, payload: {} },
+  [`POST ${WORKSPACE}/uploads/:id/abort`]: { url: `/uploads/${UPLOAD_A}/abort` },
   [`PATCH ${WORKSPACE}/videos/assets/:assetId`]: { url: "/videos/assets/asset-a", payload: { title: "Taken" } },
   [`DELETE ${WORKSPACE}/videos/assets/:assetId`]: { url: "/videos/assets/asset-a" },
+  [`PUT ${WORKSPACE}/deliverables/:deliverableId/payable-editor`]: {
+    url: "/deliverables/asset-a/payable-editor",
+    payload: { userId: null, expectedRowVersion: 0 },
+  },
   [`POST ${WORKSPACE}/videos/assets/:assetId/archive`]: {
     url: "/videos/assets/asset-a/archive",
     payload: { expectedRowVersion: 0 },
@@ -174,6 +198,10 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     payload: { name: "New" },
   },
   [`DELETE ${WORKSPACE}/projects/:projectId/folders/:folderId`]: { url: "/projects/project-a/folders/folder-a" },
+  [`GET ${WORKSPACE}/projects/:projectId/files`]: { url: "/projects/project-a/files" },
+  [`GET ${WORKSPACE}/projects/:projectId/files/:fileId/download`]: {
+    url: `/projects/project-a/files/${FILE_A}/download`,
+  },
   [`GET ${WORKSPACE}/projects/:projectId/members`]: { url: "/projects/project-a/members" },
   [`GET ${WORKSPACE}/tasks`]: { url: "/tasks" },
   [`GET ${WORKSPACE}/tasks/kanban`]: { url: "/tasks/kanban" },
@@ -245,34 +273,51 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`GET ${WORKSPACE}/clients`]: { url: "/clients" },
   [`POST ${WORKSPACE}/clients`]: { url: "/clients", payload: { name: "New client" } },
   [`GET ${WORKSPACE}/audit-logs`]: { url: "/audit-logs" },
+  // Chat, scripts, guides and library.
+  [`GET ${WORKSPACE}/channels`]: { url: "/channels" },
+  [`POST ${WORKSPACE}/channels`]: { url: "/channels", payload: { kind: "workspace", name: "new" } },
+  [`GET ${WORKSPACE}/channels/:channelId/messages`]: { url: "/channels/channel-a/messages" },
+  [`POST ${WORKSPACE}/channels/:channelId/messages`]: { url: "/channels/channel-a/messages", payload: { body: "Hi" } },
+  [`POST ${WORKSPACE}/channels/:channelId/read`]: { url: "/channels/channel-a/read" },
+  [`POST ${WORKSPACE}/dms`]: { url: "/dms", payload: { recipientUserId: "user-a" } },
+  [`PATCH ${WORKSPACE}/messages/:messageId`]: { url: "/messages/message-a", payload: { body: "Taken" } },
+  [`DELETE ${WORKSPACE}/messages/:messageId`]: { url: "/messages/message-a" },
+  [`PATCH ${WORKSPACE}/messages/:messageId/pin`]: { url: "/messages/message-a/pin", payload: { pinned: true } },
+  [`POST ${WORKSPACE}/messages/:messageId/reactions`]: {
+    url: "/messages/message-a/reactions",
+    payload: { emoji: "+1" },
+  },
+  [`GET ${WORKSPACE}/scripts`]: { url: "/scripts" },
+  [`POST ${WORKSPACE}/scripts`]: { url: "/scripts", payload: { title: "New" } },
+  [`GET ${WORKSPACE}/scripts/:scriptId`]: { url: "/scripts/script-a" },
+  [`PATCH ${WORKSPACE}/scripts/:scriptId`]: { url: "/scripts/script-a", payload: { title: "Taken" } },
+  [`POST ${WORKSPACE}/scripts/:scriptId/approve`]: {
+    url: "/scripts/script-a/approve",
+    payload: { decision: "approved" },
+  },
+  [`POST ${WORKSPACE}/scripts/:scriptId/comments`]: {
+    url: "/scripts/script-a/comments",
+    payload: { blockId: "intro", body: "note" },
+  },
+  [`PATCH ${WORKSPACE}/scripts/:scriptId/comments/:commentId/resolve`]: {
+    url: "/scripts/script-a/comments/script-comment-a/resolve",
+  },
+  [`POST ${WORKSPACE}/scripts/:scriptId/convert-to-project`]: {
+    url: "/scripts/script-a/convert-to-project",
+    payload: { idempotencyKey: "inventory-key" },
+  },
+  [`POST ${WORKSPACE}/scripts/:scriptId/versions`]: { url: "/scripts/script-a/versions", payload: { label: "v2" } },
+  [`POST ${WORKSPACE}/scripts/:scriptId/versions/:versionId/restore`]: {
+    url: "/scripts/script-a/versions/script-version-a/restore",
+  },
+  [`GET ${WORKSPACE}/guides`]: { url: "/guides" },
+  [`POST ${WORKSPACE}/guides`]: { url: "/guides", payload: { title: "New" } },
+  [`PATCH ${WORKSPACE}/guides/:guideId`]: { url: "/guides/guide-a", payload: { title: "Taken" } },
+  [`POST ${WORKSPACE}/guides/:guideId/read`]: { url: "/guides/guide-a/read" },
+  [`GET ${WORKSPACE}/library`]: { url: "/library" },
+  [`POST ${WORKSPACE}/library`]: { url: "/library", payload: { title: "LUT", fileName: "a.cube", url: "https://x.test/a" } },
+  [`DELETE ${WORKSPACE}/library/:resourceId`]: { url: "/library/resource-a" },
 };
-
-/**
- * Tenant routes still on the old role checks: chat, scripts, guides and library
- * (A5.3b PR 7, which deletes this list). Never add to it.
- */
-const PENDING = [
-  ...each(`${WORKSPACE}/channels`, "GET", "POST"),
-  ...each(`${WORKSPACE}/channels/:channelId/messages`, "GET", "POST"),
-  ...each(`${WORKSPACE}/channels/:channelId/read`, "POST"),
-  ...each(`${WORKSPACE}/dms`, "POST"),
-  ...each(`${WORKSPACE}/guides`, "GET", "POST"),
-  ...each(`${WORKSPACE}/guides/:guideId`, "PATCH"),
-  ...each(`${WORKSPACE}/guides/:guideId/read`, "POST"),
-  ...each(`${WORKSPACE}/library`, "GET", "POST"),
-  ...each(`${WORKSPACE}/library/:resourceId`, "DELETE"),
-  ...each(`${WORKSPACE}/messages/:messageId`, "PATCH", "DELETE"),
-  ...each(`${WORKSPACE}/messages/:messageId/pin`, "PATCH"),
-  ...each(`${WORKSPACE}/messages/:messageId/reactions`, "POST"),
-  ...each(`${WORKSPACE}/scripts`, "GET", "POST"),
-  ...each(`${WORKSPACE}/scripts/:scriptId`, "GET", "PATCH"),
-  ...each(`${WORKSPACE}/scripts/:scriptId/approve`, "POST"),
-  ...each(`${WORKSPACE}/scripts/:scriptId/comments`, "POST"),
-  ...each(`${WORKSPACE}/scripts/:scriptId/comments/:commentId/resolve`, "PATCH"),
-  ...each(`${WORKSPACE}/scripts/:scriptId/convert-to-project`, "POST"),
-  ...each(`${WORKSPACE}/scripts/:scriptId/versions`, "POST"),
-  ...each(`${WORKSPACE}/scripts/:scriptId/versions/:versionId/restore`, "POST"),
-];
 
 /** Throwaway routes that show the check itself works. */
 const PROBE = `${WORKSPACE}/probe`;
@@ -335,7 +380,7 @@ const registered = () =>
 
 describe("route inventory", () => {
   it("lists every route exactly once, and nothing that is gone", () => {
-    const listed = [...PUBLIC, ...SELF, ...GONE, ...PLATFORM_ROUTES, ...Object.keys(TENANT), ...PENDING];
+    const listed = [...PUBLIC, ...SELF, ...PLATFORM_ROUTES, ...Object.keys(TENANT)];
     const found = registered();
     expect({
       unlisted: found.filter((route) => !listed.includes(route)).sort(),
@@ -346,11 +391,6 @@ describe("route inventory", () => {
 
   it.each(Object.entries(TENANT))("%s is stopped by authorize", async (route, request) => {
     expect(await unguarded(route.split(" ")[0]!, request.url, request.payload)).toEqual([]);
-  });
-
-  it.each(GONE)("%s answers 410 and nothing else", async () => {
-    const response = await asOwnerA("POST", "/videos/versions/nope/review", {});
-    expect(response.statusCode).toBe(410);
   });
 
   it("catches a route that never asks authorize", async () => {

@@ -7,6 +7,7 @@ import {
   editorLedgerEntries,
   eq,
   generateId,
+  clientProjectAccess,
   inArray,
   projectMemberAssignments,
   projects,
@@ -23,9 +24,13 @@ import {
 import { actorUserId, toPerm, visibleProjectIds, visibleTaskCondition } from "@repo/authz";
 import { createProjectSchema, updateProjectSchema } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import type { Redis } from "ioredis";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
-import { ApiHttpError, isForeignKeyViolation } from "../lib/errors.js";
+import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
+import { lockMemberRows } from "../commands/member-locks.js";
+import { reviewSeats } from "../commands/reviews.js";
+import { ApiHttpError, isForeignKeyViolation, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
 import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
@@ -34,19 +39,9 @@ export interface ProjectRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
+  redis?: Redis;
 }
 
-const LEDGER_FOREIGN_KEYS = [
-  "editor_ledger_entries_ws_deliverable_fk",
-  "editor_ledger_entries_ws_review_request_fk",
-];
-
-const ledgerEntriesBlockDelete = () =>
-  new ApiHttpError(
-    409,
-    "PROJECT_HAS_LEDGER_ENTRIES",
-    "This project has payout ledger entries, which are permanent, so it cannot be deleted. Archive it instead.",
-  );
 
 export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsyncZod {
   return async (app) => {
@@ -333,46 +328,85 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           }
         }
 
-        const [updated] = await repo
-          .update(projects)
-          .set({
-            name: request.body.name ?? existing.name,
-            description:
-              request.body.description === undefined
-                ? existing.description
-                : request.body.description,
-            clientId:
-              request.body.clientId === undefined
-                ? existing.clientId
-                : request.body.clientId,
-            status: request.body.status ?? existing.status,
-            dueAt:
-              request.body.dueAt === undefined
-                ? existing.dueAt
-                : request.body.dueAt
-                  ? new Date(request.body.dueAt)
-                  : null,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(projects.id, existing.id),
-              eq(projects.workspaceId, workspaceId),
-            ),
-          )
-          .returning();
+        const audit = { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) };
+        const access = new AccessChanges();
+        const updated = await repo.transaction(async (tx) => {
+          // Lock order (§6.6): the project row, held to commit, before any deliverable. The
+          // values below start from this locked row, not the earlier read, so a concurrent
+          // change is neither written back nor missed when the client is compared.
+          const [locked] = await tx
+            .select()
+            .from(projects)
+            .where(and(eq(projects.id, existing.id), eq(projects.workspaceId, workspaceId)))
+            .limit(1)
+            .for("update");
+          if (!locked) {
+            throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
+          }
+          const [row] = await tx
+            .update(projects)
+            .set({
+              name: request.body.name ?? locked.name,
+              description:
+                request.body.description === undefined
+                  ? locked.description
+                  : request.body.description,
+              clientId:
+                request.body.clientId === undefined
+                  ? locked.clientId
+                  : request.body.clientId,
+              status: request.body.status ?? locked.status,
+              dueAt:
+                request.body.dueAt === undefined
+                  ? locked.dueAt
+                  : request.body.dueAt
+                    ? new Date(request.body.dueAt)
+                    : null,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(projects.id, locked.id),
+                eq(projects.workspaceId, workspaceId),
+              ),
+            )
+            .returning();
 
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: workspaceId,
-          actorUserId: actorUserId(authz.actor),
-          action: "project.updated",
-          targetType: "project",
-          targetId: existing.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: { status: updated?.status ?? existing.status },
+          await tx.insert(auditLogs).values({
+            id: generateId(),
+            workspaceId: workspaceId,
+            actorUserId: audit.actorUserId,
+            action: "project.updated",
+            targetType: "project",
+            targetId: locked.id,
+            ipAddress: audit.ipAddress,
+            userAgent: audit.userAgent,
+            metadata: { status: row?.status ?? locked.status },
+          });
+
+          // A project that moves to another client takes its open client-stage seats with it (§5.8).
+          if ((row?.clientId ?? null) !== locked.clientId) {
+            await reviewSeats.reconcileProject(tx, { projectId: locked.id, audit });
+            // The previous client's users keep their grants but no longer see the project.
+            const holders = await tx
+              .select({ memberId: workspaceMembers.id, userId: workspaceMembers.userId })
+              .from(clientProjectAccess)
+              .innerJoin(workspaceMembers, eq(workspaceMembers.id, clientProjectAccess.memberId))
+              .where(and(eq(clientProjectAccess.projectId, locked.id), eq(clientProjectAccess.clientId, locked.clientId ?? "")));
+            for (const holder of holders) {
+              await access.record(tx, {
+                memberId: holder.memberId,
+                userId: holder.userId,
+                change: "grant_removed",
+                projectIds: [locked.id],
+                epoch: await currentEpoch(tx, holder.memberId),
+                actorUserId: audit.actorUserId,
+              });
+            }
+          }
+          return row;
         });
+        await access.publish(deps.redis);
 
         return { project: updated };
       },
@@ -396,10 +430,23 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         // holds off an approval until the delete is done.
         const deleted = await repo
           .transaction(async (tx) => {
+            // Lock order (§6.6): the members holding a grant or assignment here (the delete
+            // cascades to those rows), then project, deliverables, tasks.
+            const holders = await Promise.all([
+              tx.select({ id: clientProjectAccess.memberId }).from(clientProjectAccess).where(eq(clientProjectAccess.projectId, request.params.projectId)),
+              tx.select({ id: projectMemberAssignments.memberId }).from(projectMemberAssignments).where(eq(projectMemberAssignments.projectId, request.params.projectId)),
+            ]);
+            await lockMemberRows(tx, holders.flat().map((row) => row.id));
+            await tx
+              .select({ id: projects.id })
+              .from(projects)
+              .where(eq(projects.id, request.params.projectId))
+              .for("update");
             const work = await tx
               .select({ status: deliverables.status, deliveredAt: deliverables.deliveredAt })
               .from(deliverables)
               .where(eq(deliverables.projectId, request.params.projectId))
+              .orderBy(deliverables.id)
               .for("update");
             // The rule for deleting one of them (§5.6): approved and delivered work is archived.
             if (work.some((row) => row.status === "approved" || row.deliveredAt !== null)) {
@@ -410,18 +457,14 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
               );
             }
 
-            // Ledger rows are permanent (Invariant 14), and their project and task
-            // FKs would be nulled by the delete. Locking those rows first holds off
-            // an entry being written against them until the delete is done.
-            await tx
-              .select({ id: projects.id })
-              .from(projects)
-              .where(eq(projects.id, request.params.projectId))
-              .for("update");
+            // Ledger rows are permanent (Invariant 14) and every FK to them is NO ACTION.
+            // Locking the tasks first holds off a per-task entry until the delete is done;
+            // a per-deliverable entry is held off by the deliverable locks above.
             const projectTasks = await tx
               .select({ id: tasks.id })
               .from(tasks)
               .where(eq(tasks.projectId, request.params.projectId))
+              .orderBy(tasks.id)
               .for("update");
             const [entry] = await tx
               .select({ id: editorLedgerEntries.id })
@@ -433,10 +476,17 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
                     editorLedgerEntries.taskId,
                     projectTasks.map((task) => task.id),
                   ),
+                  inArray(
+                    editorLedgerEntries.deliverableId,
+                    tx
+                      .select({ id: deliverables.id })
+                      .from(deliverables)
+                      .where(eq(deliverables.projectId, request.params.projectId)),
+                  ),
                 ),
               )
               .limit(1);
-            if (entry) throw ledgerEntriesBlockDelete();
+            if (entry) throw ledgerEntriesExist("project");
 
             const [row] = await tx
               .delete(projects)
@@ -464,9 +514,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           })
           .catch((error: unknown) => {
             // The ledger is append-only (Invariant 14), so its rows block the delete.
-            if (isForeignKeyViolation(error, LEDGER_FOREIGN_KEYS)) {
-              throw ledgerEntriesBlockDelete();
-            }
+            if (isLedgerForeignKeyViolation(error)) throw ledgerEntriesExist("project");
             // Review records have no cascade either.
             if (isForeignKeyViolation(error)) {
               throw new ApiHttpError(

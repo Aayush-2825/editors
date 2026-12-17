@@ -19,6 +19,15 @@ export const NOTIFICATION_TYPES = [
   "payment_overdue",
   "billing",
   "workspace_update",
+  // A8 (F10): written by the Inbox consumer from outbox events.
+  "review_requested",
+  "review_decided",
+  "send_to_client_ready",
+  "payable_editor_missing",
+  "review_closed",
+  "no_eligible_reviewers",
+  "version_ready",
+  "version_failed",
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
@@ -38,6 +47,8 @@ export const EMAILABLE_NOTIFICATION_TYPES = [
   "storage_alert",
   "payment_overdue",
   "billing",
+  "review_requested",
+  "review_decided",
 ] as const satisfies readonly NotificationType[];
 
 export type EmailableNotificationType =
@@ -47,6 +58,81 @@ export const isEmailableNotificationType = (
   type: NotificationType,
 ): type is EmailableNotificationType =>
   (EMAILABLE_NOTIFICATION_TYPES as readonly NotificationType[]).includes(type);
+
+export type EmailPreferenceKind = "approvals" | "mentions" | "digest" | "always";
+
+/** Which email preference gates a notification type; null when it never goes by email. */
+export const emailPreferenceForType = (type: NotificationType): EmailPreferenceKind | null => {
+  switch (type) {
+    case "approval":
+    case "changes_requested":
+    case "review_requested":
+    case "review_decided":
+    case "video_comment":
+    case "client_change_request":
+    case "task_assigned":
+      return "approvals";
+    case "mention":
+    case "dm":
+      return "mentions";
+    case "deadline_digest":
+      return "digest";
+    case "payout":
+    case "storage_alert":
+    case "payment_overdue":
+    case "billing":
+      return "always";
+    default:
+      return null;
+  }
+};
+
+/** Quiet hours are UTC hours; a window may cross midnight. */
+export const isWithinQuietHours = (
+  quietHoursStart: number | null,
+  quietHoursEnd: number | null,
+  now: Date,
+): boolean => {
+  if (quietHoursStart === null || quietHoursEnd === null) return false;
+  if (quietHoursStart === quietHoursEnd) return false;
+  const hour = now.getUTCHours();
+  if (quietHoursStart < quietHoursEnd) return hour >= quietHoursStart && hour < quietHoursEnd;
+  return hour >= quietHoursStart || hour < quietHoursEnd;
+};
+
+export interface EmailPreferenceRow {
+  readonly emailApprovals: boolean;
+  readonly emailMentions: boolean;
+  readonly emailDailyDigest: boolean;
+  readonly quietHoursStart: number | null;
+  readonly quietHoursEnd: number | null;
+}
+
+/**
+ * The one email policy, shared by the API's direct sends and the worker's
+ * email consumer so they cannot drift apart: the type is emailable, the
+ * preference for it is on (a missing row means on), and it is not quiet hours.
+ */
+export const emailAllowedByPreferences = (
+  type: NotificationType,
+  prefs: EmailPreferenceRow | null | undefined,
+  now: Date,
+): boolean => {
+  if (!isEmailableNotificationType(type)) return false;
+  if (prefs && isWithinQuietHours(prefs.quietHoursStart, prefs.quietHoursEnd, now)) return false;
+  switch (emailPreferenceForType(type)) {
+    case "approvals":
+      return prefs?.emailApprovals !== false;
+    case "mentions":
+      return prefs?.emailMentions !== false;
+    case "digest":
+      return prefs?.emailDailyDigest !== false;
+    case "always":
+      return true;
+    default:
+      return false;
+  }
+};
 
 export const CHAT_REACTION_EMOJIS = ["👍", "❤️", "🔥", "🎬", "✅", "👀"] as const;
 
@@ -141,6 +227,22 @@ export type ChatServerEvent = z.infer<typeof chatServerEventSchema>;
 /** Redis pub/sub channel the API publishes notification events to. */
 export const NOTIFICATIONS_CHANNEL = "codec:notifications";
 
+/**
+ * Access changes (§5.8, A8b). The API publishes here after commit and the
+ * realtime consumer republishes the durable `member.access_changed` event; every
+ * realtime node acts on its own sockets only.
+ */
+export const REALTIME_ACCESS_CHANNEL = "realtime:access";
+export const ACCESS_CHANGES = ["removed", "role_changed", "grant_removed", "assignment_removed"] as const;
+export type AccessChange = (typeof ACCESS_CHANGES)[number];
+export const accessChangedEventSchema = z.object({
+  workspaceId: z.string().min(1),
+  userId: z.string().min(1),
+  change: z.enum(ACCESS_CHANGES),
+  projectIds: z.array(z.string().min(1)),
+});
+export type AccessChangedEvent = z.infer<typeof accessChangedEventSchema>;
+
 export const notificationServerEventSchema = z.object({
   workspaceId: z.string().trim().min(1),
   userId: z.string().trim().min(1),
@@ -196,13 +298,11 @@ export function canConnectToWorkspaceRealtime(
 
 export function canAccessChatChannel(input: {
   role: WorkspaceRole | null | undefined;
-  isPlatformAdmin?: boolean;
   kind: ChannelKind;
   hasProject?: boolean;
   isProjectMember?: boolean;
   isDmMember?: boolean;
 }): boolean {
-  if (input.isPlatformAdmin) return true;
   if (!canAccessWorkspaceChat(input.role)) return false;
   if (input.kind === "workspace") return true;
   if (input.kind === "dm") return input.isDmMember === true;
@@ -211,33 +311,6 @@ export function canAccessChatChannel(input: {
     return true;
   }
   return input.isProjectMember === true;
-}
-
-export function canManageChannels(
-  role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
-): boolean {
-  return isPlatformAdmin || role === "agency_owner" || role === "project_manager";
-}
-
-export function canPinMessages(
-  role: WorkspaceRole | null | undefined,
-  isPlatformAdmin = false,
-): boolean {
-  return isPlatformAdmin || role === "agency_owner" || role === "project_manager";
-}
-
-export function canModerateMessage(
-  role: WorkspaceRole | null | undefined,
-  isPlatformAdmin: boolean,
-  isAuthor: boolean,
-): boolean {
-  return (
-    isAuthor ||
-    isPlatformAdmin ||
-    role === "agency_owner" ||
-    role === "project_manager"
-  );
 }
 
 /**

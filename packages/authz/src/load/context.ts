@@ -451,6 +451,7 @@ export async function loadPolicyContext(
       delivered: row.deliveredAt !== null,
       // The joins repeat rows, but each repeat of a deliverable agrees on this.
       hasHistory: row.requestId !== null || row.ledgerId !== null,
+      hasLedgerEntries: row.ledgerId !== null,
       hasClientVisibleVersion: clientVisible.has(row.id),
     });
     addLink(linkFacts, row, now);

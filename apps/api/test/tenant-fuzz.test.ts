@@ -20,6 +20,10 @@ import {
   snapshotB,
   startHarness,
   stopHarness,
+  FILE_A,
+  FILE_B,
+  UPLOAD_A,
+  UPLOAD_B,
 } from "./fixtures.js";
 
 const WORKSPACE = "/api/v1/workspace";
@@ -27,8 +31,10 @@ const WORKSPACE = "/api/v1/workspace";
 /** Path parameter → the id that workspace B owns, and A's id of the same kind. */
 const IDS: Record<string, { a: string; b: string }> = {
   assetId: { a: "asset-a", b: "asset-b" },
+  deliverableId: { a: "asset-a", b: "asset-b" },
   channelId: { a: "channel-a", b: "channel-b" },
   commentId: { a: "script-comment-a", b: "script-comment-b" },
+  fileId: { a: FILE_A, b: FILE_B },
   folderId: { a: "folder-a", b: "folder-b" },
   guideId: { a: "guide-a", b: "guide-b" },
   invitationId: { a: "invite-a", b: "invite-b" },
@@ -37,7 +43,7 @@ const IDS: Record<string, { a: string; b: string }> = {
   notificationId: { a: "notification-a", b: "notification-b" },
   projectId: { a: "project-a", b: "project-b" },
   requestId: { a: "payout-a", b: "payout-b" },
-  reservationId: { a: "reservation-a", b: "reservation-b" },
+  id: { a: UPLOAD_A, b: UPLOAD_B },
   resourceId: { a: "resource-a", b: "resource-b" },
   scriptId: { a: "script-a", b: "script-b" },
   shareLinkId: { a: "link-a", b: "link-b" },
@@ -84,6 +90,9 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`DELETE ${WORKSPACE}/projects/:projectId/folders/:folderId`]: undefined,
   [`PATCH ${WORKSPACE}/videos/assets/:assetId`]: { title: "Taken" },
   [`POST ${WORKSPACE}/videos/assets/:assetId/archive`]: { expectedRowVersion: 0 },
+  [`PUT ${WORKSPACE}/deliverables/:deliverableId/payable-editor`]: { userId: null, expectedRowVersion: 0 },
+  [`GET ${WORKSPACE}/projects/:projectId/files`]: undefined,
+  [`GET ${WORKSPACE}/projects/:projectId/files/:fileId/download`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/members`]: undefined,
   [`PUT ${WORKSPACE}/projects/:projectId/member-assignments`]: {
     memberId: "member-a",
@@ -106,16 +115,27 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`POST ${WORKSPACE}/scripts/:scriptId/approve`]: { decision: "approved" },
   [`POST ${WORKSPACE}/scripts/:scriptId/convert-to-project`]: { idempotencyKey: "tenant-fuzz-key" },
   [`DELETE ${WORKSPACE}/share-links/:shareLinkId`]: { expectedRowVersion: 0 },
+  [`POST ${WORKSPACE}/videos/versions/:versionId/review-requests`]: {
+    stage: "internal",
+    reviewers: [{ userId: "user-a" }],
+    expectedRowVersion: 0,
+  },
+  [`POST ${WORKSPACE}/review-requests/:requestId/decisions`]: { decision: "approve" },
+  [`POST ${WORKSPACE}/review-requests/:requestId/cancel`]: { expectedRowVersion: 0 },
+  [`PATCH ${WORKSPACE}/review-requests/:requestId/reviewers`]: {
+    remove: ["seat-a"],
+    expectedRowVersion: 0,
+  },
   [`PATCH ${WORKSPACE}/tasks/:taskId`]: { title: "Taken" },
   [`POST ${WORKSPACE}/tasks/:taskId/move`]: { statusId: "status-a", expectedRowVersion: 0 },
   [`DELETE ${WORKSPACE}/tasks/:taskId`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/videos`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/folders/download`]: undefined,
-  [`POST ${WORKSPACE}/videos/upload/:reservationId/parts`]: { partNumbers: [1] },
-  [`POST ${WORKSPACE}/videos/upload/:reservationId/complete`]: {
-    parts: [{ partNumber: 1, eTag: "etag" }],
-  },
-  [`POST ${WORKSPACE}/videos/upload/:reservationId/abort`]: undefined,
+  [`POST ${WORKSPACE}/uploads/:id/sign`]: { method: "POST", key: `workspaces/b/uploads/${UPLOAD_B}/original` },
+  [`POST ${WORKSPACE}/uploads/:id/started`]: { uploadId: "mpu" },
+  [`GET ${WORKSPACE}/uploads/:id`]: undefined,
+  [`POST ${WORKSPACE}/uploads/:id/complete`]: {},
+  [`POST ${WORKSPACE}/uploads/:id/abort`]: undefined,
   [`PATCH ${WORKSPACE}/videos/versions/:versionId/visibility`]: { isClientVisible: false },
   [`GET ${WORKSPACE}/videos/versions/:versionId`]: undefined,
   [`GET ${WORKSPACE}/videos/versions/:versionId/download`]: undefined,
@@ -151,7 +171,7 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
       "GET /api/v1/share/:token/hls/:versionId/master.m3u8",
       "GET /api/v1/share/:token/hls/:versionId/:variantName",
       "POST /api/v1/share/:token/versions/:versionId/comments",
-      "POST /api/v1/share/:token/versions/:versionId/review",
+      "POST /api/v1/share/:token/review-requests/:requestId/decisions",
       "GET /api/v1/share/:token/versions/:versionId/download",
     ],
   },
@@ -180,12 +200,6 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
       "POST /api/v1/platform/workspaces/:workspaceId/billing/invoices",
       "POST /api/v1/platform/workspaces/:workspaceId/billing/run-grace-check",
     ],
-  },
-  {
-    reason:
-      "Review is being rebuilt: 410 for every id, before any lookup. " +
-      "Covered by the tenant isolation suite.",
-    routes: ["POST /api/v1/workspace/videos/versions/:versionId/review"],
   },
   {
     reason: "Public webhook; `:provider` is a provider name, not an id.",

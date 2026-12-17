@@ -8,6 +8,7 @@ import {
   createRepository,
 } from "@repo/db";
 import {
+  emailAllowedByPreferences,
   isEmailableNotificationType,
   NOTIFICATIONS_CHANNEL,
   type NotificationType,
@@ -58,48 +59,6 @@ export interface NotificationServiceDeps {
 
 const DEDUPE_TTL_SECONDS = 60 * 60 * 24 * 7;
 
-const emailPreferenceForType = (
-  type: NotificationType,
-): "approvals" | "mentions" | "digest" | "always" | null => {
-  switch (type) {
-    case "approval":
-    case "changes_requested":
-    case "video_comment":
-    case "client_change_request":
-    case "task_assigned":
-      return "approvals";
-    case "mention":
-    case "dm":
-      return "mentions";
-    case "deadline_digest":
-      return "digest";
-    case "payout":
-    case "storage_alert":
-    case "payment_overdue":
-    case "billing":
-      return "always";
-    default:
-      return null;
-  }
-};
-
-const isWithinQuietHours = (
-  quietHoursStart: number | null,
-  quietHoursEnd: number | null,
-  now: Date,
-): boolean => {
-  if (quietHoursStart === null || quietHoursEnd === null) return false;
-  if (quietHoursStart === quietHoursEnd) return false;
-  const hour = now.getUTCHours();
-  const start = quietHoursStart;
-  const end = quietHoursEnd;
-  if (start < end) {
-    return hour >= start && hour < end;
-  }
-  // Quiet window crossing midnight.
-  return hour >= start || hour < end;
-};
-
 export function createNotificationService(
   deps: NotificationServiceDeps,
 ): NotificationService {
@@ -148,22 +107,10 @@ export function createNotificationService(
       )
       .limit(1);
 
-    if (prefs && isWithinQuietHours(prefs.quietHoursStart, prefs.quietHoursEnd, new Date())) {
-      return { allowed: false, recipientEmail };
-    }
-
-    switch (emailPreferenceForType(input.type)) {
-      case "approvals":
-        return { allowed: prefs?.emailApprovals !== false, recipientEmail };
-      case "mentions":
-        return { allowed: prefs?.emailMentions !== false, recipientEmail };
-      case "digest":
-        return { allowed: prefs?.emailDailyDigest !== false, recipientEmail };
-      case "always":
-        return { allowed: true, recipientEmail };
-      default:
-        return { allowed: false, recipientEmail };
-    }
+    return {
+      allowed: emailAllowedByPreferences(input.type, prefs, new Date()),
+      recipientEmail,
+    };
   };
 
   const notify: NotificationService["notify"] = async (input) => {

@@ -11,7 +11,9 @@ import {
   editorCompensationProfiles,
   editorLedgerEntries,
   payoutRequests,
+  projectFiles,
   uploadReservations,
+  uploadSessions,
   workspaceInvoices,
   eq,
   guestIdentities,
@@ -41,6 +43,7 @@ import {
 import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from "fastify";
 import type { StorageClient } from "@repo/storage";
 import { createHash } from "node:crypto";
+import type { Redis } from "ioredis";
 import { buildApiServer } from "../src/app.js";
 import type { DomainConfig } from "../src/lib/domain.js";
 
@@ -60,6 +63,10 @@ export const PASSWORD = "TenantIsolation!2026";
 export const B_MARK = "Borealis";
 
 let database: TestDatabase;
+export const UPLOAD_A = "00000000-0000-4000-8000-0000000000a1";
+export const UPLOAD_B = "00000000-0000-4000-8000-0000000000b1";
+export const FILE_A = "00000000-0000-4000-8000-0000000000f1";
+export const FILE_B = "00000000-0000-4000-8000-0000000000f2";
 export let handle: DbClientHandle;
 export let app: FastifyInstance;
 export let cookie = "";
@@ -116,6 +123,18 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     originalKey: `${ws}/cut.mp4`,
     uploadedBy: userId,
     isClientVisible: true,
+  });
+  await db.insert(projectFiles).values({
+    id: ws === "a" ? FILE_A : FILE_B,
+    workspaceId: ws,
+    projectId: `project-${ws}`,
+    name: `${mark} brief.pdf`,
+    kind: "doc",
+    // Zero bytes: billing and quota suites expect an unmetered fixture workspace.
+    mimeType: "application/pdf",
+    sizeBytes: 0,
+    objectKey: `workspaces/${ws}/uploads/${ws === "a" ? UPLOAD_A : UPLOAD_B}/original`,
+    uploadedBy: userId,
   });
   await db.insert(comments).values(
     (["client", "internal"] as const).map((audience) => ({
@@ -202,15 +221,28 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     authorUserId: userId,
     body: `${mark} line note`,
   });
+  const sessionId = ws === "a" ? UPLOAD_A : UPLOAD_B;
   await db.insert(uploadReservations).values({
-    id: `reservation-${ws}`,
+    id: sessionId,
     workspaceId: ws,
     createdById: userId,
-    deliverableId: `asset-${ws}`,
-    versionId: `version-${ws}`,
-    uploadId: `upload-${ws}`,
-    objectKey: `${ws}/uploading.mp4`,
+    objectKey: `workspaces/${ws}/uploads/${sessionId}/original`,
     reservedBytes: 1,
+    expiresAt: new Date(Date.now() + 86_400_000),
+  });
+  await db.insert(uploadSessions).values({
+    id: sessionId,
+    workspaceId: ws,
+    userId,
+    intent: "new_deliverable",
+    newDeliverableName: `${mark} upload`,
+    projectId: `project-${ws}`,
+    objectKey: `workspaces/${ws}/uploads/${sessionId}/original`,
+    sizeBytes: 1,
+    reservationId: sessionId,
+    fileName: "cut.mp4",
+    contentType: "video/mp4",
+    partSizeBytes: 33_554_432,
     expiresAt: new Date(Date.now() + 86_400_000),
   });
 }
@@ -231,12 +263,14 @@ export async function snapshot(ws: "a" | "b") {
       guideReads,
       clients,
       versions,
+      projectFiles,
       comments,
       guestIdentities,
       scripts,
       scriptComments,
       scriptVersions,
       uploadReservations,
+      uploadSessions,
       channels,
       messages,
       messageReactions,
@@ -272,6 +306,7 @@ export async function startHarness() {
 export async function startHarnessWith(
   register?: (app: FastifyInstance) => void,
   storage: StorageClient = unreachableStorage,
+  redis?: Redis,
 ) {
   database = await createTestDatabase("tenant");
   // The API and the assertions run with the rights production services have.
@@ -297,6 +332,7 @@ export async function startHarnessWith(
     rateLimitMax: 1000,
     allowPublicSignUp: true,
     storage,
+    ...(redis ? { redis } : {}),
     onRoute: ({ method, url }) => {
       for (const verb of [method].flat()) routes.push({ method: verb, url });
     },

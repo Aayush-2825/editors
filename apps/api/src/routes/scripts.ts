@@ -1,15 +1,11 @@
-import {
-  requireActiveWritableWorkspace,
-  requireWorkspaceMember,
-  type AppAuth,
-} from "@repo/auth";
+import type { AppAuth } from "@repo/auth";
 import {
   and,
   asc,
+  auditLogs,
   desc,
   eq,
   generateId,
-  outboxEvents,
   projectMemberAssignments,
   projects,
   scriptApprovals,
@@ -22,25 +18,17 @@ import {
   workspaceMembers,
   writeAuditLog,
   type Database,
-  createRepository,
   type ScopedRepository,
 } from "@repo/db";
 import {
   approveScriptSchema,
-  canAccessScriptsArea,
-  canApproveScript,
-  canConvertScriptToProject,
-  canCreateScript,
-  canEditScript,
   canViewScriptByVisibility,
   convertScriptToProjectSchema,
   createScriptCommentSchema,
   createScriptSchema,
   createScriptVersionSchema,
   DEFAULT_WORKFLOW_STATUSES,
-  INTERNAL_TENANT_ROLES,
   updateScriptSchema,
-  type WorkspaceRole,
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { generateNKeysBetween } from "fractional-indexing";
@@ -51,9 +39,8 @@ import { ApiHttpError } from "../lib/errors.js";
 import {
   getClientIp,
   getUserAgent,
-  requireAuthenticatedActor,
-  resolveVerifiedTenantContext,
 } from "../middleware/auth-tenant.js";
+import { requireWorkspaceAuthz } from "../middleware/authz.js";
 
 export interface ScriptRoutesDeps {
   db: Database;
@@ -61,13 +48,7 @@ export interface ScriptRoutesDeps {
   domainConfig: DomainConfig;
 }
 
-const SCRIPT_ROLES: readonly WorkspaceRole[] = [
-  ...INTERNAL_TENANT_ROLES,
-];
-
 export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZod {
-  const repository = createRepository(deps.db);
-
   return async (app) => {
     async function loadAssignedProjectSet(
       repo: ScopedRepository,
@@ -90,34 +71,55 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
       return new Set(rows.map((r) => r.projectId));
     }
 
-    app.get("/api/v1/workspace/scripts", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      const repo = repository.scoped(ctx);
-      requireWorkspaceMember(ctx, SCRIPT_ROLES);
-      if (!canAccessScriptsArea(ctx.role, ctx.isPlatformAdmin)) {
-        throw new ApiHttpError(403, "FORBIDDEN", "Scripts access denied.");
+    /**
+     * Loads a script the caller may open: 404 when it is not in the workspace, 403 when the
+     * visibility row rule hides it (the same answers as GET). Every write route goes through it.
+     */
+    async function loadVisibleScript(
+      repo: ScopedRepository,
+      ctx: { workspaceId: string; userId: string; role: Parameters<typeof canViewScriptByVisibility>[0]["role"] },
+      scriptId: string,
+    ) {
+      const [script] = await repo
+        .select()
+        .from(scripts)
+        .where(and(eq(scripts.id, scriptId), eq(scripts.workspaceId, ctx.workspaceId)))
+        .limit(1);
+      if (!script) {
+        throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
       }
+      const assignedSet = await loadAssignedProjectSet(repo, ctx.workspaceId, ctx.userId);
+      if (
+        !canViewScriptByVisibility({
+          role: ctx.role,
+          userId: ctx.userId,
+          visibility: script.visibility,
+          createdByUserId: script.createdByUserId,
+          allowedUserIds: script.allowedUserIds ?? [],
+          isAssignedToProject: Boolean(script.projectId && assignedSet.has(script.projectId)),
+        })
+      ) {
+        throw new ApiHttpError(403, "FORBIDDEN", "You do not have access to this script.");
+      }
+      return script;
+    }
 
+    app.get("/api/v1/workspace/scripts", async (request) => {
+      const { repo, workspaceId, userId, role, _perm } = await requireWorkspaceAuthz(deps, request, "view_studio");
+      
       const [allScripts, assignedSet] = await Promise.all([
         repo
           .select()
           .from(scripts)
-          .where(eq(scripts.workspaceId, ctx.workspaceId))
+          .where(eq(scripts.workspaceId, workspaceId))
           .orderBy(desc(scripts.updatedAt)),
-        loadAssignedProjectSet(repo, ctx.workspaceId, actor.userId),
+        loadAssignedProjectSet(repo, workspaceId, userId),
       ]);
 
       const visible = allScripts.filter((s) =>
         canViewScriptByVisibility({
-          role: ctx.role,
-          isPlatformAdmin: ctx.isPlatformAdmin,
-          userId: actor.userId,
+          role: role,
+          userId: userId,
           visibility: s.visibility,
           createdByUserId: s.createdByUserId,
           allowedUserIds: s.allowedUserIds ?? [],
@@ -125,7 +127,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         }),
       );
 
-      return { scripts: visible };
+      return { scripts: visible, _perm };
     });
 
     app.post(
@@ -136,36 +138,21 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
-        if (!canCreateScript(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only owners, project managers, and scriptwriters can create scripts.",
-          );
-        }
-
+        const { repo, workspaceId, userId } = await requireWorkspaceAuthz(deps, request, "write_script");
+        
         await assertInWorkspace(repo, "project", request.body.projectId);
 
         const [created] = await repo
           .insert(scripts)
           .values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
+            workspaceId,
             projectId: request.body.projectId ?? null,
             title: request.body.title,
             visibility: request.body.visibility,
             allowedUserIds: request.body.allowedUserIds ?? [],
             plainText: request.body.plainText ?? "",
-            createdByUserId: actor.userId,
+            createdByUserId: userId,
           })
           .returning();
 
@@ -181,15 +168,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireWorkspaceMember(ctx, SCRIPT_ROLES);
+        const { repo, workspaceId, userId, role, _perm } = await requireWorkspaceAuthz(deps, request, "view_studio");
 
         const [script] = await repo
           .select()
@@ -197,7 +176,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           .where(
             and(
               eq(scripts.id, request.params.scriptId),
-              eq(scripts.workspaceId, ctx.workspaceId),
+              eq(scripts.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -205,12 +184,11 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
         }
 
-        const assignedSet = await loadAssignedProjectSet(repo, ctx.workspaceId, actor.userId);
+        const assignedSet = await loadAssignedProjectSet(repo, workspaceId, userId);
         if (
           !canViewScriptByVisibility({
-            role: ctx.role,
-            isPlatformAdmin: ctx.isPlatformAdmin,
-            userId: actor.userId,
+            role: role,
+              userId: userId,
             visibility: script.visibility,
             createdByUserId: script.createdByUserId,
             allowedUserIds: script.allowedUserIds ?? [],
@@ -249,7 +227,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             .orderBy(desc(scriptApprovals.createdAt)),
         ]);
 
-        return { script, versions, comments, approvals };
+        return { script, versions, comments, approvals, _perm };
       },
     );
 
@@ -262,32 +240,9 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
-        if (!canEditScript(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Editors have read/comment access only.");
-        }
-
-        const [existing] = await repo
-          .select()
-          .from(scripts)
-          .where(
-            and(
-              eq(scripts.id, request.params.scriptId),
-              eq(scripts.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-        if (!existing) {
-          throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
-        }
+        const { repo, workspaceId, userId, role } = await requireWorkspaceAuthz(deps, request, "write_script");
+        
+        const existing = await loadVisibleScript(repo, { workspaceId, userId, role }, request.params.scriptId);
 
         await assertInWorkspace(repo, "project", request.body.projectId);
 
@@ -310,9 +265,6 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             ...(request.body.plainText !== undefined
               ? { plainText: request.body.plainText }
               : {}),
-            ...(request.body.approvalStatus !== undefined
-              ? { approvalStatus: request.body.approvalStatus }
-              : {}),
             updatedAt: new Date(),
           })
           .where(eq(scripts.id, existing.id))
@@ -331,32 +283,9 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
-        if (!canEditScript(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Cannot create script versions.");
-        }
-
-        const [script] = await repo
-          .select()
-          .from(scripts)
-          .where(
-            and(
-              eq(scripts.id, request.params.scriptId),
-              eq(scripts.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-        if (!script) {
-          throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
-        }
+        const { repo, workspaceId, userId, role } = await requireWorkspaceAuthz(deps, request, "write_script");
+        
+        const script = await loadVisibleScript(repo, { workspaceId, userId, role }, request.params.scriptId);
 
         const latest = await repo
           .select({ versionNumber: scriptVersions.versionNumber })
@@ -370,14 +299,14 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           .insert(scriptVersions)
           .values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
+            workspaceId,
             scriptId: script.id,
             versionNumber: nextVer,
             label: request.body.label,
             reason: request.body.reason,
             yjsState: script.yjsState,
             plainText: script.plainText,
-            createdByUserId: actor.userId,
+            createdByUserId: userId,
           })
           .returning();
 
@@ -396,18 +325,8 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
-        if (!canEditScript(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Cannot restore script versions.");
-        }
+        const { repo, workspaceId, userId, role } = await requireWorkspaceAuthz(deps, request, "write_script");
+        await loadVisibleScript(repo, { workspaceId, userId, role }, request.params.scriptId);
 
         const [ver] = await repo
           .select()
@@ -416,7 +335,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             and(
               eq(scriptVersions.id, request.params.versionId),
               eq(scriptVersions.scriptId, request.params.scriptId),
-              eq(scriptVersions.workspaceId, ctx.workspaceId),
+              eq(scriptVersions.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -447,38 +366,18 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
+        const { repo, workspaceId, userId, role, name } = await requireWorkspaceAuthz(deps, request, "comment_script");
 
-        const [script] = await repo
-          .select()
-          .from(scripts)
-          .where(
-            and(
-              eq(scripts.id, request.params.scriptId),
-              eq(scripts.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-        if (!script) {
-          throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
-        }
+        const script = await loadVisibleScript(repo, { workspaceId, userId, role }, request.params.scriptId);
 
         const [created] = await repo
           .insert(scriptComments)
           .values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
+            workspaceId,
             scriptId: script.id,
             blockId: request.body.blockId,
-            authorUserId: actor.userId,
+            authorUserId: userId,
             body: request.body.body,
           })
           .returning();
@@ -486,7 +385,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         return reply.status(201).send({
           comment: {
             ...created,
-            authorName: actor.name,
+            authorName: name,
           },
         });
       },
@@ -503,24 +402,17 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
+        const { repo, workspaceId, userId, role } = await requireWorkspaceAuthz(deps, request, "comment_script");
+        await loadVisibleScript(repo, { workspaceId, userId, role }, request.params.scriptId);
 
         const [resolved] = await repo
           .update(scriptComments)
-          .set({ resolvedAt: new Date(), resolvedByUserId: actor.userId })
+          .set({ resolvedAt: new Date(), resolvedByUserId: userId })
           .where(
             and(
               eq(scriptComments.id, request.params.commentId),
               eq(scriptComments.scriptId, request.params.scriptId),
-              eq(scriptComments.workspaceId, ctx.workspaceId),
+              eq(scriptComments.workspaceId, workspaceId),
             ),
           )
           .returning({ id: scriptComments.id });
@@ -540,30 +432,15 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
-        if (!canApproveScript(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only owners and project managers can approve scripts.",
-          );
-        }
-
+        const { repo, workspaceId, userId } = await requireWorkspaceAuthz(deps, request, "approve_script");
+        
         const [script] = await repo
           .select()
           .from(scripts)
           .where(
             and(
               eq(scripts.id, request.params.scriptId),
-              eq(scripts.workspaceId, ctx.workspaceId),
+              eq(scripts.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -574,30 +451,34 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         const nextStatus =
           request.body.decision === "approved" ? "approved" : "draft";
 
-        const [updated] = await repo
-          .update(scripts)
-          .set({ approvalStatus: nextStatus, updatedAt: new Date() })
-          .where(eq(scripts.id, script.id))
-          .returning();
+        const updated = await repo.transaction(async (tx) => {
+          const [changed] = await tx
+            .update(scripts)
+            .set({ approvalStatus: nextStatus, updatedAt: new Date() })
+            .where(eq(scripts.id, script.id))
+            .returning();
 
-        await repo.insert(scriptApprovals).values({
-          id: generateId(),
-          workspaceId: ctx.workspaceId,
-          scriptId: script.id,
-          actorUserId: actor.userId,
-          decision: request.body.decision,
-          note: request.body.note ?? null,
-        });
+          await tx.insert(scriptApprovals).values({
+            id: generateId(),
+            workspaceId,
+            scriptId: script.id,
+            actorUserId: userId,
+            decision: request.body.decision,
+            note: request.body.note ?? null,
+          });
 
-        await writeAuditLog(repo, {
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action: "script.reviewed",
-          targetType: "script",
-          targetId: script.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: { decision: request.body.decision },
+          await writeAuditLog(tx, {
+            workspaceId,
+            actorUserId: userId,
+            action: "script.reviewed",
+            targetType: "script",
+            targetId: script.id,
+            ipAddress: getClientIp(request),
+            userAgent: getUserAgent(request),
+            metadata: { decision: request.body.decision },
+          });
+
+          return changed;
         });
 
         return { script: updated };
@@ -613,30 +494,15 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        const repo = repository.scoped(ctx);
-        requireActiveWritableWorkspace(ctx, SCRIPT_ROLES);
-        if (!canConvertScriptToProject(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only owners and project managers can convert scripts into projects.",
-          );
-        }
-
+        const { repo, workspaceId, userId } = await requireWorkspaceAuthz(deps, request, "manage_projects");
+        
         const [script] = await repo
           .select()
           .from(scripts)
           .where(
             and(
               eq(scripts.id, request.params.scriptId),
-              eq(scripts.workspaceId, ctx.workspaceId),
+              eq(scripts.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -644,42 +510,52 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
         }
 
-        // Idempotency check via outbox_events
-        const [existingOutbox] = await repo
-          .select()
-          .from(outboxEvents)
-          .where(
-            and(
-              eq(outboxEvents.workspaceId, ctx.workspaceId),
-              eq(outboxEvents.idempotencyKey, request.body.idempotencyKey),
-            ),
-          )
-          .limit(1);
-
-        if (existingOutbox && existingOutbox.payload?.projectId) {
-          const [existingProj] = await repo
-            .select()
-            .from(projects)
-            .where(eq(projects.id, String(existingOutbox.payload.projectId)))
-            .limit(1);
-          if (existingProj) {
-            return {
-              project: existingProj,
-              tasksCreated: Number(existingOutbox.payload.tasksCreated ?? 0),
-            };
-          }
-        }
-
+        // A8: idempotent through the script itself, not the outbox. The script row is
+        // locked first, so two concurrent converts cannot both create a project; a
+        // converted script returns its project, whatever key the retry carries.
         const result = await repo.transaction(async (tx) => {
+          const [locked] = await tx
+            .select()
+            .from(scripts)
+            .where(eq(scripts.id, script.id))
+            .limit(1)
+            .for("update");
+          if (!locked) throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
+          if (locked.convertedProjectId) {
+            const [existingProj] = await tx
+              .select()
+              .from(projects)
+              .where(eq(projects.id, locked.convertedProjectId))
+              .limit(1);
+            if (existingProj) {
+              const [converted] = await tx
+                .select({ metadata: auditLogs.metadata })
+                .from(auditLogs)
+                .where(
+                  and(
+                    eq(auditLogs.action, "script.converted_to_project"),
+                    eq(auditLogs.targetId, script.id),
+                  ),
+                )
+                .orderBy(desc(auditLogs.createdAt))
+                .limit(1);
+              return {
+                replay: true as const,
+                project: existingProj,
+                tasksCreated: Number(converted?.metadata.tasksCreated ?? 0),
+              };
+            }
+          }
+
           const projectId = generateId();
           const [proj] = await tx
             .insert(projects)
             .values({
               id: projectId,
-              workspaceId: ctx.workspaceId,
+              workspaceId,
               name: request.body.projectName ?? script.title,
               status: "active",
-              createdById: actor.userId,
+              createdById: userId,
             })
             .returning();
 
@@ -687,7 +563,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           let statuses = await tx
             .select()
             .from(workflowStatuses)
-            .where(eq(workflowStatuses.workspaceId, ctx.workspaceId))
+            .where(eq(workflowStatuses.workspaceId, workspaceId))
             .orderBy(asc(workflowStatuses.position));
 
           if (statuses.length === 0) {
@@ -696,7 +572,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
               .values(
                 DEFAULT_WORKFLOW_STATUSES.map((st, idx) => ({
                   id: generateId(),
-                  workspaceId: ctx.workspaceId,
+                  workspaceId,
                   label: st.label,
                   color: st.color,
                   systemCategory: st.systemCategory,
@@ -718,12 +594,12 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             for (let i = 0; i < sectionTitles.length; i += 1) {
               await tx.insert(tasks).values({
                 id: generateId(),
-                workspaceId: ctx.workspaceId,
+                workspaceId,
                 projectId,
                 statusId: firstStatusId,
                 title: sectionTitles[i]!,
                 position: positions[i]!,
-                createdById: actor.userId,
+                createdById: userId,
               });
               tasksCreated += 1;
             }
@@ -738,33 +614,25 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             })
             .where(eq(scripts.id, script.id));
 
-          await tx.insert(outboxEvents).values({
-            id: generateId(),
-            workspaceId: ctx.workspaceId,
-            eventType: "script.converted_to_project",
-            idempotencyKey: request.body.idempotencyKey,
-            payload: { scriptId: script.id, projectId, tasksCreated },
-            processedAt: new Date(),
+          await writeAuditLog(tx, {
+            workspaceId,
+            actorUserId: userId,
+            action: "script.converted_to_project",
+            targetType: "script",
+            targetId: script.id,
+            ipAddress: getClientIp(request),
+            userAgent: getUserAgent(request),
+            metadata: {
+              projectId,
+              tasksCreated,
+            },
           });
 
-          return { project: proj, tasksCreated };
+          return { replay: false as const, project: proj, tasksCreated };
         });
 
-        await writeAuditLog(repo, {
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action: "script.converted_to_project",
-          targetType: "script",
-          targetId: script.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            projectId: result.project?.id,
-            tasksCreated: result.tasksCreated,
-          },
-        });
-
-        return reply.status(201).send(result);
+        const { replay, ...body } = result;
+        return reply.status(replay ? 200 : 201).send(body);
       },
     );
   };

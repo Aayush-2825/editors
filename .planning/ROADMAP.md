@@ -73,7 +73,28 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 
   The web app calls none of the `/api/auth/organization/*` endpoints. The org-endpoints PR (before PR 2) also blocked `create`, `accept-invitation` (it added members to a `read_only` workspace; the web app uses our accept route), `cancel-invitation`, `get-invitation`, `list-invitations`, `list-members`, `get-full-organization`, `get-organization`, `get-active-member` and `get-active-member-role` (a client could read staff emails through the member reads).
 - A6 also: mark reviewer seats `ineligible` when a member or client grant is removed or a role change means the user can no longer decide; ALL-rule requests recompute over eligible reviewers, and the PM is notified when none remain (§4.2, §5.8).
-- A8 also: evict realtime sockets when the epoch moves (member removed → that user's sockets in the workspace; assignment or grant removed → the project rooms), on all instances (§5.8).
+- **A6 decisions** (approved): shared review code lives in the server-only `@repo/commands` (used by the API and the worker). Seat ineligibility hooks into the commands that bump the epoch (role change, member removal, assignment and grant removal), not into the DB triggers. A6 writes audit rows only; outbox events, consumers and the D6 earning are A8 (`it.todo` tests listed in the A6 PR). `payable_editor_id` is set only to an editor: the task assignee if the task has one, else the uploader; null when that person is not an editor. Deferred: `expiresAt` and the expiry job, comment audience-change and resolve routes (B2/B3), request/decide UI (B3).
+- B6 also: `422 EMPTY_SCOPE` when creating a share link whose scope has no client-visible version (F6).
+- Later: per-workspace `requireInternalReview` setting (D2 is locked to required, so a one-person workspace cannot reach the client stage today).
+- Later: `Idempotency-Key` on `POST /share-links`. A replayed 201 would have to store the raw token in `idempotency_keys`, and only its hash is kept at rest; needs a derived-token design first (A6 made the create atomic with its audit row instead).
+- Later: `Idempotency-Key` on comment create (approved in A6 Q7, not built). The response differs for staff, clients and guests and is composed after the transaction, so the stored replay body needs a per-audience projection inside the transaction. The frame range check (422 FRAME_OUT_OF_RANGE) did ship.
+- **A7 ships as A7a (sessions, uploads API, outbox relay, janitor, web; branch `A7a-upload-sessions`) and A7b (VFR and media pipeline, derived layout with stored-key validation, project-file list and download; branch `A7b-media`).** Production R2 CORS must be updated by hand (POST, DELETE, `Content-Type`) before A7a deploys.
+- A7: upload complete idempotency (a retried complete after a crash between commit and enqueue), and the post-commit transcode enqueue: a crash after the commit leaves a `processing` version nothing will encode. Needs an outbox-backed enqueue.
+- A7 also (deferred from the A6 re-review of PR #37; the lock order of ARCHITECTURE §6.6 applies to all of these):
+  - upload/initiate: re-check delivered or archived under the lock, and the storage call made under the deliverable lock
+  - upload/complete: reads before the transaction; unconditional reservation update; same-reservation concurrent test; returns ready when skipped
+  - abort: reads versions unlocked
+  - worker `startProcessing`: unlocked read; race with a concurrent mark-ready or delete
+- A7a notes carried forward: **done in A8** (A8a: janitor and relay attempt counters, the `dead` state and the `[alert]`; the encode claim is `versions.transcode_claimed_until` and `transcode_attempts`, taken in `startProcessing` under the version lock, not a `transcoding_started_at` column).
+  - Deploy checklist: after the production R2 CORS update, run one real upload on staging (R2, not MinIO): a part over 32 MiB, check `ETag` is exposed, `POST`/`DELETE` preflights pass, `HeadObject` content type matches, and the object is deleted by abort. R2 and RustFS differ on multipart edge cases, and CI uses a fake.
+- B-phase hardening: unlocked reads in `deleteDeliverable`, `tasks.transition` and the same-status `PATCH /tasks/:id`; take them under the §6.6 lock order and re-validate after locking.
+- Later (expiry job): a request whose only seats are guests stays open after its share link is revoked or expires; the job must close or flag it, since no member change reconciles guest seats.
+- B6: re-check the share link (status, expiry, `can_approve`) inside the decide transaction, not only before it; today a link revoked between `authorize` and the commit still lets a guest decision through once guests can decide.
+- Note only: the idempotency claim expires after 60s, so a command slower than that can run twice under one key; and two worker retries of one transcode can overwrite the same S3 preview objects (identical bytes, so harmless today).
+- Later: deactivate and anonymise users who hold review decisions instead of hard-deleting them (`review_request_reviewers.user_id` is NO ACTION).
+- A8 also (done in A8b): realtime sockets are evicted when access moves. The seven access-changing routes write `member.access_changed` in their transaction and publish on `realtime:access` after commit; every realtime node acts on its own sockets (`io.local`): disconnect on member removal or role change, leave the project's chat-channel rooms on grant or assignment removal (there are no project rooms, §5.8). The web chat provider reconnects once after a server disconnect and stops on `FORBIDDEN`.
+- A8b done: Inbox, email and realtime-access consumers; `pnpm events:replay`; the A6/A8a `it.todo` consumer tests; the nightly reconciliation of emails stuck in `sending` (marked `unknown`, never resent).
+- Deferred to B4: the existing direct sends (`task_assigned`, video comments, chat, billing notices) still bypass the outbox and the email consumer, so they ignore `email_deliveries` and the `source_event_id` dedupe. B4 moves them behind events together with the Inbox rebuild. A8 adds no new direct send.
 - B2 also: cursor pagination on list endpoints. A5 proves a constant query count for whole lists (1 vs 50 rows) without pagination.
 - B2 also: unarchive a deliverable (A5.3b adds archive only).
 - B2 also: per-folder project assignment, enforced on reads, if still wanted (A5.3b removed the unenforced `folderName` field).
@@ -83,6 +104,7 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 **Baseline chores** (not tied to a milestone)
 - Flaky parallel test run: one `pnpm test` had 5 `@repo/db` suites fail to load while every test that ran passed (seen 2026-12-14 in A5.3a). A second parallel run, `pnpm --filter @repo/db test` alone and `turbo run test --concurrency=1` were clean. Cause not found; suspect contention creating throwaway test databases.
 - Later CI step: CI does not run the `apps/worker` tests (they need a Mailpit service), the `apps/web` tests or the `apps/realtime` tests. Add all three.
+- API suite times out under parallel load locally.
 
 **Exit criteria 4.5A:** API-level Playwright/Vitest run of §12.1 steps 1–12 passes with seeded users, using only HTTP (no UI), plus the §12.2 matrix subset (permissions, tenant fuzz, concurrency, idempotency, relay).
 

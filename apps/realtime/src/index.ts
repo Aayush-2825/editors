@@ -7,6 +7,7 @@ import {
   createRepository,
   createDb,
   eq,
+  inArray,
   projectMemberAssignments,
   scripts,
   workspaceMembers,
@@ -31,6 +32,7 @@ import { Server, type Socket } from "socket.io";
 import { WebSocketServer } from "ws";
 import * as Y from "yjs";
 
+import { startAccessEviction } from "./access-eviction.js";
 import { canWriteWorkspaceRealtime } from "./realtime-policy.js";
 import { validateRealtimeEnv } from "./env.js";
 
@@ -81,6 +83,7 @@ export function createRealtimeServer(options?: {
   const subClient = pubClient.duplicate();
   const chatEventsClient = pubClient.duplicate();
   const notificationEventsClient = pubClient.duplicate();
+  const accessEventsClient = pubClient.duplicate();
 
   const auth = createAuth({
     db: dbHandle.db,
@@ -128,6 +131,24 @@ export function createRealtimeServer(options?: {
     io.local
       .to(`ws:${event.workspaceId}:user:${event.userId}`)
       .emit("notification:new", event.notification);
+  });
+
+  // Access changes (§5.8): evict this node's sockets of a removed or re-roled member,
+  // or take them out of the chat rooms of a project they lost.
+  void startAccessEviction({
+    io,
+    subscriber: accessEventsClient,
+    channelIdsForProjects: async (workspaceId, projectIds) => {
+      if (projectIds.length === 0) return [];
+      const rows = await repository
+        .systemScope(workspaceId, "realtime access eviction")
+        .select({ id: channels.id })
+        .from(channels)
+        .where(inArray(channels.projectId, [...projectIds]));
+      return rows.map((row) => row.id);
+    },
+  }).catch((error: unknown) => {
+    console.error("[realtime] Could not subscribe to access changes:", error instanceof Error ? error.message : String(error));
   });
 
   // Server-authoritative chat events published by the API.
@@ -314,7 +335,7 @@ export function createRealtimeServer(options?: {
 
     socket.on("chat:typing", async (payload: unknown) => {
       if (!canWriteWorkspaceRealtime(await resolveWorkspaceStatus())) {
-        socket.emit("chat:error", { code: "WORKSPACE_READ_ONLY" });
+        socket.emit("chat:error", { code: "FORBIDDEN", reason: "read_only" });
         return;
       }
       const parsed = chatTypingEventSchema.safeParse(payload);
@@ -343,7 +364,7 @@ export function createRealtimeServer(options?: {
 
     socket.on("chat:refresh", async (payload: unknown) => {
       if (!canWriteWorkspaceRealtime(await resolveWorkspaceStatus())) {
-        socket.emit("chat:error", { code: "WORKSPACE_READ_ONLY" });
+        socket.emit("chat:error", { code: "FORBIDDEN", reason: "read_only" });
         return;
       }
       const parsed = chatChannelEventSchema.safeParse(payload);
@@ -434,7 +455,6 @@ export function createRealtimeServer(options?: {
       if (
         !canViewScriptByVisibility({
           role: member.role,
-          isPlatformAdmin: false, // D17: platform admins act as the member they are.
           userId: sessionResult.user.id,
           visibility: script.visibility,
           createdByUserId: script.createdByUserId,
@@ -517,6 +537,7 @@ export function createRealtimeServer(options?: {
     await subClient.quit().catch(() => undefined);
     await chatEventsClient.quit().catch(() => undefined);
     await notificationEventsClient.quit().catch(() => undefined);
+    await accessEventsClient.quit().catch(() => undefined);
     await dbHandle.close().catch(() => undefined);
   }
 

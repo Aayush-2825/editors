@@ -250,7 +250,7 @@ describe("changes are picked up", () => {
       amountCents: 100,
       note: "test",
     });
-    expect(await remove("d-3")).toMatchObject({ reason: "state" });
+    expect(await remove("d-3")).toMatchObject({ reason: "state", code: "LEDGER_ENTRIES_EXIST" });
   });
 
   it("reloads a stale actor: lost assignments and removed members (§5.8)", async () => {

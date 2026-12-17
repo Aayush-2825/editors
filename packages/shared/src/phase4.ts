@@ -162,18 +162,6 @@ export function canViewPayouts(role: WorkspaceRole | null): boolean {
   );
 }
 
-export function canManagePayouts(role: WorkspaceRole | null): boolean {
-  return role === "agency_owner";
-}
-
-export function canSendEditorTip(role: WorkspaceRole | null): boolean {
-  return role === "agency_owner";
-}
-
-export function canRequestPayout(role: WorkspaceRole | null): boolean {
-  return role === "editor";
-}
-
 export const upsertCompensationProfileSchema = z.object({
   rateMode: payoutRateModeSchema.default("per_deliverable"),
   rateCents: z.number().int().min(0).max(100_000_000),
@@ -197,6 +185,14 @@ export const createLedgerAdjustmentSchema = z.object({
 export type CreateLedgerAdjustmentInput = z.infer<
   typeof createLedgerAdjustmentSchema
 >;
+
+/** `PUT .../deliverables/:deliverableId/payable-editor` (A8, D6): who the deliverable's earning goes to. */
+export const setPayableEditorSchema = z.object({
+  userId: z.string().trim().min(1).nullable(),
+  expectedRowVersion: z.number().int().min(0),
+});
+
+export type SetPayableEditorInput = z.infer<typeof setPayableEditorSchema>;
 
 export const createPayoutRequestSchema = z.object({
   amountCents: z.number().int().positive().max(100_000_000),

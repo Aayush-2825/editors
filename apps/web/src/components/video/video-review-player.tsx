@@ -38,7 +38,7 @@ import {
 } from "@repo/ui";
 import type {
   VideoAnnotationRow,
-  VideoApprovalRow,
+  OpenReviewRequest,
   VideoCommentRow,
   VideoVersionRow,
 } from "@/lib/api-client";
@@ -64,7 +64,8 @@ export interface VideoReviewPlayerProps {
   versions?: Array<Pick<VideoVersionRow, "id" | "versionNumber">>;
   comments: VideoCommentRow[];
   annotations: VideoAnnotationRow[];
-  approvals: VideoApprovalRow[];
+  /** The open review request, for staff; clients and guests pass `null`. */
+  openRequest: OpenReviewRequest | null;
   canComment?: boolean;
   canApprove?: boolean;
   canDownload?: boolean;
@@ -102,7 +103,7 @@ export function VideoReviewPlayer({
   versions = [],
   comments,
   annotations,
-  approvals,
+  openRequest,
   canComment = true,
   canApprove = true,
   canDownload = false,
@@ -477,9 +478,10 @@ export function VideoReviewPlayer({
               <span className="text-sm font-medium text-foreground">
                 Review decision
               </span>
-              {approvals[0] ? (
+              {openRequest ? (
                 <span className="text-xs text-muted-foreground">
-                  Latest: {approvals[0].decision.replace(/_/g, " ")}
+                  {openRequest.stage === "client" ? "Client" : "Internal"} review open ·{" "}
+                  {openRequest.reviewers.filter((seat) => seat.state === "pending").length} waiting
                 </span>
               ) : null}
             </div>
@@ -493,7 +495,7 @@ export function VideoReviewPlayer({
                 Approve cut
               </Button>
             </div>
-            <p className="text-xs text-muted-foreground">Review is being rebuilt</p>
+            <p className="text-xs text-muted-foreground">Deciding from this screen is coming soon.</p>
           </div>
         ) : null}
 

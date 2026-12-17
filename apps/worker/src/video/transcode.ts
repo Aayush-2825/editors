@@ -3,14 +3,58 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { assertAllowedMedia, decideFrameRate } from "./media-policy.js";
+
 const execFileAsync = promisify(execFile);
+
+/** Inputs are local files only: a crafted playlist or concat input cannot make FFmpeg fetch a URL (§9.3). */
+const INPUT_GUARD = ["-protocol_whitelist", "file,pipe"] as const;
+
+/** ffprobe only reads headers; a file that needs longer is not one we want. */
+export const FFPROBE_TIMEOUT_MS = 30_000;
+const MIN_FFMPEG_TIMEOUT_MS = 120_000;
+const MAX_FFMPEG_TIMEOUT_MS = 2 * 60 * 60 * 1000;
+
+/** §9.3: 4x the media duration, at least 2 minutes, at most 2 hours. */
+export function ffmpegTimeoutMs(durationMs: number): number {
+  return Math.min(MAX_FFMPEG_TIMEOUT_MS, Math.max(MIN_FFMPEG_TIMEOUT_MS, Math.round(durationMs) * 4));
+}
+
+/** JPEG cannot be taller or wider than this. */
+export const MAX_SPRITE_PIXELS = 65_535;
+const THUMB_WIDTH = 160;
+const THUMB_HEIGHT = 90;
+const SPRITE_COLUMNS = 5;
+const BASE_SPRITE_INTERVAL_SEC = 2;
+
+/** The sprite sheet grid. A long video gets a longer interval so the sheet stays within JPEG's limit. */
+export function spriteLayout(durationMs: number) {
+  const totalSec = Math.max(1, Math.ceil(durationMs / 1000));
+  const maxRows = Math.floor(MAX_SPRITE_PIXELS / THUMB_HEIGHT) - 1;
+  const maxThumbs = maxRows * SPRITE_COLUMNS;
+  const intervalSec = Math.max(BASE_SPRITE_INTERVAL_SEC, Math.ceil(totalSec / maxThumbs));
+  const thumbCount = Math.max(1, Math.ceil(totalSec / intervalSec));
+  const cols = Math.min(SPRITE_COLUMNS, thumbCount);
+  const rows = Math.max(1, Math.ceil(thumbCount / cols));
+  return { totalSec, intervalSec, thumbCount, cols, rows };
+}
+
+/** One video stream only: audio, subtitles and data are never decoded for a still or a sprite. */
+const VIDEO_ONLY = ["-map", "0:v:0", "-an", "-sn", "-dn"] as const;
 
 export interface VideoMetadata {
   durationMs: number;
-  /** Rounded rate, for encoder settings only; `fpsNum/fpsDen` is what is stored. */
+  /** Rounded proxy rate, for encoder settings only. */
   fps: number;
+  /** Source timing, stored as probed (a VFR source is snapped to a standard rate). */
   fpsNum: number;
   fpsDen: number;
+  /** The constant rate the proxy is encoded at: the source rate, never above 60 fps. */
+  proxyFpsNum: number;
+  proxyFpsDen: number;
+  vfr: boolean;
+  /** FFmpeg demuxer chosen from the probed container; forced with `-f` on every input. */
+  demuxer: string;
   width: number;
   height: number;
   hasAudio: boolean;
@@ -23,19 +67,11 @@ export interface TranscodeOutputs {
   files: Array<{ localPath: string; relativeKey: string; contentType: string }>;
 }
 
-/** ffprobe rates are `num/den` (e.g. `30000/1001`); unusable values fall back to 24/1. */
-export function parseFrameRate(raw: string | undefined): { num: number; den: number } {
-  const [num, den = 1] = (raw ?? "").split("/").map(Number);
-  if (Number.isInteger(num) && Number.isInteger(den) && num! > 0 && den > 0) {
-    return { num: num!, den };
-  }
-  return { num: 24, den: 1 };
-}
-
 export async function probeVideoMetadata(
   inputPath: string,
 ): Promise<VideoMetadata> {
   const { stdout } = await execFileAsync("ffprobe", [
+    ...INPUT_GUARD,
     "-v",
     "quiet",
     "-print_format",
@@ -43,12 +79,13 @@ export async function probeVideoMetadata(
     "-show_format",
     "-show_streams",
     inputPath,
-  ]);
+  ], { timeout: FFPROBE_TIMEOUT_MS, maxBuffer: 10 * 1024 * 1024 });
 
   const parsed = JSON.parse(stdout) as {
-    format?: { duration?: string };
+    format?: { duration?: string; format_name?: string };
     streams?: Array<{
       codec_type?: string;
+      codec_name?: string;
       width?: number;
       height?: number;
       r_frame_rate?: string;
@@ -59,15 +96,27 @@ export async function probeVideoMetadata(
   const videoStream = parsed.streams?.find((s) => s.codec_type === "video");
   const audioStream = parsed.streams?.find((s) => s.codec_type === "audio");
   const durationSec = Number(parsed.format?.duration ?? 0);
-  const rate = parseFrameRate(videoStream?.avg_frame_rate ?? videoStream?.r_frame_rate);
+  const demuxer = assertAllowedMedia({
+    formatName: parsed.format?.format_name,
+    videoCodec: videoStream?.codec_name,
+    audioCodec: audioStream?.codec_name,
+  });
+  const rate = decideFrameRate({
+    rFrameRate: videoStream?.r_frame_rate,
+    avgFrameRate: videoStream?.avg_frame_rate,
+  });
 
   return {
     durationMs: Number.isFinite(durationSec)
       ? Math.max(0, Math.round(durationSec * 1000))
       : 0,
-    fps: Math.max(1, Math.round(rate.num / rate.den)),
-    fpsNum: rate.num,
-    fpsDen: rate.den,
+    fps: Math.max(1, Math.round(rate.proxy.num / rate.proxy.den)),
+    fpsNum: rate.source.num,
+    fpsDen: rate.source.den,
+    proxyFpsNum: rate.proxy.num,
+    proxyFpsDen: rate.proxy.den,
+    vfr: rate.vfr,
+    demuxer,
     width: videoStream?.width ?? 1920,
     height: videoStream?.height ?? 1080,
     hasAudio: Boolean(audioStream),
@@ -135,6 +184,7 @@ export async function transcodeToHlsAndAssets(
 ): Promise<TranscodeOutputs> {
   await mkdir(outDir, { recursive: true });
 
+  const timeout = ffmpegTimeoutMs(metadata.durationMs);
   const profiles = LADDER.filter((p) => p.height <= metadata.height);
   const activeProfiles =
     profiles.length > 0 ? profiles : [LADDER[LADDER.length - 1]!];
@@ -149,10 +199,20 @@ export async function transcodeToHlsAndAssets(
 
     const args = [
       "-y",
+      ...INPUT_GUARD,
+      "-f",
+      metadata.demuxer,
       "-i",
       inputPath,
+      "-map",
+      "0:v:0",
+      ...(metadata.hasAudio ? ["-map", "0:a:0"] : []),
       "-vf",
       `scale=-2:'min(${profile.height},ih)'`,
+      "-fps_mode",
+      "cfr",
+      "-r",
+      `${metadata.proxyFpsNum}/${metadata.proxyFpsDen}`,
       "-c:v",
       "libx264",
       "-preset",
@@ -176,6 +236,8 @@ export async function transcodeToHlsAndAssets(
       ...(metadata.hasAudio
         ? ["-c:a", "aac", "-b:a", "128k", "-ac", "2"]
         : ["-an"]),
+      "-sn",
+      "-dn",
       "-f",
       "hls",
       "-hls_time",
@@ -187,7 +249,7 @@ export async function transcodeToHlsAndAssets(
       playlistPath,
     ];
 
-    await execFileAsync("ffmpeg", args, { maxBuffer: 10 * 1024 * 1024 });
+    await execFileAsync("ffmpeg", args, { maxBuffer: 10 * 1024 * 1024, timeout });
 
     const scaledWidth = Math.max(
       2,
@@ -207,36 +269,40 @@ export async function transcodeToHlsAndAssets(
   const posterSeek = metadata.durationMs >= 2000 ? "1" : "0";
   await execFileAsync("ffmpeg", [
     "-y",
+    ...INPUT_GUARD,
     "-ss",
     posterSeek,
+    "-f",
+    metadata.demuxer,
     "-i",
     inputPath,
+    ...VIDEO_ONLY,
     "-vframes",
     "1",
     "-q:v",
     "3",
     posterPath,
-  ]);
+  ], { timeout, maxBuffer: 10 * 1024 * 1024 });
 
   const spritePath = path.join(outDir, "sprite.jpg");
-  const intervalSec = 2;
-  const totalSec = Math.max(1, Math.ceil(metadata.durationMs / 1000));
-  const thumbCount = Math.max(1, Math.ceil(totalSec / intervalSec));
-  const cols = Math.min(5, thumbCount);
-  const rows = Math.max(1, Math.ceil(thumbCount / cols));
+  const { totalSec, intervalSec, thumbCount, cols, rows } = spriteLayout(metadata.durationMs);
 
   await execFileAsync("ffmpeg", [
     "-y",
+    ...INPUT_GUARD,
+    "-f",
+    metadata.demuxer,
     "-i",
     inputPath,
+    ...VIDEO_ONLY,
     "-vf",
-    `fps=1/${intervalSec},scale=160:90,tile=${cols}x${rows}`,
+    `fps=1/${intervalSec},scale=${THUMB_WIDTH}:${THUMB_HEIGHT},tile=${cols}x${rows}`,
     "-frames:v",
     "1",
     "-q:v",
     "5",
     spritePath,
-  ]);
+  ], { timeout, maxBuffer: 10 * 1024 * 1024 });
 
   const vttLines: string[] = ["WEBVTT", ""];
   for (let i = 0; i < thumbCount; i++) {
@@ -246,7 +312,7 @@ export async function transcodeToHlsAndAssets(
     const row = Math.floor(i / cols);
     vttLines.push(
       `${formatVttTime(start)} --> ${formatVttTime(end)}`,
-      `sprite.jpg#xywh=${col * 160},${row * 90},160,90`,
+      `sprite.jpg#xywh=${col * THUMB_WIDTH},${row * THUMB_HEIGHT},${THUMB_WIDTH},${THUMB_HEIGHT}`,
       "",
     );
   }

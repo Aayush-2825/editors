@@ -96,13 +96,14 @@ describe("runtime grants", () => {
     }
   });
 
-  it("still cascades a workspace deletion into append-only history", async () => {
+  it("cascades a workspace deletion into review history, but never into the ledger", async () => {
     const [user, workspace, project, deliverable, version, request, reviewer] = Array.from(
       { length: 7 },
       () => randomUUID(),
     );
-    await asRuntime(`
-      INSERT INTO users (id, name, email) VALUES ('${user}', 'Maya Okafor', 'maya@starship.test');
+    const history = (withLedger: boolean) => `
+      INSERT INTO users (id, name, email) VALUES ('${user}', 'Maya Okafor', 'maya-${workspace}@starship.test')
+        ON CONFLICT DO NOTHING;
       INSERT INTO workspaces (id, name, slug) VALUES ('${workspace}', 'Starship Studio', 'starship');
       INSERT INTO projects (id, workspace_id, name) VALUES ('${project}', '${workspace}', 'Spring Launch');
       INSERT INTO deliverables (id, workspace_id, project_id, name)
@@ -115,8 +116,41 @@ describe("runtime grants", () => {
         VALUES ('${reviewer}', '${workspace}', '${request}', '${user}');
       INSERT INTO review_decisions (id, workspace_id, request_id, reviewer_id, decision, decided_by_kind, decided_by_id)
         VALUES ('${randomUUID()}', '${workspace}', '${request}', '${reviewer}', 'approve', 'member', '${user}');
-      INSERT INTO editor_ledger_entries (id, workspace_id, editor_user_id, entry_type, amount_cents, note)
-        VALUES ('${randomUUID()}', '${workspace}', '${user}', 'tip', 500, 'Launch bonus');
+      INSERT INTO audit_logs (id, workspace_id, action, target_type, target_id)
+        VALUES ('${randomUUID()}', '${workspace}', 'workspace.created', 'workspace', '${workspace}');
+      ${
+        withLedger
+          ? `INSERT INTO editor_ledger_entries (id, workspace_id, editor_user_id, entry_type, amount_cents, note)
+               VALUES ('${randomUUID()}', '${workspace}', '${user}', 'tip', 500, 'Launch bonus');`
+          : ""
+      }`;
+
+    // Invariant 14 (A8): the ledger keeps the workspace, so the deletion fails.
+    await asRuntime(history(true));
+    await expect(asRuntime(`DELETE FROM workspaces WHERE id = '${workspace}'`)).rejects.toMatchObject({ code: "23503" });
+    const { rows: kept } = await asRuntime(`SELECT count(*)::int AS entries FROM editor_ledger_entries WHERE workspace_id = '${workspace}'`);
+    expect(kept).toEqual([{ entries: 1 }]);
+  });
+
+  it("cascades a workspace without ledger rows into its review history", async () => {
+    const [user, workspace, project, deliverable, version, request, reviewer] = Array.from(
+      { length: 7 },
+      () => randomUUID(),
+    );
+    await asRuntime(`
+      INSERT INTO users (id, name, email) VALUES ('${user}', 'Maya Okafor', 'maya2@starship.test');
+      INSERT INTO workspaces (id, name, slug) VALUES ('${workspace}', 'Starship Studio', 'starship-two');
+      INSERT INTO projects (id, workspace_id, name) VALUES ('${project}', '${workspace}', 'Spring Launch');
+      INSERT INTO deliverables (id, workspace_id, project_id, name)
+        VALUES ('${deliverable}', '${workspace}', '${project}', 'Hero film 60s');
+      INSERT INTO versions (id, workspace_id, deliverable_id, version_number, original_key, uploaded_by)
+        VALUES ('${version}', '${workspace}', '${deliverable}', 1, 'hero.mp4', '${user}');
+      INSERT INTO review_requests (id, workspace_id, project_id, deliverable_id, version_id, stage, status_before, requested_by)
+        VALUES ('${request}', '${workspace}', '${project}', '${deliverable}', '${version}', 'internal', 'draft', '${user}');
+      INSERT INTO review_request_reviewers (id, workspace_id, request_id, user_id)
+        VALUES ('${reviewer}', '${workspace}', '${request}', '${user}');
+      INSERT INTO review_decisions (id, workspace_id, request_id, reviewer_id, decision, decided_by_kind, decided_by_id)
+        VALUES ('${randomUUID()}', '${workspace}', '${request}', '${reviewer}', 'approve', 'member', '${user}');
       INSERT INTO audit_logs (id, workspace_id, action, target_type, target_id)
         VALUES ('${randomUUID()}', '${workspace}', 'workspace.created', 'workspace', '${workspace}');
     `);
@@ -124,12 +158,11 @@ describe("runtime grants", () => {
     await asRuntime(`DELETE FROM workspaces WHERE id = '${workspace}'`);
 
     const { rows } = await asRuntime(`
-      SELECT (SELECT count(*)::int FROM review_decisions) AS decisions,
-             (SELECT count(*)::int FROM editor_ledger_entries) AS entries,
-             (SELECT count(*)::int FROM audit_logs WHERE workspace_id IS NULL) AS audit_rows
+      SELECT (SELECT count(*)::int FROM review_decisions WHERE request_id = '${request}') AS decisions,
+             (SELECT count(*)::int FROM audit_logs WHERE workspace_id IS NULL AND target_id = '${workspace}') AS audit_rows
     `);
     // The audit trail outlives its workspace.
-    expect(rows).toEqual([{ decisions: 0, entries: 0, audit_rows: 1 }]);
+    expect(rows).toEqual([{ decisions: 0, audit_rows: 1 }]);
   });
 });
 
