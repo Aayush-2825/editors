@@ -12,7 +12,7 @@
     "db:seed": "turbo run build --filter=@repo/api... --output-logs=errors-only && pnpm --filter @repo/api seed",
     "db:seed:admin": "pnpm --filter @repo/api seed:admin",
     "dev": "node scripts/dev.mjs",
-    "events:replay": "turbo run build --filter=@repo/worker... --output-logs=errors-only && pnpm --filter @repo/worker events:replay --",
+    "events:replay": "turbo run build --filter=@repo/worker... --output-logs=errors-only && pnpm --filter @repo/worker events:replay",
     "lint": "turbo run lint",
     "storage:purge-orphans": "turbo run build --filter=@repo/api... --output-logs=errors-only && pnpm --filter @repo/api purge-orphans",
     "test": "turbo run test"

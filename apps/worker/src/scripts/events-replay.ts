@@ -46,7 +46,8 @@ const USAGE =
 
 export function parseReplayArgs(argv: readonly string[]): ReplayArgs {
   const { values } = parseArgs({
-    args: [...argv],
+    // `pnpm events:replay -- --consumer x` forwards the separator; it is not an argument.
+    args: argv[0] === "--" ? argv.slice(1) : [...argv],
     options: {
       consumer: { type: "string" },
       from: { type: "string" },

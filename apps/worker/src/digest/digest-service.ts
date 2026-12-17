@@ -12,6 +12,7 @@ import {
   type Database,
 } from "@repo/db";
 import { listWorkspaceIds } from "@repo/db/lookups";
+import { isWithinQuietHours } from "@repo/shared";
 
 export const DIGEST_QUEUE_NAME = "notification-digests" as const;
 
@@ -32,20 +33,6 @@ export interface DigestRecipient {
   workspaceName: string;
   lines: DigestLine[];
 }
-
-const isWithinQuietHours = (
-  quietHoursStart: number | null,
-  quietHoursEnd: number | null,
-  now: Date,
-): boolean => {
-  if (quietHoursStart === null || quietHoursEnd === null) return false;
-  if (quietHoursStart === quietHoursEnd) return false;
-  const hour = now.getUTCHours();
-  if (quietHoursStart < quietHoursEnd) {
-    return hour >= quietHoursStart && hour < quietHoursEnd;
-  }
-  return hour >= quietHoursStart || hour < quietHoursEnd;
-};
 
 const escapeHtml = (value: string): string =>
   value.replace(

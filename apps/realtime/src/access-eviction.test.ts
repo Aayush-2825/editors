@@ -86,7 +86,7 @@ const disconnected = (socket: ClientSocket) =>
 const publish = (event: Omit<AccessChangedEvent, "workspaceId">) =>
   publisher.publish(REALTIME_ACCESS_CHANNEL, JSON.stringify({ workspaceId: WS, ...event }));
 const settle = (ms = 300) => new Promise((resolve) => setTimeout(resolve, ms));
-/** The distinct sockets in a room, across both nodes (de-duplicated: the adapter may report a node's sockets twice). */
+/** The distinct sockets in a room, across both nodes (de-duplicated defensively; the doubled counts seen in CI came from tsc compiling this test into dist/, fixed by building with tsconfig.build.json). */
 const inRoom = async (room: string) => new Set((await nodes[0]!.io.in(room).fetchSockets()).map((socket) => socket.id)).size;
 
 beforeAll(async () => {
