@@ -13,9 +13,10 @@
  *   email and IP, with a 30 per hour per-email ceiling across IPs.
  *
  * Counters are fixed windows in Redis (memory without Redis). Emails are hashed
- * so raw addresses never sit in Redis. If Redis fails the request goes through
- * (as the global limiter does, `skipOnError`): an outage must not lock
- * everyone out of signing in.
+ * so raw addresses never sit in Redis. If a count fails or takes longer than
+ * `COUNTER_TIMEOUT_MS`, the request is refused with 503
+ * AUTH_TEMPORARILY_UNAVAILABLE (fail closed, A9 review K): the limit is never
+ * skipped.
  */
 import { createHash } from "node:crypto";
 import type { FastifyRequest } from "fastify";
@@ -111,6 +112,33 @@ export function rateLimited(retryAfterSeconds: number): ApiHttpError {
   return new ApiHttpError(429, "RATE_LIMITED", RATE_LIMITED_MESSAGE, {
     "Retry-After": String(Math.max(1, Math.ceil(retryAfterSeconds))),
   });
+}
+
+export const AUTH_UNAVAILABLE_MESSAGE = "Sign-in is briefly unavailable. Try again in a minute.";
+
+/**
+ * The answer when the limiter cannot count (A9 review K): fail closed. An auth
+ * request whose limit cannot be checked is refused, never let through.
+ */
+export function authUnavailable(): ApiHttpError {
+  return new ApiHttpError(503, "AUTH_TEMPORARILY_UNAVAILABLE", AUTH_UNAVAILABLE_MESSAGE, { "Retry-After": "30" });
+}
+
+/**
+ * How long a count may take. The production Redis client queues commands
+ * while disconnected rather than failing them, so without this a Redis outage
+ * would hang every auth request instead of refusing it.
+ */
+export const COUNTER_TIMEOUT_MS = 1_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`rate-limit counter timed out after ${ms} ms`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 export interface Counter {
@@ -224,10 +252,10 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
     if (!options.enabled) return;
     let result: { count: number; ttlMs: number };
     try {
-      result = await counter.hit(`rl:${key}`, limit.windowMs);
+      result = await withTimeout(counter.hit(`rl:${key}`, limit.windowMs), COUNTER_TIMEOUT_MS);
     } catch (err) {
-      log(`[rate-limit] counter unavailable, request allowed: ${err instanceof Error ? err.message : String(err)}`);
-      return;
+      log(`[rate-limit] counter unavailable, request refused (503): ${err instanceof Error ? err.message : String(err)}`);
+      throw authUnavailable();
     }
     if (result.count > limit.max) throw rateLimited(result.ttlMs / 1000);
   };
