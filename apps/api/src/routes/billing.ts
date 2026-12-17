@@ -2,9 +2,15 @@ import type { AppAuth } from "@repo/auth";
 import { actorUserId, toPerm } from "@repo/authz";
 import { verifyBillingWebhook } from "@repo/billing";
 import {
+  and,
+  billingWebhookEvents,
   desc,
   eq,
+  generateId,
+  gt,
+  inArray,
   mergePlanConfig,
+  not,
   storageUsageSnapshots,
   versions as versionsTable,
   workspaceInvoices,
@@ -14,7 +20,6 @@ import {
   createRepository,
   type ScopedRepository,
 } from "@repo/db";
-import { findBillingWebhookEvent, recordBillingWebhookEvent } from "@repo/db/lookups";
 import {
   BILLING_PROVIDERS,
   billingWebhookSchema,
@@ -251,16 +256,15 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
       },
     );
 
-    // The webhook signs its raw bytes, so this route keeps them: its own JSON
-    // parser (encapsulated here) records the body text before parsing it.
+    // The webhook signs its raw bytes, so this route keeps them as text: its
+    // own parser (encapsulated here) does not parse JSON at all. The body is
+    // parsed only once the signature over those bytes has passed.
     await app.register(async (plain) => {
       const webhooks = plain.withTypeProvider<ZodTypeProvider>();
-      const defaultJson = webhooks.getDefaultJsonParser("error", "error");
       webhooks.removeContentTypeParser("application/json");
       webhooks.addContentTypeParser("application/json", { parseAs: "string" }, (request, body, done) => {
-        const text = String(body);
-        rawBodies.set(request, text);
-        defaultJson(request, text, done);
+        rawBodies.set(request, String(body));
+        done(null, undefined);
       });
       webhooks.post(
         "/api/v1/webhooks/billing/:provider",
@@ -271,8 +275,8 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
             }),
             body: billingWebhookSchema,
           },
-          // Before body validation: an unsigned delivery learns nothing, not even
-          // whether its body would have parsed. No secret configured refuses all.
+          // Before parsing and validation: an unsigned delivery learns nothing,
+          // not even whether its body is JSON. No secret configured refuses all.
           preValidation: async (request) => {
             const header = (name: string) => {
               const value = request.headers[name];
@@ -285,36 +289,106 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
               timestamp: header("x-billing-timestamp"),
             });
             if (!valid) throw new ApiHttpError(401, "INVALID_SIGNATURE", "Webhook signature invalid.");
+            try {
+              request.body = JSON.parse(rawBodies.get(request) ?? "") as typeof request.body;
+            } catch {
+              throw new ApiHttpError(400, "INVALID_JSON", "The webhook body is not valid JSON.");
+            }
           },
         },
         async (request) => {
 
-          const { eventId, eventType, workspaceId, invoiceId, amountCents, currency } = request.body;
-          // The delivery log is checked across workspaces; everything else stays
-          // inside the workspace the event names.
-          const repo = repository.systemScope(workspaceId, "billing webhook");
-          if (await findBillingWebhookEvent(deps.db, eventId)) {
-            return { ok: true, deduplicated: true };
+          const { eventId, eventType, workspaceId, invoiceId, amountCents, currency, occurredAt } = request.body;
+          const provider = request.params.provider as BillingProviderName;
+          const overageToggle =
+            eventType === "subscription.overage_enabled" || eventType === "subscription.overage_disabled";
+          if (eventType === "invoice.paid" && (!invoiceId || amountCents === undefined || !currency)) {
+            throw new ApiHttpError(
+              400,
+              "INVALID_PAYMENT_EVENT",
+              "A payment event needs invoiceId, amountCents and currency.",
+            );
           }
-          const [ws] = await repo
-            .select({ id: workspaces.id })
-            .from(workspaces)
-            .where(eq(workspaces.id, workspaceId))
-            .limit(1);
-          if (!ws) return { ok: true, deduplicated: false };
+          if (overageToggle && !occurredAt) {
+            throw new ApiHttpError(400, "INVALID_SUBSCRIPTION_EVENT", "A subscription event needs occurredAt.");
+          }
 
-          // A rejected or failed delivery is not logged, so the provider can retry
-          // it; every change below is safe to repeat.
-          let applied = true;
-          if (eventType === "invoice.paid") {
-            if (!invoiceId || amountCents === undefined || !currency) {
-              throw new ApiHttpError(
-                400,
-                "INVALID_PAYMENT_EVENT",
-                "A payment event needs invoiceId, amountCents and currency.",
-              );
+          // One transaction: the event id is claimed first (ON CONFLICT DO
+          // NOTHING), then the change is made. A concurrent duplicate waits on
+          // the claim and then does nothing; a delivery that fails rolls the
+          // claim back, so the provider can retry it.
+          const repo = repository.systemScope(workspaceId, "billing webhook");
+          const outcome = await repo.transaction(async (tx) => {
+            // Lock order (§6.6): the workspace row first.
+            const [ws] = await tx
+              .select({ id: workspaces.id })
+              .from(workspaces)
+              .where(eq(workspaces.id, workspaceId))
+              .for("update");
+            if (!ws) return { kind: "no_workspace" as const };
+            const [claim] = await tx
+              .insert(billingWebhookEvents)
+              .values({
+                id: generateId(),
+                provider,
+                eventId,
+                eventType,
+                payload: request.body as unknown as Record<string, unknown>,
+                occurredAt: occurredAt ? new Date(occurredAt) : null,
+              })
+              .onConflictDoNothing({ target: [billingWebhookEvents.provider, billingWebhookEvents.eventId] })
+              .returning({ id: billingWebhookEvents.id });
+            if (!claim) return { kind: "duplicate" as const };
+
+            if (eventType === "invoice.paid") {
+              const result = await confirmPayment(tx, {
+                eventId,
+                invoiceId: invoiceId!,
+                amountCents: amountCents!,
+                currency: currency!,
+              });
+              return { kind: "paid" as const, result };
             }
-            const result = await confirmPayment(repo, { eventId, invoiceId, amountCents, currency });
+            if (eventType === "invoice.payment_failed" && invoiceId) {
+              const [invoice] = await tx
+                .select({ id: workspaceInvoices.id })
+                .from(workspaceInvoices)
+                .where(eq(workspaceInvoices.id, invoiceId))
+                .limit(1);
+              if (!invoice) throw new ApiHttpError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
+              return { kind: "failed" as const, applied: await failPayment(tx, eventId, invoiceId) };
+            }
+            if (overageToggle) {
+              // Toggles can arrive out of order: one older than a toggle
+              // already recorded for this workspace changes nothing. The
+              // workspace lock above makes toggles take turns.
+              const [newer] = await tx
+                .select({ id: billingWebhookEvents.id })
+                .from(billingWebhookEvents)
+                .where(
+                  and(
+                    inArray(billingWebhookEvents.eventType, [
+                      "subscription.overage_enabled",
+                      "subscription.overage_disabled",
+                    ]),
+                    gt(billingWebhookEvents.occurredAt, new Date(occurredAt!)),
+                    not(eq(billingWebhookEvents.id, claim.id)),
+                  ),
+                )
+                .limit(1);
+              if (newer) return { kind: "other" as const, applied: false };
+              await mergePlanConfig(tx, { overageEnabled: eventType === "subscription.overage_enabled" });
+            }
+            return { kind: "other" as const, applied: true };
+          });
+
+          if (outcome.kind === "no_workspace") return { ok: true, deduplicated: false };
+          if (outcome.kind === "duplicate") return { ok: true, deduplicated: true };
+
+          // Notifications only once the change has committed.
+          let applied = true;
+          if (outcome.kind === "paid") {
+            const { result } = outcome;
             applied = result.outcome === "paid";
             if (result.outcome === "paid") {
               await notifyWorkspaceOwners(workspaceId, {
@@ -338,14 +412,8 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
                 });
               }
             }
-          } else if (eventType === "invoice.payment_failed" && invoiceId) {
-            const [invoice] = await repo
-              .select({ id: workspaceInvoices.id })
-              .from(workspaceInvoices)
-              .where(eq(workspaceInvoices.id, invoiceId))
-              .limit(1);
-            if (!invoice) throw new ApiHttpError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
-            applied = await failPayment(repo, eventId, invoiceId);
+          } else if (outcome.kind === "failed") {
+            applied = outcome.applied;
             if (applied) {
               await notifyWorkspaceOwners(workspaceId, {
                 type: "payment_overdue",
@@ -355,19 +423,9 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
                 dedupeKey: `billing-failed:${eventId}`,
               });
             }
-          } else if (eventType === "subscription.overage_enabled") {
-            await mergePlanConfig(repo, { overageEnabled: true });
-          } else if (eventType === "subscription.overage_disabled") {
-            await mergePlanConfig(repo, { overageEnabled: false });
+          } else {
+            applied = outcome.applied;
           }
-
-          await recordBillingWebhookEvent(deps.db, {
-            provider: request.params.provider as BillingProviderName,
-            eventId,
-            workspaceId,
-            eventType,
-            payload: request.body as unknown as Record<string, unknown>,
-          });
 
           return { ok: true, deduplicated: false, applied };
         },

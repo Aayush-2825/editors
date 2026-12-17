@@ -83,5 +83,5 @@ Run the automated backup and ephemeral restore verification scripts:
 
 ## 6. Storage Quotas, Metering & 7-Day Grace Period
 - **Thresholds:** `80%` (warning), `100%` (soft limit), `110%` (hard upload block unless `overageEnabled: true`).
-- **Billing Webhooks:** Point Stripe or Razorpay webhooks to `https://api.<ROOT_DOMAIN>/api/v1/webhooks/billing/stripe` (or `/razorpay`). Events are deduplicated in `billing_webhook_events`.
+- **Billing Webhooks:** Point Stripe or Razorpay webhooks to `https://api.<ROOT_DOMAIN>/api/v1/webhooks/billing/stripe` (or `/razorpay`). Each event is claimed in `billing_webhook_events` (unique per provider and event id) in the same transaction that applies it, so a duplicate delivery, even a concurrent one, is a no-op. The body is parsed only after the signature passes. `subscription.overage_enabled` and `subscription.overage_disabled` must carry `occurredAt` (ISO 8601); one older than a toggle already recorded for the workspace changes nothing.
 - **Grace Period:** If an open invoice remains unpaid 7 calendar days past `dueAt`, the workspace automatically transitions to `read_only` (preserving video playback, client review, and share links while pausing mutations) until `invoice.paid` restores `active`.

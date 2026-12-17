@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  findBillingWebhookEvent,
   findInvitationById,
   findNotificationPreferencesByToken,
   findPendingInvitationByEmail,
@@ -9,7 +8,6 @@ import {
   findWorkspaceBySlug,
   listMembershipsForUser,
   listWorkspaceIds,
-  recordBillingWebhookEvent,
   resolveTenantContext,
   sumBilledStorageByWorkspace,
 } from "../src/lookups.js";
@@ -173,19 +171,6 @@ describe("lookups for jobs, collaboration and the platform console", () => {
     expect(await sumBilledStorageByWorkspace(database.handle.db, "b")).toEqual([
       { workspaceId: "b", billedBytes: 7, previewBytes: 0 },
     ]);
-  });
-
-  it("finds a provider delivery only after it is recorded", async () => {
-    const { db } = database.handle;
-    expect(await findBillingWebhookEvent(db, "evt-1")).toBeNull();
-    await recordBillingWebhookEvent(db, {
-      provider: "stripe",
-      eventId: "evt-1",
-      workspaceId: "a",
-      eventType: "invoice.paid",
-      payload: {},
-    });
-    expect(await findBillingWebhookEvent(db, "evt-1")).toEqual({ workspaceId: "a" });
   });
 });
 

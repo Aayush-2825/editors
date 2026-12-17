@@ -6,10 +6,8 @@
  */
 import { isDerivedPreviewKey } from "@repo/shared";
 import { and, asc, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
-import { generateId } from "./helpers.js";
 import { rawDatabase, type Database } from "./handle.js";
 import {
-  billingWebhookEvents,
   invitations,
   notificationPreferences,
   scripts,
@@ -202,30 +200,6 @@ export async function sumBilledStorageByWorkspace(
   for (const r of resources) add(r.workspaceId, r.sizeBytes, false);
   for (const f of files) add(f.workspaceId, f.sizeBytes, false);
   return Array.from(totals, ([id, total]) => ({ workspaceId: id, ...total }));
-}
-
-/** Exempt: provider deliveries are de-duplicated before any workspace is trusted. */
-export async function findBillingWebhookEvent(
-  db: Database,
-  eventId: string,
-): Promise<{ workspaceId: string | null } | null> {
-  const [event] = await rawDatabase(db)
-    .select({ workspaceId: billingWebhookEvents.workspaceId })
-    .from(billingWebhookEvents)
-    .where(eq(billingWebhookEvents.eventId, eventId))
-    .limit(1);
-  return event ?? null;
-}
-
-/** Exempt: the event log is infrastructure, written by the public webhook route. */
-export async function recordBillingWebhookEvent(
-  db: Database,
-  event: Omit<typeof billingWebhookEvents.$inferInsert, "id">,
-): Promise<void> {
-  await rawDatabase(db)
-    .insert(billingWebhookEvents)
-    .values({ id: generateId(), ...event })
-    .onConflictDoNothing();
 }
 
 /** Exempt: the janitor walks every workspace's abandoned upload sessions, then works inside each one. */

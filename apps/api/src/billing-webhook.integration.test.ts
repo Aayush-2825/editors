@@ -3,7 +3,7 @@
  * with a fresh timestamp, and a refused one changes nothing.
  */
 import { signBillingWebhook } from "@repo/billing";
-import { billingWebhookEvents, eq, workspaceInvoices } from "@repo/db/testing";
+import { and, auditLogs, billingWebhookEvents, eq, sql, workspaceInvoices, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, handle, signedWebhook, startHarness, stopHarness, WEBHOOK_SECRET } from "../test/fixtures.js";
 
@@ -142,3 +142,100 @@ describe("accepted deliveries", () => {
     expect(replay.json()).toMatchObject({ deduplicated: true });
   });
 });
+
+describe("the body is parsed only after the signature passes", () => {
+  it("not JSON: 401 when unsigned, 400 INVALID_JSON when signed", async () => {
+    expectRefused(await send("{not json", {}));
+    expectRefused(await send("{not json", { "x-billing-timestamp": "1", "x-billing-signature": "0".repeat(64) }));
+    const ts = String(Math.floor(Date.now() / 1000));
+    const signed = await send("{not json", {
+      "x-billing-timestamp": ts,
+      "x-billing-signature": signBillingWebhook(WEBHOOK_SECRET, ts, "{not json"),
+    });
+    expect(signed.statusCode).toBe(400);
+    expect(signed.json()).toEqual({ code: "INVALID_JSON", message: "The webhook body is not valid JSON." });
+  });
+});
+
+describe("each event is applied once", () => {
+  it("two parallel deliveries of one event: one applies, the other is a no-op", async () => {
+    for (let round = 0; round < 5; round++) {
+      const invoiceId = `webhook-parallel-${round}`;
+      await handle.db.insert(workspaceInvoices).values({
+        id: invoiceId,
+        workspaceId: "a",
+        amountCents: 500,
+        currency: "usd",
+        status: "open",
+        storageGb: 1,
+        dueAt: new Date(Date.now() + 86_400_000),
+      });
+      const quotaBefore = await quota();
+      const event = { ...paid(), invoiceId, amountCents: 500 };
+      const responses = await Promise.all([signedWebhook("manual", event), signedWebhook("manual", event)]);
+      expect(responses.map((r) => r.statusCode)).toEqual([200, 200]);
+      expect(responses.map((r) => (r.json() as { deduplicated: boolean }).deduplicated).sort()).toEqual([false, true]);
+      const events = await handle.db.select().from(billingWebhookEvents).where(eq(billingWebhookEvents.eventId, event.eventId));
+      expect(events).toHaveLength(1);
+      const audits = await handle.db
+        .select()
+        .from(auditLogs)
+        .where(and(eq(auditLogs.action, "billing.invoice_paid"), sql`${auditLogs.metadata}->>'eventId' = ${event.eventId}`));
+      expect(audits).toHaveLength(1);
+      expect((await quota()) - quotaBefore).toBe(1_000_000_000);
+    }
+  });
+
+  it("event ids are unique per provider, not across providers", async () => {
+    const event = { ...paid(), eventType: "subscription.overage_enabled", occurredAt: new Date().toISOString() };
+    const manual = await signedWebhook("manual", event);
+    const stripe = await signedWebhook("stripe", event);
+    expect([manual.json(), stripe.json()]).toMatchObject([{ deduplicated: false }, { deduplicated: false }]);
+    expect((await signedWebhook("stripe", event)).json()).toMatchObject({ deduplicated: true });
+  });
+});
+
+describe("overage toggles apply in event order", () => {
+  const toggle = (enabled: boolean, occurredAt: Date) =>
+    signedWebhook("manual", {
+      eventId: `evt-overage-${++n}`,
+      eventType: enabled ? "subscription.overage_enabled" : "subscription.overage_disabled",
+      workspaceId: "a",
+      occurredAt: occurredAt.toISOString(),
+    });
+
+  it("an older toggle that arrives late changes nothing", async () => {
+    const t = Date.now() + 60_000; // later than any toggle sent above
+    const newer = await toggle(true, new Date(t + 2_000));
+    expect(newer.statusCode).toBe(200);
+    expect(newer.json()).toMatchObject({ deduplicated: false, applied: true });
+    expect(await overage()).toBe(true);
+
+    const late = await toggle(false, new Date(t + 1_000));
+    expect(late.statusCode).toBe(200);
+    expect(late.json()).toMatchObject({ deduplicated: false, applied: false });
+    expect(await overage()).toBe(true);
+
+    const newest = await toggle(false, new Date(t + 3_000));
+    expect(newest.json()).toMatchObject({ applied: true });
+    expect(await overage()).toBe(false);
+  });
+
+  it("a toggle without occurredAt is refused and not recorded", async () => {
+    const eventId = `evt-overage-${++n}`;
+    const response = await signedWebhook("manual", { eventId, eventType: "subscription.overage_enabled", workspaceId: "a" });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({
+      code: "INVALID_SUBSCRIPTION_EVENT",
+      message: "A subscription event needs occurredAt.",
+    });
+    expect(await handle.db.select().from(billingWebhookEvents).where(eq(billingWebhookEvents.eventId, eventId))).toHaveLength(0);
+  });
+});
+
+async function workspaceA() {
+  const [row] = await handle.db.select().from(workspaces).where(eq(workspaces.id, "a"));
+  return row!;
+}
+const quota = async () => Number((await workspaceA()).planConfig.storageQuotaBytes);
+const overage = async () => (await workspaceA()).planConfig.overageEnabled;
