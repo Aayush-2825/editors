@@ -45,6 +45,11 @@ function buildWebHeaders(request: FastifyRequest): Headers {
       headers.set(key, String(value));
     }
   }
+  // Better Auth reads the client IP from these headers (session rows, audit).
+  // Hand it the address Fastify resolved through the trusted proxy hops only,
+  // so a client cannot write its own.
+  headers.delete("x-real-ip");
+  headers.set("x-forwarded-for", request.ip);
   return headers;
 }
 

@@ -197,7 +197,6 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       nodeEnv: "development",
       sendEmail,
       isActiveWorkspaceSlug: workspaceCache.isActive,
-      rateLimitEnabled: false,
     });
 
     app = await buildApiServer({

@@ -104,6 +104,8 @@ const app = await buildApiServer({
   db: dbHandle.db,
   auth,
   redis,
+  authRateLimit: env.authRateLimit,
+  trustProxy: env.trustProxy,
   domainConfig,
   workspaceCache,
   sendEmail: emailQueue.sendEmail,

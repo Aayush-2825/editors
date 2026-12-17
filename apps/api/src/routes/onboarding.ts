@@ -18,6 +18,7 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { ApiHttpError } from "../lib/errors.js";
+import type { RateLimiter } from "../plugins/auth-rate-limit.js";
 import {
   getClientIp,
   getUserAgent,
@@ -27,6 +28,8 @@ import {
 export interface OnboardingRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
+  /** Adds the per-email limit (3 per hour) on top of the route's per-IP one. */
+  limiter?: RateLimiter;
 }
 
 const DUPLICATE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -57,6 +60,8 @@ export function createOnboardingRoutes(
         if (body.website && body.website.trim().length > 0) {
           return reply.status(202).send({ ok: true });
         }
+
+        await deps.limiter?.checkEmail("access-request", body.email, { max: 3, windowMs: 60 * 60_000 });
 
         const since = new Date(Date.now() - DUPLICATE_WINDOW_MS);
         const [duplicate] = await globalRepo

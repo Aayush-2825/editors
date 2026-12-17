@@ -283,7 +283,6 @@ describe("@repo/auth Redis secondaryStorage and dynamic trustedOrigins", () => {
         rootDomain: "studioops.io",
         appDomain: "app.studioops.io",
         nodeEnv: "production",
-        rateLimitEnabled: false,
       });
       const ctx = await prodAuth.$context;
       expect(ctx.options.advanced?.crossSubDomainCookies?.enabled).toBe(false);
@@ -387,7 +386,6 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
     baseURL: "http://localhost:4000",
     appURL: "http://localhost:3000",
     rootDomain: "localhost",
-    rateLimitEnabled: false,
     sendEmail: async (payload) => {
       sentEmails.push(payload);
     },
@@ -492,7 +490,6 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
       baseURL: "http://localhost:4000",
       appURL: "http://localhost:3000",
       rootDomain: "localhost",
-      rateLimitEnabled: false,
       sendEmail: async (payload) => {
         sentEmails.push(payload);
       },
@@ -718,7 +715,6 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
       rootDomain: "studioops.io",
       appDomain: "app.studioops.io",
       nodeEnv: "production",
-      rateLimitEnabled: false,
       sendEmail: async (payload) => {
         sentEmails.push(payload);
       },

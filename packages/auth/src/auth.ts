@@ -64,7 +64,6 @@ export interface CreateAuthOptions {
   nodeEnv?: string;
   sendEmail?: SendAuthEmailFn;
   isActiveWorkspaceSlug?: (slug: string) => Promise<boolean>;
-  rateLimitEnabled?: boolean;
   allowPublicSignUp?: boolean;
   requireEmailVerification?: boolean;
   socialProviders?: AuthSocialProvidersConfig;
@@ -603,21 +602,10 @@ export function createAuth(options: CreateAuthOptions) {
     },
     trustedOrigins: async (request) =>
       resolveTrustedOrigins(request, trustedOriginDeps),
+    // Off: the API's limiter (apps/api `auth-rate-limit.ts`) covers every auth
+    // path, per IP and per email, with one 429 shape (A9).
     rateLimit: {
-      enabled: options.rateLimitEnabled ?? isProd,
-      storage: secondaryStorage ? "secondary-storage" : "memory",
-      window: 10,
-      max: 100,
-      customRules: {
-        "/sign-in/email": { window: 60, max: 10 },
-        "/sign-up/email": { window: 60, max: 5 },
-        "/sign-in/magic-link": { window: 60, max: 5 },
-        "/email-otp/send-verification-otp": { window: 60, max: 5 },
-        "/sign-in/email-otp": { window: 60, max: 10 },
-        "/request-password-reset": { window: 60, max: 5 },
-        "/two-factor/verify-totp": { window: 60, max: 5 },
-        "/two-factor/verify-backup-code": { window: 60, max: 5 },
-      },
+      enabled: false,
     },
     advanced: {
       useSecureCookies,

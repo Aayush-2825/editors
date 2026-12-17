@@ -37,6 +37,8 @@ export function createInvitationRoutes(deps: InvitationRoutesDeps): FastifyPlugi
     app.get(
       "/api/v1/invitations/:invitationId",
       {
+        // A public lookup by secret id or token (A9): 30 per minute per IP.
+        config: { rateLimit: { max: 30, timeWindow: 60_000 } },
         schema: {
           params: z.object({ invitationId: z.string().min(1) }),
         },

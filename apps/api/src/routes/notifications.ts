@@ -205,6 +205,8 @@ export function createNotificationRoutes(
     app.post(
       "/api/v1/notifications/unsubscribe/:token",
       {
+        // A public lookup by secret id or token (A9): 30 per minute per IP.
+        config: { rateLimit: { max: 30, timeWindow: 60_000 } },
         schema: {
           params: z.object({ token: z.string().min(1) }),
         },

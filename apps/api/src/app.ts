@@ -23,6 +23,7 @@ import { isAllowedCorsOrigin, type DomainConfig } from "./lib/domain.js";
 import { ApiHttpError } from "./lib/errors.js";
 import { DomainError, domainErrorBody } from "./lib/domain-errors.js";
 import { AuthzDeniedError } from "./middleware/authz.js";
+import { createRateLimiter, rateLimited, type RateLimiter } from "./plugins/auth-rate-limit.js";
 import {
   registerBetterAuthRoutes,
   type BetterAuthHandlerLike,
@@ -72,6 +73,14 @@ export interface BuildApiServerDeps {
   rateLimitMax?: number;
   rateLimitWindowMs?: number;
   allowPublicSignUp?: boolean;
+  /**
+   * The A9 auth limiter (per IP and per email on every flow that sends mail or
+   * checks a secret). `index.ts` turns it on from `AUTH_RATE_LIMIT`; test
+   * servers leave it off unless a suite is about it.
+   */
+  authRateLimit?: boolean;
+  /** Proxy hops whose `X-Forwarded-For` is believed (Fastify `trustProxy`). Default: loopback only. */
+  trustProxy?: string;
   authMethods?: AuthMethodsSummary;
   logger?: boolean;
   storage?: StorageClient;
@@ -95,7 +104,7 @@ export async function buildApiServer(
   deps: BuildApiServerDeps,
 ): Promise<FastifyInstance> {
   const app = Fastify({
-    trustProxy: true,
+    trustProxy: deps.trustProxy ?? "loopback",
     logger: deps.logger ?? false,
   });
 
@@ -147,6 +156,14 @@ export async function buildApiServer(
     timeWindow: deps.rateLimitWindowMs ?? 60_000,
     skipOnError: true,
     ...(deps.redis ? { redis: deps.redis } : {}),
+    // Every limiter answers the same 429 (`RATE_LIMITED` + `Retry-After`).
+    errorResponseBuilder: (_request, context) => rateLimited(context.ttl / 1000),
+  });
+
+  const limiter: RateLimiter = createRateLimiter({
+    enabled: deps.authRateLimit ?? false,
+    ...(deps.redis ? { redis: deps.redis } : {}),
+    log: (message) => app.log.warn(message),
   });
 
   app.setErrorHandler((error, _request, reply) => {
@@ -227,6 +244,7 @@ export async function buildApiServer(
     auth: deps.auth,
     basePath: "/api/auth",
     onBeforeAuthRequest: async (request, reply) => {
+      await limiter.checkAuthRequest(request);
       if (
         !deps.allowPublicSignUp &&
         request.method === "POST" &&
@@ -425,6 +443,7 @@ export async function buildApiServer(
     createOnboardingRoutes({
       db: deps.db,
       auth: deps.auth,
+      limiter,
     }),
   );
 
