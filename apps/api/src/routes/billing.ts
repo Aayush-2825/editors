@@ -319,12 +319,14 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
           // claim back, so the provider can retry it.
           const repo = repository.systemScope(workspaceId, "billing webhook");
           const outcome = await repo.transaction(async (tx) => {
-            // Lock order (§6.6): the workspace row first.
+            // Lock order (§6.6): the workspace row first, FOR NO KEY UPDATE:
+            // deliveries for one workspace take turns without blocking the
+            // key-share locks of the workspace's ordinary inserts.
             const [ws] = await tx
               .select({ id: workspaces.id })
               .from(workspaces)
               .where(eq(workspaces.id, workspaceId))
-              .for("update");
+              .for("no key update");
             if (!ws) return { kind: "no_workspace" as const };
             const [claim] = await tx
               .insert(billingWebhookEvents)

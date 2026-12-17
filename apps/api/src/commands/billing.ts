@@ -263,8 +263,10 @@ export type PaymentResult =
   | { readonly outcome: "mismatch" | "already_paid" }
   | { readonly outcome: "paid"; readonly storageGb: number | null; readonly restored: boolean };
 
+// FOR NO KEY UPDATE (§6.6): payments take turns per workspace; tenant inserts
+// (key-share locks on the workspace row) are not blocked meanwhile.
 const lockWorkspace = (tx: ScopedRepository) =>
-  tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, tx.workspaceId)).for("update");
+  tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, tx.workspaceId)).for("no key update");
 
 /**
  * `invoice.paid`, in one transaction: the invoice is marked paid once, its
