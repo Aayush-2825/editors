@@ -25,7 +25,7 @@ import {
   workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { app, handle, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
+import { app, handle, inviteUser, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
 
 type Who = "owner" | "pm" | "editor" | "outsider" | "tasked" | "scriptwriter" | "client" | "stranger";
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -79,13 +79,7 @@ beforeAll(async () => {
   const { db } = handle;
   for (const who of Object.keys(PEOPLE) as (keyof typeof PEOPLE)[]) {
     const email = `${who}@starship.test`;
-    await app.inject({
-      method: "POST",
-      url: "/api/auth/sign-up/email",
-      headers: HEADERS,
-      payload: { name: who, email, password: PASSWORD },
-    });
-    const [user] = await db.update(users).set({ emailVerified: true }).where(eq(users.email, email)).returning();
+    const user = { id: (await inviteUser({ email, name: who, headers: HEADERS })).userId };
     userIds[who] = user!.id;
     const role = PEOPLE[who];
     if (role) {

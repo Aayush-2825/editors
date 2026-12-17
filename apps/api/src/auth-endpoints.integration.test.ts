@@ -5,7 +5,7 @@
 import { createAuth, DISABLED_AUTH_PATHS } from "@repo/auth";
 import { eq, invitations, users, workspaceMembers, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { PASSWORD, app, handle, startHarness, stopHarness } from "../test/fixtures.js";
+import { app, handle, inviteUser, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
 
 /** Endpoints left on. A new one must be added here or blocked, on purpose. */
 const KEPT = [
@@ -82,13 +82,7 @@ async function signIn(email: string) {
 
 async function addUser(who: string) {
   const email = `${who}@starship.test`;
-  await app.inject({
-    method: "POST",
-    url: "/api/auth/sign-up/email",
-    headers: HEADERS,
-    payload: { name: who, email, password: PASSWORD },
-  });
-  const [user] = await handle.db.update(users).set({ emailVerified: true }).where(eq(users.email, email)).returning();
+  const user = { id: (await inviteUser({ email, name: who, headers: HEADERS })).userId };
   return { email, id: user!.id };
 }
 
@@ -445,13 +439,28 @@ describe("account endpoint decisions", () => {
   });
 
   it("sign-up refuses an image and a bad name too", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/auth/sign-up/email",
-      headers: HEADERS,
-      payload: { name: "<script>", email: "bad-name@starship.test", password: PASSWORD },
+    const [owner] = await handle.db.select().from(users).where(eq(users.email, "maya@starship.test"));
+    await handle.db.insert(invitations).values({
+      id: "invite-bad-name",
+      workspaceId: "a",
+      email: "bad-name@starship.test",
+      role: "editor",
+      inviterId: owner!.id,
+      expiresAt: new Date(Date.now() + 86_400_000),
     });
-    expect(response.statusCode).toBe(400);
-    expect(response.json()).toMatchObject({ code: "INVALID_NAME" });
+    const attempt = (payload: object) =>
+      app.inject({
+        method: "POST",
+        url: "/api/auth/sign-up/email",
+        headers: HEADERS,
+        payload: { email: "bad-name@starship.test", password: PASSWORD, invitationId: "invite-bad-name", ...payload },
+      });
+    const badName = await attempt({ name: "<script>" });
+    expect(badName.statusCode).toBe(400);
+    expect(badName.json()).toMatchObject({ code: "INVALID_NAME" });
+    const image = await attempt({ name: "Fine Name", image: "https://tracker.example/pixel.png" });
+    expect(image.statusCode).toBe(400);
+    expect(image.json()).toMatchObject({ code: "IMAGE_NOT_ALLOWED" });
+    expect(await handle.db.select().from(users).where(eq(users.email, "bad-name@starship.test"))).toEqual([]);
   });
 });

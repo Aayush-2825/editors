@@ -10,18 +10,7 @@ import {
 import type { InjectOptions } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadMediaRows } from "./scripts/purge-orphans.js";
-import {
-  app,
-  asOwnerA,
-  B_MARK,
-  cookie,
-  handle,
-  PASSWORD,
-  signedWebhook,
-  snapshotB,
-  startHarness,
-  stopHarness,
-} from "../test/fixtures.js";
+import { app, asOwnerA, B_MARK, cookie, handle, inviteUser, signedWebhook, snapshotB, startHarness, stopHarness } from "../test/fixtures.js";
 
 /**
  * Signed in as the owner of workspace A, every id belonging to workspace B must
@@ -207,17 +196,9 @@ describe("references to things that are gone or hidden", () => {
       expiresAt: new Date(Date.now() + 86_400_000),
     });
     const headers: Record<string, string> = { origin: "http://localhost:3000" };
-    const signUp = await app.inject({
-      method: "POST",
-      url: "/api/auth/sign-up/email",
-      headers,
-      payload: { name: "Rae", email: "rae@client.test", password: PASSWORD },
-    });
-    headers.cookie = [signUp.headers["set-cookie"] ?? []]
-      .flat()
-      .map((entry) => entry.split(";")[0])
-      .join("; ");
-    await handle.db.update(users).set({ emailVerified: true }).where(eq(users.email, "rae@client.test"));
+    headers.cookie = (
+      await inviteUser({ name: "Rae", email: "rae@client.test", invitationId: "invite-reviewer" })
+    ).cookie;
 
     const response = await app.inject({
       method: "POST",

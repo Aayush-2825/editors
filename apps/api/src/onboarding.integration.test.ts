@@ -12,20 +12,11 @@ import {
   testDatabaseUrls,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
 
-function extractCookies(setCookieHeader: string | string[] | undefined): string {
-  if (!setCookieHeader) return "";
-  const list = Array.isArray(setCookieHeader)
-    ? setCookieHeader
-    : [setCookieHeader];
-  return list
-    .map((c) => c.split(";")[0]?.trim() ?? "")
-    .filter(Boolean)
-    .join("; ");
-}
 
 describe("apps/api onboarding access requests", () => {
   const databaseUrl =
@@ -40,6 +31,7 @@ describe("apps/api onboarding access requests", () => {
   const requestEmail = `agency-${runTag}@example.com`;
   const testIp = `203.0.113.${Math.floor(Math.random() * 200) + 10}`;
   const workspaceId = `ws-onboarding-${runTag}`;
+  const mailbox = createMailbox();
   const inviterUserId = `inviter-onboarding-${runTag}`;
 
   const domainConfig: DomainConfig = {
@@ -64,7 +56,7 @@ describe("apps/api onboarding access requests", () => {
       baseURL: "http://localhost:4000",
       appURL: "http://localhost:3000",
       rootDomain: "localhost",
-      sendEmail: async () => undefined,
+      sendEmail: mailbox.send,
     });
 
     app = await buildApiServer({
@@ -73,7 +65,6 @@ describe("apps/api onboarding access requests", () => {
       redis,
       domainConfig,
       rateLimitMax: 1000,
-      allowPublicSignUp: true,
       sendEmail: async () => undefined,
       logger: false,
     });
@@ -102,22 +93,10 @@ describe("apps/api onboarding access requests", () => {
       expiresAt: new Date(Date.now() + 3600_000),
     });
 
-    const signUp = await app.inject({
-      method: "POST",
-      url: "/api/auth/sign-up/email",
-      headers: { host: "localhost:4000" },
-      payload: {
-        email: adminEmail,
+    adminCookies = (await signUpInvited(app, dbHandle.db, mailbox, { email: adminEmail,
         password,
         name: "Onboarding Admin",
-        invitationId,
-      },
-    });
-    expect(signUp.statusCode).toBe(200);
-    // Invite-only sign-up opens no session (A9): sign in.
-    adminCookies = extractCookies(
-      (await app.inject({ method: "POST", url: "/api/auth/sign-in/email", headers: { host: "localhost:4000" }, payload: { email: adminEmail, password } })).headers["set-cookie"],
-    );
+        invitationId, workspaceId, headers: { host: "localhost:4000" } })).cookie;
 
     await dbHandle.db
       .update(users)

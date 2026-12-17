@@ -14,21 +14,12 @@ import {
   testDatabaseUrls,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { createNotificationService } from "./services/notifications.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
 
-function extractCookies(setCookieHeader: string | string[] | undefined): string {
-  if (!setCookieHeader) return "";
-  const list = Array.isArray(setCookieHeader)
-    ? setCookieHeader
-    : [setCookieHeader];
-  return list
-    .map((c) => c.split(";")[0]?.trim() ?? "")
-    .filter(Boolean)
-    .join("; ");
-}
 
 describe("apps/api notification pipeline integration tests", () => {
   const databaseUrl =
@@ -39,6 +30,7 @@ describe("apps/api notification pipeline integration tests", () => {
   const redis = createRedisClient(redisUrl);
   const runTag = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
   const workspaceId = `ws-notif-${runTag}`;
+  const mailbox = createMailbox();
   const workspaceSlug = `notif-studio-${runTag}`;
   const password = "NotificationTest!123";
 
@@ -69,7 +61,7 @@ describe("apps/api notification pipeline integration tests", () => {
       baseURL: "http://localhost:4000",
       appURL: "http://localhost:3000",
       rootDomain: "localhost",
-      sendEmail: async () => undefined,
+      sendEmail: mailbox.send,
     });
 
     app = await buildApiServer({
@@ -79,7 +71,6 @@ describe("apps/api notification pipeline integration tests", () => {
       sendEmail: async () => undefined,
       redis,
       rateLimitMax: 500,
-      allowPublicSignUp: true,
       notificationService: createNotificationService({
         db: dbHandle.db,
         redis,
@@ -144,17 +135,7 @@ describe("apps/api notification pipeline integration tests", () => {
       name: string,
       role: "agency_owner" | "editor",
     ) => {
-      const r = await app.inject({
-        method: "POST",
-        url: "/api/auth/sign-up/email",
-        headers: { origin: "http://localhost:3000" },
-        payload: { email, password, name },
-      });
-      expect(r.statusCode).toBe(200);
-      // Invite-only sign-up opens no session (A9): sign in.
-      const cookies = extractCookies(
-        (await app.inject({ method: "POST", url: "/api/auth/sign-in/email", headers: { origin: "http://localhost:3000" }, payload: { email, password } })).headers["set-cookie"],
-      );
+      const cookies = (await signUpInvited(app, dbHandle.db, mailbox, { email, password, name, workspaceId, headers: { origin: "http://localhost:3000" } })).cookie;
       const [u] = await dbHandle.db
         .select()
         .from(users)

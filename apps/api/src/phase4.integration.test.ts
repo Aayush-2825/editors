@@ -19,6 +19,7 @@ import {
 } from "@repo/db/testing";
 import { DEFAULT_WORKFLOW_STATUSES } from "@repo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
@@ -43,6 +44,7 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
   const redis = createRedisClient(redisUrl);
   const runTag = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
   const workspaceId = `ws-p4-${runTag}`;
+  const mailbox = createMailbox();
   const workspaceSlug = `p4-studio-${runTag}`;
   const clientId = `client-p4-${runTag}`;
   const projectId = `proj-p4-${runTag}`;
@@ -80,7 +82,7 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
       baseURL: "http://localhost:4000",
       appURL: "http://localhost:3000",
       rootDomain: "localhost",
-      sendEmail: async () => undefined,
+      sendEmail: mailbox.send,
     });
 
     app = await buildApiServer({
@@ -90,7 +92,6 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
       sendEmail: async () => undefined,
       redis,
       rateLimitMax: 500,
-      allowPublicSignUp: true,
     });
 
     await dbHandle.db.insert(workspaces).values({
@@ -155,10 +156,7 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
       [editorEmail, "Editor P4"],
       [reviewerEmail, "Reviewer P4"],
     ] as const) {
-      await auth.api.signUpEmail({
-        body: { email, password, name },
-        headers: new Headers({ origin: "http://localhost:3000" }),
-      });
+      await signUpInvited(app, dbHandle.db, mailbox, { email, password, name, workspaceId, inviterId: inviterSeedId });
     }
 
     const userRows = await dbHandle.db

@@ -19,15 +19,7 @@ import {
 import type { InjectOptions, LightMyRequestResponse } from "fastify";
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import {
-  app,
-  asOwnerA,
-  handle,
-  PASSWORD,
-  signedWebhook,
-  startHarness,
-  stopHarness,
-} from "../test/fixtures.js";
+import { app, asOwnerA, handle, inviteUser, signedWebhook, startHarness, stopHarness } from "../test/fixtures.js";
 
 /**
  * A3.2: the four state commands under §6.6 optimistic locking, the 409
@@ -57,26 +49,7 @@ let editorCookie = "";
 let platformCookie = "";
 
 async function signUpAndIn(name: string, email: string): Promise<{ id: string; cookie: string }> {
-  const signUp = await app.inject({
-    method: "POST",
-    url: "/api/auth/sign-up/email",
-    headers: { origin: "http://localhost:3000" },
-    payload: { name, email, password: PASSWORD },
-  });
-  expect(signUp.statusCode, signUp.body).toBe(200);
-  const id = (signUp.json() as { user: { id: string } }).user.id;
-  await handle.db.update(users).set({ emailVerified: true }).where(eq(users.id, id));
-  const signIn = await app.inject({
-    method: "POST",
-    url: "/api/auth/sign-in/email",
-    headers: { origin: "http://localhost:3000" },
-    payload: { email, password: PASSWORD },
-  });
-  expect(signIn.statusCode, signIn.body).toBe(200);
-  const cookie = [signIn.headers["set-cookie"] ?? []]
-    .flat()
-    .map((entry) => entry.split(";")[0])
-    .join("; ");
+  const { userId: id, cookie } = await inviteUser({ name, email });
   return { id, cookie };
 }
 

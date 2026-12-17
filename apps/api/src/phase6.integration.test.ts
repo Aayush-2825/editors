@@ -14,20 +14,11 @@ import {
   testDatabaseUrls,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
 
-function extractCookies(setCookieHeader: string | string[] | undefined): string {
-  if (!setCookieHeader) return "";
-  const list = Array.isArray(setCookieHeader)
-    ? setCookieHeader
-    : [setCookieHeader];
-  return list
-    .map((c) => c.split(";")[0]?.trim() ?? "")
-    .filter(Boolean)
-    .join("; ");
-}
 
 describe("apps/api Phase 6 + Auth Handoff + Discord Chat RBAC integration tests", () => {
   const databaseUrl =
@@ -38,6 +29,7 @@ describe("apps/api Phase 6 + Auth Handoff + Discord Chat RBAC integration tests"
   const redis = createRedisClient(redisUrl);
   const runTag = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
   const workspaceId = `ws-p6-${runTag}`;
+  const mailbox = createMailbox();
   const workspaceSlug = `p6-studio-${runTag}`;
   const clientId = `client-p6-${runTag}`;
 
@@ -72,7 +64,7 @@ describe("apps/api Phase 6 + Auth Handoff + Discord Chat RBAC integration tests"
       baseURL: "http://localhost:4000",
       appURL: "http://localhost:3000",
       rootDomain: "localhost",
-      sendEmail: async () => undefined,
+      sendEmail: mailbox.send,
     });
 
     app = await buildApiServer({
@@ -123,17 +115,16 @@ describe("apps/api Phase 6 + Auth Handoff + Discord Chat RBAC integration tests"
         expiresAt: new Date(Date.now() + 3600_000),
       });
 
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/auth/sign-up/email",
-        headers: { host: `${workspaceSlug}.localhost:4000` },
-        payload: { email, password, name, invitationId: invId },
-      });
-      expect(res.statusCode).toBe(200);
-      // Invite-only sign-up opens no session (A9): sign in.
-      const cookies = extractCookies(
-        (await app.inject({ method: "POST", url: "/api/auth/sign-in/email", headers: { host: `${workspaceSlug}.localhost:4000` }, payload: { email, password } })).headers["set-cookie"],
-      );
+      const cookies = (
+        await signUpInvited(app, dbHandle.db, mailbox, {
+          email,
+          password,
+          name,
+          invitationId: invId,
+          workspaceId,
+          headers: { host: `${workspaceSlug}.localhost:4000` },
+        })
+      ).cookie;
       const [u] = await dbHandle.db
         .select({ id: users.id })
         .from(users)

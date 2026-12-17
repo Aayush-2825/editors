@@ -11,13 +11,12 @@ import {
   reviewRequestReviewers,
   reviewRequests,
   tasks,
-  users,
   versions,
   workflowStatuses,
   workspaceMembers,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { app, handle, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
+import { app, handle, inviteUser, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
 
 const HEADERS = { origin: "http://localhost:3000", "x-workspace-slug": "studio-a" };
 let pmCookie = "";
@@ -34,8 +33,7 @@ beforeAll(async () => {
   const { db } = handle;
   for (const [who, role] of [["pm", "project_manager"], ["editor", "editor"]] as const) {
     const email = `${who}@starship.test`;
-    await app.inject({ method: "POST", url: "/api/auth/sign-up/email", headers: HEADERS, payload: { name: who, email, password: PASSWORD } });
-    const [user] = await db.update(users).set({ emailVerified: true }).where(eq(users.email, email)).returning();
+    const user = { id: (await inviteUser({ email, name: who, headers: HEADERS })).userId };
     await db.insert(workspaceMembers).values({ id: `m-${who}`, workspaceId: "a", userId: user!.id, role });
     if (who === "pm") pmId = user!.id;
     else editorId = user!.id;

@@ -46,6 +46,7 @@ import type { StorageClient } from "@repo/storage";
 import { createHash } from "node:crypto";
 import type { Redis } from "ioredis";
 import { buildApiServer, type BuildApiServerDeps } from "../src/app.js";
+import { createMailbox, signUpInvited, type InvitedUser, type InvitedUserInput } from "./invited-user.js";
 import type { DomainConfig } from "../src/lib/domain.js";
 
 
@@ -71,6 +72,18 @@ export const FILE_B = "00000000-0000-4000-8000-0000000000f2";
 export let handle: DbClientHandle;
 export let app: FastifyInstance;
 export let cookie = "";
+/** What the served auth has sent (verification links and the rest). */
+export let mailbox = createMailbox();
+
+/**
+ * A new account in the harness, made through an invitation (see
+ * `invited-user.ts`). Workspace "a" and the editor role unless given.
+ */
+export function inviteUser(
+  input: Omit<InvitedUserInput, "workspaceId" | "password"> & { workspaceId?: string; password?: string },
+): Promise<InvitedUser> {
+  return signUpInvited(app, handle.db, mailbox, { workspaceId: "a", password: PASSWORD, ...input });
+}
 /** Every route the server registered, for the fuzz suite. */
 export const routes: { method: string; url: string }[] = [];
 
@@ -348,11 +361,17 @@ export async function startHarnessWith(
     requireEmailVerification: false,
     sendEmail: async () => undefined,
   };
-  // The seed users below are provisioned with public sign-up; the server may
-  // run a different auth configuration (an invite-only one, say).
+  // The two workspace owners are provisioned server-side, as the seed script
+  // and platform provisioning do (no inviter exists yet). Everyone else signs
+  // up over HTTP through an invitation: the served auth is invite-only.
   const seedAuth = createAuth(baseAuthOptions);
-  const auth =
-    Object.keys(authOptions).length > 0 ? createAuth({ ...baseAuthOptions, ...authOptions }) : seedAuth;
+  mailbox = createMailbox();
+  const auth = createAuth({
+    ...baseAuthOptions,
+    allowPublicSignUp: false,
+    sendEmail: mailbox.send,
+    ...authOptions,
+  });
   app = await buildApiServer({
     db: handle.db,
     auth,
@@ -360,7 +379,7 @@ export async function startHarnessWith(
     sendEmail: async () => undefined,
     rateLimitMax: 1000,
     billingWebhookSecret: WEBHOOK_SECRET,
-    allowPublicSignUp: true,
+    allowPublicSignUp: false,
     storage,
     ...(redis ? { redis } : {}),
     onRoute: ({ method, url }) => {
