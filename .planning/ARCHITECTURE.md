@@ -676,7 +676,7 @@ Universal: entry class rules (§5.1) · scoped repository · `authorize` · doma
 
 ### F1 Sign in
 - **Actors:** anyone (public entry). **Checks:** OTP 6 digits, 10 min TTL, 5 attempts; magic link single-use 15 min; callback URL in `trustedOrigins`; 2FA if enforced.
-- **Effects:** session cookie `.ROOT_DOMAIN`; audit `auth.signed_in{method}`.
+- **Effects:** host-only session cookie (no `Domain=`; control plane and each workspace host keep their own session, moved between hosts by the one-time handoff); audit `auth.signed_in{method}`.
 - **Errors:** expired/used token → in-app page `/auth/link-expired` with "Send a new link" (never marketing site). Multi-workspace user → picker. Client → `/portal`.
 - **Tests:** link reuse fails gracefully; redirect to foreign slug rejected; OTP lockout.
 
@@ -877,6 +877,7 @@ Generated permission matrix (roles × actions × states) · tenant fuzz (cross-w
 ---
 
 ## Changelog
+- **v1.3, A9:** F1 says the session cookie is host-only, as the code and AGENTS.md always had it (the `.ROOT_DOMAIN` wording was stale).
 - **v1.3, A8b:** Inbox, email and realtime-access consumers (`@repo/events/consumers`); the payee route and ledger rules of D6 are written into the decision (A8a); F10 gains `review_closed`, `payable_editor_missing` and `no_eligible_reviewers`; §6.4 records the `evt-<id>` BullMQ job id, the at-most-once email consumer and the full `events:replay` options; §5.8 says what "project rooms evicted" means (chat-channel rooms) and how eviction reaches every instance; `member.access_changed` is written on the seven access-changing routes.
 - **v1.3, A6:** review endpoints (request, decide, cancel, amend, supersede at version-ready); decide takes an optional `expectedRowVersion` (§6.6); new review error codes and seat-ineligibility hooks (§6.6); `payable_editor_id` is set only to an editor: the task assignee if the task has one, else the uploader; null when that person is not an editor (D6).
 - **v1.3, A5.3b-6:** script writes apply the visibility row rule; `PATCH /scripts/:id` no longer accepts `approvalStatus` (§5.6).
