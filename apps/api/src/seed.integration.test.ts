@@ -93,6 +93,7 @@ describe("db:seed", () => {
   it("creates the demo workspace with five users, one project and two deliverables", async () => {
     const { seedDeps, uploads, jobs } = deps("demo");
     const result = await runSeed(seedDeps);
+    await database.analyze();
     expect(result.created).toBe(true);
 
     expect(await count(handle, workspaces)).toBe(1);
@@ -303,11 +304,13 @@ describe("db:seed", () => {
 
   it("e2e profile seeds workspace, users and project only", async () => {
     await resetDatabase(database.urls.migrator);
+    await database.analyze();
     const { seedDeps, uploads, jobs } = deps("e2e");
     seedDeps.storage = undefined;
     seedDeps.enqueueTranscode = undefined;
     seedDeps.makeClip = undefined;
     const result = await runSeed(seedDeps);
+    await database.analyze();
 
     expect(result.created).toBe(true);
     const [ws] = await handle.db.select().from(workspaces);

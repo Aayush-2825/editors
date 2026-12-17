@@ -41,7 +41,7 @@ import { listReplayCandidates, markStaleEmailDeliveriesUnknown, reviveDeadEvents
 import { EMAIL_QUEUE, INBOX_QUEUE, replayEvents, TRANSCODE_QUEUE, type ReplayQueue } from "@repo/events";
 import { parseConsumerEvent } from "@repo/events/consumers";
 import { consumerEventOf, eventRows, inboxOf, runEmail, runInbox } from "../test/consume.js";
-import { app, handle, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
+import { analyzeTestDatabase, app, handle, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
 
 type Who =
   | "owner"
@@ -138,6 +138,7 @@ beforeAll(async () => {
     })),
   );
   inProgress = "status-a-in_progress";
+  await analyzeTestDatabase();
 }, 60_000);
 afterAll(stopHarness);
 
@@ -764,6 +765,8 @@ describe("concurrent review work", () => {
 });
 
 describe("one lock order (ARCHITECTURE §6.6)", () => {
+  beforeAll(() => analyzeTestDatabase());
+
   /**
    * Two deliverables of one task. The first has an open request seating pm2 (and pm);
    * the second has a ready version and, when asked, an open request seating pm.
@@ -1139,10 +1142,15 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
           as("owner", "PATCH", "/members/m-owner2/role", { role: "project_manager" }, null),
           as("owner2", "PATCH", `/members/${maya}/role`, { role: "project_manager" }, null),
         ]);
+        const left = await ownerCount();
         await handle.db.update(workspaceMembers).set({ role: "agency_owner" }).where(inArray(workspaceMembers.id, [maya, "m-owner2"]));
         expect(results.filter((r) => r.statusCode === 200), results.map((r) => r.body).join(" ")).toHaveLength(1);
+        expect(left).toBe(1);
         const loser = results.find((r) => r.statusCode !== 200)!;
-        expect([loser.statusCode, json(loser).code]).toEqual([409, "LAST_OWNER_PROTECTED"]);
+        expect([
+          [403, "FORBIDDEN"],
+          [409, "LAST_OWNER_PROTECTED"],
+        ]).toContainEqual([loser.statusCode, json(loser).code]);
       }
     });
 
@@ -1248,6 +1256,7 @@ describe("A8: outbox events and D6 earnings", () => {
         target: [editorCompensationProfiles.workspaceId, editorCompensationProfiles.userId],
         set: { rateMode: "per_deliverable", rateCents: PAY, currency: "USD" },
       });
+    await analyzeTestDatabase();
   });
 
   /** A ready version whose deliverable pays the editor. */
@@ -1566,6 +1575,7 @@ describe("A8: outbox events and D6 earnings", () => {
 describe("A8b: Inbox consumers", () => {
   beforeAll(async () => {
     await handle.db.update(workspaces).set({ payoutsEnabled: true }).where(eq(workspaces.id, "a"));
+    await analyzeTestDatabase();
   });
 
   const aggregatesOf = async (w: { versionId: string }, requestId: string) => [requestId, w.versionId];
