@@ -20,6 +20,7 @@
 import { createHash } from "node:crypto";
 import type { FastifyRequest } from "fastify";
 import type { Redis } from "ioredis";
+import { ENABLED_AUTH_PATHS } from "@repo/auth";
 import { ApiHttpError } from "../lib/errors.js";
 import { canonicalPathname } from "./better-auth.js";
 
@@ -62,7 +63,41 @@ export const AUTH_FLOW_RULES: Readonly<Record<string, FlowRule>> = {
   "/verify-password": { ip: { max: 5, windowMs: MINUTE } },
   "/two-factor/enable": { ip: { max: 5, windowMs: MINUTE } },
   "/two-factor/disable": { ip: { max: 5, windowMs: MINUTE } },
+  "/two-factor/get-totp-uri": { ip: { max: 5, windowMs: MINUTE } },
+  "/two-factor/generate-backup-codes": { ip: { max: 5, windowMs: MINUTE } },
+  // Social sign-in: the start, the provider's callback and account linking.
+  "/sign-in/social": { ip: { max: 10, windowMs: MINUTE } },
+  "/callback/:id": { ip: { max: 20, windowMs: MINUTE } },
+  "/link-social": { ip: { max: 5, windowMs: MINUTE } },
+  "/unlink-account": { ip: { max: 5, windowMs: MINUTE } },
+  "/get-access-token": { ip: { max: 10, windowMs: MINUTE } },
+  "/refresh-token": { ip: { max: 10, windowMs: MINUTE } },
+  // Session and account management by a signed-in user.
+  "/get-session": { ip: { max: 100, windowMs: MINUTE } },
+  "/list-sessions": { ip: { max: 30, windowMs: MINUTE } },
+  "/list-accounts": { ip: { max: 30, windowMs: MINUTE } },
+  "/account-info": { ip: { max: 30, windowMs: MINUTE } },
+  "/update-session": { ip: { max: 10, windowMs: MINUTE } },
+  "/update-user": { ip: { max: 10, windowMs: MINUTE } },
+  "/revoke-session": { ip: { max: 10, windowMs: MINUTE } },
+  "/revoke-sessions": { ip: { max: 10, windowMs: MINUTE } },
+  "/revoke-other-sessions": { ip: { max: 10, windowMs: MINUTE } },
+  "/sign-out": { ip: { max: 20, windowMs: MINUTE } },
+  // Mounted but switched off in the library (they answer 400 or 404).
+  "/change-email": { ip: { max: 5, windowMs: MINUTE } },
+  "/email-otp/request-email-change": { ip: { max: 5, windowMs: MINUTE } },
+  "/email-otp/change-email": { ip: { max: 5, windowMs: MINUTE } },
+  "/delete-user": { ip: { max: 5, windowMs: MINUTE } },
+  "/organization/check-slug": { ip: { max: 30, windowMs: MINUTE } },
+  "/organization/has-permission": { ip: { max: 30, windowMs: MINUTE } },
 };
+
+/**
+ * Any enabled path without a rule of its own (GET-only ones such as `/ok`,
+ * `/error`, `/delete-user/callback`): strict, per IP and path. Every enabled
+ * path that accepts anything but GET must have its own rule (tested).
+ */
+export const DEFAULT_AUTH_RULE: FlowRule = { ip: { max: 10, windowMs: MINUTE } };
 
 export const AUTH_BACKSTOP: Limit = { max: 100, windowMs: MINUTE };
 export const SEND_PER_EMAIL: Limit = { max: 5, windowMs: 15 * MINUTE };
@@ -86,13 +121,15 @@ export interface Counter {
 export function createRedisCounter(redis: Redis): Counter {
   return {
     async hit(key, windowMs) {
-      const results = await redis.multi().incr(key).pttl(key).exec();
-      const count = Number(results?.[0]?.[1] ?? 0);
-      let ttlMs = Number(results?.[1]?.[1] ?? -1);
-      if (ttlMs < 0) {
-        await redis.pexpire(key, windowMs);
-        ttlMs = windowMs;
-      }
+      // One MULTI: the expiry is set (only if the key has none, so a running
+      // window is not extended) in the same transaction that counts, so no
+      // key ever exists without a TTL.
+      const results = await redis.multi().incr(key).pexpire(key, windowMs, "NX").pttl(key).exec();
+      if (!results) throw new Error("rate-limit transaction aborted");
+      for (const [error] of results) if (error) throw error;
+      const count = Number(results[0]?.[1]);
+      const ttlMs = Number(results[2]?.[1]);
+      if (!Number.isFinite(count) || !(ttlMs > 0)) throw new Error("rate-limit counter returned no window");
       return { count, ttlMs };
     },
   };
@@ -146,11 +183,21 @@ export function authPathOf(url: string, basePath = "/api/auth"): string | null {
 }
 
 /** The flow a path belongs to; its name keys the bucket, so path parameters cannot split it. */
-function flowOf(authPath: string): string | undefined {
+const ENABLED_PATTERNS = ENABLED_AUTH_PATHS.map((path) => ({
+  path,
+  pattern: new RegExp(`^${path.split("/").map((seg) => (seg.startsWith(":") ? "[^/]+" : seg)).join("/")}$`),
+}));
+
+/**
+ * The flow a path belongs to: the enabled endpoint it matches (`/callback/:id`
+ * for `/callback/google`). Its name keys the bucket, so path parameters cannot
+ * split it. `/reset-password/:token` shares `/reset-password`'s bucket.
+ */
+export function flowOf(authPath: string): string | undefined {
   if (AUTH_FLOW_RULES[authPath]) return authPath;
-  // `/reset-password/:token` is the link form of `/reset-password`.
-  if (authPath.startsWith("/reset-password/")) return "/reset-password";
-  return undefined;
+  const matched = ENABLED_PATTERNS.find(({ pattern }) => pattern.test(authPath))?.path;
+  if (matched === "/reset-password/:token") return "/reset-password";
+  return matched;
 }
 
 export interface RateLimiter {
@@ -195,8 +242,8 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
       await consume(`auth:ip:all:${ip}`, AUTH_BACKSTOP);
 
       const flow = flowOf(authPath);
-      const rule = flow ? AUTH_FLOW_RULES[flow] : undefined;
-      if (!flow || !rule) return;
+      if (!flow) return; // not an enabled endpoint: the auth routes answer 404
+      const rule = AUTH_FLOW_RULES[flow] ?? DEFAULT_AUTH_RULE;
       await consume(`auth:ip:${flow}:${ip}`, rule.ip);
 
       if (!rule.email || request.method !== "POST") return;

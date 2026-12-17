@@ -146,6 +146,17 @@ describe("client address", () => {
   });
 });
 
+describe("default per-IP bucket", () => {
+  it("an enabled auth path with no rule of its own gets 10 a minute per IP", async () => {
+    const ip = nextIp();
+    const ok = () => app.inject({ method: "GET", url: "/api/auth/ok", headers: { ...ORIGIN, "x-forwarded-for": ip } });
+    for (let i = 0; i < 10; i++) expect((await ok()).statusCode).toBe(200);
+    expectLimited(await ok());
+    // Another address is not affected.
+    expect((await app.inject({ method: "GET", url: "/api/auth/ok", headers: { ...ORIGIN, "x-forwarded-for": nextIp() } })).statusCode).toBe(200);
+  });
+});
+
 describe("per-IP backstop", () => {
   it("100 auth requests a minute from one IP, on any auth path", async () => {
     // get-session has no flow limit of its own: only the backstop counts it.

@@ -6,6 +6,7 @@ import { createAuth, DISABLED_AUTH_PATHS, ENABLED_AUTH_PATHS } from "@repo/auth"
 import { eq, invitations, users, workspaceMembers, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, handle, inviteUser, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
+import { AUTH_FLOW_RULES } from "./plugins/auth-rate-limit.js";
 
 /** Endpoints left on (`ENABLED_AUTH_PATHS`). A new one must be added there or blocked, on purpose. */
 const KEPT = ENABLED_AUTH_PATHS;
@@ -123,6 +124,33 @@ describe("blocked organization endpoints", () => {
     });
     const mounted = Object.values(auth.api as Record<string, { path?: string }>).flatMap((e) => e.path ?? []);
     expect([...new Set(mounted)].sort()).toEqual([...KEPT, ...DISABLED_AUTH_PATHS].sort());
+  });
+
+  it("every enabled endpoint that is not GET-only has its own rate-limit rule", () => {
+    const provider = { clientId: "id", clientSecret: "secret" };
+    const auth = createAuth({
+      db: handle.db,
+      secret: "endpoint-inventory-secret-0123456789",
+      baseURL: "http://localhost:4000",
+      appURL: "http://localhost:3000",
+      rootDomain: "localhost",
+      nodeEnv: "test",
+      sendEmail: async () => undefined,
+      socialProviders: { google: provider, github: provider },
+    });
+    const methods = new Map<string, Set<string>>();
+    for (const endpoint of Object.values(auth.api as Record<string, { path?: string; options?: { method?: string | string[] } }>)) {
+      if (!endpoint.path) continue;
+      const set = methods.get(endpoint.path) ?? new Set<string>();
+      for (const m of [endpoint.options?.method ?? "*"].flat()) set.add(m);
+      methods.set(endpoint.path, set);
+    }
+    const missing = ENABLED_AUTH_PATHS.filter((path) => {
+      const verbs = methods.get(path) ?? new Set(["*"]);
+      const getOnly = [...verbs].every((verb) => verb === "GET");
+      return !getOnly && !AUTH_FLOW_RULES[path];
+    });
+    expect(missing).toEqual([]);
   });
 });
 
