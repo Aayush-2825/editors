@@ -14,7 +14,7 @@ import {
   ShieldCheckIcon,
   SparklesIcon,
 } from "lucide-react";
-import type { AuthMethodsSummary } from "@repo/shared";
+import { isInternalTenantRole, type AuthMethodsSummary } from "@repo/shared";
 import {
   Alert,
   AlertDescription,
@@ -120,12 +120,14 @@ export interface SignInFormProps {
   workspaceSlug?: string | null;
   redirectTo?: string | null;
   defaultEmail?: string;
+  initialError?: string | null;
 }
 
 export function SignInForm({
   workspaceSlug,
   redirectTo,
   defaultEmail = "",
+  initialError = null,
 }: SignInFormProps) {
   const router = useRouter();
   const [step, setStep] = React.useState<"credentials" | "two-factor">(
@@ -166,7 +168,7 @@ export function SignInForm({
   const [twoFactorTab, setTwoFactorTab] = React.useState<"totp" | "backup">(
     "totp",
   );
-  const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = React.useState<string | null>(initialError);
   const [pending, setPending] = React.useState(false);
 
   React.useEffect(() => {
@@ -197,10 +199,10 @@ export function SignInForm({
       const hostCtx = resolveHostContext(window.location.host);
       if (hostCtx.mode === "tenant" && hostCtx.slug) {
         const current = await api.getCurrentWorkspace(hostCtx.slug);
-        if (current.actor.role === "client_reviewer") {
-          router.push("/portal");
-        } else {
+        if (current.actor.role && isInternalTenantRole(current.actor.role)) {
           router.push("/");
+        } else {
+          router.push("/portal");
         }
         router.refresh();
         return;
@@ -211,7 +213,7 @@ export function SignInForm({
         router.push("/admin");
       } else if (me.memberships.length === 1 && me.memberships[0]) {
         const m = me.memberships[0];
-        const destPath = m.role === "client_reviewer" ? "/portal" : "/";
+        const destPath = isInternalTenantRole(m.role) ? "/" : "/portal";
         const targetOrigin = buildWorkspaceOrigin(
           m.workspaceSlug,
           window.location.origin,
@@ -221,14 +223,18 @@ export function SignInForm({
           window.location.href = `${targetOrigin}/api/v1/auth/handoff/consume?token=${encodeURIComponent(token)}`;
           return;
         } catch {
-          router.push("/");
+          router.push("/auth/workspaces");
         }
       } else {
-        router.push("/");
+        router.push("/auth/workspaces");
       }
       router.refresh();
     } catch {
-      router.push("/");
+      const fallbackPath =
+        resolveHostContext(window.location.host).mode === "control-plane"
+          ? "/auth/workspaces"
+          : "/";
+      router.push(fallbackPath);
       router.refresh();
     }
   }, [redirectTo, router]);
@@ -361,10 +367,32 @@ export function SignInForm({
     setPending(true);
 
     try {
-      const callbackURL = `${window.location.origin}${sanitizeRedirectPath(redirectTo)}`;
+      const normalizedEmail = email.trim().toLowerCase();
+      const hostCtx = resolveHostContext(window.location.host);
+      const defaultDest =
+        !workspaceSlug && hostCtx.mode === "control-plane"
+          ? "/auth/workspaces"
+          : "/";
+      const targetPath = redirectTo
+        ? sanitizeRedirectPath(redirectTo)
+        : defaultDest;
+      const callbackURL = `${window.location.origin}${targetPath}`;
+      const errorParams = new URLSearchParams({ kind: "magic-link" });
+      if (normalizedEmail) {
+        errorParams.set("email", normalizedEmail);
+      }
+      if (redirectTo) {
+        const safeRedirect = sanitizeRedirectPath(redirectTo);
+        if (safeRedirect !== "/") {
+          errorParams.set("redirect", safeRedirect);
+        }
+      }
+      const errorCallbackURL = `${window.location.origin}/auth/link-expired?${errorParams.toString()}`;
+
       const res = await authClient.signIn.magicLink({
-        email: email.trim().toLowerCase(),
+        email: normalizedEmail,
         callbackURL,
+        errorCallbackURL,
       });
 
       if (res.error) {
@@ -391,10 +419,19 @@ export function SignInForm({
     setSocialPending(provider);
 
     try {
-      const callbackURL = `${window.location.origin}${sanitizeRedirectPath(redirectTo)}`;
+      const hostCtx = resolveHostContext(window.location.host);
+      const defaultDest =
+        !workspaceSlug && hostCtx.mode === "control-plane"
+          ? "/auth/workspaces"
+          : "/";
+      const callbackURL = `${window.location.origin}${
+        redirectTo ? sanitizeRedirectPath(redirectTo) : defaultDest
+      }`;
+      const errorCallbackURL = `${window.location.origin}/sign-in?error=social_auth_failed`;
       const res = await authClient.signIn.social({
         provider,
         callbackURL,
+        errorCallbackURL,
       });
 
       if (res.error) {

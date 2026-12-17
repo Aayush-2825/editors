@@ -1,0 +1,88 @@
+const LINK_ERROR_CODES = new Set([
+  "TOKEN_EXPIRED",
+  "EXPIRED_TOKEN",
+  "INVALID_TOKEN",
+  "token_expired",
+  "expired_token",
+  "invalid_token",
+  "new_user_signup_disabled",
+  "USER_NOT_FOUND",
+  "user_not_found",
+  "failed_to_create_session",
+  "INVALID_USER",
+  "invalid_user",
+]);
+
+export type AuthLinkKind = "magic-link" | "verification";
+
+export function isLinkErrorCode(code: string | null | undefined): boolean {
+  if (!code) return false;
+  return LINK_ERROR_CODES.has(code.trim());
+}
+
+export function sanitizeAuthRedirectPath(
+  raw: string | null | undefined,
+): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
+    return null;
+  }
+  return trimmed;
+}
+
+export function normalizeAuthLinkKind(
+  raw: string | null | undefined,
+): AuthLinkKind {
+  return raw === "verification" ? "verification" : "magic-link";
+}
+
+export function formatAuthLinkError(
+  code: string | null | undefined,
+  kind: AuthLinkKind = "magic-link",
+): string {
+  const normalized = code?.trim().toUpperCase();
+  const linkNoun =
+    kind === "verification" ? "verification link" : "sign-in link";
+
+  if (normalized === "TOKEN_EXPIRED" || normalized === "EXPIRED_TOKEN") {
+    return `This ${linkNoun} has expired. Request a new link below.`;
+  }
+  if (normalized === "INVALID_TOKEN") {
+    return `This ${linkNoun} is invalid or has already been used. Request a new link below.`;
+  }
+  if (normalized === "INVALID_USER") {
+    return "This verification link belongs to a different account. Sign out first or request a new link below.";
+  }
+  if (
+    normalized === "USER_NOT_FOUND" ||
+    normalized === "NEW_USER_SIGNUP_DISABLED"
+  ) {
+    return "We could not match this link to an active account. Enter your invited email to request a new link.";
+  }
+  if (normalized === "FAILED_TO_CREATE_SESSION") {
+    return "We could not complete sign-in from this link. Request a new link below.";
+  }
+  if (normalized === "TOO_MANY_REQUESTS" || normalized === "RATE_LIMIT_EXCEEDED") {
+    return "Too many link requests. Wait a moment and try again.";
+  }
+
+  return `This ${linkNoun} is invalid or has expired. Request a new link below.`;
+}
+
+export function formatSignInError(code: string | null | undefined): string | null {
+  if (!code) return null;
+  const normalized = code.trim().toUpperCase();
+
+  if (isLinkErrorCode(code)) {
+    return formatAuthLinkError(code, "magic-link");
+  }
+  if (normalized === "TOO_MANY_REQUESTS" || normalized === "RATE_LIMIT_EXCEEDED") {
+    return "Too many sign-in attempts. Wait a moment and try again.";
+  }
+  if (normalized === "ACCESS_DENIED" || normalized === "SOCIAL_AUTH_FAILED") {
+    return "Sign-in was canceled or could not be completed. Try again.";
+  }
+
+  return "We could not complete sign-in. Try again.";
+}

@@ -159,6 +159,8 @@ describe("@repo/web auth and portal components", () => {
       expect(mockSignInMagicLink).toHaveBeenCalledWith({
         email: "aria@acme.studio",
         callbackURL: "http://localhost:3000/",
+        errorCallbackURL:
+          "http://localhost:3000/auth/link-expired?kind=magic-link&email=aria%40acme.studio",
       });
       expect(screen.getByText(/check your inbox/i)).toBeTruthy();
     });
