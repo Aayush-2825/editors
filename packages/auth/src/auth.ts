@@ -25,7 +25,7 @@ import {
 } from "@repo/shared";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { betterAuth } from "better-auth";
-import { createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { lastLoginMethod } from "better-auth/plugins";
 import { emailOTP } from "better-auth/plugins/email-otp";
@@ -75,6 +75,19 @@ export function hasSignUpProof(secret: string, userId: string, cookieHeader: str
     if (given.length === expected.length && timingSafeEqual(given, expected)) return true;
   }
   return false;
+}
+
+/**
+ * A display name: 1 to 100 characters once trimmed, with no control or
+ * invisible format characters, no angle brackets and no link. Names appear in
+ * teammates' screens and in emails sent to other people.
+ */
+export function isAcceptableDisplayName(name: unknown): boolean {
+  if (typeof name !== "string") return false;
+  const trimmed = name.trim();
+  if (trimmed.length < 1 || trimmed.length > 100) return false;
+  if (/[\p{Cc}\p{Cf}<>]/u.test(trimmed)) return false;
+  return !/:\/\/|\bwww\./i.test(trimmed);
 }
 
 export type SendAuthEmailFn = (payload: AuthEmailPayload) => Promise<void>;
@@ -640,6 +653,24 @@ export function createAuth(options: CreateAuthOptions) {
       errorURL: `${appURL.replace(/\/+$/, "")}/`,
     },
     hooks: {
+      // Account fields a user may set themselves (A9). `/update-user` keeps the
+      // name only: an avatar URL would load from any host in teammates'
+      // browsers, and the web app has no avatar upload, so a non-null `image`
+      // is refused. Email and the flags are never input (library and
+      // `input: false`).
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/update-user" && ctx.path !== "/sign-up/email") return;
+        const body = (ctx.body ?? {}) as Record<string, unknown>;
+        if (body.image !== undefined && body.image !== null) {
+          throw new APIError("BAD_REQUEST", { code: "IMAGE_NOT_ALLOWED", message: "Profile images cannot be set." });
+        }
+        if ((ctx.path === "/sign-up/email" || body.name !== undefined) && !isAcceptableDisplayName(body.name)) {
+          throw new APIError("BAD_REQUEST", {
+            code: "INVALID_NAME",
+            message: "Use a name of 1 to 100 characters without links or special characters.",
+          });
+        }
+      }),
       after: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== "/sign-up/email") return;
         const returned = ctx.context.returned as { user?: { id?: unknown } } | undefined;

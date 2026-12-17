@@ -202,6 +202,24 @@ describe("apps/api Phase 6 + Auth Handoff + Discord Chat RBAC integration tests"
     expect(replayRes.statusCode).toBe(401);
   });
 
+  it("a handoff token consumed twice at once signs in only once", async () => {
+    const handoffRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/handoff",
+      headers: { host: "localhost:4000", cookie: editorCookies },
+      payload: { targetSlug: workspaceSlug, redirectPath: "/" },
+    });
+    const { token } = handoffRes.json() as { token: string };
+    const consume = () =>
+      app.inject({
+        method: "GET",
+        url: `/api/v1/auth/handoff/consume?token=${encodeURIComponent(token)}`,
+        headers: { host: `${workspaceSlug}.localhost:4000` },
+      });
+    const results = await Promise.all([consume(), consume(), consume()]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([302, 401, 401]);
+  });
+
   it("enforces Discord-like chat RBAC across channels, reactions, edits, deletes, and pins", async () => {
     // Editor cannot create channels
     const edChan = await app.inject({

@@ -348,10 +348,8 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
         let rawPayload: string | null = null;
 
         if (deps.redis) {
-          rawPayload = await deps.redis.get(key);
-          if (rawPayload) {
-            await deps.redis.del(key);
-          }
+          // Read and delete in one step: two concurrent consumes cannot both win.
+          rawPayload = await deps.redis.getdel(key);
         } else {
           const entry = memoryHandoffs.get(request.query.token);
           memoryHandoffs.delete(request.query.token);

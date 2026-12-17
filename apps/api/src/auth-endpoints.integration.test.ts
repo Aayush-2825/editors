@@ -374,3 +374,84 @@ describe("accepting an invitation", () => {
     await expectNotJoined(id, invitation);
   });
 });
+
+/**
+ * A9 decisions on the library's account endpoints. `/change-email` and the
+ * OTP email change stay off (A2.3: an account could move onto an invited
+ * address); `/delete-user` stays off (our `DELETE /api/v1/me` anonymises and
+ * closes review seats instead); `/update-user` keeps the name only.
+ */
+describe("account endpoint decisions", () => {
+  const me = async () => (await handle.db.select().from(users).where(eq(users.email, "editor@starship.test")))[0]!;
+
+  it("/change-email and the OTP email change are refused and change nothing", async () => {
+    const before = await me();
+    const change = await call("editor", "POST", "/change-email", { newEmail: "moved@starship.test" });
+    expect(change.statusCode).toBe(400);
+    expect(change.json()).toMatchObject({ code: "CHANGE_EMAIL_DISABLED" });
+    for (const [path, input] of [
+      ["/email-otp/request-email-change", { newEmail: "moved@starship.test" }],
+      ["/email-otp/change-email", { newEmail: "moved@starship.test", otp: "000000" }],
+    ] as const) {
+      expect((await call("editor", "POST", path, input)).statusCode).toBe(400);
+    }
+    expect((await me()).email).toBe(before.email);
+  });
+
+  it("/delete-user and its callback are refused and the account stays", async () => {
+    const remove = await call("editor", "POST", "/delete-user", { password: PASSWORD });
+    expect(remove.statusCode).toBe(404);
+    const callback = await call("editor", "GET", "/delete-user/callback", { token: "anything" });
+    expect(callback.statusCode).toBe(404);
+    expect((await me()).deletedAt).toBeNull();
+  });
+
+  it("/update-user sets a valid name and nothing else", async () => {
+    const renamed = await call("editor", "POST", "/update-user", { name: "Ed Itor" });
+    expect(renamed.statusCode).toBe(200);
+    expect((await me()).name).toBe("Ed Itor");
+
+    const flags = await call("editor", "POST", "/update-user", {
+      name: "Ed Itor",
+      isPlatformAdmin: true,
+      emailVerified: false,
+      deletedAt: new Date().toISOString(),
+    });
+    expect(flags.statusCode).toBe(400);
+    const row = await me();
+    expect(row.isPlatformAdmin).toBe(false);
+    expect(row.emailVerified).toBe(true);
+    expect(row.deletedAt).toBeNull();
+
+    const email = await call("editor", "POST", "/update-user", { email: "moved@starship.test" });
+    expect(email.statusCode).toBe(400);
+    expect(email.json()).toMatchObject({ code: "EMAIL_CAN_NOT_BE_UPDATED" });
+  });
+
+  it("/update-user refuses an image and a bad name", async () => {
+    const image = await call("editor", "POST", "/update-user", { image: "https://tracker.example/pixel.png" });
+    expect(image.statusCode).toBe(400);
+    expect(image.json()).toMatchObject({ code: "IMAGE_NOT_ALLOWED" });
+    // Clearing the image is allowed.
+    expect((await call("editor", "POST", "/update-user", { image: null })).statusCode).toBe(200);
+
+    for (const name of ["", "   ", "x".repeat(101), "Ed\u0000itor", "Ed‮itor", "<b>Ed</b>", "Visit https://evil.example", "www.evil.example"]) {
+      const response = await call("editor", "POST", "/update-user", { name });
+      expect(response.statusCode, JSON.stringify(name)).toBe(400);
+      expect(response.json()).toMatchObject({ code: "INVALID_NAME" });
+    }
+    expect((await me()).name).toBe("Ed Itor");
+    expect((await me()).image).toBeNull();
+  });
+
+  it("sign-up refuses an image and a bad name too", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-up/email",
+      headers: HEADERS,
+      payload: { name: "<script>", email: "bad-name@starship.test", password: PASSWORD },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ code: "INVALID_NAME" });
+  });
+});
