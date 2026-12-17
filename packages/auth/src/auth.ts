@@ -1132,6 +1132,10 @@ export function createAuth(options: CreateAuthOptions) {
       }),
       magicLink({
         disableSignUp: true,
+        // ARCHITECTURE and the link-expired page: single use, 15 minutes.
+        // Only a hash of the token is kept.
+        expiresIn: 15 * 60,
+        storeToken: "hashed",
         sendMagicLink: async ({ email, url, token }, ctx) => {
           const normalized = email.trim().toLowerCase();
           if (!allowPublicSignUp) {
@@ -1160,7 +1164,10 @@ export function createAuth(options: CreateAuthOptions) {
       }),
       emailOTP({
         disableSignUp: true,
-        storeOTP: "encrypted",
+        // ARCHITECTURE: 6 digits, 10 minutes, 5 attempts. Only a hash is kept.
+        expiresIn: 10 * 60,
+        allowedAttempts: 5,
+        storeOTP: "hashed",
         sendVerificationOTP: async ({ email, otp, type }) => {
           const normalized = email.trim().toLowerCase();
           if (!allowPublicSignUp) {
