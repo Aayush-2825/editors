@@ -39,7 +39,18 @@ export interface TestDatabase {
   urls: TestDatabaseUrls;
   migrator: DbClientHandle;
   runtime: DbClientHandle;
+  /** Updates planner statistics on every `public` table using `app_migrator`. */
+  analyze: () => Promise<void>;
   drop: () => Promise<void>;
+}
+
+/** Updates planner statistics on every `public` table using `app_migrator`. */
+export async function analyzeDatabase(migrator: DbClientHandle): Promise<void> {
+  const { rows } = await migrator.pool.query<{ stmt: string | null }>(
+    "SELECT 'ANALYZE ' || string_agg(format('%I.%I', schemaname, tablename), ', ') AS stmt FROM pg_tables WHERE schemaname = 'public'",
+  );
+  const stmt = rows[0]?.stmt;
+  if (stmt) await migrator.pool.query(stmt);
 }
 
 /**
@@ -85,11 +96,13 @@ export async function createTestDatabase(
   if (options.migrated !== false) await resetDatabase(urls.migrator);
   const migrator = createDb(urls.migrator);
   const runtime = createDb(urls.runtime);
+  if (options.migrated !== false) await analyzeDatabase(migrator);
 
   return {
     urls,
     migrator,
     runtime,
+    analyze: () => analyzeDatabase(migrator),
     drop: async () => {
       await runtime.close();
       await migrator.close();
