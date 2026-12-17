@@ -75,12 +75,16 @@ export class ApiClientError extends Error {
   /** Why `authorize` refused (§5.9), such as `read_only` or `state`. */
   reason?: string;
 
-  constructor(status: number, code: string, message: string, reason?: string) {
+  /** Seconds from `Retry-After` on a 429. */
+  retryAfterSeconds?: number;
+
+  constructor(status: number, code: string, message: string, reason?: string, retryAfterSeconds?: number) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
     this.code = code;
     this.reason = reason;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -663,11 +667,13 @@ export async function apiRequest<T>(
       typeof errObj.message === "string"
         ? errObj.message
         : `Request failed with status ${response.status}`;
+    const retryAfter = Number(response.headers.get("retry-after"));
     throw new ApiClientError(
       response.status,
       code,
       message,
       typeof errObj.reason === "string" ? errObj.reason : undefined,
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
     );
   }
 

@@ -34,6 +34,7 @@ import {
 import { AuthFrame } from "@/components/auth/auth-frame";
 import { api, ApiClientError, type PublicInvitationDetail } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
+import { authErrorMessage } from "@/lib/auth-errors";
 import { buildWorkspaceOrigin, resolveHostContext } from "@/lib/tenant";
 
 function AcceptInviteContent() {
@@ -47,6 +48,8 @@ function AcceptInviteContent() {
   const [invite, setInvite] = React.useState<PublicInvitationDetail | null>(null);
   const [signedInEmail, setSignedInEmail] = React.useState<string | null>(null);
   const [needsVerification, setNeedsVerification] = React.useState(false);
+  // Sign-up does not sign in (A9): the emailed link does, in this browser.
+  const [awaitingVerification, setAwaitingVerification] = React.useState(false);
   const [loading, setLoading] = React.useState(Boolean(initialId));
   const [submitting, setSubmitting] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
@@ -218,7 +221,7 @@ function AcceptInviteContent() {
         callbackURL: verificationCallbackUrl(invite.id),
       });
       if (res.error) {
-        setErrorMsg(res.error.message ?? "Could not send verification email.");
+        setErrorMsg(authErrorMessage(res.error, "Could not send the verification email. Try again."));
         return;
       }
       toast.success("Verification email sent.");
@@ -264,22 +267,30 @@ function AcceptInviteContent() {
 
     setSubmitting(true);
     try {
-      const signUpRes = await authClient.signUp.email({
+      // Sign-up is bound to this invitation (A9); the API checks the id and
+      // that the email is the one it was sent to.
+      const signUpInput = {
         email: invite.email,
         password,
         name: name.trim(),
         callbackURL: verificationCallbackUrl(invite.id),
-      });
+        invitationId: invite.id,
+      };
+      const signUpRes = await authClient.signUp.email(signUpInput);
 
       if (signUpRes.error) {
         setErrorMsg(
-          signUpRes.error.message ??
-            "Could not create account. If you already have an account, switch to Sign in.",
+          authErrorMessage(
+            signUpRes.error,
+            "Could not create the account. If you already have one, use Existing account.",
+          ),
         );
         return;
       }
 
-      await continueAfterAuth(invite.id);
+      // The same answer comes back whether or not the address already has an
+      // account, so the next step is always the inbox.
+      setAwaitingVerification(true);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Failed to complete invitation.",
@@ -302,7 +313,7 @@ function AcceptInviteContent() {
       });
 
       if (signInRes.error) {
-        setErrorMsg(signInRes.error.message ?? "Invalid email or password.");
+        setErrorMsg(authErrorMessage(signInRes.error, "Invalid email or password."));
         return;
       }
 
@@ -437,6 +448,37 @@ function AcceptInviteContent() {
             This invitation is {invite.isExpired ? "expired" : invite.status}. Ask your agency owner or project manager to send a fresh invite.
           </AlertDescription>
         </Alert>
+      ) : awaitingVerification && !signedInEmail ? (
+        <div className="flex flex-col gap-4">
+          <Alert variant="success">
+            <MailCheckIcon />
+            <AlertTitle>Check your inbox</AlertTitle>
+            <AlertDescription>
+              We sent a link to <span className="font-mono">{invite.email}</span>. Open it in this
+              browser to verify your email and join {invite.workspaceName}. If you already have an
+              account, no email is sent: use Existing account instead.
+            </AlertDescription>
+          </Alert>
+          <Button
+            variant="outline"
+            size="lg"
+            onClick={handleResendVerification}
+            disabled={submitting}
+          >
+            Resend verification email
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setAwaitingVerification(false);
+              setModeTab("sign-in");
+            }}
+            disabled={submitting}
+          >
+            Use an existing account
+          </Button>
+        </div>
       ) : emailMatches && needsVerification ? (
         <div className="flex flex-col gap-4">
           <Alert variant="warning">
