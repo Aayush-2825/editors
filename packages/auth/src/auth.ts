@@ -466,7 +466,9 @@ interface VerificationContext {
  * suspended workspace. `leave` and `reject-invitation` change membership with no
  * audit row, epoch bump or socket eviction. `list`, `set-active` and
  * `list-user-invitations` return workspace billing fields and invitation
- * internals to any member. The web app calls none of these. Sign-in and sign-out
+ * internals to any member. `check-slug` tells anyone signed in whether a
+ * workspace slug exists; `has-permission` answers role questions outside our
+ * authz (A9 review E). The web app calls none of these. Sign-in and sign-out
  * flows stay.
  */
 export const DISABLED_AUTH_PATHS = [
@@ -490,6 +492,8 @@ export const DISABLED_AUTH_PATHS = [
   "/organization/list",
   "/organization/set-active",
   "/organization/list-user-invitations",
+  "/organization/check-slug",
+  "/organization/has-permission",
 ] as const;
 
 /**
@@ -521,8 +525,6 @@ export const ENABLED_AUTH_PATHS = [
   "/list-sessions",
   "/magic-link/verify",
   "/ok",
-  "/organization/check-slug",
-  "/organization/has-permission",
   "/refresh-token",
   "/request-password-reset",
   "/reset-password",

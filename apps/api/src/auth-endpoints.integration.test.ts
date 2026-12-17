@@ -80,6 +80,8 @@ const BLOCKED: Record<(typeof DISABLED_AUTH_PATHS)[number], { method: "GET" | "P
   "/organization/list": { method: "GET", input: {} },
   "/organization/set-active": { method: "POST", input: { organizationId: "a" } },
   "/organization/list-user-invitations": { method: "GET", input: {} },
+  "/organization/check-slug": { method: "POST", input: { slug: "a" } },
+  "/organization/has-permission": { method: "POST", input: { organizationId: "a", permissions: { member: ["delete"] } } },
 };
 
 const rows = () =>
@@ -108,6 +110,19 @@ describe("blocked organization endpoints", () => {
       expect(response.body).not.toContain("@starship.test");
     }
     expect(await rows()).toEqual(before);
+  });
+
+  it("check-slug and has-permission are off: they would tell a caller which workspaces exist and what it may do", async () => {
+    // The web app calls neither (A9 review E).
+    const slug = await call("owner", "POST", "/organization/check-slug", { slug: "a" });
+    expect(slug.statusCode).toBe(404);
+    const permission = await call("owner", "POST", "/organization/has-permission", {
+      organizationId: "a",
+      permissions: { member: ["delete"] },
+    });
+    expect(permission.statusCode).toBe(404);
+    expect(KEPT).not.toContain("/organization/check-slug");
+    expect(KEPT).not.toContain("/organization/has-permission");
   });
 
   it("every endpoint the library mounts is either blocked or listed as kept", () => {

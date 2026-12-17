@@ -89,8 +89,6 @@ export const AUTH_FLOW_RULES: Readonly<Record<string, FlowRule>> = {
   "/email-otp/request-email-change": { ip: { max: 5, windowMs: MINUTE } },
   "/email-otp/change-email": { ip: { max: 5, windowMs: MINUTE } },
   "/delete-user": { ip: { max: 5, windowMs: MINUTE } },
-  "/organization/check-slug": { ip: { max: 30, windowMs: MINUTE } },
-  "/organization/has-permission": { ip: { max: 30, windowMs: MINUTE } },
 };
 
 /**
