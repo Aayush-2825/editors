@@ -11,6 +11,12 @@ describe("events:replay arguments", () => {
     expect(args.to?.toISOString()).toBe("2026-02-01T00:00:00.000Z");
   });
 
+  it("ignores the separator pnpm forwards before the flags", () => {
+    const flags = ["--consumer", "inbox", "--from", "2026-12-01T00:00:00Z", "--dry-run"];
+    expect(parseReplayArgs(["--", ...flags])).toEqual(parseReplayArgs(flags));
+    expect(parseReplayArgs(["--", ...flags])).toMatchObject({ consumer: "inbox", dryRun: true });
+  });
+
   it("defaults the flags off", () => {
     const args = parseReplayArgs(["--consumer", "email", "--from", "2026-01-01"]);
     expect(args).toMatchObject({ includeDead: false, dryRun: false, to: undefined, workspace: undefined });

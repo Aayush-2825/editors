@@ -175,8 +175,10 @@ describe("member.access_changed", () => {
     const [leaver] = await handle.db.select().from(users).where(eq(users.email, `me${counter}@starship.test`));
     expect(leaver).toBeDefined();
     const leaverMember = `member-leaver-${counter}`;
+    const leaverMemberB = `member-leaver-b-${counter}`;
     await handle.db.update(users).set({ emailVerified: true }).where(eq(users.id, leaver!.id));
     await handle.db.insert(workspaceMembers).values({ id: leaverMember, workspaceId: "a", userId: leaver!.id, role: "editor" });
+    await handle.db.insert(workspaceMembers).values({ id: leaverMemberB, workspaceId: "b", userId: leaver!.id, role: "editor" });
     const signIn = await app.inject({
       method: "POST",
       url: "/api/auth/sign-in/email",
@@ -186,11 +188,16 @@ describe("member.access_changed", () => {
     const cookie = [signIn.headers["set-cookie"] ?? []].flat().map((entry) => entry.split(";")[0]).join("; ");
     const deleted = await app.inject({ method: "DELETE", url: "/api/v1/me", headers: { origin: "http://localhost:3000", cookie } });
     expect(deleted.statusCode, deleted.body).toBe(200);
-    expect((await accessEvents(leaverMember)).map((row) => row.payload)).toEqual([
-      { userId: leaver!.id, change: "removed", projectIds: [] },
-    ]);
+    for (const member of [leaverMember, leaverMemberB]) {
+      expect((await accessEvents(member)).map((row) => row.payload)).toEqual([
+        { userId: leaver!.id, change: "removed", projectIds: [] },
+      ]);
+    }
     await settle();
-    expect(seen.map((s) => [s.event.userId, s.event.change])).toEqual([[leaver!.id, "removed"]]);
+    expect(seen.map((s) => [s.event.workspaceId, s.event.userId, s.event.change]).sort()).toEqual([
+      ["a", leaver!.id, "removed"],
+      ["b", leaver!.id, "removed"],
+    ]);
   });
 
   it("a command that rolls back writes no event and publishes nothing", async () => {
@@ -198,6 +205,7 @@ describe("member.access_changed", () => {
     const only = owners.find((m) => m.workspaceId === "a")!;
     const response = await asOwnerA("PATCH", `/members/${only.id}/role`, { role: "editor" });
     expect(response.statusCode).toBe(409);
+    expect(response.json<{ code: string }>().code).toBe("LAST_OWNER_PROTECTED");
     await settle();
     expect(await accessEvents(only.id)).toHaveLength(0);
     expect(seen).toEqual([]);
