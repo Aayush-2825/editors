@@ -82,6 +82,17 @@ describe("accept-invite email verification", () => {
     mocks.sendVerificationEmail.mockResolvedValue({ error: null });
   });
 
+  it("an invitation that is no longer open asks the invitee to have the studio resend it", async () => {
+    const { ApiClientError } = await import("@/lib/api-client");
+    mocks.getInvitation.mockRejectedValue(new ApiClientError(404, "INVITATION_NOT_FOUND", "Invitation not found."));
+    render(<AcceptInvitePage />);
+    expect(
+      await screen.findByText(
+        "This invitation link is no longer valid. Ask your studio to resend the invitation.",
+      ),
+    ).toBeTruthy();
+  });
+
   it("asks an unverified invitee to verify, and resends a link back to the invite", async () => {
     render(<AcceptInvitePage />);
 

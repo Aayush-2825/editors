@@ -734,7 +734,7 @@ export const api = {
 
   // Public onboarding requests (Gate 1 manual review)
   submitAccessRequest: (input: CreateAccessRequestInput) =>
-    apiRequest<{ ok: boolean; duplicate?: boolean }>(
+    apiRequest<{ ok: boolean }>(
       "/api/v1/public/access-requests",
       {
         method: "POST",

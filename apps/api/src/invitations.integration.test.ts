@@ -325,6 +325,34 @@ describe("apps/api Invitation role & security integration tests", () => {
     await dbHandle.pool.end();
   });
 
+  it("the public lookup shows an invitation only while it is pending; anything else is one 404", async () => {
+    const lookup = (id: string) =>
+      app.inject({ method: "GET", url: `/api/v1/invitations/${encodeURIComponent(id)}` });
+    const pendingId = await inviteEditor(`inv-lookup-pending-${runTag}@example.com`);
+    const pending = await lookup(pendingId);
+    expect(pending.statusCode).toBe(200);
+    expect(pending.json<{ invitation: { status: string } }>().invitation.status).toBe("pending");
+
+    const states: Array<[string, Partial<typeof invitations.$inferInsert>]> = [
+      ["canceled", { status: "canceled" }],
+      ["accepted", { status: "accepted" }],
+      ["rejected", { status: "rejected" }],
+      ["expired", { expiresAt: new Date(Date.now() - 60_000) }],
+    ];
+    const bodies: string[] = [];
+    for (const [label, change] of states) {
+      const id = await inviteEditor(`inv-lookup-${label}-${runTag}@example.com`);
+      await dbHandle.db.update(invitations).set(change).where(eq(invitations.id, id));
+      const response = await lookup(id);
+      expect(response.statusCode, label).toBe(404);
+      bodies.push(response.body);
+    }
+    const unknown = await lookup("no-such-invitation");
+    expect(unknown.statusCode).toBe(404);
+    for (const body of bodies) expect(body).toBe(unknown.body);
+    expect(unknown.json()).toEqual({ code: "INVITATION_NOT_FOUND", message: "Invitation not found." });
+  });
+
   it("an unverified invitee has no session to accept with; the link signs them in and they accept", async () => {
     const email = `inv-unverified-${runTag}@example.com`;
     const invitationId = await inviteEditor(email);

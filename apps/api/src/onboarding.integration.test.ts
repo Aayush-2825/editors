@@ -149,8 +149,10 @@ describe("apps/api onboarding access requests", () => {
       headers: { host: "localhost:4000", "x-forwarded-for": testIp },
       payload,
     });
-    expect(created.statusCode).toBe(201);
-    expect(created.json()).toMatchObject({ ok: true });
+    // New, duplicate and honeypot get the same status and body (A9 review F):
+    // the answer does not say whether a request for the address is pending.
+    expect(created.statusCode).toBe(202);
+    expect(created.json()).toEqual({ ok: true });
 
     const duplicate = await app.inject({
       method: "POST",
@@ -159,7 +161,7 @@ describe("apps/api onboarding access requests", () => {
       payload,
     });
     expect(duplicate.statusCode).toBe(202);
-    expect(duplicate.json()).toMatchObject({ ok: true, duplicate: true });
+    expect(duplicate.body).toBe(created.body);
 
     const honeypot = await app.inject({
       method: "POST",
@@ -168,6 +170,7 @@ describe("apps/api onboarding access requests", () => {
       payload: { ...payload, email: `bot-${runTag}@example.com`, website: "spam" },
     });
     expect(honeypot.statusCode).toBe(202);
+    expect(honeypot.body).toBe(created.body);
 
     const [row] = await dbHandle.db
       .select()

@@ -99,10 +99,16 @@ function AcceptInviteContent() {
         setErrorMsg(null);
       } else {
         setInvite(null);
+        // The API shows only invitations that can still be accepted; any
+        // other (canceled, used, expired, unknown) is the same 404.
+        const gone =
+          inviteRes.reason instanceof ApiClientError && inviteRes.reason.status === 404;
         setErrorMsg(
-          inviteRes.reason instanceof Error
-            ? inviteRes.reason.message
-            : "Invitation not found.",
+          gone
+            ? "This invitation link is no longer valid. Ask your studio to resend the invitation."
+            : inviteRes.reason instanceof Error
+              ? inviteRes.reason.message
+              : "Could not load the invitation. Try again.",
         );
       }
 
