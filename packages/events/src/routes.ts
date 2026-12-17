@@ -5,14 +5,25 @@
  * collapses into the job already there. The transcode queue keeps
  * `jobId = versionId`, as in A7a, so two requests for one version share a job.
  *
- * A8a routes only the transcode request. The Inbox, email and realtime
- * consumers arrive in A8b and are added here; `pnpm events:replay` (A8b)
- * delivers events published before their consumer existed.
+ * Consumers: the Inbox, email and realtime-access queues (A8b). Events
+ * published before a consumer existed are delivered by `pnpm events:replay`.
  */
 import type { EventType } from "./catalogue.js";
 
 /** The worker's transcode queue (apps/worker `VIDEO_TRANSCODE_QUEUE_NAME`). */
 export const TRANSCODE_QUEUE = "video-transcode" as const;
+
+export const INBOX_QUEUE = "inbox" as const;
+export const EMAIL_QUEUE = "email" as const;
+export const REALTIME_ACCESS_QUEUE = "realtime-access" as const;
+
+/** The consumer queues' job options (A8 plan §4): retried 8 times with backoff, done jobs kept 24 h, failed kept. */
+export const CONSUMER_QUEUE_JOB_OPTIONS = {
+  attempts: 8,
+  backoff: { type: "exponential", delay: 5_000 },
+  removeOnComplete: { age: 24 * 60 * 60 },
+  removeOnFail: false,
+} as const;
 
 export interface RouteEvent {
   readonly id: string;
@@ -29,6 +40,10 @@ export interface Destination {
 
 export const eventJobId = (event: Pick<RouteEvent, "id">) => `evt-${event.id}`;
 
+const toQueue = (queue: string, jobName: string): Destination => ({ queue, jobName, jobId: eventJobId });
+const inbox = toQueue(INBOX_QUEUE, "inbox");
+const email = toQueue(EMAIL_QUEUE, "email");
+
 export const ROUTES: Partial<Record<EventType, readonly Destination[]>> = {
   "version.transcode_requested": [
     {
@@ -38,7 +53,23 @@ export const ROUTES: Partial<Record<EventType, readonly Destination[]>> = {
       data: (event) => event.payload,
     },
   ],
+  "review.requested": [inbox, email],
+  "review.decided": [inbox],
+  "review.completed": [inbox, email],
+  "review.cancelled": [inbox],
+  "review.superseded": [inbox],
+  "review.reviewers_amended": [inbox, email],
+  "review.no_eligible_reviewers": [inbox],
+  "version.ready": [inbox],
+  "version.failed": [inbox],
+  "member.access_changed": [toQueue(REALTIME_ACCESS_QUEUE, "access")],
 };
+
+/** The event types a consumer queue receives, for `events:replay`. */
+export const typesForQueue = (queue: string): EventType[] =>
+  (Object.entries(ROUTES) as [EventType, readonly Destination[]][])
+    .filter(([, destinations]) => destinations.some((d) => d.queue === queue))
+    .map(([type]) => type);
 
 export function destinationsFor(type: EventType): readonly Destination[] {
   return ROUTES[type] ?? [];

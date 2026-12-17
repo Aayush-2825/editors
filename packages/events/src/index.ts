@@ -6,4 +6,5 @@
  */
 export * from "./catalogue.js";
 export * from "./relay.js";
+export * from "./replay.js";
 export * from "./routes.js";

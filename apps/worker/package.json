@@ -12,7 +12,8 @@
     "dev": "node ../../scripts/dev-node-service.mjs",
     "lint": "eslint .",
     "start": "node dist/index.js",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "events:replay": "node --env-file-if-exists=../../.env dist/scripts/events-replay-cli.js"
   },
   "dependencies": {
     "@repo/billing": "workspace:*",
