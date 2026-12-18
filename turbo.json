@@ -36,11 +36,10 @@
     "check-types": {
       "dependsOn": ["topo"]
     },
-    "lint": {
-      "dependsOn": ["^lint"]
-    },
+    "lint": {},
     "test": {
       "dependsOn": ["^build"],
+      "cache": false,
       "outputs": ["coverage/**"]
     },
     "dev": {
