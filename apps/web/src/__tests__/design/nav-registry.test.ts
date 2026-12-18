@@ -1,0 +1,95 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  NAV_FLAGS,
+  NAV_REGISTRY,
+  visibleNavEntries,
+  type NavEntry,
+} from "@/lib/nav-registry";
+
+const appDir = path.resolve(import.meta.dirname, "../../app");
+
+function routeFile(href: string): string {
+  const clean = href.split(/[?#]/)[0] ?? href;
+  return path.join(appDir, clean === "/" ? "" : clean, "page.tsx");
+}
+
+describe("nav registry", () => {
+  it("has entries", () => {
+    expect(NAV_REGISTRY.length).toBeGreaterThan(0);
+  });
+
+  it.each(NAV_REGISTRY.map((e) => [e.id, e] as const))(
+    "%s has a route, a role filter and a flag",
+    (_id, entry: NavEntry) => {
+      expect(entry.href.startsWith("/")).toBe(true);
+      expect(entry.roles.length).toBeGreaterThan(0);
+      expect(Object.keys(NAV_FLAGS)).toContain(entry.flag);
+      expect(entry.label.trim().length).toBeGreaterThan(0);
+    },
+  );
+
+  it("points every enabled entry at a page that exists", () => {
+    for (const entry of NAV_REGISTRY) {
+      if (!NAV_FLAGS[entry.flag]) continue;
+      expect(existsSync(routeFile(entry.href)), `${entry.id} -> ${entry.href}`).toBe(
+        true,
+      );
+    }
+  });
+
+  it("keeps entries whose route does not exist behind a disabled flag", () => {
+    for (const entry of NAV_REGISTRY) {
+      if (existsSync(routeFile(entry.href))) continue;
+      expect(NAV_FLAGS[entry.flag], `${entry.id} must be flagged off`).toBe(false);
+    }
+  });
+
+  it("has unique ids and hrefs and no placeholder copy", () => {
+    const ids = NAV_REGISTRY.map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const hrefs = NAV_REGISTRY.map((e) => e.href);
+    expect(new Set(hrefs).size).toBe(hrefs.length);
+    for (const entry of NAV_REGISTRY) {
+      expect(`${entry.label} ${entry.id}`).not.toMatch(/coming soon|soon|todo/i);
+    }
+  });
+
+  it("leaves Chat and Scripts out until they are built", () => {
+    const ids = NAV_REGISTRY.map((e) => e.id);
+    expect(ids).not.toContain("chat");
+    expect(ids).not.toContain("scripts");
+  });
+
+  it("hides Payouts from scriptwriters and platform admins", () => {
+    const all = { actions: null, flags: { ...NAV_FLAGS } };
+    const ids = (role: Parameters<typeof visibleNavEntries>[0]) =>
+      visibleNavEntries(role, all).map((e) => e.id);
+    expect(ids("editor")).toContain("payouts");
+    expect(ids("agency_owner")).toContain("payouts");
+    expect(ids("scriptwriter")).not.toContain("payouts");
+    expect(ids("platform_admin")).not.toContain("payouts");
+  });
+
+  it("shows Billing to owners only", () => {
+    const all = { actions: null, flags: { ...NAV_FLAGS } };
+    const ids = (role: Parameters<typeof visibleNavEntries>[0]) =>
+      visibleNavEntries(role, all).map((e) => e.id);
+    expect(ids("agency_owner")).toContain("billing");
+    expect(ids("project_manager")).not.toContain("billing");
+    expect(ids("editor")).not.toContain("billing");
+  });
+
+  it("drops entries whose flag is off and entries the server does not allow", () => {
+    const off = { actions: null, flags: { ...NAV_FLAGS, inbox: false } };
+    expect(visibleNavEntries("agency_owner", off).map((e) => e.id)).not.toContain(
+      "inbox",
+    );
+    const denied = { actions: [], flags: { ...NAV_FLAGS } };
+    const ids = visibleNavEntries("agency_owner", denied).map((e) => e.id);
+    expect(ids).not.toContain("team");
+    expect(ids).not.toContain("billing");
+    expect(ids).toContain("home");
+  });
+});
