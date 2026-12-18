@@ -184,3 +184,25 @@ export function isNavActive(entry: NavEntry, pathname: string): boolean {
   const base = entry.href.startsWith("/settings") ? "/settings" : entry.href;
   return pathname === base || pathname.startsWith(`${base}/`);
 }
+
+/** The rail's "+ New" menu. Each entry opens something that already exists. */
+export interface NewMenuEntry {
+  id: string;
+  label: string;
+  href: string;
+  /** Server action required in `_perm.actions`. */
+  action: string;
+}
+
+export const NEW_MENU: readonly NewMenuEntry[] = [
+  {
+    id: "project",
+    label: "New project",
+    href: "/projects?new=1",
+    action: "manage_projects",
+  },
+];
+
+export function visibleNewEntries(actions: readonly string[]): NewMenuEntry[] {
+  return NEW_MENU.filter((entry) => actions.includes(entry.action));
+}

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { toast as sonner } from "@repo/ui";
 import { cn } from "@/lib/cn";
 import { STATUS_DOT, type StatusName } from "./status";
 
@@ -22,10 +23,16 @@ const ToastContext = React.createContext<ToastContextValue | null>(null);
 
 export const TOAST_LIFETIME_MS = 6000;
 
+const FALLBACK: ToastContextValue = {
+  push: ({ message, tone }) => {
+    // No provider (tests, isolated renders): keep the message reachable.
+    if (tone === "urgent") sonner.error(message);
+    else sonner.success(message);
+  },
+};
+
 export function useToast(): ToastContextValue {
-  const ctx = React.useContext(ToastContext);
-  if (!ctx) throw new Error("useToast needs <ToastProvider>");
-  return ctx;
+  return React.useContext(ToastContext) ?? FALLBACK;
 }
 
 /** Messages land in a polite live region so screen readers hear them without being interrupted. */

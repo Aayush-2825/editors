@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { CalendarIcon, FolderKanbanIcon, PlusIcon, SearchIcon } from "lucide-react";
 import type { ProjectStatus, TaskPriority } from "@repo/shared";
 import {
@@ -96,7 +97,9 @@ export function ProjectsDirectoryClient() {
     null,
   );
 
-  const [createOpen, setCreateOpen] = React.useState(false);
+  // `/projects?new=1` (the rail's "+ New") opens the dialog once the server allows it.
+  const wantsNew = useSearchParams().get("new") === "1";
+  const [createChoice, setCreateOpen] = React.useState<boolean | null>(null);
   const [newName, setNewName] = React.useState("");
   const [newDescription, setNewDescription] = React.useState("");
   const [newClientId, setNewClientId] = React.useState<string>("none");
@@ -187,6 +190,7 @@ export function ProjectsDirectoryClient() {
   }, []);
 
   const canCreateProject = workspaceActions.includes("manage_projects");
+  const createOpen = createChoice ?? (wantsNew && canCreateProject);
   const canClaim = workspaceActions.includes("claim_project");
 
   const filteredProjects = React.useMemo(() => {

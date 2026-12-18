@@ -21,7 +21,7 @@ import {
   PriorityHeroCard,
   Skeleton,
 } from "@repo/ui";
-import { ClientPortalShell } from "@/components/portal/client-portal-shell";
+import { ClientPortalShell } from "@/components/shell/client-portal-shell";
 import {
   api,
   ApiClientError,

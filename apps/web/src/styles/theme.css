@@ -352,3 +352,7 @@
     scroll-behavior: auto !important;
   }
 }
+
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}

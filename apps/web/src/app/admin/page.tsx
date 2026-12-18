@@ -76,7 +76,7 @@ import {
   TableRow,
   toast,
 } from "@repo/ui";
-import { PlatformShell } from "@/components/studio/platform-shell";
+import { PlatformShell } from "@/components/shell/platform-shell";
 import {
   api,
   ApiClientError,

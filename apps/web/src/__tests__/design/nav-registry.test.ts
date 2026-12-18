@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import {
   NAV_FLAGS,
   NAV_REGISTRY,
+  NEW_MENU,
   visibleNavEntries,
+  visibleNewEntries,
   type NavEntry,
 } from "@/lib/nav-registry";
 
@@ -91,5 +93,13 @@ describe("nav registry", () => {
     expect(ids).not.toContain("team");
     expect(ids).not.toContain("billing");
     expect(ids).toContain("home");
+  });
+
+  it("offers + New entries only for actions the server allows, on pages that exist", () => {
+    for (const entry of NEW_MENU) {
+      expect(existsSync(routeFile(entry.href)), entry.id).toBe(true);
+    }
+    expect(visibleNewEntries([])).toEqual([]);
+    expect(visibleNewEntries(["manage_projects"]).map((e) => e.id)).toEqual(["project"]);
   });
 });

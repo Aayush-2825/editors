@@ -49,7 +49,7 @@ import {
   toast,
 } from "@repo/ui";
 import { TotpQrCode } from "@/components/auth/totp-qr";
-import { ClientPortalShell } from "@/components/portal/client-portal-shell";
+import { ClientPortalShell } from "@/components/shell/client-portal-shell";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { api, ApiClientError, type MeResponse } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";

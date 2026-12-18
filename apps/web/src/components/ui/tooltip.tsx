@@ -23,6 +23,7 @@ export interface TooltipProps {
 
 export function Tooltip({ content, shortcut, side = "top", children }: TooltipProps) {
   return (
+    <TooltipPrimitive.Provider delayDuration={300} skipDelayDuration={150}>
     <TooltipPrimitive.Root>
       <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
@@ -41,5 +42,6 @@ export function Tooltip({ content, shortcut, side = "top", children }: TooltipPr
         </TooltipPrimitive.Content>
       </TooltipPrimitive.Portal>
     </TooltipPrimitive.Root>
+    </TooltipPrimitive.Provider>
   );
 }

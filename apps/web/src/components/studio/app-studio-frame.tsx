@@ -2,28 +2,10 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import {
-  BookOpenIcon,
-  Building2Icon,
-  ClapperboardIcon,
-  CreditCardIcon,
-  FileTextIcon,
-  FolderKanbanIcon,
-  HomeIcon,
-  LayersIcon,
-  MessageSquareIcon,
-  SearchIcon,
-  ShieldCheckIcon,
-  UsersIcon,
-  WalletIcon,
-} from "lucide-react";
-import {
-  canAccessScriptsArea,
-  canAccessWorkspaceChat,
-  canManageBilling,
-  type WorkspaceRole,
-} from "@repo/shared";
+import { useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
+import type { WorkspaceRole } from "@repo/shared";
+import { canManageBilling } from "@repo/shared";
 import {
   Button,
   Dialog,
@@ -31,36 +13,27 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
-  StudioShell,
   type StudioBreadcrumb,
-  type StudioNavItem,
   type StudioNotificationItem,
   type StudioStatusKind,
   type StudioUserInfo,
-  type StudioWorkspaceOption,
   toast,
 } from "@repo/ui";
 import { api, type MeResponse } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
 import { useWorkspaceSession } from "@/components/providers";
-import { QuickChatDrawer } from "@/components/chat/quick-chat-drawer";
 import { useWorkspaceNotifications } from "@/components/notifications/notification-provider";
+import { ReadOnlyBanner } from "@/components/ui/read-only-banner";
+import { AppShell } from "@/components/shell/app-shell";
+import { ContextPanel } from "@/components/shell/context-panel";
+import type { ShellNavItem, ShellWorkspaceOption } from "@/components/shell/types";
+import {
+  NAV_FLAGS,
+  isNavActive,
+  visibleNavEntries,
+  visibleNewEntries,
+} from "@/lib/nav-registry";
 import { buildControlPlaneOrigin, buildWorkspaceOrigin } from "@/lib/tenant";
-
-function formatRelativeTime(value: string | null): string | undefined {
-  if (!value) return undefined;
-  const timestamp = Date.parse(value);
-  if (Number.isNaN(timestamp)) return undefined;
-  const diffMs = Date.now() - timestamp;
-  const minutes = Math.round(diffMs / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.round(hours / 24);
-  if (days < 7) return `${days}d ago`;
-  return new Date(timestamp).toLocaleDateString();
-}
 
 export interface AppStudioFrameMembership {
   id: string;
@@ -78,6 +51,7 @@ export interface AppStudioFrameProps {
   memberships?: AppStudioFrameMembership[];
   user?: StudioUserInfo | null;
   isPlatformAdmin?: boolean;
+  /** Kept for callers that still pass it. The Inbox rail icon carries the unread badge now. */
   notifications?: StudioNotificationItem[];
   headerActions?: React.ReactNode;
   inspector?: React.ReactNode;
@@ -85,6 +59,13 @@ export interface AppStudioFrameProps {
   children: React.ReactNode;
 }
 
+const READ_ONLY_REASON =
+  "Existing cuts and review links stay playable while changes are paused.";
+
+/**
+ * The staff App shell wrapper: resolves session, role and `_perm` into the
+ * registry-driven rail, and keeps the workspace search dialog (Cmd+K).
+ */
 export function AppStudioFrame({
   mode,
   workspaceName,
@@ -94,7 +75,6 @@ export function AppStudioFrame({
   memberships: propMemberships,
   user,
   isPlatformAdmin = false,
-  notifications: propNotifications = [],
   headerActions,
   inspector,
   banner,
@@ -111,24 +91,7 @@ export function AppStudioFrame({
   const [searchResults, setSearchResults] = React.useState<Awaited<
     ReturnType<typeof api.searchWorkspace>
   > | null>(null);
-  const [quickChatOpen, setQuickChatOpen] = React.useState(false);
-  const {
-    notifications: workspaceNotifications,
-    markRead: markNotificationRead,
-    markAllRead: markAllNotificationsRead,
-  } = useWorkspaceNotifications();
-
-  const notificationItems: StudioNotificationItem[] = React.useMemo(() => {
-    if (propNotifications.length > 0) return propNotifications;
-    return workspaceNotifications.map((note) => ({
-      id: note.id,
-      title: note.title,
-      detail: note.body,
-      time: formatRelativeTime(note.createdAt),
-      isRead: note.isRead,
-      href: note.linkUrl ?? undefined,
-    }));
-  }, [propNotifications, workspaceNotifications]);
+  const { unreadCount } = useWorkspaceNotifications();
 
   const effectiveWorkspaceName =
     mode === "tenant" &&
@@ -187,173 +150,35 @@ export function AppStudioFrame({
     propMemberships ?? sessionCtx?.me?.memberships ?? fetchedMemberships;
 
   const role: WorkspaceRole | null = effectiveUser?.role ?? null;
-  // Tenant navigation is what the server allows (§5.10). A read-only lock
+  // Tenant navigation is what the server allows (section 5.10). A read-only lock
   // still lets these pages be read, so they stay listed.
-  const allowed = new Set(sessionCtx?.currentWorkspace?._perm?.actions ?? []);
+  const actions = sessionCtx?.currentWorkspace?._perm?.actions ?? [];
 
-  const navItems: StudioNavItem[] =
+  const items: ShellNavItem[] =
     mode === "control-plane"
-      ? [
-          {
-            id: "overview",
-            label: "Studios",
-            shortLabel: "Studios",
-            href: "/",
-            icon: HomeIcon,
-            active: pathname === "/",
-          },
-          ...(effectiveIsPlatformAdmin || role === "platform_admin"
-            ? [
-                {
-                  id: "admin",
-                  label: "Admin",
-                  shortLabel: "Admin",
-                  href: "/admin",
-                  icon: Building2Icon,
-                  active: pathname.startsWith("/admin"),
-                } satisfies StudioNavItem,
-              ]
-            : []),
-          ...(canManageBilling(role)
-            ? [
-                {
-                  id: "billing",
-                  label: "Billing & Storage",
-                  shortLabel: "Billing",
-                  href: "/billing",
-                  icon: CreditCardIcon,
-                  active: pathname.startsWith("/billing"),
-                  section: "utility" as const,
-                } satisfies StudioNavItem,
-              ]
-            : []),
-          {
-            id: "security",
-            label: "Security",
-            shortLabel: "Security",
-            href: "/settings/security",
-            icon: ShieldCheckIcon,
-            active: pathname.startsWith("/settings"),
-            section: "utility",
-          },
-        ]
-      : [
-          {
-            id: "home",
-            label: "Studio Home",
-            shortLabel: "Home",
-            href: "/",
-            icon: HomeIcon,
-            active: pathname === "/",
-          },
-          {
-            id: "projects",
-            label: "Projects",
-            shortLabel: "Projects",
-            href: "/projects",
-            icon: FolderKanbanIcon,
-            active: pathname.startsWith("/projects"),
-          },
-          ...(allowed.has("view_payouts")
-            ? [
-                {
-                  id: "payouts",
-                  label: "Payouts & Tips",
-                  shortLabel: "Payouts",
-                  href: "/payouts",
-                  icon: WalletIcon,
-                  active: pathname.startsWith("/payouts"),
-                } satisfies StudioNavItem,
-              ]
-            : []),
-          {
-            id: "review",
-            label: "Review Queue",
-            shortLabel: "Review",
-            href: "/review",
-            icon: ClapperboardIcon,
-            active: pathname.startsWith("/review"),
-          },
-          {
-            id: "library",
-            label: "Resource Library",
-            shortLabel: "Library",
-            href: "/library",
-            icon: LayersIcon,
-            active: pathname.startsWith("/library"),
-          },
-          {
-            id: "guides",
-            label: "Guides & SOPs",
-            shortLabel: "Guides",
-            href: "/guides",
-            icon: BookOpenIcon,
-            active: pathname.startsWith("/guides"),
-          },
-          ...(canAccessScriptsArea(role)
-            ? [
-                {
-                  id: "scripts",
-                  label: "Scripts",
-                  shortLabel: "Scripts",
-                  href: "/scripts",
-                  icon: FileTextIcon,
-                  active: pathname.startsWith("/scripts"),
-                } satisfies StudioNavItem,
-              ]
-            : []),
-          ...(canAccessWorkspaceChat(role)
-            ? [
-                {
-                  id: "chat",
-                  label: "Chat",
-                  shortLabel: "Chat",
-                  href: "/chat",
-                  icon: MessageSquareIcon,
-                  active: pathname.startsWith("/chat"),
-                } satisfies StudioNavItem,
-              ]
-            : []),
-          ...(allowed.has("view_team")
-            ? [
-                {
-                  id: "team",
-                  label: "Team & Clients",
-                  shortLabel: "Team",
-                  href: "/team",
-                  icon: UsersIcon,
-                  active: pathname.startsWith("/team"),
-                } satisfies StudioNavItem,
-              ]
-            : []),
-          ...(allowed.has("view_billing")
-            ? [
-                {
-                  id: "billing",
-                  label: "Billing & Storage",
-                  shortLabel: "Billing",
-                  href: "/billing",
-                  icon: CreditCardIcon,
-                  active: pathname.startsWith("/billing"),
-                  section: "utility" as const,
-                } satisfies StudioNavItem,
-              ]
-            : []),
-          {
-            id: "security",
-            label: "Security",
-            shortLabel: "Security",
-            href: "/settings/security",
-            icon: ShieldCheckIcon,
-            active: pathname.startsWith("/settings"),
-            section: "utility",
-          },
-        ];
+      ? controlPlaneItems(pathname, {
+          showAdmin: effectiveIsPlatformAdmin || role === "platform_admin",
+          showBilling: canManageBilling(role),
+        })
+      : visibleNavEntries(role === "platform_admin" ? null : role, {
+          actions,
+          flags: { ...NAV_FLAGS },
+        }).map((entry) => ({
+          id: entry.id,
+          label: entry.label,
+          shortLabel: entry.shortLabel,
+          href: entry.href,
+          icon: entry.icon,
+          active: isNavActive(entry, pathname),
+          section: entry.section,
+          shortcut: entry.shortcut,
+          tab: entry.tab,
+          badge: entry.badge === "inbox" ? unreadCount : undefined,
+        }));
 
-  const workspaceOptions: StudioWorkspaceOption[] = memberships.map((m) => ({
+  const workspaceOptions: ShellWorkspaceOption[] = memberships.map((m) => ({
     id: m.id,
     name: m.workspaceName,
-    slug: m.workspaceSlug,
     active: m.workspaceName === effectiveWorkspaceName,
     onSelect: async () => {
       const targetOrigin = buildWorkspaceOrigin(
@@ -381,71 +206,62 @@ export function AppStudioFrame({
     }
   };
 
+  const crumbs = breadcrumbs.length
+    ? breadcrumbs
+    : pageTitle
+      ? [{ label: pageTitle }]
+      : [];
+
+  const openSearch = React.useCallback(() => setSearchOpen(true), []);
+  const canSearch = mode === "tenant" && Boolean(effectiveUser);
+
+  const links = [
+    ...(effectiveUser
+      ? [
+          { label: "Security", href: "/settings/security" },
+          ...(mode === "tenant"
+            ? [{ label: "Notification settings", href: "/settings/notifications" }]
+            : []),
+        ]
+      : []),
+  ];
+
+  const controlPlane = mode === "control-plane";
+  const resolvedBanner =
+    banner ??
+    (effectiveWorkspaceStatus === "read_only" && !controlPlane ? (
+      <ReadOnlyBanner
+        reason={READ_ONLY_REASON}
+        billingHref={actions.includes("view_billing") ? "/billing" : undefined}
+      />
+    ) : undefined);
+
   return (
-    <StudioShell
-      workspaceName={effectiveWorkspaceName}
-      workspaceStatus={effectiveWorkspaceStatus}
-      pageTitle={pageTitle}
-      navItems={navItems}
-      breadcrumbs={breadcrumbs}
-      user={effectiveUser}
-      workspaceOptions={workspaceOptions}
-      onSwitchControlPlane={
-        mode === "tenant"
-          ? () => {
-              window.location.href = `${buildControlPlaneOrigin(window.location.origin)}/`;
+    <AppShell
+      brand={controlPlane ? "Codec Studio" : effectiveWorkspaceName}
+      items={items}
+      newEntries={controlPlane ? [] : visibleNewEntries(actions)}
+      breadcrumbs={crumbs}
+      pinKey={effectiveUser?.email ?? "anonymous"}
+      onSearch={canSearch ? openSearch : undefined}
+      menu={
+        effectiveUser
+          ? {
+              user: effectiveUser,
+              workspaces: workspaceOptions,
+              links: [
+                ...(mode === "tenant"
+                  ? [{ label: "All studios", href: buildControlPlaneOrigin(typeof window === "undefined" ? "" : window.location.origin) + "/" }]
+                  : []),
+                ...links,
+              ],
+              onSignOut: () => void handleSignOut(),
             }
-          : undefined
+          : null
       }
-      notifications={notificationItems}
-      onNotificationSelect={(note) => {
-        void markNotificationRead(note.id);
-        if (note.href) router.push(note.href);
-      }}
-      onMarkAllNotificationsRead={() => {
-        void markAllNotificationsRead();
-      }}
-      onNavigateNotificationSettings={
-        effectiveUser ? () => router.push("/settings/notifications") : undefined
-      }
-      headerActions={
-        <>
-          {mode === "tenant" && effectiveUser && canAccessWorkspaceChat(role) ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="icon-sm"
-              aria-label="Quick chat drawer"
-              onClick={() => setQuickChatOpen(true)}
-            >
-              <MessageSquareIcon className="size-3.5" />
-            </Button>
-          ) : null}
-          {mode === "tenant" && effectiveUser ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="icon-sm"
-              aria-label="Search workspace"
-              onClick={() => setSearchOpen(true)}
-            >
-              <SearchIcon className="size-3.5" />
-            </Button>
-          ) : null}
-          {headerActions}
-        </>
-      }
-      inspector={inspector}
-      banner={banner}
-      onSignOut={effectiveUser ? () => void handleSignOut() : undefined}
-      onNavigateSecurity={
-        effectiveUser ? () => router.push("/settings/security") : undefined
-      }
-      renderLink={({ href, className, children: linkChildren, ...rest }) => (
-        <Link href={href} className={className} {...rest}>
-          {linkChildren}
-        </Link>
-      )}
+      headerActions={headerActions}
+      banner={resolvedBanner}
+      contextPanel={inspector ? <ContextPanel title="Details">{inspector}</ContextPanel> : undefined}
     >
       {children}
       <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
@@ -476,7 +292,7 @@ export function AppStudioFrame({
             </Button>
           </form>
           {searchResults ? (
-            <div className="max-h-72 space-y-3 overflow-y-auto text-xs">
+            <div className="max-h-72 space-y-3 overflow-y-auto text-body-sm">
               {searchResults.projects.length > 0 ? (
                 <div className="space-y-1">
                   <p className="font-medium text-muted-foreground">Projects</p>
@@ -485,7 +301,7 @@ export function AppStudioFrame({
                       key={p.id}
                       href={`/projects/${encodeURIComponent(p.id)}`}
                       onClick={() => setSearchOpen(false)}
-                      className="block rounded-lg bg-[#1B1B1F] px-3 py-2 text-foreground hover:bg-muted"
+                      className="block rounded-tile bg-raised px-3 py-2 text-foreground hover:bg-muted"
                     >
                       {p.name}
                     </Link>
@@ -500,7 +316,7 @@ export function AppStudioFrame({
                       key={t.id}
                       href={`/projects/${encodeURIComponent(t.projectId)}`}
                       onClick={() => setSearchOpen(false)}
-                      className="block rounded-lg bg-[#1B1B1F] px-3 py-2 text-foreground hover:bg-muted"
+                      className="block rounded-tile bg-raised px-3 py-2 text-foreground hover:bg-muted"
                     >
                       {t.title}
                     </Link>
@@ -515,7 +331,7 @@ export function AppStudioFrame({
                       key={m.id}
                       href={`/chat?channelId=${encodeURIComponent(m.channelId)}`}
                       onClick={() => setSearchOpen(false)}
-                      className="block truncate rounded-lg bg-[#1B1B1F] px-3 py-2 text-foreground hover:bg-muted"
+                      className="block truncate rounded-tile bg-raised px-3 py-2 text-foreground hover:bg-muted"
                     >
                       {m.body}
                     </Link>
@@ -534,11 +350,57 @@ export function AppStudioFrame({
           ) : null}
         </DialogContent>
       </Dialog>
-
-      <QuickChatDrawer
-        open={quickChatOpen}
-        onClose={() => setQuickChatOpen(false)}
-      />
-    </StudioShell>
+    </AppShell>
   );
+}
+
+function controlPlaneItems(
+  pathname: string,
+  opts: { showAdmin: boolean; showBilling: boolean },
+): ShellNavItem[] {
+  const items: ShellNavItem[] = [
+    {
+      id: "overview",
+      label: "Studios",
+      shortLabel: "Studios",
+      href: "/",
+      icon: "home",
+      active: pathname === "/",
+      section: "primary",
+      tab: true,
+    },
+  ];
+  if (opts.showAdmin) {
+    items.push({
+      id: "admin",
+      label: "Admin",
+      shortLabel: "Admin",
+      href: "/admin",
+      icon: "team",
+      active: pathname.startsWith("/admin"),
+      section: "primary",
+      tab: true,
+    });
+  }
+  if (opts.showBilling) {
+    items.push({
+      id: "billing",
+      label: "Billing",
+      shortLabel: "Billing",
+      href: "/billing",
+      icon: "billing",
+      active: pathname.startsWith("/billing"),
+      section: "utility",
+    });
+  }
+  items.push({
+    id: "settings",
+    label: "Settings",
+    shortLabel: "Settings",
+    href: "/settings/security",
+    icon: "settings",
+    active: pathname.startsWith("/settings"),
+    section: "utility",
+  });
+  return items;
 }
