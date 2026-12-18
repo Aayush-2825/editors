@@ -1,0 +1,954 @@
+<!DOCTYPE html><html lang="en" class="dark scroll-smooth"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Codec Studio — Operating System for Video Editing Agencies</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="c1247b590f4ef4b7===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#050505',
+        'lane': '#0C0C0E',
+        'surface': '#111113',
+        'on-surface': '#FFFFFF',
+        'on-surface-muted': '#A1A1AA',
+        'on-surface-subtle': '#8E8E98',
+        'nav-pill': '#161619',
+        'control': '#18181C',
+        'well': '#1A1A1E',
+        'tile-low': '#1D1D22',
+        'border': '#1F1F24',
+        'primary': '#FFFFFF',
+        'on-primary': '#050505',
+        'vermilion': '#FA4A1D',
+        'yellow': '#FFD12E',
+        'mint': '#4ADE80',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'tile': '8px',
+        'well': '16px',
+        'bento': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'rail-gap': '10px',
+        'card-gap': '16px',
+        'outer-pad': '20px',
+        'card-pad': '24px',
+        'rail-w': '64px',
+        'topbar-h': '52px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'kpi': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'well': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'kpi-lg': ['40px', { lineHeight: '44px', letterSpacing: '-0.03em', fontWeight: '500' }],
+        'kpi-lg-mobile': ['32px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'well-num': ['20px', { lineHeight: '24px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'mono-xs': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <style>
+    [hidden] { display: none !important; }
+    body {
+      background-color: #050505;
+      color: #FFFFFF;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .nav-translucent {
+      background-color: rgba(5, 5, 5, 0.85);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+    .hero-display {
+      font-size: 60px;
+      line-height: 1.06;
+      letter-spacing: -0.01em;
+      font-weight: 700;
+    }
+    .section-heading {
+      font-size: 36px;
+      line-height: 1.15;
+      letter-spacing: -0.01em;
+      font-weight: 700;
+    }
+    .cta-display {
+      font-size: 40px;
+      line-height: 1.12;
+      letter-spacing: -0.01em;
+      font-weight: 700;
+    }
+    .hero-sub {
+      font-size: 18px;
+      line-height: 1.55;
+      font-weight: 400;
+    }
+    .marketing-body {
+      font-size: 15px;
+      line-height: 1.6;
+      color: #F4F4F5;
+    }
+    .price-display {
+      font-size: 48px;
+      line-height: 1.05;
+      letter-spacing: -0.02em;
+      font-weight: 700;
+    }
+    .setup-price {
+      font-size: 32px;
+      line-height: 1.1;
+      letter-spacing: -0.02em;
+      font-weight: 700;
+    }
+    .bd-crisp {
+      border-color: #6B6B75;
+    }
+    .fg-marketing {
+      color: #F4F4F5;
+    }
+    .fg-info {
+      color: #60A5FA;
+    }
+    .bd-info {
+      border-color: #60A5FA;
+    }
+    .fill-info-solid {
+      background-color: #60A5FA;
+    }
+    .fill-info-soft {
+      background-color: rgba(96, 165, 250, 0.14);
+    }
+    .fill-storage-blue {
+      background-color: #4A8AD0;
+    }
+    .fg-vermilion-soft {
+      color: #FF7A59;
+    }
+    .fill-vermilion-soft {
+      background-color: rgba(250, 74, 29, 0.14);
+    }
+    .fg-purple-progress {
+      color: #C084FC;
+    }
+    .dot-purple-progress {
+      background-color: #C084FC;
+    }
+    .fill-mint-soft {
+      background-color: rgba(74, 222, 128, 0.14);
+    }
+    .fill-yellow-soft {
+      background-color: rgba(255, 209, 46, 0.14);
+    }
+    .fill-version-active {
+      background-color: #26262C;
+    }
+    .studio-grid-texture {
+      background-image: radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+  </style>
+</head>
+<body class="bg-canvas text-on-surface min-h-screen flex flex-col">
+
+  <!-- 1. STICKY TOP NAVIGATION BAR -->
+  <header class="sticky top-0 z-50 h-16 nav-translucent border-b border-border">
+    <div class="max-w-[1240px] mx-auto h-full px-6 flex items-center justify-between gap-6">
+      <a href="#" class="flex items-center gap-2.5 shrink-0">
+        <!-- Minimal sharp crisp-white geometric frame mark -->
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke="#FFFFFF" stroke-width="2"></rect>
+          <path d="M9.5 8.5L16 12L9.5 15.5V8.5Z" fill="#FFFFFF"></path>
+        </svg>
+        <span class="font-headline text-headline-sm text-on-surface tracking-tight" data-design-text-token="headline-sm">Codec Studio</span>
+      </a>
+
+      <nav class="hidden md:flex items-center gap-8" aria-label="Primary navigation">
+        <a href="#product" class="font-body text-body-md text-on-surface-muted hover:text-on-surface transition-colors" data-design-text-token="body-md">Product</a>
+        <a href="#client-portal" class="font-body text-body-md text-on-surface-muted hover:text-on-surface transition-colors" data-design-text-token="body-md">Client Portal</a>
+        <a href="#payouts" class="font-body text-body-md text-on-surface-muted hover:text-on-surface transition-colors" data-design-text-token="body-md">Payouts</a>
+        <a href="#pricing" class="font-body text-body-md text-on-surface-muted hover:text-on-surface transition-colors" data-design-text-token="body-md">Pricing</a>
+        <a href="#faq" class="font-body text-body-md text-on-surface-muted hover:text-on-surface transition-colors" data-design-text-token="body-md">FAQ</a>
+      </nav>
+
+      <div class="flex items-center gap-5 shrink-0">
+        <a href="#signin" class="font-label text-label-md text-on-surface-muted hover:text-on-surface transition-colors" data-design-text-token="label-md">Sign in</a>
+        <a href="#pricing" class="px-5 py-2.5 rounded-full bg-primary text-on-primary font-label text-label-md hover:opacity-90 transition-opacity" data-design-text-token="label-md">Start your studio</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 flex flex-col">
+
+    <!-- 2. HERO SECTION -->
+    <section class="pt-20 pb-24 px-6">
+      <div class="max-w-[1240px] mx-auto flex flex-col items-center text-center gap-6">
+        <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-control border border-border">
+          <span class="w-2 h-2 rounded-full fill-info-solid shrink-0" aria-hidden="true"></span>
+          <span class="font-label text-label-sm fg-marketing" data-design-text-token="label-sm">Built for video editing agencies</span>
+        </div>
+
+        <h1 class="hero-display font-headline text-on-surface max-w-[920px] text-balance">
+          Run every cut, client approval, and editor payout in one studio.
+        </h1>
+
+        <p class="hero-sub font-body text-on-surface-muted max-w-[640px] text-pretty">
+          Replace scattered review links, Slack threads, Drive folders, and payout spreadsheets with a white-labeled workspace your team and clients actually open.
+        </p>
+
+        <div class="flex flex-col items-center gap-3 pt-2">
+          <div class="flex flex-wrap items-center justify-center gap-3">
+            <a href="#pricing" class="px-6 py-3 rounded-full bg-primary text-on-primary font-label text-label-md hover:opacity-90 transition-opacity" data-design-text-token="label-md">Start your studio</a>
+            <a href="#product" class="px-6 py-3 rounded-full bg-control border bd-crisp fg-marketing font-label text-label-md hover:bg-well transition-colors" data-design-text-token="label-md">Book a live walkthrough</a>
+          </div>
+          <p class="font-body text-body-sm text-on-surface-subtle" data-design-text-token="body-sm">
+            Free unlimited client seats · Pay for storage, not headcount
+          </p>
+        </div>
+
+        <!-- HERO PRODUCT STAGE -->
+        <div id="product" class="w-full mt-8 bg-surface border border-border rounded-bento overflow-hidden text-left">
+          <!-- App Frame Header Bar -->
+          <div class="px-5 py-3.5 border-b border-border bg-lane flex flex-wrap items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+              <div class="w-6 h-6 rounded-tile bg-well border border-border flex items-center justify-center">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" aria-hidden="true">
+                  <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                  <polyline points="2 17 12 22 22 17"></polyline>
+                </svg>
+              </div>
+              <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Starship Studio · Spring Launch / Nimbus Hero 30s</span>
+            </div>
+
+            <div class="flex items-center gap-2.5">
+              <div class="inline-flex items-center p-0.5 rounded-full bg-control border border-border">
+                <span class="px-2.5 py-0.5 rounded-full font-mono text-mono-xs text-on-surface-muted" data-design-text-token="mono-xs">v1</span>
+                <span class="px-2.5 py-0.5 rounded-full fill-version-active font-mono text-mono-xs text-on-surface" data-design-text-token="mono-xs">v2</span>
+              </div>
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full fill-yellow-soft text-yellow font-label text-label-sm" data-design-text-token="label-sm">
+                <span class="w-1.5 h-1.5 rounded-full bg-yellow" aria-hidden="true"></span>
+                In Review
+              </span>
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full fill-mint-soft text-mint font-label text-label-sm" data-design-text-token="label-sm">
+                <span class="w-1.5 h-1.5 rounded-full bg-mint" aria-hidden="true"></span>
+                v1 Approved
+              </span>
+            </div>
+          </div>
+
+          <!-- Split Preview Inside Frame: Left 68% Video + Scrubber, Right 32% Review Panel -->
+          <div class="grid grid-cols-1 lg:grid-cols-12">
+            <!-- Left 68% (8 cols) -->
+            <div class="lg:col-span-8 p-5 flex flex-col gap-4 border-b lg:border-b-0 lg:border-r border-border bg-canvas">
+              <div class="relative w-full aspect-video rounded-well overflow-hidden bg-canvas border border-border">
+                <img src="placeholder://image" alt="Nimbus Hero 30s commercial frame paused at 00:14:08" class="w-full h-full object-cover" data-stitch-original-src="0815677843b4fba3===../../images/thumb_nimbus.jpg">
+                <!-- Paused frame overlay & timecode pill -->
+                <div class="absolute inset-0 flex items-center justify-center">
+                  <div class="w-14 h-14 rounded-full bg-canvas/80 border bd-crisp flex items-center justify-center">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polygon points="6 3 20 12 6 21 6 3" fill="#FFFFFF"></polygon>
+                    </svg>
+                  </div>
+                </div>
+                <div class="absolute top-3.5 left-3.5 px-2.5 py-1 rounded-tile bg-canvas/90 border border-border font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">
+                  00:14:08 / 00:30:00
+                </div>
+                <div class="absolute top-3.5 right-3.5 px-2.5 py-1 rounded-tile bg-canvas/90 border border-border font-mono text-mono-xs text-on-surface-muted tabular-nums" data-design-text-token="mono-xs">
+                  24 FPS · PROXIES 1080P
+                </div>
+              </div>
+
+              <!-- Sleek Scrubber Bar -->
+              <div class="flex flex-col gap-2.5 px-1">
+                <div class="relative h-6 flex items-center">
+                  <div class="w-full h-1.5 rounded-full bg-well overflow-hidden">
+                    <div class="h-full bg-primary rounded-full" style="width: 47%;"></div>
+                  </div>
+                  <!-- Hollow grey diamond (resolved internal note) at 22% -->
+                  <div class="absolute -translate-x-1/2" style="left: 22%;" title="Resolved internal note">
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="#050505" stroke="#8E8E98" stroke-width="1.5" aria-hidden="true">
+                      <rect x="6" y="1" width="7" height="7" transform="rotate(45 6 1)"></rect>
+                    </svg>
+                  </div>
+                  <!-- Yellow diamond (open team note) at 47% -->
+                  <div class="absolute -translate-x-1/2" style="left: 47%;" title="Open team note at 00:14:08">
+                    <svg width="14" height="14" viewBox="0 0 14 14" fill="#FFD12E" stroke="#050505" stroke-width="1.2" aria-hidden="true">
+                      <rect x="7" y="1" width="8.5" height="8.5" transform="rotate(45 7 1)"></rect>
+                    </svg>
+                  </div>
+                  <!-- Yellow circle (open client note) at 74% -->
+                  <div class="absolute -translate-x-1/2" style="left: 74%;" title="Open client note at 00:22:04">
+                    <span class="block w-3 h-3 rounded-full bg-yellow border border-canvas"></span>
+                  </div>
+                </div>
+
+                <div class="flex items-center justify-between text-on-surface-subtle">
+                  <div class="flex items-center gap-4">
+                    <span class="inline-flex items-center gap-1.5 font-label text-label-sm" data-design-text-token="label-sm">
+                      <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="#8E8E98" stroke-width="1.5" aria-hidden="true">
+                        <rect x="6" y="1" width="7" height="7" transform="rotate(45 6 1)"></rect>
+                      </svg>
+                      Resolved internal
+                    </span>
+                    <span class="inline-flex items-center gap-1.5 font-label text-label-sm" data-design-text-token="label-sm">
+                      <svg width="10" height="10" viewBox="0 0 12 12" fill="#FFD12E" aria-hidden="true">
+                        <rect x="6" y="1" width="7" height="7" transform="rotate(45 6 1)"></rect>
+                      </svg>
+                      Open team note
+                    </span>
+                    <span class="inline-flex items-center gap-1.5 font-label text-label-sm" data-design-text-token="label-sm">
+                      <span class="w-2.5 h-2.5 rounded-full bg-yellow inline-block" aria-hidden="true"></span>
+                      Open client note
+                    </span>
+                  </div>
+                  <span class="font-mono text-mono-xs text-on-surface-muted tabular-nums" data-design-text-token="mono-xs">f.344</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right 32% (4 cols) Dark Review Panel -->
+            <div class="lg:col-span-4 p-5 bg-surface flex flex-col justify-between gap-4">
+              <div class="flex flex-col gap-3">
+                <div class="flex items-center justify-between">
+                  <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Frame Comments</span>
+                  <span class="font-mono text-mono-xs text-on-surface-muted tabular-nums" data-design-text-token="mono-xs">2 OPEN</span>
+                </div>
+
+                <!-- Comment 1: Team -->
+                <div class="p-3.5 rounded-well bg-well flex flex-col gap-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                      <img src="placeholder://image" alt="Raman K." class="w-5 h-5 rounded-full object-cover" data-stitch-original-src="4c0155106d8773a0===../../images/avatar_raman.jpg">
+                      <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Raman K.</span>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-full bg-control border border-border font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Team</span>
+                  </div>
+                  <p class="font-body text-body-sm fg-marketing" data-design-text-token="body-sm">
+                    <span class="font-mono text-mono-xs text-yellow mr-1" data-design-text-token="mono-xs">00:14:08</span>
+                    Bring highlight roll-off down 4 IRE on the matte chassis before client pass.
+                  </p>
+                </div>
+
+                <!-- Comment 2: Client -->
+                <div class="p-3.5 rounded-well bg-well flex flex-col gap-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                      <div class="w-5 h-5 rounded-full fill-info-soft fg-info flex items-center justify-center font-label text-label-sm">M</div>
+                      <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Maya (Nimbus)</span>
+                    </div>
+                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full fill-info-soft fg-info font-label text-label-sm" data-design-text-token="label-sm">
+                      <span class="w-1.5 h-1.5 rounded-full fill-info-solid" aria-hidden="true"></span>
+                      Client
+                    </span>
+                  </div>
+                  <p class="font-body text-body-sm fg-marketing" data-design-text-token="body-sm">
+                    <span class="font-mono text-mono-xs text-yellow mr-1" data-design-text-token="mono-xs">00:22:04</span>
+                    Love the pacing on the end-card reveal. Ready once color pass is locked.
+                  </p>
+                </div>
+              </div>
+
+              <!-- Bottom Composer Visibly Switched to Client Can See -->
+              <div class="p-3.5 rounded-well bg-canvas border bd-info flex flex-col gap-3">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="inline-flex items-center gap-1.5 font-label text-label-sm fg-info" data-design-text-token="label-sm">
+                    <span class="w-2 h-2 rounded-full fill-info-solid" aria-hidden="true"></span>
+                    Client can see
+                  </span>
+                  <span class="font-mono text-mono-xs text-on-surface-muted tabular-nums" data-design-text-token="mono-xs">@ 00:14:08</span>
+                </div>
+                <p class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">
+                  Updated v2 grade uploaded — check shadow detail on the hero shot.
+                </p>
+                <div class="flex items-center justify-end">
+                  <button type="button" class="px-3.5 py-1.5 rounded-full fill-info-solid text-on-primary font-label text-label-sm" data-design-text-token="label-sm">
+                    Post to client
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. TOOL-CONSOLIDATION STRIP -->
+    <section class="pb-24 px-6">
+      <div class="max-w-[1240px] mx-auto bg-lane border border-border rounded-bento px-6 py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <span class="font-label text-label-md text-on-surface-muted shrink-0" data-design-text-token="label-md">What teams drop on day one</span>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 flex-1">
+          <div class="px-3 py-2 rounded-well bg-surface border border-border flex items-center justify-between gap-2">
+            <span class="font-body text-body-sm text-on-surface-subtle line-through whitespace-nowrap" data-design-text-token="body-sm">Review link apps</span>
+            <span class="text-on-surface-subtle" aria-hidden="true">→</span>
+            <a href="#product" class="px-2.5 py-0.5 rounded-full bg-primary text-on-primary font-label text-label-sm shrink-0 whitespace-nowrap" data-design-text-token="label-sm">Frame Review</a>
+          </div>
+
+          <div class="px-3 py-2 rounded-well bg-surface border border-border flex items-center justify-between gap-2">
+            <span class="font-body text-body-sm text-on-surface-subtle line-through whitespace-nowrap" data-design-text-token="body-sm">Drive folders</span>
+            <span class="text-on-surface-subtle" aria-hidden="true">→</span>
+            <a href="#client-portal" class="px-2.5 py-0.5 rounded-full bg-primary text-on-primary font-label text-label-sm shrink-0 whitespace-nowrap" data-design-text-token="label-sm">Project Hub</a>
+          </div>
+
+          <div class="px-3 py-2 rounded-well bg-surface border border-border flex items-center justify-between gap-2">
+            <span class="font-body text-body-sm text-on-surface-subtle line-through whitespace-nowrap" data-design-text-token="body-sm">Approval threads</span>
+            <span class="text-on-surface-subtle" aria-hidden="true">→</span>
+            <a href="#client-portal" class="px-2.5 py-0.5 rounded-full bg-primary text-on-primary font-label text-label-sm shrink-0 whitespace-nowrap" data-design-text-token="label-sm">Client Portal</a>
+          </div>
+
+          <div class="px-3 py-2 rounded-well bg-surface border border-border flex items-center justify-between gap-2">
+            <span class="font-body text-body-sm text-on-surface-subtle line-through whitespace-nowrap" data-design-text-token="body-sm">Payout sheets</span>
+            <span class="text-on-surface-subtle" aria-hidden="true">→</span>
+            <a href="#payouts" class="px-2.5 py-0.5 rounded-full bg-primary text-on-primary font-label text-label-sm shrink-0 whitespace-nowrap" data-design-text-token="label-sm">Auto Ledger</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. CORE WORKFLOWS BENTO GRID -->
+    <section id="client-portal" class="pb-24 px-6">
+      <div class="max-w-[1240px] mx-auto flex flex-col gap-10">
+        <div class="flex flex-col gap-3 max-w-[640px]">
+          <h2 class="section-heading font-headline text-on-surface text-balance">
+            Built around how agencies actually ship
+          </h2>
+          <p class="marketing-body font-body text-on-surface-muted">
+            Every workflow connects the editor&#39;s timeline to the producer&#39;s queue, the client&#39;s approval link, and the final payout ledger.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-card-gap">
+          <!-- Card 1 (Wide 7-col): Role-adaptive home & review queue -->
+          <div class="lg:col-span-7 bg-surface border border-border rounded-bento p-card-pad flex flex-col justify-between gap-6">
+            <div class="flex flex-col gap-1.5">
+              <h3 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Role-adaptive home &amp; review queue</h3>
+              <p class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">
+                Owners see urgent bottlenecks and payout approvals; editors see only their assigned cuts and open notes.
+              </p>
+            </div>
+
+            <div class="rounded-well bg-well p-4 flex flex-col gap-3">
+              <div class="flex items-center justify-between">
+                <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Needs your action</span>
+                <span class="font-label text-label-sm text-on-surface-muted tabular-nums" data-design-text-token="label-sm">Waiting on</span>
+              </div>
+
+              <div class="rounded-tile bg-canvas px-3.5 py-2.5 flex items-center justify-between gap-3">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full fill-vermilion-soft fg-vermilion-soft font-label text-label-sm shrink-0" data-design-text-token="label-sm">
+                    <span class="w-1.5 h-1.5 rounded-full bg-vermilion" aria-hidden="true"></span>
+                    Overdue 1d
+                  </span>
+                  <span class="font-body text-body-sm text-on-surface truncate" data-design-text-token="body-sm">Nimbus Hero 30s · v2</span>
+                </div>
+                <span class="font-mono text-mono-xs text-on-surface-muted tabular-nums shrink-0" data-design-text-token="mono-xs">Client · 18h</span>
+              </div>
+
+              <div class="rounded-tile bg-canvas px-3.5 py-2.5 flex items-center justify-between gap-3">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full fill-yellow-soft text-yellow font-label text-label-sm shrink-0" data-design-text-token="label-sm">
+                    <span class="w-1.5 h-1.5 rounded-full bg-yellow" aria-hidden="true"></span>
+                    Payout Req
+                  </span>
+                  <span class="font-body text-body-sm text-on-surface truncate" data-design-text-token="body-sm">Raman K. · $420.00</span>
+                </div>
+                <span class="font-mono text-mono-xs text-on-surface-muted tabular-nums shrink-0" data-design-text-token="mono-xs">Team · 4h</span>
+              </div>
+
+              <div class="pt-1 flex items-center justify-between text-on-surface-muted border-t border-border">
+                <span class="font-label text-label-sm" data-design-text-token="label-sm">Active editor load</span>
+                <div class="flex items-center gap-4 font-label text-label-sm tabular-nums" data-design-text-token="label-sm">
+                  <span>Raman: <strong class="text-on-surface">4 cuts</strong></span>
+                  <span>Elena: <strong class="text-on-surface">3 cuts</strong></span>
+                  <span>Devon: <strong class="text-on-surface">2 cuts</strong></span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card 2 (5-col): One project, three lenses -->
+          <div class="lg:col-span-5 bg-surface border border-border rounded-bento p-card-pad flex flex-col justify-between gap-6">
+            <div class="flex flex-col gap-1.5">
+              <h3 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">One project, three lenses</h3>
+              <p class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">
+                Switch cleanly between Board, List, and Pipeline over one unified hierarchy: Client → Project → Task → Deliverable → Version.
+              </p>
+            </div>
+
+            <div class="rounded-well bg-well p-4 flex flex-col gap-3">
+              <div class="inline-flex self-start p-1 rounded-full bg-canvas border border-border" role="tablist" aria-label="Project view lenses">
+                <button type="button" data-lens-btn="board" class="px-3 py-1 rounded-full bg-primary text-on-primary font-label text-label-sm" data-design-text-token="label-sm">Board</button>
+                <button type="button" data-lens-btn="list" class="px-3 py-1 rounded-full text-on-surface-muted font-label text-label-sm hover:text-on-surface" data-design-text-token="label-sm">List</button>
+                <button type="button" data-lens-btn="pipeline" class="px-3 py-1 rounded-full text-on-surface-muted font-label text-label-sm hover:text-on-surface" data-design-text-token="label-sm">Pipeline</button>
+              </div>
+
+              <!-- Board lens -->
+              <div data-lens-panel="board" class="grid grid-cols-3 gap-2">
+                <div class="p-2.5 rounded-tile bg-canvas flex flex-col gap-1.5">
+                  <span class="inline-flex items-center gap-1 font-label text-label-sm fg-purple-progress" data-design-text-token="label-sm">
+                    <span class="w-1.5 h-1.5 rounded-full dot-purple-progress" aria-hidden="true"></span>
+                    Editing
+                  </span>
+                  <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Teaser 15s</span>
+                  <span class="font-mono text-mono-xs text-on-surface-subtle" data-design-text-token="mono-xs">v1</span>
+                </div>
+                <div class="p-2.5 rounded-tile bg-canvas flex flex-col gap-1.5">
+                  <span class="inline-flex items-center gap-1 font-label text-label-sm text-yellow" data-design-text-token="label-sm">
+                    <span class="w-1.5 h-1.5 rounded-full bg-yellow" aria-hidden="true"></span>
+                    In Review
+                  </span>
+                  <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Hero 30s</span>
+                  <span class="font-mono text-mono-xs text-on-surface-subtle" data-design-text-token="mono-xs">v2</span>
+                </div>
+                <div class="p-2.5 rounded-tile bg-canvas flex flex-col gap-1.5">
+                  <span class="inline-flex items-center gap-1 font-label text-label-sm text-mint" data-design-text-token="label-sm">
+                    <span class="w-1.5 h-1.5 rounded-full bg-mint" aria-hidden="true"></span>
+                    Approved
+                  </span>
+                  <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Social 9:16</span>
+                  <span class="font-mono text-mono-xs text-on-surface-subtle" data-design-text-token="mono-xs">v3</span>
+                </div>
+              </div>
+
+              <!-- List lens -->
+              <div data-lens-panel="list" hidden class="flex flex-col gap-1.5">
+                <div class="px-3 py-2 rounded-tile bg-canvas flex items-center justify-between">
+                  <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Hero 30s · v2</span>
+                  <span class="font-label text-label-sm text-yellow" data-design-text-token="label-sm">In Review</span>
+                </div>
+                <div class="px-3 py-2 rounded-tile bg-canvas flex items-center justify-between">
+                  <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Social 9:16 · v3</span>
+                  <span class="font-label text-label-sm text-mint" data-design-text-token="label-sm">Approved</span>
+                </div>
+              </div>
+
+              <!-- Pipeline lens -->
+              <div data-lens-panel="pipeline" hidden class="p-3 rounded-tile bg-canvas flex items-center justify-between gap-2">
+                <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Script</span>
+                <span class="text-on-surface-subtle">→</span>
+                <span class="font-label text-label-sm fg-purple-progress" data-design-text-token="label-sm">Rough Cut</span>
+                <span class="text-on-surface-subtle">→</span>
+                <span class="font-label text-label-sm text-yellow" data-design-text-token="label-sm">Client</span>
+                <span class="text-on-surface-subtle">→</span>
+                <span class="font-label text-label-sm text-mint" data-design-text-token="label-sm">Locked</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card 3 (4-col): Zero-leak comment safety -->
+          <div class="lg:col-span-4 bg-surface border border-border rounded-bento p-card-pad flex flex-col justify-between gap-6">
+            <div class="flex flex-col gap-1.5">
+              <h3 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Zero-leak comment safety</h3>
+              <p class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">
+                Internal critique never reaches a client by accident.
+              </p>
+            </div>
+
+            <div class="flex flex-col gap-2.5">
+              <div class="p-3 rounded-well bg-well border border-border flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="w-2 h-2 rounded-full bg-on-surface-muted" aria-hidden="true"></span>
+                  <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Team only</span>
+                </div>
+                <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Hidden from client</span>
+              </div>
+
+              <div class="p-3 rounded-well bg-canvas border bd-info flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="w-2 h-2 rounded-full fill-info-solid" aria-hidden="true"></span>
+                  <span class="font-label text-label-sm fg-info" data-design-text-token="label-sm">Client can see</span>
+                </div>
+                <span class="font-label text-label-sm fg-info" data-design-text-token="label-sm">Visible to client</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card 4 (4-col): Clients never hit a login wall -->
+          <div class="lg:col-span-4 bg-surface border border-border rounded-bento p-card-pad flex flex-col justify-between gap-6">
+            <div class="flex flex-col gap-1.5">
+              <h3 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Clients never hit a login wall</h3>
+              <p class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">
+                Free client seats and tokenized share links.
+              </p>
+            </div>
+
+            <div class="p-3.5 rounded-well bg-well flex flex-col gap-3">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Ready for your review</span>
+                <button type="button" class="px-2.5 py-1 rounded-full bg-control border bd-crisp font-label text-label-sm fg-marketing" data-design-text-token="label-sm">Download</button>
+              </div>
+              <div class="flex flex-col gap-1.5">
+                <div class="flex items-center justify-between">
+                  <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Nimbus Foods · Spring Launch</span>
+                  <span class="font-label text-label-sm text-mint tabular-nums" data-design-text-token="label-sm">9 of 12 approved</span>
+                </div>
+                <div class="w-full h-2 rounded-full bg-canvas overflow-hidden">
+                  <div class="h-full bg-mint rounded-full" style="width: 75%;"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card 5 (4-col): Automatic editor earnings -->
+          <div id="payouts" class="lg:col-span-4 bg-surface border border-border rounded-bento p-card-pad flex flex-col justify-between gap-6">
+            <div class="flex flex-col gap-1.5">
+              <h3 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Automatic editor earnings</h3>
+              <p class="font-body text-body-md text-on-surface-muted text-balance" data-design-text-token="body-md">
+                One approved cut creates one earning. No double-pays.
+              </p>
+            </div>
+
+            <div class="p-3.5 rounded-well bg-well flex flex-col gap-3">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-body text-body-sm text-on-surface tabular-nums" data-design-text-token="body-sm">Nimbus Hero v2 · Approved</span>
+                <span class="font-mono text-mono-xs text-mint tabular-nums" data-design-text-token="mono-xs">+$180.00</span>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full fill-mint-soft text-mint font-label text-label-sm" data-design-text-token="label-sm">
+                  <span class="w-1.5 h-1.5 rounded-full bg-mint" aria-hidden="true"></span>
+                  Available
+                </span>
+                <button type="button" class="px-3 py-1 rounded-full bg-control border bd-crisp font-label text-label-sm fg-marketing" data-design-text-token="label-sm">Confirm payout</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card 6 (Full-width 12-col): Full audit trail & role boundaries -->
+          <div class="lg:col-span-12 bg-surface border border-border rounded-bento p-card-pad flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            <div class="flex flex-col gap-2 max-w-[480px]">
+              <h3 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Full audit trail &amp; role boundaries</h3>
+              <p class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">
+                Every permission shift, approval, and payout state is logged with actor, timestamp, and before/after diff.
+              </p>
+              <div class="flex flex-wrap items-center gap-2 pt-1">
+                <span class="px-2.5 py-0.5 rounded-full bg-well font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Owner</span>
+                <span class="px-2.5 py-0.5 rounded-full bg-well font-label text-label-sm text-on-surface" data-design-text-token="label-sm">PM</span>
+                <span class="px-2.5 py-0.5 rounded-full bg-well font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Editor</span>
+                <span class="px-2.5 py-0.5 rounded-full bg-well font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Scriptwriter</span>
+                <span class="px-2.5 py-0.5 rounded-full bg-well font-label text-label-sm fg-info" data-design-text-token="label-sm">Client</span>
+                <span class="px-2.5 py-0.5 rounded-full bg-well font-label text-label-sm text-yellow" data-design-text-token="label-sm">Read-only protection</span>
+              </div>
+            </div>
+
+            <div class="flex-1 max-w-[600px] rounded-well bg-well p-4 flex flex-col gap-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-mono text-mono-xs text-on-surface" data-design-text-token="mono-xs">Priya N. · role_changed · editor → pm</span>
+                <span class="font-mono text-mono-xs text-on-surface-subtle tabular-nums" data-design-text-token="mono-xs">14:22 UTC</span>
+              </div>
+              <div class="rounded-tile bg-canvas p-2.5 flex flex-col gap-1 font-mono text-mono-xs">
+                <div class="px-2 py-0.5 rounded fill-vermilion-soft fg-vermilion-soft" data-design-text-token="mono-xs">- role: &#34;editor&#34; · payout_approval: false</div>
+                <div class="px-2 py-0.5 rounded fill-mint-soft text-mint" data-design-text-token="mono-xs">+ role: &#34;pm&#34; · payout_approval: true</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. PRICING PREVIEW SECTION -->
+    <section id="pricing" class="pb-24 px-6">
+      <div class="max-w-[1240px] mx-auto flex flex-col gap-10">
+        <div class="flex flex-col gap-3 max-w-[680px]">
+          <h2 class="section-heading font-headline text-on-surface text-balance">
+            Simple storage pricing. Never per client seat.
+          </h2>
+          <p class="marketing-body font-body text-on-surface-muted">
+            Invite your entire roster of editors, producers, and client stakeholders without watching your monthly bill multiply.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-card-gap items-stretch">
+          <!-- Left Featured Bento Card (60% -> 7 cols) -->
+          <div class="lg:col-span-7 bg-surface border border-border rounded-bento p-8 flex flex-col justify-between gap-8">
+            <div class="flex flex-col gap-5">
+              <div class="flex items-center justify-between gap-3">
+                <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Studio Workspace</span>
+                <span class="px-3 py-1 rounded-full bg-well font-label text-label-sm text-mint" data-design-text-token="label-sm">All workflows included</span>
+              </div>
+
+              <div class="flex items-baseline gap-2">
+                <span class="price-display font-kpi text-on-surface tabular-nums">$140</span>
+                <span class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">/ mo</span>
+              </div>
+
+              <p class="font-body text-body-md text-on-surface-muted tabular-nums" data-design-text-token="body-md">
+                Includes 2.0 TB cloud storage · $0.12/GB overage · Unlimited client seats
+              </p>
+
+              <ul class="flex flex-col gap-3 pt-2">
+                <li class="flex items-center gap-3 font-body text-body-md fg-marketing" data-design-text-token="body-md">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                  White-labeled agency workspace &amp; client portal
+                </li>
+                <li class="flex items-center gap-3 font-body text-body-md fg-marketing" data-design-text-token="body-md">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                  Version stacks, frame comments &amp; approval rules
+                </li>
+                <li class="flex items-center gap-3 font-body text-body-md fg-marketing" data-design-text-token="body-md">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                  Built-in payout requests, tips &amp; earnings ledger
+                </li>
+                <li class="flex items-center gap-3 font-body text-body-md fg-marketing" data-design-text-token="body-md">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                  Role-based access, audit log &amp; share link controls
+                </li>
+                <li class="flex items-center gap-3 font-body text-body-md fg-marketing" data-design-text-token="body-md">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                  Storage alerts at 80% &amp; safe read-only protection
+                </li>
+              </ul>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-5 pt-2">
+              <a href="#final-cta" class="px-6 py-3 rounded-full bg-primary text-on-primary font-label text-label-md hover:opacity-90 transition-opacity" data-design-text-token="label-md">Start your studio</a>
+              <a href="#faq" class="font-label text-label-md text-on-surface-muted hover:text-on-surface transition-colors" data-design-text-token="label-md">Estimate storage →</a>
+            </div>
+          </div>
+
+          <!-- Right Bento Card (40% -> 5 cols) -->
+          <div class="lg:col-span-5 bg-surface border border-border rounded-bento p-8 flex flex-col justify-between gap-5">
+            <!-- Well 1: Onboarding & setup -->
+            <div class="rounded-well bg-control p-6 flex flex-col gap-3">
+              <span class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">One-time onboarding &amp; setup</span>
+              <span class="setup-price font-kpi text-on-surface tabular-nums">$499</span>
+              <p class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">
+                Custom domain branding, workspace migration help, and dedicated setup.
+              </p>
+            </div>
+
+            <!-- Well 2: Storage meter preview -->
+            <div class="rounded-well bg-control p-6 flex flex-col gap-3.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">Storage meter preview</span>
+                <span class="font-mono text-mono-xs text-on-surface-muted tabular-nums" data-design-text-token="mono-xs">70% used</span>
+              </div>
+              <span class="font-body text-body-md fg-marketing tabular-nums" data-design-text-token="body-md">1.4 of 2.0 TB · 70% used</span>
+              <div class="relative w-full h-3 rounded-full bg-canvas overflow-hidden">
+                <div class="h-full fill-storage-blue rounded-full" style="width: 70%;"></div>
+                <!-- 80% threshold marker -->
+                <div class="absolute top-0 bottom-0 w-0.5 bg-yellow" style="left: 80%;" title="80% alert threshold"></div>
+              </div>
+              <p class="font-body text-body-sm text-on-surface-subtle" data-design-text-token="body-sm">
+                Bar turns yellow at 80% so your editors never hit a surprise upload cutoff mid-delivery.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. OBJECTION-HANDLING FAQ -->
+    <section id="faq" class="pb-24 px-6">
+      <div class="max-w-[840px] mx-auto flex flex-col gap-8">
+        <h2 class="section-heading font-headline text-on-surface text-balance">
+          Questions agency owners ask first
+        </h2>
+
+        <div class="flex flex-col divide-y divide-border border-t border-b border-border">
+          <!-- FAQ 1 (Expanded by default) -->
+          <div class="py-5">
+            <button type="button" data-faq-toggle aria-expanded="true" class="w-full flex items-center justify-between gap-4 text-left">
+              <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Do my clients or external reviewers need paid accounts?</span>
+              <span class="font-mono text-mono-xs text-on-surface-muted shrink-0" data-faq-icon>−</span>
+            </button>
+            <div data-faq-body class="pt-3 pr-8">
+              <p class="marketing-body font-body text-on-surface-muted">
+                No. Client seats are free, and one-off reviewers can approve through tokenized share links without creating an account.
+              </p>
+            </div>
+          </div>
+
+          <!-- FAQ 2 -->
+          <div class="py-5">
+            <button type="button" data-faq-toggle aria-expanded="false" class="w-full flex items-center justify-between gap-4 text-left">
+              <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Can a client ever see internal editor feedback?</span>
+              <span class="font-mono text-mono-xs text-on-surface-muted shrink-0" data-faq-icon>+</span>
+            </button>
+            <div data-faq-body hidden class="pt-3 pr-8">
+              <p class="marketing-body font-body text-on-surface-muted">
+                Never by accident. Every comment defaults to Team only; publishing to the client portal requires explicitly switching the composer to Client can see.
+              </p>
+            </div>
+          </div>
+
+          <!-- FAQ 3 -->
+          <div class="py-5">
+            <button type="button" data-faq-toggle aria-expanded="false" class="w-full flex items-center justify-between gap-4 text-left">
+              <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">What happens when we hit our storage limit?</span>
+              <span class="font-mono text-mono-xs text-on-surface-muted shrink-0" data-faq-icon>+</span>
+            </button>
+            <div data-faq-body hidden class="pt-3 pr-8">
+              <p class="marketing-body font-body text-on-surface-muted">
+                You get an alert at 80% usage, and existing client review links stay live. Overage bills cleanly at $0.12/GB or you can archive completed projects into read-only protection.
+              </p>
+            </div>
+          </div>
+
+          <!-- FAQ 4 -->
+          <div class="py-5">
+            <button type="button" data-faq-toggle aria-expanded="false" class="w-full flex items-center justify-between gap-4 text-left">
+              <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">How do editor payouts prevent double-counting?</span>
+              <span class="font-mono text-mono-xs text-on-surface-muted shrink-0" data-faq-icon>+</span>
+            </button>
+            <div data-faq-body hidden class="pt-3 pr-8">
+              <p class="marketing-body font-body text-on-surface-muted">
+                Earnings are keyed to deliverable approval IDs. Uploading a v3 revision or re-opening a cut never duplicates a line item in your payout ledger.
+              </p>
+            </div>
+          </div>
+
+          <!-- FAQ 5 -->
+          <div class="py-5">
+            <button type="button" data-faq-toggle aria-expanded="false" class="w-full flex items-center justify-between gap-4 text-left">
+              <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Does Codec Studio handle raw 4K footage and proxy playback?</span>
+              <span class="font-mono text-mono-xs text-on-surface-muted shrink-0" data-faq-icon>+</span>
+            </button>
+            <div data-faq-body hidden class="pt-3 pr-8">
+              <p class="marketing-body font-body text-on-surface-muted">
+                Yes. Uploads transcode automatically into frame-accurate 1080p web proxies for instant scrubbing while preserving your original ProRes or 4K master for client download.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. FINAL CONVERSION BENTO CARD -->
+    <section id="final-cta" class="pb-24 px-6">
+      <div class="max-w-[1240px] mx-auto bg-surface border border-border rounded-bento studio-grid-texture p-14 flex flex-col items-center text-center gap-6">
+        <h2 class="cta-display font-headline text-on-surface max-w-[680px] text-balance">
+          Stop chasing approvals across five apps.
+        </h2>
+        <p class="hero-sub font-body text-on-surface-muted max-w-[560px] text-pretty">
+          Launch your agency&#39;s branded workspace today and send your first client review link in minutes.
+        </p>
+        <div class="flex flex-wrap items-center justify-center gap-3 pt-2">
+          <a href="#pricing" class="px-6 py-3 rounded-full bg-primary text-on-primary font-label text-label-md hover:opacity-90 transition-opacity" data-design-text-token="label-md">Start your studio</a>
+          <a href="#faq" class="px-6 py-3 rounded-full bg-control border bd-crisp fg-marketing font-label text-label-md hover:bg-well transition-colors" data-design-text-token="label-md">Talk to us</a>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 8. CLEAN FOOTER -->
+  <footer class="bg-canvas border-t border-border py-14 px-6">
+    <div class="max-w-[1240px] mx-auto flex flex-col gap-12">
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-10">
+        <div class="md:col-span-5 flex flex-col gap-3">
+          <div class="flex items-center gap-2.5">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke="#FFFFFF" stroke-width="2"></rect>
+              <path d="M9.5 8.5L16 12L9.5 15.5V8.5Z" fill="#FFFFFF"></path>
+            </svg>
+            <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Codec Studio</span>
+          </div>
+          <p class="font-body text-body-md text-on-surface-muted max-w-[300px]" data-design-text-token="body-md">
+            Built for high-output video editing agencies.
+          </p>
+          <div class="inline-flex items-center gap-2 pt-1">
+            <span class="w-2 h-2 rounded-full bg-mint" aria-hidden="true"></span>
+            <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">All systems operational</span>
+          </div>
+        </div>
+
+        <div class="md:col-span-2 flex flex-col gap-3">
+          <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Product</span>
+          <a href="#product" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface" data-design-text-token="body-sm">Review Player</a>
+          <a href="#client-portal" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface" data-design-text-token="body-sm">Client Portal</a>
+          <a href="#client-portal" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface" data-design-text-token="body-sm">Project Hub</a>
+          <a href="#payouts" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface" data-design-text-token="body-sm">Payouts</a>
+          <a href="#client-portal" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface" data-design-text-token="body-sm">Audit Log</a>
+        </div>
+
+        <div class="md:col-span-3 flex flex-col gap-3">
+          <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Agencies</span>
+          <a href="#pricing" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface" data-design-text-token="body-sm">Pricing</a>
+          <a href="#faq" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface" data-design-text-token="body-sm">Security</a>
+          <a href="#product" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface" data-design-text-token="body-sm">Walkthrough</a>
+          <a href="#faq" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface" data-design-text-token="body-sm">Docs</a>
+        </div>
+
+        <div class="md:col-span-2 flex flex-col gap-3">
+          <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Legal</span>
+          <a href="#privacy" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface" data-design-text-token="body-sm">Privacy</a>
+          <a href="#terms" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface" data-design-text-token="body-sm">Terms</a>
+          <a href="#status" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface" data-design-text-token="body-sm">Status</a>
+        </div>
+      </div>
+
+      <div class="pt-6 border-t border-border flex flex-wrap items-center justify-between gap-4">
+        <span class="font-body text-body-sm text-on-surface-subtle" data-design-text-token="body-sm">© 2026 Codec Studio</span>
+        <div class="flex items-center gap-6">
+          <a href="#privacy" class="font-body text-body-sm text-on-surface-subtle hover:text-on-surface" data-design-text-token="body-sm">Privacy Policy</a>
+          <a href="#terms" class="font-body text-body-sm text-on-surface-subtle hover:text-on-surface" data-design-text-token="body-sm">Terms of Service</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    // Lens switcher in Card 2
+    document.querySelectorAll('[data-lens-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.getAttribute('data-lens-btn');
+        document.querySelectorAll('[data-lens-btn]').forEach((b) => {
+          const active = b.getAttribute('data-lens-btn') === target;
+          b.className = active
+            ? 'px-3 py-1 rounded-full bg-primary text-on-primary font-label text-label-sm'
+            : 'px-3 py-1 rounded-full text-on-surface-muted font-label text-label-sm hover:text-on-surface';
+        });
+        document.querySelectorAll('[data-lens-panel]').forEach((panel) => {
+          panel.hidden = panel.getAttribute('data-lens-panel') !== target;
+        });
+      });
+    });
+
+    // FAQ accordion
+    document.querySelectorAll('[data-faq-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const expanded = btn.getAttribute('aria-expanded') === 'true';
+        btn.setAttribute('aria-expanded', String(!expanded));
+        const body = btn.parentElement.querySelector('[data-faq-body]');
+        const icon = btn.querySelector('[data-faq-icon]');
+        if (body) body.hidden = expanded;
+        if (icon) icon.textContent = expanded ? '+' : '−';
+      });
+    });
+  </script>
+
+
+</body></html>

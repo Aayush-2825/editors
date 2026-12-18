@@ -1,0 +1,298 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Client Review Portal — Nimbus Foods — Starship Studio</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="c1247b590f4ef4b7===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#050505',
+        'lane': '#0C0C0E',
+        'surface': '#111113',
+        'on-surface': '#FFFFFF',
+        'on-surface-muted': '#A1A1AA',
+        'on-surface-subtle': '#8E8E98',
+        'nav-pill': '#161619',
+        'control': '#18181C',
+        'well': '#1A1A1E',
+        'tile-low': '#1D1D22',
+        'border': '#1F1F24',
+        'primary': '#FFFFFF',
+        'on-primary': '#050505',
+        'vermilion': '#FA4A1D',
+        'yellow': '#FFD12E',
+        'mint': '#4ADE80',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'tile': '8px',
+        'well': '16px',
+        'bento': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'rail-gap': '10px',
+        'card-gap': '16px',
+        'outer-pad': '20px',
+        'card-pad': '24px',
+        'rail-w': '64px',
+        'topbar-h': '52px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'kpi': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'well': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'kpi-lg': ['40px', { lineHeight: '44px', letterSpacing: '-0.03em', fontWeight: '500' }],
+        'kpi-lg-mobile': ['32px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'well-num': ['20px', { lineHeight: '24px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'mono-xs': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .bg-hatch-dark {
+      background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(255, 255, 255, 0.05) 0px,
+        rgba(255, 255, 255, 0.05) 1.5px,
+        transparent 1.5px,
+        transparent 7px
+      );
+    }
+  </style>
+</head>
+<body class="bg-canvas text-on-surface font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div class="min-h-screen w-full bg-canvas px-outer-pad py-6">
+    <div class="w-full max-w-[1080px] mx-auto flex flex-col gap-6">
+
+      <!-- MINIMAL FLOATING TOP BAR ONLY (NO left rail, NO sidebar, NO internal nav tabs) -->
+      <header class="h-topbar-h flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0">
+            <svg width="16" height="16" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <path d="M9 1.5L16 5.5V12.5L9 16.5L2 12.5V5.5L9 1.5Z" stroke="#050505" stroke-width="2" stroke-linejoin="round"></path>
+              <circle cx="9" cy="9" r="2.2" fill="#050505"></circle>
+            </svg>
+          </div>
+          <span class="font-headline text-headline-sm font-bold text-on-surface tracking-tight" data-design-text-token="headline-sm">Starship Studio</span>
+        </div>
+
+        <div class="h-10 pl-1.5 pr-4 rounded-full bg-control border border-border flex items-center gap-2.5">
+          <span class="w-7 h-7 rounded-full bg-well text-on-surface font-label text-label-sm flex items-center justify-center shrink-0" data-design-text-token="label-sm">M</span>
+          <span class="font-label text-label-sm text-on-surface whitespace-nowrap" data-design-text-token="label-sm">Maya · Nimbus Foods</span>
+        </div>
+      </header>
+
+      <!-- Page Title -->
+      <div>
+        <h1 class="font-headline text-2xl font-bold text-on-surface tracking-tight">Ready for your review</h1>
+      </div>
+
+      <!-- 1. FEATURED HERO BENTO CARD (58% / 42% horizontal split) -->
+      <section aria-label="Featured deliverable for review" class="bg-surface border border-border rounded-bento p-5 grid grid-cols-1 lg:grid-cols-[58fr_42fr] gap-6 items-center">
+        <!-- Left: 16:9 dark video thumbnail with centered play circle, v2 pill, 00:30 duration -->
+        <div class="relative aspect-video rounded-well bg-canvas overflow-hidden group cursor-pointer">
+          <img src="placeholder://image" alt="Hero Ad — 30s Cut preview" class="w-full h-full object-cover" data-stitch-original-src="0815677843b4fba3===../../images/thumb_nimbus.jpg">
+          <div class="absolute inset-0 flex items-center justify-center bg-canvas/20 group-hover:bg-canvas/35 transition-colors">
+            <span class="w-14 h-14 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg">
+              <span class="material-symbols-outlined text-2xl" aria-hidden="true">play_arrow</span>
+            </span>
+          </div>
+          <span class="absolute top-3 right-3 px-2.5 py-0.5 rounded-full bg-canvas/90 flex items-center gap-1.5">
+            <span class="w-1.5 h-1.5 rounded-full bg-yellow" aria-hidden="true"></span>
+            <span class="font-mono text-mono-xs text-on-surface" data-design-text-token="mono-xs">v2</span>
+          </span>
+          <span class="absolute bottom-3 right-3 px-2 py-0.5 rounded bg-canvas/90 font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">00:30</span>
+        </div>
+
+        <!-- Right: Project tag, bold title, signal yellow pill, editor note, ONE primary white pill CTA -->
+        <div class="flex flex-col justify-center gap-4">
+          <div class="flex flex-col gap-2">
+            <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Spring Launch</span>
+            <h2 class="font-headline text-2xl font-bold text-on-surface tracking-tight">Hero Ad — 30s Cut</h2>
+            <span class="px-3 py-1 rounded-full bg-yellow text-on-primary font-label text-label-sm inline-flex items-center gap-1.5 w-fit whitespace-nowrap" data-design-text-token="label-sm">Waiting for approval · Due tomorrow</span>
+          </div>
+
+          <p class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">Updated intro pacing and music swell</p>
+
+          <div class="pt-1">
+            <a href="../deliverable-review/DeliverableReview.html" class="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-primary text-on-primary font-label text-label-md hover:opacity-90 transition-opacity whitespace-nowrap" data-design-text-token="label-md">
+              <span class="material-symbols-outlined text-lg" aria-hidden="true">play_circle</span>
+              <span>Watch &amp; Review</span>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. SECTION "Also waiting on you (2)" -->
+      <section aria-label="Also waiting on you" class="flex flex-col gap-3">
+        <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Also waiting on you (2)</h2>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-card-gap">
+          <!-- Card 1 -->
+          <article class="bg-surface border border-border rounded-well p-4 flex items-center gap-4">
+            <div class="relative w-40 aspect-video rounded-xl overflow-hidden bg-canvas shrink-0">
+              <img src="placeholder://image" alt="Product Macro — 20s Teaser frame" class="w-full h-full object-cover" data-stitch-original-src="d0c596acf3482880===../../images/thumb_kestrel.jpg">
+              <span class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-canvas/90 font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">00:20</span>
+            </div>
+            <div class="flex-1 min-w-0 flex flex-col justify-between gap-2.5">
+              <div class="flex flex-col gap-1">
+                <div class="flex items-center gap-2 min-w-0">
+                  <h3 class="font-body text-body-sm font-semibold text-on-surface truncate" data-design-text-token="body-sm">Product Macro — 20s Teaser</h3>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="px-2 py-0.5 rounded-full bg-well font-mono text-mono-xs text-on-surface-muted" data-design-text-token="mono-xs">v2</span>
+                  <span class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Spring Launch</span>
+                </div>
+              </div>
+              <a href="../deliverable-review/DeliverableReview.html" class="px-4 py-1.5 rounded-full bg-control border border-border text-on-surface hover:border-on-surface-subtle font-label text-label-sm w-fit transition-colors whitespace-nowrap" data-design-text-token="label-sm">Review</a>
+            </div>
+          </article>
+
+          <!-- Card 2 -->
+          <article class="bg-surface border border-border rounded-well p-4 flex items-center gap-4">
+            <div class="relative w-40 aspect-video rounded-xl overflow-hidden bg-canvas shrink-0">
+              <img src="placeholder://image" alt="Packaging Reveal — 15s Cutdown frame" class="w-full h-full object-cover" data-stitch-original-src="56e5a353bf346a6b===../../images/thumb_solstice.jpg">
+              <span class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-canvas/90 font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">00:15</span>
+            </div>
+            <div class="flex-1 min-w-0 flex flex-col justify-between gap-2.5">
+              <div class="flex flex-col gap-1">
+                <div class="flex items-center gap-2 min-w-0">
+                  <h3 class="font-body text-body-sm font-semibold text-on-surface truncate" data-design-text-token="body-sm">Packaging Reveal — 15s Cutdown</h3>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="px-2 py-0.5 rounded-full bg-well font-mono text-mono-xs text-on-surface-muted" data-design-text-token="mono-xs">v3</span>
+                  <span class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Social Cutdowns</span>
+                </div>
+              </div>
+              <a href="../deliverable-review/DeliverableReview.html" class="px-4 py-1.5 rounded-full bg-control border border-border text-on-surface hover:border-on-surface-subtle font-label text-label-sm w-fit transition-colors whitespace-nowrap" data-design-text-token="label-sm">Review</a>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- 3. SECTION "Project Progress" -->
+      <section aria-label="Project progress" class="bg-surface border border-border rounded-bento p-5 flex flex-col gap-4">
+        <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Project Progress</h2>
+
+        <div class="flex flex-col gap-4">
+          <div class="flex flex-col gap-2">
+            <div class="flex items-center justify-between gap-4">
+              <span class="font-body text-body-sm font-medium text-on-surface" data-design-text-token="body-sm">Spring Launch</span>
+              <span class="font-label text-label-sm text-on-surface-muted tabular-nums" data-design-text-token="label-sm">75%</span>
+            </div>
+            <div class="w-full h-3 rounded-full bg-well bg-hatch-dark overflow-hidden" role="progressbar" aria-valuenow="75" aria-valuemin="0" aria-valuemax="100" aria-label="Spring Launch progress">
+              <div class="h-full rounded-full bg-mint" style="width: 75%;"></div>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-2">
+            <div class="flex items-center justify-between gap-4">
+              <span class="font-body text-body-sm font-medium text-on-surface" data-design-text-token="body-sm">Social Cutdowns</span>
+              <span class="font-label text-label-sm text-on-surface-muted tabular-nums" data-design-text-token="label-sm">40%</span>
+            </div>
+            <div class="w-full h-3 rounded-full bg-well bg-hatch-dark overflow-hidden" role="progressbar" aria-valuenow="40" aria-valuemin="0" aria-valuemax="100" aria-label="Social Cutdowns progress">
+              <div class="h-full rounded-full bg-mint" style="width: 40%;"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. SECTION "Approved & Delivered" -->
+      <section aria-label="Approved and delivered" class="bg-surface border border-border rounded-bento p-5 flex flex-col gap-3">
+        <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Approved &amp; Delivered</h2>
+
+        <div class="divide-y divide-border">
+          <!-- Row 1 (download enabled) -->
+          <div class="py-3 flex items-center justify-between gap-4">
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="font-body text-body-sm font-medium text-on-surface truncate" data-design-text-token="body-sm">Brand Anthem — 60s Master</span>
+              <span class="px-2 py-0.5 rounded-full bg-well font-mono text-mono-xs text-on-surface-muted shrink-0" data-design-text-token="mono-xs">v4</span>
+              <span class="font-mono text-mono-xs text-on-surface-subtle tabular-nums shrink-0" data-design-text-token="mono-xs">01:00</span>
+            </div>
+            <div class="flex items-center gap-2.5 shrink-0">
+              <span class="px-2.5 py-1 rounded-full bg-mint text-on-primary font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">Approved</span>
+              <button type="button" aria-label="Download Brand Anthem — 60s Master" class="w-9 h-9 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors">
+                <span class="material-symbols-outlined text-base" aria-hidden="true">download</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Row 2 (download enabled) -->
+          <div class="py-3 flex items-center justify-between gap-4">
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="font-body text-body-sm font-medium text-on-surface truncate" data-design-text-token="body-sm">Out-of-Home — Times Sq 15s</span>
+              <span class="px-2 py-0.5 rounded-full bg-well font-mono text-mono-xs text-on-surface-muted shrink-0" data-design-text-token="mono-xs">v3</span>
+              <span class="font-mono text-mono-xs text-on-surface-subtle tabular-nums shrink-0" data-design-text-token="mono-xs">00:15</span>
+            </div>
+            <div class="flex items-center gap-2.5 shrink-0">
+              <span class="px-2.5 py-1 rounded-full bg-mint text-on-primary font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">Approved</span>
+              <button type="button" aria-label="Download Out-of-Home — Times Sq 15s" class="w-9 h-9 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors">
+                <span class="material-symbols-outlined text-base" aria-hidden="true">download</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Row 3 (download disabled / omitted) -->
+          <div class="py-3 pb-1 flex items-center justify-between gap-4">
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="font-body text-body-sm font-medium text-on-surface truncate" data-design-text-token="body-sm">Pre-Launch Bumper — 6s</span>
+              <span class="px-2 py-0.5 rounded-full bg-well font-mono text-mono-xs text-on-surface-muted shrink-0" data-design-text-token="mono-xs">v2</span>
+              <span class="font-mono text-mono-xs text-on-surface-subtle tabular-nums shrink-0" data-design-text-token="mono-xs">00:06</span>
+            </div>
+            <div class="flex items-center gap-2.5 shrink-0">
+              <span class="px-2.5 py-1 rounded-full bg-mint text-on-primary font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">Approved</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </div>
+
+
+</body></html>

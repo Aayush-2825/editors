@@ -1,0 +1,502 @@
+<!DOCTYPE html><html lang="en" class="dark scroll-smooth"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pricing &amp; Storage Estimator — Codec Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="c1247b590f4ef4b7===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#050505',
+        'lane': '#0C0C0E',
+        'surface': '#111113',
+        'on-surface': '#FFFFFF',
+        'on-surface-muted': '#A1A1AA',
+        'on-surface-subtle': '#8E8E98',
+        'nav-pill': '#161619',
+        'control': '#18181C',
+        'well': '#1A1A1E',
+        'tile-low': '#1D1D22',
+        'border': '#1F1F24',
+        'primary': '#FFFFFF',
+        'on-primary': '#050505',
+        'vermilion': '#FA4A1D',
+        'yellow': '#FFD12E',
+        'mint': '#4ADE80',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'tile': '8px',
+        'well': '16px',
+        'bento': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'rail-gap': '10px',
+        'card-gap': '16px',
+        'outer-pad': '20px',
+        'card-pad': '24px',
+        'rail-w': '64px',
+        'topbar-h': '52px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'kpi': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'well': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'kpi-lg': ['40px', { lineHeight: '44px', letterSpacing: '-0.03em', fontWeight: '500' }],
+        'kpi-lg-mobile': ['32px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'well-num': ['20px', { lineHeight: '24px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'mono-xs': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <style>
+    [hidden] { display: none !important; }
+    body {
+      background-color: #050505;
+      color: #FFFFFF;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .nav-translucent {
+      background-color: rgba(5, 5, 5, 0.85);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+    .pricing-display {
+      font-size: 48px;
+      line-height: 1.08;
+      letter-spacing: -0.01em;
+      font-weight: 700;
+    }
+    .pricing-sub {
+      font-size: 17px;
+      line-height: 1.55;
+      font-weight: 400;
+    }
+    .total-display {
+      font-size: 52px;
+      line-height: 1.02;
+      letter-spacing: -0.02em;
+      font-weight: 700;
+    }
+    .section-title {
+      font-size: 28px;
+      line-height: 1.18;
+      letter-spacing: -0.01em;
+      font-weight: 700;
+    }
+    .bd-crisp {
+      border-color: #6B6B75;
+    }
+    .fg-marketing {
+      color: #F4F4F5;
+    }
+    .fg-info {
+      color: #60A5FA;
+    }
+    .fill-info-solid {
+      background-color: #60A5FA;
+    }
+    .fill-storage-blue {
+      background-color: #4A8AD0;
+    }
+    .fill-mint-soft {
+      background-color: rgba(74, 222, 128, 0.14);
+    }
+    .fill-version-active {
+      background-color: #26262C;
+    }
+    /* Crisp custom range slider */
+    input[type="range"].studio-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      background: #1A1A1E;
+      border-radius: 9999px;
+      outline: none;
+    }
+    input[type="range"].studio-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 20px;
+      height: 20px;
+      border-radius: 9999px;
+      background: #FFFFFF;
+      border: 2px solid #050505;
+      cursor: pointer;
+    }
+    input[type="range"].studio-slider::-moz-range-thumb {
+      width: 20px;
+      height: 20px;
+      border-radius: 9999px;
+      background: #FFFFFF;
+      border: 2px solid #050505;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body class="bg-canvas text-on-surface min-h-screen flex flex-col">
+
+  <!-- STICKY TOP NAVIGATION BAR (64px) -->
+  <header class="sticky top-0 z-50 h-16 nav-translucent border-b border-border">
+    <div class="max-w-[1200px] mx-auto h-full px-6 flex items-center justify-between gap-6">
+      <a href="../codec-marketing/CodecStudioLanding.html" class="flex items-center gap-2.5 shrink-0">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke="#FFFFFF" stroke-width="2"></rect>
+          <path d="M9.5 8.5L16 12L9.5 15.5V8.5Z" fill="#FFFFFF"></path>
+        </svg>
+        <span class="font-headline text-headline-sm text-on-surface tracking-tight" data-design-text-token="headline-sm">Codec Studio</span>
+      </a>
+
+      <nav class="hidden md:flex items-center gap-8" aria-label="Primary navigation">
+        <a href="../codec-marketing/CodecStudioLanding.html#product" class="font-body text-body-md text-on-surface-muted hover:text-on-surface transition-colors" data-design-text-token="body-md">Product</a>
+        <a href="../codec-marketing/CodecStudioLanding.html#client-portal" class="font-body text-body-md text-on-surface-muted hover:text-on-surface transition-colors" data-design-text-token="body-md">Client Portal</a>
+        <a href="../codec-marketing/CodecStudioLanding.html#payouts" class="font-body text-body-md text-on-surface-muted hover:text-on-surface transition-colors" data-design-text-token="body-md">Payouts</a>
+        <a href="#" class="font-body text-body-md text-on-surface font-medium" aria-current="page">Pricing</a>
+        <a href="#billing-faq" class="font-body text-body-md text-on-surface-muted hover:text-on-surface transition-colors" data-design-text-token="body-md">FAQ</a>
+      </nav>
+
+      <div class="flex items-center gap-5 shrink-0">
+        <a href="#signin" class="font-label text-label-md text-on-surface-muted hover:text-on-surface transition-colors" data-design-text-token="label-md">Sign in</a>
+        <a href="#estimator" class="px-5 py-2.5 rounded-full bg-primary text-on-primary font-label text-label-md hover:opacity-90 transition-opacity" data-design-text-token="label-md">Start your studio</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 flex flex-col">
+
+    <!-- 1. HEADER (Centered, crisp) -->
+    <section class="pt-16 pb-14 px-6">
+      <div class="max-w-[1200px] mx-auto flex flex-col items-center text-center gap-5">
+        <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-control border border-border">
+          <span class="w-2 h-2 rounded-full fill-info-solid shrink-0" aria-hidden="true"></span>
+          <span class="font-label text-label-sm fg-marketing" data-design-text-token="label-sm">Transparent agency billing</span>
+        </div>
+
+        <h1 class="pricing-display font-headline text-on-surface max-w-[820px] text-balance">
+          Pay for the footage you ship, not every client who clicks approve.
+        </h1>
+
+        <p class="pricing-sub font-body text-on-surface-muted max-w-[640px] text-pretty">
+          One flat workspace platform, free client reviewers, predictable storage packs, and explicit overage controls.
+        </p>
+      </div>
+    </section>
+
+    <!-- 2. INTERACTIVE-STYLE STORAGE ESTIMATOR BENTO (62% Controls / 38% Summary) -->
+    <section id="estimator" class="pb-20 px-6">
+      <div class="max-w-[1200px] mx-auto grid grid-cols-1 lg:grid-cols-[62fr_38fr] gap-card-gap items-stretch">
+
+        <!-- Left Card (#111113, 24px radius, 28px padding) -->
+        <div class="bg-surface border border-border rounded-bento p-7 flex flex-col justify-between gap-7">
+          <!-- Control 1: Monthly active storage -->
+          <div class="flex flex-col gap-3.5">
+            <div class="flex items-center justify-between gap-3">
+              <label for="storage-slider" class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Monthly active storage</label>
+              <span id="storage-readout" class="px-2.5 py-1 rounded-tile bg-well font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">2.0 TB included</span>
+            </div>
+
+            <input id="storage-slider" type="range" min="0" max="3" step="1" value="1" class="studio-slider" aria-label="Monthly active storage tier">
+
+            <div class="grid grid-cols-4 font-mono text-mono-xs text-on-surface-muted tabular-nums">
+              <span class="text-left" data-design-text-token="mono-xs">500 GB</span>
+              <span class="text-center text-on-surface" data-design-text-token="mono-xs">2 TB</span>
+              <span class="text-center" data-design-text-token="mono-xs">5 TB</span>
+              <span class="text-right" data-design-text-token="mono-xs">10 TB+</span>
+            </div>
+          </div>
+
+          <!-- Control 2: Team & client seats -->
+          <div class="flex flex-col gap-3">
+            <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Team &amp; client seats</span>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <!-- Well 1: Core team -->
+              <div class="rounded-well bg-control p-4 flex items-center justify-between gap-3">
+                <div class="flex flex-col gap-0.5 min-w-0">
+                  <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">Core team</span>
+                  <span class="font-body text-body-sm text-on-surface-subtle" data-design-text-token="body-sm">Owner, PM, Editors, Writers</span>
+                </div>
+                <div class="inline-flex items-center gap-2 shrink-0">
+                  <button type="button" id="seats-dec" class="w-7 h-7 rounded-full bg-well border border-border text-on-surface font-label text-label-sm flex items-center justify-center hover:border-on-surface-muted" aria-label="Decrease seats" data-design-text-token="label-sm">−</button>
+                  <span id="seats-count" class="font-mono text-mono-xs text-on-surface tabular-nums min-w-[52px] text-center" data-design-text-token="mono-xs">8 seats</span>
+                  <button type="button" id="seats-inc" class="w-7 h-7 rounded-full bg-well border border-border text-on-surface font-label text-label-sm flex items-center justify-center hover:border-on-surface-muted" aria-label="Increase seats" data-design-text-token="label-sm">+</button>
+                </div>
+              </div>
+
+              <!-- Well 2: Client reviewers -->
+              <div class="rounded-well bg-control p-4 flex items-center justify-between gap-3">
+                <div class="flex flex-col gap-0.5 min-w-0">
+                  <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">Client reviewers</span>
+                  <span class="font-body text-body-sm text-on-surface-subtle" data-design-text-token="body-sm">Portal &amp; share link access</span>
+                </div>
+                <span class="px-2.5 py-1 rounded-full fill-mint-soft text-mint font-label text-label-sm shrink-0 tabular-nums" data-design-text-token="label-sm">Unlimited · $0</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Control 3: Overage protection -->
+          <div class="flex flex-col gap-3">
+            <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Overage protection</span>
+            <div class="grid grid-cols-1 sm:grid-cols-2 p-1 rounded-well bg-canvas border border-border gap-1">
+              <button type="button" data-overage="readonly" class="px-3.5 py-2.5 rounded-well fill-version-active text-on-surface font-label text-label-sm text-left transition-colors" data-design-text-token="label-sm">
+                Notify &amp; switch to safe read-only
+              </button>
+              <button type="button" data-overage="metered" class="px-3.5 py-2.5 rounded-well text-on-surface-muted hover:text-on-surface font-label text-label-sm text-left transition-colors" data-design-text-token="label-sm">
+                Allow metered overage · $0.12/GB
+              </button>
+            </div>
+          </div>
+
+          <!-- Mini usage preview bar -->
+          <div class="rounded-well bg-control p-4 flex flex-col gap-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <span id="usage-caption" class="font-body text-body-sm fg-marketing tabular-nums" data-design-text-token="body-sm">
+                Typical 2 TB holds ~40 active retainer projects or ~850 HD review proxies.
+              </span>
+              <span class="font-mono text-mono-xs text-on-surface-muted tabular-nums shrink-0" data-design-text-token="mono-xs">80% ALERT</span>
+            </div>
+            <div class="relative w-full h-2.5 rounded-full bg-canvas overflow-hidden">
+              <div id="usage-bar" class="h-full fill-storage-blue rounded-full" style="width: 56%;"></div>
+              <div class="absolute top-0 bottom-0 w-0.5 bg-yellow" style="left: 80%;" title="80% warning threshold"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Summary Card (#111113, 24px radius, 28px padding, #6B6B75 subtle outer highlight edge) -->
+        <div class="bg-surface border bd-crisp rounded-bento p-7 flex flex-col justify-between gap-7">
+          <div class="flex flex-col gap-6">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Estimated Monthly Total</span>
+              <span id="overage-pill" class="px-2.5 py-0.5 rounded-full bg-well font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Read-only cap</span>
+            </div>
+
+            <div class="flex items-baseline gap-2">
+              <span id="total-price" class="total-display font-kpi text-on-surface tabular-nums">$140</span>
+              <span class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">/ month</span>
+            </div>
+
+            <div class="flex flex-col divide-y divide-border border-t border-b border-border">
+              <div class="py-3.5 flex items-center justify-between gap-3">
+                <span id="line-base-label" class="font-body text-body-md fg-marketing tabular-nums" data-design-text-token="body-md">Base Workspace + 2.0 TB storage</span>
+                <span id="line-base-price" class="font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">$140</span>
+              </div>
+              <div class="py-3.5 flex items-center justify-between gap-3">
+                <span class="font-body text-body-md fg-marketing" data-design-text-token="body-md">Client seats (unlimited)</span>
+                <span class="font-mono text-mono-xs text-mint tabular-nums" data-design-text-token="mono-xs">$0</span>
+              </div>
+              <div class="py-3.5 flex items-center justify-between gap-3">
+                <span class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">One-time setup fee (first invoice)</span>
+                <span class="font-mono text-mono-xs text-on-surface-muted tabular-nums" data-design-text-token="mono-xs">$499</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex flex-col items-center gap-3.5">
+            <a href="#billing-faq" class="w-full py-3.5 rounded-full bg-primary text-on-primary font-label text-label-md text-center hover:opacity-90 transition-opacity" data-design-text-token="label-md">
+              Create your studio
+            </a>
+            <a href="#billing-faq" class="font-label text-label-sm text-on-surface-muted hover:text-on-surface transition-colors" data-design-text-token="label-sm">
+              Need 10 TB+ or custom SLA? Contact us →
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. COMPACT COMPARISON TABLE (#111113 bento card, 24px radius, clean 44px rows) -->
+    <section class="pb-20 px-6">
+      <div class="max-w-[1200px] mx-auto bg-surface border border-border rounded-bento overflow-hidden">
+        <div class="px-7 py-5 border-b border-border flex items-center justify-between">
+          <h2 class="section-title font-headline text-on-surface">What replaces what</h2>
+          <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Every capability included in base workspace</span>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-border bg-lane h-11">
+                <th class="px-7 font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Capability</th>
+                <th class="px-7 font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Codec Studio</th>
+                <th class="px-7 font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Stitched Tool Stack</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+              <tr class="h-11">
+                <td class="px-7 font-body text-body-md fg-marketing" data-design-text-token="body-md">Frame-accurate video review</td>
+                <td class="px-7 font-label text-label-md text-mint" data-design-text-token="label-md">Included</td>
+                <td class="px-7 font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">Paid per seat</td>
+              </tr>
+              <tr class="h-11">
+                <td class="px-7 font-body text-body-md fg-marketing" data-design-text-token="body-md">External client portal</td>
+                <td class="px-7 font-label text-label-md text-mint" data-design-text-token="label-md">Unlimited free</td>
+                <td class="px-7 font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">Extra seat fees</td>
+              </tr>
+              <tr class="h-11">
+                <td class="px-7 font-body text-body-md fg-marketing" data-design-text-token="body-md">Editor payout ledger &amp; tips</td>
+                <td class="px-7 font-label text-label-md text-mint" data-design-text-token="label-md">Built-in</td>
+                <td class="px-7 font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">Spreadsheets</td>
+              </tr>
+              <tr class="h-11">
+                <td class="px-7 font-body text-body-md fg-marketing" data-design-text-token="body-md">Internal vs client comment walls</td>
+                <td class="px-7 font-label text-label-md text-mint" data-design-text-token="label-md">Enforced server-side</td>
+                <td class="px-7 font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">Manual</td>
+              </tr>
+              <tr class="h-11">
+                <td class="px-7 font-body text-body-md fg-marketing" data-design-text-token="body-md">Audit log with before/after diffs</td>
+                <td class="px-7 font-label text-label-md text-mint" data-design-text-token="label-md">Included</td>
+                <td class="px-7 font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">Enterprise tier only</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. SHORT BILLING FAQ -->
+    <section id="billing-faq" class="pb-20 px-6">
+      <div class="max-w-[840px] mx-auto flex flex-col gap-6">
+        <h2 class="section-title font-headline text-on-surface">Billing &amp; storage questions</h2>
+
+        <div class="flex flex-col divide-y divide-border border-t border-b border-border">
+          <div class="py-5 flex flex-col gap-2">
+            <h3 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">What triggers read-only mode?</h3>
+            <p class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">
+              We send alerts at 80% and 100% of your storage pack. When read-only protection is active, new uploads pause at 100% while existing client review links, approvals, and downloads keep working without interruption.
+            </p>
+          </div>
+
+          <div class="py-5 flex flex-col gap-2">
+            <h3 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Are archived files billed?</h3>
+            <p class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">
+              Only active raw masters and web proxies count toward your monthly pack. Completed projects moved to cold archive retain their comment history and audit log at zero active storage cost.
+            </p>
+          </div>
+
+          <div class="py-5 flex flex-col gap-2">
+            <h3 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Can I bring my own domain?</h3>
+            <p class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">
+              Yes. Custom domain routing (e.g. review.youragency.com) and white-labeled client portals are included in the one-time $499 onboarding and setup.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- MINIMAL FOOTER -->
+  <footer class="bg-canvas border-t border-border py-10 px-6">
+    <div class="max-w-[1200px] mx-auto flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke="#FFFFFF" stroke-width="2"></rect>
+          <path d="M9.5 8.5L16 12L9.5 15.5V8.5Z" fill="#FFFFFF"></path>
+        </svg>
+        <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Codec Studio</span>
+        <span class="font-body text-body-sm text-on-surface-subtle" data-design-text-token="body-sm">· © 2026</span>
+      </div>
+
+      <div class="flex items-center gap-6">
+        <a href="../codec-marketing/CodecStudioLanding.html" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface" data-design-text-token="body-sm">Overview</a>
+        <a href="#billing-faq" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface" data-design-text-token="body-sm">Security</a>
+        <a href="#privacy" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface" data-design-text-token="body-sm">Privacy</a>
+        <a href="#terms" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface" data-design-text-token="body-sm">Terms</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const tiers = [
+      { label: '500 GB', price: 90, projects: '~10 active retainer projects or ~210 HD review proxies', bar: '28%' },
+      { label: '2.0 TB', price: 140, projects: '~40 active retainer projects or ~850 HD review proxies', bar: '56%' },
+      { label: '5.0 TB', price: 260, projects: '~100 active retainer projects or ~2,100 HD review proxies', bar: '74%' },
+      { label: '10 TB+', price: 460, projects: '~200+ active retainer projects or ~4,200 HD review proxies', bar: '88%' }
+    ];
+
+    const slider = document.getElementById('storage-slider');
+    const storageReadout = document.getElementById('storage-readout');
+    const usageCaption = document.getElementById('usage-caption');
+    const usageBar = document.getElementById('usage-bar');
+    const totalPrice = document.getElementById('total-price');
+    const lineBaseLabel = document.getElementById('line-base-label');
+    const lineBasePrice = document.getElementById('line-base-price');
+
+    if (slider) {
+      slider.addEventListener('input', () => {
+        const tier = tiers[Number(slider.value)] || tiers[1];
+        storageReadout.textContent = `${tier.label} included`;
+        usageCaption.textContent = `Typical ${tier.label} holds ${tier.projects}.`;
+        usageBar.style.width = tier.bar;
+        totalPrice.textContent = `$${tier.price}`;
+        lineBaseLabel.textContent = `Base Workspace + ${tier.label} storage`;
+        lineBasePrice.textContent = `$${tier.price}`;
+      });
+    }
+
+    let seats = 8;
+    const seatsCount = document.getElementById('seats-count');
+    document.getElementById('seats-dec')?.addEventListener('click', () => {
+      if (seats > 1) {
+        seats -= 1;
+        seatsCount.textContent = `${seats} ${seats === 1 ? 'seat' : 'seats'}`;
+      }
+    });
+    document.getElementById('seats-inc')?.addEventListener('click', () => {
+      if (seats < 50) {
+        seats += 1;
+        seatsCount.textContent = `${seats} seats`;
+      }
+    });
+
+    const overagePill = document.getElementById('overage-pill');
+    document.querySelectorAll('[data-overage]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-overage');
+        document.querySelectorAll('[data-overage]').forEach((b) => {
+          const active = b.getAttribute('data-overage') === mode;
+          b.className = active
+            ? 'px-3.5 py-2.5 rounded-well fill-version-active text-on-surface font-label text-label-sm text-left transition-colors'
+            : 'px-3.5 py-2.5 rounded-well text-on-surface-muted hover:text-on-surface font-label text-label-sm text-left transition-colors';
+        });
+        if (overagePill) {
+          overagePill.textContent = mode === 'readonly' ? 'Read-only cap' : 'Metered $0.12/GB';
+        }
+      });
+    });
+  </script>
+
+
+</body></html>
