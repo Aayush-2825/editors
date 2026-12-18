@@ -11,10 +11,11 @@ const mocks = vi.hoisted(() => ({
   getMe: vi.fn(),
   acceptInvitation: vi.fn(),
   recordConsent: vi.fn(),
+  replace: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: mocks.replace, refresh: vi.fn() }),
   useSearchParams: () => new URLSearchParams("id=inv-1"),
 }));
 
@@ -63,6 +64,7 @@ describe("accept-invite email verification", () => {
     mocks.getInvitation.mockResolvedValue({
       invitation: {
         id: "inv-1",
+        workspaceId: "ws-1",
         workspaceName: "Acme",
         workspaceSlug: "acme",
         email,
@@ -133,6 +135,56 @@ describe("accept-invite email verification", () => {
 
     await waitFor(() => {
       expect(mocks.acceptInvitation).toHaveBeenCalledWith("inv-1");
+    });
+  });
+
+  describe("when the API says the invitation was already acted on", () => {
+    const member = (workspaceId: string) => ({
+      user: { email, emailVerified: true },
+      memberships: [{ id: "m-1", workspaceId, workspaceSlug: "acme", workspaceName: "Acme", role: "editor" }],
+    });
+    const verifiedInvitee = () => {
+      mocks.getMe.mockResolvedValue({ user: { email, emailVerified: true }, memberships: [] });
+    };
+    const acceptRefused = async (code: string) => {
+      const { ApiClientError } = await import("@/lib/api-client");
+      mocks.acceptInvitation.mockRejectedValue(new ApiClientError(409, code, "server text that must not show"));
+      render(<AcceptInvitePage />);
+      fireEvent.click(await screen.findByRole("button", { name: /accept invitation/i }));
+    };
+
+    it("INVITATION_NOT_PENDING, and the caller is now a member: already joined, so they go in", async () => {
+      verifiedInvitee();
+      await acceptRefused("INVITATION_NOT_PENDING");
+      mocks.getMe.mockResolvedValue(member("ws-1"));
+      await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/"));
+      expect(screen.queryByText(/withdrawn or already used/i)).toBeNull();
+    });
+
+    it("INVITATION_NOT_PENDING, and the caller is not a member: withdrawn or already used", async () => {
+      verifiedInvitee();
+      await acceptRefused("INVITATION_NOT_PENDING");
+      expect(
+        await screen.findByText("This invitation was withdrawn or already used. Ask your studio to send a new one."),
+      ).toBeTruthy();
+      expect(screen.queryByText(/server text/i)).toBeNull();
+      expect(mocks.replace).not.toHaveBeenCalled();
+    });
+
+    it("INVITATION_NOT_PENDING, and the caller is a member of another workspace only: withdrawn or already used", async () => {
+      verifiedInvitee();
+      mocks.getMe.mockResolvedValue(member("ws-other"));
+      await acceptRefused("INVITATION_NOT_PENDING");
+      expect(await screen.findByText(/withdrawn or already used/i)).toBeTruthy();
+      expect(mocks.replace).not.toHaveBeenCalled();
+    });
+
+    it("ALREADY_WORKSPACE_MEMBER: fixed copy, never the server's message", async () => {
+      verifiedInvitee();
+      mocks.getMe.mockResolvedValue({ user: { email, emailVerified: true }, memberships: [] });
+      await acceptRefused("ALREADY_WORKSPACE_MEMBER");
+      expect(await screen.findByText("You are already a member of this workspace.")).toBeTruthy();
+      expect(screen.queryByText(/server text/i)).toBeNull();
     });
   });
 

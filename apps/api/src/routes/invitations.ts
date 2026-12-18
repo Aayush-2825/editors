@@ -15,6 +15,7 @@ import {
   users,
 } from "@repo/db";
 import { findInvitationById } from "@repo/db/lookups";
+import type { InvitationConflictCode } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { ApiHttpError, isForeignKeyViolation, isUniqueViolation } from "../lib/errors.js";
@@ -30,13 +31,15 @@ export interface InvitationRoutesDeps {
 }
 
 function notPending(status: string): ApiHttpError {
-  return new ApiHttpError(409, "INVITATION_NOT_PENDING", `Invitation is already ${status}.`);
+  const code: InvitationConflictCode = "INVITATION_NOT_PENDING";
+  return new ApiHttpError(409, code, `Invitation is already ${status}.`);
 }
 
 function alreadyMember(): ApiHttpError {
+  const code: InvitationConflictCode = "ALREADY_WORKSPACE_MEMBER";
   return new ApiHttpError(
     409,
-    "ALREADY_WORKSPACE_MEMBER",
+    code,
     "User is already a member of this workspace. Role changes must be performed in Team & Clients.",
   );
 }

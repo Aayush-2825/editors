@@ -34,8 +34,14 @@ import {
 import { AuthFrame } from "@/components/auth/auth-frame";
 import { api, ApiClientError, type PublicInvitationDetail } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
-import { authErrorMessage } from "@/lib/auth-errors";
+import { authErrorMessage, invitationErrorMessage } from "@/lib/auth-errors";
 import { buildWorkspaceOrigin, resolveHostContext } from "@/lib/tenant";
+
+interface JoinedWorkspace {
+  workspaceSlug: string;
+  workspaceName: string;
+  role: PublicInvitationDetail["role"];
+}
 
 function AcceptInviteContent() {
   const searchParams = useSearchParams();
@@ -156,14 +162,43 @@ function AcceptInviteContent() {
         .catch(() => undefined);
     }
 
-    const accepted = await api.acceptInvitation(invitationId);
-    toast.success(`Joined ${accepted.workspaceName}.`);
+    let joined: JoinedWorkspace;
+    try {
+      const accepted = await api.acceptInvitation(invitationId);
+      toast.success(`Joined ${accepted.workspaceName}.`);
+      joined = accepted;
+    } catch (err) {
+      if (!(err instanceof ApiClientError)) throw err;
+      const already = await findExistingMembership(err);
+      if (!already) throw new Error(invitationErrorMessage(err, err.message));
+      toast.success(`You already joined ${already.workspaceName}.`);
+      joined = already;
+    }
+    enterWorkspace(joined);
+  };
 
-    const destPath = accepted.role === "client_reviewer" ? "/portal" : "/";
+  /**
+   * The API turns away an accept for an invitation that is no longer pending (a second tab,
+   * a retry). If this account is now a member of that workspace, the earlier accept worked:
+   * go in. Otherwise the invitation was withdrawn or used by someone else's turn.
+   */
+  const findExistingMembership = async (err: ApiClientError): Promise<JoinedWorkspace | null> => {
+    if (err.code !== "INVITATION_NOT_PENDING" && err.code !== "ALREADY_WORKSPACE_MEMBER") return null;
+    const workspaceId = invite?.workspaceId;
+    if (!workspaceId) return null;
+    const { memberships } = await api.getMe();
+    const membership = memberships.find((m) => m.workspaceId === workspaceId);
+    return membership
+      ? { workspaceSlug: membership.workspaceSlug, workspaceName: membership.workspaceName, role: membership.role }
+      : null;
+  };
+
+  const enterWorkspace = (joined: JoinedWorkspace) => {
+    const destPath = joined.role === "client_reviewer" ? "/portal" : "/";
     const currentCtx = resolveHostContext(window.location.host);
     if (
       currentCtx.mode === "tenant" &&
-      currentCtx.slug === accepted.workspaceSlug
+      currentCtx.slug === joined.workspaceSlug
     ) {
       router.replace(destPath);
       router.refresh();
@@ -171,7 +206,7 @@ function AcceptInviteContent() {
     }
 
     const targetOrigin = buildWorkspaceOrigin(
-      accepted.workspaceSlug,
+      joined.workspaceSlug,
       window.location.origin,
     );
     window.location.href = `${targetOrigin}${destPath}`;

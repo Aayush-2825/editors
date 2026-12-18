@@ -84,6 +84,15 @@ export const invitationInputSchema = z
 export type InvitationInput = z.input<typeof invitationInputSchema>;
 export type ParsedInvitationInput = z.output<typeof invitationInputSchema>;
 
+/**
+ * Codes the invitation endpoints answer with (A9.1): a 409 on accept or cancel when the
+ * invitation is no longer pending, and a 409 on accept when the caller already belongs.
+ * Both web and API use these names; the web shows fixed copy for them.
+ */
+export const INVITATION_CONFLICT_CODES = ["INVITATION_NOT_PENDING", "ALREADY_WORKSPACE_MEMBER"] as const;
+export type InvitationConflictCode = (typeof INVITATION_CONFLICT_CODES)[number];
+export const invitationConflictCodeSchema = z.enum(INVITATION_CONFLICT_CODES);
+
 export const acceptInvitationSchema = z.object({
   invitationId: z.string().trim().min(1),
   name: z.string().trim().min(1).max(100).optional(),
