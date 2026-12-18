@@ -42,6 +42,7 @@ import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { lockMemberRows, lockOwnersAndTarget } from "../commands/member-locks.js";
 import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
 import { reviewSeats } from "../commands/reviews.js";
+import type { InvitationConflictCode } from "@repo/shared";
 import { ApiHttpError, isUniqueViolation } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
 import {
@@ -363,9 +364,10 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             created = await sendOnce();
           } catch (retryError) {
             if (!isUniqueViolation(retryError, [PENDING_INVITATION_INDEX])) throw retryError;
+            const conflict: InvitationConflictCode = "INVITATION_SEND_CONFLICT";
             throw new ApiHttpError(
               409,
-              "INVITATION_SEND_CONFLICT",
+              conflict,
               "Another invitation for this address was sent at the same time. Try again.",
             );
           }

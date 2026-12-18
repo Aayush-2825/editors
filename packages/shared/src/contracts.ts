@@ -86,10 +86,14 @@ export type ParsedInvitationInput = z.output<typeof invitationInputSchema>;
 
 /**
  * Codes the invitation endpoints answer with (A9.1): a 409 on accept or cancel when the
- * invitation is no longer pending, and a 409 on accept when the caller already belongs.
+ * invitation is no longer pending, and a 409 on accept (and on send) when the account already belongs, and a 409 on send when a parallel send for the same address won twice.
  * Both web and API use these names; the web shows fixed copy for them.
  */
-export const INVITATION_CONFLICT_CODES = ["INVITATION_NOT_PENDING", "ALREADY_WORKSPACE_MEMBER"] as const;
+export const INVITATION_CONFLICT_CODES = [
+  "INVITATION_NOT_PENDING",
+  "ALREADY_WORKSPACE_MEMBER",
+  "INVITATION_SEND_CONFLICT",
+] as const;
 export type InvitationConflictCode = (typeof INVITATION_CONFLICT_CODES)[number];
 export const invitationConflictCodeSchema = z.enum(INVITATION_CONFLICT_CODES);
 

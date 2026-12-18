@@ -133,14 +133,16 @@ export function authErrorMessage(error: AuthErrorLike | null | undefined, fallba
 
 /**
  * Fixed copy for the invitation endpoints' 409s (A9.1). The server's message is never shown:
- * which of the two codes came back is all the page needs.
+ * which of the invitation 409 codes came back is all the page needs.
  */
 export function invitationErrorMessage(error: AuthErrorLike | null | undefined, fallback: string): string {
   switch (error?.code) {
     case "INVITATION_NOT_PENDING":
       return "This invitation was withdrawn or already used. Ask your studio to send a new one.";
     case "ALREADY_WORKSPACE_MEMBER":
-      return "You are already a member of this workspace.";
+      return "This account is already a member of this workspace.";
+    case "INVITATION_SEND_CONFLICT":
+      return "Another invitation to this address was sent at the same time. Refresh and check the pending list.";
     default:
       return fallback;
   }

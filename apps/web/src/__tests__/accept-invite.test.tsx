@@ -183,7 +183,7 @@ describe("accept-invite email verification", () => {
       verifiedInvitee();
       mocks.getMe.mockResolvedValue({ user: { email, emailVerified: true }, memberships: [] });
       await acceptRefused("ALREADY_WORKSPACE_MEMBER");
-      expect(await screen.findByText("You are already a member of this workspace.")).toBeTruthy();
+      expect(await screen.findByText("This account is already a member of this workspace.")).toBeTruthy();
       expect(screen.queryByText(/server text/i)).toBeNull();
     });
   });

@@ -7,7 +7,13 @@ describe("invitationErrorMessage", () => {
       "This invitation was withdrawn or already used. Ask your studio to send a new one.",
     );
     expect(invitationErrorMessage({ status: 409, code: "ALREADY_WORKSPACE_MEMBER" }, "x")).toBe(
-      "You are already a member of this workspace.",
+      "This account is already a member of this workspace.",
+    );
+  });
+
+  it("has fixed copy for a send that lost a race twice", () => {
+    expect(invitationErrorMessage({ status: 409, code: "INVITATION_SEND_CONFLICT" }, "x")).toBe(
+      "Another invitation to this address was sent at the same time. Refresh and check the pending list.",
     );
   });
 

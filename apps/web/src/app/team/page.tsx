@@ -92,6 +92,7 @@ import {
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { hasActiveSession } from "@/lib/auth-client";
+import { invitationErrorMessage } from "@/lib/auth-errors";
 import {
   api,
   ApiClientError,
@@ -308,7 +309,10 @@ export default function TeamManagementPage() {
       await loadWorkspaceData();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Failed to send invitation.",
+        invitationErrorMessage(
+          err instanceof ApiClientError ? err : null,
+          err instanceof Error ? err.message : "Failed to send invitation.",
+        ),
       );
     } finally {
       setInviting(false);
@@ -375,7 +379,10 @@ export default function TeamManagementPage() {
       await loadWorkspaceData();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Could not revoke invitation.",
+        invitationErrorMessage(
+          err instanceof ApiClientError ? err : null,
+          err instanceof Error ? err.message : "Could not revoke invitation.",
+        ),
       );
     }
   };
