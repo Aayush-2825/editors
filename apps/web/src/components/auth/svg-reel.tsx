@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { BrandMark, CLIP_COLORS } from "@repo/ui";
+import { reelColors } from "@/lib/design-tokens";
 
 function formatFrameTimecode(totalFrames: number): string {
   const fps = 24;
@@ -31,7 +32,7 @@ export function SvgTimelineReel({ compact = false }: { compact?: boolean }) {
 
   if (compact) {
     return (
-      <div className="flex h-full w-full items-center justify-between bg-[#111111] px-4">
+      <div className="flex h-full w-full items-center justify-between bg-surface px-4">
         <div className="flex items-center gap-2.5">
           <span className="flex size-8 items-center justify-center rounded-md bg-studio-red text-white">
             <BrandMark className="size-4" />
@@ -46,7 +47,7 @@ export function SvgTimelineReel({ compact = false }: { compact?: boolean }) {
   }
 
   return (
-    <div className="flex h-full w-full flex-col justify-between bg-[#0E0E0E] p-8">
+    <div className="flex h-full w-full flex-col justify-between bg-canvas p-8">
       {/* Top Brand + Timecode */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">
@@ -61,10 +62,10 @@ export function SvgTimelineReel({ compact = false }: { compact?: boolean }) {
       </div>
 
       {/* Center: Clean Frame.io-inspired Edit Suite Player + Labeled Timeline */}
-      <div className="mx-auto flex w-full max-w-[600px] flex-col gap-3">
+      <div className="mx-auto flex w-full max-w-150 flex-col gap-3">
         {/* 16:9 Review Player */}
-        <div className="overflow-hidden rounded-lg border border-border bg-[#111111]">
-          <div className="relative aspect-[16/9] w-full bg-[#0A0A0A]">
+        <div className="overflow-hidden rounded-lg border border-border bg-surface">
+          <div className="relative aspect-video w-full bg-canvas">
             <svg
               viewBox="0 0 640 360"
               aria-hidden="true"
@@ -78,34 +79,34 @@ export function SvgTimelineReel({ compact = false }: { compact?: boolean }) {
                 height="312"
                 rx="2"
                 fill="none"
-                stroke="#1E1E1E"
+                stroke={reelColors.frame}
                 strokeWidth="1"
               />
-              <line x1="320" y1="24" x2="320" y2="336" stroke="#181818" strokeWidth="1" />
-              <line x1="32" y1="180" x2="608" y2="180" stroke="#181818" strokeWidth="1" />
+              <line x1="320" y1="24" x2="320" y2="336" stroke={reelColors.grid} strokeWidth="1" />
+              <line x1="32" y1="180" x2="608" y2="180" stroke={reelColors.grid} strokeWidth="1" />
 
               {/* Clean centered cinema play button */}
               <circle
                 cx="320"
                 cy="180"
                 r="28"
-                fill="#141414"
-                stroke="#2E2E2E"
+                fill={reelColors.cell}
+                stroke={reelColors.cellStroke}
                 strokeWidth="1.5"
               />
               <path
                 d="M314 169l18 11-18 11V169z"
-                fill="#EDEDED"
+                fill={reelColors.mark}
               />
             </svg>
           </div>
 
           {/* Player Scrubber Transport */}
-          <div className="flex flex-col gap-2 border-t border-border bg-[#111111] px-4 py-3">
-            <div className="relative h-1.5 w-full rounded-full bg-[#262626]">
+          <div className="flex flex-col gap-2 border-t border-border bg-surface px-4 py-3">
+            <div className="relative h-1.5 w-full rounded-full bg-raised">
               <div
                 style={{ width: sweeping ? "100%" : "38%" }}
-                className="h-full rounded-full bg-studio-red transition-[width] duration-250 ease-[var(--ease-studio-out)]"
+                className="h-full rounded-full bg-studio-red transition-all duration-250 ease-out"
               />
               <span
                 style={{ left: "24%", backgroundColor: CLIP_COLORS[1]!.hex }}
@@ -124,7 +125,7 @@ export function SvgTimelineReel({ compact = false }: { compact?: boolean }) {
         </div>
 
         {/* Clean 3-Track Labeled Timeline */}
-        <div className="relative overflow-hidden rounded-lg border border-border bg-[#111111] p-3">
+        <div className="relative overflow-hidden rounded-lg border border-border bg-surface p-3">
           <div className="flex flex-col gap-2">
             {/* V1 Track */}
             <div className="flex items-center gap-2">
@@ -174,7 +175,7 @@ export function SvgTimelineReel({ compact = false }: { compact?: boolean }) {
           {/* Red Playhead */}
           <div
             style={{ left: sweeping ? "96%" : "42%" }}
-            className="pointer-events-none absolute inset-y-0 w-px bg-studio-red transition-[left] duration-250 ease-[var(--ease-studio-out)]"
+            className="pointer-events-none absolute inset-y-0 w-px bg-studio-red transition-all duration-250 ease-out"
           />
         </div>
       </div>

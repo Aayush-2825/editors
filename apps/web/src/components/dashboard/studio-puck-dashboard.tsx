@@ -246,7 +246,7 @@ export function StudioPuckDashboard({
                 ctaSlot={
                   <Link
                     href={ctaHref}
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-[#FACC15] px-4 py-2 text-xs font-semibold text-[#0A0A0A] transition-opacity hover:opacity-90"
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-status-attention px-4 py-2 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90"
                   >
                     {ctaLabel}
                   </Link>
@@ -451,7 +451,7 @@ export function StudioPuckDashboard({
                   actionSlot: (
                     <Link
                       href={`/projects/${encodeURIComponent(item.projectId)}`}
-                      className="rounded-full border border-border bg-[#141417] px-3 py-1 text-[11px] font-medium text-foreground hover:bg-accent"
+                      className="rounded-full border border-border bg-surface px-3 py-1 text-xs font-medium text-foreground hover:bg-accent"
                     >
                       Open
                     </Link>
@@ -671,7 +671,7 @@ export function StudioPuckDashboard({
                           ? `/projects/${encodeURIComponent(nextDeadlineTask.projectId)}`
                           : "/projects"
                     }
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-[#FACC15] px-4 py-2 text-xs font-semibold text-[#0A0A0A] transition-opacity hover:opacity-90"
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-status-attention px-4 py-2 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90"
                   >
                     {nextRevision ? "Open revision" : "Open projects"}
                   </Link>
@@ -760,7 +760,7 @@ export function StudioPuckDashboard({
                   actionSlot: (
                     <Link
                       href={`/projects/${encodeURIComponent(task.projectId)}`}
-                      className="text-xs font-medium text-[#FACC15] hover:underline"
+                      className="text-xs font-medium text-status-attention-fg hover:underline"
                     >
                       Open
                     </Link>
@@ -784,7 +784,7 @@ export function StudioPuckDashboard({
                   actionSlot: (
                     <Link
                       href={`/projects/${encodeURIComponent(proj.id)}`}
-                      className="text-xs font-medium text-[#FACC15] hover:underline"
+                      className="text-xs font-medium text-status-attention-fg hover:underline"
                     >
                       Open
                     </Link>
@@ -857,7 +857,7 @@ export function StudioPuckDashboard({
                             ? "/payouts"
                             : "/projects"
                         }
-                        className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-[#FACC15] px-4 py-2 text-xs font-semibold text-[#0A0A0A] transition-opacity hover:opacity-90"
+                        className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-status-attention px-4 py-2 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90"
                       >
                         {isOwner && pendingRequests.length > 0
                           ? "Review payouts"
@@ -931,7 +931,7 @@ export function StudioPuckDashboard({
                         actionSlot: (
                           <Link
                             href={`/projects/${encodeURIComponent(clip.projectId)}`}
-                            className="text-xs font-medium text-[#FACC15] hover:underline"
+                            className="text-xs font-medium text-status-attention-fg hover:underline"
                           >
                             Open
                           </Link>
@@ -943,7 +943,7 @@ export function StudioPuckDashboard({
 
               {/* Row 3: Storage | Activity | Upload cadence */}
               <div className="grid gap-4 md:grid-cols-3">
-                <section className="flex min-w-0 flex-col justify-between rounded-2xl border border-border bg-[#141417] p-4 sm:p-6">
+                <section className="flex min-w-0 flex-col justify-between rounded-2xl border border-border bg-surface p-4 sm:p-6">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <h3 className="text-sm font-medium text-foreground">
                       Storage

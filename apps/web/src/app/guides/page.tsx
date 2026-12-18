@@ -126,7 +126,7 @@ export default function GuidesPage() {
     >
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left SOP sidebar inspired by ref-8 */}
-        <aside className="space-y-3 rounded-2xl border border-border bg-[#141417] p-4 lg:col-span-3">
+        <aside className="space-y-3 rounded-2xl border border-border bg-surface p-4 lg:col-span-3">
           <div className="flex items-center justify-between rounded-xl border border-border bg-background/50 px-3 py-2 text-xs">
             <span className="text-muted-foreground">Required unread</span>
             <Badge variant={unreadRequiredCount > 0 ? "warning" : "success"}>
@@ -139,7 +139,7 @@ export default function GuidesPage() {
             if (list.length === 0) return null;
             return (
               <div key={cat} className="space-y-1">
-                <p className="px-2 pt-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                <p className="px-2 pt-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
                   {cat}
                 </p>
                 {list.map((g) => (
@@ -167,7 +167,7 @@ export default function GuidesPage() {
         </aside>
 
         {/* Right SOP Reader */}
-        <section className="rounded-2xl border border-border bg-[#141417] p-6 lg:col-span-9">
+        <section className="rounded-2xl border border-border bg-surface p-6 lg:col-span-9">
           {loading ? (
             <Skeleton className="h-72 w-full rounded-xl" />
           ) : !activeGuide ? (
@@ -182,7 +182,7 @@ export default function GuidesPage() {
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-background/50 p-4">
                 <div>
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-amber-400">
+                  <p className="text-xs font-medium uppercase tracking-wider text-amber-400">
                     {activeGuide.category}
                   </p>
                   <h1 className="mt-0.5 text-xl font-semibold text-foreground">
@@ -247,7 +247,7 @@ export default function GuidesPage() {
               value={bodyMarkdown}
               onChange={(e) => setBodyMarkdown(e.target.value)}
               placeholder="Write SOP steps, export settings, naming rules..."
-              className="min-h-[180px] w-full rounded-xl border border-border bg-background p-3 text-sm text-foreground"
+              className="min-h-45 w-full rounded-xl border border-border bg-background p-3 text-sm text-foreground"
             />
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>

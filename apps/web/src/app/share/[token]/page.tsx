@@ -1,5 +1,6 @@
 "use client";
 
+import { GuestShell } from "@/components/shell/guest-shell";
 import * as React from "react";
 import { useParams } from "next/navigation";
 import {
@@ -95,7 +96,7 @@ export default function PublicShareReviewPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#0B0B0D] p-6 text-foreground">
+      <div className="flex min-h-dvh items-center justify-center bg-canvas p-6 text-foreground">
         <RenderBar label="Loading review" />
       </div>
     );
@@ -103,8 +104,8 @@ export default function PublicShareReviewPage() {
 
   if (error || !share) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#0B0B0D] p-6 text-foreground">
-        <div className="max-w-md rounded-2xl border border-border bg-[#141417] p-6 text-sm text-muted-foreground">
+      <div className="flex min-h-dvh items-center justify-center bg-canvas p-6 text-foreground">
+        <div className="max-w-md rounded-2xl border border-border bg-surface p-6 text-sm text-muted-foreground">
           {error ?? "Share link unavailable."}
         </div>
       </div>
@@ -118,17 +119,8 @@ export default function PublicShareReviewPage() {
   const can = activeVersion?._perm.actions ?? [];
 
   return (
-    <div className="min-h-dvh bg-background text-foreground">
-      <header className="flex h-12 items-center justify-between border-b border-border px-4 md:px-8">
-        <span className="text-sm font-medium">{share.workspaceName}</span>
-        {share.guest ? (
-          <span className="text-xs text-muted-foreground">
-            Reviewing as {share.guest.name}
-          </span>
-        ) : null}
-      </header>
-
-      <main className="mx-auto max-w-6xl p-4 md:p-8">
+    <GuestShell workspaceName={share.workspaceName} reviewerName={share.guest?.name}>
+      <div className="mx-auto w-full max-w-6xl py-4 md:py-6">
         {share.requiresPasscode || (share.requiresGuestEntry && !activeVersion) ? (
           <form
             onSubmit={handleGuestSubmit}
@@ -250,7 +242,7 @@ export default function PublicShareReviewPage() {
             No client-visible cuts are available on this link.
           </div>
         )}
-      </main>
-    </div>
+      </div>
+    </GuestShell>
   );
 }

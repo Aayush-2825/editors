@@ -19,6 +19,7 @@ import type {
   KanbanBoardResponse,
   WorkspaceTaskRow,
 } from "@/lib/api-client";
+import { unassignedChip } from "@/lib/design-tokens";
 
 const PRIORITY_LABELS: Record<TaskPriority, string> = {
   low: "Low",
@@ -90,7 +91,7 @@ export function TaskKanbanBoard({
                 setDragTaskId(null);
               }
             }}
-            className={`flex w-[272px] shrink-0 flex-col rounded-md border bg-[#0E0E0E] transition-colors ${
+            className={`flex w-68 shrink-0 flex-col rounded-md border bg-canvas transition-colors ${
               isDropTarget ? "border-foreground/50" : "border-border"
             }`}
           >
@@ -150,7 +151,7 @@ export function TaskKanbanBoard({
                       style={{ borderLeft: `3px solid ${clip.hex}` }}
                     >
                       {showProjectName ? (
-                        <span className="truncate font-mono text-[11px] text-muted-foreground">
+                        <span className="truncate font-mono text-xs text-muted-foreground">
                           {task.projectName}
                         </span>
                       ) : null}
@@ -167,7 +168,7 @@ export function TaskKanbanBoard({
                           ) : null}
                           {task.assigneeName ? (
                             <span
-                              className="inline-flex size-5 items-center justify-center rounded-full text-[10px] font-medium text-black"
+                              className="inline-flex size-5 items-center justify-center rounded-full text-xs font-medium text-black"
                               style={{ backgroundColor: clip.hex }}
                               title={task.assigneeName}
                             >
@@ -263,10 +264,10 @@ export function TaskListView({
                   {formatTaskDate(task.dueAt)}
                 </span>
                 <span
-                  className="inline-flex size-6 items-center justify-center rounded-full text-[11px] font-medium text-black"
+                  className="inline-flex size-6 items-center justify-center rounded-full text-xs font-medium text-black"
                   style={{
-                    backgroundColor: task.assigneeName ? clip.hex : "#262626",
-                    color: task.assigneeName ? "#000000" : "#a1a1aa",
+                    backgroundColor: task.assigneeName ? clip.hex : unassignedChip.background,
+                    color: task.assigneeName ? unassignedChip.assignedText : unassignedChip.text,
                   }}
                 >
                   {task.assigneeName ? getInitials(task.assigneeName) : "—"}

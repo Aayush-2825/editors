@@ -40,6 +40,7 @@ import { authClient } from "@/lib/auth-client";
 import { authErrorMessage } from "@/lib/auth-errors";
 import { api, DEFAULT_AUTH_METHODS } from "@/lib/api-client";
 import { buildWorkspaceOrigin, resolveHostContext } from "@/lib/tenant";
+import { googleBrand } from "@/lib/design-tokens";
 
 type AuthMethodTab = "password" | "email-otp" | "magic-link";
 type SocialProvider = "google" | "github";
@@ -63,19 +64,19 @@ function GoogleMark() {
     >
       <path
         d="M21.8 12.23c0-.68-.06-1.36-.19-2.02H12v3.83h5.5a4.7 4.7 0 0 1-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.46Z"
-        fill="#4285F4"
+        fill={googleBrand.blue}
       />
       <path
         d="M12 22c2.75 0 5.07-.91 6.76-2.46l-3.3-2.56c-.91.61-2.09.98-3.46.98-2.66 0-4.91-1.79-5.71-4.21H2.88v2.64A10 10 0 0 0 12 22Z"
-        fill="#34A853"
+        fill={googleBrand.green}
       />
       <path
         d="M6.29 13.75A6.01 6.01 0 0 1 5.97 12c0-.61.11-1.2.32-1.75V7.61H2.88a10 10 0 0 0 0 8.78l3.41-2.64Z"
-        fill="#FBBC05"
+        fill={googleBrand.yellow}
       />
       <path
         d="M12 6.04c1.5 0 2.84.52 3.9 1.52l2.92-2.92C17.06 2.99 14.75 2 12 2a10 10 0 0 0-9.12 5.61l3.41 2.64c.8-2.42 3.05-4.21 5.71-4.21Z"
-        fill="#EA4335"
+        fill={googleBrand.red}
       />
     </svg>
   );

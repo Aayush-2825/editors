@@ -1,5 +1,5 @@
 import base from "@repo/eslint-config/next";
-import { LEGACY_FILES, designRestrictions } from "./eslint/design-rules.mjs";
+import { designRestrictions } from "./eslint/design-rules.mjs";
 
 export default [
   ...base,
@@ -10,7 +10,4 @@ export default [
       "no-restricted-syntax": ["error", ...designRestrictions],
     },
   },
-  ...(LEGACY_FILES.length > 0
-    ? [{ files: LEGACY_FILES.map((f) => f.replace(/[[\]]/g, "\\$&")), rules: { "no-restricted-syntax": "off" } }]
-    : []),
 ];

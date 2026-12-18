@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { rgbaString, sceneColors } from "@/lib/design-tokens";
 
 export type SceneGrade = "password" | "email-otp" | "magic-link";
 
@@ -48,7 +49,7 @@ function lerpRgb(
 }
 
 function rgba(rgb: [number, number, number], alpha: number): string {
-  return `rgba(${Math.round(rgb[0])}, ${Math.round(rgb[1])}, ${Math.round(rgb[2])}, ${alpha})`;
+  return rgbaString(rgb, alpha);
 }
 
 export function CinematicScene({
@@ -127,7 +128,7 @@ export function CinematicScene({
       const driftY = Math.cos(time * 0.14) * h * 0.025;
 
       // Base film negative exposure
-      ctx.fillStyle = "#070707";
+      ctx.fillStyle = sceneColors.floor;
       ctx.fillRect(0, 0, w, h);
 
       // Deep warm/cool key light bloom
@@ -143,7 +144,7 @@ export function CinematicScene({
       );
       keyGrad.addColorStop(0, rgba(pal.key, 0.32));
       keyGrad.addColorStop(0.45, rgba(pal.rim, 0.12));
-      keyGrad.addColorStop(1, "rgba(7, 7, 7, 0)");
+      keyGrad.addColorStop(1, sceneColors.floorClear);
       ctx.fillStyle = keyGrad;
       ctx.fillRect(0, 0, w, h);
 
@@ -160,7 +161,7 @@ export function CinematicScene({
       );
       rimGrad.addColorStop(0, rgba(pal.rim, 0.2));
       rimGrad.addColorStop(0.55, rgba(pal.key, 0.05));
-      rimGrad.addColorStop(1, "rgba(7, 7, 7, 0)");
+      rimGrad.addColorStop(1, sceneColors.floorClear);
       ctx.fillStyle = rimGrad;
       ctx.fillRect(0, 0, w, h);
 
@@ -181,20 +182,20 @@ export function CinematicScene({
 
         // Wide anamorphic halation halo
         const halo = ctx.createLinearGradient(sx - halfW, sy, sx + halfW, sy);
-        halo.addColorStop(0, "rgba(0,0,0,0)");
+        halo.addColorStop(0, sceneColors.clear);
         halo.addColorStop(0.35, rgba(pal.key, s.alpha * 0.45));
         halo.addColorStop(0.5, rgba(pal.streak, s.alpha * 0.9));
         halo.addColorStop(0.65, rgba(pal.key, s.alpha * 0.45));
-        halo.addColorStop(1, "rgba(0,0,0,0)");
+        halo.addColorStop(1, sceneColors.clear);
 
         ctx.fillStyle = halo;
         ctx.fillRect(sx - halfW, sy - s.thick * 10, halfW * 2, s.thick * 20);
 
         // Crisp optical core
         const core = ctx.createLinearGradient(sx - halfW * 0.6, sy, sx + halfW * 0.6, sy);
-        core.addColorStop(0, "rgba(0,0,0,0)");
+        core.addColorStop(0, sceneColors.clear);
         core.addColorStop(0.5, rgba(pal.core, s.alpha * 1.4));
-        core.addColorStop(1, "rgba(0,0,0,0)");
+        core.addColorStop(1, sceneColors.clear);
         ctx.fillStyle = core;
         ctx.fillRect(sx - halfW * 0.6, sy - s.thick, halfW * 1.2, s.thick * 2);
       }
@@ -211,7 +212,7 @@ export function CinematicScene({
         const g = ctx.createRadialGradient(px, py, 0, px, py, pt.r);
         g.addColorStop(0, rgba(pal.core, 0.28));
         g.addColorStop(0.3, rgba(pal.streak, 0.14));
-        g.addColorStop(1, "rgba(0,0,0,0)");
+        g.addColorStop(1, sceneColors.clear);
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.arc(px, py, pt.r, 0, Math.PI * 2);
@@ -228,8 +229,8 @@ export function CinematicScene({
         h * 0.5,
         Math.max(w, h) * 0.72,
       );
-      vig.addColorStop(0, "rgba(0,0,0,0)");
-      vig.addColorStop(1, "rgba(5,5,5,0.78)");
+      vig.addColorStop(0, sceneColors.clear);
+      vig.addColorStop(1, sceneColors.vignette);
       ctx.fillStyle = vig;
       ctx.fillRect(0, 0, w, h);
 
@@ -249,7 +250,7 @@ export function CinematicScene({
       wCtx.clearRect(0, 0, w, h);
 
       // Graticule lines (0, 50, 100 IRE)
-      wCtx.strokeStyle = "rgba(255,255,255,0.08)";
+      wCtx.strokeStyle = sceneColors.gridLine;
       wCtx.lineWidth = 1;
       for (const y of [h * 0.2, h * 0.5, h * 0.82]) {
         wCtx.beginPath();
@@ -297,7 +298,7 @@ export function CinematicScene({
       vCtx.clearRect(0, 0, w, h);
 
       // Outer graticule + crosshairs
-      vCtx.strokeStyle = "rgba(255,255,255,0.12)";
+      vCtx.strokeStyle = sceneColors.waveBaseline;
       vCtx.lineWidth = 1;
       vCtx.beginPath();
       vCtx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -362,7 +363,7 @@ export function CinematicScene({
   }, []);
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#070707]">
+    <div className="relative h-full w-full overflow-hidden bg-canvas">
       <canvas
         ref={sceneCanvasRef}
         aria-hidden="true"
@@ -389,15 +390,15 @@ export function CinematicScene({
           aria-hidden="true"
           className="pointer-events-none absolute bottom-8 left-8 z-10 flex items-end gap-2.5"
         >
-          <div className="rounded-md border border-white/10 bg-[#0A0A0A]/80 p-1.5">
+          <div className="rounded-md border border-white/10 bg-canvas/80 p-1.5">
             <canvas ref={waveformCanvasRef} width={144} height={58} className="block" />
-            <span className="mt-1 block font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground">
+            <span className="mt-1 block font-mono text-xs uppercase tracking-widest text-muted-foreground">
               LUMA
             </span>
           </div>
-          <div className="rounded-md border border-white/10 bg-[#0A0A0A]/80 p-1.5">
+          <div className="rounded-md border border-white/10 bg-canvas/80 p-1.5">
             <canvas ref={vectorCanvasRef} width={58} height={58} className="block" />
-            <span className="mt-1 block text-center font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground">
+            <span className="mt-1 block text-center font-mono text-xs uppercase tracking-widest text-muted-foreground">
               VEC
             </span>
           </div>

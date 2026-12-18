@@ -160,21 +160,21 @@ export default function ScriptsPage() {
       <div className="space-y-6">
         {/* Studio Summary & Controls */}
         <div className="grid gap-4 sm:grid-cols-3">
-          <div className="rounded-2xl border border-border bg-[#141417] p-4">
+          <div className="rounded-2xl border border-border bg-surface p-4">
             <p className="text-xs text-muted-foreground">Total scripts</p>
             <p className="mt-1 font-mono text-2xl font-semibold text-foreground">
               {scripts.length}
             </p>
           </div>
-          <div className="rounded-2xl border border-border bg-[#141417] p-4">
+          <div className="rounded-2xl border border-border bg-surface p-4">
             <p className="text-xs text-muted-foreground">Approved scripts</p>
             <p className="mt-1 font-mono text-2xl font-semibold text-emerald-400">
               {approvedCount}
             </p>
           </div>
-          <div className="rounded-2xl border border-border bg-[#141417] p-4">
+          <div className="rounded-2xl border border-border bg-surface p-4">
             <p className="text-xs text-muted-foreground">Converted to projects</p>
-            <p className="mt-1 font-mono text-2xl font-semibold text-[#FACC15]">
+            <p className="mt-1 font-mono text-2xl font-semibold text-status-attention-fg">
               {convertedCount}
             </p>
           </div>
@@ -197,8 +197,8 @@ export default function ScriptsPage() {
                 onClick={() => setFilter(tab.id)}
                 className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                   filter === tab.id
-                    ? "border-[#FACC15]/50 bg-[#FACC15]/15 text-[#FACC15]"
-                    : "border-border bg-[#141417] text-muted-foreground hover:text-foreground"
+                    ? "border-status-attention/50 bg-status-attention/15 text-status-attention-fg"
+                    : "border-border bg-surface text-muted-foreground hover:text-foreground"
                 }`}
               >
                 {tab.label}
@@ -224,7 +224,7 @@ export default function ScriptsPage() {
             <Skeleton className="h-36 rounded-2xl" />
           </div>
         ) : filteredScripts.length === 0 ? (
-          <div className="rounded-2xl border border-border bg-[#141417] p-10 text-center">
+          <div className="rounded-2xl border border-border bg-surface p-10 text-center">
             <FileTextIcon className="mx-auto mb-3 size-9 text-muted-foreground" />
             <p className="text-sm font-medium text-foreground">
               {scripts.length === 0 ? "No scripts yet" : "No matching scripts"}
@@ -252,14 +252,14 @@ export default function ScriptsPage() {
               <Link
                 key={s.id}
                 href={`/scripts/${encodeURIComponent(s.id)}`}
-                className="group flex flex-col justify-between gap-4 rounded-2xl border border-border bg-[#141417] p-5 transition-colors hover:border-zinc-700 hover:bg-[#19191D]"
+                className="group flex flex-col justify-between gap-4 rounded-2xl border border-border bg-surface p-5 transition-colors hover:border-zinc-700 hover:bg-raised"
               >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <h2 className="line-clamp-2 text-base font-medium text-foreground group-hover:text-white">
                       {s.title}
                     </h2>
-                    <ArrowUpRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#FACC15]" />
+                    <ArrowUpRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-status-attention-fg" />
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -272,7 +272,7 @@ export default function ScriptsPage() {
                       {s.approvalStatus}
                     </Badge>
 
-                    <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
                       {s.visibility === "restricted" ? (
                         <LockIcon className="size-3" />
                       ) : s.visibility === "project" ? (
@@ -285,7 +285,7 @@ export default function ScriptsPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between border-t border-border/60 pt-3 text-[11px] text-muted-foreground">
+                <div className="flex items-center justify-between border-t border-border/60 pt-3 text-xs text-muted-foreground">
                   <span className="font-mono">
                     Updated {new Date(s.updatedAt).toLocaleDateString()}
                   </span>

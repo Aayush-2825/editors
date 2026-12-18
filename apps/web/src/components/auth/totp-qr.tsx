@@ -3,6 +3,7 @@
 import * as React from "react";
 import QRCode from "qrcode";
 import { Skeleton } from "@repo/ui";
+import { qrColors } from "@/lib/design-tokens";
 
 export function TotpQrCode({ uri }: { uri: string }) {
   const [dataUrl, setDataUrl] = React.useState<string | null>(null);
@@ -13,8 +14,8 @@ export function TotpQrCode({ uri }: { uri: string }) {
       width: 220,
       margin: 2,
       color: {
-        dark: "#0A0A0A",
-        light: "#EDEDED",
+        dark: qrColors.dark,
+        light: qrColors.light,
       },
     })
       .then((url) => {
@@ -33,7 +34,7 @@ export function TotpQrCode({ uri }: { uri: string }) {
   }
 
   return (
-    <div className="inline-flex rounded-md border border-border bg-[#EDEDED] p-3">
+    <div className="inline-flex rounded-md border border-border bg-accent-bg p-3">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={dataUrl}

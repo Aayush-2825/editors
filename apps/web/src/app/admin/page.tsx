@@ -456,7 +456,7 @@ export default function PlatformAdminPage() {
                   </div>
                   <div className="h-2.5 w-full overflow-hidden rounded-full border border-border bg-secondary">
                     <div
-                      className="studio-hatch-red h-full transition-[width] duration-300"
+                      className="studio-hatch-red h-full transition-all duration-300"
                       style={{ width: `${activeRatio}%` }}
                     />
                   </div>
@@ -907,10 +907,10 @@ export default function PlatformAdminPage() {
                 );
                 if (problemWorkspaces.length === 0) return null;
                 return (
-                  <Card className="border-[#FF7356]/40 bg-[#141417]">
+                  <Card className="border-status-urgent/40 bg-surface">
                     <CardHeader className="pb-2">
                       <CardTitle className="flex items-center gap-2 text-sm">
-                        <AlertCircleIcon className="size-4 text-[#FF7356]" />
+                        <AlertCircleIcon className="size-4 text-status-urgent-fg" />
                         Workspaces needing attention ({problemWorkspaces.length})
                       </CardTitle>
                       <CardDescription>
@@ -921,13 +921,13 @@ export default function PlatformAdminPage() {
                       {problemWorkspaces.slice(0, 6).map((ws) => (
                         <div
                           key={ws.id}
-                          className="flex items-center justify-between gap-3 rounded-xl bg-[#1B1B1F] px-3.5 py-2.5 text-xs"
+                          className="flex items-center justify-between gap-3 rounded-xl bg-raised px-3.5 py-2.5 text-xs"
                         >
                           <div className="min-w-0">
                             <p className="truncate font-medium text-foreground">
                               {ws.name}
                             </p>
-                            <p className="truncate text-[11px] text-muted-foreground">
+                            <p className="truncate text-xs text-muted-foreground">
                               {ws.status} · fee {ws.setupFeeStatus}
                             </p>
                           </div>

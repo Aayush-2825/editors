@@ -400,7 +400,7 @@ export function VideoReviewPlayer({
               value={Math.min(currentMs, Math.max(1000, durationMs))}
               onChange={(e) => seekToMs(Number(e.target.value))}
               aria-label="Timeline scrub"
-              className="h-1.5 w-full cursor-pointer accent-[#D92D27]"
+              className="h-1.5 w-full cursor-pointer accent-status-urgent"
             />
           </div>
 

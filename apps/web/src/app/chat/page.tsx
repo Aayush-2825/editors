@@ -610,7 +610,7 @@ export default function ChatPage() {
     >
       <div className="grid gap-4 lg:grid-cols-12">
         <aside
-          className={`${mobilePane === "messages" ? "hidden" : "flex"} min-h-[560px] flex-col gap-4 rounded-2xl border border-border bg-[#141417] p-4 lg:col-span-3 lg:flex`}
+          className={`${mobilePane === "messages" ? "hidden" : "flex"} min-h-140 flex-col gap-4 rounded-2xl border border-border bg-surface p-4 lg:col-span-3 lg:flex`}
         >
           <div className="flex items-center justify-between">
             <div>
@@ -649,7 +649,7 @@ export default function ChatPage() {
 
           <div className="flex-1 space-y-4 overflow-y-auto">
             <div>
-              <p className="mb-1 px-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+              <p className="mb-1 px-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 General
               </p>
               <div className="space-y-1">
@@ -667,7 +667,7 @@ export default function ChatPage() {
                     <HashIcon className="size-3.5 shrink-0" />
                     <span className="truncate">{c.name}</span>
                     {c.unreadCount && c.id !== activeChannelId ? (
-                      <span className="ml-auto rounded-full bg-[#FACC15] px-1.5 py-0.5 text-[10px] font-semibold text-black">
+                      <span className="ml-auto rounded-full bg-status-attention px-1.5 py-0.5 text-xs font-semibold text-black">
                         {c.unreadCount > 99 ? "99+" : c.unreadCount}
                       </span>
                     ) : null}
@@ -678,7 +678,7 @@ export default function ChatPage() {
 
             {projectChannels.length > 0 ? (
               <div>
-                <p className="mb-1 px-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                <p className="mb-1 px-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
                   Projects
                 </p>
                 <div className="space-y-1">
@@ -696,7 +696,7 @@ export default function ChatPage() {
                       <HashIcon className="size-3.5 shrink-0" />
                       <span className="truncate">{c.name}</span>
                     {c.unreadCount && c.id !== activeChannelId ? (
-                      <span className="ml-auto rounded-full bg-[#FACC15] px-1.5 py-0.5 text-[10px] font-semibold text-black">
+                      <span className="ml-auto rounded-full bg-status-attention px-1.5 py-0.5 text-xs font-semibold text-black">
                         {c.unreadCount > 99 ? "99+" : c.unreadCount}
                       </span>
                     ) : null}
@@ -707,7 +707,7 @@ export default function ChatPage() {
             ) : null}
 
             <div>
-              <p className="mb-1 px-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+              <p className="mb-1 px-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Direct Messages
               </p>
               <div className="space-y-1">
@@ -725,7 +725,7 @@ export default function ChatPage() {
                     <AtSignIcon className="size-3.5 shrink-0" />
                     <span className="truncate">{c.name}</span>
                     {c.unreadCount && c.id !== activeChannelId ? (
-                      <span className="ml-auto rounded-full bg-[#FACC15] px-1.5 py-0.5 text-[10px] font-semibold text-black">
+                      <span className="ml-auto rounded-full bg-status-attention px-1.5 py-0.5 text-xs font-semibold text-black">
                         {c.unreadCount > 99 ? "99+" : c.unreadCount}
                       </span>
                     ) : null}
@@ -777,7 +777,7 @@ export default function ChatPage() {
         </aside>
 
         <section
-          className={`${mobilePane === "channels" ? "hidden" : "flex"} min-h-[560px] flex-col justify-between rounded-2xl border border-border bg-[#141417] p-4 lg:flex ${
+          className={`${mobilePane === "channels" ? "hidden" : "flex"} min-h-140 flex-col justify-between rounded-2xl border border-border bg-surface p-4 lg:flex ${
             threadParent ? "lg:col-span-6" : "lg:col-span-9"
           }`}
         >
@@ -959,14 +959,14 @@ export default function ChatPage() {
                         <span className="text-xs font-medium text-foreground">
                           {msg.authorName}
                         </span>
-                        <span className="font-mono text-[11px] text-muted-foreground">
+                        <span className="font-mono text-xs text-muted-foreground">
                           {new Date(msg.createdAt).toLocaleTimeString([], {
                             hour: "2-digit",
                             minute: "2-digit",
                           })}
                         </span>
                         {msg.editedAt ? (
-                          <span className="text-[10px] text-muted-foreground">
+                          <span className="text-xs text-muted-foreground">
                             (edited)
                           </span>
                         ) : null}
@@ -1107,14 +1107,14 @@ export default function ChatPage() {
                             }`}
                           >
                             <span>{r.emoji}</span>
-                            <span className="font-mono text-[11px]">{r.count}</span>
+                            <span className="font-mono text-xs">{r.count}</span>
                           </button>
                         ))}
                         {msg.replyCount > 0 ? (
                           <button
                             type="button"
                             onClick={() => setThreadParentId(msg.id)}
-                            className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-[#FACC15] hover:bg-secondary/50"
+                            className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-status-attention-fg hover:bg-secondary/50"
                           >
                             <MessageSquareIcon className="size-3" />
                             <span>
@@ -1139,7 +1139,7 @@ export default function ChatPage() {
             ) : null}
 
             {mentionCandidates.length > 0 ? (
-              <div className="absolute bottom-full left-0 z-20 mb-2 w-64 rounded-xl border border-border bg-[#141417] p-1 shadow-xl">
+              <div className="absolute bottom-full left-0 z-20 mb-2 w-64 rounded-xl border border-border bg-surface p-1 shadow-xl">
                 {mentionCandidates.map((m) => (
                   <button
                     key={m.id}
@@ -1160,7 +1160,7 @@ export default function ChatPage() {
                   aria-label="Attach project"
                   value={attachedProjectId}
                   onChange={(e) => setAttachedProjectId(e.target.value)}
-                  className="max-w-[160px] rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground"
+                  className="max-w-40 rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground"
                 >
                   <option value="">
                     <PaperclipIcon className="inline size-3" /> Attach project
@@ -1192,7 +1192,7 @@ export default function ChatPage() {
 
         {/* Thread side drawer */}
         {threadParent ? (
-          <aside className="flex min-h-[560px] flex-col justify-between rounded-2xl border border-border bg-[#141417] p-4 lg:col-span-3">
+          <aside className="flex min-h-140 flex-col justify-between rounded-2xl border border-border bg-surface p-4 lg:col-span-3">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <h3 className="text-sm font-medium text-foreground">Thread</h3>
               <Button

@@ -8,6 +8,7 @@ import {
   normalizeExcalidrawElements,
   type NormalizedAnnotationElement,
 } from "@repo/shared";
+import { annotationStroke } from "@/lib/design-tokens";
 
 export interface ExcalidrawOverlayProps {
   width: number;
@@ -64,7 +65,7 @@ export const ExcalidrawOverlay = React.memo(function ExcalidrawOverlay({
     ) as never,
     appState: {
       viewBackgroundColor: "transparent",
-      currentItemStrokeColor: "#D92D27",
+      currentItemStrokeColor: annotationStroke,
       currentItemStrokeWidth: 2,
     },
   }));

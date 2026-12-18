@@ -438,7 +438,7 @@ export function ProjectsDirectoryClient() {
       <div className="space-y-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="text-[32px] font-medium leading-none tracking-[-0.035em] text-foreground md:text-[48px]">
+            <h1 className="text-display font-medium leading-none tracking-tight text-foreground md:text-stat">
               Projects
             </h1>
             <p className="mt-2 text-sm text-muted-foreground">
@@ -577,7 +577,7 @@ export function ProjectsDirectoryClient() {
             {canClaim &&
             !assignedOnly &&
             projects.some((p) => p.status === "active" && !p.isAssignedToMe) ? (
-              <div className="space-y-3 rounded-2xl border border-border bg-[#141417] p-5">
+              <div className="space-y-3 rounded-2xl border border-border bg-surface p-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-medium text-foreground">
                     Available to claim
@@ -636,7 +636,7 @@ export function ProjectsDirectoryClient() {
               </div>
             ) : null}
 
-            <div className="divide-y divide-border rounded-2xl border border-border bg-[#141417]">
+            <div className="divide-y divide-border rounded-2xl border border-border bg-surface">
             {filteredProjects.map((project) => {
               const clip = getClipColor(project.id);
               return (
@@ -653,7 +653,7 @@ export function ProjectsDirectoryClient() {
                         {project.name}
                       </span>
                       {project.isAssignedToMe ? (
-                        <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                        <span className="rounded bg-secondary px-1.5 py-0.5 text-xs font-medium text-foreground">
                           Assigned
                         </span>
                       ) : null}

@@ -25,37 +25,38 @@ import {
   PaperclipIcon,
 } from "lucide-react";
 import * as Y from "yjs";
+import { collabColors } from "@/lib/design-tokens";
 
 const studioBlockNoteTheme: Theme = {
   ...darkDefaultTheme,
   colors: {
     ...darkDefaultTheme.colors,
     editor: {
-      text: "#F4F4F5",
-      background: "#141417",
+      text: "var(--fg-primary)",
+      background: "var(--bg-surface)",
     },
     menu: {
-      text: "#F4F4F5",
-      background: "#18181B",
+      text: "var(--fg-primary)",
+      background: "var(--bg-raised)",
     },
     tooltip: {
-      text: "#F4F4F5",
-      background: "#27272A",
+      text: "var(--fg-primary)",
+      background: "var(--bg-selected)",
     },
     hovered: {
-      text: "#FFFFFF",
-      background: "#27272A",
+      text: "var(--fg-strong)",
+      background: "var(--bg-selected)",
     },
     selected: {
-      text: "#FFFFFF",
-      background: "#3F3F46",
+      text: "var(--fg-strong)",
+      background: "var(--border-control)",
     },
     disabled: {
-      text: "#71717A",
-      background: "#18181B",
+      text: "var(--fg-muted)",
+      background: "var(--bg-raised)",
     },
-    border: "#27272A",
-    sideMenu: "#71717A",
+    border: "var(--bg-selected)",
+    sideMenu: "var(--fg-muted)",
     highlights: darkDefaultTheme.colors.highlights,
   },
   borderRadius: 10,
@@ -75,12 +76,12 @@ const ScriptSectionBlock = createReactBlockSpec(
     render: (props) => (
       <div
         contentEditable={false}
-        className="my-2 rounded-xl border border-amber-500/30 bg-[#1B1917] p-3.5 text-foreground"
+        className="my-2 rounded-xl border border-amber-500/30 bg-raised p-3.5 text-foreground"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <LayersIcon className="size-4 text-amber-400" />
-            <span className="text-[11px] font-medium uppercase tracking-wider text-amber-300">
+            <span className="text-xs font-medium uppercase tracking-wider text-amber-300">
               Production Section
             </span>
           </div>
@@ -143,7 +144,7 @@ const VideoEmbedBlock = createReactBlockSpec(
     render: (props) => (
       <div
         contentEditable={false}
-        className="my-2 flex flex-col gap-2 rounded-xl border border-border bg-[#18181B] p-3.5"
+        className="my-2 flex flex-col gap-2 rounded-xl border border-border bg-raised p-3.5"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -152,7 +153,7 @@ const VideoEmbedBlock = createReactBlockSpec(
               Video Cut Embed
             </span>
           </div>
-          <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+          <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-xs text-muted-foreground">
             {props.block.props.versionLabel}
           </span>
         </div>
@@ -201,7 +202,7 @@ const TaskReferenceBlock = createReactBlockSpec(
     render: (props) => (
       <div
         contentEditable={false}
-        className="my-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-[#18181B] px-3 py-2"
+        className="my-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-raised px-3 py-2"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <CheckSquareIcon className="size-4 shrink-0 text-emerald-400" />
@@ -226,7 +227,7 @@ const TaskReferenceBlock = createReactBlockSpec(
               props: { status: e.target.value },
             })
           }
-          className="w-24 rounded-full border border-border bg-background/60 px-2 py-0.5 text-center text-[11px] text-muted-foreground"
+          className="w-24 rounded-full border border-border bg-background/60 px-2 py-0.5 text-center text-xs text-muted-foreground"
         />
       </div>
     ),
@@ -247,7 +248,7 @@ const AssetBlock = createReactBlockSpec(
     render: (props) => (
       <div
         contentEditable={false}
-        className="my-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-[#18181B] px-3 py-2"
+        className="my-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-raised px-3 py-2"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <PaperclipIcon className="size-4 shrink-0 text-sky-400" />
@@ -272,7 +273,7 @@ const AssetBlock = createReactBlockSpec(
               props: { kind: e.target.value },
             })
           }
-          className="w-20 rounded-md border border-border bg-background/60 px-2 py-0.5 text-center text-[11px] text-muted-foreground"
+          className="w-20 rounded-md border border-border bg-background/60 px-2 py-0.5 text-center text-xs text-muted-foreground"
         />
       </div>
     ),
@@ -314,7 +315,7 @@ export function ScriptBlockNoteEditor({
   initialPlainText,
   editable,
   userName,
-  userColor = "#FACC15",
+  userColor = collabColors.default,
   realtimeWsOrigin,
   onConnectionChange,
   onSelectedBlockChange,
@@ -416,7 +417,7 @@ export function ScriptBlockNoteEditor({
   }, [editor, ydoc, onSnapshotReady]);
 
   return (
-    <div className="min-h-[520px] rounded-2xl border border-border bg-[#141417] p-4 sm:p-6">
+    <div className="min-h-130 rounded-2xl border border-border bg-surface p-4 sm:p-6">
       <BlockNoteView
         editor={editor as unknown as BlockNoteEditor}
         editable={editable}

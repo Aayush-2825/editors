@@ -200,9 +200,9 @@ export function WorkspaceHomeClient({
               <Skeleton className="h-4 w-40" />
             </div>
             <div className="grid gap-6 lg:grid-cols-12">
-              <Skeleton className="h-[232px] rounded-lg lg:col-span-5" />
-              <Skeleton className="h-[232px] rounded-lg lg:col-span-3" />
-              <Skeleton className="h-[232px] rounded-lg lg:col-span-4" />
+              <Skeleton className="h-58 rounded-lg lg:col-span-5" />
+              <Skeleton className="h-58 rounded-lg lg:col-span-3" />
+              <Skeleton className="h-58 rounded-lg lg:col-span-4" />
             </div>
             <Skeleton className="h-48 w-full rounded-lg" />
           </div>
@@ -285,7 +285,7 @@ export function WorkspaceHomeClient({
           {/* Header: 40px Geist Greeting + Caption Date + Actions */}
           <header className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div className="flex flex-col gap-1.5">
-              <h1 className="text-[32px] leading-[1.05] font-medium tracking-[-0.03em] text-foreground md:text-[40px]">
+              <h1 className="text-display leading-none font-medium tracking-tight text-foreground md:text-stat">
                 {getTimeGreeting()}, {firstName}
               </h1>
               <p className="text-caption text-muted-foreground">
@@ -360,7 +360,7 @@ export function WorkspaceHomeClient({
           </div>
         </header>
 
-        <main className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col justify-center gap-6 px-4 py-12 md:px-10">
+        <main className="mx-auto flex w-full max-w-300 flex-1 flex-col justify-center gap-6 px-4 py-12 md:px-10">
           <h1 className="text-display max-w-xl text-foreground">
             Codec Studio
           </h1>
@@ -399,7 +399,7 @@ export function WorkspaceHomeClient({
       <div className="flex flex-col gap-8">
         <header className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div className="flex flex-col gap-1.5">
-            <h1 className="text-[32px] leading-[1.05] font-medium tracking-[-0.03em] text-foreground md:text-[40px]">
+            <h1 className="text-display leading-none font-medium tracking-tight text-foreground md:text-stat">
               {getTimeGreeting()}, {firstName}
             </h1>
             <p className="text-caption text-muted-foreground">{todayLabel}</p>
@@ -452,7 +452,7 @@ export function WorkspaceHomeClient({
                       <CountNumeral value={ws.memberCount} className="text-foreground" />{" "}
                       {ws.memberCount === 1 ? "member" : "members"}
                     </span>
-                    <ExternalLinkIcon className="size-4 stroke-[1.5]" />
+                    <ExternalLinkIcon className="size-4 stroke-2" />
                   </div>
                 </button>
               );
@@ -511,7 +511,7 @@ export function WorkspaceHomeClient({
                       <RoleGlyph role={m.role} />
                       <span>{formatRoleLabel(m.role)}</span>
                     </span>
-                    <ExternalLinkIcon className="size-4 stroke-[1.5]" />
+                    <ExternalLinkIcon className="size-4 stroke-2" />
                   </div>
                 </button>
               );

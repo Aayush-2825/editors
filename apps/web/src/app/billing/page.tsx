@@ -179,10 +179,10 @@ export default function BillingPage() {
           ) : null}
 
           <div className="grid gap-4 md:grid-cols-3">
-            <div className="rounded-2xl border border-border bg-[#141417] p-5 md:col-span-2">
+            <div className="rounded-2xl border border-border bg-surface p-5 md:col-span-2">
               <div className="mb-3 flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <HardDriveIcon className="size-4 text-[#FACC15]" />
+                  <HardDriveIcon className="size-4 text-status-attention-fg" />
                   <h2 className="text-sm font-medium text-foreground">
                     Billed Storage ({data.planConfig.tierName})
                   </h2>
@@ -213,7 +213,7 @@ export default function BillingPage() {
               </div>
             </div>
 
-            <div className="flex flex-col justify-between rounded-2xl border border-border bg-[#141417] p-5">
+            <div className="flex flex-col justify-between rounded-2xl border border-border bg-surface p-5">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <CreditCardIcon className="size-4 text-emerald-400" />
@@ -251,9 +251,9 @@ export default function BillingPage() {
           </div>
 
           {can("billing_purchase_storage") ? (
-            <div className="rounded-2xl border border-border bg-[#141417] p-5">
+            <div className="rounded-2xl border border-border bg-surface p-5">
               <div className="mb-3 flex items-center gap-2">
-                <HardDriveIcon className="size-4 text-[#FACC15]" />
+                <HardDriveIcon className="size-4 text-status-attention-fg" />
                 <h3 className="text-sm font-medium text-foreground">
                   Add storage capacity
                 </h3>
@@ -290,7 +290,7 @@ export default function BillingPage() {
             </div>
           ) : null}
 
-          <div className="rounded-2xl border border-border bg-[#141417] p-5">
+          <div className="rounded-2xl border border-border bg-surface p-5">
             <h3 className="mb-3 text-sm font-medium text-foreground">
               Invoices ({data.invoices.length})
             </h3>

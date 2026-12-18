@@ -189,16 +189,16 @@ export function QuickChatDrawer({
   return (
     <aside
       aria-label="Quick Studio Chat"
-      className="fixed inset-y-0 right-0 z-50 flex w-full max-w-sm flex-col border-l border-border bg-[#111114] p-4 shadow-2xl"
+      className="fixed inset-y-0 right-0 z-50 flex w-full max-w-sm flex-col border-l border-border bg-surface p-4 shadow-2xl"
     >
       <div className="flex items-center justify-between gap-3 border-b border-border pb-3">
         <div className="flex min-w-0 items-center gap-2">
-          <MessageSquareIcon className="size-4 shrink-0 text-[#FACC15]" />
+          <MessageSquareIcon className="size-4 shrink-0 text-status-attention-fg" />
           <div className="min-w-0">
             <p className="truncate text-sm font-medium text-foreground">
               Quick Studio Chat
             </p>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {connectionState === "connected"
                 ? "Live updates on"
                 : "Live updates reconnecting"}
@@ -212,7 +212,7 @@ export function QuickChatDrawer({
           <Link
             href="/chat"
             onClick={onClose}
-            className="rounded-md px-2 py-1 text-xs text-[#FACC15] hover:bg-secondary"
+            className="rounded-md px-2 py-1 text-xs text-status-attention-fg hover:bg-secondary"
           >
             Full view
           </Link>
@@ -264,7 +264,7 @@ export function QuickChatDrawer({
               key={message.id}
               className="rounded-lg px-2.5 py-2 transition-colors hover:bg-secondary/40"
             >
-              <div className="flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="truncate font-medium text-foreground">
                   {message.authorName}
                 </span>

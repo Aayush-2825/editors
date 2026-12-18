@@ -70,7 +70,7 @@ export function DesignBoardClient() {
   return (
     <TooltipProvider>
       <div className="min-h-dvh bg-background text-foreground">
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-12 px-6 py-12">
+        <div className="mx-auto flex w-full max-w-300 flex-col gap-12 px-6 py-12">
           {/* Header */}
           <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
             <div className="flex items-center gap-3.5">
@@ -248,12 +248,12 @@ export function DesignBoardClient() {
                 ))}
               </div>
               <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border bg-card px-4 py-3 text-muted-foreground">
-                <UsersIcon className="size-4 stroke-[1.5]" />
-                <ShieldCheckIcon className="size-4 stroke-[1.5]" />
-                <BellIcon className="size-4 stroke-[1.5]" />
-                <Building2Icon className="size-4 stroke-[1.5]" />
-                <SearchIcon className="size-4 stroke-[1.5]" />
-                <PlusIcon className="size-4 stroke-[1.5]" />
+                <UsersIcon className="size-4 stroke-2" />
+                <ShieldCheckIcon className="size-4 stroke-2" />
+                <BellIcon className="size-4 stroke-2" />
+                <Building2Icon className="size-4 stroke-2" />
+                <SearchIcon className="size-4 stroke-2" />
+                <PlusIcon className="size-4 stroke-2" />
                 <span className="text-caption text-tertiary-foreground">
                   1.5px stroke · 16px / 20px
                 </span>
