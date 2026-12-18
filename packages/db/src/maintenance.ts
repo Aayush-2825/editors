@@ -60,13 +60,14 @@ export function assertResettable(input: ResetGuardInput): void {
 export async function migrateDatabase(
   databaseUrl: string,
   onNotice: (message: string) => void = (message) => console.log(message),
+  migrationsFolder: string = MIGRATIONS_FOLDER,
 ): Promise<void> {
   const pool = new Pool({ connectionString: databaseUrl, max: 1 });
   pool.on("connect", (client) => {
     client.on("notice", (notice) => onNotice(notice.message ?? ""));
   });
   try {
-    await migrate(drizzle(pool), { migrationsFolder: MIGRATIONS_FOLDER });
+    await migrate(drizzle(pool), { migrationsFolder });
   } finally {
     await pool.end();
   }
@@ -77,7 +78,10 @@ export async function migrateDatabase(
  * `app_migrator` (when that role exists), and re-applies every migration.
  * Connect as `app_migrator`. Call `assertResettable` first.
  */
-export async function resetDatabase(databaseUrl: string): Promise<void> {
+export async function resetDatabase(
+  databaseUrl: string,
+  migrationsFolder: string = MIGRATIONS_FOLDER,
+): Promise<void> {
   const pool = new Pool({ connectionString: databaseUrl, max: 1 });
   try {
     const role = await pool.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [MIGRATOR_ROLE]);
@@ -88,5 +92,5 @@ export async function resetDatabase(databaseUrl: string): Promise<void> {
   } finally {
     await pool.end();
   }
-  await migrateDatabase(databaseUrl);
+  await migrateDatabase(databaseUrl, undefined, migrationsFolder);
 }
