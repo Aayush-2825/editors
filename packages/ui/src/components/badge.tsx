@@ -11,7 +11,7 @@ const badgeVariants = cva(
         default:
           "border-transparent bg-primary text-primary-foreground",
         brand:
-          "border-studio-red/40 bg-studio-red/12 text-studio-red",
+          "border-control bg-selected text-fg-strong",
         secondary:
           "border-border bg-secondary text-secondary-foreground",
         outline:

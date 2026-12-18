@@ -443,7 +443,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
               <ArrowLeftIcon className="size-3.5" />
               All projects
             </Link>
-            <h1 className="mt-1 text-[32px] font-medium leading-none tracking-[-0.035em] text-foreground md:text-[40px]">
+            <h1 className="mt-1 text-display tracking-heading text-foreground">
               {project?.name ?? "Project"}
             </h1>
             {project?.description ? (

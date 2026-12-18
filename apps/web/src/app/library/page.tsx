@@ -147,7 +147,7 @@ export default function LibraryPage() {
     >
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left folder tree inspired by ref-7 */}
-        <aside className="space-y-2 rounded-2xl border border-border bg-[#141417] p-4 lg:col-span-3">
+        <aside className="space-y-2 rounded-2xl border border-border bg-surface p-4 lg:col-span-3">
           <p className="px-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
             Collections
           </p>
@@ -168,10 +168,10 @@ export default function LibraryPage() {
                 }`}
               >
                 <span className="flex items-center gap-2">
-                  <FolderIcon className="size-3.5 text-[#FACC15]" />
+                  <FolderIcon className="size-3.5 text-fg-muted" />
                   <span>{CATEGORY_LABELS[cat] ?? cat}</span>
                 </span>
-                <span className="font-mono text-[11px]">{count}</span>
+                <span className="font-mono text-xs">{count}</span>
               </button>
             );
           })}
@@ -180,9 +180,9 @@ export default function LibraryPage() {
         {/* Right Editing Kit + Asset Grid */}
         <section className="space-y-6 lg:col-span-9">
           {editingKit.length > 0 ? (
-            <div className="space-y-3 rounded-2xl border border-border bg-[#141417] p-5">
+            <div className="space-y-3 rounded-2xl border border-border bg-surface p-5">
               <div className="flex items-center gap-2">
-                <LayersIcon className="size-4 text-[#FACC15]" />
+                <LayersIcon className="size-4 text-fg-muted" />
                 <h2 className="text-sm font-medium text-foreground">Editing Kit</h2>
               </div>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -196,7 +196,7 @@ export default function LibraryPage() {
                   >
                     <div className="min-w-0">
                       <p className="truncate font-medium text-foreground">{item.title}</p>
-                      <p className="truncate text-[11px] text-muted-foreground">
+                      <p className="truncate text-xs text-muted-foreground">
                         {item.fileName}
                       </p>
                     </div>
@@ -227,7 +227,7 @@ export default function LibraryPage() {
               <Skeleton className="h-32 rounded-2xl" />
             </div>
           ) : filtered.length === 0 ? (
-            <div className="rounded-2xl border border-border bg-[#141417] p-10 text-center">
+            <div className="rounded-2xl border border-border bg-surface p-10 text-center">
               <p className="text-sm font-medium text-foreground">No resources yet</p>
               <p className="mt-1 text-xs text-muted-foreground">
                 Add brand logos, LUTs, caption presets, fonts, or audio packs for your team.
@@ -238,7 +238,7 @@ export default function LibraryPage() {
               {filtered.map((res) => (
                 <div
                   key={res.id}
-                  className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-[#141417] p-4"
+                  className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-surface p-4"
                 >
                   <div className="space-y-1">
                     <div className="flex items-start justify-between gap-2">
@@ -247,7 +247,7 @@ export default function LibraryPage() {
                       </p>
                       <Badge variant="secondary">{res.kind}</Badge>
                     </div>
-                    <p className="truncate font-mono text-[11px] text-muted-foreground">
+                    <p className="truncate font-mono text-xs text-muted-foreground">
                       {res.fileName}
                     </p>
                   </div>
@@ -256,7 +256,7 @@ export default function LibraryPage() {
                       href={res.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-xs font-medium text-[#FACC15] hover:underline"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-fg-strong hover:underline"
                     >
                       <DownloadIcon className="size-3.5" />
                       <span>Open / Download</span>

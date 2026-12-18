@@ -21,7 +21,7 @@ import {
   PriorityHeroCard,
   Skeleton,
 } from "@repo/ui";
-import { ClientPortalShell } from "@/components/portal/client-portal-shell";
+import { ClientPortalShell } from "@/components/shell/client-portal-shell";
 import {
   api,
   ApiClientError,
@@ -95,7 +95,7 @@ export default function ClientPortalPage() {
   if (error || !portal) {
     return (
       <ClientPortalShell workspaceName="Client Review Portal">
-        <Card className="mx-auto mt-8 w-full max-w-lg border-t-2 border-t-studio-red">
+        <Card className="mx-auto mt-8 w-full max-w-lg">
           <CardHeader>
             <CardTitle>Client portal access required</CardTitle>
             <CardDescription>
@@ -201,7 +201,7 @@ export default function ClientPortalPage() {
                   featured ? (
                     <Link
                       href={watchHref(featured)}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-full bg-[#FACC15] px-5 py-2.5 text-xs font-semibold text-[#0A0A0A] transition-opacity hover:opacity-90"
+                      className="inline-flex min-h-11 items-center gap-2 rounded-full bg-accent-bg px-5 py-2.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90"
                     >
                       <PlayIcon className="size-4" />
                       Watch &amp; Review
@@ -225,7 +225,7 @@ export default function ClientPortalPage() {
                         <Link
                           key={video.id}
                           href={watchHref(video)}
-                          className="group overflow-hidden rounded-2xl border border-border bg-[#141417] p-4 transition-colors hover:border-foreground/20"
+                          className="group overflow-hidden rounded-2xl border border-border bg-surface p-4 transition-colors hover:border-foreground/20"
                         >
                           <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black/40">
                             {poster ? (
@@ -256,16 +256,16 @@ export default function ClientPortalPage() {
                 </section>
               ) : null}
 
-              <section className="rounded-2xl border border-border bg-[#141417] p-6">
+              <section className="rounded-2xl border border-border bg-surface p-6">
                 <h2 className="mb-2 text-sm font-medium text-foreground">
                   Project progress
                 </h2>
                 {portal.projects.length === 0 ? (
-                  <div className="rounded-xl bg-[#1B1B1F] px-4 py-6 text-center">
+                  <div className="rounded-xl bg-raised px-4 py-6 text-center">
                     <p className="text-xs font-medium text-foreground">
                       No active projects
                     </p>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
+                    <p className="mt-1 text-xs text-muted-foreground">
                       Assigned projects and milestones will appear here.
                     </p>
                   </div>
@@ -290,15 +290,15 @@ export default function ClientPortalPage() {
                             <span className="truncate font-medium text-foreground">
                               {proj.name}
                             </span>
-                            <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                            <span className="shrink-0 font-mono text-xs text-muted-foreground">
                               {totalCount > 0
                                 ? `${doneCount}/${totalCount} approved`
                                 : "In progress"}
                             </span>
                           </div>
-                          <div className="h-2 w-full overflow-hidden rounded-full bg-[#1B1B1F]">
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-raised">
                             <div
-                              className="h-full rounded-full bg-[#34D399] transition-all"
+                              className="h-full rounded-full bg-status-success transition-all"
                               style={{ width: `${pct}%` }}
                             />
                           </div>

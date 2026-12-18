@@ -87,7 +87,7 @@ export function TabsList({
             transform: `translateX(${indicator.left}px)`,
             width: indicator.width,
           }}
-          className="pointer-events-none absolute bottom-0 left-0 h-0.5 bg-studio-red transition-[transform,width] duration-250 ease-[var(--ease-studio-out)]"
+          className="pointer-events-none absolute bottom-0 left-0 h-0.5 bg-accent-bg transition-[transform,width] duration-250 ease-[var(--ease-studio-out)]"
         />
       ) : null}
     </TabsPrimitive.List>
@@ -107,7 +107,7 @@ export function TabsTrigger({
       data-variant={variant}
       className={cn(
         variant === "underline"
-          ? "relative inline-flex h-11 flex-none items-center justify-center gap-2 border-b-2 border-transparent px-0.5 pb-2.5 pt-2 text-[13px] font-medium whitespace-nowrap text-muted-foreground transition-[color,border-color] duration-150 ease-[var(--ease-studio-out)] hover:text-foreground data-[state=active]:border-studio-red data-[state=active]:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:text-tertiary-foreground cursor-pointer"
+          ? "relative inline-flex h-11 flex-none items-center justify-center gap-2 border-b-2 border-transparent px-0.5 pb-2.5 pt-2 text-[13px] font-medium whitespace-nowrap text-muted-foreground transition-[color,border-color] duration-150 ease-[var(--ease-studio-out)] hover:text-foreground data-[state=active]:border-accent-bg data-[state=active]:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:text-tertiary-foreground cursor-pointer"
           : variant === "playhead"
             ? "relative inline-flex h-11 flex-none items-center justify-center gap-2 px-0.5 pb-2.5 pt-2 text-[13px] font-medium whitespace-nowrap text-muted-foreground transition-colors duration-150 ease-[var(--ease-studio-out)] hover:text-foreground data-[state=active]:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:text-tertiary-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 cursor-pointer"
             : variant === "segmented"

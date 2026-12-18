@@ -34,7 +34,7 @@ const ScriptBlockNoteEditor = dynamic(
     ),
   {
     ssr: false,
-    loading: () => <Skeleton className="h-[520px] w-full rounded-2xl" />,
+    loading: () => <Skeleton className="h-130 w-full rounded-2xl" />,
   },
 );
 
@@ -322,14 +322,14 @@ export default function ScriptEditorPage() {
       {loading ? (
         <div className="space-y-4">
           <Skeleton className="h-16 w-full rounded-2xl" />
-          <Skeleton className="h-[520px] w-full rounded-2xl" />
+          <Skeleton className="h-130 w-full rounded-2xl" />
         </div>
       ) : !detail ? (
         <p className="text-sm text-muted-foreground">Script not found.</p>
       ) : (
         <div className="space-y-4">
           {/* Studio Document Header Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-[#141417] px-5 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-surface px-5 py-3.5">
             <div className="flex min-w-0 basis-full items-center gap-3 sm:basis-auto sm:flex-1">
               {editable ? (
                 <Input
@@ -353,9 +353,9 @@ export default function ScriptEditorPage() {
 
             <div className="flex flex-wrap items-center gap-2.5 text-xs">
               <span className="inline-flex items-center gap-1 text-muted-foreground">
-                <SparklesIcon className="size-3.5 text-[#FACC15]" />
+                <SparklesIcon className="size-3.5 text-fg-muted" />
                 <span>Type</span>
-                <kbd className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10px]">
+                <kbd className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-xs">
                   /
                 </kbd>
                 <span>for blocks</span>
@@ -381,7 +381,7 @@ export default function ScriptEditorPage() {
               {detail.script.convertedProjectId ? (
                 <Link
                   href={`/projects/${encodeURIComponent(detail.script.convertedProjectId)}`}
-                  className="font-medium text-[#FACC15] hover:underline"
+                  className="font-medium text-fg-strong hover:underline"
                 >
                   Open project →
                 </Link>
@@ -410,7 +410,7 @@ export default function ScriptEditorPage() {
             {/* Collapsible Inspector: Block Comments & Version History */}
             {inspectorOpen ? (
               <aside className="space-y-4 lg:col-span-4">
-                <div className="rounded-2xl border border-border bg-[#141417] p-4 space-y-4">
+                <div className="rounded-2xl border border-border bg-surface p-4 space-y-4">
                   <div className="flex gap-2 border-b border-border pb-3">
                     <button
                       type="button"
@@ -440,7 +440,7 @@ export default function ScriptEditorPage() {
 
                   {inspectorTab === "comments" ? (
                     <div className="space-y-3">
-                      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                      <div className="flex items-center justify-between text-xs text-muted-foreground">
                         <span>
                           Anchored to block{" "}
                           <code className="rounded bg-background px-1 py-0.5 font-mono text-foreground">
@@ -452,7 +452,7 @@ export default function ScriptEditorPage() {
                           onClick={() =>
                             setCommentFilter((f) => (f === "all" ? "block" : "all"))
                           }
-                          className="text-[#FACC15] hover:underline"
+                          className="text-fg-strong hover:underline"
                         >
                           {commentFilter === "all" ? "Show block only" : "Show all"}
                         </button>
@@ -473,7 +473,7 @@ export default function ScriptEditorPage() {
                         </Button>
                       </form>
 
-                      <div className="max-h-[380px] space-y-2 overflow-y-auto pr-1">
+                      <div className="max-h-95 space-y-2 overflow-y-auto pr-1">
                         {visibleComments.length === 0 ? (
                           <p className="py-6 text-center text-xs text-muted-foreground">
                             No comments yet. Select any block and add feedback.
@@ -493,12 +493,12 @@ export default function ScriptEditorPage() {
                                     type="button"
                                     onClick={() => void handleResolveComment(c.id)}
                                     disabled={commentLocked}
-                                    className="text-[11px] text-[#FACC15] hover:underline"
+                                    className="text-xs text-fg-strong hover:underline"
                                   >
                                     Resolve
                                   </button>
                                 ) : (
-                                  <span className="text-[11px] text-emerald-400">
+                                  <span className="text-xs text-emerald-400">
                                     Resolved
                                   </span>
                                 )}
@@ -528,7 +528,7 @@ export default function ScriptEditorPage() {
                         </form>
                       ) : null}
 
-                      <div className="max-h-[380px] space-y-2 overflow-y-auto pr-1">
+                      <div className="max-h-95 space-y-2 overflow-y-auto pr-1">
                         {detail.versions.length === 0 ? (
                           <p className="py-6 text-center text-xs text-muted-foreground">
                             No snapshots yet. Auto-snapshots run every 5 minutes.
@@ -543,7 +543,7 @@ export default function ScriptEditorPage() {
                                 <p className="font-medium text-foreground">
                                   v{v.versionNumber} · {v.label}
                                 </p>
-                                <p className="text-[11px] text-muted-foreground">
+                                <p className="text-xs text-muted-foreground">
                                   {v.reason} · {new Date(v.createdAt).toLocaleString()}
                                 </p>
                               </div>

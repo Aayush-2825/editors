@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeftIcon } from "lucide-react";
 import { RenderBar, toast } from "@repo/ui";
-import { ClientPortalShell } from "@/components/portal/client-portal-shell";
+import { ClientPortalShell } from "@/components/shell/client-portal-shell";
 import { VideoReviewPlayer } from "@/components/video/video-review-player";
 import { toPlayerAnnotations, toPlayerComments, toPlayerVersion } from "@/lib/external-review";
 import {

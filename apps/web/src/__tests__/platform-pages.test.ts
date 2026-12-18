@@ -38,10 +38,10 @@ describe("platform console API calls", () => {
   it("its own shell calls no tenant route", async () => {
     const source = readFileSync(path.resolve(__dirname, "..", "app/admin/page.tsx"), "utf8");
     expect(source).not.toContain("AppStudioFrame");
-    const paths = await pathsOf(methodsUsedBy("components/studio/platform-shell.tsx"));
+    const paths = await pathsOf(methodsUsedBy("components/shell/platform-shell.tsx"));
     expect(paths.filter((p) => !IDENTITY.includes(p))).toEqual([]);
     // No search box, workspace switcher or notification feed to reach one with.
-    const shell = readFileSync(path.resolve(__dirname, "..", "components/studio/platform-shell.tsx"), "utf8");
+    const shell = readFileSync(path.resolve(__dirname, "..", "components/shell/platform-shell.tsx"), "utf8");
     for (const tenantOnly of ["searchWorkspace", "createAuthHandoff", "useWorkspaceNotifications"]) {
       expect(shell).not.toContain(tenantOnly);
     }

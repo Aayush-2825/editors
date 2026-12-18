@@ -25,21 +25,21 @@ export function AuthFrame({
       {/* Desktop Left 55%: SVG Timeline Reel + Program Monitor */}
       <aside
         aria-hidden="true"
-        className="hidden lg:block lg:w-[55%] lg:shrink-0 border-r border-border bg-background"
+        className="hidden lg:block lg:w-11/20 lg:shrink-0 border-r border-border bg-background"
       >
         <SvgTimelineReel />
       </aside>
 
       {/* Mobile Top 120px Reel Strip */}
-      <div className="h-[120px] w-full shrink-0 border-b border-border bg-background lg:hidden">
+      <div className="h-30 w-full shrink-0 border-b border-border bg-background lg:hidden">
         <SvgTimelineReel compact />
       </div>
 
       {/* Right 45%: Full-opacity flat form panel (never dimmed) */}
-      <main className="flex min-w-0 flex-1 flex-col justify-center bg-background px-4 py-8 opacity-100 sm:px-10 lg:w-[45%] lg:px-12">
+      <main className="flex min-w-0 flex-1 flex-col justify-center bg-background px-4 py-8 opacity-100 sm:px-10 lg:w-9/20 lg:px-12">
         <div
           className={cn(
-            "mx-auto flex w-full max-w-[380px] flex-col gap-6 opacity-100",
+            "mx-auto flex w-full max-w-95 flex-col gap-6 opacity-100",
             className,
           )}
         >

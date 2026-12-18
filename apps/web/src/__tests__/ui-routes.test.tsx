@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AuthFrame } from "@/components/auth/auth-frame";
 import { SignInForm } from "@/components/auth/sign-in-form";
-import { ClientPortalShell } from "@/components/portal/client-portal-shell";
+import { ClientPortalShell } from "@/components/shell/client-portal-shell";
 
 const {
   mockGetAuthMethods,

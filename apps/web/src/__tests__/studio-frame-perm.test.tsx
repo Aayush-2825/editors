@@ -22,7 +22,6 @@ vi.mock("@/components/providers", () => ({
 vi.mock("@/components/notifications/notification-provider", () => ({
   useWorkspaceNotifications: () => ({ notifications: [], markRead: vi.fn(), markAllRead: vi.fn() }),
 }));
-vi.mock("@/components/chat/quick-chat-drawer", () => ({ QuickChatDrawer: () => null }));
 
 const link = (href: string) => document.querySelector(`a[href="${href}"]`);
 

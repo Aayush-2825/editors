@@ -12,7 +12,7 @@ export default function ErrorPage({
   return (
     <div className="flex min-h-dvh w-full items-center justify-center bg-background px-6 text-foreground">
       <div className="flex max-w-md flex-col items-start gap-4">
-        <h1 className="font-serif text-4xl font-normal tracking-tight">
+        <h1 className="text-display tracking-heading">
           Something went wrong
         </h1>
         <p className="text-sm text-muted-foreground">

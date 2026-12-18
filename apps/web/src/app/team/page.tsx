@@ -103,6 +103,7 @@ import {
 } from "@/lib/api-client";
 import { buildControlPlaneOrigin } from "@/lib/tenant";
 
+import { ICON_STROKE } from "@/lib/icon-stroke";
 function formatDayHeading(iso: string): string {
   const d = new Date(iso);
   const now = new Date();
@@ -481,7 +482,7 @@ export default function TeamManagementPage() {
             onClick={() => setSelectedMemberId(null)}
             className="hidden lg:inline-flex"
           >
-            <XIcon className="size-4 stroke-[1.5]" />
+            <XIcon strokeWidth={ICON_STROKE} className="size-4" />
           </Button>
         </div>
 
@@ -633,7 +634,7 @@ export default function TeamManagementPage() {
         <div className="flex flex-col gap-6">
           <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div className="flex flex-col gap-1.5">
-              <h1 className="text-[32px] leading-[1.05] font-medium tracking-[-0.03em] text-foreground md:text-[40px]">
+              <h1 className="text-display tracking-heading text-foreground">
                 Team &amp; Access
               </h1>
               <p className="flex items-center gap-2 text-caption text-muted-foreground">
@@ -928,7 +929,7 @@ export default function TeamManagementPage() {
               ) : (
                 <div className="overflow-hidden rounded-lg border border-border bg-card">
                   {/* Fixed-column caption header row (desktop) */}
-                  <div className="hidden md:grid md:grid-cols-[3px_48px_minmax(0,1fr)_160px_48px_120px_160px_40px] md:items-center md:border-b md:border-border md:bg-card md:py-2.5 md:text-caption md:text-tertiary-foreground">
+                  <div className="hidden md:grid md:grid-cols-team-head md:items-center md:border-b md:border-border md:bg-card md:py-2.5 md:text-caption md:text-tertiary-foreground">
                     <span />
                     <span />
                     <span className="px-2">Member</span>
@@ -966,7 +967,7 @@ export default function TeamManagementPage() {
                               );
                             }
                           }}
-                          className={`group relative grid h-16 cursor-pointer grid-cols-[3px_48px_minmax(0,1fr)_auto_40px] items-center transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring md:grid-cols-[3px_48px_minmax(0,1fr)_160px_48px_120px_160px_40px] ${
+                          className={`group relative grid h-16 cursor-pointer grid-cols-team-row items-center transition-colors duration-150 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:grid-cols-team-head ${
                             isSelected
                               ? "bg-secondary/70"
                               : "hover:bg-secondary/50"
@@ -976,7 +977,7 @@ export default function TeamManagementPage() {
                           <span
                             aria-hidden="true"
                             style={{ backgroundColor: clip.hex }}
-                            className="h-full w-[3px]"
+                            className="h-full w-0.75"
                           />
 
                           {/* 40px Avatar */}
@@ -1042,7 +1043,7 @@ export default function TeamManagementPage() {
 
                           {/* Desktop: Type (120) */}
                           <div className="hidden min-w-0 items-center gap-1.5 pr-2 md:flex">
-                            <BriefcaseIcon className="size-4 shrink-0 stroke-[1.5] text-tertiary-foreground" />
+                            <BriefcaseIcon strokeWidth={ICON_STROKE} className="size-4 shrink-0 text-tertiary-foreground" />
                             <span className="truncate text-caption text-muted-foreground">
                               {formatEmploymentLabel(member.employmentType)}
                             </span>
@@ -1085,7 +1086,7 @@ export default function TeamManagementPage() {
                               }}
                               className="transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
                             >
-                              <MoreHorizontalIcon className="size-4 stroke-[1.5]" />
+                              <MoreHorizontalIcon strokeWidth={ICON_STROKE} className="size-4" />
                             </Button>
                           </div>
                         </div>
@@ -1224,9 +1225,9 @@ export default function TeamManagementPage() {
                                   className="flex size-7 shrink-0 items-center justify-center rounded-md"
                                 >
                                   {isInvite ? (
-                                    <UserPlusIcon className="size-4 stroke-[1.5]" />
+                                    <UserPlusIcon strokeWidth={ICON_STROKE} className="size-4" />
                                   ) : (
-                                    <ActivityIcon className="size-4 stroke-[1.5]" />
+                                    <ActivityIcon strokeWidth={ICON_STROKE} className="size-4" />
                                   )}
                                 </span>
                                 <span className="truncate text-body text-foreground">

@@ -49,7 +49,7 @@ import {
   toast,
 } from "@repo/ui";
 import { TotpQrCode } from "@/components/auth/totp-qr";
-import { ClientPortalShell } from "@/components/portal/client-portal-shell";
+import { ClientPortalShell } from "@/components/shell/client-portal-shell";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { api, ApiClientError, type MeResponse } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
@@ -381,7 +381,7 @@ export function SecuritySettingsClient({
   ) : (
     <div className="flex max-w-4xl flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">
+        <h1 className="text-h1 tracking-heading">
           Account Security &amp; Compliance
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
