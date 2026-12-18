@@ -2,12 +2,12 @@ name: CI
 
 on:
   pull_request:
-    branches: [phase-4.5/setup]
+    branches: [phase-4.5/setup, main]
     paths-ignore:
       - "**/*.md"
       - ".planning/**"
   push:
-    branches: ["phase-4.5/**"]
+    branches: [phase-4.5/setup, main]
     paths-ignore:
       - "**/*.md"
       - ".planning/**"
@@ -41,7 +41,7 @@ jobs:
       - name: Cache Turborepo
         uses: actions/cache@v4
         with:
-          path: .turbo
+          path: .turbo/cache
           key: ${{ runner.os }}-turbo-lint-typecheck-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-turbo-lint-typecheck-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-
@@ -101,7 +101,7 @@ jobs:
       - name: Cache Turborepo
         uses: actions/cache@v4
         with:
-          path: .turbo
+          path: .turbo/cache
           key: ${{ runner.os }}-turbo-checks-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-turbo-checks-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-
@@ -168,7 +168,7 @@ jobs:
       - name: Cache Turborepo
         uses: actions/cache@v4
         with:
-          path: .turbo
+          path: .turbo/cache
           key: ${{ runner.os }}-turbo-web-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-turbo-web-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-
@@ -215,7 +215,7 @@ jobs:
       - name: Cache Turborepo
         uses: actions/cache@v4
         with:
-          path: .turbo
+          path: .turbo/cache
           key: ${{ runner.os }}-turbo-realtime-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-turbo-realtime-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-
@@ -293,7 +293,7 @@ jobs:
       - name: Cache Turborepo
         uses: actions/cache@v4
         with:
-          path: .turbo
+          path: .turbo/cache
           key: ${{ runner.os }}-turbo-worker-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-turbo-worker-${{ hashFiles('pnpm-lock.yaml', 'turbo.json') }}-

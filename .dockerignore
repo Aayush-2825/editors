@@ -11,6 +11,8 @@ coverage
 .env*
 !.env.example
 *.log
+.planning
+storage
 docs
 wesite
 .DS_Store
