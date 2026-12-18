@@ -402,7 +402,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
                   ? "The outstanding invoice was paid. Uploads, edits and comments are available again."
                   : "The invoice was paid and recorded on your workspace account.",
                 linkUrl: "/billing",
-                dedupeKey: `billing-paid:${eventId}`,
+                dedupeKey: `billing-paid:${provider}:${eventId}`,
               });
               if (result.storageGb) {
                 await notifyWorkspaceOwners(workspaceId, {
@@ -422,7 +422,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
                 title: "Payment failed",
                 body: `The payment for invoice ${invoiceId} did not go through. Update the payment method to keep the workspace writable during the grace period.`,
                 linkUrl: "/billing",
-                dedupeKey: `billing-failed:${eventId}`,
+                dedupeKey: `billing-failed:${provider}:${eventId}`,
               });
             }
           } else {

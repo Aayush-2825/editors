@@ -5,7 +5,8 @@
 import { signBillingWebhook } from "@repo/billing";
 import { and, auditLogs, billingWebhookEvents, eq, sql, workspaceInvoices, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { app, handle, signedWebhook, startHarness, stopHarness, WEBHOOK_SECRET } from "../test/fixtures.js";
+import { app, handle, signedWebhook, startHarnessWith, stopHarness, WEBHOOK_SECRET } from "../test/fixtures.js";
+import type { NotificationInput } from "./services/notifications.js";
 
 const INVOICE = "webhook-invoice";
 let n = 0;
@@ -38,8 +39,16 @@ function expectRefused(response: { statusCode: number; json: () => unknown }) {
   expect(response.json()).toEqual({ code: "INVALID_SIGNATURE", message: "Webhook signature invalid." });
 }
 
+/** Every notification the server tried to deliver, in order. */
+const notified: NotificationInput[] = [];
+
 beforeAll(async () => {
-  await startHarness();
+  await startHarnessWith(undefined, undefined, undefined, {
+    notificationService: {
+      notify: async (input) => void notified.push(input),
+      notifyMany: async (inputs) => void notified.push(...inputs),
+    },
+  });
   await handle.db.insert(workspaceInvoices).values({
     id: INVOICE,
     workspaceId: "a",
@@ -192,6 +201,29 @@ describe("each event is applied once", () => {
     const stripe = await signedWebhook("stripe", event);
     expect([manual.json(), stripe.json()]).toMatchObject([{ deduplicated: false }, { deduplicated: false }]);
     expect((await signedWebhook("stripe", event)).json()).toMatchObject({ deduplicated: true });
+  });
+});
+
+describe("notification dedupe keys", () => {
+  it("name the provider: the same event id from two providers is two notifications", async () => {
+    const eventId = `evt-shared-${++n}`;
+    const open = async (id: string) =>
+      handle.db.insert(workspaceInvoices).values({
+        id,
+        workspaceId: "a",
+        amountCents: 9900,
+        currency: "usd",
+        status: "open",
+        dueAt: new Date(Date.now() + 86_400_000),
+      });
+    await open(`${eventId}-m`);
+    await open(`${eventId}-s`);
+    const failed = (invoiceId: string) => ({ eventId, eventType: "invoice.payment_failed", workspaceId: "a", invoiceId });
+    notified.length = 0;
+    expect((await signedWebhook("manual", failed(`${eventId}-m`))).json()).toMatchObject({ deduplicated: false, applied: true });
+    expect((await signedWebhook("stripe", failed(`${eventId}-s`))).json()).toMatchObject({ deduplicated: false, applied: true });
+    const keys = [...new Set(notified.map((input) => input.dedupeKey))].sort();
+    expect(keys).toEqual([`billing-failed:manual:${eventId}`, `billing-failed:stripe:${eventId}`]);
   });
 });
 
