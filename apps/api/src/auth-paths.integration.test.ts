@@ -136,3 +136,130 @@ describe("default deny", () => {
     }
   });
 });
+
+describe("forged forwarded host (review finding)", () => {
+  // The Request URL handed to Better Auth was built as `proto://<host><url>`
+  // from the raw X-Forwarded-Host, so a host carrying a path and `?` made
+  // Better Auth route `/sign-out` as `/sign-in/email` while the gate and the
+  // limiter saw `/sign-out`.
+  const FORGED = [
+    "localhost:3000/api/auth/sign-in/email?",
+    "localhost:3000/api/auth/sign-in/email#",
+    "localhost:3000?",
+    "localhost:3000#x",
+    "evil.test@localhost:3000",
+    "localhost:3000\\evil",
+    "local host:3000",
+    "localhost:3000\tx",
+    "localhost:3000, localhost:3000/x?",
+  ];
+
+  it.each(FORGED)("%j on POST /api/auth/sign-out is 400 and nothing runs", async (host) => {
+    const before = mailbox.sent.length;
+    const response = await send(
+      "POST",
+      "/api/auth/sign-out",
+      { ...ORIGIN, "x-forwarded-host": host, "x-forwarded-for": `198.51.100.${++n % 250}` },
+      { email: `forged-${n}@nobody.test`, password: "a-long-password-123" },
+    );
+    expect(response.statusCode).toBe(400);
+    expect(response.json().code).toBe("INVALID_HOST");
+    expect(response.headers["set-cookie"]).toBeUndefined();
+    expect(mailbox.sent.length).toBe(before);
+  });
+
+  it("a forged Host header is refused the same way", async () => {
+    const response = await send(
+      "POST",
+      "/api/auth/sign-out",
+      { ...ORIGIN, host: "localhost:3000/api/auth/sign-in/email?" },
+      {},
+    );
+    expect(response.statusCode).toBe(400);
+  });
+
+  it("cannot reach /sign-in/email or spend its limit: sign-in attempts through a forged host never count", async () => {
+    // Without the fix, this runs the sign-in handler (a 401 or 422 for the bad
+    // credentials) while the limiter counts it as /sign-out.
+    const statuses: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      const response = await send(
+        "POST",
+        "/api/auth/sign-out",
+        { ...ORIGIN, "x-forwarded-host": "localhost:3000/api/auth/sign-in/email?", "x-forwarded-for": "203.0.113.77" },
+        { email: "nobody@nobody.test", password: "a-long-password-123" },
+      );
+      statuses.push(response.statusCode);
+    }
+    expect(statuses).toEqual(Array(8).fill(400));
+  });
+
+  it("a valid forwarded workspace host still works", async () => {
+    const response = await send(
+      "GET",
+      "/api/auth/get-session",
+      { ...ORIGIN, "x-forwarded-host": "studio-a.localhost:3000", "x-forwarded-proto": "http" },
+    );
+    expect(response.statusCode).toBe(200);
+  });
+});
+
+describe("other flows and methods over the real socket", () => {
+  it("a /two-factor/* route: every variant is 404, the canonical one is answered", async () => {
+    for (const url of variants("/two-factor/verify-totp")) {
+      const response = await send("POST", url, { ...ORIGIN, "x-forwarded-for": `198.51.100.${++n % 250}` }, { code: "123456" });
+      expect(response.statusCode, url).toBe(404);
+      expect(response.headers["set-cookie"], url).toBeUndefined();
+    }
+    const canonical = await send("POST", "/api/auth/two-factor/verify-totp", { ...ORIGIN, "x-forwarded-for": "198.51.100.200" }, { code: "123456" });
+    expect(canonical.statusCode).toBe(401);
+  });
+
+  it.each(["/API/AUTH/sign-in/email", "/Api/Auth/sign-in/email", "/api/AUTH/sign-up/email", "/API/auth/two-factor/verify-totp", "/API/AUTH/sign-in/magic-link", "/API/AUTH/email-otp/send-verification-otp"])(
+    "mixed-case %s is 404 and sends nothing",
+    async (url) => {
+      const before = mailbox.sent.length;
+      const response = await send("POST", url, { ...ORIGIN, "x-forwarded-for": `198.51.100.${++n % 250}` }, { email: `case-${n}@nobody.test`, password: "a-long-password-123", type: "sign-in" });
+      expect(response.statusCode).toBe(404);
+      expect(response.headers["set-cookie"]).toBeUndefined();
+      expect(mailbox.sent.length).toBe(before);
+    },
+  );
+
+  it("mixed-case GET and non-canonical variants of /two-factor are 404 too", async () => {
+    expect((await send("GET", "/API/AUTH/get-session", ORIGIN)).statusCode).toBe(404);
+    expect((await send("POST", "/API/AUTH/./two-factor/verify-totp", ORIGIN, {})).statusCode).toBe(404);
+  });
+
+  it("HEAD is not mounted on the auth routes: 404 for every path, canonical or not, and nothing runs", async () => {
+    for (const url of ["/api/auth/get-session", "/api/auth/two-factor/verify-totp", "/api/auth/./get-session", "/API/AUTH/get-session", "/api/auth/not-an-endpoint"]) {
+      const response = await send("HEAD", url, ORIGIN);
+      expect(response.statusCode, url).toBe(404);
+      expect(response.headers["set-cookie"], url).toBeUndefined();
+      expect(response.text, url).toBe("");
+    }
+  });
+
+  it("a real preflight is answered by CORS and spends no auth limit", async () => {
+    for (let i = 0; i < 30; i++) {
+      const response = await send("OPTIONS", "/api/auth/sign-in/email", {
+        ...ORIGIN,
+        "access-control-request-method": "POST",
+        "x-forwarded-for": "198.51.100.210",
+      });
+      expect(response.statusCode).toBe(204);
+      expect(response.headers["access-control-allow-origin"]).toBe(ORIGIN.origin);
+    }
+    const real = await send("POST", "/api/auth/sign-in/email", { ...ORIGIN, "x-forwarded-for": "198.51.100.210" }, { email: "nobody@nobody.test", password: "a-long-password-123" });
+    expect(real.statusCode).not.toBe(429);
+  });
+
+  it("a non-preflight OPTIONS is refused by CORS (400) and never reaches Better Auth or the limiter", async () => {
+    for (const url of ["/api/auth/sign-in/email", "/api/auth/two-factor/verify-totp", "/api/auth/get-session", "/api/auth/./sign-in/email", "/API/AUTH/sign-in/email"]) {
+      const response = await send("OPTIONS", url, { ...ORIGIN, "x-forwarded-for": "198.51.100.220" }, undefined);
+      expect(response.statusCode, url).toBe(400);
+      expect(response.text, url).toContain("Invalid Preflight Request");
+      expect(response.headers["set-cookie"], url).toBeUndefined();
+    }
+  });
+});

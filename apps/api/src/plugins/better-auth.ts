@@ -56,21 +56,57 @@ function pathPattern(paths: readonly string[]): RegExp {
   return new RegExp(`^(?:${alternatives.join("|")})$`);
 }
 
-function buildRequestUrl(request: FastifyRequest): string {
+/**
+ * A host (and optional port) and nothing else: DNS labels or a bracketed IPv6
+ * literal. No `/`, `?`, `#`, `@`, `\\`, whitespace or control character, so a
+ * host can never carry a path, query, fragment or userinfo into the URL.
+ */
+const HOST_PATTERN =
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*|\[[0-9a-f:.]+\])(?::\d{1,5})?$/i;
+
+export function isValidHost(host: string): boolean {
+  return host.length <= 255 && HOST_PATTERN.test(host);
+}
+
+/**
+ * The URL Better Auth routes on. The path and query are the request's own;
+ * the origin comes from a strictly validated host, never from raw header text.
+ * Returns null for any host, forwarded host or protocol that is not well formed
+ * (the caller answers 400): a forged `X-Forwarded-Host` such as
+ * `localhost:3000/api/auth/sign-in/email?` would otherwise make the library
+ * see a different endpoint than the gate and the limiter did.
+ */
+export function buildRequestUrl(request: FastifyRequest): string | null {
   const forwardedProto = request.headers["x-forwarded-proto"];
-  const proto =
-    typeof forwardedProto === "string"
-      ? forwardedProto.split(",")[0]?.trim() || request.protocol
-      : request.protocol;
+  const proto = (
+    typeof forwardedProto === "string" ? forwardedProto.split(",")[0]?.trim() || request.protocol : request.protocol
+  ).toLowerCase();
+  if (proto !== "http" && proto !== "https") return null;
 
+  // Every entry of a forwarded host list and the Host header must be well
+  // formed, not only the one used: the whole header is passed on to the library.
   const forwardedHost = request.headers["x-forwarded-host"];
-  const hostHeader =
-    typeof forwardedHost === "string"
-      ? forwardedHost.split(",")[0]?.trim()
-      : request.headers.host;
+  const forwarded = typeof forwardedHost === "string" ? forwardedHost.split(",").map((part) => part.trim()) : [];
+  const hostHeader = request.headers.host;
+  if (forwarded.some((part) => !isValidHost(part))) return null;
+  if (typeof hostHeader === "string" && hostHeader !== "" && !isValidHost(hostHeader)) return null;
 
-  const host = hostHeader || request.hostname || "localhost";
-  return `${proto}://${host}${request.url}`;
+  const host = forwarded[0] || hostHeader || request.hostname || "localhost";
+  if (!isValidHost(host)) return null;
+
+  const raw = request.raw.url ?? request.url;
+  let url: URL;
+  let expectedOrigin: string;
+  try {
+    const base = new URL(`${proto}://${host}`);
+    expectedOrigin = base.origin;
+    url = new URL(raw, base);
+  } catch {
+    return null;
+  }
+  // Defence in depth: the URL must still be the host and path that came in.
+  if (url.origin !== expectedOrigin || url.pathname !== canonicalPathname(raw)) return null;
+  return url.href;
 }
 
 function buildWebHeaders(request: FastifyRequest): Headers {
@@ -200,6 +236,12 @@ export function registerBetterAuthRoutes(
   });
 
   const handleAuth = async (request: FastifyRequest, reply: FastifyReply) => {
+    // First, before the limiter: the URL Better Auth will see must match the
+    // path the limiter and the gate saw, or the request is refused.
+    const url = buildRequestUrl(request);
+    if (url === null) {
+      return reply.status(400).send({ code: "INVALID_HOST", message: "The request host is not valid." });
+    }
     if (options.onBeforeAuthRequest) {
       await options.onBeforeAuthRequest(request, reply);
       if (reply.sent) {
@@ -208,7 +250,6 @@ export function registerBetterAuthRoutes(
     }
 
     const startedAt = Date.now();
-    const url = buildRequestUrl(request);
     const headers = buildWebHeaders(request);
     const body = serializeRequestBody(request);
 
@@ -225,15 +266,17 @@ export function registerBetterAuthRoutes(
     await forwardWebResponseToFastify(response, reply);
   };
 
+  // No OPTIONS route: `@fastify/cors` answers real preflights before routing,
+  // and any other OPTIONS is a 404 that no limiter or library ever sees.
   app.route({
-    method: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    method: ["GET", "POST", "PUT", "PATCH", "DELETE"],
     url: `${basePath}`,
     config: { rateLimit: false },
     handler: handleAuth,
   });
 
   app.route({
-    method: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    method: ["GET", "POST", "PUT", "PATCH", "DELETE"],
     url: `${basePath}/*`,
     config: { rateLimit: false },
     handler: handleAuth,

@@ -261,7 +261,7 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
   return {
     consume,
     async checkAuthRequest(request) {
-      if (!options.enabled || request.method === "OPTIONS") return;
+      if (!options.enabled) return;
       const authPath = authPathOf(request.url);
       if (!authPath) return;
       const ip = request.ip;
