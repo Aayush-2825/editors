@@ -30,6 +30,8 @@ export interface NotificationRoutesDeps {
 /** The wire shape keeps `isRead`; storage has only `read_at`. */
 const toNotificationWire = <Row extends { readAt: Date | null }>(row: Row) => ({
   ...row,
+  // A8b Inbox rows carry the outbox event id as a bigint, which JSON cannot hold.
+  sourceEventId: undefined,
   isRead: row.readAt !== null,
 });
 
