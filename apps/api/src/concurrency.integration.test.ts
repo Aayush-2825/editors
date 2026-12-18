@@ -20,6 +20,7 @@ import type { InjectOptions, LightMyRequestResponse } from "fastify";
 import { createHash, createHmac } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
+  analyzeTestDatabase,
   app,
   asOwnerA,
   handle,
@@ -37,6 +38,7 @@ import {
 beforeAll(async () => {
   await startHarness();
   await seedWorkspaceA();
+  await analyzeTestDatabase();
 }, 60_000);
 afterAll(stopHarness);
 

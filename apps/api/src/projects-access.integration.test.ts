@@ -21,7 +21,7 @@ import {
   workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { app, handle, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
+import { analyzeTestDatabase, app, handle, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
 
 type Who = "owner" | "pm" | "editor" | "outsider" | "tasked" | "client";
 
@@ -110,6 +110,7 @@ beforeAll(async () => {
     folderName: "Selects",
     name: "Tasked cut",
   });
+  await analyzeTestDatabase();
 }, 60_000);
 afterAll(stopHarness);
 beforeEach(async () => {
@@ -496,8 +497,10 @@ describe("list cost", () => {
     };
 
     await addTasks(1);
+    await analyzeTestDatabase();
     const one = await measure();
     await addTasks(49);
+    await analyzeTestDatabase();
     const fifty = await measure();
     expect([one.shown, fifty.shown]).toEqual([[1], [50]]);
     for (const [list, count] of Object.entries(one.counts)) expect(count, list).toBeGreaterThan(0);

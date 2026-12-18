@@ -23,7 +23,7 @@ import {
   workspaceMembers,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { app, handle, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
+import { analyzeTestDatabase, app, handle, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
 
 type Who = "owner" | "pm" | "pm2" | "pm3" | "editor" | "client" | "client2";
 
@@ -86,6 +86,7 @@ beforeAll(async () => {
       position: position + 1,
     })),
   );
+  await analyzeTestDatabase();
 }, 60_000);
 afterAll(stopHarness);
 

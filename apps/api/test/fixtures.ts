@@ -347,6 +347,7 @@ export async function startHarnessWith(
   await handle.db.update(users).set({ emailVerified: true });
   await seedWorkspace("a", "Aurora", ownerA);
   await seedWorkspace("b", B_MARK, ownerB);
+  await database.analyze();
 
   const signIn = await app.inject({
     method: "POST",
@@ -363,6 +364,11 @@ export async function startHarnessWith(
 export async function stopHarness() {
   await app?.close();
   await database?.drop();
+}
+
+/** Updates planner stats after extra `beforeAll` or bulk test seeding. */
+export async function analyzeTestDatabase() {
+  await database.analyze();
 }
 
 export function asOwnerA(
