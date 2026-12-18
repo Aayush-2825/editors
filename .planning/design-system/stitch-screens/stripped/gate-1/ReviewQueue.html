@@ -1,0 +1,502 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Review Queue — Starship Studio</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="c1247b590f4ef4b7===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#050505',
+        'lane': '#0C0C0E',
+        'surface': '#111113',
+        'on-surface': '#FFFFFF',
+        'on-surface-muted': '#A1A1AA',
+        'on-surface-subtle': '#8E8E98',
+        'nav-pill': '#161619',
+        'control': '#18181C',
+        'well': '#1A1A1E',
+        'tile-low': '#1D1D22',
+        'border': '#1F1F24',
+        'primary': '#FFFFFF',
+        'on-primary': '#050505',
+        'vermilion': '#FA4A1D',
+        'yellow': '#FFD12E',
+        'mint': '#4ADE80',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'tile': '8px',
+        'well': '16px',
+        'bento': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'rail-gap': '10px',
+        'card-gap': '16px',
+        'outer-pad': '20px',
+        'card-pad': '24px',
+        'rail-w': '64px',
+        'topbar-h': '52px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'kpi': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'well': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'kpi-lg': ['40px', { lineHeight: '44px', letterSpacing: '-0.03em', fontWeight: '500' }],
+        'kpi-lg-mobile': ['32px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'well-num': ['20px', { lineHeight: '24px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'mono-xs': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-canvas text-on-surface font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div class="min-h-screen w-full bg-canvas p-outer-pad flex gap-card-gap">
+
+    <!-- PERSISTENT APP SHELL: Floating Circular Left Rail (64px wide, NO rigid full-height border) -->
+    <aside aria-label="Workspace navigation" class="w-rail-w shrink-0 flex flex-col items-center justify-between py-1">
+      <div class="flex flex-col items-center gap-6 w-full">
+        <!-- Top: Minimal white geometric brand mark inside 40px circle -->
+        <a href="../master-dashboard/MasterDashboard.html" title="Starship Studio · Powered by Codec Studio" aria-label="Starship Studio" class="w-10 h-10 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0">
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M9 1.5L16 5.5V12.5L9 16.5L2 12.5V5.5L9 1.5Z" stroke="#050505" stroke-width="2" stroke-linejoin="round"></path>
+            <circle cx="9" cy="9" r="2.2" fill="#050505"></circle>
+          </svg>
+        </a>
+
+        <!-- Middle stack of 40px circular dark icon buttons (#161619, 10px gap) -->
+        <nav aria-label="Primary" class="flex flex-col items-center gap-rail-gap">
+          <a href="../master-dashboard/MasterDashboard.html" title="Home" aria-label="Home" class="w-10 h-10 rounded-full bg-nav-pill border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">home</span>
+          </a>
+          <a href="#inbox" title="Inbox" aria-label="Inbox" class="relative w-10 h-10 rounded-full bg-nav-pill border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">inbox</span>
+            <span class="w-2 h-2 rounded-full bg-vermilion absolute top-2 right-2" aria-hidden="true"></span>
+          </a>
+          <a href="../project-hub/ProjectHub.html" title="Projects" aria-label="Projects" class="w-10 h-10 rounded-full bg-nav-pill border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">movie</span>
+          </a>
+          <a href="#review-queue" aria-current="page" title="Review Queue" aria-label="Review Queue" class="w-10 h-10 rounded-full bg-primary text-on-primary flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">playlist_play</span>
+          </a>
+          <a href="#payouts" title="Payouts" aria-label="Payouts" class="w-10 h-10 rounded-full bg-nav-pill border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">payments</span>
+          </a>
+          <a href="#team" title="Team" aria-label="Team" class="w-10 h-10 rounded-full bg-nav-pill border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">group</span>
+          </a>
+          <a href="#settings" title="Billing &amp; Settings" aria-label="Billing and Settings" class="w-10 h-10 rounded-full bg-nav-pill border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">settings</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Bottom: 40px circular dark + New button -->
+      <button type="button" title="New Upload" aria-label="New Upload" class="w-10 h-10 rounded-full bg-nav-pill border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+        <span class="material-symbols-outlined text-lg" aria-hidden="true">add</span>
+      </button>
+    </aside>
+
+    <!-- Main Column: 52px Top Header Bar + Two-Pane Review Queue -->
+    <div class="flex-1 min-w-0 flex flex-col gap-card-gap">
+
+      <!-- Top Header Bar (52px tall, aligned with bento grid) -->
+      <header class="h-topbar-h shrink-0 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="flex items-center gap-1.5 shrink-0">
+            <a href="../master-dashboard/MasterDashboard.html" aria-label="Back" class="w-8 h-8 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined text-base" aria-hidden="true">chevron_left</span>
+            </a>
+            <button type="button" aria-label="Forward" class="w-8 h-8 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined text-base" aria-hidden="true">chevron_right</span>
+            </button>
+          </div>
+          <nav aria-label="Breadcrumb" class="flex items-center gap-2 min-w-0 truncate">
+            <a href="../master-dashboard/MasterDashboard.html" class="font-label text-label-md text-on-surface-muted hover:text-on-surface whitespace-nowrap transition-colors" data-design-text-token="label-md">Starship Studio</a>
+            <span class="font-label text-label-md text-on-surface-subtle" aria-hidden="true">/</span>
+            <h1 class="font-label text-label-md text-on-surface whitespace-nowrap" data-design-text-token="label-md">Review Queue</h1>
+          </nav>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" class="h-10 px-4 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center gap-2.5 transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-base" aria-hidden="true">search</span>
+            <span class="font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">Search or Cmd+K</span>
+          </button>
+
+          <button type="button" aria-label="Notifications" class="relative w-10 h-10 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">notifications</span>
+            <span class="w-2 h-2 rounded-full bg-vermilion absolute top-2 right-2.5" aria-hidden="true"></span>
+          </button>
+
+          <button type="button" aria-label="Customize queue" class="w-10 h-10 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">tune</span>
+          </button>
+
+          <button type="button" aria-label="Owner profile" class="h-10 pl-1 pr-2.5 rounded-full bg-control border border-border flex items-center gap-1.5 hover:border-on-surface-subtle transition-colors duration-state-change ease-state-change">
+            <img src="placeholder://image" alt="Agency owner avatar" class="w-8 h-8 rounded-full object-cover" data-stitch-original-src="b6d4b662d5d8c4d8===../../images/avatar_owner.jpg">
+            <span class="material-symbols-outlined text-base text-on-surface-muted" aria-hidden="true">expand_more</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- TWO-PANE BENTO LAYOUT (240px Left Filter Card + Fluid Right Media Grid, 16px gap) -->
+      <main class="flex-1 grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-card-gap items-start">
+
+        <!-- LEFT FILTER BENTO CARD (240px) -->
+        <aside aria-label="Queue filters" class="bg-surface border border-border rounded-bento p-4 flex flex-col gap-4">
+          <!-- Statuses -->
+          <div class="flex flex-col gap-1">
+            <h2 class="px-2.5 pb-1 font-label text-label-sm text-on-surface-subtle" data-design-text-token="label-sm">Statuses</h2>
+            <button type="button" aria-pressed="true" class="h-9 px-2.5 rounded-xl bg-tile-low text-on-surface flex items-center justify-between gap-2 transition-colors">
+              <span class="flex items-center gap-2.5 min-w-0">
+                <span class="w-2 h-2 rounded-full bg-yellow shrink-0" aria-hidden="true"></span>
+                <span class="font-label text-label-sm truncate" data-design-text-token="label-sm">Needs Review</span>
+              </span>
+              <span class="font-label text-label-sm text-on-surface tabular-nums" data-design-text-token="label-sm">12</span>
+            </button>
+            <button type="button" aria-pressed="false" class="h-9 px-2.5 rounded-xl text-on-surface-muted hover:text-on-surface hover:bg-well flex items-center justify-between gap-2 transition-colors">
+              <span class="flex items-center gap-2.5 min-w-0">
+                <span class="w-2 h-2 rounded-full bg-vermilion shrink-0" aria-hidden="true"></span>
+                <span class="font-label text-label-sm truncate" data-design-text-token="label-sm">Revisions</span>
+              </span>
+              <span class="font-label text-label-sm text-on-surface-subtle tabular-nums" data-design-text-token="label-sm">5</span>
+            </button>
+            <button type="button" aria-pressed="false" class="h-9 px-2.5 rounded-xl text-on-surface-muted hover:text-on-surface hover:bg-well flex items-center justify-between gap-2 transition-colors">
+              <span class="flex items-center gap-2.5 min-w-0">
+                <span class="w-2 h-2 rounded-full bg-mint shrink-0" aria-hidden="true"></span>
+                <span class="font-label text-label-sm truncate" data-design-text-token="label-sm">Approved</span>
+              </span>
+              <span class="font-label text-label-sm text-on-surface-subtle tabular-nums" data-design-text-token="label-sm">34</span>
+            </button>
+            <button type="button" aria-pressed="false" class="h-9 px-2.5 rounded-xl text-on-surface-muted hover:text-on-surface hover:bg-well flex items-center justify-between gap-2 transition-colors">
+              <span class="flex items-center gap-2.5 min-w-0">
+                <span class="w-2 h-2 rounded-full bg-on-surface-muted shrink-0" aria-hidden="true"></span>
+                <span class="font-label text-label-sm truncate" data-design-text-token="label-sm">Delivered</span>
+              </span>
+              <span class="font-label text-label-sm text-on-surface-subtle tabular-nums" data-design-text-token="label-sm">89</span>
+            </button>
+          </div>
+
+          <div class="border-t border-border"></div>
+
+          <!-- Assigned -->
+          <div class="flex flex-col gap-1">
+            <h2 class="px-2.5 pb-1 font-label text-label-sm text-on-surface-subtle" data-design-text-token="label-sm">Assigned</h2>
+            <button type="button" class="h-9 px-2.5 rounded-xl text-on-surface-muted hover:text-on-surface hover:bg-well flex items-center justify-between gap-2 transition-colors">
+              <span class="font-label text-label-sm truncate" data-design-text-token="label-sm">Me</span>
+              <span class="font-label text-label-sm text-on-surface-subtle tabular-nums" data-design-text-token="label-sm">6</span>
+            </button>
+            <button type="button" class="h-9 px-2.5 rounded-xl text-on-surface-muted hover:text-on-surface hover:bg-well flex items-center justify-between gap-2 transition-colors">
+              <span class="font-label text-label-sm truncate" data-design-text-token="label-sm">Unassigned</span>
+              <span class="font-label text-label-sm text-on-surface-subtle tabular-nums" data-design-text-token="label-sm">2</span>
+            </button>
+          </div>
+
+          <div class="border-t border-border"></div>
+
+          <!-- Clients -->
+          <div class="flex flex-col gap-1">
+            <h2 class="px-2.5 pb-1 font-label text-label-sm text-on-surface-subtle" data-design-text-token="label-sm">Clients</h2>
+            <button type="button" class="h-9 px-2.5 rounded-xl text-on-surface-muted hover:text-on-surface hover:bg-well flex items-center justify-between gap-2 transition-colors">
+              <span class="font-label text-label-sm truncate" data-design-text-token="label-sm">Nimbus Foods</span>
+              <span class="font-label text-label-sm text-on-surface-subtle tabular-nums" data-design-text-token="label-sm">5</span>
+            </button>
+            <button type="button" class="h-9 px-2.5 rounded-xl text-on-surface-muted hover:text-on-surface hover:bg-well flex items-center justify-between gap-2 transition-colors">
+              <span class="font-label text-label-sm truncate" data-design-text-token="label-sm">Kestrel</span>
+              <span class="font-label text-label-sm text-on-surface-subtle tabular-nums" data-design-text-token="label-sm">4</span>
+            </button>
+            <button type="button" class="h-9 px-2.5 rounded-xl text-on-surface-muted hover:text-on-surface hover:bg-well flex items-center justify-between gap-2 transition-colors">
+              <span class="font-label text-label-sm truncate" data-design-text-token="label-sm">Solstice</span>
+              <span class="font-label text-label-sm text-on-surface-subtle tabular-nums" data-design-text-token="label-sm">3</span>
+            </button>
+          </div>
+        </aside>
+
+        <!-- RIGHT MAIN GRID AREA -->
+        <section aria-label="Deliverables awaiting review" class="flex flex-col gap-card-gap min-w-0">
+
+          <!-- Top Bar -->
+          <header class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <h2 class="font-headline text-headline-lg font-bold text-on-surface" data-design-text-token="headline-lg">Needs Review</h2>
+              <span class="px-3 py-1 rounded-full bg-well text-on-surface-muted font-label text-label-sm tabular-nums whitespace-nowrap" data-design-text-token="label-sm">12 deliverables</span>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="button" class="px-3.5 py-2 rounded-full bg-control border border-border text-on-surface hover:border-on-surface-subtle inline-flex items-center gap-1.5 font-label text-label-sm transition-colors whitespace-nowrap" data-design-text-token="label-sm">
+                <span>Sort: Due soon</span>
+                <span class="material-symbols-outlined text-base text-on-surface-muted" aria-hidden="true">expand_more</span>
+              </button>
+              <button type="button" class="px-3.5 py-2 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface inline-flex items-center gap-1.5 font-label text-label-sm transition-colors whitespace-nowrap" data-design-text-token="label-sm">
+                <span class="material-symbols-outlined text-base" aria-hidden="true">filter_list</span>
+                <span>Filter</span>
+              </button>
+            </div>
+          </header>
+
+          <!-- 3-Column Bento Media Grid (16px gap) -->
+          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-card-gap">
+
+            <!-- Card 1 -->
+            <a href="../deliverable-review/DeliverableReview.html" class="bg-surface border border-border rounded-well p-3 flex flex-col gap-3 hover:border-on-surface-subtle transition-colors">
+              <div class="relative aspect-video rounded-xl overflow-hidden bg-canvas">
+                <img src="placeholder://image" alt="nimbus_hero_cut.mp4 frame" class="w-full h-full object-cover" data-stitch-original-src="0815677843b4fba3===../../images/thumb_nimbus.jpg">
+                <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-canvas/90 flex items-center gap-1.5">
+                  <span class="w-1.5 h-1.5 rounded-full bg-yellow" aria-hidden="true"></span>
+                  <span class="font-mono text-mono-xs text-on-surface" data-design-text-token="mono-xs">v2</span>
+                </span>
+                <span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-canvas/90 font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">01:19</span>
+              </div>
+              <div class="flex flex-col gap-0.5">
+                <h3 class="font-body text-body-sm font-semibold text-on-surface truncate" data-design-text-token="body-sm">nimbus_hero_cut.mp4</h3>
+                <p class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Nimbus Foods · 2h ago</p>
+              </div>
+              <div class="pt-0.5 flex items-center justify-between gap-2">
+                <span class="px-2.5 py-1 rounded-full bg-yellow/15 text-yellow font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">In Review</span>
+                <div class="flex items-center gap-2 min-w-0">
+                  <img src="placeholder://image" alt="Raman K." class="w-5 h-5 rounded-full object-cover shrink-0" data-stitch-original-src="4c0155106d8773a0===../../images/avatar_raman.jpg">
+                  <span class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Raman K.</span>
+                </div>
+              </div>
+            </a>
+
+            <!-- Card 2 -->
+            <a href="../deliverable-review/DeliverableReview.html" class="bg-surface border border-border rounded-well p-3 flex flex-col gap-3 hover:border-on-surface-subtle transition-colors">
+              <div class="relative aspect-video rounded-xl overflow-hidden bg-canvas">
+                <img src="placeholder://image" alt="kestrel_coupe_launch.mp4 frame" class="w-full h-full object-cover" data-stitch-original-src="d0c596acf3482880===../../images/thumb_kestrel.jpg">
+                <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-canvas/90 flex items-center gap-1.5">
+                  <span class="w-1.5 h-1.5 rounded-full bg-yellow" aria-hidden="true"></span>
+                  <span class="font-mono text-mono-xs text-on-surface" data-design-text-token="mono-xs">v3</span>
+                </span>
+                <span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-canvas/90 font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">01:45</span>
+              </div>
+              <div class="flex flex-col gap-0.5">
+                <h3 class="font-body text-body-sm font-semibold text-on-surface truncate" data-design-text-token="body-sm">kestrel_coupe_launch.mp4</h3>
+                <p class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Kestrel Motors · 3h ago</p>
+              </div>
+              <div class="pt-0.5 flex items-center justify-between gap-2">
+                <span class="px-2.5 py-1 rounded-full bg-yellow/15 text-yellow font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">In Review</span>
+                <div class="flex items-center gap-2 min-w-0">
+                  <img src="placeholder://image" alt="Elena M." class="w-5 h-5 rounded-full object-cover shrink-0" data-stitch-original-src="6f9fa4b0c5910365===../../images/avatar_elena.jpg">
+                  <span class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Elena M.</span>
+                </div>
+              </div>
+            </a>
+
+            <!-- Card 3 -->
+            <a href="../deliverable-review/DeliverableReview.html" class="bg-surface border border-border rounded-well p-3 flex flex-col gap-3 hover:border-on-surface-subtle transition-colors">
+              <div class="relative aspect-video rounded-xl overflow-hidden bg-canvas">
+                <img src="placeholder://image" alt="solstice_synth_teaser.mp4 frame" class="w-full h-full object-cover" data-stitch-original-src="56e5a353bf346a6b===../../images/thumb_solstice.jpg">
+                <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-canvas/90 flex items-center gap-1.5">
+                  <span class="w-1.5 h-1.5 rounded-full bg-yellow" aria-hidden="true"></span>
+                  <span class="font-mono text-mono-xs text-on-surface" data-design-text-token="mono-xs">v2</span>
+                </span>
+                <span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-canvas/90 font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">00:52</span>
+              </div>
+              <div class="flex flex-col gap-0.5">
+                <h3 class="font-body text-body-sm font-semibold text-on-surface truncate" data-design-text-token="body-sm">solstice_synth_teaser.mp4</h3>
+                <p class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Solstice Audio · 4h ago</p>
+              </div>
+              <div class="pt-0.5 flex items-center justify-between gap-2">
+                <span class="px-2.5 py-1 rounded-full bg-yellow/15 text-yellow font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">In Review</span>
+                <div class="flex items-center gap-2 min-w-0">
+                  <img src="https://lh3.googleusercontent.com/aida/ALJJyrBN26c-DNWsxAYVFekQe86l1LClAYU3PLb39eCrE6q86YEdZ99AW0_rmwWjLBWuOQZUaqjW3ZJGixwK_2jCwqOaxl0JuAMbZnGoc9UouQsH1hkZ1ITAU9z81rvPtsyIK6Nf2JgqHR1EuB6Namx6_jkXTl0SoIH8WxvBrUEM-7Jh0evAG285NwCjrcePBNioLEkaRXwMd06xjgwl9WLNapRsSR4c-KDEoQOnI49-gM5Q_MGgcuwZKQ" alt="Devon C." class="w-5 h-5 rounded-full object-cover shrink-0" data-stitch-original-src="a9c11291e6410235===../../images/avatar_devon.jpg">
+                  <span class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Devon C.</span>
+                </div>
+              </div>
+            </a>
+
+            <!-- Card 4 -->
+            <a href="../deliverable-review/DeliverableReview.html" class="bg-surface border border-border rounded-well p-3 flex flex-col gap-3 hover:border-on-surface-subtle transition-colors">
+              <div class="relative aspect-video rounded-xl overflow-hidden bg-canvas">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrB6ZzZXoRyJzNB5qhzIGfUBQf6RLkHxZgdu8Rbo98TTH04JhcYZxsdxEPiXNJMvopBA8-IoxmfYphkpwvBqske0YZrFZtrrY98bUai2tZsm2GlS826htEerr-4c63GL5aaRjfD2m76xJxmG8g-_p8ySFKAlGPvSQ4f-pGI4fXRU9T0wKRlFSF5iYuRJc2V2QJA5kLHZ76RdvcS7D3GkHU3k7auCerAOzNv9zG6Q7Xh8CKBI3LTWXro40Q" alt="meridian_atrium_film.mp4 frame" class="w-full h-full object-cover" data-stitch-original-src="b20ecea660bbaa04===../../images/thumb_meridian.jpg">
+                <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-canvas/90 flex items-center gap-1.5">
+                  <span class="w-1.5 h-1.5 rounded-full bg-yellow" aria-hidden="true"></span>
+                  <span class="font-mono text-mono-xs text-on-surface" data-design-text-token="mono-xs">v1</span>
+                </span>
+                <span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-canvas/90 font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">02:18</span>
+              </div>
+              <div class="flex flex-col gap-0.5">
+                <h3 class="font-body text-body-sm font-semibold text-on-surface truncate" data-design-text-token="body-sm">meridian_atrium_film.mp4</h3>
+                <p class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Meridian Labs · 5h ago</p>
+              </div>
+              <div class="pt-0.5 flex items-center justify-between gap-2">
+                <span class="px-2.5 py-1 rounded-full bg-yellow/15 text-yellow font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">In Review</span>
+                <div class="flex items-center gap-2 min-w-0">
+                  <img src="https://lh3.googleusercontent.com/aida/ALJJyrC7BBUkQOoRLbEtGZu1P0HX7ewkvqBMD-8Lzv8wDUzKNi0FYeterLNmh8ky6-oxdFdbi67ZPG0C3WlLvnpPm6x4eV7boM533ihIMMKbwFAnwCBuyDCC785s3mAtuqY9-Wsmp75-ZJZRxq_ND1xxqAWQPqBQNBEMVKJl2tvN7YD6-jvGDy--sMJBepHqXBSpm5GHw7FN_8J9ZkbwYOZyWiGgToknkpcaF92gS2d3TGdj-c2wuv2Qxg" alt="Priya N." class="w-5 h-5 rounded-full object-cover shrink-0" data-stitch-original-src="d176401c9cd56099===../../images/avatar_priya.jpg">
+                  <span class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Priya N.</span>
+                </div>
+              </div>
+            </a>
+
+            <!-- Card 5 -->
+            <a href="../deliverable-review/DeliverableReview.html" class="bg-surface border border-border rounded-well p-3 flex flex-col gap-3 hover:border-on-surface-subtle transition-colors">
+              <div class="relative aspect-video rounded-xl overflow-hidden bg-canvas">
+                <img src="placeholder://image" alt="nimbus_packaging_reveal.mp4 frame" class="w-full h-full object-cover" data-stitch-original-src="0815677843b4fba3===../../images/thumb_nimbus.jpg">
+                <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-canvas/90 flex items-center gap-1.5">
+                  <span class="w-1.5 h-1.5 rounded-full bg-yellow" aria-hidden="true"></span>
+                  <span class="font-mono text-mono-xs text-on-surface" data-design-text-token="mono-xs">v3</span>
+                </span>
+                <span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-canvas/90 font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">00:15</span>
+              </div>
+              <div class="flex flex-col gap-0.5">
+                <h3 class="font-body text-body-sm font-semibold text-on-surface truncate" data-design-text-token="body-sm">nimbus_packaging_reveal.mp4</h3>
+                <p class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Nimbus Foods · 6h ago</p>
+              </div>
+              <div class="pt-0.5 flex items-center justify-between gap-2">
+                <span class="px-2.5 py-1 rounded-full bg-yellow/15 text-yellow font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">In Review</span>
+                <div class="flex items-center gap-2 min-w-0">
+                  <img src="placeholder://image" alt="Raman K." class="w-5 h-5 rounded-full object-cover shrink-0" data-stitch-original-src="4c0155106d8773a0===../../images/avatar_raman.jpg">
+                  <span class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Raman K.</span>
+                </div>
+              </div>
+            </a>
+
+            <!-- Card 6 -->
+            <a href="../deliverable-review/DeliverableReview.html" class="bg-surface border border-border rounded-well p-3 flex flex-col gap-3 hover:border-on-surface-subtle transition-colors">
+              <div class="relative aspect-video rounded-xl overflow-hidden bg-canvas">
+                <img src="placeholder://image" alt="kestrel_track_day_9x16.mp4 frame" class="w-full h-full object-cover" data-stitch-original-src="d0c596acf3482880===../../images/thumb_kestrel.jpg">
+                <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-canvas/90 flex items-center gap-1.5">
+                  <span class="w-1.5 h-1.5 rounded-full bg-yellow" aria-hidden="true"></span>
+                  <span class="font-mono text-mono-xs text-on-surface" data-design-text-token="mono-xs">v2</span>
+                </span>
+                <span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-canvas/90 font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">00:30</span>
+              </div>
+              <div class="flex flex-col gap-0.5">
+                <h3 class="font-body text-body-sm font-semibold text-on-surface truncate" data-design-text-token="body-sm">kestrel_track_day_9x16.mp4</h3>
+                <p class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Kestrel Motors · 8h ago</p>
+              </div>
+              <div class="pt-0.5 flex items-center justify-between gap-2">
+                <span class="px-2.5 py-1 rounded-full bg-yellow/15 text-yellow font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">In Review</span>
+                <div class="flex items-center gap-2 min-w-0">
+                  <img src="placeholder://image" alt="Elena M." class="w-5 h-5 rounded-full object-cover shrink-0" data-stitch-original-src="6f9fa4b0c5910365===../../images/avatar_elena.jpg">
+                  <span class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Elena M.</span>
+                </div>
+              </div>
+            </a>
+
+            <!-- Card 7 -->
+            <a href="../deliverable-review/DeliverableReview.html" class="bg-surface border border-border rounded-well p-3 flex flex-col gap-3 hover:border-on-surface-subtle transition-colors">
+              <div class="relative aspect-video rounded-xl overflow-hidden bg-canvas">
+                <img src="placeholder://image" alt="solstice_modular_jam.mp4 frame" class="w-full h-full object-cover" data-stitch-original-src="56e5a353bf346a6b===../../images/thumb_solstice.jpg">
+                <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-canvas/90 flex items-center gap-1.5">
+                  <span class="w-1.5 h-1.5 rounded-full bg-yellow" aria-hidden="true"></span>
+                  <span class="font-mono text-mono-xs text-on-surface" data-design-text-token="mono-xs">v2</span>
+                </span>
+                <span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-canvas/90 font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">01:04</span>
+              </div>
+              <div class="flex flex-col gap-0.5">
+                <h3 class="font-body text-body-sm font-semibold text-on-surface truncate" data-design-text-token="body-sm">solstice_modular_jam.mp4</h3>
+                <p class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Solstice Audio · 1d ago</p>
+              </div>
+              <div class="pt-0.5 flex items-center justify-between gap-2">
+                <span class="px-2.5 py-1 rounded-full bg-yellow/15 text-yellow font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">In Review</span>
+                <div class="flex items-center gap-2 min-w-0">
+                  <img src="https://lh3.googleusercontent.com/aida/ALJJyrC7BBUkQOoRLbEtGZu1P0HX7ewkvqBMD-8Lzv8wDUzKNi0FYeterLNmh8ky6-oxdFdbi67ZPG0C3WlLvnpPm6x4eV7boM533ihIMMKbwFAnwCBuyDCC785s3mAtuqY9-Wsmp75-ZJZRxq_ND1xxqAWQPqBQNBEMVKJl2tvN7YD6-jvGDy--sMJBepHqXBSpm5GHw7FN_8J9ZkbwYOZyWiGgToknkpcaF92gS2d3TGdj-c2wuv2Qxg" alt="Priya N." class="w-5 h-5 rounded-full object-cover shrink-0" data-stitch-original-src="d176401c9cd56099===../../images/avatar_priya.jpg">
+                  <span class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Priya N.</span>
+                </div>
+              </div>
+            </a>
+
+            <!-- Card 8 -->
+            <a href="../deliverable-review/DeliverableReview.html" class="bg-surface border border-border rounded-well p-3 flex flex-col gap-3 hover:border-on-surface-subtle transition-colors">
+              <div class="relative aspect-video rounded-xl overflow-hidden bg-canvas">
+                <img src="placeholder://image" alt="nimbus_flavor_trio_paid.mp4 frame" class="w-full h-full object-cover" data-stitch-original-src="0815677843b4fba3===../../images/thumb_nimbus.jpg">
+                <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-canvas/90 flex items-center gap-1.5">
+                  <span class="w-1.5 h-1.5 rounded-full bg-yellow" aria-hidden="true"></span>
+                  <span class="font-mono text-mono-xs text-on-surface" data-design-text-token="mono-xs">v2</span>
+                </span>
+                <span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-canvas/90 font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">00:24</span>
+              </div>
+              <div class="flex flex-col gap-0.5">
+                <h3 class="font-body text-body-sm font-semibold text-on-surface truncate" data-design-text-token="body-sm">nimbus_flavor_trio_paid.mp4</h3>
+                <p class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Nimbus Foods · 1d ago</p>
+              </div>
+              <div class="pt-0.5 flex items-center justify-between gap-2">
+                <span class="px-2.5 py-1 rounded-full bg-yellow/15 text-yellow font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">In Review</span>
+                <div class="flex items-center gap-2 min-w-0">
+                  <img src="https://lh3.googleusercontent.com/aida/ALJJyrD8TRJc2CS4fxgsn-k6jnT_pA5cNI8oCjHIDKg5nxL4Ult10mT5IZkSKn6JOHXd2RFqn_YLsziQRNVxfGenhVUnZJm1KkJdVKUkZcmuCUg9VzvJDNOEXM3VghLkVA68ALpyRyFMW2ixAwBWhBlz1KVUSQhrfF_3t5igf900GXCL8EC4ZQK3EI3OpFDFVTezk9SVuBLBH2G1c4BC8xVblenx8ZI6C0II4rVAR5QEPmsPOJrAbw" alt="Sam V." class="w-5 h-5 rounded-full object-cover shrink-0" data-stitch-original-src="cf14c928369f83ce===../../images/avatar_sam.jpg">
+                  <span class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Sam V.</span>
+                </div>
+              </div>
+            </a>
+
+            <!-- Card 9 -->
+            <a href="../deliverable-review/DeliverableReview.html" class="bg-surface border border-border rounded-well p-3 flex flex-col gap-3 hover:border-on-surface-subtle transition-colors">
+              <div class="relative aspect-video rounded-xl overflow-hidden bg-canvas">
+                <img src="placeholder://image" alt="kestrel_interior_detail.mp4 frame" class="w-full h-full object-cover" data-stitch-original-src="d0c596acf3482880===../../images/thumb_kestrel.jpg">
+                <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-canvas/90 flex items-center gap-1.5">
+                  <span class="w-1.5 h-1.5 rounded-full bg-yellow" aria-hidden="true"></span>
+                  <span class="font-mono text-mono-xs text-on-surface" data-design-text-token="mono-xs">v1</span>
+                </span>
+                <span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-canvas/90 font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">00:42</span>
+              </div>
+              <div class="flex flex-col gap-0.5">
+                <h3 class="font-body text-body-sm font-semibold text-on-surface truncate" data-design-text-token="body-sm">kestrel_interior_detail.mp4</h3>
+                <p class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Kestrel Motors · 1d ago</p>
+              </div>
+              <div class="pt-0.5 flex items-center justify-between gap-2">
+                <span class="px-2.5 py-1 rounded-full bg-yellow/15 text-yellow font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">In Review</span>
+                <div class="flex items-center gap-2 min-w-0">
+                  <img src="https://lh3.googleusercontent.com/aida/ALJJyrBN26c-DNWsxAYVFekQe86l1LClAYU3PLb39eCrE6q86YEdZ99AW0_rmwWjLBWuOQZUaqjW3ZJGixwK_2jCwqOaxl0JuAMbZnGoc9UouQsH1hkZ1ITAU9z81rvPtsyIK6Nf2JgqHR1EuB6Namx6_jkXTl0SoIH8WxvBrUEM-7Jh0evAG285NwCjrcePBNioLEkaRXwMd06xjgwl9WLNapRsSR4c-KDEoQOnI49-gM5Q_MGgcuwZKQ" alt="Devon C." class="w-5 h-5 rounded-full object-cover shrink-0" data-stitch-original-src="a9c11291e6410235===../../images/avatar_devon.jpg">
+                  <span class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Devon C.</span>
+                </div>
+              </div>
+            </a>
+
+          </div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+
+</body></html>

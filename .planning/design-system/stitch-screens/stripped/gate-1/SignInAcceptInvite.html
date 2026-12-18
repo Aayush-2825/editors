@@ -1,0 +1,329 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Codec Studio — Sign In &amp; Accept Invitation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="c1247b590f4ef4b7===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#050505',
+        'lane': '#0C0C0E',
+        'surface': '#111113',
+        'on-surface': '#FFFFFF',
+        'on-surface-muted': '#A1A1AA',
+        'on-surface-subtle': '#8E8E98',
+        'nav-pill': '#161619',
+        'control': '#18181C',
+        'well': '#1A1A1E',
+        'tile-low': '#1D1D22',
+        'border': '#1F1F24',
+        'primary': '#FFFFFF',
+        'on-primary': '#050505',
+        'vermilion': '#FA4A1D',
+        'yellow': '#FFD12E',
+        'mint': '#4ADE80',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'tile': '8px',
+        'well': '16px',
+        'bento': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'rail-gap': '10px',
+        'card-gap': '16px',
+        'outer-pad': '20px',
+        'card-pad': '24px',
+        'rail-w': '64px',
+        'topbar-h': '52px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'kpi': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'well': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'kpi-lg': ['40px', { lineHeight: '44px', letterSpacing: '-0.03em', fontWeight: '500' }],
+        'kpi-lg-mobile': ['32px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'well-num': ['20px', { lineHeight: '24px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'mono-xs': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <style>
+    [hidden] { display: none !important; }
+    body {
+      background-color: #09090B;
+      color: #FFFFFF;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .auth-card-title {
+      font-size: 22px;
+      line-height: 1.25;
+      letter-spacing: -0.01em;
+      font-weight: 700;
+    }
+    .bd-crisp {
+      border-color: #6B6B75;
+    }
+    .fg-marketing {
+      color: #F4F4F5;
+    }
+    .fill-info-solid {
+      background-color: #60A5FA;
+    }
+    .fill-purple-soft {
+      background-color: rgba(192, 132, 252, 0.14);
+    }
+    .fg-purple-soft {
+      color: #C084FC;
+    }
+    .dot-purple-soft {
+      background-color: #C084FC;
+    }
+    .fill-version-active {
+      background-color: #26262C;
+    }
+    .auth-input:focus {
+      outline: none;
+      border-color: #FFFFFF;
+      box-shadow: none;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-6">
+
+  <!-- TWO SIDE-BY-SIDE DESKTOP AUTH SCREENS (680x820 each, 24px gap) -->
+  <main class="flex items-center justify-center gap-6">
+
+    <!-- LEFT FRAME — SIGN IN ("/login") -->
+    <section class="w-[680px] h-[820px] rounded-bento bg-canvas border border-border overflow-hidden flex flex-col shrink-0">
+      <!-- Minimal 52px top bar -->
+      <header class="h-topbar-h px-6 border-b border-border flex items-center justify-between shrink-0">
+        <a href="../codec-marketing/CodecStudioLanding.html" class="flex items-center gap-2 shrink-0">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke="#FFFFFF" stroke-width="2"></rect>
+            <path d="M9.5 8.5L16 12L9.5 15.5V8.5Z" fill="#FFFFFF"></path>
+          </svg>
+          <span class="font-headline text-headline-sm text-on-surface tracking-tight" data-design-text-token="headline-sm">Codec Studio</span>
+        </a>
+        <a href="../codec-signup/CodecStudioSignup.html" class="font-label text-label-md text-on-surface-muted hover:text-on-surface transition-colors" data-design-text-token="label-md">Start your studio</a>
+      </header>
+
+      <!-- Centered Bento Card + Micro-line -->
+      <div class="flex-1 px-6 flex flex-col items-center justify-center gap-4">
+        <div class="w-full max-w-[420px] bg-surface border border-border rounded-bento p-8 flex flex-col gap-5">
+          <div class="flex flex-col gap-1.5">
+            <h1 class="auth-card-title font-headline text-on-surface">Sign in to Codec Studio</h1>
+            <p class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">
+              Sign in to your studio workspace.
+            </p>
+          </div>
+
+          <!-- Secondary OAuth button -->
+          <button type="button" class="w-full h-11 rounded-full bg-control border bd-crisp fg-marketing font-label text-label-md flex items-center justify-center gap-2.5 hover:bg-well transition-colors" data-design-text-token="label-md">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M21.8 12.23c0-.72-.06-1.41-.18-2.07H12v3.92h5.5a4.7 4.7 0 0 1-2.04 3.08v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.49Z" fill="#F4F4F5"></path>
+              <path d="M12 22c2.75 0 5.06-.91 6.75-2.48l-3.3-2.56c-.91.61-2.08.97-3.45.97-2.65 0-4.9-1.79-5.7-4.2H2.89v2.64A10 10 0 0 0 12 22Z" fill="#A1A1AA"></path>
+              <path d="M6.3 13.73A6 6 0 0 1 5.98 12c0-.6.11-1.18.32-1.73V7.63H2.89A10 10 0 0 0 2 12c0 1.61.39 3.14 1.09 4.37l3.21-2.64Z" fill="#8E8E98"></path>
+              <path d="M12 6.07c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 3.04 14.74 2 12 2a10 10 0 0 0-9.11 5.63l3.41 2.64c.8-2.41 3.05-4.2 5.7-4.2Z" fill="#FFFFFF"></path>
+            </svg>
+            <span>Continue with Google</span>
+          </button>
+
+          <!-- Divider -->
+          <div class="flex items-center gap-3">
+            <div class="flex-1 h-px bg-border"></div>
+            <span class="font-label text-label-sm text-on-surface-subtle" data-design-text-token="label-sm">or</span>
+            <div class="flex-1 h-px bg-border"></div>
+          </div>
+
+          <!-- Form -->
+          <form class="flex flex-col gap-4" onsubmit="return false;">
+            <div class="flex flex-col gap-1.5">
+              <label for="login-email" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Work email</label>
+              <input id="login-email" type="email" value="alex@starship.co" class="auth-input w-full h-11 px-3.5 rounded-tile bg-control border bd-crisp font-body text-body-md text-on-surface">
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <div class="flex items-center justify-between">
+                <label for="login-password" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Password</label>
+                <a href="#forgot" class="font-label text-label-sm text-on-surface-subtle hover:text-on-surface transition-colors" data-design-text-token="label-sm">Forgot password?</a>
+              </div>
+              <div class="relative">
+                <input id="login-password" type="password" value="••••••••••••" class="auth-input w-full h-11 pl-3.5 pr-10 rounded-tile bg-control border bd-crisp font-body text-body-md text-on-surface">
+                <button type="button" data-toggle-pw="login-password" aria-label="Show or hide password" class="absolute inset-y-0 right-0 px-3 flex items-center text-on-surface-muted hover:text-on-surface">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <button type="submit" class="mt-1 w-full h-11 rounded-full bg-primary text-on-primary font-label text-label-md hover:opacity-90 transition-opacity" data-design-text-token="label-md">
+              Sign in
+            </button>
+          </form>
+
+          <a href="#magic-link" class="text-center font-label text-label-sm text-on-surface-muted hover:text-on-surface transition-colors" data-design-text-token="label-sm">
+            Use an email sign-in link instead
+          </a>
+        </div>
+
+        <p class="font-body text-label-sm text-on-surface-subtle text-center" data-design-text-token="label-sm">
+          Need help? Contact support
+        </p>
+      </div>
+    </section>
+
+    <!-- RIGHT FRAME — ACCEPT INVITATION ("/invite") -->
+    <section class="w-[680px] h-[820px] rounded-bento bg-canvas border border-border overflow-hidden flex flex-col shrink-0">
+      <!-- Minimal 52px top bar -->
+      <header class="h-topbar-h px-6 border-b border-border flex items-center justify-between shrink-0">
+        <a href="../codec-marketing/CodecStudioLanding.html" class="flex items-center gap-2 shrink-0">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke="#FFFFFF" stroke-width="2"></rect>
+            <path d="M9.5 8.5L16 12L9.5 15.5V8.5Z" fill="#FFFFFF"></path>
+          </svg>
+          <span class="font-headline text-headline-sm text-on-surface tracking-tight" data-design-text-token="headline-sm">Codec Studio</span>
+        </a>
+        <a href="#login" class="font-label text-label-sm text-on-surface-muted hover:text-on-surface transition-colors" data-design-text-token="label-sm">Already have an account? Sign in</a>
+      </header>
+
+      <!-- Centered Bento Card + Micro-line -->
+      <div class="flex-1 px-6 flex flex-col items-center justify-center gap-3">
+        <div class="w-full max-w-[440px] bg-surface border border-border rounded-bento p-7 flex flex-col gap-4">
+
+          <!-- Top Invitation Origin Well (#18181C fill, 16px radius, 16px padding, zero nested borders) -->
+          <div class="rounded-well bg-control p-4 flex flex-col gap-3">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-full fill-version-active text-on-surface font-headline text-headline-sm flex items-center justify-center shrink-0" data-design-text-token="headline-sm">
+                S
+              </div>
+              <div class="flex flex-col min-w-0">
+                <span class="font-headline text-headline-sm text-on-surface truncate" data-design-text-token="headline-sm">Starship Studio</span>
+                <span class="font-body text-label-sm text-on-surface-subtle truncate" data-design-text-token="label-sm">Invited by Alex Rivera · expires in 5 days</span>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full fill-purple-soft fg-purple-soft font-label text-label-sm" data-design-text-token="label-sm">
+                <span class="w-1.5 h-1.5 rounded-full dot-purple-soft" aria-hidden="true"></span>
+                Editor
+              </span>
+              <span class="px-2.5 py-0.5 rounded-full bg-well font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">
+                Access: Spring Launch
+              </span>
+            </div>
+          </div>
+
+          <h2 class="auth-card-title font-headline text-on-surface">Finish setting up your account</h2>
+
+          <form class="flex flex-col gap-3.5" onsubmit="return false;">
+            <!-- Locked email field -->
+            <div class="h-11 px-3.5 rounded-tile bg-lane border border-border flex items-center justify-between gap-2">
+              <span class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">arjun@studio.co</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8E8E98" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+              </svg>
+            </div>
+
+            <!-- Full name -->
+            <div class="flex flex-col gap-1">
+              <label for="invite-name" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Full name</label>
+              <input id="invite-name" type="text" value="Arjun Mehta" class="auth-input w-full h-11 px-3.5 rounded-tile bg-control border bd-crisp font-body text-body-md text-on-surface">
+            </div>
+
+            <!-- Create password + 3-segment strength bar -->
+            <div class="flex flex-col gap-1.5">
+              <label for="invite-password" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Create password</label>
+              <div class="relative">
+                <input id="invite-password" type="password" value="••••••••••" class="auth-input w-full h-11 pl-3.5 pr-10 rounded-tile bg-control border bd-crisp font-body text-body-md text-on-surface">
+                <button type="button" data-toggle-pw="invite-password" aria-label="Show or hide password" class="absolute inset-y-0 right-0 px-3 flex items-center text-on-surface-muted hover:text-on-surface">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
+              </div>
+              <div class="grid grid-cols-3 gap-1.5 pt-0.5">
+                <div class="h-1 rounded-full fill-info-solid"></div>
+                <div class="h-1 rounded-full fill-info-solid"></div>
+                <div class="h-1 rounded-full bg-border"></div>
+              </div>
+              <span class="font-body text-label-sm text-on-surface-subtle" data-design-text-token="label-sm">At least 8 characters</span>
+            </div>
+
+            <!-- Compact secondary option -->
+            <button type="button" class="w-full h-10 rounded-full bg-control border bd-crisp fg-marketing font-label text-label-sm flex items-center justify-center gap-2 hover:bg-well transition-colors" data-design-text-token="label-sm">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M21.8 12.23c0-.72-.06-1.41-.18-2.07H12v3.92h5.5a4.7 4.7 0 0 1-2.04 3.08v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.49Z" fill="#F4F4F5"></path>
+                <path d="M12 22c2.75 0 5.06-.91 6.75-2.48l-3.3-2.56c-.91.61-2.08.97-3.45.97-2.65 0-4.9-1.79-5.7-4.2H2.89v2.64A10 10 0 0 0 12 22Z" fill="#A1A1AA"></path>
+                <path d="M6.3 13.73A6 6 0 0 1 5.98 12c0-.6.11-1.18.32-1.73V7.63H2.89A10 10 0 0 0 2 12c0 1.61.39 3.14 1.09 4.37l3.21-2.64Z" fill="#8E8E98"></path>
+                <path d="M12 6.07c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 3.04 14.74 2 12 2a10 10 0 0 0-9.11 5.63l3.41 2.64c.8-2.41 3.05-4.2 5.7-4.2Z" fill="#FFFFFF"></path>
+              </svg>
+              <span>Accept with Google (arjun@studio.co)</span>
+            </button>
+
+            <!-- ONE full-width solid pure-white primary pill CTA -->
+            <button type="submit" class="w-full h-11 rounded-full bg-primary text-on-primary font-label text-label-md hover:opacity-90 transition-opacity" data-design-text-token="label-md">
+              Accept &amp; join Starship Studio
+            </button>
+          </form>
+        </div>
+
+        <p class="font-body text-label-sm text-on-surface-subtle text-center" data-design-text-token="label-sm">
+          By joining, you agree to Terms &amp; Privacy.
+        </p>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    document.querySelectorAll('[data-toggle-pw]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const input = document.getElementById(btn.getAttribute('data-toggle-pw'));
+        if (input) {
+          input.type = input.type === 'password' ? 'text' : 'password';
+        }
+      });
+    });
+  </script>
+
+
+</body></html>

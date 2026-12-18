@@ -1,0 +1,520 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mobile Web App Showcase — Starship Studio</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="c1247b590f4ef4b7===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#050505',
+        'lane': '#0C0C0E',
+        'surface': '#111113',
+        'on-surface': '#FFFFFF',
+        'on-surface-muted': '#A1A1AA',
+        'on-surface-subtle': '#8E8E98',
+        'nav-pill': '#161619',
+        'control': '#18181C',
+        'well': '#1A1A1E',
+        'tile-low': '#1D1D22',
+        'border': '#1F1F24',
+        'primary': '#FFFFFF',
+        'on-primary': '#050505',
+        'vermilion': '#FA4A1D',
+        'yellow': '#FFD12E',
+        'mint': '#4ADE80',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'tile': '8px',
+        'well': '16px',
+        'bento': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'rail-gap': '10px',
+        'card-gap': '16px',
+        'outer-pad': '20px',
+        'card-pad': '24px',
+        'rail-w': '64px',
+        'topbar-h': '52px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'kpi': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'well': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'kpi-lg': ['40px', { lineHeight: '44px', letterSpacing: '-0.03em', fontWeight: '500' }],
+        'kpi-lg-mobile': ['32px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'well-num': ['20px', { lineHeight: '24px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'mono-xs': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    .hatch-track {
+      background-color: #1A1A1E;
+      background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(255, 255, 255, 0.06),
+        rgba(255, 255, 255, 0.06) 4px,
+        transparent 4px,
+        transparent 8px
+      );
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="text-on-surface font-body antialiased selection:bg-primary selection:text-on-primary" style="background-color: #09090B;">
+  <main class="min-w-[1600px] min-h-[900px] w-full h-screen flex items-center justify-center p-10 overflow-x-auto" style="background-color: #09090B;">
+    <div class="flex items-center justify-center gap-6">
+
+      <!-- ========================================================= -->
+      <!-- PHONE 1 — OWNER HOME                                      -->
+      <!-- ========================================================= -->
+      <section aria-label="Phone 1: Owner Home" class="w-[360px] h-[780px] shrink-0 rounded-3xl bg-canvas border border-border p-3.5 flex flex-col justify-between gap-2.5 overflow-hidden shadow-2xl">
+        <div class="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
+          <!-- Compact 48px Top Header -->
+          <header class="h-12 shrink-0 flex items-center justify-between px-1">
+            <div class="flex items-center gap-2 min-w-0">
+              <div class="w-7 h-7 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0">
+                <svg width="13" height="13" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                  <path d="M9 1.5L16 5.5V12.5L9 16.5L2 12.5V5.5L9 1.5Z" stroke="#050505" stroke-width="2.2" stroke-linejoin="round"></path>
+                  <circle cx="9" cy="9" r="2.2" fill="#050505"></circle>
+                </svg>
+              </div>
+              <h2 class="font-headline text-headline-sm text-on-surface truncate" data-design-text-token="headline-sm">Starship Studio</h2>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" aria-label="Search" class="w-9 h-9 rounded-full bg-control border border-border text-on-surface-muted flex items-center justify-center">
+                <span class="material-symbols-outlined text-base" aria-hidden="true">search</span>
+              </button>
+              <button type="button" aria-label="Notifications" class="relative w-9 h-9 rounded-full bg-control border border-border text-on-surface-muted flex items-center justify-center">
+                <span class="material-symbols-outlined text-base" aria-hidden="true">notifications</span>
+                <span class="w-2 h-2 rounded-full bg-vermilion absolute top-2 right-2" aria-hidden="true"></span>
+              </button>
+            </div>
+          </header>
+
+          <!-- P1 Hero Card (Full-bleed Signal Vermilion #FA4A1D, crisp white text) -->
+          <div class="bg-vermilion rounded-2xl p-3.5 flex flex-col gap-2 shrink-0">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-headline text-[20px] leading-tight font-bold text-on-surface">Needs action · 3 urgent</span>
+              <span class="material-symbols-outlined text-lg text-on-surface" aria-hidden="true">bolt</span>
+            </div>
+
+            <div class="bg-canvas/90 rounded-well px-3 py-2 flex items-center justify-between gap-2">
+              <span class="font-body text-body-sm font-medium text-on-surface truncate tabular-nums">Payout · Raman · $420</span>
+              <button type="button" class="px-3 py-1 rounded-full bg-primary text-on-primary font-label text-label-sm shrink-0 whitespace-nowrap" data-design-text-token="label-sm">Review</button>
+            </div>
+
+            <div class="bg-canvas/90 rounded-well px-3 py-2 flex items-center justify-between gap-2">
+              <span class="font-body text-body-sm font-medium text-on-surface truncate tabular-nums">Overdue · Nimbus v2 · 1d late</span>
+              <button type="button" class="px-3 py-1 rounded-full bg-canvas border border-border text-on-surface font-label text-label-sm shrink-0 whitespace-nowrap" data-design-text-token="label-sm">Open</button>
+            </div>
+          </div>
+
+          <!-- 2-up Small KPI Tiles Side-by-Side -->
+          <div class="grid grid-cols-2 gap-2.5 shrink-0">
+            <div class="bg-surface border border-border rounded-2xl p-3 flex items-center gap-2.5">
+              <span class="w-1 h-9 rounded-full bg-vermilion shrink-0" aria-hidden="true"></span>
+              <div class="flex flex-col min-w-0">
+                <span class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">Overdue</span>
+                <span class="font-headline text-headline-sm text-on-surface tabular-nums" data-design-text-token="headline-sm">3</span>
+              </div>
+            </div>
+            <div class="bg-surface border border-border rounded-2xl p-3 flex items-center gap-2.5">
+              <span class="w-1 h-9 rounded-full bg-yellow shrink-0" aria-hidden="true"></span>
+              <div class="flex flex-col min-w-0">
+                <span class="font-label text-label-sm text-on-surface-muted truncate" data-design-text-token="label-sm">In Review</span>
+                <span class="font-headline text-headline-sm text-on-surface tabular-nums" data-design-text-token="headline-sm">7</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Compact Waiting on Review Card -->
+          <div class="flex-1 min-h-0 bg-surface border border-border rounded-2xl p-3.5 flex flex-col gap-2.5 overflow-hidden">
+            <div class="flex items-center justify-between">
+              <h3 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Waiting on Review</h3>
+              <span class="font-label text-label-sm text-on-surface-subtle tabular-nums" data-design-text-token="label-sm">2 cuts</span>
+            </div>
+
+            <div class="flex flex-col gap-2">
+              <div class="bg-well rounded-well p-2 flex items-center gap-2.5">
+                <img src="placeholder://image" alt="Nimbus Hero 30s" class="w-16 aspect-video rounded-lg object-cover shrink-0" data-stitch-original-src="0815677843b4fba3===../../images/thumb_nimbus.jpg">
+                <div class="flex-1 min-w-0 flex flex-col gap-1">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="font-label text-label-md text-on-surface truncate" data-design-text-token="label-md">Nimbus Hero 30s</span>
+                    <span class="px-1.5 py-0.5 rounded bg-canvas font-mono text-mono-xs text-on-surface-muted shrink-0" data-design-text-token="mono-xs">v2</span>
+                  </div>
+                  <span class="self-start px-2 py-0.5 rounded-full bg-yellow text-on-primary font-label text-label-sm inline-flex items-center gap-1" data-design-text-token="label-sm">
+                    <span class="w-1.5 h-1.5 rounded-full bg-on-primary" aria-hidden="true"></span>
+                    <span>In Review</span>
+                  </span>
+                </div>
+              </div>
+
+              <div class="bg-well rounded-well p-2 flex items-center gap-2.5">
+                <img src="placeholder://image" alt="Kestrel Coupe" class="w-16 aspect-video rounded-lg object-cover shrink-0" data-stitch-original-src="d0c596acf3482880===../../images/thumb_kestrel.jpg">
+                <div class="flex-1 min-w-0 flex flex-col gap-1">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="font-label text-label-md text-on-surface truncate" data-design-text-token="label-md">Kestrel Coupe</span>
+                    <span class="px-1.5 py-0.5 rounded bg-canvas font-mono text-mono-xs text-on-surface-muted shrink-0" data-design-text-token="mono-xs">v2</span>
+                  </div>
+                  <span class="self-start px-2 py-0.5 rounded-full bg-yellow text-on-primary font-label text-label-sm inline-flex items-center gap-1" data-design-text-token="label-sm">
+                    <span class="w-1.5 h-1.5 rounded-full bg-on-primary" aria-hidden="true"></span>
+                    <span>In Review</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Floating Dark Rounded-Full Bottom Nav Bar (Home active) -->
+        <nav aria-label="Phone 1 navigation" class="h-12 px-2 rounded-full bg-nav-pill border border-border flex items-center justify-between shrink-0">
+          <button type="button" aria-label="Home" aria-current="page" class="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">home</span>
+          </button>
+          <button type="button" aria-label="Inbox" class="relative w-9 h-9 rounded-full text-on-surface-muted flex items-center justify-center">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">inbox</span>
+            <span class="w-1.5 h-1.5 rounded-full bg-vermilion absolute top-2 right-2" aria-hidden="true"></span>
+          </button>
+          <button type="button" aria-label="Projects" class="w-9 h-9 rounded-full text-on-surface-muted flex items-center justify-center">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">movie</span>
+          </button>
+          <button type="button" aria-label="Payouts" class="w-9 h-9 rounded-full text-on-surface-muted flex items-center justify-center">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">payments</span>
+          </button>
+          <button type="button" aria-label="More" class="w-9 h-9 rounded-full text-on-surface-muted flex items-center justify-center">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">more_horiz</span>
+          </button>
+        </nav>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- PHONE 2 — DELIVERABLE VIDEO REVIEW                        -->
+      <!-- ========================================================= -->
+      <section aria-label="Phone 2: Deliverable Video Review" class="w-[360px] h-[780px] shrink-0 rounded-3xl bg-canvas border border-border p-3.5 flex flex-col justify-between gap-2.5 overflow-hidden shadow-2xl">
+        <div class="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
+          <!-- Compact 48px Top Header -->
+          <header class="h-12 shrink-0 flex items-center justify-between gap-2 px-0.5">
+            <div class="flex items-center gap-2 min-w-0">
+              <button type="button" aria-label="Back" class="w-8 h-8 rounded-full bg-control border border-border text-on-surface-muted flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-base" aria-hidden="true">arrow_back</span>
+              </button>
+              <h2 class="font-headline text-headline-sm text-on-surface truncate" data-design-text-token="headline-sm">Nimbus Hero 30s</h2>
+              <span class="px-2 py-0.5 rounded-full bg-well font-mono text-mono-xs text-on-surface shrink-0" data-design-text-token="mono-xs">v2</span>
+            </div>
+            <button type="button" aria-label="Share" class="w-8 h-8 rounded-full bg-control border border-border text-on-surface-muted flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-base" aria-hidden="true">ios_share</span>
+            </button>
+          </header>
+
+          <!-- Edge-to-edge Neutral 16:9 Video Frame + Compact Scrubber -->
+          <div class="bg-surface border border-border rounded-2xl p-2.5 flex flex-col gap-2 shrink-0">
+            <div class="relative w-full aspect-video rounded-well bg-canvas overflow-hidden">
+              <img src="placeholder://image" alt="Nimbus Hero 30s paused at 00:14" class="w-full h-full object-cover" data-stitch-original-src="0815677843b4fba3===../../images/thumb_nimbus.jpg">
+              <!-- Vermilion Drawn Circle Annotation on Product Highlight -->
+              <svg class="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 320 180" aria-hidden="true">
+                <ellipse cx="176" cy="86" rx="34" ry="22" stroke="#FA4A1D" stroke-width="2.5" fill="none" stroke-linecap="round"></ellipse>
+              </svg>
+              <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-canvas/85 border border-vermilion/60 font-mono text-mono-xs text-on-surface" data-design-text-token="mono-xs">00:14</span>
+            </div>
+
+            <!-- Compact Scrubber Bar -->
+            <div class="flex items-center gap-2 px-0.5">
+              <button type="button" aria-label="Play" class="w-7 h-7 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-base" aria-hidden="true">play_arrow</span>
+              </button>
+              <div class="relative flex-1 h-4 flex items-center">
+                <div class="w-full h-1.5 rounded-full bg-well relative">
+                  <div class="h-full rounded-full bg-primary" style="width: 47%;"></div>
+                  <span class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-yellow ring-2 ring-surface" style="left: 27%;" aria-hidden="true"></span>
+                  <span class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-vermilion ring-2 ring-primary" style="left: 47%;" aria-hidden="true"></span>
+                </div>
+              </div>
+              <span class="font-mono text-mono-xs text-on-surface-muted tabular-nums shrink-0" data-design-text-token="mono-xs">00:14 / 00:30</span>
+            </div>
+          </div>
+
+          <!-- Compact Sticky Decision Bar -->
+          <div class="grid grid-cols-2 gap-2 shrink-0">
+            <button type="button" class="h-9 px-3 rounded-full bg-control border border-border text-on-surface inline-flex items-center justify-center gap-1.5 font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">
+              <span class="w-2 h-2 rounded-full bg-vermilion shrink-0" aria-hidden="true"></span>
+              <span>Request changes</span>
+            </button>
+            <button type="button" class="h-9 px-3 rounded-full bg-primary text-on-primary font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">Approve v2</button>
+          </div>
+
+          <!-- Segmented Pill Strip -->
+          <div class="p-1 rounded-full bg-nav-pill border border-border grid grid-cols-3 gap-1 shrink-0">
+            <span class="py-1 rounded-full bg-primary text-on-primary font-label text-label-sm text-center whitespace-nowrap" data-design-text-token="label-sm">Comments (6)</span>
+            <span class="py-1 rounded-full text-on-surface-muted font-label text-label-sm text-center whitespace-nowrap" data-design-text-token="label-sm">Details</span>
+            <span class="py-1 rounded-full text-on-surface-muted font-label text-label-sm text-center whitespace-nowrap" data-design-text-token="label-sm">Versions</span>
+          </div>
+
+          <!-- 2 Scrollable Timestamped Comment Rows + Compact Bottom Input -->
+          <div class="flex-1 min-h-0 bg-surface border border-border rounded-2xl p-3 flex flex-col justify-between gap-2 overflow-hidden">
+            <div class="flex flex-col gap-2 overflow-y-auto">
+              <div class="bg-well rounded-well p-2.5 flex flex-col gap-1">
+                <div class="flex items-center gap-1.5">
+                  <span class="w-1.5 h-1.5 rounded-full bg-vermilion shrink-0" aria-hidden="true"></span>
+                  <span class="font-mono text-mono-xs text-on-surface" data-design-text-token="mono-xs">00:14</span>
+                  <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">· Raman</span>
+                </div>
+                <p class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Highlight clipping — -4 IRE</p>
+              </div>
+
+              <div class="px-1 flex flex-col gap-0.5">
+                <div class="flex items-center gap-1.5">
+                  <span class="w-1.5 h-1.5 rounded-full bg-yellow shrink-0" aria-hidden="true"></span>
+                  <span class="font-mono text-mono-xs text-on-surface" data-design-text-token="mono-xs">00:08</span>
+                  <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">· Elena</span>
+                </div>
+                <p class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Hold intro 8f</p>
+              </div>
+            </div>
+
+            <!-- Compact Bottom Comment Input -->
+            <div class="h-9 px-3 rounded-full bg-well flex items-center justify-between gap-2 shrink-0">
+              <span class="font-mono text-mono-xs text-on-surface-subtle truncate" data-design-text-token="mono-xs">@ 00:14 · Add note...</span>
+              <button type="button" aria-label="Send comment" class="w-6 h-6 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-sm" aria-hidden="true">arrow_upward</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Floating Dark Rounded-Full Bottom Nav Bar (Projects active) -->
+        <nav aria-label="Phone 2 navigation" class="h-12 px-2 rounded-full bg-nav-pill border border-border flex items-center justify-between shrink-0">
+          <button type="button" aria-label="Home" class="w-9 h-9 rounded-full text-on-surface-muted flex items-center justify-center">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">home</span>
+          </button>
+          <button type="button" aria-label="Inbox" class="relative w-9 h-9 rounded-full text-on-surface-muted flex items-center justify-center">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">inbox</span>
+            <span class="w-1.5 h-1.5 rounded-full bg-vermilion absolute top-2 right-2" aria-hidden="true"></span>
+          </button>
+          <button type="button" aria-label="Projects" aria-current="page" class="w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">movie</span>
+          </button>
+          <button type="button" aria-label="Payouts" class="w-9 h-9 rounded-full text-on-surface-muted flex items-center justify-center">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">payments</span>
+          </button>
+          <button type="button" aria-label="More" class="w-9 h-9 rounded-full text-on-surface-muted flex items-center justify-center">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">more_horiz</span>
+          </button>
+        </nav>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- PHONE 3 — PROJECT CHAT & INBOX                            -->
+      <!-- ========================================================= -->
+      <section aria-label="Phone 3: Project Chat and Inbox" class="w-[360px] h-[780px] shrink-0 rounded-3xl bg-canvas border border-border p-3.5 flex flex-col justify-between gap-2.5 overflow-hidden shadow-2xl">
+        <div class="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
+          <!-- Compact 48px Top Header -->
+          <header class="h-12 shrink-0 flex items-center justify-between gap-2 px-0.5">
+            <div class="flex items-center gap-2 min-w-0">
+              <button type="button" aria-label="Back" class="w-8 h-8 rounded-full bg-control border border-border text-on-surface-muted flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-base" aria-hidden="true">arrow_back</span>
+              </button>
+              <h2 class="font-headline text-headline-sm text-on-surface truncate" data-design-text-token="headline-sm">#spring-launch</h2>
+            </div>
+            <span class="px-2.5 py-1 rounded-full bg-well text-on-surface-muted font-label text-label-sm shrink-0 whitespace-nowrap" data-design-text-token="label-sm">Nimbus Foods</span>
+          </header>
+
+          <!-- Clean Message Stream -->
+          <div class="flex-1 min-h-0 bg-surface border border-border rounded-2xl p-3.5 flex flex-col justify-between gap-3 overflow-hidden">
+            <div class="flex flex-col gap-4 overflow-y-auto">
+              <!-- Message 1: Elena M. -->
+              <div class="flex items-start gap-2.5">
+                <img src="placeholder://image" alt="Elena M." class="w-7 h-7 rounded-full object-cover shrink-0 mt-0.5" data-stitch-original-src="6f9fa4b0c5910365===../../images/avatar_elena.jpg">
+                <div class="flex-1 min-w-0 flex flex-col gap-2">
+                  <div class="flex items-baseline gap-2">
+                    <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">Elena M.</span>
+                    <span class="font-label text-label-sm text-on-surface-subtle tabular-nums" data-design-text-token="label-sm">2:14 PM</span>
+                  </div>
+                  <p class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Uploaded pacing fix — check whip pan?</p>
+
+                  <!-- Compact Embedded Video Timestamp Card -->
+                  <div class="bg-well rounded-well p-2.5 flex flex-col gap-2">
+                    <div class="flex items-center gap-2.5">
+                      <img src="placeholder://image" alt="Nimbus Hero 30s" class="w-16 aspect-video rounded-lg object-cover shrink-0" data-stitch-original-src="0815677843b4fba3===../../images/thumb_nimbus.jpg">
+                      <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+                        <span class="font-label text-label-sm text-on-surface truncate" data-design-text-token="label-sm">Nimbus Hero 30s</span>
+                        <span class="font-mono text-mono-xs text-on-surface-muted" data-design-text-token="mono-xs">v2 @ 00:14</span>
+                      </div>
+                    </div>
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="px-2 py-0.5 rounded-full bg-yellow text-on-primary font-label text-label-sm inline-flex items-center gap-1" data-design-text-token="label-sm">
+                        <span class="w-1.5 h-1.5 rounded-full bg-on-primary" aria-hidden="true"></span>
+                        <span>In Review</span>
+                      </span>
+                      <button type="button" class="px-2.5 py-0.5 rounded-full bg-primary text-on-primary font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">Jump ↗</button>
+                    </div>
+                  </div>
+
+                  <!-- Reactions -->
+                  <div class="flex items-center gap-1.5">
+                    <span class="px-2 py-0.5 rounded-full bg-well font-label text-label-sm text-on-surface tabular-nums" data-design-text-token="label-sm">🔥 3</span>
+                    <span class="px-2 py-0.5 rounded-full bg-well font-label text-label-sm text-on-surface tabular-nums" data-design-text-token="label-sm">✅ 2</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Message 2: Priya N. -->
+              <div class="flex items-start gap-2.5">
+                <img src="placeholder://image" alt="Priya N." class="w-7 h-7 rounded-full object-cover shrink-0 mt-0.5" data-stitch-original-src="632c96ad98761392===../../images/avatar_priya.jpg">
+                <div class="flex-1 min-w-0 flex flex-col gap-1.5">
+                  <div class="flex items-baseline gap-2">
+                    <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">Priya N.</span>
+                    <span class="font-label text-label-sm text-on-surface-subtle tabular-nums" data-design-text-token="label-sm">2:18 PM</span>
+                  </div>
+                  <p class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Locked VO to script:</p>
+                  <span class="self-start px-2.5 py-1 rounded-full bg-well text-on-surface font-label text-label-sm inline-flex items-center gap-1.5" data-design-text-token="label-sm">
+                    <span class="w-1.5 h-1.5 rounded-full bg-mint shrink-0" aria-hidden="true"></span>
+                    <span>Script · Scene 01 Hook · Approved</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Pinned Bottom Message Input -->
+            <div class="h-10 px-3 rounded-full bg-well flex items-center justify-between gap-2 shrink-0">
+              <span class="font-body text-body-sm text-on-surface-subtle truncate" data-design-text-token="body-sm">Message #spring-launch...</span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" aria-label="Attach file" class="w-7 h-7 rounded-full text-on-surface-muted flex items-center justify-center">
+                  <span class="material-symbols-outlined text-base" aria-hidden="true">attach_file</span>
+                </button>
+                <button type="button" aria-label="Send message" class="w-7 h-7 rounded-full bg-primary text-on-primary flex items-center justify-center">
+                  <span class="material-symbols-outlined text-base" aria-hidden="true">arrow_upward</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Floating Dark Rounded-Full Bottom Nav Bar (Inbox active) -->
+        <nav aria-label="Phone 3 navigation" class="h-12 px-2 rounded-full bg-nav-pill border border-border flex items-center justify-between shrink-0">
+          <button type="button" aria-label="Home" class="w-9 h-9 rounded-full text-on-surface-muted flex items-center justify-center">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">home</span>
+          </button>
+          <button type="button" aria-label="Inbox" aria-current="page" class="relative w-9 h-9 rounded-full bg-primary text-on-primary flex items-center justify-center">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">inbox</span>
+          </button>
+          <button type="button" aria-label="Projects" class="w-9 h-9 rounded-full text-on-surface-muted flex items-center justify-center">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">movie</span>
+          </button>
+          <button type="button" aria-label="Payouts" class="w-9 h-9 rounded-full text-on-surface-muted flex items-center justify-center">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">payments</span>
+          </button>
+          <button type="button" aria-label="More" class="w-9 h-9 rounded-full text-on-surface-muted flex items-center justify-center">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">more_horiz</span>
+          </button>
+        </nav>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- PHONE 4 — CLIENT REVIEW PORTAL (Zero-chrome external view) -->
+      <!-- ========================================================= -->
+      <section aria-label="Phone 4: Client Review Portal" class="w-[360px] h-[780px] shrink-0 rounded-3xl bg-canvas border border-border p-3.5 flex flex-col gap-3 overflow-hidden shadow-2xl">
+        <!-- Minimal 48px Top Header ONLY (NO bottom nav bar) -->
+        <header class="h-12 shrink-0 flex items-center justify-between px-1">
+          <div class="flex items-center gap-2">
+            <div class="w-7 h-7 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0">
+              <svg width="13" height="13" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M9 1.5L16 5.5V12.5L9 16.5L2 12.5V5.5L9 1.5Z" stroke="#050505" stroke-width="2.2" stroke-linejoin="round"></path>
+                <circle cx="9" cy="9" r="2.2" fill="#050505"></circle>
+              </svg>
+            </div>
+            <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Starship Studio</span>
+          </div>
+          <div class="w-8 h-8 rounded-full bg-well border border-border text-on-surface font-label text-label-sm flex items-center justify-center shrink-0" data-design-text-token="label-sm">M</div>
+        </header>
+
+        <h2 class="font-headline text-[22px] leading-tight font-bold text-on-surface px-1 shrink-0">Ready for your review</h2>
+
+        <!-- Featured Bento Card (#111113, 20px radius) -->
+        <div class="bg-surface border border-border rounded-2xl p-3.5 flex flex-col gap-3 shrink-0">
+          <div class="relative w-full aspect-video rounded-well bg-canvas overflow-hidden">
+            <img src="placeholder://image" alt="Hero Ad — 30s Cut" class="w-full h-full object-cover" data-stitch-original-src="0815677843b4fba3===../../images/thumb_nimbus.jpg">
+            <div class="absolute inset-0 flex items-center justify-center">
+              <div class="w-11 h-11 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg">
+                <span class="material-symbols-outlined text-2xl" aria-hidden="true">play_arrow</span>
+              </div>
+            </div>
+            <span class="absolute top-2 left-2 px-2 py-0.5 rounded bg-canvas/90 font-mono text-mono-xs text-on-surface" data-design-text-token="mono-xs">v2</span>
+            <span class="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-canvas/90 font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">00:30</span>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Spring Launch</span>
+            <h3 class="font-headline text-[18px] leading-tight font-bold text-on-surface">Hero Ad — 30s Cut</h3>
+            <span class="self-start px-2.5 py-0.5 rounded-full bg-yellow text-on-primary font-label text-label-sm inline-flex items-center gap-1.5" data-design-text-token="label-sm">
+              <span class="w-1.5 h-1.5 rounded-full bg-on-primary shrink-0" aria-hidden="true"></span>
+              <span>Waiting for approval · Due tomorrow</span>
+            </span>
+          </div>
+
+          <button type="button" class="w-full h-10 rounded-full bg-primary text-on-primary font-label text-label-md transition-opacity hover:opacity-90" data-design-text-token="label-md">Watch &amp; Review</button>
+        </div>
+
+        <!-- Compact Project Progress Card -->
+        <div class="bg-surface border border-border rounded-2xl p-3.5 flex flex-col gap-2.5 shrink-0">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Project Progress</span>
+            <span class="font-label text-label-sm text-mint tabular-nums" data-design-text-token="label-sm">75%</span>
+          </div>
+          <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Spring Launch · 3 of 4 cuts approved</span>
+          <div class="w-full h-3 rounded-full hatch-track overflow-hidden">
+            <div class="h-full rounded-full bg-mint" style="width: 75%;"></div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+
+</body></html>

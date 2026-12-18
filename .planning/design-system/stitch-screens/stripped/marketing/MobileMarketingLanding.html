@@ -1,0 +1,545 @@
+<!DOCTYPE html><html lang="en" class="dark scroll-smooth"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Codec Studio — Mobile</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="c1247b590f4ef4b7===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#050505',
+        'lane': '#0C0C0E',
+        'surface': '#111113',
+        'on-surface': '#FFFFFF',
+        'on-surface-muted': '#A1A1AA',
+        'on-surface-subtle': '#8E8E98',
+        'nav-pill': '#161619',
+        'control': '#18181C',
+        'well': '#1A1A1E',
+        'tile-low': '#1D1D22',
+        'border': '#1F1F24',
+        'primary': '#FFFFFF',
+        'on-primary': '#050505',
+        'vermilion': '#FA4A1D',
+        'yellow': '#FFD12E',
+        'mint': '#4ADE80',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'tile': '8px',
+        'well': '16px',
+        'bento': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'rail-gap': '10px',
+        'card-gap': '16px',
+        'outer-pad': '20px',
+        'card-pad': '24px',
+        'rail-w': '64px',
+        'topbar-h': '52px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'kpi': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'well': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'kpi-lg': ['40px', { lineHeight: '44px', letterSpacing: '-0.03em', fontWeight: '500' }],
+        'kpi-lg-mobile': ['32px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'well-num': ['20px', { lineHeight: '24px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'mono-xs': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <style>
+    [hidden] { display: none !important; }
+    body {
+      background-color: #050505;
+      color: #FFFFFF;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .nav-translucent {
+      background-color: rgba(5, 5, 5, 0.85);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+    .mobile-hero-display {
+      font-size: 32px;
+      line-height: 1.12;
+      letter-spacing: -0.01em;
+      font-weight: 700;
+    }
+    .mobile-body-copy {
+      font-size: 15px;
+      line-height: 1.55;
+      font-weight: 400;
+    }
+    .mobile-price-display {
+      font-size: 36px;
+      line-height: 1.08;
+      letter-spacing: -0.02em;
+      font-weight: 700;
+    }
+    .bd-crisp {
+      border-color: #6B6B75;
+    }
+    .fg-marketing {
+      color: #F4F4F5;
+    }
+    .fg-info {
+      color: #60A5FA;
+    }
+    .bd-info {
+      border-color: #60A5FA;
+    }
+    .fill-info-solid {
+      background-color: #60A5FA;
+    }
+    .fill-storage-blue {
+      background-color: #4A8AD0;
+    }
+    .fg-vermilion-soft {
+      color: #FF7A59;
+    }
+    .fill-vermilion-soft {
+      background-color: rgba(250, 74, 29, 0.14);
+    }
+    .fill-mint-soft {
+      background-color: rgba(74, 222, 128, 0.14);
+    }
+    .fill-yellow-soft {
+      background-color: rgba(255, 209, 46, 0.14);
+    }
+  </style>
+</head>
+<body class="bg-canvas text-on-surface min-h-screen flex flex-col">
+
+  <!-- 1. COMPACT STICKY HEADER (56px tall) -->
+  <header class="sticky top-0 z-50 h-14 nav-translucent border-b border-border px-4 flex items-center justify-between gap-3">
+    <a href="#" class="flex items-center gap-2 shrink-0 min-h-[44px]">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke="#FFFFFF" stroke-width="2"></rect>
+        <path d="M9.5 8.5L16 12L9.5 15.5V8.5Z" fill="#FFFFFF"></path>
+      </svg>
+      <span class="font-headline text-headline-sm text-on-surface tracking-tight" data-design-text-token="headline-sm">Codec Studio</span>
+    </a>
+
+    <div class="flex items-center gap-3 shrink-0">
+      <a href="#signin" class="font-label text-label-md text-on-surface-muted hover:text-on-surface min-h-[44px] inline-flex items-center px-1" data-design-text-token="label-md">Sign in</a>
+      <button type="button" id="menu-btn" aria-label="Open navigation menu" aria-expanded="false" class="w-11 h-11 rounded-full bg-control border bd-crisp flex items-center justify-center text-on-surface">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <line x1="4" y1="8" x2="20" y2="8"></line>
+          <line x1="4" y1="16" x2="20" y2="16"></line>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Mobile Nav Drawer -->
+  <nav id="mobile-drawer" hidden class="bg-surface border-b border-border px-4 py-3 flex flex-col gap-1" aria-label="Mobile navigation">
+    <a href="#preview" class="min-h-[44px] flex items-center font-body text-body-md fg-marketing" data-design-text-token="body-md">Product</a>
+    <a href="#workflows" class="min-h-[44px] flex items-center font-body text-body-md fg-marketing" data-design-text-token="body-md">Workflows</a>
+    <a href="#pricing" class="min-h-[44px] flex items-center font-body text-body-md fg-marketing" data-design-text-token="body-md">Pricing</a>
+    <a href="#faq" class="min-h-[44px] flex items-center font-body text-body-md fg-marketing" data-design-text-token="body-md">FAQ</a>
+  </nav>
+
+  <main class="flex-1 flex flex-col gap-12 px-4 pt-8 pb-12">
+
+    <!-- 2. MOBILE HERO -->
+    <section class="flex flex-col items-start gap-5">
+      <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-control border border-border">
+        <span class="w-2 h-2 rounded-full fill-info-solid shrink-0" aria-hidden="true"></span>
+        <span class="font-label text-label-sm fg-marketing" data-design-text-token="label-sm">Built for video editing agencies</span>
+      </div>
+
+      <h1 class="mobile-hero-display font-headline text-on-surface text-balance">
+        Run every cut, approval, and payout in one studio.
+      </h1>
+
+      <p class="mobile-body-copy font-body text-on-surface-muted text-pretty">
+        Replace scattered review links, Drive folders, and payout sheets with one white-labeled workspace.
+      </p>
+
+      <div class="w-full flex flex-col gap-3 pt-1">
+        <a href="#pricing" class="w-full h-12 rounded-full bg-primary text-on-primary font-label text-label-md flex items-center justify-center" data-design-text-token="label-md">
+          Start your studio
+        </a>
+        <a href="#preview" class="w-full h-11 rounded-full bg-control border bd-crisp fg-marketing font-label text-label-md flex items-center justify-center" data-design-text-token="label-md">
+          Book a walkthrough
+        </a>
+        <p class="font-body text-label-sm text-on-surface-subtle text-center pt-1" data-design-text-token="label-sm">
+          Free unlimited client seats · Pay for storage
+        </p>
+      </div>
+    </section>
+
+    <!-- 3. FRAMED MOBILE PRODUCT PREVIEW -->
+    <section id="preview" class="bg-surface border border-border rounded-2xl p-3 flex flex-col gap-3">
+      <!-- Compact studio header inside card -->
+      <div class="flex items-center justify-between gap-2 px-1">
+        <div class="flex items-center gap-2">
+          <div class="w-5 h-5 rounded-sm bg-well border border-border flex items-center justify-center">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" aria-hidden="true">
+              <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+              <polyline points="2 17 12 22 22 17"></polyline>
+            </svg>
+          </div>
+          <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Starship Studio · v2</span>
+        </div>
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full fill-yellow-soft text-yellow font-label text-label-sm" data-design-text-token="label-sm">
+          <span class="w-1.5 h-1.5 rounded-full bg-yellow" aria-hidden="true"></span>
+          In Review
+        </span>
+      </div>
+
+      <!-- 16:9 video frame -->
+      <div class="relative w-full aspect-video rounded-tile bg-canvas overflow-hidden border border-border">
+        <img src="placeholder://image" alt="Starship Studio Nimbus Hero 30s frame paused at 00:14:08" class="w-full h-full object-cover" data-stitch-original-src="0815677843b4fba3===../../images/thumb_nimbus.jpg">
+        <div class="absolute inset-0 flex items-center justify-center">
+          <div class="w-11 h-11 rounded-full bg-canvas/80 border bd-crisp flex items-center justify-center">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" aria-hidden="true">
+              <polygon points="6 3 20 12 6 21 6 3" fill="#FFFFFF"></polygon>
+            </svg>
+          </div>
+        </div>
+        <span class="absolute bottom-2 left-2 px-2 py-0.5 rounded-sm bg-canvas/90 font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">00:14:08 / 00:30:00</span>
+      </div>
+
+      <!-- Crisp scrubber bar -->
+      <div class="px-1 flex flex-col gap-1.5">
+        <div class="relative h-5 flex items-center">
+          <div class="w-full h-1.5 rounded-full bg-well overflow-hidden">
+            <div class="h-full bg-primary rounded-full" style="width: 47%;"></div>
+          </div>
+          <!-- Hollow grey diamond -->
+          <div class="absolute -translate-x-1/2" style="left: 22%;">
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="#050505" stroke="#8E8E98" stroke-width="1.5" aria-hidden="true">
+              <rect x="6" y="1" width="7" height="7" transform="rotate(45 6 1)"></rect>
+            </svg>
+          </div>
+          <!-- Yellow diamond -->
+          <div class="absolute -translate-x-1/2" style="left: 47%;">
+            <svg width="13" height="13" viewBox="0 0 14 14" fill="#FFD12E" stroke="#050505" stroke-width="1.2" aria-hidden="true">
+              <rect x="7" y="1" width="8.5" height="8.5" transform="rotate(45 7 1)"></rect>
+            </svg>
+          </div>
+          <!-- Yellow circle -->
+          <div class="absolute -translate-x-1/2" style="left: 74%;">
+            <span class="block w-2.5 h-2.5 rounded-full bg-yellow border border-canvas"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Compact composer preview -->
+      <div class="p-3 rounded-xl bg-control border bd-info flex flex-col gap-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="inline-flex items-center gap-1.5 font-label text-label-sm fg-info" data-design-text-token="label-sm">
+            <span class="w-2 h-2 rounded-full fill-info-solid" aria-hidden="true"></span>
+            Client can see · Visible to client
+          </span>
+        </div>
+        <button type="button" class="w-full h-11 rounded-full fill-info-solid text-on-primary font-label text-label-md" data-design-text-token="label-md">
+          Post to client
+        </button>
+      </div>
+    </section>
+
+    <!-- 4. TOOL-REPLACEMENT STACK -->
+    <section class="bg-lane border border-border rounded-2xl p-4 flex flex-col gap-2">
+      <span class="font-label text-label-sm text-on-surface-muted pb-1" data-design-text-token="label-sm">What teams drop on day one</span>
+
+      <div class="flex flex-col divide-y divide-border">
+        <div class="min-h-[44px] py-2 flex items-center justify-between gap-2">
+          <span class="font-body text-body-md text-on-surface-subtle line-through" data-design-text-token="body-md">Review links</span>
+          <span class="text-on-surface-subtle" aria-hidden="true">→</span>
+          <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">Frame Review</span>
+        </div>
+        <div class="min-h-[44px] py-2 flex items-center justify-between gap-2">
+          <span class="font-body text-body-md text-on-surface-subtle line-through" data-design-text-token="body-md">Drive folders</span>
+          <span class="text-on-surface-subtle" aria-hidden="true">→</span>
+          <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">Project Hub</span>
+        </div>
+        <div class="min-h-[44px] py-2 flex items-center justify-between gap-2">
+          <span class="font-body text-body-md text-on-surface-subtle line-through" data-design-text-token="body-md">Approval threads</span>
+          <span class="text-on-surface-subtle" aria-hidden="true">→</span>
+          <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">Client Portal</span>
+        </div>
+        <div class="min-h-[44px] py-2 flex items-center justify-between gap-2">
+          <span class="font-body text-body-md text-on-surface-subtle line-through" data-design-text-token="body-md">Payout sheets</span>
+          <span class="text-on-surface-subtle" aria-hidden="true">→</span>
+          <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">Auto Ledger</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. WORKFLOW BENTO CARDS -->
+    <section id="workflows" class="flex flex-col gap-4">
+      <!-- Card 1: Needs your action -->
+      <div class="bg-surface border border-border rounded-2xl p-4 flex flex-col gap-3">
+        <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Needs your action</h2>
+        <div class="flex flex-col gap-2">
+          <div class="min-h-[44px] px-3 py-2 rounded-well bg-well flex items-center justify-between gap-2">
+            <span class="font-body text-body-sm fg-marketing" data-design-text-token="body-sm">Nimbus v2</span>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full fill-vermilion-soft fg-vermilion-soft font-label text-label-sm" data-design-text-token="label-sm">
+              <span class="w-1.5 h-1.5 rounded-full bg-vermilion" aria-hidden="true"></span>
+              Overdue
+            </span>
+          </div>
+          <div class="min-h-[44px] px-3 py-2 rounded-well bg-well flex items-center justify-between gap-2">
+            <span class="font-body text-body-sm fg-marketing tabular-nums" data-design-text-token="body-sm">Payout · Raman · $420</span>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full fill-yellow-soft text-yellow font-label text-label-sm" data-design-text-token="label-sm">
+              <span class="w-1.5 h-1.5 rounded-full bg-yellow" aria-hidden="true"></span>
+              Pending
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 2: Zero-leak comment safety -->
+      <div class="bg-surface border border-border rounded-2xl p-4 flex flex-col gap-3">
+        <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Zero-leak comment safety</h2>
+        <div class="flex flex-col gap-2">
+          <div class="min-h-[44px] px-3.5 py-2 rounded-well bg-well border border-border flex items-center justify-between gap-2">
+            <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Team only</span>
+            <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Internal</span>
+          </div>
+          <div class="min-h-[44px] px-3.5 py-2 rounded-well bg-canvas border bd-info flex items-center justify-between gap-2">
+            <span class="font-label text-label-sm fg-info" data-design-text-token="label-sm">Client can see</span>
+            <span class="font-label text-label-sm fg-info" data-design-text-token="label-sm">External</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 3: Clients never hit a login wall -->
+      <div class="bg-surface border border-border rounded-2xl p-4 flex flex-col gap-3">
+        <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Clients never hit a login wall</h2>
+        <div class="p-3 rounded-well bg-well flex flex-col gap-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-body text-body-sm fg-marketing" data-design-text-token="body-sm">Ready for your review</span>
+            <span class="font-label text-label-sm text-mint tabular-nums" data-design-text-token="label-sm">9 of 12 approved</span>
+          </div>
+          <div class="w-full h-2 rounded-full bg-canvas overflow-hidden">
+            <div class="h-full bg-mint rounded-full" style="width: 75%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 4: Automatic editor earnings -->
+      <div class="bg-surface border border-border rounded-2xl p-4 flex flex-col gap-3">
+        <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Automatic editor earnings</h2>
+        <div class="min-h-[44px] px-3 py-2.5 rounded-well bg-well flex items-center justify-between gap-2">
+          <span class="font-body text-body-sm fg-marketing tabular-nums" data-design-text-token="body-sm">Nimbus Hero v2 · +$180.00</span>
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full fill-mint-soft text-mint font-label text-label-sm shrink-0" data-design-text-token="label-sm">
+            <span class="w-1.5 h-1.5 rounded-full bg-mint" aria-hidden="true"></span>
+            Available
+          </span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. MOBILE PRICING CARD -->
+    <section id="pricing" class="bg-surface border border-border rounded-2xl p-5 flex flex-col gap-5">
+      <div class="flex flex-col gap-2">
+        <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Studio Workspace</span>
+        <div class="flex items-baseline gap-1.5">
+          <span class="mobile-price-display font-kpi text-on-surface tabular-nums">$140</span>
+          <span class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">/ mo</span>
+        </div>
+        <p class="font-body text-body-sm text-on-surface-muted tabular-nums" data-design-text-token="body-sm">
+          2.0 TB included · $0.12/GB overage · Free client seats
+        </p>
+      </div>
+
+      <!-- Compact blue storage bar -->
+      <div class="flex flex-col gap-2">
+        <div class="flex items-center justify-between">
+          <span class="font-body text-body-sm fg-marketing tabular-nums" data-design-text-token="body-sm">1.4 of 2.0 TB · 70% used</span>
+          <span class="font-mono text-mono-xs text-on-surface-muted tabular-nums" data-design-text-token="mono-xs">80% ALERT</span>
+        </div>
+        <div class="relative w-full h-2.5 rounded-full bg-canvas overflow-hidden">
+          <div class="h-full fill-storage-blue rounded-full" style="width: 70%;"></div>
+          <div class="absolute top-0 bottom-0 w-0.5 bg-yellow" style="left: 80%;"></div>
+        </div>
+      </div>
+
+      <!-- 4 tight checklist rows -->
+      <ul class="flex flex-col gap-2.5">
+        <li class="flex items-center gap-2.5 font-body text-body-md fg-marketing" data-design-text-token="body-md">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          White-labeled agency &amp; client portal
+        </li>
+        <li class="flex items-center gap-2.5 font-body text-body-md fg-marketing" data-design-text-token="body-md">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          Frame-accurate review &amp; version stacks
+        </li>
+        <li class="flex items-center gap-2.5 font-body text-body-md fg-marketing" data-design-text-token="body-md">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          Automatic editor payout ledger
+        </li>
+        <li class="flex items-center gap-2.5 font-body text-body-md fg-marketing" data-design-text-token="body-md">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          Full audit log &amp; role boundaries
+        </li>
+      </ul>
+
+      <!-- Subtle inset well -->
+      <div class="px-3.5 py-3 rounded-xl bg-control flex items-center justify-between gap-2">
+        <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">One-time onboarding &amp; setup</span>
+        <span class="font-mono text-mono-xs text-on-surface tabular-nums" data-design-text-token="mono-xs">$499</span>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <a href="#faq" class="w-full h-12 rounded-full bg-primary text-on-primary font-label text-label-md flex items-center justify-center" data-design-text-token="label-md">
+          Start your studio
+        </a>
+        <a href="#faq" class="w-full min-h-[44px] font-label text-label-sm text-on-surface-muted flex items-center justify-center" data-design-text-token="label-sm">
+          Estimate storage →
+        </a>
+      </div>
+    </section>
+
+    <!-- 7. MOBILE FAQ -->
+    <section id="faq" class="flex flex-col gap-4">
+      <h2 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Common questions</h2>
+
+      <div class="flex flex-col divide-y divide-border border-t border-b border-border">
+        <div class="py-3">
+          <button type="button" data-faq-toggle aria-expanded="true" class="w-full min-h-[44px] flex items-center justify-between gap-3 text-left">
+            <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Do my clients need paid accounts?</span>
+            <span class="font-mono text-mono-xs text-on-surface-muted shrink-0" data-faq-icon>−</span>
+          </button>
+          <div data-faq-body class="pt-1 pb-2">
+            <p class="mobile-body-copy font-body text-on-surface-muted">
+              No. Client seats are free, and one-off reviewers can approve via tokenized links without signing up.
+            </p>
+          </div>
+        </div>
+
+        <div class="py-3">
+          <button type="button" data-faq-toggle aria-expanded="false" class="w-full min-h-[44px] flex items-center justify-between gap-3 text-left">
+            <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Can clients see internal feedback?</span>
+            <span class="font-mono text-mono-xs text-on-surface-muted shrink-0" data-faq-icon>+</span>
+          </button>
+          <div data-faq-body hidden class="pt-1 pb-2">
+            <p class="mobile-body-copy font-body text-on-surface-muted">
+              Never by accident. Comments default to Team only unless explicitly switched to Client can see.
+            </p>
+          </div>
+        </div>
+
+        <div class="py-3">
+          <button type="button" data-faq-toggle aria-expanded="false" class="w-full min-h-[44px] flex items-center justify-between gap-3 text-left">
+            <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">What happens at our storage limit?</span>
+            <span class="font-mono text-mono-xs text-on-surface-muted shrink-0" data-faq-icon>+</span>
+          </button>
+          <div data-faq-body hidden class="pt-1 pb-2">
+            <p class="mobile-body-copy font-body text-on-surface-muted">
+              You get alerted at 80%. Existing links stay live, with safe read-only protection or $0.12/GB overage.
+            </p>
+          </div>
+        </div>
+
+        <div class="py-3">
+          <button type="button" data-faq-toggle aria-expanded="false" class="w-full min-h-[44px] flex items-center justify-between gap-3 text-left">
+            <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">How do payouts avoid double-pays?</span>
+            <span class="font-mono text-mono-xs text-on-surface-muted shrink-0" data-faq-icon>+</span>
+          </button>
+          <div data-faq-body hidden class="pt-1 pb-2">
+            <p class="mobile-body-copy font-body text-on-surface-muted">
+              Earnings tie directly to unique deliverable approval IDs so revisions never duplicate payouts.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- COMPACT FOOTER -->
+  <footer class="bg-canvas border-t border-border px-4 py-8 flex flex-col gap-6">
+    <div class="flex flex-col gap-2">
+      <div class="flex items-center gap-2">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke="#FFFFFF" stroke-width="2"></rect>
+          <path d="M9.5 8.5L16 12L9.5 15.5V8.5Z" fill="#FFFFFF"></path>
+        </svg>
+        <span class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Codec Studio</span>
+      </div>
+      <div class="inline-flex items-center gap-2">
+        <span class="w-2 h-2 rounded-full bg-mint" aria-hidden="true"></span>
+        <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">All systems operational</span>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-2 gap-6">
+      <div class="flex flex-col gap-2">
+        <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Product</span>
+        <a href="#preview" class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Review Player</a>
+        <a href="#workflows" class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Client Portal</a>
+        <a href="#pricing" class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Pricing</a>
+      </div>
+      <div class="flex flex-col gap-2">
+        <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Legal</span>
+        <a href="#privacy" class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Privacy</a>
+        <a href="#terms" class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Terms</a>
+        <a href="#status" class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Status</a>
+      </div>
+    </div>
+
+    <span class="font-body text-label-sm text-on-surface-subtle" data-design-text-token="label-sm">© 2026 Codec Studio</span>
+  </footer>
+
+  <script>
+    const menuBtn = document.getElementById('menu-btn');
+    const drawer = document.getElementById('mobile-drawer');
+    menuBtn?.addEventListener('click', () => {
+      const open = menuBtn.getAttribute('aria-expanded') === 'true';
+      menuBtn.setAttribute('aria-expanded', String(!open));
+      if (drawer) drawer.hidden = open;
+    });
+
+    document.querySelectorAll('[data-faq-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const expanded = btn.getAttribute('aria-expanded') === 'true';
+        btn.setAttribute('aria-expanded', String(!expanded));
+        const body = btn.parentElement.querySelector('[data-faq-body]');
+        const icon = btn.querySelector('[data-faq-icon]');
+        if (body) body.hidden = expanded;
+        if (icon) icon.textContent = expanded ? '+' : '−';
+      });
+    });
+  </script>
+
+
+</body></html>

@@ -45,3 +45,6 @@ Thumbs.db
 
 # Browser acceptance artifacts
 apps/web/e2e/artifacts/
+
+# Stitch raw HTML/PNG exports (large base64/binary assets; keep stripped/ + MANIFEST.md)
+.planning/design-system/stitch-screens/raw/

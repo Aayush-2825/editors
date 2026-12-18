@@ -1,0 +1,598 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Master Dashboard — Starship Studio</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="c1247b590f4ef4b7===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#050505',
+        'lane': '#0C0C0E',
+        'surface': '#111113',
+        'on-surface': '#FFFFFF',
+        'on-surface-muted': '#A1A1AA',
+        'on-surface-subtle': '#8E8E98',
+        'nav-pill': '#161619',
+        'control': '#18181C',
+        'well': '#1A1A1E',
+        'tile-low': '#1D1D22',
+        'border': '#1F1F24',
+        'primary': '#FFFFFF',
+        'on-primary': '#050505',
+        'vermilion': '#FA4A1D',
+        'yellow': '#FFD12E',
+        'mint': '#4ADE80',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'tile': '8px',
+        'well': '16px',
+        'bento': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'rail-gap': '10px',
+        'card-gap': '16px',
+        'outer-pad': '20px',
+        'card-pad': '24px',
+        'rail-w': '64px',
+        'topbar-h': '52px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'kpi': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'well': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'kpi-lg': ['40px', { lineHeight: '44px', letterSpacing: '-0.03em', fontWeight: '500' }],
+        'kpi-lg-mobile': ['32px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'well-num': ['20px', { lineHeight: '24px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'mono-xs': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .bg-hatch-dark {
+      background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(255, 255, 255, 0.05) 0px,
+        rgba(255, 255, 255, 0.05) 1.5px,
+        transparent 1.5px,
+        transparent 7px
+      );
+    }
+  </style>
+</head>
+<body class="bg-canvas text-on-surface font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div class="min-h-screen w-full bg-canvas p-outer-pad flex gap-card-gap">
+
+    <!-- PERSISTENT APP SHELL: Floating Circular Left Rail (64px wide, NO rigid full-height border) -->
+    <aside aria-label="Workspace navigation" class="w-rail-w shrink-0 flex flex-col items-center justify-between py-1">
+      <div class="flex flex-col items-center gap-6 w-full">
+        <!-- Top: Minimal white geometric brand mark inside 40px circle -->
+        <a href="#home" title="Starship Studio · Powered by Codec Studio" aria-label="Starship Studio" class="w-10 h-10 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0">
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M9 1.5L16 5.5V12.5L9 16.5L2 12.5V5.5L9 1.5Z" stroke="#050505" stroke-width="2" stroke-linejoin="round"></path>
+            <circle cx="9" cy="9" r="2.2" fill="#050505"></circle>
+          </svg>
+        </a>
+
+        <!-- Middle stack of 40px circular dark icon buttons (#161619, 10px gap) -->
+        <nav aria-label="Primary" class="flex flex-col items-center gap-rail-gap">
+          <a href="#home" aria-current="page" title="Home" aria-label="Home" class="w-10 h-10 rounded-full bg-primary text-on-primary flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">home</span>
+          </a>
+          <a href="#inbox" title="Inbox" aria-label="Inbox" class="relative w-10 h-10 rounded-full bg-nav-pill border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">inbox</span>
+            <span class="w-2 h-2 rounded-full bg-vermilion absolute top-2 right-2" aria-hidden="true"></span>
+          </a>
+          <a href="#projects" title="Projects" aria-label="Projects" class="w-10 h-10 rounded-full bg-nav-pill border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">movie</span>
+          </a>
+          <a href="#review-queue" title="Review Queue" aria-label="Review Queue" class="w-10 h-10 rounded-full bg-nav-pill border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">playlist_play</span>
+          </a>
+          <a href="#payouts" title="Payouts" aria-label="Payouts" class="w-10 h-10 rounded-full bg-nav-pill border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">payments</span>
+          </a>
+          <a href="#team" title="Team" aria-label="Team" class="w-10 h-10 rounded-full bg-nav-pill border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">group</span>
+          </a>
+          <a href="#settings" title="Billing &amp; Settings" aria-label="Billing and Settings" class="w-10 h-10 rounded-full bg-nav-pill border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">settings</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Bottom: 40px circular dark + New button -->
+      <button type="button" title="New Project" aria-label="New Project" class="w-10 h-10 rounded-full bg-nav-pill border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+        <span class="material-symbols-outlined text-lg" aria-hidden="true">add</span>
+      </button>
+    </aside>
+
+    <!-- Main Column: 52px Top Header Bar + Bento Grid -->
+    <div class="flex-1 min-w-0 flex flex-col gap-card-gap">
+
+      <!-- Top Header Bar (52px tall, aligned with bento grid) -->
+      <header class="h-topbar-h shrink-0 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <div class="flex items-center gap-1.5">
+            <button type="button" aria-label="Back" class="w-8 h-8 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined text-base" aria-hidden="true">chevron_left</span>
+            </button>
+            <button type="button" aria-label="Forward" class="w-8 h-8 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined text-base" aria-hidden="true">chevron_right</span>
+            </button>
+          </div>
+          <nav aria-label="Breadcrumb" class="flex items-center gap-2">
+            <span class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">Starship Studio</span>
+            <span class="font-label text-label-md text-on-surface-subtle" aria-hidden="true">/</span>
+            <h1 class="font-label text-label-md text-on-surface" data-design-text-token="label-md">Home</h1>
+          </nav>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button type="button" class="h-10 px-4 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center gap-2.5 transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-base" aria-hidden="true">search</span>
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">Search or Cmd+K</span>
+          </button>
+
+          <button type="button" aria-label="Notifications" class="relative w-10 h-10 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">notifications</span>
+            <span class="w-2 h-2 rounded-full bg-vermilion absolute top-2 right-2.5" aria-hidden="true"></span>
+          </button>
+
+          <button type="button" aria-label="Customize dashboard" class="w-10 h-10 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">tune</span>
+          </button>
+
+          <button type="button" aria-label="Owner profile" class="h-10 pl-1 pr-2.5 rounded-full bg-control border border-border flex items-center gap-1.5 hover:border-on-surface-subtle transition-colors duration-state-change ease-state-change">
+            <img src="placeholder://image" alt="Agency owner avatar" class="w-8 h-8 rounded-full object-cover" data-stitch-original-src="b6d4b662d5d8c4d8===../../images/avatar_owner.jpg">
+            <span class="material-symbols-outlined text-base text-on-surface-muted" aria-hidden="true">expand_more</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- BENTO GRID (3 clean rows, 16px gap) -->
+      <main class="flex-1 flex flex-col gap-card-gap">
+
+        <!-- 1. TOP ROW (58% / 42% split) -->
+        <section aria-label="Urgent actions and studio snapshot" class="grid grid-cols-1 lg:grid-cols-[58fr_42fr] gap-card-gap items-stretch">
+
+          <!-- Left Card: SIGNATURE FULL-BLEED SIGNAL VERMILION (#FA4A1D) -->
+          <article class="bg-vermilion rounded-bento p-card-pad flex flex-col justify-between gap-4">
+            <header class="flex items-center justify-between gap-4">
+              <div class="flex items-center gap-3">
+                <h2 class="font-headline text-headline-lg font-bold text-on-surface" data-design-text-token="headline-lg">Needs your action</h2>
+                <span class="px-2.5 py-1 rounded-full bg-canvas/90 text-on-surface font-label text-label-sm tabular-nums whitespace-nowrap" data-design-text-token="label-sm">3 urgent</span>
+              </div>
+              <button type="button" aria-label="Expand Needs your action" class="w-9 h-9 rounded-full bg-canvas/85 text-on-surface hover:bg-canvas flex items-center justify-center shrink-0 transition-colors duration-state-change ease-state-change">
+                <span class="material-symbols-outlined text-base" aria-hidden="true">north_east</span>
+              </button>
+            </header>
+
+            <div class="flex-1 flex flex-col justify-center gap-2.5">
+              <!-- Row 1: Payout request + Primary white pill CTA -->
+              <div class="px-4 py-2.5 rounded-well bg-canvas/90 flex items-center justify-between gap-4">
+                <span class="font-body text-body-md font-medium text-on-surface tabular-nums" data-design-text-token="body-md">Payout request · Raman K. · $420</span>
+                <button type="button" class="px-4 py-1.5 rounded-full bg-primary text-on-primary font-label text-label-sm hover:opacity-90 shrink-0 transition-opacity duration-state-change ease-state-change" data-design-text-token="label-sm">Approve</button>
+              </div>
+
+              <!-- Row 2: Overdue cut + Dark control pill button -->
+              <div class="px-4 py-2.5 rounded-well bg-canvas/90 flex items-center justify-between gap-4">
+                <span class="font-body text-body-md font-medium text-on-surface tabular-nums" data-design-text-token="body-md">Overdue cut · Nimbus Hero <span class="font-mono text-mono-xs px-1.5 py-0.5 rounded bg-well text-on-surface" data-design-text-token="mono-xs">v2</span> · 1d late</span>
+                <button type="button" class="px-4 py-1.5 rounded-full bg-control border border-border text-on-surface font-label text-label-sm hover:bg-well shrink-0 transition-colors duration-state-change ease-state-change" data-design-text-token="label-sm">Open</button>
+              </div>
+
+              <!-- Row 3: Inactive editor + White text link -->
+              <div class="px-4 py-2.5 rounded-well bg-canvas/90 flex items-center justify-between gap-4">
+                <span class="font-body text-body-md font-medium text-on-surface tabular-nums" data-design-text-token="body-md">Inactive editor · Sam V. · no uploads 4d</span>
+                <a href="#editor-sam" class="px-2 py-1 font-label text-label-md text-on-surface hover:underline shrink-0" data-design-text-token="label-md">View →</a>
+              </div>
+            </div>
+          </article>
+
+          <!-- Right Card: Studio Snapshot (2x2 Grid of Inner Wells) -->
+          <article class="bg-surface border border-border rounded-bento p-card-pad flex flex-col justify-between gap-4">
+            <header class="flex items-center justify-between gap-4">
+              <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Studio Snapshot</h2>
+              <button type="button" aria-label="Expand Studio Snapshot" class="w-9 h-9 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center shrink-0 transition-colors duration-state-change ease-state-change">
+                <span class="material-symbols-outlined text-base" aria-hidden="true">north_east</span>
+              </button>
+            </header>
+
+            <div class="grid grid-cols-2 gap-3 flex-1">
+              <div class="bg-well rounded-well p-4 flex flex-col justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="w-1 h-3.5 rounded-full bg-vermilion shrink-0" aria-hidden="true"></span>
+                  <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Overdue</span>
+                </div>
+                <span class="font-kpi text-kpi-lg-mobile text-on-surface tabular-nums" data-design-text-token="kpi-lg-mobile">3</span>
+              </div>
+
+              <div class="bg-well rounded-well p-4 flex flex-col justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="w-1 h-3.5 rounded-full bg-yellow shrink-0" aria-hidden="true"></span>
+                  <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">In Review</span>
+                </div>
+                <span class="font-kpi text-kpi-lg-mobile text-on-surface tabular-nums" data-design-text-token="kpi-lg-mobile">7</span>
+              </div>
+
+              <div class="bg-well rounded-well p-4 flex flex-col justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="w-1 h-3.5 rounded-full bg-mint shrink-0" aria-hidden="true"></span>
+                  <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Delivered (7d)</span>
+                </div>
+                <span class="font-kpi text-kpi-lg-mobile text-on-surface tabular-nums" data-design-text-token="kpi-lg-mobile">19</span>
+              </div>
+
+              <div class="bg-well rounded-well p-4 flex flex-col justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="w-1 h-3.5 rounded-full bg-primary shrink-0" aria-hidden="true"></span>
+                  <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Payouts Due</span>
+                </div>
+                <span class="font-kpi text-kpi-lg-mobile text-on-surface tabular-nums" data-design-text-token="kpi-lg-mobile">$1,240</span>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <!-- 2. MIDDLE ROW (62% / 38% split — The Core Master Dashboard) -->
+        <section aria-label="Editors workload and review queue" class="grid grid-cols-1 lg:grid-cols-[62fr_38fr] gap-card-gap items-stretch">
+
+          <!-- Left Card: Editors & Workload -->
+          <article class="bg-surface border border-border rounded-bento p-card-pad flex flex-col gap-4">
+            <header class="flex items-center justify-between gap-4">
+              <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Editors &amp; Workload</h2>
+              <div class="flex items-center gap-2">
+                <button type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-control border border-border text-on-surface font-label text-label-sm hover:border-on-surface-subtle transition-colors">
+                  <span data-design-text-token="label-sm">All clients</span>
+                  <span class="material-symbols-outlined text-sm text-on-surface-muted" aria-hidden="true">expand_more</span>
+                </button>
+                <button type="button" class="px-3 py-1.5 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface font-label text-label-sm transition-colors" data-design-text-token="label-sm">Export CSV</button>
+                <button type="button" aria-label="Expand Editors &amp; Workload" class="w-9 h-9 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center shrink-0 transition-colors">
+                  <span class="material-symbols-outlined text-base" aria-hidden="true">north_east</span>
+                </button>
+              </div>
+            </header>
+
+            <div class="w-full overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-border">
+                    <th scope="col" class="pb-2.5 pr-3 font-label text-label-sm text-on-surface-subtle whitespace-nowrap"><span data-design-text-token="label-sm">Editor</span></th>
+                    <th scope="col" class="pb-2.5 px-3 font-label text-label-sm text-on-surface-subtle text-right whitespace-nowrap"><span data-design-text-token="label-sm">Active</span></th>
+                    <th scope="col" class="pb-2.5 px-3 font-label text-label-sm text-on-surface-subtle text-right whitespace-nowrap"><span data-design-text-token="label-sm">In Review</span></th>
+                    <th scope="col" class="pb-2.5 px-3 font-label text-label-sm text-on-surface-subtle text-right whitespace-nowrap"><span data-design-text-token="label-sm">Overdue</span></th>
+                    <th scope="col" class="pb-2.5 px-3 font-label text-label-sm text-on-surface-subtle text-right whitespace-nowrap"><span data-design-text-token="label-sm">Delivered (wk)</span></th>
+                    <th scope="col" class="pb-2.5 pl-3 font-label text-label-sm text-on-surface-subtle text-right whitespace-nowrap"><span data-design-text-token="label-sm">Status</span></th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-border">
+                  <tr class="h-11 hover:bg-well transition-colors duration-state-change ease-state-change cursor-pointer">
+                    <td class="py-2 pr-3">
+                      <div class="flex items-center gap-2.5">
+                        <img src="placeholder://image" alt="Raman K." class="w-7 h-7 rounded-full object-cover shrink-0" data-stitch-original-src="4c0155106d8773a0===../../images/avatar_raman.jpg">
+                        <div class="flex flex-col">
+                          <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Raman K.</span>
+                          <span class="font-label text-label-sm text-on-surface-subtle" data-design-text-token="label-sm">Nimbus Hero 30s</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface-muted text-right tabular-nums"><span data-design-text-token="body-sm">3</span></td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface-muted text-right tabular-nums"><span data-design-text-token="body-sm">2</span></td>
+                    <td class="py-2 px-3 font-body text-body-sm text-vermilion text-right tabular-nums"><span data-design-text-token="body-sm">1</span></td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface text-right tabular-nums"><span data-design-text-token="body-sm">4</span></td>
+                    <td class="py-2 pl-3 text-right"><span class="inline-flex px-2.5 py-0.5 rounded-full bg-well text-on-surface-muted font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">Busy</span></td>
+                  </tr>
+
+                  <tr class="h-11 hover:bg-well transition-colors duration-state-change ease-state-change cursor-pointer">
+                    <td class="py-2 pr-3">
+                      <div class="flex items-center gap-2.5">
+                        <img src="placeholder://image" alt="Elena M." class="w-7 h-7 rounded-full object-cover shrink-0" data-stitch-original-src="6f9fa4b0c5910365===../../images/avatar_elena.jpg">
+                        <div class="flex flex-col">
+                          <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Elena M.</span>
+                          <span class="font-label text-label-sm text-on-surface-subtle" data-design-text-token="label-sm">Kestrel Coupe Cut</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface-muted text-right tabular-nums"><span data-design-text-token="body-sm">2</span></td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface-muted text-right tabular-nums"><span data-design-text-token="body-sm">2</span></td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface-subtle text-right tabular-nums"><span data-design-text-token="body-sm">0</span></td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface text-right tabular-nums"><span data-design-text-token="body-sm">5</span></td>
+                    <td class="py-2 pl-3 text-right"><span class="inline-flex px-2.5 py-0.5 rounded-full bg-mint text-on-primary font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">On track</span></td>
+                  </tr>
+
+                  <tr class="h-11 hover:bg-well transition-colors duration-state-change ease-state-change cursor-pointer">
+                    <td class="py-2 pr-3">
+                      <div class="flex items-center gap-2.5">
+                        <img src="placeholder://image" alt="Devon C." class="w-7 h-7 rounded-full object-cover shrink-0" data-stitch-original-src="7ba747be7e43a1d7===../../images/avatar_devon.jpg">
+                        <div class="flex flex-col">
+                          <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Devon C.</span>
+                          <span class="font-label text-label-sm text-on-surface-subtle" data-design-text-token="label-sm">Solstice Synth Reel</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface-muted text-right tabular-nums"><span data-design-text-token="body-sm">4</span></td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface-muted text-right tabular-nums"><span data-design-text-token="body-sm">1</span></td>
+                    <td class="py-2 px-3 font-body text-body-sm text-vermilion text-right tabular-nums"><span data-design-text-token="body-sm">1</span></td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface text-right tabular-nums"><span data-design-text-token="body-sm">3</span></td>
+                    <td class="py-2 pl-3 text-right"><span class="inline-flex px-2.5 py-0.5 rounded-full bg-well text-on-surface font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">At capacity</span></td>
+                  </tr>
+
+                  <tr class="h-11 hover:bg-well transition-colors duration-state-change ease-state-change cursor-pointer">
+                    <td class="py-2 pr-3">
+                      <div class="flex items-center gap-2.5">
+                        <img src="placeholder://image" alt="Priya N." class="w-7 h-7 rounded-full object-cover shrink-0" data-stitch-original-src="632c96ad98761392===../../images/avatar_priya.jpg">
+                        <div class="flex flex-col">
+                          <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Priya N.</span>
+                          <span class="font-label text-label-sm text-on-surface-subtle" data-design-text-token="label-sm">Meridian Atrium Doc</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface-muted text-right tabular-nums"><span data-design-text-token="body-sm">2</span></td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface-muted text-right tabular-nums"><span data-design-text-token="body-sm">2</span></td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface-subtle text-right tabular-nums"><span data-design-text-token="body-sm">0</span></td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface text-right tabular-nums"><span data-design-text-token="body-sm">4</span></td>
+                    <td class="py-2 pl-3 text-right"><span class="inline-flex px-2.5 py-0.5 rounded-full bg-mint text-on-primary font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">On track</span></td>
+                  </tr>
+
+                  <tr class="h-11 hover:bg-well transition-colors duration-state-change ease-state-change cursor-pointer">
+                    <td class="py-2 pr-3">
+                      <div class="flex items-center gap-2.5">
+                        <img src="placeholder://image" alt="Sam V." class="w-7 h-7 rounded-full object-cover shrink-0" data-stitch-original-src="62c3f76aac9243d1===../../images/avatar_sam.jpg">
+                        <div class="flex flex-col">
+                          <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Sam V.</span>
+                          <span class="font-label text-label-sm text-on-surface-subtle" data-design-text-token="label-sm">Nimbus Social 15s</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface-muted text-right tabular-nums"><span data-design-text-token="body-sm">1</span></td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface-muted text-right tabular-nums"><span data-design-text-token="body-sm">0</span></td>
+                    <td class="py-2 px-3 font-body text-body-sm text-vermilion text-right tabular-nums"><span data-design-text-token="body-sm">1</span></td>
+                    <td class="py-2 px-3 font-body text-body-sm text-on-surface-subtle text-right tabular-nums"><span data-design-text-token="body-sm">0</span></td>
+                    <td class="py-2 pl-3 text-right"><span class="inline-flex px-2.5 py-0.5 rounded-full bg-yellow text-on-primary font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">Inactive 4d</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <!-- Right Card: Waiting on Review (7) -->
+          <article class="bg-surface border border-border rounded-bento p-card-pad flex flex-col justify-between gap-4">
+            <header class="flex items-center justify-between gap-4">
+              <h2 class="font-headline text-headline-sm text-on-surface tabular-nums" data-design-text-token="headline-sm">Waiting on Review (7)</h2>
+              <a href="#review-queue" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface font-label text-label-sm transition-colors" data-design-text-token="label-sm">View all ↗</a>
+            </header>
+
+            <div class="divide-y divide-border flex-1 flex flex-col justify-between">
+              <a href="#nimbus-hero" class="py-2.5 flex items-center justify-between gap-3 hover:bg-well -mx-2 px-2 rounded-well transition-colors duration-state-change ease-state-change">
+                <div class="flex items-center gap-3 min-w-0">
+                  <img src="placeholder://image" alt="Nimbus Hero 30s frame" class="w-16 aspect-video rounded-tile object-cover shrink-0 bg-canvas" data-stitch-original-src="0815677843b4fba3===../../images/thumb_nimbus.jpg">
+                  <div class="min-w-0 flex flex-col gap-0.5">
+                    <span class="font-body text-body-sm text-on-surface truncate" data-design-text-token="body-sm">Nimbus Hero 30s · Nimbus Foods</span>
+                    <div class="flex items-center gap-2">
+                      <span class="font-mono text-mono-xs px-1.5 py-0.5 rounded-sm bg-well text-on-surface-muted" data-design-text-token="mono-xs">v2</span>
+                      <span class="font-mono text-mono-xs text-on-surface-subtle" data-design-text-token="mono-xs">00:30</span>
+                    </div>
+                  </div>
+                </div>
+                <span class="px-2.5 py-1 rounded-full bg-well text-vermilion font-label text-label-sm shrink-0 whitespace-nowrap" data-design-text-token="label-sm">Revisions</span>
+              </a>
+
+              <a href="#kestrel-coupe" class="py-2.5 flex items-center justify-between gap-3 hover:bg-well -mx-2 px-2 rounded-well transition-colors duration-state-change ease-state-change">
+                <div class="flex items-center gap-3 min-w-0">
+                  <img src="placeholder://image" alt="Kestrel Coupe Cut frame" class="w-16 aspect-video rounded-tile object-cover shrink-0 bg-canvas" data-stitch-original-src="d0c596acf3482880===../../images/thumb_kestrel.jpg">
+                  <div class="min-w-0 flex flex-col gap-0.5">
+                    <span class="font-body text-body-sm text-on-surface truncate" data-design-text-token="body-sm">Kestrel Coupe Cut · Kestrel Motors</span>
+                    <div class="flex items-center gap-2">
+                      <span class="font-mono text-mono-xs px-1.5 py-0.5 rounded-sm bg-well text-on-surface-muted" data-design-text-token="mono-xs">v3</span>
+                      <span class="font-mono text-mono-xs text-on-surface-subtle" data-design-text-token="mono-xs">01:45</span>
+                    </div>
+                  </div>
+                </div>
+                <span class="px-2.5 py-1 rounded-full bg-yellow text-on-primary font-label text-label-sm shrink-0 whitespace-nowrap" data-design-text-token="label-sm">In Review</span>
+              </a>
+
+              <a href="#solstice-synth" class="py-2.5 flex items-center justify-between gap-3 hover:bg-well -mx-2 px-2 rounded-well transition-colors duration-state-change ease-state-change">
+                <div class="flex items-center gap-3 min-w-0">
+                  <img src="placeholder://image" alt="Solstice Synth Teaser frame" class="w-16 aspect-video rounded-tile object-cover shrink-0 bg-canvas" data-stitch-original-src="56e5a353bf346a6b===../../images/thumb_solstice.jpg">
+                  <div class="min-w-0 flex flex-col gap-0.5">
+                    <span class="font-body text-body-sm text-on-surface truncate" data-design-text-token="body-sm">Solstice Synth Teaser · Solstice Audio</span>
+                    <div class="flex items-center gap-2">
+                      <span class="font-mono text-mono-xs px-1.5 py-0.5 rounded-sm bg-well text-on-surface-muted" data-design-text-token="mono-xs">v2</span>
+                      <span class="font-mono text-mono-xs text-on-surface-subtle" data-design-text-token="mono-xs">00:52</span>
+                    </div>
+                  </div>
+                </div>
+                <span class="px-2.5 py-1 rounded-full bg-yellow text-on-primary font-label text-label-sm shrink-0 whitespace-nowrap" data-design-text-token="label-sm">In Review</span>
+              </a>
+
+              <a href="#meridian-atrium" class="py-2.5 flex items-center justify-between gap-3 hover:bg-well -mx-2 px-2 rounded-well transition-colors duration-state-change ease-state-change">
+                <div class="flex items-center gap-3 min-w-0">
+                  <img src="placeholder://image" alt="Meridian Atrium Film frame" class="w-16 aspect-video rounded-tile object-cover shrink-0 bg-canvas" data-stitch-original-src="72b9e665f37f806f===../../images/thumb_meridian.jpg">
+                  <div class="min-w-0 flex flex-col gap-0.5">
+                    <span class="font-body text-body-sm text-on-surface truncate" data-design-text-token="body-sm">Meridian Atrium Film · Meridian Labs</span>
+                    <div class="flex items-center gap-2">
+                      <span class="font-mono text-mono-xs px-1.5 py-0.5 rounded-sm bg-well text-on-surface-muted" data-design-text-token="mono-xs">v1</span>
+                      <span class="font-mono text-mono-xs text-on-surface-subtle" data-design-text-token="mono-xs">02:18</span>
+                    </div>
+                  </div>
+                </div>
+                <span class="px-2.5 py-1 rounded-full bg-yellow text-on-primary font-label text-label-sm shrink-0 whitespace-nowrap" data-design-text-token="label-sm">In Review</span>
+              </a>
+            </div>
+          </article>
+        </section>
+
+        <!-- 3. BOTTOM ROW (3 equal columns) -->
+        <section aria-label="Pipeline breakdown, storage plan, and upload cadence" class="grid grid-cols-1 lg:grid-cols-3 gap-card-gap items-stretch">
+
+          <!-- Left: Pipeline Breakdown -->
+          <article class="bg-surface border border-border rounded-bento p-card-pad flex flex-col justify-between gap-4">
+            <header class="flex items-center justify-between gap-4">
+              <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Pipeline Breakdown</h2>
+              <button type="button" aria-label="Expand Pipeline Breakdown" class="w-9 h-9 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center shrink-0 transition-colors">
+                <span class="material-symbols-outlined text-base" aria-hidden="true">north_east</span>
+              </button>
+            </header>
+
+            <div class="grid grid-cols-4 gap-3 items-end pt-1">
+              <div class="flex flex-col items-center gap-2">
+                <div class="w-full h-36 rounded-well bg-well bg-hatch-dark p-1 flex items-end overflow-hidden">
+                  <div class="w-full h-[30%] rounded-xl bg-vermilion flex items-center justify-center">
+                    <span class="font-label text-label-sm text-on-primary tabular-nums" data-design-text-token="label-sm">18%</span>
+                  </div>
+                </div>
+                <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Revisions</span>
+              </div>
+
+              <div class="flex flex-col items-center gap-2">
+                <div class="w-full h-36 rounded-well bg-well bg-hatch-dark p-1 flex items-end overflow-hidden">
+                  <div class="w-full h-[56%] rounded-xl bg-yellow flex items-start justify-center pt-2">
+                    <span class="font-label text-label-sm text-on-primary tabular-nums" data-design-text-token="label-sm">34%</span>
+                  </div>
+                </div>
+                <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">In Review</span>
+              </div>
+
+              <div class="flex flex-col items-center gap-2">
+                <div class="w-full h-36 rounded-well bg-well bg-hatch-dark p-1 flex items-end overflow-hidden">
+                  <div class="w-full h-[46%] rounded-xl bg-primary flex items-start justify-center pt-2">
+                    <span class="font-label text-label-sm text-on-primary tabular-nums" data-design-text-token="label-sm">28%</span>
+                  </div>
+                </div>
+                <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Editing</span>
+              </div>
+
+              <div class="flex flex-col items-center gap-2">
+                <div class="w-full h-36 rounded-well bg-well bg-hatch-dark p-1 flex items-end overflow-hidden">
+                  <div class="w-full h-[34%] rounded-xl bg-mint flex items-center justify-center">
+                    <span class="font-label text-label-sm text-on-primary tabular-nums" data-design-text-token="label-sm">20%</span>
+                  </div>
+                </div>
+                <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Approved</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Middle: Storage & Plan -->
+          <article class="bg-surface border border-border rounded-bento p-card-pad flex flex-col justify-between gap-4">
+            <header class="flex items-center justify-between gap-4">
+              <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Storage &amp; Plan</h2>
+              <button type="button" aria-label="Expand Storage &amp; Plan" class="w-9 h-9 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center shrink-0 transition-colors">
+                <span class="material-symbols-outlined text-base" aria-hidden="true">north_east</span>
+              </button>
+            </header>
+
+            <div class="flex items-baseline gap-2.5">
+              <span class="font-kpi text-kpi-lg text-on-surface tabular-nums" data-design-text-token="kpi-lg">1.4 TB</span>
+              <span class="font-body text-body-sm text-on-surface-muted tabular-nums" data-design-text-token="body-sm">/ 2.0 TB included</span>
+            </div>
+
+            <div class="flex flex-col gap-3">
+              <!-- Thick rounded progress bar with 80% warning tick mark -->
+              <div class="relative w-full h-6 rounded-full bg-well bg-hatch-dark p-1 overflow-hidden" role="progressbar" aria-valuenow="70" aria-valuemin="0" aria-valuemax="100" aria-label="Storage used: 1.4 TB of 2.0 TB">
+                <div class="h-full w-[70%] rounded-full bg-primary"></div>
+                <div class="absolute top-0 bottom-0 left-[80%] w-0.5 bg-yellow" title="80% threshold" aria-hidden="true"></div>
+              </div>
+              <p class="font-label text-label-sm text-on-surface-muted tabular-nums" data-design-text-token="label-sm">Billing cycle resets Dec 31 · 70% used</p>
+            </div>
+          </article>
+
+          <!-- Right: Upload Cadence -->
+          <article class="bg-surface border border-border rounded-bento p-card-pad flex flex-col justify-between gap-4">
+            <header class="flex items-center justify-between gap-4">
+              <div class="flex items-center gap-2.5">
+                <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Upload Cadence</h2>
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-mint text-on-primary font-label text-label-sm tabular-nums whitespace-nowrap" data-design-text-token="label-sm">↗ 12%</span>
+              </div>
+              <button type="button" aria-label="Expand Upload Cadence" class="w-9 h-9 rounded-full bg-control border border-border text-on-surface-muted hover:text-on-surface flex items-center justify-center shrink-0 transition-colors">
+                <span class="material-symbols-outlined text-base" aria-hidden="true">north_east</span>
+              </button>
+            </header>
+
+            <div class="grid grid-cols-7 gap-1.5" role="grid" aria-label="28-day upload cadence calendar">
+              <span class="h-7 rounded-tile bg-tile-low text-on-surface-muted font-label text-label-sm tabular-nums flex items-center justify-center">1</span>
+              <span class="h-7 rounded-tile bg-tile-low text-on-surface-muted font-label text-label-sm tabular-nums flex items-center justify-center">2</span>
+              <span class="h-7 rounded-tile bg-yellow text-on-primary font-label text-label-sm tabular-nums flex items-center justify-center">3</span>
+              <span class="h-7 rounded-tile bg-tile-low text-on-surface-muted font-label text-label-sm tabular-nums flex items-center justify-center">4</span>
+              <span class="h-7 rounded-tile bg-primary text-on-primary font-label text-label-sm tabular-nums flex items-center justify-center">5</span>
+              <span class="h-7 rounded-tile bg-vermilion text-on-primary font-label text-label-sm tabular-nums flex items-center justify-center">6</span>
+              <span class="h-7 rounded-tile bg-tile-low text-on-surface-muted font-label text-label-sm tabular-nums flex items-center justify-center">7</span>
+
+              <span class="h-7 rounded-tile bg-tile-low text-on-surface-muted font-label text-label-sm tabular-nums flex items-center justify-center">8</span>
+              <span class="h-7 rounded-tile bg-yellow text-on-primary font-label text-label-sm tabular-nums flex items-center justify-center">9</span>
+              <span class="h-7 rounded-tile bg-vermilion text-on-primary font-label text-label-sm tabular-nums flex items-center justify-center">10</span>
+              <span class="h-7 rounded-tile bg-primary text-on-primary font-label text-label-sm tabular-nums flex items-center justify-center">11</span>
+              <span class="h-7 rounded-tile bg-tile-low text-on-surface-muted font-label text-label-sm tabular-nums flex items-center justify-center">12</span>
+              <span class="h-7 rounded-tile bg-vermilion text-on-primary font-label text-label-sm tabular-nums flex items-center justify-center">13</span>
+              <span class="h-7 rounded-tile bg-yellow text-on-primary font-label text-label-sm tabular-nums flex items-center justify-center">14</span>
+
+              <span class="h-7 rounded-tile bg-primary text-on-primary font-label text-label-sm tabular-nums flex items-center justify-center">15</span>
+              <span class="h-7 rounded-tile bg-vermilion text-on-primary font-label text-label-sm tabular-nums flex items-center justify-center">16</span>
+              <span class="h-7 rounded-tile bg-vermilion text-on-primary font-label text-label-sm tabular-nums flex items-center justify-center">17</span>
+              <span class="h-7 rounded-tile bg-yellow text-on-primary font-label text-label-sm tabular-nums flex items-center justify-center">18</span>
+              <span class="h-7 rounded-tile bg-tile-low text-on-surface-muted font-label text-label-sm tabular-nums flex items-center justify-center">19</span>
+              <span class="h-7 rounded-tile bg-primary text-on-primary font-label text-label-sm tabular-nums flex items-center justify-center">20</span>
+              <span class="h-7 rounded-tile bg-yellow text-on-primary font-label text-label-sm tabular-nums flex items-center justify-center">21</span>
+
+              <span class="h-7 rounded-tile bg-tile-low text-on-surface-muted font-label text-label-sm tabular-nums flex items-center justify-center">22</span>
+              <span class="h-7 rounded-tile bg-well bg-hatch-dark text-on-surface-muted font-label text-label-sm tabular-nums flex items-center justify-center">23</span>
+              <span class="h-7 rounded-tile bg-well bg-hatch-dark text-on-surface-muted font-label text-label-sm tabular-nums flex items-center justify-center">24</span>
+              <span class="h-7 rounded-tile bg-well bg-hatch-dark text-on-surface-muted font-label text-label-sm tabular-nums flex items-center justify-center">25</span>
+              <span class="h-7 rounded-tile bg-well bg-hatch-dark text-on-surface-muted font-label text-label-sm tabular-nums flex items-center justify-center">26</span>
+              <span class="h-7 rounded-tile bg-well bg-hatch-dark text-on-surface-muted font-label text-label-sm tabular-nums flex items-center justify-center">27</span>
+              <span class="h-7 rounded-tile bg-well bg-hatch-dark text-on-surface-muted font-label text-label-sm tabular-nums flex items-center justify-center">28</span>
+            </div>
+          </article>
+
+        </section>
+      </main>
+    </div>
+  </div>
+
+
+</body></html>
