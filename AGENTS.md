@@ -61,6 +61,7 @@ Boundaries are enforced by `pnpm turbo boundaries` (tags: `frontend`, `shared`, 
 - Query-count tests must assert the count is above zero before comparing 1 row to 50 rows.
 - Security changes need a test that fails without the fix. New routes need denial tests (wrong role, unassigned editor, client without a grant, read-only workspace).
 - The permission matrix, tenant-fuzz and leak suites must stay green. Do not edit generated snapshots by hand: change the spec, regenerate, review the diff.
+- A test that bulk-seeds rows and then calls the authz loader runs `analyzeTestDatabase()` after the seed.
 - API integration tests need local Postgres and Redis. CI runs them (`Lint & Typecheck` and `Build & Test` jobs). There is no root `test:e2e` script.
 
 ## 8. Commands (from repo root)

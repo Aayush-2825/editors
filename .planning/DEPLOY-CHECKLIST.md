@@ -21,6 +21,8 @@ Checks that CI cannot make: they need real infrastructure (R2, SMTP, a second re
 - [ ] **Client IP through the proxy chain** (A9): from two different networks, the API sees two different client IPs (check the `auth.session.created` audit rows' `ip_address`). A forged `X-Forwarded-For` sent by the browser does not appear. If every request shows the same address, all users share one rate-limit bucket.
 - [ ] **Rate limits** (A9): six magic-link requests for one address inside 15 minutes; the sixth gets `429 RATE_LIMITED` with `Retry-After`, and only five emails arrive.
 - [ ] **Unsigned billing webhook** (A9): `POST /api/v1/webhooks/billing/manual` without a signature gets `401 INVALID_SIGNATURE` and changes nothing.
+- [ ] **`ANALYZE` after a restore or bulk load**: run `ANALYZE;` on the database after any restore from backup or bulk load (seed import, `pnpm events:replay` on large data, a data migration). Fresh planner statistics are missing until then, and the authz loader and list queries can pick a bad plan.
+
 
 ## A9 notes: the proxy chain
 
