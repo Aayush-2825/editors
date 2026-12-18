@@ -126,6 +126,8 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 | # | Milestone | Done when |
 |---|---|---|
 | B1 | **Design system pass** (§11): AppShell, PageHeader, primitives, tokens, lint rules; ReadOnlyBanner | Lint blocks arbitrary values/hex; one primary action per page |
+| B1b | **Inbox page**: `/inbox` route, list with Needs action pinned (inline primary action), Updates, unread badge already wired, flip the inbox flag; before B2 | `/inbox` live with Needs action pinned, Updates, unread badge, and inbox flag flipped (before B2) |
+| B1c | **Auth screens**: sign-in, invite accept, password reset, 2FA, workspace signup; includes production Host allow-list (root and tenant domains only) and confirming emailed links use the configured base URL | All listed auth screens shipped; production Host allow-list limited to root and tenant domains; emailed links confirmed to use configured base URL |
 | B2 | **Deliverables & Version page**: VersionStack, Review/Comments/Versions tabs, `ActionButton` from `_perm`, timing per §9.2 | Duplicate-row problem gone; timing fixtures ≤ ±1 frame |
 | B3 | **Request review + Decide UI** (F3, F5): dialogs, reviewer picker, rule selector, due date | Editor sees no decision buttons; PM/clients do when eligible |
 | B4 | **Inbox rebuild** (F10): tabs, grouping, actions, read/unread/archive, email suppression | "Needs my review" works from live data; cross-tab sync |
@@ -139,6 +141,9 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 
 ## Gate 1 (end of 4.5B)
 Review workflow, task/Kanban, uploads, Inbox, sharing, manual billing, audit — verified by §12. **Chat and Docs are not part of Gate 1** (D15).
+
+## Separate track — Marketing site
+- **Marketing site** (`/`, `/pricing`, mobile landing): after Gate 1, before public launch; needs its own short design rules; pricing numbers are placeholders and must not ship.
 
 ## Phase 5 — Chat & Communication
 Read `FUTURE_CHAT_DOCS.md` §Chat then. Builds on Inbox and outbox. TipTap 3 composer (shared pinned versions, ARCHITECTURE §10.1).
