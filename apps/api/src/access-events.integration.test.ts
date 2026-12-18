@@ -190,7 +190,8 @@ describe("member.access_changed", () => {
   });
 
   it("DELETE /me: removed, for each workspace the account was in", async () => {
-    const invited = await inviteUser({ name: "Priya", email: `me-${runTag}-${counter}@starship.test` });
+    const email = `me-${runTag}-${counter}@starship.test`;
+    const invited = await inviteUser({ name: "Priya", email });
     const leaver = { id: invited.userId };
     ownedUserIds.add(leaver.id);
     const leaverMember = `member-leaver-${runTag}-${counter}`;
