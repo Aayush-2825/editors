@@ -284,6 +284,56 @@ describe("verification is required, and taking over an unverified account gets n
   });
 });
 
+describe("the proof is cleared by every flow that verifies the address", () => {
+  it("opening a magic link from the creator's browser clears it", async () => {
+    await invite("ml-proof", "ml-proof@nobody.test");
+    const created = await signUp({ email: "ml-proof@nobody.test", invitationId: ids["ml-proof"] });
+    const cookie = cookiesOf(created.headers);
+    expect(cookie).toContain("cs_signup_proof=");
+    const send = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-in/magic-link",
+      headers: ORIGIN,
+      payload: { email: "ml-proof@nobody.test", callbackURL: "http://localhost:3000/" },
+    });
+    expect(send.statusCode).toBe(200);
+    const mail = [...sent].reverse().find((m) => m.type === "magic_link" && m.to === "ml-proof@nobody.test") as { url?: string } | undefined;
+    expect(mail?.url).toBeDefined();
+    const url = new URL(mail!.url!);
+    const verified = await app.inject({ method: "GET", url: `${url.pathname}${url.search}`, headers: { cookie } });
+    expect(verified.statusCode).toBe(302);
+    const [user] = await handle.db.select().from(users).where(eq(users.email, "ml-proof@nobody.test"));
+    expect(user!.emailVerified).toBe(true);
+    expect(proofCookies(verified.headers)).toHaveLength(1);
+    expect(proofCookies(verified.headers)[0]).toMatch(/^cs_signup_proof=; Max-Age=0;/);
+  });
+
+  it("signing in with an emailed code clears it", async () => {
+    await invite("otp-signin-proof", "otp-signin-proof@nobody.test");
+    const created = await signUp({ email: "otp-signin-proof@nobody.test", invitationId: ids["otp-signin-proof"] });
+    const cookie = cookiesOf(created.headers);
+    expect(cookie).toContain("cs_signup_proof=");
+    const send = await app.inject({
+      method: "POST",
+      url: "/api/auth/email-otp/send-verification-otp",
+      headers: ORIGIN,
+      payload: { email: "otp-signin-proof@nobody.test", type: "sign-in" },
+    });
+    expect(send.statusCode).toBe(200);
+    const signedIn = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-in/email-otp",
+      headers: { ...ORIGIN, cookie },
+      payload: { email: "otp-signin-proof@nobody.test", otp: latestOtp("otp-signin-proof@nobody.test") },
+    });
+    expect(signedIn.statusCode).toBe(200);
+    const [user] = await handle.db.select().from(users).where(eq(users.email, "otp-signin-proof@nobody.test"));
+    expect(user!.emailVerified).toBe(true);
+    expect(proofCookies(signedIn.headers)).toHaveLength(1);
+    expect(proofCookies(signedIn.headers)[0]).toMatch(/^cs_signup_proof=; Max-Age=0;/);
+  });
+});
+
 describe("the sign-up proof cookie", () => {
   it("(b) carries when it was issued, and is not proof after an hour", async () => {
     await invite("aged", "aged@nobody.test");

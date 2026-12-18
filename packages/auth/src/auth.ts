@@ -612,7 +612,20 @@ export function createAuth(options: CreateAuthOptions) {
       schema: betterAuthDrizzleSchema,
     }),
     ...(secondaryStorage ? { secondaryStorage } : {}),
-    ...(hasSocialProviders ? { socialProviders: configuredSocialProviders } : {}),
+    // A social sign-in never signs in or links an account whose provider has not
+    // verified the email address (A9 review).
+    ...(hasSocialProviders
+      ? {
+          socialProviders: {
+            ...(configuredSocialProviders.google
+              ? { google: { ...configuredSocialProviders.google, requireEmailVerification: true } }
+              : {}),
+            ...(configuredSocialProviders.github
+              ? { github: { ...configuredSocialProviders.github, requireEmailVerification: true } }
+              : {}),
+          },
+        }
+      : {}),
     disabledPaths: [...DISABLED_AUTH_PATHS],
     user: {
       modelName: "users",
@@ -836,6 +849,20 @@ export function createAuth(options: CreateAuthOptions) {
           if (typeof email !== "string") return;
           const valid = proofs.find((proof) => hasSignUpProof(secret, proof.userId, email, cookieHeader));
           if (valid) setProof(signUpProofValue(secret, valid.userId, email), EMAIL_VERIFICATION_TTL_SECONDS);
+          return;
+        }
+
+        if (ctx.path === "/magic-link/verify" || ctx.path === "/sign-in/email-otp") {
+          // These also verify the address (a link or a code from the inbox), and
+          // nothing else clears the proof afterwards, so clear it here once an
+          // account it names is verified.
+          const named = [...new Set(proofs.map((proof) => proof.userId))];
+          const verified = await globalRepo
+            .select({ id: users.id })
+            .from(users)
+            .where(and(inArray(users.id, named), eq(users.emailVerified, true)))
+            .limit(1);
+          if (verified.length > 0) setProof("", 0);
           return;
         }
 

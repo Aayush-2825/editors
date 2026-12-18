@@ -323,6 +323,32 @@ describe("@repo/auth Redis secondaryStorage and dynamic trustedOrigins", () => {
     });
   });
 
+  it("social providers require a verified provider email (google and github)", async () => {
+    const socialHandle = createDb(testDatabaseUrls().runtime);
+    try {
+      const social = createAuth({
+        db: socialHandle.db,
+        secret: "test_secret_with_more_than_thirty_two_characters_123456",
+        baseURL: "http://localhost:4000",
+        appURL: "http://localhost:3000",
+        rootDomain: "localhost",
+        nodeEnv: "test",
+        socialProviders: {
+          google: { clientId: "g_id", clientSecret: "g_secret" },
+          github: { clientId: "gh_id", clientSecret: "gh_secret" },
+        },
+      });
+      const ctx = await social.$context;
+      const providers = ctx.options.socialProviders as Record<string, { requireEmailVerification?: boolean; clientId?: string }>;
+      expect(providers.google?.clientId).toBe("g_id");
+      expect(providers.google?.requireEmailVerification).toBe(true);
+      expect(providers.github?.clientId).toBe("gh_id");
+      expect(providers.github?.requireEmailVerification).toBe(true);
+    } finally {
+      await socialHandle.close();
+    }
+  });
+
   it("rewrites auth email URLs to trusted forwarded platform origin and blocks spoofed/inactive hosts", async () => {
     const deps = {
       baseURL: "http://localhost:4000",
