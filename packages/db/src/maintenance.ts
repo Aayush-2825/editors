@@ -63,7 +63,7 @@ export async function migrateDatabase(
 ): Promise<void> {
   const pool = new Pool({ connectionString: databaseUrl, max: 1 });
   pool.on("connect", (client) => {
-    client.on("notice", (notice) => onNotice(notice.message));
+    client.on("notice", (notice) => onNotice(notice.message ?? ""));
   });
   try {
     await migrate(drizzle(pool), { migrationsFolder: MIGRATIONS_FOLDER });
