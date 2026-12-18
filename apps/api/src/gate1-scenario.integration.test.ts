@@ -295,11 +295,12 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
     expect(await requestRow(s.internalRequest2)).toMatchObject({ status: "approved", isFinal: false });
   });
 
-  // The scenario says the approving PM's Inbox gets "Send to client". Today the Inbox consumers
-  // leave out the person who acted (deliveries.ts: "minus the actor"), and an assigned PM replaces
-  // the owners as recipients, so when the PM both approves and manages the project, no one is
-  // told. `it.fails` keeps the scenario as written; it turns red when code and scenario agree.
-  it.fails("§12.1 step 7 (Inbox): the PM who approved the internal request has 'Send to client' in their Inbox", async () => {
+  // The scenario is right and the Inbox is wrong (decided on PR #47). Today the consumers leave out
+  // the person who acted (deliveries.ts: "minus the actor"), and an assigned PM replaces the owners
+  // as recipients, so when the PM both approves and manages the project, no one is told. B6 makes
+  // action-required kinds keep the actor and adds the PM to the owners. `it.fails` turns red when
+  // that lands; switch it to `it` then.
+  it.fails("§12.1 step 7 (Inbox, B6): the PM who approved the internal request has 'Send to client' in their Inbox", async () => {
     await runInbox(handle, aggregates());
     expect((await inbox("pm")).map((n) => n.type)).toContain("send_to_client_ready");
   });
@@ -360,7 +361,7 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
     expect((await requestRow(s.clientRequest)).status).toBe("open");
   });
 
-  it.todo("§12.1 step 9 (guest-OTP variant): the Guest verifies by OTP, then approves → request approved. Waits for B6 (guest OTP, session-bound verification)");
+  it.todo("§12.1 step 9 (guest-OTP variant, B6): the Guest verifies by OTP, then approves → request approved. Waits for B6 (guest OTP, session-bound verification)");
 
   it("§12.1 steps 9 to 11 (Client variant): Sofia approves over HTTP → request approved, task approved, exactly one earning", async () => {
     const approved = await as("sofia", "POST", `/review-requests/${s.clientRequest}/decisions`, { decision: "approve" });
@@ -375,7 +376,7 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
     expect(paid[0]).toMatchObject({ editorUserId: ids.editor, amountCents: PAY_CENTS, reviewRequestId: s.clientRequest });
   });
 
-  it.todo("§12.1 step 10: PM delivers → Client notified; download authorized and audited as asset.download_authorized. Waits for F8 Deliver, which no ROADMAP milestone names (B6 only covers send to client)");
+  it.todo("§12.1 step 10 (deliver and audited download, B6): PM delivers → Client notified; download authorized and audited as asset.download_authorized. Waits for B6 (F8 Deliver)");
 
   it("§12.1 step 11: a retry of Sofia's decision replays, and a second tab gets REQUEST_CLOSED; no second earning appears", async () => {
     // Step 9's call is the "first tab". A retry sends its key again; a second tab has its own key.
@@ -427,7 +428,7 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
   // (task.moved and version.ready after an upload or the worker) have no actor, and the
   // review_request.decided entries record the outcome, not a before→after. `it.fails` keeps the
   // scenario text as the test: it turns red the moment the code meets it, and must then be switched to `it`.
-  it.fails("§12.1 step 12 (audit, as written): every entry has actor, target and before→after. Waits for B8 (audit log: no entry without actor and target)", async () => {
+  it.fails("§12.1 step 12 (audit actor and before→after, B8): every entry has actor, target and before→after. Waits for B8", async () => {
     const rows = await auditRows();
     for (const row of rows) {
       expect(row.actorUserId, row.action).toBeTruthy();
@@ -439,5 +440,5 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
     }
   });
 
-  it.todo("§12.1 step 12 (realtime): other open tabs update without reload. Waits for B4 (Inbox rebuild, cross-tab sync); the browser realtime check is B9's Playwright run");
+  it.todo("§12.1 step 12 (realtime, B4; browser check B9): other open tabs update without reload. Waits for B4 (Inbox rebuild, cross-tab sync); the browser check is B9's Playwright run");
 });
