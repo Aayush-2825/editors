@@ -498,7 +498,7 @@
   display: inline-block;
   margin-right: 6px;
   color: #facc15;
-  font-family: var(--font-geist-mono), monospace;
+  font-family: var(--font-jetbrains-mono), monospace;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }

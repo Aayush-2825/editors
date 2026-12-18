@@ -1,0 +1,354 @@
+/*
+ * Codec Studio theme: every design token lives here (DESIGN_SYSTEM.md section 2).
+ * This is the only file that may contain raw colour values; ESLint exempts it.
+ * Components read semantic names only. A light theme redefines the same
+ * variables under :root[data-theme="light"].
+ */
+
+:root,
+.dark {
+  color-scheme: dark;
+
+  /* 2.1 Surfaces and borders */
+  --bg-canvas: #050505;
+  --media-stage: #050505;
+  --bg-inset: #0c0c0e;
+  --bg-surface: #111113;
+  --bg-raised: #18181c;
+  --bg-selected: #26262c;
+  --border-subtle: #1f1f24;
+  --border-control: #6b6b75;
+  --overlay-scrim: rgb(0 0 0 / 0.6);
+
+  /* 2.2 Text and accent */
+  --fg-strong: #ffffff;
+  --fg-primary: #f4f4f5;
+  --fg-secondary: #a1a1aa;
+  --fg-muted: #8e8e98;
+  --fg-disabled: #5a5a63;
+  --accent-bg: #ffffff;
+  --accent-fg: #050505;
+  --focus-ring: #ffffff;
+
+  /* 2.3 Status system: solid, fg, tint (14% of solid), on */
+  --status-urgent-solid: #fa4a1d;
+  --status-urgent-fg: #ff7a59;
+  --status-urgent-tint: color-mix(in srgb, var(--status-urgent-solid) 14%, transparent);
+  --status-urgent-on: #050505;
+
+  --status-attention-solid: #ffd12e;
+  --status-attention-fg: #ffd12e;
+  --status-attention-tint: color-mix(in srgb, var(--status-attention-solid) 14%, transparent);
+  --status-attention-on: #050505;
+
+  --status-success-solid: #4ade80;
+  --status-success-fg: #4ade80;
+  --status-success-tint: color-mix(in srgb, var(--status-success-solid) 14%, transparent);
+  --status-success-on: #050505;
+
+  --status-progress-solid: #c084fc;
+  --status-progress-fg: #c084fc;
+  --status-progress-tint: color-mix(in srgb, var(--status-progress-solid) 14%, transparent);
+  --status-progress-on: #050505;
+
+  --status-info-solid: #60a5fa;
+  --status-info-fg: #60a5fa;
+  --status-info-tint: color-mix(in srgb, var(--status-info-solid) 14%, transparent);
+  --status-info-on: #050505;
+
+  --status-neutral-solid: #a1a1aa;
+  --status-neutral-fg: #a1a1aa;
+  --status-neutral-tint: color-mix(in srgb, var(--status-neutral-solid) 14%, transparent);
+  --status-neutral-on: #050505;
+
+  /* Quantity ramp for charts; status colours never encode quantity */
+  --viz-1: #1b2a3d;
+  --viz-2: #24476b;
+  --viz-3: #2f6aa3;
+  --viz-4: #4a8ad0;
+  --viz-5: #60a5fa;
+
+  /* 3. Elevation is the surface step in dark; a light theme sets real shadows */
+  --shadow-card: none;
+  --shadow-pop: none;
+
+  /* 2.5 Layout constants */
+  --rail-w: 64px;
+  --rail-w-expanded: 208px;
+  --rail-gap: 10px;
+  --topbar-h: 52px;
+  --gutter: 16px;
+  --panel-w: 380px;
+  --panel-w-min: 340px;
+  --panel-w-max: 420px;
+
+  /* 2.6 Motion */
+  --dur-hover: 120ms;
+  --dur-panel: 200ms;
+  --dur-snap: 160ms;
+  --ease-ui: cubic-bezier(0, 0, 0.2, 1);
+
+  /* 2.7 Density; the staff app is compact by default */
+  --row-h: 44px;
+  --card-pad: 12px;
+  --control-h: 32px;
+}
+
+@media (min-width: 1280px) {
+  :root,
+  .dark {
+    --gutter: 24px;
+  }
+}
+
+[data-density="comfortable"] {
+  --row-h: 56px;
+  --card-pad: 20px;
+  --control-h: 40px;
+}
+
+[data-density="compact"] {
+  --row-h: 44px;
+  --card-pad: 12px;
+  --control-h: 32px;
+}
+
+/*
+ * Legacy shadcn names read the semantic tokens, so pages that still use
+ * bg-background, text-muted-foreground and the like follow the new theme.
+ * Remove as the last of them migrates.
+ */
+:root,
+.dark {
+  --background: var(--bg-canvas);
+  --foreground: var(--fg-primary);
+  --card: var(--bg-surface);
+  --card-foreground: var(--fg-primary);
+  --popover: var(--bg-surface);
+  --popover-foreground: var(--fg-primary);
+  --secondary: var(--bg-raised);
+  --secondary-foreground: var(--fg-primary);
+  --muted: var(--bg-raised);
+  --muted-foreground: var(--fg-secondary);
+  --tertiary-foreground: var(--fg-muted);
+  --accent: var(--bg-raised);
+  --accent-foreground: var(--fg-primary);
+  --primary: var(--accent-bg);
+  --primary-foreground: var(--accent-fg);
+  --studio-red: var(--status-urgent-solid);
+  --studio-red-foreground: var(--status-urgent-on);
+  --studio-warning: var(--status-attention-solid);
+  --studio-warning-foreground: var(--status-attention-on);
+  --studio-amber: var(--status-attention-solid);
+  --studio-amber-foreground: var(--status-attention-on);
+  --studio-success: var(--status-success-solid);
+  --studio-success-foreground: var(--status-success-on);
+  --studio-info: var(--status-info-solid);
+  --studio-info-foreground: var(--status-info-on);
+  --studio-card-charcoal: var(--bg-surface);
+  --studio-card-sub: var(--bg-raised);
+  --destructive: var(--status-urgent-solid);
+  --destructive-foreground: var(--status-urgent-on);
+  --border: var(--border-subtle);
+  --input: var(--border-control);
+  --ring: var(--focus-ring);
+  --sidebar: var(--bg-canvas);
+  --sidebar-foreground: var(--fg-secondary);
+  --sidebar-primary: var(--accent-bg);
+  --sidebar-primary-foreground: var(--accent-fg);
+  --sidebar-accent: var(--bg-raised);
+  --sidebar-accent-foreground: var(--fg-primary);
+  --sidebar-border: var(--border-subtle);
+  --sidebar-ring: var(--focus-ring);
+}
+
+@theme inline {
+  /* Semantic colour names: bg-surface, text-fg-secondary, border-control, text-status-urgent-fg */
+  --color-canvas: var(--bg-canvas);
+  --color-media-stage: var(--media-stage);
+  --color-inset: var(--bg-inset);
+  --color-surface: var(--bg-surface);
+  --color-raised: var(--bg-raised);
+  --color-selected: var(--bg-selected);
+  --color-subtle: var(--border-subtle);
+  --color-control: var(--border-control);
+  --color-scrim: var(--overlay-scrim);
+
+  --color-fg-strong: var(--fg-strong);
+  --color-fg-primary: var(--fg-primary);
+  --color-fg-secondary: var(--fg-secondary);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-disabled: var(--fg-disabled);
+  --color-accent-bg: var(--accent-bg);
+  --color-accent-fg: var(--accent-fg);
+  --color-focus: var(--focus-ring);
+
+  --color-status-urgent: var(--status-urgent-solid);
+  --color-status-urgent-fg: var(--status-urgent-fg);
+  --color-status-urgent-tint: var(--status-urgent-tint);
+  --color-status-urgent-on: var(--status-urgent-on);
+  --color-status-attention: var(--status-attention-solid);
+  --color-status-attention-fg: var(--status-attention-fg);
+  --color-status-attention-tint: var(--status-attention-tint);
+  --color-status-attention-on: var(--status-attention-on);
+  --color-status-success: var(--status-success-solid);
+  --color-status-success-fg: var(--status-success-fg);
+  --color-status-success-tint: var(--status-success-tint);
+  --color-status-success-on: var(--status-success-on);
+  --color-status-progress: var(--status-progress-solid);
+  --color-status-progress-fg: var(--status-progress-fg);
+  --color-status-progress-tint: var(--status-progress-tint);
+  --color-status-progress-on: var(--status-progress-on);
+  --color-status-info: var(--status-info-solid);
+  --color-status-info-fg: var(--status-info-fg);
+  --color-status-info-tint: var(--status-info-tint);
+  --color-status-info-on: var(--status-info-on);
+  --color-status-neutral: var(--status-neutral-solid);
+  --color-status-neutral-fg: var(--status-neutral-fg);
+  --color-status-neutral-tint: var(--status-neutral-tint);
+  --color-status-neutral-on: var(--status-neutral-on);
+
+  --color-viz-1: var(--viz-1);
+  --color-viz-2: var(--viz-2);
+  --color-viz-3: var(--viz-3);
+  --color-viz-4: var(--viz-4);
+  --color-viz-5: var(--viz-5);
+
+  /* Radii (2.5) */
+  --radius-sm: 4px;
+  --radius-tile: 8px;
+  --radius-well: 16px;
+  --radius-bento: 24px;
+
+  /* Layout constants as spacing keys: w-rail, h-topbar, h-row, h-control, p-card */
+  --spacing-rail: var(--rail-w);
+  --spacing-rail-expanded: var(--rail-w-expanded);
+  --spacing-rail-gap: var(--rail-gap);
+  --spacing-topbar: var(--topbar-h);
+  --spacing-gutter: var(--gutter);
+  --spacing-panel: var(--panel-w);
+  --spacing-row: var(--row-h);
+  --spacing-card: var(--card-pad);
+  --spacing-control: var(--control-h);
+
+  --container-portal: 1120px;
+
+  /* Typography (2.4) */
+  --font-sans: var(--font-jakarta), "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, monospace;
+
+  --text-display: 28px;
+  --text-display--line-height: 34px;
+  --text-display--letter-spacing: -0.01em;
+  --text-display--font-weight: 700;
+  --text-h1: 22px;
+  --text-h1--line-height: 28px;
+  --text-h1--letter-spacing: -0.01em;
+  --text-h1--font-weight: 700;
+  --text-h2: 17px;
+  --text-h2--line-height: 24px;
+  --text-h2--font-weight: 600;
+  --text-h3: 15px;
+  --text-h3--line-height: 20px;
+  --text-h3--font-weight: 600;
+  --text-body-sm: 13px;
+  --text-body-sm--line-height: 18px;
+  --text-body-sm--font-weight: 400;
+  --text-mono: 13px;
+  --text-mono--line-height: 16px;
+  --text-mono--font-weight: 500;
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-canvas);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--fg-primary);
+    background-color: var(--bg-canvas);
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+/*
+ * Legacy type utilities from @repo/ui, re-pointed at the section 2.4 scale.
+ * Unlayered on purpose: they have to beat the unlayered originals.
+ */
+.text-display {
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.text-title {
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.text-heading {
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.text-body-lg {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 400;
+}
+
+.text-body {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+}
+
+.text-label {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.text-caption {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.text-stat {
+  font-size: 40px;
+  line-height: 44px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Mono is for timecodes, version labels and audit values only */
+.font-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
