@@ -1,0 +1,59 @@
+"use client";
+
+import * as React from "react";
+import { Dialog as DialogPrimitive } from "radix-ui";
+import { XIcon } from "lucide-react";
+import { cn } from "@/lib/cn";
+
+export const Dialog = DialogPrimitive.Root;
+export const DialogTrigger = DialogPrimitive.Trigger;
+export const DialogClose = DialogPrimitive.Close;
+
+export interface DialogContentProps
+  extends Omit<React.ComponentProps<typeof DialogPrimitive.Content>, "title"> {
+  title: string;
+  description?: string;
+  footer?: React.ReactNode;
+}
+
+export function DialogContent({
+  title,
+  description,
+  footer,
+  className,
+  children,
+  ...props
+}: DialogContentProps) {
+  return (
+    <DialogPrimitive.Portal>
+      <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-scrim" />
+      <DialogPrimitive.Content
+        className={cn(
+          "fixed top-1/2 left-1/2 z-50 flex max-h-dvh w-11/12 max-w-lg -translate-x-1/2 -translate-y-1/2",
+          "flex-col gap-4 rounded-bento bg-surface p-6 shadow-(--shadow-pop)",
+          className,
+        )}
+        {...props}
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <DialogPrimitive.Title className="text-h2 text-fg-strong">{title}</DialogPrimitive.Title>
+            {description ? (
+              <DialogPrimitive.Description className="mt-1 text-body-sm text-fg-secondary">
+                {description}
+              </DialogPrimitive.Description>
+            ) : null}
+          </div>
+          <DialogPrimitive.Close
+            aria-label="Close"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-fg-secondary hover:bg-raised hover:text-fg-primary"
+          >
+            <XIcon aria-hidden="true" className="size-4" />
+          </DialogPrimitive.Close>
+        </div>
+        <div className="min-h-0 overflow-y-auto">{children}</div>
+        {footer ? <div className="flex flex-wrap justify-end gap-2">{footer}</div> : null}
+      </DialogPrimitive.Content>
+    </DialogPrimitive.Portal>
+  );
+}
