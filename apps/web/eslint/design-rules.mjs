@@ -12,7 +12,7 @@ const COLOR_FN = "\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color-mix)\\(";
 const HEX_WHOLE = "^#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})$";
 // A hex colour inside any Tailwind bracket, variant brackets included: data-[color=#fff]:p-1.
 const HEX_IN_BRACKET = "\\[[^\\]\\s]*#[0-9a-fA-F]{3,8}(?![\\w-])";
-// Value brackets: bg-[#000], w-[37px], bg-[url(a?b=1)] (an "=" does not make it a variant),
+// Value brackets: bg-[#000], w-[37px], a value bracket whose content contains "=" (an "=" does not make it a variant),
 // md:grid-cols-[1fr_auto]. Only the variant brackets data-, aria-, group-data-, has- and
 // supports- are exempt. Selector variants such as [&>svg]: have no name before the bracket.
 const ARBITRARY =

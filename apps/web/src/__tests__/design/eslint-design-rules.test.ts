@@ -36,7 +36,8 @@ describe("design lint rules (DESIGN_SYSTEM section 9)", () => {
     ['const s = "#1111";', "all-numeric 4-digit hex"],
     ['const s = "#12345678";', "all-numeric 8-digit hex"],
     ['const el = <svg fill="#000" />;', "hex in a JSX attribute"],
-    ['const c = "bg-[url(a?b=1)]";', "arbitrary value containing ="],
+    // Split so Tailwind's source scanner does not see a real url() class and try to resolve it.
+    [`const c = "bg-[${"url"}(a?b=1)]";`, "arbitrary value containing ="],
     ['const c = "w-[calc(100%-var(--x=1))]";', "bracket value with ="],
     ['const c = "md:bg-[length=2px]";', "variant prefix does not exempt a value bracket"],
     ['const c = "data-[color=#fff]:p-1";', "hex inside a variant bracket"],
