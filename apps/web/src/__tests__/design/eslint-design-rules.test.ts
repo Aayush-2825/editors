@@ -5,7 +5,11 @@ import { designRestrictions } from "../../../eslint/design-rules.mjs";
 const linter = new Linter();
 const config = [
   {
-    languageOptions: { ecmaVersion: 2022 as const, sourceType: "module" as const },
+    languageOptions: {
+      ecmaVersion: 2022 as const,
+      sourceType: "module" as const,
+      parserOptions: { ecmaFeatures: { jsx: true } },
+    },
     rules: { "no-restricted-syntax": ["error", ...designRestrictions] as never },
   },
 ];
@@ -27,6 +31,16 @@ describe("design lint rules (DESIGN_SYSTEM section 9)", () => {
     ['const c = "rgba(0,0,0,.5)";', "rgba"],
     ['const c = "hsl(10 10% 10%)";', "hsl"],
     ['const c = "oklch(0.5 0.1 20)";', "oklch"],
+    ['const s = { color: "#000" };', "all-numeric 3-digit hex in a style object"],
+    ['const s = "#333";', "all-numeric 3-digit hex"],
+    ['const s = "#1111";', "all-numeric 4-digit hex"],
+    ['const s = "#12345678";', "all-numeric 8-digit hex"],
+    ['const el = <svg fill="#000" />;', "hex in a JSX attribute"],
+    ['const c = "bg-[url(a?b=1)]";', "arbitrary value containing ="],
+    ['const c = "w-[calc(100%-var(--x=1))]";', "bracket value with ="],
+    ['const c = "md:bg-[length=2px]";', "variant prefix does not exempt a value bracket"],
+    ['const c = "data-[color=#fff]:p-1";', "hex inside a variant bracket"],
+    ['const c = "min-[400px]:flex";', "only the listed variant brackets are exempt"],
   ])("rejects %s (%s)", (code) => {
     expect(messages(code).length).toBeGreaterThan(0);
   });
@@ -39,6 +53,9 @@ describe("design lint rules (DESIGN_SYSTEM section 9)", () => {
     'const c = "https://example.com/page#add";',
     'const c = "Order #1042";',
     'const c = "[&>svg]:size-4 has-[>svg]:px-2";',
+    'const c = "group-data-[state=open]:rotate-180 supports-[display=grid]:grid";',
+    'const c = "Order #1042"; const d = "Issue #123 fixed";',
+    'const c = "#section-1";',
   ])("accepts %s", (code) => {
     expect(messages(code)).toEqual([]);
   });
