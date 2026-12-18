@@ -14,6 +14,15 @@ export class ApiHttpError extends Error {
   }
 }
 
+/** True when `error` is a PostgreSQL unique violation (23505), of one of `constraints` if given. */
+export function isUniqueViolation(error: unknown, constraints?: readonly string[]): boolean {
+  const pgError = ((error as { cause?: unknown })?.cause ?? error) as {
+    code?: string;
+    constraint?: string;
+  };
+  return pgError?.code === "23505" && (constraints?.includes(pgError.constraint ?? "") ?? true);
+}
+
 /** True when `error` is a PostgreSQL foreign-key violation, of one of `constraints` if given. */
 export function isForeignKeyViolation(error: unknown, constraints?: readonly string[]): boolean {
   // Drizzle wraps the driver error as `cause`.

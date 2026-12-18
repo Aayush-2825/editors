@@ -320,7 +320,8 @@ describe("allowlisted routes", () => {
       url: "/api/v1/invitations/invite-b/accept",
       headers: { cookie },
     });
-    expect(response.statusCode, response.body).toBe(403);
+    // Someone else's invitation is the same 404 as an unknown id (A9.1).
+    expect(response.statusCode, response.body).toBe(404);
     expect(await snapshotB()).toEqual(before);
   });
 
