@@ -270,7 +270,6 @@
     line-height: 20px;
     color: var(--fg-primary);
     background-color: var(--bg-canvas);
-    font-variant-numeric: tabular-nums;
   }
 
   :focus-visible {
