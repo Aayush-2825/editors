@@ -52,9 +52,19 @@ export function assertResettable(input: ResetGuardInput): void {
   }
 }
 
-/** Applies all pending migrations from `MIGRATIONS_FOLDER`. */
-export async function migrateDatabase(databaseUrl: string): Promise<void> {
+/**
+ * Applies all pending migrations from `MIGRATIONS_FOLDER`. A migration may report
+ * what it did with `RAISE NOTICE` (0019 counts the invitations it canceled);
+ * those messages go to `onNotice`, by default the console.
+ */
+export async function migrateDatabase(
+  databaseUrl: string,
+  onNotice: (message: string) => void = (message) => console.log(message),
+): Promise<void> {
   const pool = new Pool({ connectionString: databaseUrl, max: 1 });
+  pool.on("connect", (client) => {
+    client.on("notice", (notice) => onNotice(notice.message));
+  });
   try {
     await migrate(drizzle(pool), { migrationsFolder: MIGRATIONS_FOLDER });
   } finally {

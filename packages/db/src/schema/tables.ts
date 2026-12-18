@@ -368,6 +368,10 @@ export const invitations = pgTable(
   (table) => [
     index("invitations_workspace_email_idx").on(table.workspaceId, table.email),
     index("invitations_status_idx").on(table.status),
+    // One pending invitation per address per workspace (A9.1, migration 0019).
+    uniqueIndex("invitations_pending_workspace_email_uidx")
+      .on(table.workspaceId, sql`lower(${table.email})`)
+      .where(sql`${table.status} = 'pending'`),
     // invitations_ws_client_fk: ON DELETE SET NULL (client_id), raw SQL in 0008.
   ],
 );
