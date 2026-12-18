@@ -69,6 +69,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
   const blocked = loading || inert || Boolean(disabledReason);
   const button = (
     <button
+      {...rest}
       ref={ref}
       type={type}
       aria-disabled={blocked || undefined}
@@ -81,7 +82,6 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
         }
         onClick?.(event);
       }}
-      {...rest}
     >
       <span className={cn("inline-flex items-center gap-2", loading && "invisible")}>
         {children}

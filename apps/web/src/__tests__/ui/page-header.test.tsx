@@ -1,16 +1,12 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { PageHeader, type PageHeaderProps } from "@/components/ui/page-header";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { renderWithTooltips } from "../render";
 
 afterEach(cleanup);
 
 const wrap = (props: PageHeaderProps) =>
-  render(
-    <TooltipProvider>
-      <PageHeader {...props} />
-    </TooltipProvider>,
-  );
+  renderWithTooltips(<PageHeader {...props} />);
 
 describe("PageHeader", () => {
   it("renders the title as the page heading", () => {

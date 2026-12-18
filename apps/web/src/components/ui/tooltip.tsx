@@ -18,12 +18,14 @@ export interface TooltipProps {
   /** Optional shortcut shown after the content. */
   shortcut?: string;
   side?: "top" | "right" | "bottom" | "left";
+  /** Extra classes on the bubble, for example `xl:hidden` where the label is already visible. */
+  contentClassName?: string;
   children: React.ReactElement;
 }
 
-export function Tooltip({ content, shortcut, side = "top", children }: TooltipProps) {
+/** Needs the one TooltipProvider that the app, portal, platform and guest shells mount. */
+export function Tooltip({ content, shortcut, side = "top", contentClassName, children }: TooltipProps) {
   return (
-    <TooltipPrimitive.Provider delayDuration={300} skipDelayDuration={150}>
     <TooltipPrimitive.Root>
       <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
@@ -33,6 +35,7 @@ export function Tooltip({ content, shortcut, side = "top", children }: TooltipPr
           className={cn(
             "z-50 flex max-w-72 items-center gap-2 rounded-tile border border-control bg-raised px-3 py-1.5",
             "text-body-sm text-fg-primary",
+            contentClassName,
           )}
         >
           <span>{content}</span>
@@ -42,6 +45,5 @@ export function Tooltip({ content, shortcut, side = "top", children }: TooltipPr
         </TooltipPrimitive.Content>
       </TooltipPrimitive.Portal>
     </TooltipPrimitive.Root>
-    </TooltipPrimitive.Provider>
   );
 }

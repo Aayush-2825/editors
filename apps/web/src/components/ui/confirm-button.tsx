@@ -29,6 +29,8 @@ export function ConfirmButton({
   variant,
   disabledReason,
   loading,
+  onBlur,
+  onKeyDown,
   ...rest
 }: ConfirmButtonProps) {
   const [armed, setArmed] = React.useState(false);
@@ -65,8 +67,12 @@ export function ConfirmButton({
         loading={loading}
         disabledReason={disabledReason}
         onClick={press}
-        onBlur={disarm}
+        onBlur={(event) => {
+          disarm();
+          onBlur?.(event);
+        }}
         onKeyDown={(event) => {
+          onKeyDown?.(event);
           if (event.key === "Escape" && armed) {
             event.stopPropagation();
             disarm();

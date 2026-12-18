@@ -1,8 +1,10 @@
 import * as React from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "@/components/shell/app-shell";
 import { BottomTabBar } from "@/components/shell/bottom-tab-bar";
+import { ClientPortalShell } from "@/components/shell/client-portal-shell";
+import { Tooltip } from "@/components/ui/tooltip";
 import { formatBadge, type ShellNavItem } from "@/components/shell/types";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/" }));
@@ -25,7 +27,8 @@ const ITEMS: ShellNavItem[] = [
 beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
 
-const rail = () => screen.getAllByRole("navigation", { name: "Primary" })[0] as HTMLElement;
+const rail = () => screen.getByRole("navigation", { name: "Primary" });
+const NEW_PROJECT = { id: "project", label: "New project", href: "/projects?new=1", action: "manage_projects" } as const;
 
 describe("formatBadge", () => {
   it("caps at 99+", () => {
@@ -118,12 +121,95 @@ describe("AppShell", () => {
 describe("BottomTabBar", () => {
   it("shows the tab items and tucks the rest under More", () => {
     render(<BottomTabBar items={ITEMS} />);
-    const bar = screen.getByRole("navigation", { name: "Primary" });
+    const bar = screen.getByRole("navigation", { name: "Primary mobile" });
     expect(within(bar).getAllByRole("link").map((a) => a.getAttribute("aria-label"))).toEqual([
       "Home",
       "Inbox, 99+ unread",
       "Projects",
     ]);
     expect(within(bar).getByRole("button", { name: "More" })).toBeTruthy();
+  });
+
+  it("offers + New in the More sheet when there is something to create", () => {
+    render(<BottomTabBar items={ITEMS} newEntries={[NEW_PROJECT]} />);
+    const more = screen.getByRole("button", { name: "More" });
+    fireEvent.keyDown(more, { key: "Enter" });
+    const entry = screen.getByRole("menuitem", { name: "New project" });
+    expect(entry.getAttribute("href") ?? entry.querySelector("a")?.getAttribute("href")).toBe("/projects?new=1");
+  });
+
+  it("has no More button when there is nothing under it and nothing to create", () => {
+    render(<BottomTabBar items={ITEMS.filter((i) => i.tab)} />);
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+  });
+});
+
+describe("navigation landmarks", () => {
+  it("names the rail Primary and the bottom bar Primary mobile, so they are told apart", () => {
+    render(<AppShell brand="Starship" items={ITEMS} pinKey="u1">content</AppShell>);
+    expect(screen.getByRole("navigation", { name: "Primary" })).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Primary mobile" })).toBeTruthy();
+  });
+});
+
+describe("rail tooltips", () => {
+  const tooltipContent = () => document.querySelector("[data-side]") as HTMLElement | null;
+
+  it("shows the tooltip on an unpinned rail", () => {
+    render(<AppShell brand="Starship" items={ITEMS} pinKey="u1">content</AppShell>);
+    act(() => within(rail()).getByRole("link", { name: "Home" }).focus());
+    expect(tooltipContent()?.textContent).toContain("Home");
+  });
+
+  it("keeps the tooltip when labels are pinned, hiding it only where the label is visible (xl)", () => {
+    window.localStorage.setItem("codec.rail.pinned.u1", "1");
+    render(<AppShell brand="Starship" items={ITEMS} pinKey="u1">content</AppShell>);
+    act(() => within(rail()).getByRole("link", { name: "Home" }).focus());
+    const tip = tooltipContent();
+    expect(tip?.textContent).toContain("Home");
+    expect(tip?.className).toContain("xl:hidden");
+  });
+
+  it("does not add xl:hidden when labels are not pinned", () => {
+    render(<AppShell brand="Starship" items={ITEMS} pinKey="u1">content</AppShell>);
+    act(() => within(rail()).getByRole("link", { name: "Home" }).focus());
+    expect(tooltipContent()?.className ?? "").not.toContain("xl:hidden");
+  });
+
+  it("shows the shortcut only where one exists", () => {
+    const items = [item({ id: "inbox", label: "Inbox", href: "/inbox", shortcut: "G I" }), item({ id: "home", label: "Home", href: "/" })];
+    render(<AppShell brand="Starship" items={items} pinKey="u1">content</AppShell>);
+    act(() => within(rail()).getByRole("link", { name: "Inbox" }).focus());
+    expect(tooltipContent()?.textContent).toContain("G I");
+    cleanup();
+    render(<AppShell brand="Starship" items={items} pinKey="u1">content</AppShell>);
+    act(() => within(rail()).getByRole("link", { name: "Home" }).focus());
+    expect(tooltipContent()?.querySelector("kbd")).toBeNull();
+  });
+});
+
+describe("TooltipProvider", () => {
+  it("is mounted once by the shells, so a Tooltip inside them needs no provider of its own", () => {
+    render(
+      <AppShell brand="Starship" items={ITEMS} pinKey="u1">
+        <Tooltip content="Hint"><button type="button">Inside app shell</button></Tooltip>
+      </AppShell>,
+    );
+    expect(screen.getByRole("button", { name: "Inside app shell" })).toBeTruthy();
+    cleanup();
+    render(
+      <ClientPortalShell workspaceName="Acme">
+        <Tooltip content="Hint"><button type="button">Inside portal shell</button></Tooltip>
+      </ClientPortalShell>,
+    );
+    expect(screen.getByRole("button", { name: "Inside portal shell" })).toBeTruthy();
+  });
+
+  it("Tooltip does not create a provider per instance", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(() =>
+      render(<Tooltip content="Hint"><button type="button">Bare</button></Tooltip>),
+    ).toThrow(/Tooltip.*Provider/i);
+    spy.mockRestore();
   });
 });

@@ -96,19 +96,23 @@ export default function PublicShareReviewPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-canvas p-6 text-foreground">
-        <RenderBar label="Loading review" />
-      </div>
+      <GuestShell>
+        <div className="flex flex-1 items-center justify-center p-6">
+          <RenderBar label="Loading review" />
+        </div>
+      </GuestShell>
     );
   }
 
   if (error || !share) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-canvas p-6 text-foreground">
-        <div className="max-w-md rounded-2xl border border-border bg-surface p-6 text-sm text-muted-foreground">
-          {error ?? "Share link unavailable."}
+      <GuestShell>
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div className="max-w-md rounded-2xl border border-border bg-surface p-6 text-sm text-muted-foreground">
+            {error ?? "Share link unavailable."}
+          </div>
         </div>
-      </div>
+      </GuestShell>
     );
   }
 

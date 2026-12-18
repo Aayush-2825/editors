@@ -125,7 +125,7 @@ Four shells, each its own layout: **App** (staff), **Client Portal**, **Guest Sh
 - Brand label shows the agency's workspace name inside tenant routes, and \"Codec Studio\" on auth pages and /admin.
 - Floating left rail, 64px wide, 40px circular icon buttons with a 44px hit area. Active item is a solid white circle with `--accent-fg` icon.
 - Rail items come from one data-driven registry filtered by role and feature flag: Home, Inbox (badge, capped at 99+), Projects, Review queue, Payouts (owner and editor; hidden from scriptwriter and platform admin), Billing (owner), Team, Settings, and `+ New` pinned at the bottom. Chat and Scripts stay out until built.
-- Every rail item has `aria-label`, a tooltip after 300ms hover or focus with name and shortcut, and a "pin labels" toggle that expands the rail to 208px with text. Default is collapsed. The pin choice persists per user.
+- Every rail item has `aria-label`, a tooltip after 300ms hover or focus with name, and shortcut where one exists, and a "pin labels" toggle that expands the rail to 208px with text. Default is collapsed. The pin choice persists per user.
 - Top bar, 52px: breadcrumbs, `Search or Cmd+K` pill, avatar menu. **No back/forward arrows** (the browser has them). **No separate bell**: the Inbox rail icon carries the unread badge. A "Customize" control appears on Home only, and only once Home customization exists.
 - Right context-panel slot: reusable region, 340 to 420px, collapsible, used by the review comments panel and later by details. Below 1280px it becomes an overlay.
 

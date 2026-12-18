@@ -1,5 +1,6 @@
 import * as React from "react";
 
+import { TooltipProvider } from "@/components/ui/tooltip";
 export interface GuestShellProps {
   workspaceName?: string;
   /** "Reviewing as <name>" once the guest has identified themselves. */
@@ -13,6 +14,7 @@ export interface GuestShellProps {
  */
 export function GuestShell({ workspaceName, reviewerName, children }: GuestShellProps) {
   return (
+    <TooltipProvider>
     <div data-density="comfortable" className="flex min-h-dvh flex-col bg-canvas text-fg-primary">
       {workspaceName ? (
         <header className="flex h-topbar shrink-0 items-center justify-between gap-3 px-gutter">
@@ -24,5 +26,6 @@ export function GuestShell({ workspaceName, reviewerName, children }: GuestShell
       ) : null}
       <main className="flex min-h-0 flex-1 flex-col px-gutter pb-6">{children}</main>
     </div>
+    </TooltipProvider>
   );
 }

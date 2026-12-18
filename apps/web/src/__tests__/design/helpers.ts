@@ -63,9 +63,10 @@ export function parseHex(value: string): Rgb {
   ];
 }
 
+/** sRGB to linear light. 0.04045 is the threshold in the sRGB standard (WCAG 2.2 uses it). */
 function channel(v: number): number {
   const s = v / 255;
-  return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
 }
 
 export function luminance([r, g, b]: Rgb): number {

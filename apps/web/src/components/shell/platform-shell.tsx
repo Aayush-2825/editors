@@ -9,6 +9,7 @@ import { useToast } from "@/components/ui/toast";
 import { AvatarMenu } from "./top-bar";
 import type { ShellUser } from "./types";
 
+import { TooltipProvider } from "@/components/ui/tooltip";
 /**
  * Platform Admin sections. The console is a single page today, so only the
  * section that exists is listed; Users, Billing events and System join when
@@ -46,6 +47,7 @@ export function PlatformShell({
   };
 
   return (
+    <TooltipProvider>
     <div data-density="compact" className="flex min-h-dvh flex-col bg-canvas text-fg-primary">
       <div aria-hidden="true" className="h-0.75 shrink-0 bg-status-info" />
       <header className="flex h-topbar shrink-0 items-center gap-3 px-gutter">
@@ -85,5 +87,6 @@ export function PlatformShell({
         <main className="min-w-0 flex-1 px-gutter pb-6">{children}</main>
       </div>
     </div>
+    </TooltipProvider>
   );
 }

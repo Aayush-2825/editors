@@ -17,6 +17,19 @@ function routeFile(href: string): string {
   return path.join(appDir, clean === "/" ? "" : clean, "page.tsx");
 }
 
+const PLACEHOLDER = /coming soon|soon|todo|tbd|lorem/i;
+
+/** Every string field of an entry, nested ones included, that looks like placeholder copy. */
+function placeholderFields(entry: unknown, prefix = ""): string[] {
+  if (typeof entry === "string") return PLACEHOLDER.test(entry) ? [prefix] : [];
+  if (entry && typeof entry === "object") {
+    return Object.entries(entry).flatMap(([key, value]) =>
+      placeholderFields(value, prefix ? `${prefix}.${key}` : key),
+    );
+  }
+  return [];
+}
+
 describe("nav registry", () => {
   it("has entries", () => {
     expect(NAV_REGISTRY.length).toBeGreaterThan(0);
@@ -54,8 +67,18 @@ describe("nav registry", () => {
     const hrefs = NAV_REGISTRY.map((e) => e.href);
     expect(new Set(hrefs).size).toBe(hrefs.length);
     for (const entry of NAV_REGISTRY) {
-      expect(`${entry.label} ${entry.id}`).not.toMatch(/coming soon|soon|todo/i);
+      expect(placeholderFields(entry), entry.id).toEqual([]);
     }
+    for (const entry of NEW_MENU) {
+      expect(placeholderFields(entry), entry.id).toEqual([]);
+    }
+  });
+
+  it("catches placeholder copy in any field, shortcut included", () => {
+    const base = NAV_REGISTRY[0] as NavEntry;
+    expect(placeholderFields({ ...base, shortcut: "Coming soon" })).toEqual(["shortcut"]);
+    expect(placeholderFields({ ...base, label: "TODO" })).toEqual(["label"]);
+    expect(placeholderFields(base)).toEqual([]);
   });
 
   it("leaves Chat and Scripts out until they are built", () => {

@@ -10,6 +10,7 @@ import { useToast } from "@/components/ui/toast";
 import { AvatarMenu } from "./top-bar";
 import type { StatusName } from "@/components/ui/status";
 
+import { TooltipProvider } from "@/components/ui/tooltip";
 export interface ClientPortalShellProps {
   workspaceName: string;
   /** Workspace state from the API; plain `active` shows nothing. */
@@ -53,6 +54,7 @@ export function ClientPortalShell({
   };
 
   return (
+    <TooltipProvider>
     <div data-density="comfortable" className="flex min-h-dvh flex-col bg-canvas text-fg-primary">
       <header className="sticky top-0 z-30 flex h-topbar shrink-0 items-center bg-canvas">
         <div className="mx-auto flex w-full max-w-portal items-center justify-between gap-3 px-gutter">
@@ -88,5 +90,6 @@ export function ClientPortalShell({
         {children}
       </main>
     </div>
+    </TooltipProvider>
   );
 }

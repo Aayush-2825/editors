@@ -66,9 +66,15 @@ function RailLink({ item, pinned }: { item: ShellNavItem; pinned: boolean }) {
       ) : null}
     </Link>
   );
-  if (pinned) return link;
+  // Pinned labels show from 1280px (xl). Between 1024 and 1279 the rail is still icon-only,
+  // so the tooltip stays and is hidden only where the label is visible.
   return (
-    <Tooltip content={item.label} shortcut={item.shortcut} side="right">
+    <Tooltip
+      content={item.label}
+      shortcut={item.shortcut}
+      side="right"
+      contentClassName={pinned ? "xl:hidden" : undefined}
+    >
       {link}
     </Tooltip>
   );
@@ -136,13 +142,9 @@ export function Rail({ items, newEntries, pinned, onPinnedChange, brand }: RailP
           {newEntries.length > 0 ? (
             <li>
               <DropdownMenu>
-                {pinned ? (
+                <Tooltip content="New" side="right" contentClassName={pinned ? "xl:hidden" : undefined}>
                   <DropdownMenuTrigger asChild>{newButton}</DropdownMenuTrigger>
-                ) : (
-                  <Tooltip content="New" side="right">
-                    <DropdownMenuTrigger asChild>{newButton}</DropdownMenuTrigger>
-                  </Tooltip>
-                )}
+                </Tooltip>
                 <DropdownMenuContent side="right" align="end">
                   {newEntries.map((entry) => (
                     <DropdownMenuItem key={entry.id} asChild>

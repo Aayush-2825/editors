@@ -84,4 +84,30 @@ describe("ConfirmButton", () => {
     fireEvent.click(button);
     expect(onConfirm).not.toHaveBeenCalled();
   });
+
+  it("calls the caller's onBlur and onKeyDown as well as the internal ones", () => {
+    const onBlur = vi.fn();
+    const onKeyDown = vi.fn();
+    render(
+      <TooltipProvider>
+        <ConfirmButton
+          label="Approve"
+          confirmLabel="Confirm approval"
+          onConfirm={vi.fn()}
+          onBlur={onBlur}
+          onKeyDown={onKeyDown}
+        />
+      </TooltipProvider>,
+    );
+    const button = screen.getByRole("button");
+    fireEvent.click(button);
+    expect(button.textContent).toBe("Confirm approval");
+    fireEvent.keyDown(button, { key: "Escape" });
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+    expect(button.textContent).toBe("Approve");
+    fireEvent.click(button);
+    fireEvent.blur(button);
+    expect(onBlur).toHaveBeenCalledTimes(1);
+    expect(button.textContent).toBe("Approve");
+  });
 });

@@ -56,7 +56,7 @@ describe("boundaries and focus (3:1)", () => {
 });
 
 describe("status colours (section 2.3)", () => {
-  it.each(STATUS_NAMES)("%s: -fg on the 14%% tint over surface and raised is 4.5:1", (name) => {
+  it.each(STATUS_NAMES)("%s: -fg on the 14% tint over surface and raised is 4.5:1", (name) => {
     const solid = hex(`--status-${name}-solid`);
     const fg = hex(`--status-${name}-fg`);
     for (const surface of ["--bg-surface", "--bg-raised"]) {

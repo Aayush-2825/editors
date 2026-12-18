@@ -11,10 +11,18 @@ import {
   DropdownMenuTrigger,
 } from "./menu";
 import { NAV_ICONS } from "./nav-icons";
+import type { NewMenuEntry } from "@/lib/nav-registry";
 import { formatBadge, type ShellNavItem } from "./types";
 
 /** Below 1024px the rail becomes this bar: Home, Inbox, Projects, Review, More. */
-export function BottomTabBar({ items }: { items: readonly ShellNavItem[] }) {
+export function BottomTabBar({
+  items,
+  newEntries = [],
+}: {
+  items: readonly ShellNavItem[];
+  /** The + New entries the server allows; they sit at the top of the More sheet. */
+  newEntries?: readonly NewMenuEntry[];
+}) {
   const tabs = items.filter((i) => i.tab);
   const more = items.filter((i) => !i.tab);
   const moreActive = more.some((i) => i.active);
@@ -24,7 +32,7 @@ export function BottomTabBar({ items }: { items: readonly ShellNavItem[] }) {
 
   return (
     <nav
-      aria-label="Primary"
+      aria-label="Primary mobile"
       className="fixed inset-x-0 bottom-0 z-30 flex border-t border-subtle bg-surface pb-safe lg:hidden"
     >
       {tabs.map((item) => {
@@ -53,7 +61,7 @@ export function BottomTabBar({ items }: { items: readonly ShellNavItem[] }) {
           </Link>
         );
       })}
-      {more.length > 0 ? (
+      {more.length > 0 || newEntries.length > 0 ? (
         <DropdownMenu>
           <DropdownMenuTrigger
             className={cn(cell, moreActive ? "text-fg-strong" : "text-fg-secondary")}
@@ -63,6 +71,11 @@ export function BottomTabBar({ items }: { items: readonly ShellNavItem[] }) {
             More
           </DropdownMenuTrigger>
           <DropdownMenuContent side="top" align="end">
+            {newEntries.map((entry) => (
+              <DropdownMenuItem key={entry.id} asChild>
+                <Link href={entry.href}>{entry.label}</Link>
+              </DropdownMenuItem>
+            ))}
             {more.map((item) => (
               <DropdownMenuItem key={item.id} asChild>
                 <Link href={item.href} aria-current={item.active ? "page" : undefined}>

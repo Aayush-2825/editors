@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { CalendarIcon, FolderKanbanIcon, PlusIcon, SearchIcon } from "lucide-react";
 import type { ProjectStatus, TaskPriority } from "@repo/shared";
 import {
@@ -98,8 +98,20 @@ export function ProjectsDirectoryClient() {
   );
 
   // `/projects?new=1` (the rail's "+ New") opens the dialog once the server allows it.
+  const router = useRouter();
   const wantsNew = useSearchParams().get("new") === "1";
   const [createChoice, setCreateOpen] = React.useState<boolean | null>(null);
+  // Every arrival at ?new=1 (a second "+ New" click included) starts from the URL again.
+  const [seenNew, setSeenNew] = React.useState(wantsNew);
+  if (seenNew !== wantsNew) {
+    setSeenNew(wantsNew);
+    if (wantsNew) setCreateOpen(null);
+  }
+  /** Closing clears ?new=1, so the next "+ New" is a real navigation that reopens the dialog. */
+  const setCreate = (open: boolean) => {
+    setCreateOpen(open);
+    if (!open && wantsNew) router.replace("/projects");
+  };
   const [newName, setNewName] = React.useState("");
   const [newDescription, setNewDescription] = React.useState("");
   const [newClientId, setNewClientId] = React.useState<string>("none");
@@ -242,7 +254,7 @@ export function ProjectsDirectoryClient() {
       setNewDescription("");
       setNewClientId("none");
       setNewDueDate("");
-      setCreateOpen(false);
+      setCreate(false);
       await loadDirectory();
     } catch (err) {
       toast.error(
@@ -688,7 +700,7 @@ export function ProjectsDirectoryClient() {
         )}
       </div>
 
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+      <Dialog open={createOpen} onOpenChange={setCreate}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>New project</DialogTitle>
@@ -758,7 +770,7 @@ export function ProjectsDirectoryClient() {
                 type="button"
                 variant="outline"
                 className="min-h-11"
-                onClick={() => setCreateOpen(false)}
+                onClick={() => setCreate(false)}
               >
                 Cancel
               </Button>

@@ -4,6 +4,7 @@ import * as React from "react";
 import type { NewMenuEntry } from "@/lib/nav-registry";
 import { BottomTabBar } from "./bottom-tab-bar";
 import { Rail } from "./rail";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { TopBar, type AvatarMenuProps } from "./top-bar";
 import type { ShellCrumb, ShellNavItem } from "./types";
 import { usePersistedFlag } from "./use-persisted-flag";
@@ -60,6 +61,7 @@ export function AppShell({
   }, [onSearch]);
 
   return (
+    <TooltipProvider>
     <div data-density={density} className="flex min-h-dvh bg-canvas text-fg-primary">
       <Rail
         items={items}
@@ -84,7 +86,8 @@ export function AppShell({
           {contextPanel}
         </div>
       </div>
-      <BottomTabBar items={items} />
+      <BottomTabBar items={items} newEntries={newEntries} />
     </div>
+    </TooltipProvider>
   );
 }
