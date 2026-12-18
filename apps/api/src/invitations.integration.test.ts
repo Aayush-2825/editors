@@ -16,6 +16,7 @@ import {
   users,
   workspaceMembers,
   workspaces,
+  sql,
   testDatabaseUrls,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -1079,6 +1080,110 @@ describe("apps/api Invitation role & security integration tests", () => {
       }
     }
   }, 120_000);
+
+  function cancelInvitation(id: string) {
+    return app.inject({
+      method: "DELETE",
+      url: `/api/v1/workspace/invitations/${id}`,
+      headers: { cookie: ownerCookies, "x-workspace-slug": workspaceSlug },
+    });
+  }
+
+  function sendInvitation(email: string) {
+    return app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/invitations",
+      headers: { cookie: ownerCookies, "x-workspace-slug": workspaceSlug },
+      payload: { email, role: "editor", employmentType: "in_house" },
+    });
+  }
+
+  async function cancelAuditRows(invitationId: string) {
+    const rows = await dbHandle.db
+      .select({ targetId: auditLogs.targetId })
+      .from(auditLogs)
+      .where(and(eq(auditLogs.workspaceId, workspaceId), eq(auditLogs.action, "member.invitation_canceled")));
+    return rows.filter((row) => row.targetId === invitationId);
+  }
+
+  it("cancel of an accepted or already canceled invitation answers 409 and changes nothing", async () => {
+    const invitee = await invitedSession("cancel-accepted");
+    expect((await accept(invitee.id, invitee.cookie)).statusCode).toBe(200);
+    const res = await cancelInvitation(invitee.id);
+    expect(res.statusCode).toBe(409);
+    expect(res.json<{ code: string }>().code).toBe("INVITATION_NOT_PENDING");
+    expect(await statusOf(invitee.id)).toBe("accepted");
+    expect(await cancelAuditRows(invitee.id)).toHaveLength(0);
+
+    const pendingId = await inviteEditor(`inv-cancel-twice-${generateId()}@example.com`);
+    expect((await cancelInvitation(pendingId)).statusCode).toBe(200);
+    const again = await cancelInvitation(pendingId);
+    expect(again.statusCode).toBe(409);
+    expect(again.json<{ code: string }>().code).toBe("INVITATION_NOT_PENDING");
+    expect(await cancelAuditRows(pendingId)).toHaveLength(1);
+
+    const unknown = await cancelInvitation(`no-such-${generateId()}`);
+    expect(unknown.statusCode).toBe(404);
+  });
+
+  it("accept and cancel in parallel: one wins, the other gets 409, never a member from a withdrawn invitation", async () => {
+    for (let i = 0; i < RACE_LOOPS; i++) {
+      const invitee = await invitedSession(`accept-cancel-${i}`);
+      const [accepted, canceled] = await Promise.all([
+        accept(invitee.id, invitee.cookie),
+        cancelInvitation(invitee.id),
+      ]);
+      const members = await membersOfUser(invitee.userId);
+      if (accepted.statusCode === 200) {
+        expect(canceled.statusCode).toBe(409);
+        expect(canceled.json<{ code: string }>().code).toBe("INVITATION_NOT_PENDING");
+        expect(await statusOf(invitee.id)).toBe("accepted");
+        expect(members).toHaveLength(1);
+        expect(await cancelAuditRows(invitee.id)).toHaveLength(0);
+      } else {
+        expect(accepted.statusCode).toBe(409);
+        expect(accepted.json<{ code: string }>().code).toBe("INVITATION_NOT_PENDING");
+        expect(canceled.statusCode).toBe(200);
+        expect(await statusOf(invitee.id)).toBe("canceled");
+        expect(members).toHaveLength(0);
+        expect(await cancelAuditRows(invitee.id)).toHaveLength(1);
+      }
+    }
+  }, 120_000);
+
+  it("two sends in parallel to one address leave exactly one pending invitation, whatever the letter case", async () => {
+    for (let i = 0; i < RACE_LOOPS; i++) {
+      const local = `inv-send-race-${i}-${generateId()}`;
+      createdUserEmails.push(`${local}@example.com`);
+      const results = await Promise.all([
+        sendInvitation(`${local}@example.com`),
+        sendInvitation(`${local.toUpperCase()}@Example.com`),
+      ]);
+      for (const res of results) {
+        expect([201, 409]).toContain(res.statusCode);
+        if (res.statusCode === 409) {
+          expect(res.json<{ code: string }>().code).toBe("INVITATION_SEND_CONFLICT");
+        }
+      }
+      expect(results.some((res) => res.statusCode === 201)).toBe(true);
+      const rows = await dbHandle.db
+        .select({ id: invitations.id, status: invitations.status, email: invitations.email })
+        .from(invitations)
+        .where(and(eq(invitations.workspaceId, workspaceId), sql`lower(${invitations.email}) = ${`${local}@example.com`}`));
+      expect(rows.filter((row) => row.status === "pending")).toHaveLength(1);
+      // Every send that answered 201 either holds the pending row or was replaced by the other.
+      expect(rows.length).toBe(results.filter((res) => res.statusCode === 201).length);
+    }
+  }, 120_000);
+
+  it("a resend in another letter case replaces the pending invitation", async () => {
+    const email = `inv-resend-case-${generateId()}@example.com`;
+    const first = await inviteEditor(email);
+    const res = await sendInvitation(email.toUpperCase().replace("@EXAMPLE.COM", "@example.com"));
+    expect(res.statusCode).toBe(201);
+    expect(await statusOf(first)).toBe("canceled");
+    expect(await statusOf(res.json<{ invitation: { id: string } }>().invitation.id)).toBe("pending");
+  });
 
   it("prevents demoting or removing the last agency_owner of a workspace", async () => {
     const isolatedWsId = `ws-last-owner-${runTag}`;
