@@ -19,7 +19,6 @@ import type {
   KanbanBoardResponse,
   WorkspaceTaskRow,
 } from "@/lib/api-client";
-import { unassignedChip } from "@/lib/design-tokens";
 
 const PRIORITY_LABELS: Record<TaskPriority, string> = {
   low: "Low",
@@ -264,11 +263,10 @@ export function TaskListView({
                   {formatTaskDate(task.dueAt)}
                 </span>
                 <span
-                  className="inline-flex size-6 items-center justify-center rounded-full text-xs font-medium text-accent-fg"
-                  style={{
-                    backgroundColor: task.assigneeName ? clip.hex : unassignedChip.background,
-                    color: task.assigneeName ? unassignedChip.assignedText : unassignedChip.text,
-                  }}
+                  className={`inline-flex size-6 items-center justify-center rounded-full text-xs font-medium ${
+                    task.assigneeName ? "text-accent-fg" : "bg-selected text-fg-secondary"
+                  }`}
+                  style={task.assigneeName ? { backgroundColor: clip.hex } : undefined}
                 >
                   {task.assigneeName ? getInitials(task.assigneeName) : "—"}
                 </span>

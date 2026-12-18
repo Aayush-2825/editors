@@ -1,10 +1,24 @@
 /**
  * The one sanctioned escape hatch for computed or non-CSS colour values
  * (DESIGN_SYSTEM.md section 9). ESLint bans raw colour literals and arbitrary
- * Tailwind values everywhere else. Every value here mirrors a variable in
- * `src/styles/theme.css`; add one only when a CSS variable cannot reach the
- * consumer (the viewport meta tag, canvas drawing, third-party props).
+ * Tailwind values everywhere else. A colour here either mirrors a variable in
+ * `src/styles/theme.css` (the comment says which) or is a deliberate exception
+ * listed in `colorExceptions` with its reason. A test enforces that split.
+ * Add a value only when a CSS variable cannot reach the consumer (the viewport
+ * meta tag, canvas drawing, third-party props).
  */
+
+/**
+ * Exports whose colours are deliberately not theme tokens, with why. Every other
+ * colour in this file must equal a value declared in theme.css.
+ */
+export const colorExceptions = [
+  { export: "collabColors", reason: "Yjs awareness stores a literal colour string shared with other clients, so it cannot be a CSS variable." },
+  { export: "googleBrand", reason: "Third-party brand mark; the colours belong to the brand." },
+  { export: "qrColors", reason: "Scanners need dark modules on a light ground regardless of theme." },
+  { export: "sceneColors", reason: "Canvas art on the sign-in visual panel; drawn pixels cannot read CSS variables." },
+  { export: "reelColors", reason: "SVG film-reel art on the sign-in visual panel, a fixed illustration." },
+] as const;
 
 /** Browser chrome colour; mirrors `--bg-canvas`. */
 export const themeColor = "#050505";
@@ -27,7 +41,11 @@ export const layout = {
   portalMaxWidth: 1120,
 } as const;
 
-/** Collaborator cursor colour for realtime editing (Yjs awareness needs a real colour string). */
+/**
+ * Collaborator cursor colour for realtime editing. This is the Yjs awareness
+ * exception: the value is sent to other clients as a plain string, so a CSS
+ * variable would not resolve on their side. Listed in `colorExceptions`.
+ */
 export const collabColors = { default: "#FACC15" } as const;
 
 /** Third-party brand marks keep their own colours. */
@@ -41,15 +59,11 @@ export const googleBrand = {
 /** QR modules need real colours: dark on light, as scanners expect. */
 export const qrColors = { dark: "#0A0A0A", light: "#EDEDED" } as const;
 
-/** Default pen colour for on-frame annotations (the canvas library takes a string). */
-export const annotationStroke = "#D92D27";
-
-/** Fallback avatar chip for an unassigned task. */
-export const unassignedChip = {
-  background: "#262626",
-  text: "#A1A1AA",
-  assignedText: "#000000",
-} as const;
+/**
+ * Default pen colour for on-frame annotations (the canvas library takes a string).
+ * Mirrors `--status-urgent-solid` in theme.css: an annotation is a flagged mark.
+ */
+export const annotationStroke = "#FA4A1D";
 
 /** Canvas drawing on the sign-in visual panel. */
 export function rgbaString(rgb: readonly [number, number, number], alpha: number): string {
