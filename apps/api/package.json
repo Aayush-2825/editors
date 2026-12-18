@@ -13,20 +13,27 @@
     "lint": "eslint .",
     "seed:admin": "node --env-file-if-exists=../../.env dist/scripts/seed-admin.js",
     "start": "node dist/index.js",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "seed": "node --env-file-if-exists=../../.env dist/scripts/seed.js",
+    "purge-orphans": "node --env-file-if-exists=../../.env dist/scripts/purge-orphans.js"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
     "@fastify/helmet": "^13.2.0",
     "@fastify/rate-limit": "^11.3.0",
     "@repo/auth": "workspace:*",
+    "@repo/authz": "workspace:*",
     "@repo/billing": "workspace:*",
+    "@repo/commands": "workspace:*",
+    "@repo/events": "workspace:*",
     "@repo/db": "workspace:*",
+    "@repo/domain": "workspace:*",
     "@repo/shared": "workspace:*",
     "@repo/storage": "workspace:*",
     "bullmq": "^6.7.10",
     "fastify": "^5.12.8",
     "fastify-type-provider-zod": "^7.0.0",
+    "fractional-indexing": "^3.2.0",
     "ioredis": "^6.1.0",
     "nodemailer": "^10.6.1",
     "zod": "^4.6.7"

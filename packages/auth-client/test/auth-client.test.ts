@@ -3,7 +3,6 @@ import {
   canClientInviteRoleHint,
   canClientUpdateRoleHint,
   createWorkspaceAuthClient,
-  hasClientRoleHint,
 } from "../src/index.js";
 
 describe("@repo/auth-client", () => {
@@ -26,12 +25,6 @@ describe("@repo/auth-client", () => {
   });
 
   it("evaluates UI role gating hints accurately", () => {
-    expect(hasClientRoleHint("agency_owner", ["agency_owner", "project_manager"])).toBe(
-      true,
-    );
-    expect(hasClientRoleHint("client_reviewer", ["agency_owner"])).toBe(false);
-    expect(hasClientRoleHint(null, ["editor"])).toBe(false);
-
     expect(canClientInviteRoleHint("agency_owner", "project_manager")).toBe(true);
     expect(canClientInviteRoleHint("project_manager", "editor")).toBe(true);
     expect(canClientInviteRoleHint("project_manager", "agency_owner")).toBe(false);

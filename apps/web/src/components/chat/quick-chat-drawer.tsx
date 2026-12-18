@@ -33,7 +33,7 @@ export function QuickChatDrawer({
   open: boolean;
   onClose: () => void;
 }) {
-  const { socket, connectionState, joinChannel } = useChatRealtime();
+  const { socket, connectionState, joinChannel, onChannelJoined } = useChatRealtime();
   const [channels, setChannels] = React.useState<QuickChatChannel[]>([]);
   const [activeChannelId, setActiveChannelId] = React.useState("");
   const [messages, setMessages] = React.useState<QuickChatMessage[]>([]);
@@ -97,7 +97,7 @@ export function QuickChatDrawer({
           setError(null);
           setLoadedMessageKey(activeChannelId);
         }
-      });
+      })
       .catch((cause) => {
         if (active) {
           setError(
@@ -107,7 +107,7 @@ export function QuickChatDrawer({
           );
           setLoadedMessageKey(activeChannelId);
         }
-      })
+      });
     return () => {
       active = false;
     };
@@ -118,31 +118,50 @@ export function QuickChatDrawer({
 
   React.useEffect(() => {
     if (!open || !activeChannelId || !socket) return;
-    const handleRefresh = (payload: { channelId?: string }) => {
-      if (payload.channelId === activeChannelId) {
-        void refreshMessages(activeChannelId).catch(() =>
-          setError("Could not refresh the latest messages."),
-        );
-      }
-    };
-    const handleConnect = () => {
+    const refresh = () => {
       void refreshMessages(activeChannelId).catch(() =>
         setError("Could not refresh the latest messages."),
       );
     };
-    socket.on("chat:refresh", handleRefresh);
-    socket.on("connect", handleConnect);
-    if (socket.connected) handleConnect();
-    return () => {
-      socket.off("chat:refresh", handleRefresh);
-      socket.off("connect", handleConnect);
+    const handleServerEvent = (event: {
+      channelId?: string;
+      type?: string;
+      messageId?: string;
+      message?: Partial<QuickChatMessage>;
+    }) => {
+      if (event.channelId !== activeChannelId) return;
+      if (event.type === "message.deleted" && event.messageId) {
+        setMessages((current) =>
+          current.filter((message) => message.id !== event.messageId),
+        );
+      } else if (event.message?.id) {
+        setMessages((current) =>
+          mergeMessages(current, [event.message as QuickChatMessage]),
+        );
+      }
+      refresh();
     };
-  }, [activeChannelId, open, refreshMessages, socket]);
+    const unsubscribeJoined = onChannelJoined((joinedChannelId) => {
+      if (joinedChannelId === activeChannelId) refresh();
+    });
+    socket.on("chat:refresh", handleServerEvent);
+    socket.on("chat:event", handleServerEvent);
+    return () => {
+      socket.off("chat:refresh", handleServerEvent);
+      socket.off("chat:event", handleServerEvent);
+      unsubscribeJoined();
+    };
+  }, [activeChannelId, onChannelJoined, open, refreshMessages, socket]);
 
   React.useEffect(() => {
     if (!open || !activeChannelId) return;
     return joinChannel(activeChannelId);
   }, [activeChannelId, joinChannel, open]);
+
+  React.useEffect(() => {
+    if (!open || !activeChannelId) return;
+    void api.markChannelRead(activeChannelId).catch(() => undefined);
+  }, [activeChannelId, open]);
 
   const handleSend = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -154,7 +173,6 @@ export function QuickChatDrawer({
       const response = await api.sendChannelMessage(activeChannelId, body);
       setMessages((current) => mergeMessages(current, [response.message]));
       setDraft("");
-      socket?.emit("chat:refresh", { channelId: activeChannelId });
     } catch (cause) {
       setError(
         cause instanceof ApiClientError

@@ -1,8 +1,4 @@
-import {
-  requireActiveWritableWorkspace,
-  requireWorkspaceMember,
-  type AppAuth,
-} from "@repo/auth";
+import type { AppAuth } from "@repo/auth";
 import {
   and,
   desc,
@@ -12,19 +8,13 @@ import {
   type Database,
 } from "@repo/db";
 import {
-  canManageLibrary,
   createResourceSchema,
-  INTERNAL_TENANT_ROLES,
-  type WorkspaceRole,
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
-import {
-  requireAuthenticatedActor,
-  resolveVerifiedTenantContext,
-} from "../middleware/auth-tenant.js";
+import { requireWorkspaceAuthz } from "../middleware/authz.js";
 
 export interface LibraryRoutesDeps {
   db: Database;
@@ -32,30 +22,18 @@ export interface LibraryRoutesDeps {
   domainConfig: DomainConfig;
 }
 
-const LIBRARY_ROLES: readonly WorkspaceRole[] = [
-  "platform_admin",
-  ...INTERNAL_TENANT_ROLES,
-];
-
 export function createLibraryRoutes(deps: LibraryRoutesDeps): FastifyPluginAsyncZod {
   return async (app) => {
     app.get("/api/v1/workspace/library", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      requireWorkspaceMember(ctx, LIBRARY_ROLES);
+      const { repo, workspaceId, _perm } = await requireWorkspaceAuthz(deps, request, "view_studio");
 
-      const rows = await deps.db
+      const rows = await repo
         .select()
         .from(workspaceResources)
-        .where(eq(workspaceResources.workspaceId, ctx.workspaceId))
+        .where(eq(workspaceResources.workspaceId, workspaceId))
         .orderBy(desc(workspaceResources.createdAt));
 
-      return { resources: rows };
+      return { resources: rows, _perm };
     });
 
     app.post(
@@ -66,34 +44,20 @@ export function createLibraryRoutes(deps: LibraryRoutesDeps): FastifyPluginAsync
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireActiveWritableWorkspace(ctx, LIBRARY_ROLES);
-        if (!canManageLibrary(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only owners and project managers can add library resources.",
-          );
-        }
-
-        const [created] = await deps.db
+        const { repo, workspaceId, userId } = await requireWorkspaceAuthz(deps, request, "manage_library");
+        
+        const [created] = await repo
           .insert(workspaceResources)
           .values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
+            workspaceId,
             title: request.body.title,
             category: request.body.category,
             kind: request.body.kind,
             fileName: request.body.fileName,
             url: request.body.url,
             sizeBytes: request.body.sizeBytes,
-            uploadedByUserId: actor.userId,
+            uploadedByUserId: userId,
           })
           .returning();
 
@@ -109,30 +73,20 @@ export function createLibraryRoutes(deps: LibraryRoutesDeps): FastifyPluginAsync
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireActiveWritableWorkspace(ctx, LIBRARY_ROLES);
-        if (!canManageLibrary(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only owners and project managers can delete library resources.",
-          );
-        }
-
-        await deps.db
+        const { repo, workspaceId } = await requireWorkspaceAuthz(deps, request, "manage_library");
+        
+        const [deleted] = await repo
           .delete(workspaceResources)
           .where(
             and(
               eq(workspaceResources.id, request.params.resourceId),
-              eq(workspaceResources.workspaceId, ctx.workspaceId),
+              eq(workspaceResources.workspaceId, workspaceId),
             ),
-          );
+          )
+          .returning({ id: workspaceResources.id });
+        if (!deleted) {
+          throw new ApiHttpError(404, "RESOURCE_NOT_FOUND", "Resource not found.");
+        }
         return { ok: true };
       },
     );

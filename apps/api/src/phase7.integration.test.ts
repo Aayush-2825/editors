@@ -12,34 +12,27 @@ import {
   workspaceInvoices,
   workspaceMembers,
   workspaces,
-} from "@repo/db";
+  testDatabaseUrls,
+} from "@repo/db/testing";
 import { computeStorageQuotaState, isDerivedPreviewKey } from "@repo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { signedWebhook, WEBHOOK_SECRET } from "../test/fixtures.js";
+import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
 
-function extractCookies(setCookieHeader: string | string[] | undefined): string {
-  if (!setCookieHeader) return "";
-  const list = Array.isArray(setCookieHeader)
-    ? setCookieHeader
-    : [setCookieHeader];
-  return list
-    .map((c) => c.split(";")[0]?.trim() ?? "")
-    .filter(Boolean)
-    .join("; ");
-}
 
 describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library, Guides, Claim)", () => {
   const databaseUrl =
-    process.env.DATABASE_URL ??
-    "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
+    testDatabaseUrls().runtime;
   const redisUrl = process.env.REDIS_URL ?? "redis://localhost:6379";
 
   const dbHandle = createDb(databaseUrl);
   const redis = createRedisClient(redisUrl);
   const runTag = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
   const workspaceId = `ws-p7-${runTag}`;
+  const mailbox = createMailbox();
   const workspaceSlug = `p7-studio-${runTag}`;
   const clientId = `client-p7-${runTag}`;
   const inviterUserId = `inviter-p7-${runTag}`;
@@ -47,6 +40,7 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
   const ownerEmail = `owner-p7-${runTag}@example.com`;
   const editorEmail = `editor-p7-${runTag}@example.com`;
   const clientEmail = `client-p7-${runTag}@example.com`;
+  const platformEmail = `platform-p7-${runTag}@example.com`;
   const password = "Phase7Password!123";
 
   const domainConfig: DomainConfig = {
@@ -63,6 +57,7 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
   let ownerCookies = "";
   let editorCookies = "";
   let clientCookies = "";
+  let platformCookies = "";
 
   beforeAll(async () => {
     const auth = createAuth({
@@ -72,7 +67,7 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
       baseURL: "http://localhost:4000",
       appURL: "http://localhost:3000",
       rootDomain: "localhost",
-      sendEmail: async () => undefined,
+      sendEmail: mailbox.send,
     });
 
     app = await buildApiServer({
@@ -81,6 +76,7 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
       redis,
       domainConfig,
       rateLimitMax: 1000,
+      billingWebhookSecret: WEBHOOK_SECRET,
       sendEmail: async () => undefined,
       logger: false,
     });
@@ -123,13 +119,16 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
         expiresAt: new Date(Date.now() + 3600_000),
       });
 
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/auth/sign-up/email",
-        headers: { host: `${workspaceSlug}.localhost:4000` },
-        payload: { email, password, name, invitationId: invId },
-      });
-      const cookies = extractCookies(res.headers["set-cookie"]);
+      const cookies = (
+        await signUpInvited(app, dbHandle.db, mailbox, {
+          email,
+          password,
+          name,
+          invitationId: invId,
+          workspaceId,
+          headers: { host: `${workspaceSlug}.localhost:4000` },
+        })
+      ).cookie;
       const [u] = await dbHandle.db
         .select({ id: users.id })
         .from(users)
@@ -148,13 +147,19 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
     ownerCookies = await signUpRole(ownerEmail, "Owner P7", "agency_owner");
     editorCookies = await signUpRole(editorEmail, "Editor P7", "editor");
     clientCookies = await signUpRole(clientEmail, "Client P7", "client_reviewer");
+
+    // A platform operator: signed up like anyone, then taken out of the workspace.
+    platformCookies = await signUpRole(platformEmail, "Platform P7", "editor");
+    const [operator] = await dbHandle.db.select({ id: users.id }).from(users).where(eq(users.email, platformEmail));
+    await dbHandle.db.delete(workspaceMembers).where(eq(workspaceMembers.userId, operator!.id));
+    await dbHandle.db.update(users).set({ isPlatformAdmin: true }).where(eq(users.id, operator!.id));
   });
 
   afterAll(async () => {
     const testUsers = await dbHandle.db
       .select({ id: users.id })
       .from(users)
-      .where(inArray(users.email, [ownerEmail, editorEmail, clientEmail]));
+      .where(inArray(users.email, [ownerEmail, editorEmail, clientEmail, platformEmail]));
     const userIds = testUsers.map((u) => u.id);
     if (userIds.length > 0) {
       await dbHandle.db.delete(sessions).where(inArray(sessions.userId, userIds));
@@ -217,37 +222,27 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
 
     const graceRes = await app.inject({
       method: "POST",
-      url: "/api/v1/workspace/billing/run-grace-check",
-      headers: { host: `${workspaceSlug}.localhost:4000`, cookie: ownerCookies },
+      url: `/api/v1/platform/workspaces/${workspaceId}/billing/run-grace-check`,
+      headers: { cookie: platformCookies },
     });
     expect(graceRes.statusCode).toBe(200);
     expect((graceRes.json() as { transitionedToReadOnly: boolean }).transitionedToReadOnly).toBe(true);
 
     // Webhook invoice.paid restores active and deduplicates replays
     const eventId = `evt-paid-${runTag}`;
-    const wh1 = await app.inject({
-      method: "POST",
-      url: "/api/v1/webhooks/billing/stripe",
-      payload: {
-        eventId,
-        eventType: "invoice.paid",
-        workspaceId,
-        invoiceId: overdueId,
-      },
-    });
+    const wh1 = await signedWebhook(
+      "stripe",
+      { eventId, eventType: "invoice.paid", workspaceId, invoiceId: overdueId, amountCents: 9900, currency: "USD" },
+      { server: app },
+    );
     expect(wh1.statusCode).toBe(200);
     expect((wh1.json() as { deduplicated: boolean }).deduplicated).toBe(false);
 
-    const wh2 = await app.inject({
-      method: "POST",
-      url: "/api/v1/webhooks/billing/stripe",
-      payload: {
-        eventId,
-        eventType: "invoice.paid",
-        workspaceId,
-        invoiceId: overdueId,
-      },
-    });
+    const wh2 = await signedWebhook(
+      "stripe",
+      { eventId, eventType: "invoice.paid", workspaceId, invoiceId: overdueId, amountCents: 9900, currency: "USD" },
+      { server: app },
+    );
     expect(wh2.statusCode).toBe(200);
     expect((wh2.json() as { deduplicated: boolean }).deduplicated).toBe(true);
   });
@@ -299,7 +294,7 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
     });
     expect(edRead.statusCode).toBe(200);
 
-    // Editor claims an unassigned project
+    // Claiming is a self-assignment, so an editor may not; the owner may.
     const projId = generateId();
     await dbHandle.db.insert(projects).values({
       id: projId,
@@ -313,7 +308,14 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
       url: `/api/v1/workspace/projects/${projId}/claim`,
       headers: { host: `${workspaceSlug}.localhost:4000`, cookie: editorCookies },
     });
-    expect(claimRes.statusCode).toBe(200);
-    expect((claimRes.json() as { claimed: boolean }).claimed).toBe(true);
+    expect(claimRes.statusCode).toBe(403);
+
+    const ownerClaim = await app.inject({
+      method: "POST",
+      url: `/api/v1/workspace/projects/${projId}/claim`,
+      headers: { host: `${workspaceSlug}.localhost:4000`, cookie: ownerCookies },
+    });
+    expect(ownerClaim.statusCode).toBe(200);
+    expect((ownerClaim.json() as { claimed: boolean }).claimed).toBe(true);
   });
 });

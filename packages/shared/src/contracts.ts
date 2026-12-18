@@ -9,6 +9,7 @@ import {
   consentTypeSchema,
   DEFAULT_BURST_PERCENT,
   DEFAULT_STORAGE_QUOTA_BYTES,
+  expectedRowVersionSchema,
   invitationStatusSchema,
   setupFeeStatusSchema,
   workspaceStatusSchema,
@@ -20,6 +21,11 @@ export const workspacePlanConfigSchema = z.object({
   storageQuotaBytes: z.number().int().positive().default(DEFAULT_STORAGE_QUOTA_BYTES),
   burstPercent: z.number().int().min(0).max(100).default(DEFAULT_BURST_PERCENT),
   overageEnabled: z.boolean().default(false),
+  /** What the owner pays per invoice. Unset until the platform prices the plan. */
+  priceCents: z.number().int().positive().max(100_000_000).optional(),
+  currency: z.string().trim().min(3).max(8).optional(),
+  /** What one extra GB of storage costs. Unset until the platform prices it. */
+  storagePricePerGbCents: z.number().int().positive().max(100_000).optional(),
 });
 
 export type WorkspacePlanConfig = z.infer<typeof workspacePlanConfigSchema>;
@@ -38,6 +44,8 @@ export type CreateWorkspaceInput = z.infer<typeof createWorkspaceSchema>;
 
 export const updateWorkspaceStatusSchema = z.object({
   status: workspaceStatusSchema,
+  expectedRowVersion: expectedRowVersionSchema,
+  /** Required for a direct lock (`admin_lock`); audited for every change. */
   reason: z.string().trim().max(500).optional(),
 });
 
@@ -75,6 +83,19 @@ export const invitationInputSchema = z
 
 export type InvitationInput = z.input<typeof invitationInputSchema>;
 export type ParsedInvitationInput = z.output<typeof invitationInputSchema>;
+
+/**
+ * Codes the invitation endpoints answer with (A9.1): a 409 on accept or cancel when the
+ * invitation is no longer pending, and a 409 on accept (and on send) when the account already belongs, and a 409 on send when a parallel send for the same address won twice.
+ * Both web and API use these names; the web shows fixed copy for them.
+ */
+export const INVITATION_CONFLICT_CODES = [
+  "INVITATION_NOT_PENDING",
+  "ALREADY_WORKSPACE_MEMBER",
+  "INVITATION_SEND_CONFLICT",
+] as const;
+export type InvitationConflictCode = (typeof INVITATION_CONFLICT_CODES)[number];
+export const invitationConflictCodeSchema = z.enum(INVITATION_CONFLICT_CODES);
 
 export const acceptInvitationSchema = z.object({
   invitationId: z.string().trim().min(1),

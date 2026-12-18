@@ -7,11 +7,12 @@ import { ArrowLeftIcon } from "lucide-react";
 import { RenderBar, toast } from "@repo/ui";
 import { ClientPortalShell } from "@/components/portal/client-portal-shell";
 import { VideoReviewPlayer } from "@/components/video/video-review-player";
+import { toPlayerAnnotations, toPlayerComments, toPlayerVersion } from "@/lib/external-review";
 import {
   api,
   ApiClientError,
   getApiBaseUrl,
-  type VideoVersionDetailResponse,
+  type ClientVideoDetailResponse,
   type WorkspacePortalResponse,
 } from "@/lib/api-client";
 
@@ -24,13 +25,13 @@ export default function PortalVideoReviewPage() {
     null,
   );
   const [detail, setDetail] =
-    React.useState<VideoVersionDetailResponse | null>(null);
+    React.useState<ClientVideoDetailResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
 
   const refreshDetail = React.useCallback(async () => {
     const res = await api.getVideoVersionDetail(versionId);
-    setDetail(res);
+    if ("deliverable" in res) setDetail(res);
   }, [versionId]);
 
   React.useEffect(() => {
@@ -41,6 +42,13 @@ export default function PortalVideoReviewPage() {
     ])
       .then(([portalData, detailData]) => {
         if (!active) return;
+        // Staff who followed a portal link get the studio view instead.
+        if (!("deliverable" in detailData)) {
+          router.replace(
+            `/projects/${encodeURIComponent(detailData.asset.projectId)}/videos/${encodeURIComponent(versionId)}`,
+          );
+          return;
+        }
         setPortal(portalData);
         setDetail(detailData);
       })
@@ -58,7 +66,7 @@ export default function PortalVideoReviewPage() {
     return () => {
       active = false;
     };
-  }, [versionId]);
+  }, [router, versionId]);
 
   const apiBase = getApiBaseUrl();
 
@@ -83,17 +91,16 @@ export default function PortalVideoReviewPage() {
           </div>
         ) : (
           <VideoReviewPlayer
-            title={detail.asset.title}
+            title={detail.deliverable.name}
             hlsMasterUrl={`${apiBase}/api/v1/workspace/videos/versions/${encodeURIComponent(detail.version.id)}/hls/master.m3u8`}
-            posterUrl={detail.posterUrl}
-            version={detail.version}
+            posterUrl={detail.version.posterUrl}
+            version={toPlayerVersion(detail.version)}
             versions={detail.versions}
-            comments={detail.comments}
-            annotations={detail.annotations}
-            approvals={detail.approvals}
-            canToggleVisibility={false}
-            canChooseVisibility={false}
-            canDownload={Boolean(detail.version.clientDownloadEnabled)}
+            comments={toPlayerComments(detail.comments, detail.version)}
+            annotations={toPlayerAnnotations(detail.comments, detail.version)}
+            openRequest={null}
+            canComment={detail.version._perm.actions.includes("comment")}
+            canDownload={detail.version._perm.actions.includes("download")}
             onDownload={async () => {
               const res = await api.getVideoDownloadUrl(detail.version.id);
               window.open(res.downloadUrl, "_blank", "noopener,noreferrer");
@@ -103,15 +110,6 @@ export default function PortalVideoReviewPage() {
             }
             onPostComment={async (input) => {
               await api.createVideoComment(detail.version.id, input);
-              await refreshDetail();
-            }}
-            onSubmitReview={async (decision, note) => {
-              await api.submitVideoReview(detail.version.id, decision, note);
-              toast.success(
-                decision === "approved"
-                  ? "Cut approved."
-                  : "Changes requested.",
-              );
               await refreshDetail();
             }}
           />

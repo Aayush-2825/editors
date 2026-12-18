@@ -1,0 +1,96 @@
+import { getTableName } from "drizzle-orm";
+import type { PgTable } from "drizzle-orm/pg-core";
+import type { Database as RawDatabase } from "../client.js";
+import { rawDatabase, type Database } from "../handle.js";
+import { createQueries, type Executor, type Queries, type ScopePolicy } from "./queries.js";
+import { tenancyOf, tenantPredicate, TenantScopeError } from "./tenancy.js";
+import { createUpdateVersioned, type UpdateVersioned } from "./versioned.js";
+
+export interface ScopeContext {
+  workspaceId: string;
+}
+
+export interface ScopedRepository extends Queries {
+  readonly workspaceId: string;
+  /**
+   * State change with optimistic locking (§6.6): bumps `row_version` and
+   * `event_seq`, or throws `StaleRowError` when the row is not at
+   * `expectedRowVersion` in this workspace.
+   */
+  updateVersioned: UpdateVersioned;
+  /** Runs `work` in one transaction with the same workspace scope. */
+  transaction: <T>(work: (tx: ScopedRepository) => Promise<T>) => Promise<T>;
+}
+
+function scopePolicy(workspaceId: string): ScopePolicy {
+  const assertWorkspaceId = (table: PgTable, row: Record<string, unknown>) => {
+    if (row.workspaceId !== undefined && row.workspaceId !== workspaceId) {
+      throw new TenantScopeError(
+        `Refusing to write ${getTableName(table)}.workspace_id outside the current workspace.`,
+      );
+    }
+  };
+
+  return {
+    assertTarget: (table, operation) => {
+      const tenancy = tenancyOf(table);
+      const allowed =
+        tenancy === "tenant" ||
+        tenancy === "optional" ||
+        (tenancy === "workspace" && (operation === "select" || operation === "update"));
+      if (!allowed) {
+        throw new TenantScopeError(
+          `${operation} on ${getTableName(table)} is not available in a workspace scope.`,
+        );
+      }
+    },
+    // Global tables (e.g. users) may be joined: rows are reached through a scoped row.
+    assertJoin: () => {},
+    predicate: (table) => tenantPredicate(table, workspaceId),
+    insertRow: (table, row) => {
+      assertWorkspaceId(table, row);
+      return { ...row, workspaceId };
+    },
+    assertUpdate: (table, set) => {
+      assertWorkspaceId(table, set);
+      if (tenancyOf(table) === "workspace" && set.id !== undefined && set.id !== workspaceId) {
+        throw new TenantScopeError("Refusing to change a workspace id.");
+      }
+    },
+  };
+}
+
+function buildScope(
+  executor: Executor & Pick<RawDatabase, "transaction">,
+  workspaceId: string,
+): ScopedRepository {
+  const queries = createQueries(executor, scopePolicy(workspaceId));
+  return {
+    workspaceId,
+    ...queries,
+    updateVersioned: createUpdateVersioned(queries),
+    transaction: (work) => executor.transaction((tx) => work(buildScope(tx, workspaceId))),
+  };
+}
+
+function requireText(value: string, name: string): string {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new TenantScopeError(`${name} is required.`);
+  }
+  return value;
+}
+
+/** Workspace-scoped data access (ARCHITECTURE §5.3). */
+export function createRepository(handle: Database) {
+  const db = rawDatabase(handle);
+  return {
+    /** For requests: the workspace comes from the verified tenant context. */
+    scoped: (ctx: ScopeContext): ScopedRepository =>
+      buildScope(db, requireText(ctx.workspaceId, "workspaceId")),
+    /** For workers and scripts: an explicit tenant and why it is being used. */
+    systemScope: (workspaceId: string, reason: string): ScopedRepository => {
+      requireText(reason, "reason");
+      return buildScope(db, requireText(workspaceId, "workspaceId"));
+    },
+  };
+}

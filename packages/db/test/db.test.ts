@@ -1,26 +1,31 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   anonymizeUserPii,
   clientProjectAccess,
   clients,
   consentRecords,
-  createDb,
   eq,
   exportUserGdprData,
   generateId,
   isWorkspaceSlugActive,
+  projects,
   resolveTenantContext,
   tenantWhere,
   users,
   workspaceMembers,
   workspaces,
 } from "../src/index.js";
+import type { DbClientHandle } from "../src/client.js";
+import { createTempDatabase } from "./temp-database.js";
 
-const databaseUrl =
-  process.env.DATABASE_URL ??
-  "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
+// A migrated throwaway database of its own, never the database DATABASE_URL names.
+let database: Awaited<ReturnType<typeof createTempDatabase>>;
+let handle: DbClientHandle;
 
-const handle = createDb(databaseUrl);
+beforeAll(async () => {
+  database = await createTempDatabase("db");
+  handle = database.handle;
+}, 60_000);
 
 describe("@repo/db tenant resolution and GDPR helpers", () => {
   const createdWorkspaceIds: string[] = [];
@@ -33,7 +38,7 @@ describe("@repo/db tenant resolution and GDPR helpers", () => {
     for (const userId of createdUserIds) {
       await handle.db.delete(users).where(eq(users.id, userId));
     }
-    await handle.close();
+    await database?.drop();
   });
 
   it("builds explicit tenant predicate via tenantWhere", () => {
@@ -49,6 +54,7 @@ describe("@repo/db tenant resolution and GDPR helpers", () => {
     const adminId = generateId();
     const clientId = generateId();
     const memberId = generateId();
+    const projectId = generateId();
 
     createdWorkspaceIds.push(workspaceId, suspendedWorkspaceId);
     createdUserIds.push(userId, adminId);
@@ -99,12 +105,14 @@ describe("@repo/db tenant resolution and GDPR helpers", () => {
       clientId,
     });
 
+    await handle.db.insert(projects).values({ id: projectId, workspaceId, name: "Launch" });
+
     await handle.db.insert(clientProjectAccess).values({
       id: generateId(),
       workspaceId,
       clientId,
       memberId,
-      projectId: "proj_allowed_1",
+      projectId,
     });
 
     await handle.db.insert(consentRecords).values({
@@ -131,7 +139,7 @@ describe("@repo/db tenant resolution and GDPR helpers", () => {
       role: "client_reviewer",
       isPlatformAdmin: false,
       clientId,
-      allowedProjectIds: ["proj_allowed_1"],
+      allowedProjectIds: [projectId],
     });
 
     const suspendedCtx = await resolveTenantContext(handle.db, {
@@ -144,8 +152,7 @@ describe("@repo/db tenant resolution and GDPR helpers", () => {
       userId: adminId,
       workspaceSlug: `test-studio-${suffix}`,
     });
-    expect(adminCtx?.role).toBe("platform_admin");
-    expect(adminCtx?.isPlatformAdmin).toBe(true);
+    expect(adminCtx).toBeNull(); // D17: not a member, so no tenant access.
 
     const exported = await exportUserGdprData(handle.db, userId);
     expect(exported?.user.email).toBe(`client-${suffix}@example.com`);

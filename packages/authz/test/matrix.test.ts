@@ -1,0 +1,984 @@
+/**
+ * Generated permission matrix (ROADMAP A5): every profile × action × state in
+ * `matrix/spec.ts` is built as a PolicyContext and decided by `authorize`.
+ * A mismatch prints the profile, action, state and both answers.
+ */
+import { describe, expect, it } from "vitest";
+import { authorize } from "../src/authorize.js";
+import type { Actor } from "../src/actor.js";
+import { httpDenial, type ResourceRef, type Action } from "../src/actions.js";
+import {
+  IDS,
+  client,
+  ctxFor,
+  editor,
+  guest,
+  owner,
+  pm,
+  scriptwriter,
+  type World,
+  WS,
+} from "../src/testing/fixtures.js";
+import {
+  COMMENT_RULES,
+  DELIVERABLE_RULES,
+  PROFILES,
+  TASK_CATEGORIES,
+  MEMBER_TARGET_ROLES,
+  PROJECT_RULES,
+  TASK_RULES,
+  VERSION_RULES,
+  WORKSPACE_RULES,
+  expectedMember,
+  expectedProject,
+  expectedTaskAssign,
+  expectedTaskDelete,
+  expectedVersionDelete,
+  expectedWorkspace,
+  VERSION_SITUATIONS,
+  expectedComment,
+  expectedDeliverable,
+  expectedPayout,
+  expectedShareLink,
+  expectedTask,
+  expectedVersion,
+  expectedRequest,
+  expectedTaskScoped,
+  TASK_SCOPE_CASES,
+  type CommentState,
+  type DeliverableState,
+  type Expected,
+  type PayoutState,
+  type Profile,
+  type SeatState,
+  type VersionAction,
+  type VersionState,
+} from "./matrix/spec.js";
+
+const BOOLS = [false, true] as const;
+const WORKSPACES = ["active", "past_due", "read_only", "suspended"] as const;
+const SEATS: readonly SeatState[] = ["none", "pending", "ineligible", "approved"];
+const SOMEONE = "u-someone-else";
+const DEFAULT_LINK: VersionState["link"] = { mode: "review", canComment: true, canApprove: true, canDownload: true };
+const LINKS: VersionState["link"][] = (["review", "presentation"] as const).flatMap((mode) =>
+  BOOLS.flatMap((canComment) =>
+    BOOLS.flatMap((canApprove) => BOOLS.map((canDownload) => ({ mode, canComment, canApprove, canDownload }))),
+  ),
+);
+
+const isMember = (p: Profile) => p === "owner" || p === "pm" || p === "editor" || p === "scriptwriter";
+
+function actorFor(profile: Profile, verified = true): Actor {
+  switch (profile) {
+    case "owner":
+      return owner();
+    case "pm":
+      return pm();
+    case "editor":
+      return editor();
+    case "scriptwriter":
+      return scriptwriter();
+    case "client":
+      return client();
+    case "guest":
+      return guest({ emailVerified: verified });
+  }
+}
+
+const userIdOf = (actor: Actor): string | null =>
+  actor.kind === "member" || actor.kind === "client" ? actor.userId : null;
+
+/** Base edits every matrix applies: workspace status and the link. */
+function base(w: World, workspace: VersionState["workspace"], link: VersionState["link"] = DEFAULT_LINK) {
+  w.workspace.status = workspace;
+  Object.assign(w.shareLinks[0]!, link);
+}
+
+type Mismatch = string;
+function check(
+  mismatches: Mismatch[],
+  actor: Actor,
+  edit: (w: World) => void,
+  ref: ResourceRef,
+  action: Action,
+  expected: Expected,
+  describeState: () => string,
+): void {
+  const decision = authorize(ctxFor(actor, edit), ref, action);
+  const actual: Expected = decision.allow ? true : decision.reason;
+  if (actual !== expected) {
+    mismatches.push(`${actor.kind}/${"role" in actor ? actor.role : ""} ${action} ${describeState()}: expected ${String(expected)}, got ${String(actual)}`);
+  }
+}
+
+function report(mismatches: Mismatch[], checked: number, minimum: number): void {
+  expect(checked).toBeGreaterThanOrEqual(minimum);
+  expect(mismatches.slice(0, 25), `${mismatches.length} of ${checked} cases disagree`).toEqual([]);
+}
+
+/* ------------------------------------------------------------------ */
+
+function* versionStates(profile: Profile): Generator<VersionState> {
+  const member = isMember(profile);
+  const manager = profile === "owner" || profile === "pm";
+  for (const sit of VERSION_SITUATIONS)
+    for (const clientVisible of BOOLS)
+      for (const clientDownload of BOOLS)
+        for (const seat of sit.request ? SEATS : (["none"] as const))
+          for (const uploader of member ? BOOLS : [false])
+            for (const requester of member && sit.request ? BOOLS : [false])
+              for (const assignee of member ? BOOLS : [false])
+                for (const workspace of WORKSPACES)
+                  for (const requireInternalReview of manager ? BOOLS : [true])
+                    for (const link of profile === "guest" ? LINKS : [DEFAULT_LINK])
+                      for (const verified of profile === "guest" ? BOOLS : [true])
+                        yield {
+                          ...sit,
+                          clientVisible,
+                          clientDownload,
+                          seat,
+                          uploader,
+                          requester,
+                          assignee,
+                          workspace,
+                          requireInternalReview,
+                          link,
+                          verified,
+                        };
+}
+
+function versionWorld(actor: Actor, s: VersionState) {
+  const uid = userIdOf(actor);
+  return (w: World) => {
+    base(w, s.workspace, s.link);
+    w.workspace.requireInternalReview = s.requireInternalReview;
+    const v = w.versions[0]!;
+    v.processingStatus = s.processing;
+    v.reviewStatus = s.review;
+    v.isClientVisible = s.clientVisible;
+    v.clientDownloadEnabled = s.clientDownload;
+    v.uploadedBy = s.uploader && uid ? uid : SOMEONE;
+    w.deliverables[0]!.hasClientVisibleVersion = s.clientVisible;
+    w.tasks[0]!.assigneeId = s.assignee && uid ? uid : SOMEONE;
+    if (s.request === null) {
+      w.requests = [];
+      return;
+    }
+    const r = w.requests[0]!;
+    r.stage = s.request;
+    r.requestedBy = s.requester && uid ? uid : SOMEONE;
+    r.reviewers =
+      s.seat === "none"
+        ? [{ id: "s-other", userId: SOMEONE, guestEmail: null, state: "pending" }]
+        : [
+            {
+              id: "s-actor",
+              userId: uid,
+              guestEmail: uid ? null : IDS.guestEmail,
+              state: s.seat,
+            },
+          ];
+  };
+}
+
+const VERSION_ACTIONS: VersionAction[] = [
+  ...(Object.keys(VERSION_RULES) as (keyof typeof VERSION_RULES)[]),
+  "approve",
+  "request_changes",
+];
+
+describe("generated permission matrix", () => {
+  for (const profile of PROFILES) {
+    it(`versions: ${profile}`, () => {
+      const mismatches: Mismatch[] = [];
+      let checked = 0;
+      for (const s of versionStates(profile)) {
+        const actor = actorFor(profile, s.verified);
+        const edit = versionWorld(actor, s);
+        for (const action of VERSION_ACTIONS) {
+          checked++;
+          check(mismatches, actor, edit, { kind: "version", id: "v-1" }, action, expectedVersion(profile, action, s), () =>
+            JSON.stringify(s),
+          );
+        }
+      }
+      report(mismatches, checked, 1000);
+    });
+  }
+
+  it("comments: every profile", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const audience of ["internal", "client"] as const)
+        for (const deleted of BOOLS)
+          for (const own of profile === "guest" ? [false] : BOOLS)
+            for (const workspace of WORKSPACES)
+              for (const link of profile === "guest" ? LINKS : [DEFAULT_LINK]) {
+                const s: CommentState = { audience, deleted, own, workspace, link };
+                const actor = actorFor(profile);
+                const uid = userIdOf(actor);
+                const edit = (w: World) => {
+                  base(w, workspace, link);
+                  w.comments = [
+                    {
+                      id: "c-x",
+                      versionId: "v-1",
+                      audience,
+                      authorUserId: own && uid ? uid : SOMEONE,
+                      guestIdentityId: null,
+                      deleted,
+                    },
+                  ];
+                };
+                for (const action of Object.keys(COMMENT_RULES) as (keyof typeof COMMENT_RULES)[]) {
+                  checked++;
+                  check(mismatches, actor, edit, { kind: "comment", id: "c-x" }, action, expectedComment(profile, action, s), () =>
+                    JSON.stringify(s),
+                  );
+                }
+              }
+    report(mismatches, checked, 500);
+  });
+
+  it("deliverables: every profile", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const status of ["draft", "in_review", "approved"] as const)
+        for (const delivered of BOOLS)
+          for (const archived of BOOLS)
+            for (const own of isMember(profile) ? BOOLS : [false])
+              for (const history of BOOLS)
+              for (const clientVisible of BOOLS)
+                for (const workspace of WORKSPACES) {
+                  const s: DeliverableState = { status, delivered, archived, own, history, clientVisible, workspace };
+                  const actor = actorFor(profile);
+                  const uid = userIdOf(actor);
+                  const edit = (w: World) => {
+                    base(w, workspace);
+                    Object.assign(w.deliverables[0]!, {
+                      status,
+                      delivered,
+                      isArchived: archived,
+                      createdById: own && uid ? uid : SOMEONE,
+                      hasHistory: history,
+                      hasClientVisibleVersion: clientVisible,
+                    });
+                  };
+                  for (const action of Object.keys(DELIVERABLE_RULES) as (keyof typeof DELIVERABLE_RULES)[]) {
+                    checked++;
+                    check(mismatches, actor, edit, { kind: "deliverable", id: "d-1" }, action, expectedDeliverable(profile, action, s), () =>
+                      JSON.stringify(s),
+                    );
+                  }
+                }
+    report(mismatches, checked, 1000);
+  });
+
+  it("tasks: every profile", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const category of TASK_CATEGORIES)
+        for (const workspace of WORKSPACES) {
+          const actor = actorFor(profile);
+          const edit = (w: World) => {
+            base(w, workspace);
+            w.tasks[0]!.category = category;
+          };
+          checked++;
+          check(mismatches, actor, edit, { kind: "task", id: "t-1" }, "delete", expectedTaskDelete(profile, category, workspace), () =>
+            `${category} ${workspace}`,
+          );
+          checked++;
+          check(mismatches, actor, edit, { kind: "task", id: "t-1" }, "assign", expectedTaskAssign(profile, workspace), () =>
+            `${category} ${workspace}`,
+          );
+          for (const action of Object.keys(TASK_RULES) as (keyof typeof TASK_RULES)[]) {
+            checked++;
+            check(mismatches, actor, edit, { kind: "task", id: "t-1" }, action, expectedTask(profile, action, category, workspace), () =>
+              `${category} ${workspace}`,
+            );
+          }
+        }
+    report(mismatches, checked, 500);
+  });
+
+  it("share links: every profile", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const status of ["active", "revoked", "expired"] as const)
+        for (const workspace of WORKSPACES) {
+          const actor = actorFor(profile);
+          const edit = (w: World) => {
+            base(w, workspace);
+            w.shareLinks[0]!.status = status;
+          };
+          for (const action of ["view", "share_link_revoke"] as const) {
+            checked++;
+            check(mismatches, actor, edit, { kind: "share_link", id: "l-1" }, action, expectedShareLink(profile, action, status, workspace), () =>
+              `${status} ${workspace}`,
+            );
+          }
+        }
+    report(mismatches, checked, 100);
+  });
+
+  it("review requests: every profile (§4.2, Q2)", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    const STATUSES = ["open", "approved", "changes_requested", "cancelled", "superseded", "expired"] as const;
+    for (const profile of PROFILES)
+      for (const stage of ["internal", "client"] as const)
+        for (const status of STATUSES)
+          for (const requester of isMember(profile) && profile !== "scriptwriter" ? BOOLS : [false])
+            for (const workspace of WORKSPACES) {
+              const actor = actorFor(profile);
+              const uid = userIdOf(actor);
+              const edit = (w: World) => {
+                base(w, workspace);
+                Object.assign(w.requests[0]!, { stage, status, requestedBy: requester && uid ? uid : SOMEONE });
+              };
+              for (const action of ["view", "cancel_request", "amend_reviewers"] as const) {
+                checked++;
+                check(mismatches, actor, edit, { kind: "review_request", id: "r-1" }, action, expectedRequest(profile, action, { stage, status, requester, workspace }), () =>
+                  `${stage} ${status} requester=${requester} ${workspace}`,
+                );
+              }
+            }
+    report(mismatches, checked, 500);
+  });
+
+  it("task-scoped access: assignee of task A acting on task B (Q5)", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of ["editor", "scriptwriter"] as const)
+      for (const ownTask of BOOLS)
+        for (const projectMember of BOOLS) {
+          const actor = actorFor(profile);
+          const uid = userIdOf(actor)!;
+          const edit = (w: World) => {
+            w.memberProjectIds = projectMember ? ["p-1"] : [];
+            // The actor's own task is t-1 (task A) only when t-2 (task B) is not theirs.
+            w.tasks[0]!.assigneeId = ownTask ? SOMEONE : uid;
+            w.tasks[1]!.assigneeId = ownTask ? uid : SOMEONE;
+          };
+          for (const c of TASK_SCOPE_CASES) {
+            checked++;
+            check(mismatches, actor, edit, { kind: c.kind, id: c.id }, c.action, expectedTaskScoped(profile, c, { ownTask, projectMember }), () =>
+              `${c.kind}:${c.id} ownTask=${ownTask} projectMember=${projectMember}`,
+            );
+          }
+        }
+    report(mismatches, checked, 60);
+  });
+
+  it("version removal: every profile", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const own of isMember(profile) ? BOOLS : [false])
+        for (const history of BOOLS)
+          for (const current of BOOLS)
+            for (const status of ["draft", "approved"] as const)
+              for (const delivered of BOOLS)
+                for (const workspace of WORKSPACES) {
+                  const s = { own, history, current, status, delivered, workspace };
+                  const actor = actorFor(profile);
+                  const uid = userIdOf(actor);
+                  const edit = (w: World) => {
+                    base(w, workspace);
+                    Object.assign(w.versions[0]!, { uploadedBy: own && uid ? uid : SOMEONE, hasHistory: history });
+                    Object.assign(w.deliverables[0]!, {
+                      currentVersionId: current ? "v-1" : "v-other",
+                      status,
+                      delivered,
+                    });
+                  };
+                  checked++;
+                  check(mismatches, actor, edit, { kind: "version", id: "v-1" }, "delete_version", expectedVersionDelete(profile, s), () =>
+                    JSON.stringify(s),
+                  );
+                }
+    report(mismatches, checked, 500);
+  });
+
+  it("projects: every profile, assigned or not", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const assigned of BOOLS)
+        for (const workspace of WORKSPACES) {
+          const actor = actorFor(profile);
+          const scoped = profile === "editor" || profile === "scriptwriter" || profile === "client";
+          const edit = (w: World) => {
+            base(w, workspace);
+            if (scoped) w.memberProjectIds = assigned ? ["p-1"] : [];
+            // No task in the project is theirs, so only the assignment counts.
+            w.tasks.forEach((t) => (t.assigneeId = SOMEONE));
+          };
+          for (const action of Object.keys(PROJECT_RULES) as (keyof typeof PROJECT_RULES)[]) {
+            checked++;
+            check(mismatches, actor, edit, { kind: "project", id: "p-1" }, action, expectedProject(profile, action, assigned, workspace), () =>
+              `assigned=${assigned} ${workspace}`,
+            );
+          }
+        }
+    report(mismatches, checked, 500);
+  });
+
+  it("the workspace: every profile", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const workspace of WORKSPACES) {
+        const actor = actorFor(profile);
+        for (const action of Object.keys(WORKSPACE_RULES) as (keyof typeof WORKSPACE_RULES)[]) {
+          checked++;
+          check(mismatches, actor, (w) => base(w, workspace), { kind: "workspace", id: WS }, action, expectedWorkspace(profile, action, workspace), () =>
+            workspace,
+          );
+        }
+      }
+    report(mismatches, checked, 400);
+  });
+
+  it("members: every profile", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const role of MEMBER_TARGET_ROLES)
+        for (const workspace of WORKSPACES) {
+          const actor = actorFor(profile);
+          const edit = (w: World) => {
+            base(w, workspace);
+            w.members[0]!.role = role;
+          };
+          for (const action of ["update_member", "remove_member"] as const) {
+            checked++;
+            check(mismatches, actor, edit, { kind: "member", id: "m-ed" }, action, expectedMember(profile, action, role, workspace), () =>
+              `${role} ${workspace}`,
+            );
+          }
+        }
+    report(mismatches, checked, 200);
+  });
+
+  it("payout requests: every profile (D13)", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const status of ["pending", "approved", "paid", "rejected", "cancelled"] as const)
+        for (const self of isMember(profile) ? BOOLS : [false])
+          for (const owners of [1, 2] as const)
+            for (const workspace of WORKSPACES) {
+              const s: PayoutState = { status, self, owners, workspace };
+              const actor = actorFor(profile);
+              const uid = userIdOf(actor);
+              const edit = (w: World) => {
+                base(w, workspace);
+                w.payouts[0]!.status = status;
+                w.payouts[0]!.requesterId = self && uid ? uid : IDS.otherEditor;
+                w.workspace.ownerUserIds = owners === 1 ? [IDS.owner] : [IDS.owner, "u-second-owner"];
+              };
+              for (const action of ["view", "payout_settle", "payout_reject"] as const) {
+                checked++;
+                check(mismatches, actor, edit, { kind: "payout_request", id: "po-1" }, action, expectedPayout(profile, action, s), () =>
+                  JSON.stringify(s),
+                );
+              }
+            }
+    report(mismatches, checked, 300);
+  });
+});
+
+/** The HTTP answer (§5.4) for one profile in the default world. */
+function answer(profile: Profile, edit: (actor: Actor) => (w: World) => void, ref: ResourceRef, action: Action) {
+  const actor = actorFor(profile);
+  const decision = authorize(ctxFor(actor, edit(actor)), ref, action);
+  return decision.allow ? "allowed" : httpDenial(decision);
+}
+
+const downloadFlags =
+  (clientDownload: boolean, canDownload: boolean) =>
+  (actor: Actor): ((w: World) => void) =>
+    scenario({ clientDownload, link: { ...DEFAULT_LINK, canDownload } })(actor);
+
+/** The version is internal; a sibling keeps the deliverable itself visible. */
+const internalVersion = (actor: Actor) => (w: World) => {
+  scenario({ clientVisible: false })(actor)(w);
+  w.deliverables[0]!.hasClientVisibleVersion = true;
+};
+
+const deliverableWith =
+  (patch: Partial<World["deliverables"][number]>, workspace: VersionState["workspace"] = "active") =>
+  () =>
+  (w: World) => {
+    w.workspace.status = workspace;
+    Object.assign(w.deliverables[0]!, patch);
+  };
+
+describe("named cases, as HTTP answers", () => {
+  const version: ResourceRef = { kind: "version", id: "v-1" };
+
+  it("a client downloads once the version allows it", () => {
+    expect(answer("client", downloadFlags(true, true), version, "download")).toBe("allowed");
+    expect(answer("client", downloadFlags(false, true), version, "download")).toMatchObject({
+      status: 403,
+      reason: "role",
+    });
+  });
+
+  it("a guest needs the link's can_download and the version's flag", () => {
+    for (const clientDownload of BOOLS) {
+      for (const canDownload of BOOLS) {
+        const result = answer("guest", downloadFlags(clientDownload, canDownload), version, "download");
+        if (clientDownload && canDownload) expect(result).toBe("allowed");
+        else expect(result).toMatchObject({ status: 403, reason: "link_permission" });
+      }
+    }
+  });
+
+  it("a version that is not client-visible is 404 for clients and guests", () => {
+    for (const profile of ["client", "guest"] as const) {
+      expect(answer(profile, internalVersion, version, "view")).toEqual({
+        status: 404,
+        code: "NOT_FOUND",
+        reason: "visibility",
+      });
+    }
+  });
+
+  it("uploading to a delivered deliverable is 409 DELIVERABLE_DELIVERED", () => {
+    for (const profile of ["owner", "pm", "editor", "scriptwriter"] as const) {
+      const edit = deliverableWith({ delivered: true, status: "approved" });
+      expect(answer(profile, edit, { kind: "deliverable", id: "d-1" }, "upload")).toEqual({
+        status: 409,
+        code: "DELIVERABLE_DELIVERED",
+        reason: "state",
+      });
+    }
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Reviewable snapshot                                                 */
+/* ------------------------------------------------------------------ */
+
+const cell = (actor: Actor, edit: (w: World) => void, ref: ResourceRef, action: Action): string => {
+  const decision = authorize(ctxFor(actor, edit), ref, action);
+  if (decision.allow) return "✅";
+  const http = httpDenial(decision);
+  return `${http.reason} → ${http.status} ${http.code}`;
+};
+
+interface StateRow {
+  readonly label: string;
+  readonly ref: ResourceRef;
+  readonly action: Action;
+  readonly edit: (actor: Actor) => (w: World) => void;
+}
+
+/** One row per resource state, one column per profile. */
+function stateTable(title: string, note: string, states: readonly StateRow[]): string {
+  const header = `| State | ${PROFILES.join(" | ")} |\n|---|${PROFILES.map(() => "---").join("|")}|`;
+  const rows = states.map(
+    ({ label, ref, action, edit }) =>
+      `| ${label} | ${PROFILES.map((p) => {
+        const actor = actorFor(p);
+        return cell(actor, edit(actor), ref, action);
+      }).join(" | ")} |`,
+  );
+  return `### ${title}\n\n${note}\n\n${header}\n${rows.join("\n")}\n`;
+}
+
+function table(
+  title: string,
+  note: string,
+  actions: readonly Action[],
+  ref: ResourceRef,
+  edit: (actor: Actor) => (w: World) => void,
+): string {
+  const header = `| Action | ${PROFILES.join(" | ")} |\n|---|${PROFILES.map(() => "---").join("|")}|`;
+  const rows = actions.map(
+    (action) =>
+      `| ${action} | ${PROFILES.map((p) => {
+        const actor = actorFor(p);
+        return cell(actor, edit(actor), ref, action);
+      }).join(" | ")} |`,
+  );
+  return `### ${title}\n\n${note}\n\n${header}\n${rows.join("\n")}\n`;
+}
+
+const scenario =
+  (s: Partial<VersionState>) =>
+  (actor: Actor): ((w: World) => void) =>
+    versionWorld(actor, {
+      processing: "ready",
+      review: "in_review",
+      request: "internal",
+      clientVisible: true,
+      clientDownload: false,
+      seat: "pending",
+      assignee: false,
+      workspace: "active",
+      requireInternalReview: true,
+      link: DEFAULT_LINK,
+      verified: true,
+      ...s,
+      // Only staff upload; only owners, PMs and editors request review (§5.6).
+      uploader: Boolean(s.uploader) && actor.kind === "member",
+      requester: Boolean(s.requester) && actor.kind === "member" && actor.role !== "scriptwriter",
+    });
+
+/** Editors and scriptwriters assigned only task A (t-1), on task B's deliverable d-3 (Q5). */
+function taskScopeTable(): string {
+  const profiles = ["editor", "scriptwriter"] as const;
+  const header = `| Resource · action | ${profiles.map((p) => `${p}: task A only | ${p}: task B`).join(" | ")} |\n|---|${profiles.map(() => "---|---").join("|")}|`;
+  const rows = TASK_SCOPE_CASES.map((c) => {
+    const cells = profiles.flatMap((p) => {
+      const actor = actorFor(p);
+      const uid = userIdOf(actor)!;
+      return [false, true].map((ownTaskB) =>
+        cell(
+          actor,
+          (w) => {
+            w.memberProjectIds = [];
+            w.tasks[0]!.assigneeId = ownTaskB ? SOMEONE : uid;
+            w.tasks[1]!.assigneeId = ownTaskB ? uid : SOMEONE;
+          },
+          { kind: c.kind, id: c.id },
+          c.action,
+        ),
+      );
+    });
+    return `| ${c.kind} ${c.id} · ${c.action} | ${cells.join(" | ")} |`;
+  });
+  return `### Task-scoped access (Q5)\n\nNo project assignment. "task A only": the actor is assigned t-1 and acts on t-2's resources; "task B": the actor is assigned t-2.\n\n${header}\n${rows.join("\n")}\n`;
+}
+
+const WORKSPACE: ResourceRef = { kind: "workspace", id: WS };
+const DELIVERABLE: ResourceRef = { kind: "deliverable", id: "d-1" };
+const TASK: ResourceRef = { kind: "task", id: "t-1" };
+const PROJECT: ResourceRef = { kind: "project", id: "p-1" };
+const LINK: ResourceRef = { kind: "share_link", id: "l-1" };
+const PAYOUT: ResourceRef = { kind: "payout_request", id: "po-1" };
+
+const taskWith =
+  (category: (typeof TASK_CATEGORIES)[number], workspace: VersionState["workspace"] = "active") =>
+  () =>
+  (w: World) => {
+    w.workspace.status = workspace;
+    w.tasks[0]!.category = category;
+  };
+
+const linkWith =
+  (status: "active" | "revoked" | "expired", workspace: VersionState["workspace"] = "active") =>
+  () =>
+  (w: World) => {
+    w.workspace.status = workspace;
+    w.shareLinks[0]!.status = status;
+  };
+
+const payoutWith =
+  (
+    status: PayoutState["status"],
+    { self = false, owners = 1, workspace = "active" as VersionState["workspace"] } = {},
+  ) =>
+  (actor: Actor) =>
+  (w: World) => {
+    const uid = userIdOf(actor);
+    w.workspace.status = workspace;
+    w.payouts[0]!.status = status;
+    w.payouts[0]!.requesterId = self && uid ? uid : IDS.otherEditor;
+    w.workspace.ownerUserIds = owners === 1 ? [IDS.owner] : [IDS.owner, "u-second-owner"];
+  };
+
+const createdBy =
+  (
+    own: boolean,
+    patch: Partial<World["deliverables"][number]> = {},
+    workspace: VersionState["workspace"] = "active",
+  ) =>
+  (actor: Actor) =>
+  (w: World) => {
+    w.workspace.status = workspace;
+    Object.assign(w.deliverables[0]!, {
+      status: "draft",
+      hasHistory: false,
+      createdById: own ? (userIdOf(actor) ?? SOMEONE) : SOMEONE,
+      ...patch,
+    });
+  };
+
+function downloadTable(): string {
+  return stateTable(
+    "Download: version flag and link permission",
+    "A client needs the version's `client_download_enabled`; a guest needs that flag and the link's `can_download`.",
+    BOOLS.flatMap((flag) =>
+      BOOLS.map((canDownload) => ({
+        label: `client_download_enabled=${flag}, can_download=${canDownload}`,
+        ref: { kind: "version", id: "v-1" } as const,
+        action: "download" as const,
+        edit: downloadFlags(flag, canDownload),
+      })),
+    ),
+  );
+}
+
+function actionTables(): string[] {
+  const approved = { status: "approved" } as const;
+  const on = (ref: ResourceRef, action: Action) => (label: string, edit: StateRow["edit"]) => ({
+    label,
+    ref,
+    action,
+    edit,
+  });
+
+  const deliver = on(DELIVERABLE, "deliver");
+  const deliverTask = on(TASK, "deliver");
+  const reopen = on(DELIVERABLE, "reopen");
+  const reopenTask = on(TASK, "reopen");
+  const archive = on(DELIVERABLE, "archive");
+  const archiveTask = on(TASK, "archive");
+  const remove = on(DELIVERABLE, "delete_deliverable");
+  const revoke = on(LINK, "share_link_revoke");
+  const settle = on(PAYOUT, "payout_settle");
+
+  return [
+    stateTable("deliver", "PM or owner, once approved (F8).", [
+      deliver("deliverable approved", deliverableWith(approved)),
+      deliver("deliverable in_review", deliverableWith({ status: "in_review" })),
+      deliver("deliverable delivered", deliverableWith({ ...approved, delivered: true })),
+      deliver("deliverable archived", deliverableWith({ ...approved, isArchived: true })),
+      deliver("deliverable approved, read_only", deliverableWith(approved, "read_only")),
+      ...TASK_CATEGORIES.map((c) => deliverTask(`task ${c}`, taskWith(c))),
+    ]),
+    stateTable("reopen", "PM or owner, from delivered (§4.3).", [
+      reopen("deliverable delivered", deliverableWith({ ...approved, delivered: true })),
+      reopen("deliverable not delivered", deliverableWith(approved)),
+      reopen("deliverable delivered, read_only", deliverableWith({ ...approved, delivered: true }, "read_only")),
+      ...TASK_CATEGORIES.map((c) => reopenTask(`task ${c}`, taskWith(c))),
+    ]),
+    stateTable("archive", "PM or owner, from anything not yet archived.", [
+      archive("deliverable active", deliverableWith({})),
+      archive("deliverable archived", deliverableWith({ isArchived: true })),
+      archive("deliverable active, read_only", deliverableWith({}, "read_only")),
+      ...TASK_CATEGORIES.map((c) => archiveTask(`task ${c}`, taskWith(c))),
+    ]),
+    stateTable(
+      "delete_deliverable",
+      "PM, owner, or the creator, while it is not approved or delivered and has no review request or ledger row. Otherwise archive.",
+      [
+        remove("created by the actor, no history", createdBy(true)),
+        remove("created by someone else", createdBy(false)),
+        remove("approved", createdBy(true, { status: "approved" })),
+        remove("delivered", createdBy(true, { delivered: true })),
+        remove("has a review request", createdBy(true, { hasHistory: true })),
+        remove("has a ledger row", createdBy(true, { hasHistory: true, hasLedgerEntries: true })),
+        remove("no history, read_only", createdBy(true, {}, "read_only")),
+        remove("no history, suspended", createdBy(true, {}, "suspended")),
+      ],
+    ),
+    stateTable("share_link_create", "PM or owner only (§5.5 #2).", [
+      { label: "on a deliverable", ref: DELIVERABLE, action: "share_link_create", edit: deliverableWith({}) },
+      { label: "on a project", ref: PROJECT, action: "share_link_create", edit: deliverableWith({}) },
+      { label: "on a deliverable, read_only", ref: DELIVERABLE, action: "share_link_create", edit: deliverableWith({}, "read_only") },
+    ]),
+    stateTable("set_payable_editor", "PM or owner, whatever the deliverable's state; blocked while read-only (A8, D6).", [
+      { label: "deliverable draft", ref: DELIVERABLE, action: "set_payable_editor", edit: deliverableWith({}) },
+      { label: "deliverable approved", ref: DELIVERABLE, action: "set_payable_editor", edit: deliverableWith(approved) },
+      { label: "deliverable draft, read_only", ref: DELIVERABLE, action: "set_payable_editor", edit: deliverableWith({}, "read_only") },
+    ]),
+    stateTable("share_link_revoke", "PM or owner; still allowed in a read-only workspace (§5.7).", [
+      revoke("link active", linkWith("active")),
+      revoke("link revoked", linkWith("revoked")),
+      revoke("link expired", linkWith("expired")),
+      revoke("link active, read_only", linkWith("active", "read_only")),
+      revoke("link active, suspended", linkWith("active", "suspended")),
+    ]),
+    stateTable("billing_pay", "Owner only; still allowed in a read-only workspace (§5.7).", [
+      { label: "active", ref: WORKSPACE, action: "billing_pay", edit: deliverableWith({}) },
+      { label: "read_only", ref: WORKSPACE, action: "billing_pay", edit: deliverableWith({}, "read_only") },
+      { label: "suspended", ref: WORKSPACE, action: "billing_pay", edit: deliverableWith({}, "suspended") },
+    ]),
+    stateTable("billing_purchase_storage", "Owner only; still allowed in a read-only workspace (§5.7).", [
+      { label: "active", ref: WORKSPACE, action: "billing_purchase_storage", edit: deliverableWith({}) },
+      { label: "read_only", ref: WORKSPACE, action: "billing_purchase_storage", edit: deliverableWith({}, "read_only") },
+      { label: "suspended", ref: WORKSPACE, action: "billing_purchase_storage", edit: deliverableWith({}, "suspended") },
+    ]),
+    stateTable("payout_settle", "Owner only; D13 for an owner's own request. The request is someone else's unless stated.", [
+      settle("pending", payoutWith("pending")),
+      settle("approved", payoutWith("approved")),
+      settle("paid", payoutWith("paid")),
+      settle("rejected", payoutWith("rejected")),
+      settle("cancelled", payoutWith("cancelled")),
+      settle("pending, own request, only owner", payoutWith("pending", { self: true })),
+      settle("pending, own request, two owners", payoutWith("pending", { self: true, owners: 2 })),
+      settle("pending, read_only", payoutWith("pending", { workspace: "read_only" })),
+    ]),
+  ];
+}
+
+it("permission-matrix.md matches the rules", async () => {
+  const md = [
+    "# Permission matrix (generated)",
+    "",
+    "Generated by `test/matrix.test.ts` from `authorize`. Do not edit by hand: run",
+    "`pnpm --filter @repo/authz test -u` after a deliberate rule change and review the diff.",
+    "",
+    "Editors and scriptwriters are assigned to the project; the client holds a grant; the guest",
+    "is verified on a review link that allows comment, approve and download. A cell shows ✅ or",
+    "`reason → HTTP status and code` (`httpDenial`, §5.4).",
+    "",
+    table(
+      "Version: internal review open",
+      "The actor holds a pending seat on the open internal request and did not upload the version.",
+      VERSION_ACTIONS,
+      { kind: "version", id: "v-1" },
+      scenario({}),
+    ),
+    table(
+      "Version: client review open",
+      "The actor holds a pending seat on the open client-stage request.",
+      ["approve", "request_changes", "download"],
+      { kind: "version", id: "v-1" },
+      scenario({ request: "client" }),
+    ),
+    table(
+      "Version: uploader, internal review open",
+      "Staff uploaded the version (owners, PMs and editors also requested the review) and hold a pending seat.",
+      ["approve", "request_review_internal", "cancel_request", "amend_reviewers"],
+      { kind: "version", id: "v-1" },
+      scenario({ uploader: true, requester: true }),
+    ),
+    table(
+      "Version: draft, ready, no request",
+      "Staff uploaded the version.",
+      ["request_review_internal", "request_review_client", "set_client_visible", "approve"],
+      { kind: "version", id: "v-1" },
+      scenario({ review: "draft", request: null, seat: "none", uploader: true }),
+    ),
+    table(
+      "Version: client seat on an internal-stage request (Q2)",
+      "The actor holds a pending seat on the open **internal** request. Clients and guests decide only at the client stage.",
+      ["view", "approve", "request_changes"],
+      { kind: "version", id: "v-1" },
+      scenario({}),
+    ),
+    table(
+      "Review request: internal stage (Q2)",
+      "Reading an internal-stage request: clients and guests get 404.",
+      ["view", "cancel_request", "amend_reviewers"],
+      { kind: "review_request", id: "r-1" },
+      scenario({}),
+    ),
+    taskScopeTable(),
+    downloadTable(),
+    table(
+      "Workspace: actions no single row decides (A5.3b)",
+      "What a role may do in an active workspace.",
+      Object.keys(WORKSPACE_RULES) as (keyof typeof WORKSPACE_RULES)[],
+      { kind: "workspace", id: WS },
+      () => () => {},
+    ),
+    table(
+      "Workspace: read-only",
+      "The same actions with the workspace in `read_only` (§5.7).",
+      Object.keys(WORKSPACE_RULES) as (keyof typeof WORKSPACE_RULES)[],
+      { kind: "workspace", id: WS },
+      () => (w) => {
+        w.workspace.status = "read_only";
+      },
+    ),
+    table(
+      "Project: assigned (A5.3b)",
+      "Editors and scriptwriters are assigned to the project; the client holds a grant.",
+      Object.keys(PROJECT_RULES) as (keyof typeof PROJECT_RULES)[],
+      { kind: "project", id: "p-1" },
+      () => () => {},
+    ),
+    ...(["update_member", "remove_member"] as const).map((action) =>
+      stateTable(
+        action,
+        "Owner: anyone. PM: editors, scriptwriters and clients.",
+        MEMBER_TARGET_ROLES.map((role) => ({
+          label: `target is ${role}`,
+          ref: { kind: "member", id: "m-ed" } as const,
+          action,
+          edit: () => (w: World) => {
+            w.members[0]!.role = role;
+          },
+        })),
+      ),
+    ),
+    stateTable("Task: update and delete (A5.3b)", "Editors and scriptwriters cannot delete a closed task.", [
+      { label: "update, approved", ref: TASK, action: "update", edit: taskWith("approved") },
+      ...TASK_CATEGORIES.map((c) => ({
+        label: `delete, ${c}`,
+        ref: TASK,
+        action: "delete" as const,
+        edit: taskWith(c),
+      })),
+    ]),
+    stateTable(
+      "delete_version",
+      "PM, owner or the uploader, unless it has review history or is the current version of an approved or delivered deliverable.",
+      (
+        [
+          ["own, no history", { own: true }],
+          ["someone else's", { own: false }],
+          ["own, has a review request", { own: true, history: true }],
+          ["own, current version of an approved deliverable", { own: true, current: true, status: "approved" }],
+          ["own, current version of a delivered deliverable", { own: true, current: true, delivered: true }],
+          ["own, superseded version of an approved deliverable", { own: true, status: "approved" }],
+        ] as const
+      ).map(([label, c]) => ({
+        label,
+        ref: { kind: "version", id: "v-1" } as const,
+        action: "delete_version" as const,
+        edit: (actor: Actor) => (w: World) => {
+          Object.assign(w.versions[0]!, {
+            uploadedBy: c.own ? (userIdOf(actor) ?? SOMEONE) : SOMEONE,
+            hasHistory: "history" in c,
+          });
+          Object.assign(w.deliverables[0]!, {
+            currentVersionId: "current" in c ? "v-1" : "v-other",
+            status: "status" in c ? c.status : "draft",
+            delivered: "delivered" in c,
+          });
+        },
+      })),
+    ),
+    stateTable("payout_reject", "Owner only, while pending.", [
+      { label: "pending", ref: PAYOUT, action: "payout_reject", edit: payoutWith("pending") },
+      { label: "approved", ref: PAYOUT, action: "payout_reject", edit: payoutWith("approved") },
+      { label: "pending, read_only", ref: PAYOUT, action: "payout_reject", edit: payoutWith("pending", { workspace: "read_only" }) },
+    ]),
+    table(
+      "Version: not client-visible (Invariant 13)",
+      "Another version of the deliverable is client-visible; this one is not.",
+      ["view", "download", "comment"],
+      { kind: "version", id: "v-1" },
+      internalVersion,
+    ),
+    stateTable("Upload to a deliverable", "D7: a delivered deliverable refuses uploads until reopened.", [
+      { label: "open", ref: DELIVERABLE, action: "upload", edit: deliverableWith({}) },
+      { label: "delivered", ref: DELIVERABLE, action: "upload", edit: deliverableWith({ status: "approved", delivered: true }) },
+      { label: "archived", ref: DELIVERABLE, action: "upload", edit: deliverableWith({ isArchived: true }) },
+      { label: "delivered, read_only", ref: DELIVERABLE, action: "upload", edit: deliverableWith({ delivered: true }, "read_only") },
+    ]),
+    ...actionTables(),
+    table(
+      "Version: read-only workspace",
+      "As the first table, with the workspace in `read_only` (§5.7).",
+      VERSION_ACTIONS,
+      { kind: "version", id: "v-1" },
+      scenario({ workspace: "read_only" }),
+    ),
+  ].join("\n");
+  await expect(md).toMatchFileSnapshot("./permission-matrix.md");
+});
+

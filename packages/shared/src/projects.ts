@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { WorkspaceRole } from "./roles.js";
+import { expectedRowVersionSchema } from "./statuses.js";
 
 export const WORKFLOW_SYSTEM_CATEGORIES = [
   "backlog",
@@ -104,72 +104,6 @@ export const DEFAULT_WORKFLOW_STATUSES: readonly DefaultWorkflowStatusTemplate[]
   },
 ] as const;
 
-/**
- * Checks whether an actor can create/edit/delete projects, clients, or workflow statuses.
- */
-export function canManageProjectsAndWorkflow(
-  role: WorkspaceRole | null,
-  isPlatformAdmin = false,
-): boolean {
-  if (isPlatformAdmin) return true;
-  return (
-    role === "platform_admin" ||
-    role === "agency_owner" ||
-    role === "project_manager"
-  );
-}
-
-/**
- * Checks whether an actor can create or edit internal workspace tasks.
- * `client_reviewer` cannot mutate Kanban tasks directly.
- */
-export function canMutateTasks(
-  role: WorkspaceRole | null,
-  isPlatformAdmin = false,
-): boolean {
-  if (isPlatformAdmin) return true;
-  return (
-    role === "platform_admin" ||
-    role === "agency_owner" ||
-    role === "project_manager" ||
-    role === "editor" ||
-    role === "scriptwriter"
-  );
-}
-
-/**
- * Server-side transition guard:
- * - `client_reviewer` cannot transition tasks between workflow categories.
- * - `editor` and `scriptwriter` cannot move tasks into OR out of
- *   `approved`, `delivered`, or `archived`.
- * - `platform_admin`, `agency_owner`, and `project_manager` can transition any category.
- */
-export function canTransitionTaskCategory(
-  role: WorkspaceRole | null,
-  fromCategory: WorkflowSystemCategory,
-  toCategory: WorkflowSystemCategory,
-  isPlatformAdmin = false,
-): boolean {
-  if (isPlatformAdmin) return true;
-  if (
-    role === "platform_admin" ||
-    role === "agency_owner" ||
-    role === "project_manager"
-  ) {
-    return true;
-  }
-  if (role === "editor" || role === "scriptwriter") {
-    if (
-      RESTRICTED_EDITOR_CATEGORIES.includes(fromCategory) ||
-      RESTRICTED_EDITOR_CATEGORIES.includes(toCategory)
-    ) {
-      return false;
-    }
-    return true;
-  }
-  return false;
-}
-
 const isoDatetimeNullableSchema = z
   .string()
   .datetime({ offset: true })
@@ -238,10 +172,20 @@ export const createTaskSchema = z.object({
 
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;
 
-export const updateTaskSchema = z.object({
+/** Required by `reopen` (delivered → in progress); audited. */
+const transitionReasonSchema = z.string().trim().min(1).max(500).optional();
+
+/**
+ * A `statusId` here is a state change (§6.6): it needs `expectedRowVersion`.
+ * Other fields are plain edits and are not versioned in A3.2.
+ */
+export const updateTaskSchema = z
+  .object({
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(10000).nullable().optional(),
   statusId: z.string().trim().min(1).optional(),
+  expectedRowVersion: expectedRowVersionSchema.optional(),
+  reason: transitionReasonSchema,
   assigneeId: z.string().trim().min(1).nullable().optional(),
   priority: taskPrioritySchema.optional(),
   dueAt: isoDatetimeNullableSchema,
@@ -249,13 +193,23 @@ export const updateTaskSchema = z.object({
   customFields: z
     .record(z.string().trim().min(1), z.union([z.string(), z.number(), z.boolean(), z.null()]))
     .optional(),
-});
+  })
+  .refine((body) => body.statusId === undefined || body.expectedRowVersion !== undefined, {
+    message: "expectedRowVersion is required when statusId is set.",
+    path: ["expectedRowVersion"],
+  });
 
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>;
 
+/**
+ * Kanban drop. A drop into the task's current status is a position-only
+ * reorder: `expectedRowVersion` is not checked and the version is not bumped.
+ */
 export const moveTaskSchema = z.object({
   statusId: z.string().trim().min(1),
   position: z.number().int().min(0).default(0),
+  expectedRowVersion: expectedRowVersionSchema,
+  reason: transitionReasonSchema,
 });
 
 export type MoveTaskInput = z.infer<typeof moveTaskSchema>;

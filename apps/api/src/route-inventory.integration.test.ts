@@ -1,0 +1,399 @@
+/**
+ * Every registered route says who may call it (ARCHITECTURE §5.1). A tenant
+ * route has to be stopped by `authorize`: with it forced to deny, the route
+ * answers that denial and changes nothing. A new route fails this suite until
+ * it is listed, and a listed tenant route fails until it asks `authorize`.
+ */
+import { createAuth } from "@repo/auth";
+import type { InjectOptions } from "fastify";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { asOwnerA, FILE_A, handle, routes, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
+import type { DomainConfig } from "./lib/domain.js";
+import { requireRequestAuthz } from "./middleware/authz.js";
+
+const gate = vi.hoisted(() => ({ deny: false, calls: 0 }));
+
+vi.mock("@repo/authz", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@repo/authz")>();
+  const authorize: typeof real.authorize = (...args) => {
+    gate.calls++;
+    return gate.deny ? { allow: false, status: 403, reason: "role" } : real.authorize(...args);
+  };
+  return { ...real, authorize };
+});
+
+const WORKSPACE = "/api/v1/workspace";
+const SHARE = "/api/v1/share/:token";
+const PLATFORM = "/api/v1/platform";
+const VERSION = `${WORKSPACE}/videos/versions/:versionId`;
+
+const each = (url: string, ...methods: string[]) => methods.map((method) => `${method} ${url}`);
+const AUTH_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+
+/** No sign-in: the credential, if any, is in the request (§5.1). */
+const PUBLIC = [
+  "GET /health",
+  "GET /ready",
+  // Caddy asks before issuing a certificate for a workspace subdomain.
+  "GET /internal/caddy/allow-domain",
+  "GET /api/v1/auth/methods",
+  ...each("/api/auth", ...AUTH_METHODS),
+  ...each("/api/auth/*", ...AUTH_METHODS),
+  "GET /api/v1/auth/handoff/consume",
+  "POST /api/v1/public/access-requests",
+  "POST /api/v1/notifications/unsubscribe/:token",
+  "GET /api/v1/invitations/:invitationId",
+  `GET ${SHARE}`,
+  `POST ${SHARE}/guest`,
+  `GET ${SHARE}/hls/:versionId/master.m3u8`,
+  `GET ${SHARE}/hls/:versionId/:variantName`,
+  `POST ${SHARE}/versions/:versionId/comments`,
+  // A guest decision: refused by `authorize` until the session OTP ships (B6).
+  `POST ${SHARE}/review-requests/:requestId/decisions`,
+  `GET ${SHARE}/versions/:versionId/download`,
+  "POST /api/v1/webhooks/billing/:provider",
+];
+
+/** Signed in, about the caller's own account only: no tenant resource to authorize. */
+const SELF = [
+  "GET /api/v1/me",
+  "DELETE /api/v1/me",
+  "POST /api/v1/me/export",
+  "GET /api/v1/me/consents",
+  "POST /api/v1/me/consents",
+  "POST /api/v1/me/consent",
+  "POST /api/v1/auth/handoff",
+  "POST /api/v1/invitations/:invitationId/accept",
+];
+
+/** The platform console, behind `requirePlatformAdmin` (D17). */
+const PLATFORM_ROUTES = [
+  `GET ${PLATFORM}/access-requests`,
+  `PATCH ${PLATFORM}/access-requests/:requestId`,
+  `GET ${PLATFORM}/workspaces`,
+  `POST ${PLATFORM}/workspaces`,
+  `GET ${PLATFORM}/billing`,
+  `PATCH ${PLATFORM}/workspaces/:workspaceId/status`,
+  `PATCH ${PLATFORM}/workspaces/:workspaceId/settings`,
+  `GET ${PLATFORM}/workspaces/:workspaceId/billing`,
+  `POST ${PLATFORM}/workspaces/:workspaceId/billing/invoices`,
+  `POST ${PLATFORM}/workspaces/:workspaceId/billing/run-grace-check`,
+];
+
+/**
+ * Tenant routes on `authorize`, with a request (as workspace A's owner) that
+ * reaches the check. `url` is relative to `/api/v1/workspace`.
+ */
+const TENANT: Record<string, { url: string; payload?: object }> = {
+  // Reviews, comments and share links.
+  [`GET ${WORKSPACE}/portal`]: { url: "/portal" },
+  [`GET ${VERSION}`]: { url: "/videos/versions/version-a" },
+  [`GET ${VERSION}/download`]: { url: "/videos/versions/version-a/download" },
+  [`GET ${VERSION}/hls/master.m3u8`]: { url: "/videos/versions/version-a/hls/master.m3u8" },
+  [`GET ${VERSION}/hls/:variantName`]: { url: "/videos/versions/version-a/hls/720p.m3u8" },
+  [`GET ${VERSION}/sprites.vtt`]: { url: "/videos/versions/version-a/sprites.vtt" },
+  [`POST ${VERSION}/comments`]: {
+    url: "/videos/versions/version-a/comments",
+    payload: { body: "note", timestampMs: 0, frameNumber: 0 },
+  },
+  [`PATCH ${VERSION}/visibility`]: {
+    url: "/videos/versions/version-a/visibility",
+    payload: { isClientVisible: false },
+  },
+  [`PATCH ${VERSION}/download-access`]: {
+    url: "/videos/versions/version-a/download-access",
+    payload: { clientDownloadEnabled: true },
+  },
+  [`POST ${VERSION}/review-requests`]: {
+    url: "/videos/versions/version-a/review-requests",
+    payload: { stage: "internal", reviewers: [{ userId: "user-a" }], expectedRowVersion: 0 },
+  },
+  [`POST ${WORKSPACE}/review-requests/:requestId/decisions`]: {
+    url: "/review-requests/request-a/decisions",
+    payload: { decision: "approve" },
+  },
+  [`POST ${WORKSPACE}/review-requests/:requestId/cancel`]: {
+    url: "/review-requests/request-a/cancel",
+    payload: { expectedRowVersion: 0 },
+  },
+  [`PATCH ${WORKSPACE}/review-requests/:requestId/reviewers`]: {
+    url: "/review-requests/request-a/reviewers",
+    payload: { remove: ["seat-a"], expectedRowVersion: 0 },
+  },
+  [`GET ${WORKSPACE}/share-links`]: { url: "/share-links" },
+  [`POST ${WORKSPACE}/share-links`]: { url: "/share-links", payload: { scope: "video", assetId: "asset-a" } },
+  [`DELETE ${WORKSPACE}/share-links/:shareLinkId`]: {
+    url: "/share-links/link-a",
+    payload: { expectedRowVersion: 0 },
+  },
+  // Videos, deliverables and uploads.
+  [`GET ${WORKSPACE}/projects/:projectId/videos`]: { url: "/projects/project-a/videos" },
+  [`GET ${WORKSPACE}/projects/:projectId/folders/download`]: { url: "/projects/project-a/folders/download" },
+  [`POST ${WORKSPACE}/uploads`]: {
+    url: "/uploads",
+    payload: {
+      intent: "new_deliverable",
+      projectId: "project-a",
+      newDeliverableName: "Cut",
+      fileName: "cut.mp4",
+      size: 1,
+      mime: "video/mp4",
+    },
+  },
+  [`POST ${WORKSPACE}/uploads/:id/sign`]: {
+    url: `/uploads/${UPLOAD_A}/sign`,
+    payload: { method: "POST", key: `workspaces/a/uploads/${UPLOAD_A}/original` },
+  },
+  [`POST ${WORKSPACE}/uploads/:id/started`]: { url: `/uploads/${UPLOAD_A}/started`, payload: { uploadId: "mpu" } },
+  [`GET ${WORKSPACE}/uploads/:id`]: { url: `/uploads/${UPLOAD_A}` },
+  [`POST ${WORKSPACE}/uploads/:id/complete`]: { url: `/uploads/${UPLOAD_A}/complete`, payload: {} },
+  [`POST ${WORKSPACE}/uploads/:id/abort`]: { url: `/uploads/${UPLOAD_A}/abort` },
+  [`PATCH ${WORKSPACE}/videos/assets/:assetId`]: { url: "/videos/assets/asset-a", payload: { title: "Taken" } },
+  [`DELETE ${WORKSPACE}/videos/assets/:assetId`]: { url: "/videos/assets/asset-a" },
+  [`PUT ${WORKSPACE}/deliverables/:deliverableId/payable-editor`]: {
+    url: "/deliverables/asset-a/payable-editor",
+    payload: { userId: null, expectedRowVersion: 0 },
+  },
+  [`POST ${WORKSPACE}/videos/assets/:assetId/archive`]: {
+    url: "/videos/assets/asset-a/archive",
+    payload: { expectedRowVersion: 0 },
+  },
+  [`DELETE ${VERSION}`]: { url: "/videos/versions/version-a" },
+  // Routes that grant access.
+  [`POST ${WORKSPACE}/projects/:projectId/claim`]: { url: "/projects/project-a/claim" },
+  [`PUT ${WORKSPACE}/projects/:projectId/member-assignments`]: {
+    url: "/projects/project-a/member-assignments",
+    payload: { memberId: "member-a", assigned: true },
+  },
+  [`PUT ${WORKSPACE}/projects/:projectId/client-access`]: {
+    url: "/projects/project-a/client-access",
+    payload: { memberId: "member-a", granted: true },
+  },
+  [`POST ${WORKSPACE}/tasks`]: { url: "/tasks", payload: { projectId: "project-a", title: "New" } },
+  [`PATCH ${WORKSPACE}/tasks/:taskId`]: { url: "/tasks/task-a", payload: { title: "Taken", expectedRowVersion: 0 } },
+  [`POST ${WORKSPACE}/invitations`]: {
+    url: "/invitations",
+    payload: { email: "new@starship.test", role: "editor" },
+  },
+  [`PATCH ${WORKSPACE}/members/:memberId/role`]: {
+    url: "/members/member-a/role",
+    payload: { role: "editor" },
+  },
+  [`DELETE ${WORKSPACE}/members/:memberId`]: { url: "/members/member-a" },
+  [`PUT ${WORKSPACE}/members/:memberId/client-access`]: {
+    url: "/members/member-a/client-access",
+    payload: { projectIds: [] },
+  },
+  [`GET ${WORKSPACE}/invitations`]: { url: "/invitations" },
+  [`DELETE ${WORKSPACE}/invitations/:invitationId`]: { url: "/invitations/invite-a" },
+  // Projects and tasks.
+  [`GET ${WORKSPACE}/projects`]: { url: "/projects" },
+  [`POST ${WORKSPACE}/projects`]: { url: "/projects", payload: { name: "New" } },
+  [`GET ${WORKSPACE}/projects/:projectId`]: { url: "/projects/project-a" },
+  [`PATCH ${WORKSPACE}/projects/:projectId`]: { url: "/projects/project-a", payload: { name: "Taken" } },
+  [`DELETE ${WORKSPACE}/projects/:projectId`]: { url: "/projects/project-a" },
+  [`GET ${WORKSPACE}/projects/:projectId/folders`]: { url: "/projects/project-a/folders" },
+  [`POST ${WORKSPACE}/projects/:projectId/folders`]: {
+    url: "/projects/project-a/folders",
+    payload: { name: "New" },
+  },
+  [`DELETE ${WORKSPACE}/projects/:projectId/folders/:folderId`]: { url: "/projects/project-a/folders/folder-a" },
+  [`GET ${WORKSPACE}/projects/:projectId/files`]: { url: "/projects/project-a/files" },
+  [`GET ${WORKSPACE}/projects/:projectId/files/:fileId/download`]: {
+    url: `/projects/project-a/files/${FILE_A}/download`,
+  },
+  [`GET ${WORKSPACE}/projects/:projectId/members`]: { url: "/projects/project-a/members" },
+  [`GET ${WORKSPACE}/tasks`]: { url: "/tasks" },
+  [`GET ${WORKSPACE}/tasks/kanban`]: { url: "/tasks/kanban" },
+  [`GET ${WORKSPACE}/tasks/export.csv`]: { url: "/tasks/export.csv" },
+  [`POST ${WORKSPACE}/tasks/:taskId/move`]: {
+    url: "/tasks/task-a/move",
+    payload: { statusId: "status-a", position: 0, expectedRowVersion: 0 },
+  },
+  [`DELETE ${WORKSPACE}/tasks/:taskId`]: { url: "/tasks/task-a" },
+  [`GET ${WORKSPACE}/workflow-statuses`]: { url: "/workflow-statuses" },
+  [`POST ${WORKSPACE}/workflow-statuses`]: {
+    url: "/workflow-statuses",
+    payload: { label: "Grade", systemCategory: "in_progress", color: "#123456" },
+  },
+  [`PATCH ${WORKSPACE}/workflow-statuses/:statusId`]: {
+    url: "/workflow-statuses/status-a",
+    payload: { label: "Taken" },
+  },
+  [`GET ${WORKSPACE}/custom-fields`]: { url: "/custom-fields" },
+  [`POST ${WORKSPACE}/custom-fields`]: {
+    url: "/custom-fields",
+    payload: { name: "Codec", key: "codec", fieldType: "text" },
+  },
+  [`GET ${WORKSPACE}/workload`]: { url: "/workload" },
+  [`GET ${WORKSPACE}/workload/export.csv`]: { url: "/workload/export.csv" },
+  // Billing.
+  [`GET ${WORKSPACE}/billing`]: { url: "/billing" },
+  [`GET ${WORKSPACE}/billing/invoices`]: { url: "/billing/invoices" },
+  [`POST ${WORKSPACE}/billing/invoices`]: { url: "/billing/invoices", payload: {} },
+  [`POST ${WORKSPACE}/billing/storage`]: { url: "/billing/storage", payload: { gigabytes: 1 } },
+  // Payouts.
+  [`GET ${WORKSPACE}/payouts/summary`]: { url: "/payouts/summary" },
+  [`PATCH ${WORKSPACE}/payouts/settings`]: { url: "/payouts/settings", payload: { payoutsEnabled: true } },
+  [`PUT ${WORKSPACE}/payouts/profiles/:userId`]: {
+    url: "/payouts/profiles/user-a",
+    payload: { rateMode: "per_task", rateCents: 1, currency: "USD" },
+  },
+  [`POST ${WORKSPACE}/payouts/ledger`]: {
+    url: "/payouts/ledger",
+    payload: { editorUserId: "user-a", entryType: "tip", amountCents: 1, currency: "USD", note: "tip" },
+  },
+  [`POST ${WORKSPACE}/payouts/requests`]: {
+    url: "/payouts/requests",
+    payload: { amountCents: 1, payoutMethod: "Wise", payoutDetails: "account" },
+  },
+  [`PATCH ${WORKSPACE}/payouts/requests/:requestId`]: {
+    url: "/payouts/requests/payout-a",
+    payload: { status: "approved", expectedRowVersion: 0 },
+  },
+  // Notifications, search and the studio.
+  [`GET ${WORKSPACE}/notifications`]: { url: "/notifications" },
+  [`POST ${WORKSPACE}/notifications/:notificationId/read`]: { url: "/notifications/notification-a/read" },
+  [`POST ${WORKSPACE}/notifications/read-all`]: { url: "/notifications/read-all" },
+  [`GET ${WORKSPACE}/notification-preferences`]: { url: "/notification-preferences" },
+  [`PATCH ${WORKSPACE}/notification-preferences`]: {
+    url: "/notification-preferences",
+    payload: { emailDailyDigest: false },
+  },
+  [`GET ${WORKSPACE}/search`]: { url: "/search?q=cut" },
+  [`GET ${WORKSPACE}/activity`]: { url: "/activity" },
+  [`GET ${WORKSPACE}/current`]: { url: "/current" },
+  [`GET ${WORKSPACE}/dashboard/layout`]: { url: "/dashboard/layout" },
+  [`PUT ${WORKSPACE}/dashboard/layout`]: {
+    url: "/dashboard/layout",
+    payload: { root: { props: {} }, content: [] },
+  },
+  // Team.
+  [`GET ${WORKSPACE}/members`]: { url: "/members" },
+  [`GET ${WORKSPACE}/clients`]: { url: "/clients" },
+  [`POST ${WORKSPACE}/clients`]: { url: "/clients", payload: { name: "New client" } },
+  [`GET ${WORKSPACE}/audit-logs`]: { url: "/audit-logs" },
+  // Chat, scripts, guides and library.
+  [`GET ${WORKSPACE}/channels`]: { url: "/channels" },
+  [`POST ${WORKSPACE}/channels`]: { url: "/channels", payload: { kind: "workspace", name: "new" } },
+  [`GET ${WORKSPACE}/channels/:channelId/messages`]: { url: "/channels/channel-a/messages" },
+  [`POST ${WORKSPACE}/channels/:channelId/messages`]: { url: "/channels/channel-a/messages", payload: { body: "Hi" } },
+  [`POST ${WORKSPACE}/channels/:channelId/read`]: { url: "/channels/channel-a/read" },
+  [`POST ${WORKSPACE}/dms`]: { url: "/dms", payload: { recipientUserId: "user-a" } },
+  [`PATCH ${WORKSPACE}/messages/:messageId`]: { url: "/messages/message-a", payload: { body: "Taken" } },
+  [`DELETE ${WORKSPACE}/messages/:messageId`]: { url: "/messages/message-a" },
+  [`PATCH ${WORKSPACE}/messages/:messageId/pin`]: { url: "/messages/message-a/pin", payload: { pinned: true } },
+  [`POST ${WORKSPACE}/messages/:messageId/reactions`]: {
+    url: "/messages/message-a/reactions",
+    payload: { emoji: "+1" },
+  },
+  [`GET ${WORKSPACE}/scripts`]: { url: "/scripts" },
+  [`POST ${WORKSPACE}/scripts`]: { url: "/scripts", payload: { title: "New" } },
+  [`GET ${WORKSPACE}/scripts/:scriptId`]: { url: "/scripts/script-a" },
+  [`PATCH ${WORKSPACE}/scripts/:scriptId`]: { url: "/scripts/script-a", payload: { title: "Taken" } },
+  [`POST ${WORKSPACE}/scripts/:scriptId/approve`]: {
+    url: "/scripts/script-a/approve",
+    payload: { decision: "approved" },
+  },
+  [`POST ${WORKSPACE}/scripts/:scriptId/comments`]: {
+    url: "/scripts/script-a/comments",
+    payload: { blockId: "intro", body: "note" },
+  },
+  [`PATCH ${WORKSPACE}/scripts/:scriptId/comments/:commentId/resolve`]: {
+    url: "/scripts/script-a/comments/script-comment-a/resolve",
+  },
+  [`POST ${WORKSPACE}/scripts/:scriptId/convert-to-project`]: {
+    url: "/scripts/script-a/convert-to-project",
+    payload: { idempotencyKey: "inventory-key" },
+  },
+  [`POST ${WORKSPACE}/scripts/:scriptId/versions`]: { url: "/scripts/script-a/versions", payload: { label: "v2" } },
+  [`POST ${WORKSPACE}/scripts/:scriptId/versions/:versionId/restore`]: {
+    url: "/scripts/script-a/versions/script-version-a/restore",
+  },
+  [`GET ${WORKSPACE}/guides`]: { url: "/guides" },
+  [`POST ${WORKSPACE}/guides`]: { url: "/guides", payload: { title: "New" } },
+  [`PATCH ${WORKSPACE}/guides/:guideId`]: { url: "/guides/guide-a", payload: { title: "Taken" } },
+  [`POST ${WORKSPACE}/guides/:guideId/read`]: { url: "/guides/guide-a/read" },
+  [`GET ${WORKSPACE}/library`]: { url: "/library" },
+  [`POST ${WORKSPACE}/library`]: { url: "/library", payload: { title: "LUT", fileName: "a.cube", url: "https://x.test/a" } },
+  [`DELETE ${WORKSPACE}/library/:resourceId`]: { url: "/library/resource-a" },
+};
+
+/** Throwaway routes that show the check itself works. */
+const PROBE = `${WORKSPACE}/probe`;
+
+const domainConfig: DomainConfig = {
+  nodeEnv: "test",
+  rootDomain: "localhost",
+  appDomain: "localhost",
+  apiDomain: "localhost",
+  realtimeDomain: "localhost",
+  appUrl: "http://localhost:3000",
+  apiUrl: "http://localhost:4000",
+};
+
+beforeAll(async () => {
+  await startHarnessWith((app) => {
+    app.post(`${PROBE}/unchecked`, async () => ({ done: true }));
+    app.post(`${PROBE}/checked`, async (request) => {
+      const auth = createAuth({
+        db: handle.db,
+        secret: "tenant-isolation-test-secret-0123456789",
+        baseURL: "http://localhost:4000",
+        appURL: "http://localhost:3000",
+        rootDomain: "localhost",
+        nodeEnv: "test",
+        sendEmail: async () => undefined,
+      });
+      const authz = await requireRequestAuthz({ db: handle.db, auth, domainConfig }, request);
+      await authz.authorize({ kind: "workspace", id: authz.repo.workspaceId }, "manage_team");
+      return { done: true };
+    });
+  });
+}, 60_000);
+afterAll(stopHarness);
+beforeEach(() => {
+  gate.deny = false;
+  gate.calls = 0;
+});
+
+/** Why a route is not stopped by `authorize`; empty when it is. */
+async function unguarded(method: string, url: string, payload?: object): Promise<string[]> {
+  gate.deny = true;
+  gate.calls = 0;
+  const before = await snapshot("a");
+  const response = await asOwnerA(method as InjectOptions["method"], url, payload);
+  const problems: string[] = [];
+  if (gate.calls === 0) problems.push("authorize was not called");
+  if (response.statusCode !== 403 || response.json().reason !== "role") {
+    problems.push(`answered ${response.statusCode} ${response.body}`);
+  }
+  if (JSON.stringify(await snapshot("a")) !== JSON.stringify(before)) problems.push("changed the workspace");
+  return problems;
+}
+
+const registered = () =>
+  routes
+    .filter((route) => !["HEAD", "OPTIONS"].includes(route.method) && !route.url.startsWith(PROBE))
+    .map((route) => `${route.method} ${route.url}`);
+
+describe("route inventory", () => {
+  it("lists every route exactly once, and nothing that is gone", () => {
+    const listed = [...PUBLIC, ...SELF, ...PLATFORM_ROUTES, ...Object.keys(TENANT)];
+    const found = registered();
+    expect({
+      unlisted: found.filter((route) => !listed.includes(route)).sort(),
+      stale: listed.filter((route) => !found.includes(route)).sort(),
+      twice: listed.filter((route, index) => listed.indexOf(route) !== index),
+    }).toEqual({ unlisted: [], stale: [], twice: [] });
+  });
+
+  it.each(Object.entries(TENANT))("%s is stopped by authorize", async (route, request) => {
+    expect(await unguarded(route.split(" ")[0]!, request.url, request.payload)).toEqual([]);
+  });
+
+  it("catches a route that never asks authorize", async () => {
+    expect(await unguarded("POST", "/probe/checked", {})).toEqual([]);
+    expect(await unguarded("POST", "/probe/unchecked", {})).toContain("authorize was not called");
+  });
+});

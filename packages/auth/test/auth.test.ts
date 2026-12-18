@@ -7,7 +7,8 @@ import {
   users,
   workspaces,
   type TenantContext,
-} from "@repo/db";
+  testDatabaseUrls,
+} from "@repo/db/testing";
 import type { AuthEmailPayload, WorkspaceRole } from "@repo/shared";
 import { afterAll, describe, expect, it } from "vitest";
 import {
@@ -102,7 +103,7 @@ function makeContext(overrides: Partial<TenantContext> = {}): TenantContext {
 }
 
 describe("@repo/auth RBAC and policy guards", () => {
-  it("evaluates role checks including platform_admin global flag", () => {
+  it("evaluates role checks; the platform admin flag grants no tenant role", () => {
     expect(hasRole(makeContext({ role: "editor" }), ["editor", "project_manager"])).toBe(
       true,
     );
@@ -111,7 +112,7 @@ describe("@repo/auth RBAC and policy guards", () => {
       hasRole(makeContext({ role: "agency_owner", isPlatformAdmin: true }), [
         "platform_admin",
       ]),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("enforces platform admin guard", () => {
@@ -271,8 +272,7 @@ describe("@repo/auth Redis secondaryStorage and dynamic trustedOrigins", () => {
 
   it("disables crossSubDomainCookies unconditionally even for custom production rootDomain", async () => {
     const prodHandle = createDb(
-      process.env.DATABASE_URL ??
-        "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace",
+      testDatabaseUrls().runtime,
     );
     try {
       const prodAuth = createAuth({
@@ -283,7 +283,6 @@ describe("@repo/auth Redis secondaryStorage and dynamic trustedOrigins", () => {
         rootDomain: "studioops.io",
         appDomain: "app.studioops.io",
         nodeEnv: "production",
-        rateLimitEnabled: false,
       });
       const ctx = await prodAuth.$context;
       expect(ctx.options.advanced?.crossSubDomainCookies?.enabled).toBe(false);
@@ -322,6 +321,32 @@ describe("@repo/auth Redis secondaryStorage and dynamic trustedOrigins", () => {
       emailOtp: true,
       social: { google: true, github: true },
     });
+  });
+
+  it("social providers require a verified provider email (google and github)", async () => {
+    const socialHandle = createDb(testDatabaseUrls().runtime);
+    try {
+      const social = createAuth({
+        db: socialHandle.db,
+        secret: "test_secret_with_more_than_thirty_two_characters_123456",
+        baseURL: "http://localhost:4000",
+        appURL: "http://localhost:3000",
+        rootDomain: "localhost",
+        nodeEnv: "test",
+        socialProviders: {
+          google: { clientId: "g_id", clientSecret: "g_secret" },
+          github: { clientId: "gh_id", clientSecret: "gh_secret" },
+        },
+      });
+      const ctx = await social.$context;
+      const providers = ctx.options.socialProviders as Record<string, { requireEmailVerification?: boolean; clientId?: string }>;
+      expect(providers.google?.clientId).toBe("g_id");
+      expect(providers.google?.requireEmailVerification).toBe(true);
+      expect(providers.github?.clientId).toBe("gh_id");
+      expect(providers.github?.requireEmailVerification).toBe(true);
+    } finally {
+      await socialHandle.close();
+    }
   });
 
   it("rewrites auth email URLs to trusted forwarded platform origin and blocks spoofed/inactive hosts", async () => {
@@ -375,8 +400,7 @@ describe("@repo/auth Redis secondaryStorage and dynamic trustedOrigins", () => {
 
 describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () => {
   const databaseUrl =
-    process.env.DATABASE_URL ??
-    "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
+    testDatabaseUrls().runtime;
   const handle = createDb(databaseUrl);
   const createdWorkspaceIds: string[] = [];
   const createdUserIds: string[] = [];
@@ -388,7 +412,6 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
     baseURL: "http://localhost:4000",
     appURL: "http://localhost:3000",
     rootDomain: "localhost",
-    rateLimitEnabled: false,
     sendEmail: async (payload) => {
       sentEmails.push(payload);
     },
@@ -404,7 +427,7 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
     await handle.close();
   });
 
-  it("initializes Better Auth context and blocks uninvited public sign-up", async () => {
+  it("initializes Better Auth context and creates no account for an uninvited sign-up", async () => {
     const ctx = await auth.$context;
     expect(ctx.options.appName).toBe("StudioOps");
 
@@ -423,7 +446,15 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
         }),
       }),
     );
+    // Invite-only sign-up needs an invitation, in the library too (A9): the
+    // same 403 the API's gate gives, and no account is created.
     expect(uninvitedRes.status).toBe(403);
+    expect(await uninvitedRes.json()).toEqual({ code: "INVITE_REQUIRED", message: "Sign-up needs a valid invitation." });
+    const created = await handle.db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, `stranger-${suffix}@example.com`));
+    expect(created).toHaveLength(0);
   });
 
   it("allows sign-up when a valid pending workspace invitation exists and triggers verification email callback", async () => {
@@ -448,8 +479,10 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
       status: "active",
     });
 
+    const invitationId = generateId();
+
     await handle.db.insert(invitations).values({
-      id: generateId(),
+      id: invitationId,
       workspaceId,
       email: invitedEmail,
       role: "editor",
@@ -470,6 +503,7 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
           name: "Invited Editor",
           email: invitedEmail,
           password: "StrongPassword123!",
+          invitationId,
         }),
       }),
     );
@@ -493,7 +527,6 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
       baseURL: "http://localhost:4000",
       appURL: "http://localhost:3000",
       rootDomain: "localhost",
-      rateLimitEnabled: false,
       sendEmail: async (payload) => {
         sentEmails.push(payload);
       },
@@ -522,8 +555,10 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
         status: "active",
       });
 
+      const invitationId = generateId();
+
       await handle.db.insert(invitations).values({
-        id: generateId(),
+        id: invitationId,
         workspaceId,
         email,
         role: "agency_owner",
@@ -541,13 +576,34 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
             "content-type": "application/json",
             origin: "http://localhost:3000",
           },
-          body: JSON.stringify({ name: "2FA User", email, password }),
+          body: JSON.stringify({ name: "2FA User", email, password, invitationId }),
         }),
       );
       expect(signupRes.status).toBe(200);
       const signupData = (await signupRes.json()) as { user: { id: string } };
       createdUserIds.push(signupData.user.id);
-      let cookieHeader = mergeCookies(jar, signupRes);
+      mergeCookies(jar, signupRes);
+      // Sign-in needs a verified address (A9).
+      const unverifiedSignIn = await authWithRedis.handler(
+        new Request("http://localhost:4000/api/auth/sign-in/email", {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: "http://localhost:3000" },
+          body: JSON.stringify({ email, password }),
+        }),
+      );
+      expect(unverifiedSignIn.status).toBe(403);
+      expect(await unverifiedSignIn.json()).toEqual({ code: "EMAIL_NOT_VERIFIED", message: "Email not verified" });
+      await handle.db.update(users).set({ emailVerified: true }).where(eq(users.id, signupData.user.id));
+      // Invite-only sign-up opens no session; sign in for one.
+      const firstSignIn = await authWithRedis.handler(
+        new Request("http://localhost:4000/api/auth/sign-in/email", {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: "http://localhost:3000" },
+          body: JSON.stringify({ email, password }),
+        }),
+      );
+      expect(firstSignIn.status).toBe(200);
+      let cookieHeader = mergeCookies(jar, firstSignIn);
       expect(cookieHeader).toContain("session_token=");
 
       // 1. Enable 2FA (returns TOTP URI + 10 backup codes)
@@ -700,8 +756,10 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
       status: "active",
     });
 
+    const invitationId = generateId();
+
     await handle.db.insert(invitations).values({
-      id: generateId(),
+      id: invitationId,
       workspaceId,
       email,
       role: "agency_owner",
@@ -719,7 +777,6 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
       rootDomain: "studioops.io",
       appDomain: "app.studioops.io",
       nodeEnv: "production",
-      rateLimitEnabled: false,
       sendEmail: async (payload) => {
         sentEmails.push(payload);
       },
@@ -732,12 +789,14 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
           "content-type": "application/json",
           origin: `https://studio-a-${suffix}.studioops.io`,
         },
-        body: JSON.stringify({ name: "Isolated User", email, password }),
+        body: JSON.stringify({ name: "Isolated User", email, password, invitationId }),
       }),
     );
     expect(signupRes.status).toBe(200);
     const signupBody = (await signupRes.json()) as { user: { id: string } };
     createdUserIds.push(signupBody.user.id);
+    // Sign-in needs a verified address (A9); this test is about cookies.
+    await handle.db.update(users).set({ emailVerified: true }).where(eq(users.id, signupBody.user.id));
 
     // 1. rememberMe: false -> session-only cookie (no Max-Age / Expires) and NO Domain=
     const sessionOnlyRes = await prodAuth.handler(
@@ -804,8 +863,10 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
       status: "active",
     });
 
+    const invitationId = generateId();
+
     await handle.db.insert(invitations).values({
-      id: generateId(),
+      id: invitationId,
       workspaceId,
       email,
       role: "editor",
@@ -822,7 +883,7 @@ describe("@repo/auth Better Auth Drizzle schema & invite-only enforcement", () =
           "content-type": "application/json",
           origin: "http://localhost:3000",
         },
-        body: JSON.stringify({ name: "Editor", email, password }),
+        body: JSON.stringify({ name: "Editor", email, password, invitationId }),
       }),
     );
     expect(signupRes.status).toBe(200);

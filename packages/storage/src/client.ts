@@ -1,3 +1,4 @@
+import { contentDisposition } from "@repo/shared";
 import { createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import type { Readable } from "node:stream";
@@ -10,10 +11,13 @@ import {
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
+  ListMultipartUploadsCommand,
+  ListPartsCommand,
   PutBucketCorsCommand,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
+  paginateListObjectsV2,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -31,8 +35,45 @@ export interface CompletedPartInput {
   eTag: string;
 }
 
+export interface StoredObjectSummary {
+  key: string;
+  sizeBytes: number;
+}
+
+export interface StoredPart {
+  partNumber: number;
+  sizeBytes: number;
+  eTag: string;
+}
+
+export interface ObjectStat {
+  contentLength: number;
+  contentType: string | null;
+  eTag: string | null;
+}
+
+/** One S3 multipart operation Uppy 6 asks to have signed (`signRequest`). */
+export interface MultipartSignInput {
+  method: "GET" | "PUT" | "POST" | "DELETE";
+  key: string;
+  uploadId?: string;
+  partNumber?: number;
+  /** Bound into the signature of CreateMultipartUpload. */
+  contentType?: string;
+  expiresInSeconds: number;
+}
+
 export interface StorageClient {
   readonly bucket: string;
+  /** Presigns CreateMultipartUpload, UploadPart, ListParts, CompleteMultipartUpload or AbortMultipartUpload; null for any other shape. */
+  presignMultipartRequest(
+    input: MultipartSignInput,
+  ): Promise<{ url: string; headers?: Record<string, string> } | null>;
+  listParts(objectKey: string, uploadId: string): Promise<StoredPart[]>;
+  /** Null when the object does not exist. */
+  statObject(objectKey: string): Promise<ObjectStat | null>;
+  /** Open multipart uploads whose key starts with `prefix`. */
+  listMultipartUploads(prefix: string): Promise<Array<{ key: string; uploadId: string }>>;
   createMultipartUpload(
     objectKey: string,
     contentType: string,
@@ -68,6 +109,8 @@ export interface StorageClient {
   ): Promise<void>;
   headObject(objectKey: string): Promise<{ contentLength: number }>;
   deleteObjects(keys: readonly string[]): Promise<void>;
+  /** Lists every object under `prefix`, following continuation tokens. */
+  listObjects(prefix: string): AsyncIterable<StoredObjectSummary>;
   ensureBucketCors(allowedOrigins: readonly string[]): Promise<void>;
 }
 
@@ -134,6 +177,121 @@ export function createStorageClient(config: StorageConfig): StorageClient {
       return { uploadId: res.UploadId };
     },
 
+    async presignMultipartRequest(input) {
+      const { method, key, uploadId, partNumber, contentType } = input;
+      const expiresIn = Math.min(900, Math.max(60, input.expiresInSeconds));
+      if (method === "POST" && uploadId === undefined && partNumber === undefined) {
+        const type = contentType ?? "application/octet-stream";
+        const url = await getSignedUrl(
+          s3,
+          new CreateMultipartUploadCommand({ Bucket: config.bucket, Key: key, ContentType: type }),
+          { expiresIn, signableHeaders: new Set(["content-type"]) },
+        );
+        return { url, headers: { "Content-Type": type } };
+      }
+      if (!uploadId) return null;
+      if (method === "PUT" && partNumber !== undefined) {
+        // S3 allows part numbers 1 to 10000; anything else is not a part.
+        if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000) return null;
+        const url = await getSignedUrl(
+          s3,
+          new UploadPartCommand({ Bucket: config.bucket, Key: key, UploadId: uploadId, PartNumber: partNumber }),
+          { expiresIn },
+        );
+        return { url };
+      }
+      if (partNumber !== undefined) return null;
+      if (method === "GET") {
+        return {
+          url: await getSignedUrl(
+            s3,
+            new ListPartsCommand({ Bucket: config.bucket, Key: key, UploadId: uploadId }),
+            { expiresIn },
+          ),
+        };
+      }
+      if (method === "POST") {
+        return {
+          url: await getSignedUrl(
+            s3,
+            new CompleteMultipartUploadCommand({ Bucket: config.bucket, Key: key, UploadId: uploadId }),
+            { expiresIn },
+          ),
+        };
+      }
+      if (method === "DELETE") {
+        return {
+          url: await getSignedUrl(
+            s3,
+            new AbortMultipartUploadCommand({ Bucket: config.bucket, Key: key, UploadId: uploadId }),
+            { expiresIn },
+          ),
+        };
+      }
+      return null;
+    },
+
+    async listParts(objectKey, uploadId) {
+      const parts: StoredPart[] = [];
+      let marker: string | undefined;
+      for (;;) {
+        const res = await s3.send(
+          new ListPartsCommand({
+            Bucket: config.bucket,
+            Key: objectKey,
+            UploadId: uploadId,
+            PartNumberMarker: marker,
+          }),
+        );
+        for (const part of res.Parts ?? []) {
+          if (part.PartNumber !== undefined && part.ETag) {
+            parts.push({ partNumber: part.PartNumber, sizeBytes: part.Size ?? 0, eTag: part.ETag });
+          }
+        }
+        if (!res.IsTruncated || !res.NextPartNumberMarker) break;
+        marker = res.NextPartNumberMarker;
+      }
+      return parts;
+    },
+
+    async statObject(objectKey) {
+      try {
+        const res = await s3.send(new HeadObjectCommand({ Bucket: config.bucket, Key: objectKey }));
+        return {
+          contentLength: res.ContentLength ?? 0,
+          contentType: res.ContentType ?? null,
+          eTag: res.ETag ?? null,
+        };
+      } catch (err) {
+        const e = err as { name?: string; $metadata?: { httpStatusCode?: number } };
+        if (e.name === "NotFound" || e.name === "NoSuchKey" || e.$metadata?.httpStatusCode === 404) return null;
+        throw err;
+      }
+    },
+
+    async listMultipartUploads(prefix) {
+      const found: Array<{ key: string; uploadId: string }> = [];
+      let keyMarker: string | undefined;
+      let uploadIdMarker: string | undefined;
+      for (;;) {
+        const res = await s3.send(
+          new ListMultipartUploadsCommand({
+            Bucket: config.bucket,
+            Prefix: prefix,
+            KeyMarker: keyMarker,
+            UploadIdMarker: uploadIdMarker,
+          }),
+        );
+        for (const upload of res.Uploads ?? []) {
+          if (upload.Key && upload.UploadId) found.push({ key: upload.Key, uploadId: upload.UploadId });
+        }
+        if (!res.IsTruncated) break;
+        keyMarker = res.NextKeyMarker;
+        uploadIdMarker = res.NextUploadIdMarker;
+      }
+      return found;
+    },
+
     async presignUploadPart(
       objectKey,
       uploadId,
@@ -192,7 +350,7 @@ export function createStorageClient(config: StorageConfig): StorageClient {
           Key: objectKey,
           ...(downloadFileName
             ? {
-                ResponseContentDisposition: `attachment; filename="${downloadFileName.replace(/"/g, "")}"`,
+                ResponseContentDisposition: contentDisposition(downloadFileName),
               }
             : {}),
         }),
@@ -270,6 +428,19 @@ export function createStorageClient(config: StorageConfig): StorageClient {
       );
     },
 
+    async *listObjects(prefix) {
+      for await (const page of paginateListObjectsV2(
+        { client: s3 },
+        { Bucket: config.bucket, Prefix: prefix },
+      )) {
+        for (const item of page.Contents ?? []) {
+          if (item.Key) {
+            yield { key: item.Key, sizeBytes: item.Size ?? 0 };
+          }
+        }
+      }
+    },
+
     async ensureBucketCors(allowedOrigins) {
       await s3.send(
         new PutBucketCorsCommand({
@@ -278,7 +449,8 @@ export function createStorageClient(config: StorageConfig): StorageClient {
             CORSRules: [
               {
                 AllowedHeaders: ["*"],
-                AllowedMethods: ["GET", "HEAD", "PUT"],
+                // POST and DELETE: Uppy 6 `signRequest` runs Create/Complete/Abort from the browser.
+                AllowedMethods: ["GET", "HEAD", "PUT", "POST", "DELETE"],
                 AllowedOrigins: [...allowedOrigins],
                 ExposeHeaders: ["ETag"],
                 MaxAgeSeconds: 3600,

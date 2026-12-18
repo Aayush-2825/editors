@@ -1,0 +1,232 @@
+/**
+ * No N+1 (ARCHITECTURE §5.4): a whole request, from the actor to the rendered
+ * views, costs the same number of queries for 1 deliverable and for 50.
+ * Counted at the connection pool, so nothing can slip past the repository.
+ */
+import {
+  comments,
+  createRepository,
+  deliverables,
+  guestIdentities,
+  reviewRequestReviewers,
+  reviewRequests,
+  shareLinks,
+  tasks,
+  versions,
+  videoAnnotations,
+  type ScopedRepository,
+} from "@repo/db";
+import type { TestDatabase } from "@repo/db/testing";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Actor } from "../src/actor.js";
+import {
+  loadActor,
+  loadGuestActor,
+  loadPolicyContext,
+  loadViewData,
+  toClientView,
+  toGuestView,
+  toStaffView,
+  type PolicyRefs,
+} from "../src/load/index.js";
+import { IDS, WS } from "../src/testing/fixtures.js";
+import { seedDatabase } from "./db/seed.js";
+
+const PAGE = 50;
+const uuid = (kind: number, n: number) =>
+  `00000000-0000-4000-9000-${String(kind * 1000 + n).padStart(12, "0")}`;
+
+interface Page {
+  deliverableIds: string[];
+  versionIds: string[];
+  taskIds: string[];
+  commentIds: string[];
+  requestIds: string[];
+}
+
+let database: TestDatabase;
+let repo: ScopedRepository;
+const page: Page = { deliverableIds: [], versionIds: [], taskIds: [], commentIds: [], requestIds: [] };
+
+beforeAll(async () => {
+  database = await seedDatabase("authz_queries");
+  repo = createRepository(database.runtime.db).scoped({ workspaceId: WS });
+  const seed = createRepository(database.migrator.db).systemScope(WS, "test fixtures");
+
+  // 50 full rows: a task, a client-visible deliverable and version, a comment
+  // with an annotation and an open client-stage request with a reviewer each.
+  for (let n = 0; n < PAGE; n++) {
+    const [taskId, deliverableId, versionId, commentId, requestId] = [
+      `t-n${n}`,
+      `d-n${n}`,
+      `v-n${n}`,
+      `c-n${n}`,
+      uuid(1, n),
+    ];
+    await seed.insert(tasks).values({
+      id: taskId,
+      projectId: "p-1",
+      statusId: "st-in_review",
+      assigneeId: IDS.otherEditor,
+      title: `Cut ${n}`,
+    });
+    await seed
+      .insert(deliverables)
+      .values({ id: deliverableId, projectId: "p-1", taskId, name: `Cut ${n}`, createdById: IDS.otherEditor });
+    await seed.insert(versions).values({
+      id: versionId,
+      deliverableId,
+      versionNumber: 1,
+      originalKey: `workspaces/${WS}/uploads/${versionId}/original`,
+      uploadedBy: IDS.otherEditor,
+      processingStatus: "ready",
+      reviewStatus: "in_review",
+      isClientVisible: true,
+    });
+    await seed.insert(comments).values({
+      id: commentId,
+      versionId,
+      audience: "client",
+      authorUserId: IDS.client,
+      body: {},
+      plainText: "Tighten the cut",
+    });
+    await seed.insert(videoAnnotations).values({ id: `an-n${n}`, versionId, commentId });
+    await seed.insert(reviewRequests).values({
+      id: requestId,
+      projectId: "p-1",
+      deliverableId,
+      versionId,
+      stage: "client",
+      statusBefore: "internal_approved",
+      requestedBy: IDS.pm,
+    });
+    await seed
+      .insert(reviewRequestReviewers)
+      .values({ id: uuid(2, n), requestId, userId: IDS.client });
+    page.deliverableIds.push(deliverableId);
+    page.versionIds.push(versionId);
+    page.taskIds.push(taskId);
+    page.commentIds.push(commentId);
+    page.requestIds.push(requestId);
+  }
+
+  // A project link, so one guest sees the whole page.
+  await seed
+    .insert(shareLinks)
+    .values({ id: "l-guest-page", tokenHash: "hash-page", scopeType: "project", projectId: "p-1" });
+  await seed.insert(guestIdentities).values({
+    id: uuid(3, 0),
+    shareLinkId: "l-guest-page",
+    email: "page@client.example",
+    displayName: "Page guest",
+  });
+}, 120_000);
+
+afterAll(async () => {
+  await database?.drop();
+});
+
+const first = (size: number): Page => ({
+  deliverableIds: page.deliverableIds.slice(0, size),
+  versionIds: page.versionIds.slice(0, size),
+  taskIds: page.taskIds.slice(0, size),
+  commentIds: page.commentIds.slice(0, size),
+  requestIds: page.requestIds.slice(0, size),
+});
+
+/** Runs `work` and returns its result with the number of queries it sent. */
+async function counted<T>(work: () => Promise<T>): Promise<{ result: T; queries: number }> {
+  const spy = vi.spyOn(database.runtime.pool, "query");
+  try {
+    const result = await work();
+    return { result, queries: spy.mock.calls.length };
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+const viewsFor = (actor: Actor) =>
+  actor.kind === "member" ? toStaffView : actor.kind === "client" ? toClientView : toGuestView;
+
+/** A list page or a version page, as a route would serve it. */
+async function request(loadWho: () => Promise<Actor | null>, shape: "list" | "detail", size: number) {
+  const rows = first(size);
+  const actor = await counted(async () => (await loadWho())!);
+  const refs: PolicyRefs =
+    shape === "list"
+      ? { deliverableIds: rows.deliverableIds }
+      : { versionIds: rows.versionIds, commentVersionIds: rows.versionIds };
+  const context = await counted(() => loadPolicyContext(repo, actor.result, refs));
+  const data = await counted(() =>
+    loadViewData(
+      repo,
+      shape === "list"
+        ? { deliverableIds: rows.deliverableIds }
+        : { versionIds: rows.versionIds, commentVersionIds: rows.versionIds },
+    ),
+  );
+  const views = viewsFor(actor.result);
+  const rendering = await counted(async () =>
+    (shape === "list" ? rows.deliverableIds : rows.versionIds).map((id) =>
+      shape === "list"
+        ? views.deliverable(context.result, data.result, id)
+        : views.version(context.result, data.result, id),
+    ),
+  );
+  return {
+    shown: rendering.result.filter((view) => view !== null).length,
+    queries: {
+      actor: actor.queries,
+      context: context.queries,
+      data: data.queries,
+      rendering: rendering.queries,
+    },
+  };
+}
+
+const PROFILES: [string, () => Promise<Actor | null>][] = [
+  ["pm", () => loadActor(repo, { userId: IDS.pm })],
+  ["task-scoped editor", () => loadActor(repo, { userId: IDS.otherEditor })],
+  ["client", () => loadActor(repo, { userId: IDS.client })],
+  ["guest", () => loadGuestActor(repo, { guestId: uuid(3, 0), shareLinkId: "l-guest-page" })],
+];
+
+/** Workspace, deliverables, projects, versions (and requests); then the page content. */
+const EXPECTED = { list: { context: 4, data: 3 }, detail: { context: 5, data: 3 } } as const;
+
+describe("constant query count", () => {
+  for (const shape of ["list", "detail"] as const) {
+    it.each(PROFILES.map(([name], i) => [name, i] as const))(`${shape} page: %s`, async (_name, i) => {
+      const one = await request(PROFILES[i]![1], shape, 1);
+      const many = await request(PROFILES[i]![1], shape, PAGE);
+      // Every row is really loaded and rendered, so the counts mean something.
+      expect(one.shown).toBe(1);
+      expect(many.shown).toBe(PAGE);
+      expect(many.queries).toEqual(one.queries);
+      // The exact numbers, so a counter that counted nothing could not pass.
+      expect(many.queries).toEqual({ actor: 1, ...EXPECTED[shape], rendering: 0 });
+      // §5.4: the actor's grants and the policy context together stay within six.
+      expect(many.queries.actor + many.queries.context).toBeLessThanOrEqual(6);
+    });
+  }
+
+  it("stays within six when every kind of ref is asked for at once", async () => {
+    const actor = await counted(() => loadActor(repo, { userId: IDS.otherEditor }));
+    const everything = (size: number): PolicyRefs => {
+      const rows = first(size);
+      return {
+        projectIds: ["p-1"],
+        ...rows,
+        commentVersionIds: rows.versionIds,
+        shareLinkIds: ["l-1"],
+        payoutRequestIds: ["po-1"],
+      };
+    };
+    const one = await counted(() => loadPolicyContext(repo, actor.result!, everything(1)));
+    const many = await counted(() => loadPolicyContext(repo, actor.result!, everything(PAGE)));
+    expect(many.result.deliverables.size).toBeGreaterThanOrEqual(PAGE);
+    expect(many.queries).toBe(one.queries);
+    expect(actor.queries + many.queries).toBeLessThanOrEqual(6);
+  });
+});

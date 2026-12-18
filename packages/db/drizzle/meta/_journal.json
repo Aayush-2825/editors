@@ -43,6 +43,104 @@
       "when": 1796656597225,
       "tag": "0005_shiny_hammerhead",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796802906518,
+      "tag": "0006_even_korg",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796802906519,
+      "tag": "0007_restore_fts_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797148645752,
+      "tag": "0008_composite_fks",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797169201518,
+      "tag": "0009_row_version_billing_states",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797179875122,
+      "tag": "0010_a4_1_additive",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797181453133,
+      "tag": "0011_a4_2_rename_port",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797181859260,
+      "tag": "0012_a4_2_comment_author_no_action",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797223839269,
+      "tag": "0013_a4_3_runtime_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797230715485,
+      "tag": "0014_permission_epoch_triggers",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797237611606,
+      "tag": "0015_storage_price_lock_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797405626384,
+      "tag": "0016_a7a_upload_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797434874775,
+      "tag": "0017_a8_outbox_ledger",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797505891119,
+      "tag": "0018_a9_webhook_event_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797592006776,
+      "tag": "0019_a9_1_invitation_pending_uidx",
+      "breakpoints": true
     }
   ]
 }

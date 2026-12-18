@@ -14,33 +14,25 @@ import {
   users,
   workspaceMembers,
   workspaces,
-} from "@repo/db";
+  testDatabaseUrls,
+} from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
 
-function extractCookies(setCookieHeader: string | string[] | undefined): string {
-  if (!setCookieHeader) return "";
-  const list = Array.isArray(setCookieHeader)
-    ? setCookieHeader
-    : [setCookieHeader];
-  return list
-    .map((c) => c.split(";")[0]?.trim() ?? "")
-    .filter(Boolean)
-    .join("; ");
-}
 
 describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & FTS)", () => {
   const databaseUrl =
-    process.env.DATABASE_URL ??
-    "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
+    testDatabaseUrls().runtime;
   const redisUrl = process.env.REDIS_URL ?? "redis://localhost:6379";
 
   const dbHandle = createDb(databaseUrl);
   const redis = createRedisClient(redisUrl);
   const runTag = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
   const workspaceId = `ws-p5-${runTag}`;
+  const mailbox = createMailbox();
   const workspaceSlug = `p5-studio-${runTag}`;
   const clientId = `client-p5-${runTag}`;
   const projectId = `proj-p5-${runTag}`;
@@ -63,6 +55,7 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
   };
 
   let app: Awaited<ReturnType<typeof buildApiServer>>;
+  const publishedChatEvents: Array<Record<string, unknown>> = [];
   let ownerCookies = "";
   let editorCookies = "";
   let scriptCookies = "";
@@ -79,7 +72,7 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
       baseURL: "http://localhost:4000",
       appURL: "http://localhost:3000",
       rootDomain: "localhost",
-      sendEmail: async () => undefined,
+      sendEmail: mailbox.send,
     });
 
     app = await buildApiServer({
@@ -89,7 +82,9 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
       sendEmail: async () => undefined,
       redis,
       rateLimitMax: 500,
-      allowPublicSignUp: true,
+      publishChatEvent: async (event) => {
+        publishedChatEvents.push(event as unknown as Record<string, unknown>);
+      },
     });
 
     await dbHandle.db.insert(workspaces).values({
@@ -122,14 +117,7 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
     ]);
 
     const signUpRole = async (email: string, name: string, role: "agency_owner" | "editor" | "scriptwriter" | "client_reviewer") => {
-      const r = await app.inject({
-        method: "POST",
-        url: "/api/auth/sign-up/email",
-        headers: { origin: "http://localhost:3000" },
-        payload: { email, password, name },
-      });
-      expect(r.statusCode).toBe(200);
-      const cookies = extractCookies(r.headers["set-cookie"]);
+      const cookies = (await signUpInvited(app, dbHandle.db, mailbox, { email, password, name, workspaceId, headers: { origin: "http://localhost:3000" } })).cookie;
       const [u] = await dbHandle.db.select().from(users).where(eq(users.email, email)).limit(1);
       const memberId = generateId();
       await dbHandle.db.insert(workspaceMembers).values({
@@ -214,6 +202,10 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
       payload: { body: "Secret project cut review notes." },
     });
     expect(privateMessage.statusCode).toBe(201);
+    expect(publishedChatEvents.at(-1)).toMatchObject({
+      type: "message.created",
+      message: { body: "Secret project cut review notes." },
+    });
 
     const editorChannelsBeforeAssignment = await app.inject({
       method: "GET",
@@ -303,6 +295,7 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
       payload: { body: "Check the Nebula audio stem timing." },
     });
     expect(sendMsg.statusCode).toBe(201);
+    const sentMessageId = sendMsg.json<{ message: { id: string } }>().message.id;
 
     const scriptNotifs = await app.inject({
       method: "GET",
@@ -320,6 +313,42 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
       payload: {},
     });
     expect(markRead.statusCode).toBe(200);
+
+    const edited = await app.inject({
+      method: "PATCH",
+      url: `/api/v1/workspace/messages/${sentMessageId}`,
+      headers: { cookie: editorCookies, "x-workspace-slug": workspaceSlug },
+      payload: { body: "Updated Nebula audio stem timing." },
+    });
+    expect(edited.statusCode).toBe(200);
+    expect(publishedChatEvents.at(-1)).toMatchObject({
+      type: "message.updated",
+      message: { id: sentMessageId, body: "Updated Nebula audio stem timing." },
+    });
+
+    const reacted = await app.inject({
+      method: "POST",
+      url: `/api/v1/workspace/messages/${sentMessageId}/reactions`,
+      headers: { cookie: scriptCookies, "x-workspace-slug": workspaceSlug },
+      payload: { emoji: "🔥" },
+    });
+    expect(reacted.statusCode).toBe(200);
+    expect(publishedChatEvents.at(-1)).toMatchObject({
+      type: "message.reaction",
+      mutation: { emoji: "🔥", added: true },
+    });
+
+    const pinned = await app.inject({
+      method: "PATCH",
+      url: `/api/v1/workspace/messages/${privateMessage.json<{ message: { id: string } }>().message.id}/pin`,
+      headers: { cookie: ownerCookies, "x-workspace-slug": workspaceSlug },
+      payload: { pinned: true },
+    });
+    expect(pinned.statusCode, JSON.stringify(pinned.json())).toBe(200);
+    expect(publishedChatEvents.at(-1)).toMatchObject({
+      type: "message.pinned",
+      mutation: { isPinned: true },
+    });
 
     // 5. FTS search: Owner & Editor find Nebula project + message; Client sees zero internal messages
     const ownerSearch = await app.inject({

@@ -1,8 +1,4 @@
-import {
-  requireActiveWritableWorkspace,
-  requireWorkspaceMember,
-  type AppAuth,
-} from "@repo/auth";
+import type { AppAuth } from "@repo/auth";
 import {
   and,
   asc,
@@ -10,46 +6,42 @@ import {
   clientProjectAccess,
   eq,
   generateId,
+  inArray,
   isNull,
   projectFolders,
   projectMemberAssignments,
   projects,
   users,
-  videoAssets,
+  deliverables,
+  versions,
   workspaceMembers,
   type Database,
 } from "@repo/db";
+import { actorUserId, toPerm } from "@repo/authz";
 import {
   assignProjectMemberSchema,
-  canManageProjectsAndWorkflow,
-  canMutateTasks,
   createProjectFolderSchema,
-  INTERNAL_TENANT_ROLES,
   updateProjectClientAccessSchema,
   updateVideoAssetSchema,
-  type WorkspaceRole,
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import type { Redis } from "ioredis";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { lockMemberRows } from "../commands/member-locks.js";
+import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
+import { reviewSeats } from "../commands/reviews.js";
 import { ApiHttpError } from "../lib/errors.js";
-import {
-  getClientIp,
-  getUserAgent,
-  requireAuthenticatedActor,
-  resolveVerifiedTenantContext,
-} from "../middleware/auth-tenant.js";
+import { toAssetWire } from "../lib/media-wire.js";
+import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
+import { requireRequestAuthz } from "../middleware/authz.js";
 
 export interface ProjectFolderRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
+  redis?: Redis;
 }
-
-const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
-  "platform_admin",
-  ...INTERNAL_TENANT_ROLES,
-];
 
 export function createProjectFolderRoutes(
   deps: ProjectFolderRoutesDeps,
@@ -63,22 +55,37 @@ export function createProjectFolderRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const { projectId } = request.params;
+        const policy = await authz.authorize({ kind: "project", id: projectId }, "view");
+        authz.assert(policy, { kind: "workspace", id: workspaceId }, "view_studio");
 
-        const folders = await deps.db
+        // A task alone shows the project, not its other content: only the
+        // folders that hold that task's deliverables.
+        let own: string[] | null = null;
+        if (policy.memberProjectIds !== null && !policy.memberProjectIds.has(projectId)) {
+          const rows = await repo
+            .select({ folderName: deliverables.folderName })
+            .from(deliverables)
+            .where(
+              and(
+                eq(deliverables.projectId, projectId),
+                inArray(deliverables.taskId, [...policy.assignedTaskIds]),
+              ),
+            );
+          own = rows.flatMap((row) => row.folderName ?? []);
+        }
+
+        const folders = await repo
           .select()
           .from(projectFolders)
           .where(
             and(
-              eq(projectFolders.workspaceId, ctx.workspaceId),
-              eq(projectFolders.projectId, request.params.projectId),
+              eq(projectFolders.workspaceId, workspaceId),
+              eq(projectFolders.projectId, projectId),
+              own === null ? undefined : inArray(projectFolders.name, own),
             ),
           )
           .orderBy(asc(projectFolders.name));
@@ -96,40 +103,19 @@ export function createProjectFolderRoutes(
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireActiveWritableWorkspace(ctx);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const ref = { kind: "project", id: request.params.projectId } as const;
+        const policy = await authz.authorize(ref, "create_folder");
+        const project = policy.projects.get(ref.id)!;
 
-        if (!canMutateTasks(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Permission denied.");
-        }
-
-        const [project] = await deps.db
-          .select({ id: projects.id })
-          .from(projects)
-          .where(
-            and(
-              eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-
-        if (!project) {
-          throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
-        }
-
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select()
           .from(projectFolders)
           .where(
             and(
-              eq(projectFolders.workspaceId, ctx.workspaceId),
+              eq(projectFolders.workspaceId, workspaceId),
               eq(projectFolders.projectId, project.id),
               eq(projectFolders.name, request.body.name),
             ),
@@ -140,14 +126,14 @@ export function createProjectFolderRoutes(
           return reply.status(200).send({ folder: existing });
         }
 
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(projectFolders)
           .values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
+            workspaceId: workspaceId,
             projectId: project.id,
             name: request.body.name,
-            createdById: actor.userId,
+            createdById: actorUserId(authz.actor),
           })
           .returning();
 
@@ -166,26 +152,18 @@ export function createProjectFolderRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireActiveWritableWorkspace(ctx);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        await authz.authorize({ kind: "project", id: request.params.projectId }, "delete_folder");
 
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Permission denied.");
-        }
-
-        const [deleted] = await deps.db
+        const [deleted] = await repo
           .delete(projectFolders)
           .where(
             and(
               eq(projectFolders.id, request.params.folderId),
               eq(projectFolders.projectId, request.params.projectId),
-              eq(projectFolders.workspaceId, ctx.workspaceId),
+              eq(projectFolders.workspaceId, workspaceId),
             ),
           )
           .returning();
@@ -194,14 +172,14 @@ export function createProjectFolderRoutes(
           throw new ApiHttpError(404, "FOLDER_NOT_FOUND", "Folder not found.");
         }
 
-        await deps.db
-          .update(videoAssets)
+        await repo
+          .update(deliverables)
           .set({ folderName: null, updatedAt: new Date() })
           .where(
             and(
-              eq(videoAssets.workspaceId, ctx.workspaceId),
-              eq(videoAssets.projectId, request.params.projectId),
-              eq(videoAssets.folderName, deleted.name),
+              eq(deliverables.workspaceId, workspaceId),
+              eq(deliverables.projectId, request.params.projectId),
+              eq(deliverables.folderName, deleted.name),
             ),
           );
 
@@ -218,48 +196,47 @@ export function createProjectFolderRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireActiveWritableWorkspace(ctx);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const id = request.params.assetId;
+        const policy = await authz.authorize({ kind: "deliverable", id }, "update");
 
-        if (!canMutateTasks(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Permission denied.");
-        }
-
-        const [existing] = await deps.db
-          .select()
-          .from(videoAssets)
-          .where(
-            and(
-              eq(videoAssets.id, request.params.assetId),
-              eq(videoAssets.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-
+        const [existing] = await repo.select().from(deliverables).where(eq(deliverables.id, id)).limit(1);
         if (!existing) {
           throw new ApiHttpError(404, "ASSET_NOT_FOUND", "Video asset not found.");
         }
 
-        const [updated] = await deps.db
-          .update(videoAssets)
+        const [updated] = await repo
+          .update(deliverables)
           .set({
-            title: request.body.title ?? existing.title,
+            name: request.body.title ?? existing.name,
             folderName:
               request.body.folderName === undefined
                 ? existing.folderName
                 : request.body.folderName,
             updatedAt: new Date(),
           })
-          .where(eq(videoAssets.id, existing.id))
+          .where(eq(deliverables.id, existing.id))
           .returning();
 
-        return { asset: updated };
+        const [visible] = await repo
+          .select({ id: versions.id })
+          .from(versions)
+          .where(
+            and(
+              eq(versions.deliverableId, existing.id),
+              eq(versions.isClientVisible, true),
+              isNull(versions.deletedAt),
+            ),
+          )
+          .limit(1);
+
+        return {
+          asset: {
+            ...toAssetWire(updated!, { isClientVisible: Boolean(visible) }),
+            _perm: toPerm(authz.allowedActions(policy, { kind: "deliverable", id }), updated!.rowVersion),
+          },
+        };
       },
     );
 
@@ -271,22 +248,18 @@ export function createProjectFolderRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        await authz.authorize({ kind: "project", id: request.params.projectId }, "view_members");
 
-        const [project] = await deps.db
+        const [project] = await repo
           .select({ id: projects.id, clientId: projects.clientId })
           .from(projects)
           .where(
             and(
               eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
+              eq(projects.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -295,7 +268,7 @@ export function createProjectFolderRoutes(
           throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
         }
 
-        const members = await deps.db
+        const members = await repo
           .select({
             id: workspaceMembers.id,
             userId: workspaceMembers.userId,
@@ -307,45 +280,32 @@ export function createProjectFolderRoutes(
           })
           .from(workspaceMembers)
           .innerJoin(users, eq(workspaceMembers.userId, users.id))
-          .where(eq(workspaceMembers.workspaceId, ctx.workspaceId))
+          .where(eq(workspaceMembers.workspaceId, workspaceId))
           .orderBy(asc(users.name));
 
-        const accessRows = await deps.db
+        const accessRows = await repo
           .select({ memberId: clientProjectAccess.memberId })
           .from(clientProjectAccess)
           .where(
             and(
-              eq(clientProjectAccess.workspaceId, ctx.workspaceId),
+              eq(clientProjectAccess.workspaceId, workspaceId),
               eq(clientProjectAccess.projectId, project.id),
             ),
           );
 
         const accessSet = new Set(accessRows.map((a) => a.memberId));
 
-        const assignmentRows = await deps.db
-          .select({
-            memberId: projectMemberAssignments.memberId,
-            folderName: projectMemberAssignments.folderName,
-          })
+        const assignmentRows = await repo
+          .select({ memberId: projectMemberAssignments.memberId })
           .from(projectMemberAssignments)
           .where(
             and(
-              eq(projectMemberAssignments.workspaceId, ctx.workspaceId),
+              eq(projectMemberAssignments.workspaceId, workspaceId),
               eq(projectMemberAssignments.projectId, project.id),
             ),
           );
-
-        const assignedFoldersMap = new Map<string, Set<string>>();
-        const assignedProjectSet = new Set<string>();
-        for (const row of assignmentRows) {
-          if (row.folderName === null) {
-            assignedProjectSet.add(row.memberId);
-          } else {
-            const set = assignedFoldersMap.get(row.memberId) ?? new Set<string>();
-            set.add(row.folderName);
-            assignedFoldersMap.set(row.memberId, set);
-          }
-        }
+        // Any row grants the whole project, folder-era ones included.
+        const assignedProjectSet = new Set(assignmentRows.map((row) => row.memberId));
 
         return {
           members: members.map((m) => ({
@@ -353,7 +313,6 @@ export function createProjectFolderRoutes(
             hasProjectAccess:
               m.role !== "client_reviewer" ? true : accessSet.has(m.id),
             isAssignedToProject: assignedProjectSet.has(m.id),
-            assignedFolders: Array.from(assignedFoldersMap.get(m.id) ?? []),
           })),
         };
       },
@@ -368,46 +327,31 @@ export function createProjectFolderRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const policy = await authz.authorize(
+          { kind: "project", id: request.params.projectId },
+          "manage_access",
         );
-        requireActiveWritableWorkspace(ctx);
+        const project = policy.projects.get(request.params.projectId)!;
 
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Permission denied.");
-        }
-
-        const [project] = await deps.db
-          .select({ id: projects.id })
-          .from(projects)
-          .where(
-            and(
-              eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-
-        if (!project) {
-          throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
-        }
-
-        const [member] = await deps.db
+        const [member] = await repo
           .select()
           .from(workspaceMembers)
           .where(
             and(
               eq(workspaceMembers.id, request.body.memberId),
-              eq(workspaceMembers.workspaceId, ctx.workspaceId),
+              eq(workspaceMembers.workspaceId, workspaceId),
             ),
           )
           .limit(1);
 
-        if (!member || member.role === "client_reviewer") {
+        if (!member) {
+          throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Member not found.");
+        }
+
+        if (member.role === "client_reviewer") {
           throw new ApiHttpError(
             400,
             "INVALID_MEMBER",
@@ -415,68 +359,77 @@ export function createProjectFolderRoutes(
           );
         }
 
-        const folderName = request.body.folderName?.trim() || null;
-        const folderCond = folderName
-          ? eq(projectMemberAssignments.folderName, folderName)
-          : isNull(projectMemberAssignments.folderName);
+        // Removing takes every row, so none from the folder era is left granting access.
+        const theirs = and(
+          eq(projectMemberAssignments.workspaceId, workspaceId),
+          eq(projectMemberAssignments.projectId, project.id),
+          eq(projectMemberAssignments.memberId, member.id),
+        );
 
-        if (request.body.assigned) {
-          const [existing] = await deps.db
-            .select({ id: projectMemberAssignments.id })
-            .from(projectMemberAssignments)
-            .where(
-              and(
-                eq(projectMemberAssignments.workspaceId, ctx.workspaceId),
-                eq(projectMemberAssignments.projectId, project.id),
-                eq(projectMemberAssignments.memberId, member.id),
-                folderCond,
-              ),
-            )
-            .limit(1);
+        const access = new AccessChanges();
+        await repo.transaction(async (tx) => {
+          // Lock order (§6.6): the member row before any assignment is deleted.
+          const [locked] = await lockMemberRows(tx, [member.id]);
+          if (!locked || locked.role === "client_reviewer") {
+            throw new ApiHttpError(409, "MEMBER_CHANGED", "This member changed while you were editing. Reload and try again.");
+          }
+          if (request.body.assigned) {
+            const [existing] = await tx
+              .select({ id: projectMemberAssignments.id })
+              .from(projectMemberAssignments)
+              .where(theirs)
+              .limit(1);
 
-          if (!existing) {
-            await deps.db.insert(projectMemberAssignments).values({
-              id: generateId(),
-              workspaceId: ctx.workspaceId,
-              projectId: project.id,
+            if (!existing) {
+              await tx.insert(projectMemberAssignments).values({
+                id: generateId(),
+                workspaceId: workspaceId,
+                projectId: project.id,
+                memberId: member.id,
+                assignedById: actorUserId(authz.actor),
+              });
+            }
+          } else {
+            await tx.delete(projectMemberAssignments).where(theirs);
+          }
+
+          await tx.insert(auditLogs).values({
+            id: generateId(),
+            workspaceId: workspaceId,
+            actorUserId: actorUserId(authz.actor),
+            action: "project.member_assigned",
+            targetType: "project",
+            targetId: project.id,
+            ipAddress: getClientIp(request),
+            userAgent: getUserAgent(request),
+            metadata: {
               memberId: member.id,
-              folderName,
-              assignedById: actor.userId,
+              assigned: request.body.assigned,
+            },
+          });
+
+          await reviewSeats.reconcile(tx, {
+            userIds: [member.userId],
+            cause: "assignment_removed",
+            audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+          });
+
+          if (!request.body.assigned) {
+            await access.record(tx, {
+              memberId: member.id,
+              userId: member.userId,
+              change: "assignment_removed",
+              projectIds: [project.id],
+              epoch: await currentEpoch(tx, member.id),
+              actorUserId: actorUserId(authz.actor),
             });
           }
-        } else {
-          await deps.db
-            .delete(projectMemberAssignments)
-            .where(
-              and(
-                eq(projectMemberAssignments.workspaceId, ctx.workspaceId),
-                eq(projectMemberAssignments.projectId, project.id),
-                eq(projectMemberAssignments.memberId, member.id),
-                folderCond,
-              ),
-            );
-        }
-
-        await deps.db.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action: "project.member_assigned",
-          targetType: "project",
-          targetId: project.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            memberId: member.id,
-            folderName,
-            assigned: request.body.assigned,
-          },
         });
+        await access.publish(deps.redis);
 
         return {
           memberId: member.id,
           projectId: project.id,
-          folderName,
           assigned: request.body.assigned,
         };
       },
@@ -491,46 +444,31 @@ export function createProjectFolderRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const policy = await authz.authorize(
+          { kind: "project", id: request.params.projectId },
+          "manage_access",
         );
-        requireActiveWritableWorkspace(ctx);
+        const project = policy.projects.get(request.params.projectId)!;
 
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Permission denied.");
-        }
-
-        const [project] = await deps.db
-          .select({ id: projects.id, clientId: projects.clientId })
-          .from(projects)
-          .where(
-            and(
-              eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-
-        if (!project) {
-          throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
-        }
-
-        const [member] = await deps.db
+        const [member] = await repo
           .select()
           .from(workspaceMembers)
           .where(
             and(
               eq(workspaceMembers.id, request.body.memberId),
-              eq(workspaceMembers.workspaceId, ctx.workspaceId),
+              eq(workspaceMembers.workspaceId, workspaceId),
             ),
           )
           .limit(1);
 
-        if (!member || member.role !== "client_reviewer" || !member.clientId) {
+        if (!member) {
+          throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Member not found.");
+        }
+
+        if (member.role !== "client_reviewer" || !member.clientId) {
           throw new ApiHttpError(
             400,
             "INVALID_CLIENT_MEMBER",
@@ -538,54 +476,81 @@ export function createProjectFolderRoutes(
           );
         }
 
-        if (request.body.granted) {
-          const [existing] = await deps.db
-            .select({ id: clientProjectAccess.id })
-            .from(clientProjectAccess)
-            .where(
-              and(
-                eq(clientProjectAccess.workspaceId, ctx.workspaceId),
-                eq(clientProjectAccess.memberId, member.id),
-                eq(clientProjectAccess.projectId, project.id),
-              ),
-            )
-            .limit(1);
+        const clientId: string = member.clientId;
+        const access = new AccessChanges();
+        await repo.transaction(async (tx) => {
+          // Lock order (§6.6): the member row before any grant is deleted.
+          const [locked] = await lockMemberRows(tx, [member.id]);
+          if (!locked || locked.role !== "client_reviewer" || locked.clientId !== clientId) {
+            throw new ApiHttpError(409, "MEMBER_CHANGED", "This member changed while you were editing. Reload and try again.");
+          }
+          if (request.body.granted) {
+            const [existing] = await tx
+              .select({ id: clientProjectAccess.id })
+              .from(clientProjectAccess)
+              .where(
+                and(
+                  eq(clientProjectAccess.workspaceId, workspaceId),
+                  eq(clientProjectAccess.memberId, member.id),
+                  eq(clientProjectAccess.projectId, project.id),
+                ),
+              )
+              .limit(1);
 
-          if (!existing) {
-            await deps.db.insert(clientProjectAccess).values({
-              id: generateId(),
-              workspaceId: ctx.workspaceId,
-              clientId: member.clientId,
+            if (!existing) {
+              await tx.insert(clientProjectAccess).values({
+                id: generateId(),
+                workspaceId: workspaceId,
+                clientId,
+                memberId: member.id,
+                projectId: project.id,
+              });
+            }
+          } else {
+            await tx
+              .delete(clientProjectAccess)
+              .where(
+                and(
+                  eq(clientProjectAccess.workspaceId, workspaceId),
+                  eq(clientProjectAccess.memberId, member.id),
+                  eq(clientProjectAccess.projectId, project.id),
+                ),
+              );
+          }
+
+          await tx.insert(auditLogs).values({
+            id: generateId(),
+            workspaceId: workspaceId,
+            actorUserId: actorUserId(authz.actor),
+            action: "project.client_access_updated",
+            targetType: "project",
+            targetId: project.id,
+            ipAddress: getClientIp(request),
+            userAgent: getUserAgent(request),
+            metadata: {
               memberId: member.id,
-              projectId: project.id,
+              granted: request.body.granted,
+            },
+          });
+
+          await reviewSeats.reconcile(tx, {
+            userIds: [member.userId],
+            cause: "grant_removed",
+            audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+          });
+
+          if (!request.body.granted) {
+            await access.record(tx, {
+              memberId: member.id,
+              userId: member.userId,
+              change: "grant_removed",
+              projectIds: [project.id],
+              epoch: await currentEpoch(tx, member.id),
+              actorUserId: actorUserId(authz.actor),
             });
           }
-        } else {
-          await deps.db
-            .delete(clientProjectAccess)
-            .where(
-              and(
-                eq(clientProjectAccess.workspaceId, ctx.workspaceId),
-                eq(clientProjectAccess.memberId, member.id),
-                eq(clientProjectAccess.projectId, project.id),
-              ),
-            );
-        }
-
-        await deps.db.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action: "project.client_access_updated",
-          targetType: "project",
-          targetId: project.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            memberId: member.id,
-            granted: request.body.granted,
-          },
         });
+        await access.publish(deps.redis);
 
         return {
           memberId: member.id,

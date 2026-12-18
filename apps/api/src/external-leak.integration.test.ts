@@ -1,0 +1,248 @@
+/**
+ * Every response a client or guest can get, for a version that is in internal
+ * review: no storage keys, no staff ids, no task data, no internal review state.
+ */
+import { createHash } from "node:crypto";
+import {
+  clientProjectAccess,
+  comments,
+  eq,
+  generateId,
+  projects,
+  reviewRequestReviewers,
+  reviewRequests,
+  users,
+  versions,
+  workspaceMembers,
+} from "@repo/db/testing";
+import type { StorageClient } from "@repo/storage";
+import type { LightMyRequestResponse } from "fastify";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { app, handle, inviteUser, startHarnessWith, stopHarness } from "../test/fixtures.js";
+
+let signed = 0;
+/** Signed URLs that say nothing about the key they were signed for. */
+const storage = {
+  presignGetObject: async () => `https://signed.test/${++signed}`,
+} as unknown as StorageClient;
+
+const KEYS = {
+  originalKey: "a/secret-original.mp4",
+  posterKey: "workspaces/a/derived/version-a/p1/secret-poster.jpg",
+  hlsMasterKey: "workspaces/a/derived/version-a/p1/secret-hls/master.m3u8",
+  hlsPrefix: "workspaces/a/derived/version-a/p1/secret-hls",
+};
+let ownerId = "";
+const requestId = generateId();
+const seatId = generateId();
+const secrets: string[] = [];
+let clientCookie = "";
+
+const cookieOf = (response: LightMyRequestResponse) =>
+  [response.headers["set-cookie"] ?? []]
+    .flat()
+    .map((entry) => entry.split(";")[0])
+    .join("; ");
+
+async function signUp(name: string, email: string) {
+  const { userId, cookie } = await inviteUser({ name, email });
+  return { id: userId, cookie };
+}
+
+beforeAll(async () => {
+  await startHarnessWith(undefined, storage);
+  const { db } = handle;
+  const client = await signUp("Nadia Client", "nadia@northstar.test");
+  const editor = await signUp("Eli Editor", "eli@starship.test");
+  clientCookie = client.cookie;
+
+  await db.insert(workspaceMembers).values([
+    {
+      id: "member-client",
+      workspaceId: "a",
+      userId: client.id,
+      role: "client_reviewer",
+      employmentType: "client_contact",
+      clientId: "client-a",
+    },
+    { id: "member-editor", workspaceId: "a", userId: editor.id, role: "editor" },
+  ]);
+  await db.update(projects).set({ clientId: "client-a" }).where(eq(projects.id, "project-a"));
+  await db.insert(clientProjectAccess).values({
+    id: generateId(),
+    workspaceId: "a",
+    clientId: "client-a",
+    memberId: "member-client",
+    projectId: "project-a",
+  });
+  await db
+    .update(versions)
+    .set({ ...KEYS, processingStatus: "ready", reviewStatus: "in_review", clientDownloadEnabled: true })
+    .where(eq(versions.id, "version-a"));
+  await db.update(comments).set({ plainText: "studio-only-remark" }).where(eq(comments.id, "comment-a-internal"));
+
+  // An open internal review with a reviewer seat.
+  const [owner] = await db.select({ id: users.id }).from(users).where(eq(users.email, "maya@starship.test"));
+  await db.insert(reviewRequests).values({
+    id: requestId,
+    workspaceId: "a",
+    projectId: "project-a",
+    deliverableId: "asset-a",
+    versionId: "version-a",
+    stage: "internal",
+    statusBefore: "draft",
+    requestedBy: owner!.id,
+    message: "studio-only-brief",
+  });
+  await db
+    .insert(reviewRequestReviewers)
+    .values({ id: seatId, workspaceId: "a", requestId, userId: editor.id });
+
+  ownerId = owner!.id;
+  secrets.push(
+    ...Object.values(KEYS),
+    "secret-",
+    owner!.id,
+    editor.id,
+    "maya@starship.test",
+    "eli@starship.test",
+    "task-a",
+    "Aurora rough cut",
+    "status-a",
+    "in_review",
+    "internal",
+    "studio-only",
+    requestId,
+    seatId,
+    createHash("sha256").update("token-a").digest("hex"),
+  );
+});
+
+afterAll(stopHarness);
+
+function expectClean(response: LightMyRequestResponse, status = 200) {
+  expect(response.statusCode, response.body).toBe(status);
+  for (const secret of secrets) expect(response.body).not.toContain(secret);
+}
+
+const asClient = (method: "GET" | "POST", url: string, payload?: object) =>
+  app.inject({
+    method,
+    url: `/api/v1/workspace${url}`,
+    headers: { cookie: clientCookie, "x-workspace-slug": "studio-a" },
+    ...(payload ? { payload } : {}),
+  });
+
+describe("client responses", () => {
+  it("portal", async () => {
+    const response = await asClient("GET", "/portal");
+    expectClean(response);
+    expect(response.json()).toMatchObject({
+      projects: [{ id: "project-a" }],
+      deliverables: [{ id: "asset-a" }],
+      versions: [{ id: "version-a", posterUrl: expect.stringContaining("https://signed.test/") }],
+    });
+  });
+
+  it("portal asks the database as often for five videos as for one", async () => {
+    const count = async () => {
+      const spy = vi.spyOn(handle.pool, "query");
+      const response = await asClient("GET", "/portal");
+      const calls = spy.mock.calls.length;
+      spy.mockRestore();
+      expect(response.statusCode).toBe(200);
+      return { calls, shown: (response.json() as { versions: unknown[] }).versions.length };
+    };
+    const one = await count();
+    const { deliverables } = await import("@repo/db/testing");
+    const ids = ["b", "c", "d", "e"].map((n) => `asset-a-${n}`);
+    await handle.db
+      .insert(deliverables)
+      .values(ids.map((id) => ({ id, workspaceId: "a", projectId: "project-a", name: id })));
+    await handle.db.insert(versions).values(
+      ids.map((id) => ({
+        id: `version-${id}`,
+        workspaceId: "a",
+        deliverableId: id,
+        versionNumber: 1,
+        originalKey: KEYS.originalKey,
+        uploadedBy: ownerId,
+        isClientVisible: true,
+        processingStatus: "ready" as const,
+      })),
+    );
+    const five = await count();
+    expect([one.shown, five.shown]).toEqual([1, 5]);
+    expect(five.calls).toBe(one.calls);
+    expect(one.calls).toBeGreaterThan(0);
+  });
+
+  it("project videos", async () => {
+    const response = await asClient("GET", "/projects/project-a/videos");
+    expectClean(response);
+    expect(response.json()).toMatchObject({
+      assets: expect.arrayContaining([
+        expect.objectContaining({ id: "asset-a", versions: [expect.objectContaining({ id: "version-a" })] }),
+      ]),
+    });
+  });
+
+  it("version page", async () => {
+    const response = await asClient("GET", "/videos/versions/version-a");
+    expectClean(response);
+    expect(response.body).toContain("Aurora note");
+    expect(response.json()).not.toHaveProperty("asset");
+  });
+
+  it("comment", async () => {
+    const response = await asClient("POST", "/videos/versions/version-a/comments", {
+      body: "Love the opening",
+      timestampMs: 0,
+      frameNumber: 0,
+      visibility: "internal",
+    });
+    expectClean(response, 201);
+    expect(response.body).toContain("Love the opening");
+  });
+});
+
+describe("guest responses", () => {
+  const share = "/api/v1/share/token-a";
+
+  it("an unnamed guest may look, and may not comment", async () => {
+    const page = await app.inject({ method: "GET", url: share });
+    expectClean(page);
+    expect(page.json()).toMatchObject({ guest: null, versions: [{ id: "version-a" }] });
+    const [version] = (page.json() as { versions: { _perm: { actions: string[] } }[] }).versions;
+    expect(version!._perm.actions).toContain("view");
+    expect(version!._perm.actions).not.toContain("comment");
+
+    const posted = await app.inject({
+      method: "POST",
+      url: `${share}/versions/version-a/comments`,
+      payload: { body: "anonymous", timestampMs: 0, frameNumber: 0 },
+    });
+    expect(posted.statusCode).toBe(401);
+  });
+
+  it("a named guest", async () => {
+    const entry = await app.inject({
+      method: "POST",
+      url: `${share}/guest`,
+      payload: { name: "Gale Guest", email: "gale@client.test" },
+    });
+    expectClean(entry);
+    const headers = { cookie: cookieOf(entry) };
+
+    const posted = await app.inject({
+      method: "POST",
+      url: `${share}/versions/version-a/comments`,
+      headers,
+      payload: { body: "Trim the end", timestampMs: 0, frameNumber: 0 },
+    });
+    expectClean(posted, 201);
+    const page = await app.inject({ method: "GET", url: share, headers });
+    expectClean(page);
+    expect(page.body).toContain("Trim the end");
+  });
+});

@@ -14,7 +14,7 @@ import {
   ShieldCheckIcon,
   SparklesIcon,
 } from "lucide-react";
-import type { AuthMethodsSummary } from "@repo/shared";
+import { isInternalTenantRole, type AuthMethodsSummary } from "@repo/shared";
 import {
   Alert,
   AlertDescription,
@@ -37,6 +37,7 @@ import {
   toast,
 } from "@repo/ui";
 import { authClient } from "@/lib/auth-client";
+import { authErrorMessage } from "@/lib/auth-errors";
 import { api, DEFAULT_AUTH_METHODS } from "@/lib/api-client";
 import { buildWorkspaceOrigin, resolveHostContext } from "@/lib/tenant";
 
@@ -120,12 +121,14 @@ export interface SignInFormProps {
   workspaceSlug?: string | null;
   redirectTo?: string | null;
   defaultEmail?: string;
+  initialError?: string | null;
 }
 
 export function SignInForm({
   workspaceSlug,
   redirectTo,
   defaultEmail = "",
+  initialError = null,
 }: SignInFormProps) {
   const router = useRouter();
   const [step, setStep] = React.useState<"credentials" | "two-factor">(
@@ -166,7 +169,7 @@ export function SignInForm({
   const [twoFactorTab, setTwoFactorTab] = React.useState<"totp" | "backup">(
     "totp",
   );
-  const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = React.useState<string | null>(initialError);
   const [pending, setPending] = React.useState(false);
 
   React.useEffect(() => {
@@ -197,10 +200,10 @@ export function SignInForm({
       const hostCtx = resolveHostContext(window.location.host);
       if (hostCtx.mode === "tenant" && hostCtx.slug) {
         const current = await api.getCurrentWorkspace(hostCtx.slug);
-        if (current.actor.role === "client_reviewer") {
-          router.push("/portal");
-        } else {
+        if (current.actor.role && isInternalTenantRole(current.actor.role)) {
           router.push("/");
+        } else {
+          router.push("/portal");
         }
         router.refresh();
         return;
@@ -211,7 +214,7 @@ export function SignInForm({
         router.push("/admin");
       } else if (me.memberships.length === 1 && me.memberships[0]) {
         const m = me.memberships[0];
-        const destPath = m.role === "client_reviewer" ? "/portal" : "/";
+        const destPath = isInternalTenantRole(m.role) ? "/" : "/portal";
         const targetOrigin = buildWorkspaceOrigin(
           m.workspaceSlug,
           window.location.origin,
@@ -221,14 +224,18 @@ export function SignInForm({
           window.location.href = `${targetOrigin}/api/v1/auth/handoff/consume?token=${encodeURIComponent(token)}`;
           return;
         } catch {
-          router.push("/");
+          router.push("/auth/workspaces");
         }
       } else {
-        router.push("/");
+        router.push("/auth/workspaces");
       }
       router.refresh();
     } catch {
-      router.push("/");
+      const fallbackPath =
+        resolveHostContext(window.location.host).mode === "control-plane"
+          ? "/auth/workspaces"
+          : "/";
+      router.push(fallbackPath);
       router.refresh();
     }
   }, [redirectTo, router]);
@@ -262,7 +269,7 @@ export function SignInForm({
 
       if (res.error) {
         setErrorMsg(
-          res.error.message ?? "Unable to sign in. Check your credentials.",
+          authErrorMessage(res.error, "Unable to sign in. Check your credentials."),
         );
         return;
       }
@@ -301,8 +308,7 @@ export function SignInForm({
 
       if (res.error) {
         setErrorMsg(
-          res.error.message ??
-            "Could not send sign-in code. Only invited accounts can sign in.",
+          authErrorMessage(res.error, "Could not send the sign-in code. Try again."),
         );
         return;
       }
@@ -332,7 +338,7 @@ export function SignInForm({
 
       if (res.error) {
         setErrorMsg(
-          res.error.message ?? "Invalid or expired 6-digit email code.",
+          authErrorMessage(res.error, "Invalid or expired 6-digit email code."),
         );
         return;
       }
@@ -361,16 +367,37 @@ export function SignInForm({
     setPending(true);
 
     try {
-      const callbackURL = `${window.location.origin}${sanitizeRedirectPath(redirectTo)}`;
+      const normalizedEmail = email.trim().toLowerCase();
+      const hostCtx = resolveHostContext(window.location.host);
+      const defaultDest =
+        !workspaceSlug && hostCtx.mode === "control-plane"
+          ? "/auth/workspaces"
+          : "/";
+      const targetPath = redirectTo
+        ? sanitizeRedirectPath(redirectTo)
+        : defaultDest;
+      const callbackURL = `${window.location.origin}${targetPath}`;
+      const errorParams = new URLSearchParams({ kind: "magic-link" });
+      if (normalizedEmail) {
+        errorParams.set("email", normalizedEmail);
+      }
+      if (redirectTo) {
+        const safeRedirect = sanitizeRedirectPath(redirectTo);
+        if (safeRedirect !== "/") {
+          errorParams.set("redirect", safeRedirect);
+        }
+      }
+      const errorCallbackURL = `${window.location.origin}/auth/link-expired?${errorParams.toString()}`;
+
       const res = await authClient.signIn.magicLink({
-        email: email.trim().toLowerCase(),
+        email: normalizedEmail,
         callbackURL,
+        errorCallbackURL,
       });
 
       if (res.error) {
         setErrorMsg(
-          res.error.message ??
-            "Could not send magic link. Ensure your email belongs to an active studio account.",
+          authErrorMessage(res.error, "Could not send the sign-in link. Try again."),
         );
         return;
       }
@@ -391,15 +418,24 @@ export function SignInForm({
     setSocialPending(provider);
 
     try {
-      const callbackURL = `${window.location.origin}${sanitizeRedirectPath(redirectTo)}`;
+      const hostCtx = resolveHostContext(window.location.host);
+      const defaultDest =
+        !workspaceSlug && hostCtx.mode === "control-plane"
+          ? "/auth/workspaces"
+          : "/";
+      const callbackURL = `${window.location.origin}${
+        redirectTo ? sanitizeRedirectPath(redirectTo) : defaultDest
+      }`;
+      const errorCallbackURL = `${window.location.origin}/sign-in?error=social_auth_failed`;
       const res = await authClient.signIn.social({
         provider,
         callbackURL,
+        errorCallbackURL,
       });
 
       if (res.error) {
         setErrorMsg(
-          res.error.message ?? `Unable to continue with ${provider}.`,
+          authErrorMessage(res.error, `Unable to continue with ${provider}.`),
         );
         setSocialPending(null);
       }
@@ -425,7 +461,7 @@ export function SignInForm({
           trustDevice,
         });
         if (res.error) {
-          setErrorMsg(res.error.message ?? "Invalid 6-digit authenticator code.");
+          setErrorMsg(authErrorMessage(res.error, "Invalid 6-digit authenticator code."));
           return;
         }
       } else {
@@ -434,7 +470,7 @@ export function SignInForm({
           trustDevice,
         });
         if (res.error) {
-          setErrorMsg(res.error.message ?? "Invalid backup recovery code.");
+          setErrorMsg(authErrorMessage(res.error, "Invalid backup recovery code."));
           return;
         }
       }

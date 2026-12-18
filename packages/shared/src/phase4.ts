@@ -1,13 +1,15 @@
 import { z } from "zod";
 import type { WorkspaceRole } from "./roles.js";
+import { expectedRowVersionSchema } from "./statuses.js";
 
 export const DEFAULT_INACTIVITY_BUSINESS_HOURS = 48;
 
-export const PAYOUT_RATE_MODES = [
-  "per_approved_clip",
-  "per_approved_task",
-  "fixed_project",
-] as const;
+/**
+ * D6: `per_deliverable` pays once per deliverable on final approval; `per_task`
+ * once per (task, editor) when the task reaches `approved`; `fixed_project`
+ * never accrues automatically. Also the values of `editor_ledger_entries.accrual_mode`.
+ */
+export const PAYOUT_RATE_MODES = ["per_deliverable", "per_task", "fixed_project"] as const;
 export type PayoutRateMode = (typeof PAYOUT_RATE_MODES)[number];
 export const payoutRateModeSchema = z.enum(PAYOUT_RATE_MODES);
 
@@ -15,11 +17,13 @@ export const LEDGER_ENTRY_TYPES = ["earning", "tip", "adjustment"] as const;
 export type LedgerEntryType = (typeof LEDGER_ENTRY_TYPES)[number];
 export const ledgerEntryTypeSchema = z.enum(LEDGER_ENTRY_TYPES);
 
+/** Must equal `PAYOUT_REQUEST_STATES` in `@repo/domain` (alignment test there). */
 export const PAYOUT_REQUEST_STATUSES = [
   "pending",
   "approved",
   "paid",
   "rejected",
+  "cancelled",
 ] as const;
 export type PayoutRequestStatus = (typeof PAYOUT_REQUEST_STATUSES)[number];
 export const payoutRequestStatusSchema = z.enum(PAYOUT_REQUEST_STATUSES);
@@ -158,20 +162,8 @@ export function canViewPayouts(role: WorkspaceRole | null): boolean {
   );
 }
 
-export function canManagePayouts(role: WorkspaceRole | null): boolean {
-  return role === "agency_owner";
-}
-
-export function canSendEditorTip(role: WorkspaceRole | null): boolean {
-  return role === "agency_owner";
-}
-
-export function canRequestPayout(role: WorkspaceRole | null): boolean {
-  return role === "editor";
-}
-
 export const upsertCompensationProfileSchema = z.object({
-  rateMode: payoutRateModeSchema.default("per_approved_task"),
+  rateMode: payoutRateModeSchema.default("per_deliverable"),
   rateCents: z.number().int().min(0).max(100_000_000),
   currency: z.string().trim().length(3).toUpperCase().default("USD"),
 });
@@ -194,6 +186,14 @@ export type CreateLedgerAdjustmentInput = z.infer<
   typeof createLedgerAdjustmentSchema
 >;
 
+/** `PUT .../deliverables/:deliverableId/payable-editor` (A8, D6): who the deliverable's earning goes to. */
+export const setPayableEditorSchema = z.object({
+  userId: z.string().trim().min(1).nullable(),
+  expectedRowVersion: z.number().int().min(0),
+});
+
+export type SetPayableEditorInput = z.infer<typeof setPayableEditorSchema>;
+
 export const createPayoutRequestSchema = z.object({
   amountCents: z.number().int().positive().max(100_000_000),
   payoutMethod: z.string().trim().min(1).max(60),
@@ -207,6 +207,7 @@ export type CreatePayoutRequestInput = z.infer<
 
 export const reviewPayoutRequestSchema = z.object({
   status: z.enum(["approved", "paid", "rejected"]),
+  expectedRowVersion: expectedRowVersionSchema,
   externalReference: z.string().trim().max(160).optional(),
   note: z.string().trim().max(500).optional(),
 });

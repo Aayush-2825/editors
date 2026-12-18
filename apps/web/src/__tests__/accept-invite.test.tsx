@@ -1,0 +1,250 @@
+import * as React from "react";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import AcceptInvitePage from "@/app/accept-invite/page";
+
+const mocks = vi.hoisted(() => ({
+  hasActiveSession: vi.fn(),
+  signUp: vi.fn(),
+  sendVerificationEmail: vi.fn(),
+  getInvitation: vi.fn(),
+  getMe: vi.fn(),
+  acceptInvitation: vi.fn(),
+  recordConsent: vi.fn(),
+  replace: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: mocks.replace, refresh: vi.fn() }),
+  useSearchParams: () => new URLSearchParams("id=inv-1"),
+}));
+
+vi.mock("@/lib/tenant", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/tenant")>()),
+  resolveHostContext: () => ({ mode: "tenant", slug: "acme" }),
+}));
+
+vi.mock("@/lib/auth-client", () => ({
+  hasActiveSession: mocks.hasActiveSession,
+  authClient: {
+    signUp: { email: mocks.signUp },
+    sendVerificationEmail: mocks.sendVerificationEmail,
+  },
+}));
+
+vi.mock("@/lib/api-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api-client")>();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      getInvitation: mocks.getInvitation,
+      getMe: mocks.getMe,
+      acceptInvitation: mocks.acceptInvitation,
+      recordConsent: mocks.recordConsent,
+    },
+  };
+});
+
+const email = "editor@acme.test";
+const me = (emailVerified: boolean) => ({ user: { email, emailVerified } });
+
+describe("accept-invite email verification", () => {
+  // The consent checkbox measures itself; jsdom has no ResizeObserver.
+  beforeAll(() => {
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getInvitation.mockResolvedValue({
+      invitation: {
+        id: "inv-1",
+        workspaceId: "ws-1",
+        workspaceName: "Acme",
+        workspaceSlug: "acme",
+        email,
+        role: "editor",
+        status: "pending",
+        isExpired: false,
+      },
+    });
+    mocks.hasActiveSession.mockResolvedValue(true);
+    mocks.getMe.mockResolvedValue(me(false));
+    mocks.recordConsent.mockResolvedValue({});
+    mocks.acceptInvitation.mockResolvedValue({
+      role: "editor",
+      workspaceName: "Acme",
+      workspaceSlug: "acme",
+    });
+    mocks.sendVerificationEmail.mockResolvedValue({ error: null });
+  });
+
+  it("an invitation that is no longer open asks the invitee to have the studio resend it", async () => {
+    const { ApiClientError } = await import("@/lib/api-client");
+    mocks.getInvitation.mockRejectedValue(new ApiClientError(404, "INVITATION_NOT_FOUND", "Invitation not found."));
+    render(<AcceptInvitePage />);
+    expect(
+      await screen.findByText(
+        "This invitation link is no longer valid. Ask your studio to resend the invitation.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("asks an unverified invitee to verify, and resends a link back to the invite", async () => {
+    render(<AcceptInvitePage />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /resend verification email/i }),
+    );
+
+    await waitFor(() => {
+      expect(mocks.sendVerificationEmail).toHaveBeenCalledWith({
+        email,
+        callbackURL: "/accept-invite?id=inv-1",
+      });
+    });
+    expect(screen.getByText("Verify your email to join")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /accept invitation/i })).toBeNull();
+    expect(mocks.acceptInvitation).not.toHaveBeenCalled();
+  });
+
+  it("does not accept while the email is still unverified", async () => {
+    render(<AcceptInvitePage />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /i've verified my email/i }),
+    );
+
+    expect(await screen.findByText(/not verified yet/i)).toBeTruthy();
+    expect(mocks.acceptInvitation).not.toHaveBeenCalled();
+  });
+
+  it("finishes joining once the invitee has verified", async () => {
+    render(<AcceptInvitePage />);
+    const done = await screen.findByRole("button", {
+      name: /i've verified my email/i,
+    });
+
+    mocks.getMe.mockResolvedValue(me(true));
+    fireEvent.click(done);
+
+    await waitFor(() => {
+      expect(mocks.acceptInvitation).toHaveBeenCalledWith("inv-1");
+    });
+  });
+
+  describe("when the API says the invitation was already acted on", () => {
+    const member = (workspaceId: string) => ({
+      user: { email, emailVerified: true },
+      memberships: [{ id: "m-1", workspaceId, workspaceSlug: "acme", workspaceName: "Acme", role: "editor" }],
+    });
+    const verifiedInvitee = () => {
+      mocks.getMe.mockResolvedValue({ user: { email, emailVerified: true }, memberships: [] });
+    };
+    const acceptRefused = async (code: string) => {
+      const { ApiClientError } = await import("@/lib/api-client");
+      mocks.acceptInvitation.mockRejectedValue(new ApiClientError(409, code, "server text that must not show"));
+      render(<AcceptInvitePage />);
+      fireEvent.click(await screen.findByRole("button", { name: /accept invitation/i }));
+    };
+
+    it("INVITATION_NOT_PENDING, and the caller is now a member: already joined, so they go in", async () => {
+      verifiedInvitee();
+      await acceptRefused("INVITATION_NOT_PENDING");
+      mocks.getMe.mockResolvedValue(member("ws-1"));
+      await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/"));
+      expect(screen.queryByText(/withdrawn or already used/i)).toBeNull();
+    });
+
+    it("INVITATION_NOT_PENDING, and the caller is not a member: withdrawn or already used", async () => {
+      verifiedInvitee();
+      await acceptRefused("INVITATION_NOT_PENDING");
+      expect(
+        await screen.findByText("This invitation was withdrawn or already used. Ask your studio to send a new one."),
+      ).toBeTruthy();
+      expect(screen.queryByText(/server text/i)).toBeNull();
+      expect(mocks.replace).not.toHaveBeenCalled();
+    });
+
+    it("INVITATION_NOT_PENDING, and the caller is a member of another workspace only: withdrawn or already used", async () => {
+      verifiedInvitee();
+      mocks.getMe.mockResolvedValue(member("ws-other"));
+      await acceptRefused("INVITATION_NOT_PENDING");
+      expect(await screen.findByText(/withdrawn or already used/i)).toBeTruthy();
+      expect(mocks.replace).not.toHaveBeenCalled();
+    });
+
+    it("ALREADY_WORKSPACE_MEMBER: fixed copy, never the server's message", async () => {
+      verifiedInvitee();
+      mocks.getMe.mockResolvedValue({ user: { email, emailVerified: true }, memberships: [] });
+      await acceptRefused("ALREADY_WORKSPACE_MEMBER");
+      expect(await screen.findByText("This account is already a member of this workspace.")).toBeTruthy();
+      expect(screen.queryByText(/server text/i)).toBeNull();
+    });
+  });
+
+  const createAccount = async () => {
+    fireEvent.change(await screen.findByLabelText("Full name"), {
+      target: { value: "Alex" },
+    });
+    fireEvent.change(screen.getByLabelText("Create password"), {
+      target: { value: "a-long-test-password" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /create account/i }));
+  };
+
+  it("binds sign-up to the invitation and sends the invitee to their inbox", async () => {
+    mocks.hasActiveSession.mockResolvedValue(false);
+    mocks.signUp.mockResolvedValue({ data: { token: null }, error: null });
+    render(<AcceptInvitePage />);
+    await createAccount();
+
+    expect(await screen.findByText("Check your inbox")).toBeTruthy();
+    expect(mocks.signUp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email,
+        invitationId: "inv-1",
+        callbackURL: "/accept-invite?id=inv-1",
+      }),
+    );
+    // Sign-up gives no session (A9), so nothing is asked of the API yet.
+    expect(mocks.getMe).not.toHaveBeenCalled();
+    expect(mocks.acceptInvitation).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /resend verification email/i }));
+    await waitFor(() => {
+      expect(mocks.sendVerificationEmail).toHaveBeenCalledWith({
+        email,
+        callbackURL: "/accept-invite?id=inv-1",
+      });
+    });
+  });
+
+  it("shows fixed copy, not the server's message, when sign-up is refused", async () => {
+    mocks.hasActiveSession.mockResolvedValue(false);
+    mocks.signUp.mockResolvedValue({
+      error: { status: 403, code: "INVITE_REQUIRED", message: "server text that must not show" },
+    });
+    render(<AcceptInvitePage />);
+    await createAccount();
+
+    expect(await screen.findByText(/sign-up needs a valid invitation/i)).toBeTruthy();
+    expect(screen.queryByText(/server text/i)).toBeNull();
+  });
+
+  it("tells a rate-limited invitee when to try again", async () => {
+    mocks.hasActiveSession.mockResolvedValue(false);
+    mocks.signUp.mockResolvedValue({
+      error: { status: 429, code: "RATE_LIMITED", message: "Too many attempts." },
+    });
+    render(<AcceptInvitePage />);
+    await createAccount();
+
+    expect(await screen.findByText("Too many attempts. Try again in a few minutes.")).toBeTruthy();
+  });
+});

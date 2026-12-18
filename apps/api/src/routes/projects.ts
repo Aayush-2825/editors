@@ -1,67 +1,60 @@
-import {
-  requireActiveWritableWorkspace,
-  requireWorkspaceMember,
-  type AppAuth,
-} from "@repo/auth";
+import type { AppAuth } from "@repo/auth";
 import {
   and,
   auditLogs,
   clients,
   desc,
+  editorLedgerEntries,
   eq,
   generateId,
+  clientProjectAccess,
+  inArray,
   projectMemberAssignments,
   projects,
-  sql,
   tasks,
   workflowStatuses,
   workspaceMembers,
   type Database,
+  countWhere,
+  count,
+  deliverables,
+  not,
+  or,
 } from "@repo/db";
-import {
-  canClaimProject,
-  canManageProjectsAndWorkflow,
-  createProjectSchema,
-  INTERNAL_TENANT_ROLES,
-  updateProjectSchema,
-  type WorkspaceRole,
-} from "@repo/shared";
+import { actorUserId, toPerm, visibleProjectIds, visibleTaskCondition } from "@repo/authz";
+import { createProjectSchema, updateProjectSchema } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import type { Redis } from "ioredis";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
-import { ApiHttpError } from "../lib/errors.js";
-import {
-  getClientIp,
-  getUserAgent,
-  requireAuthenticatedActor,
-  resolveVerifiedTenantContext,
-} from "../middleware/auth-tenant.js";
+import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
+import { lockMemberRows } from "../commands/member-locks.js";
+import { reviewSeats } from "../commands/reviews.js";
+import { ApiHttpError, isForeignKeyViolation, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
+import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
+import { requireRequestAuthz } from "../middleware/authz.js";
 import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
 
 export interface ProjectRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
+  redis?: Redis;
 }
 
-const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
-  "platform_admin",
-  ...INTERNAL_TENANT_ROLES,
-];
 
 export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsyncZod {
   return async (app) => {
     app.get("/api/v1/workspace/projects", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
+      const authz = await requireRequestAuthz(deps, request);
+      const { repo } = authz;
+      const workspaceId = repo.workspaceId;
+      const userId = actorUserId(authz.actor)!;
+      const workspaceRef = { kind: "workspace", id: workspaceId } as const;
+      const policy = await authz.authorize(workspaceRef, "view_studio");
+      const visible = visibleProjectIds(policy);
 
-      const projectRows = await deps.db
+      const projectRows = await repo
         .select({
           id: projects.id,
           workspaceId: projects.workspaceId,
@@ -79,23 +72,28 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         .from(projects)
         .leftJoin(
           clients,
+          and(eq(projects.clientId, clients.id), eq(clients.workspaceId, workspaceId)),
+        )
+        .where(
           and(
-            eq(projects.clientId, clients.id),
-            eq(clients.workspaceId, ctx.workspaceId),
+            eq(projects.workspaceId, workspaceId),
+            visible === null ? undefined : inArray(projects.id, visible),
           ),
         )
-        .where(eq(projects.workspaceId, ctx.workspaceId))
         .orderBy(desc(projects.updatedAt));
 
-      const countsRows = await deps.db
+      const countsRows = await repo
         .select({
           projectId: tasks.projectId,
-          totalCount: sql<number>`count(*)::int`,
-          openCount: sql<number>`count(*) filter (where ${workflowStatuses.systemCategory} not in ('approved', 'delivered', 'archived'))::int`,
+          totalCount: count(),
+          openCount: countWhere(
+            not(inArray(workflowStatuses.systemCategory, ["approved", "delivered", "archived"])),
+          ),
         })
         .from(tasks)
         .innerJoin(workflowStatuses, eq(tasks.statusId, workflowStatuses.id))
-        .where(eq(tasks.workspaceId, ctx.workspaceId))
+        // Someone assigned only a task counts only what they can open.
+        .where(and(eq(tasks.workspaceId, workspaceId), visibleTaskCondition(policy)))
         .groupBy(tasks.projectId);
 
       const countsMap = new Map(
@@ -105,10 +103,9 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         ]),
       );
 
-      const assignmentRows = await deps.db
+      const assignmentRows = await repo
         .select({
           projectId: projectMemberAssignments.projectId,
-          folderName: projectMemberAssignments.folderName,
         })
         .from(projectMemberAssignments)
         .innerJoin(
@@ -117,32 +114,21 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         )
         .where(
           and(
-            eq(projectMemberAssignments.workspaceId, ctx.workspaceId),
-            eq(workspaceMembers.userId, actor.userId),
+            eq(projectMemberAssignments.workspaceId, workspaceId),
+            eq(workspaceMembers.userId, userId),
           ),
         );
 
-      const taskAssignedRows = await deps.db
+      const taskAssignedRows = await repo
         .selectDistinct({ projectId: tasks.projectId })
         .from(tasks)
-        .where(
-          and(
-            eq(tasks.workspaceId, ctx.workspaceId),
-            eq(tasks.assigneeId, actor.userId),
-          ),
-        );
+        .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.assigneeId, userId)));
 
       const assignedProjectIds = new Set<string>([
         ...assignmentRows.map((a) => a.projectId),
         ...taskAssignedRows.map((t) => t.projectId),
       ]);
-      const foldersByProject = new Map<string, string[]>();
-      for (const a of assignmentRows) {
-        if (!a.folderName) continue;
-        const list = foldersByProject.get(a.projectId) ?? [];
-        if (!list.includes(a.folderName)) list.push(a.folderName);
-        foldersByProject.set(a.projectId, list);
-      }
+      const perms = await authz.load({ projectIds: projectRows.map((row) => row.id) });
 
       return {
         projects: projectRows.map((row) => ({
@@ -150,8 +136,9 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           totalTasks: countsMap.get(row.id)?.totalTasks ?? 0,
           openTasks: countsMap.get(row.id)?.openTasks ?? 0,
           isAssignedToMe: assignedProjectIds.has(row.id),
-          assignedFolders: foldersByProject.get(row.id) ?? [],
+          _perm: toPerm(authz.allowedActions(perms, { kind: "project", id: row.id })),
         })),
+        _perm: toPerm(authz.allowedActions(policy, workspaceRef)),
       };
     });
 
@@ -163,16 +150,16 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const ref = { kind: "project", id: request.params.projectId } as const;
+        const policy = await authz.authorize(ref, "view");
+        const workspaceRef = { kind: "workspace", id: workspaceId } as const;
+        // The staff row: a client granted the project has the portal instead.
+        authz.assert(policy, workspaceRef, "view_studio");
 
-        const [project] = await deps.db
+        const [project] = await repo
           .select({
             id: projects.id,
             workspaceId: projects.workspaceId,
@@ -192,13 +179,13 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
             clients,
             and(
               eq(projects.clientId, clients.id),
-              eq(clients.workspaceId, ctx.workspaceId),
+              eq(clients.workspaceId, workspaceId),
             ),
           )
           .where(
             and(
               eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
+              eq(projects.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -207,12 +194,13 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
         }
 
-        const statuses = await ensureWorkspaceWorkflowStatuses(
-          deps.db,
-          ctx.workspaceId,
-        );
+        const statuses = await ensureWorkspaceWorkflowStatuses(repo);
 
-        return { project, statuses };
+        return {
+          project: { ...project, _perm: toPerm(authz.allowedActions(policy, ref)) },
+          statuses,
+          _perm: toPerm(authz.allowedActions(policy, workspaceRef)),
+        };
       },
     );
 
@@ -224,31 +212,19 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireActiveWritableWorkspace(ctx);
-
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only agency owners or project managers can create projects.",
-          );
-        }
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        await authz.authorize({ kind: "workspace", id: workspaceId }, "manage_projects");
 
         if (request.body.clientId) {
-          const [clientRow] = await deps.db
+          const [clientRow] = await repo
             .select({ id: clients.id })
             .from(clients)
             .where(
               and(
                 eq(clients.id, request.body.clientId),
-                eq(clients.workspaceId, ctx.workspaceId),
+                eq(clients.workspaceId, workspaceId),
               ),
             )
             .limit(1);
@@ -265,28 +241,28 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         const now = new Date();
         const projectId = generateId();
 
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(projects)
           .values({
             id: projectId,
-            workspaceId: ctx.workspaceId,
+            workspaceId: workspaceId,
             clientId: request.body.clientId ?? null,
             name: request.body.name,
             description: request.body.description ?? null,
             status: request.body.status,
             dueAt: request.body.dueAt ? new Date(request.body.dueAt) : null,
-            createdById: actor.userId,
+            createdById: actorUserId(authz.actor),
             createdAt: now,
             updatedAt: now,
           })
           .returning();
 
-        await ensureWorkspaceWorkflowStatuses(deps.db, ctx.workspaceId);
+        await ensureWorkspaceWorkflowStatuses(repo);
 
-        await deps.db.insert(auditLogs).values({
+        await repo.insert(auditLogs).values({
           id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
+          workspaceId: workspaceId,
+          actorUserId: actorUserId(authz.actor),
           action: "project.created",
           targetType: "project",
           targetId: projectId,
@@ -311,30 +287,19 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireActiveWritableWorkspace(ctx);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const ref = { kind: "project", id: request.params.projectId } as const;
+        await authz.authorize(ref, "update");
 
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only agency owners or project managers can update projects.",
-          );
-        }
-
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select()
           .from(projects)
           .where(
             and(
               eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
+              eq(projects.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -344,13 +309,13 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         }
 
         if (request.body.clientId) {
-          const [clientRow] = await deps.db
+          const [clientRow] = await repo
             .select({ id: clients.id })
             .from(clients)
             .where(
               and(
                 eq(clients.id, request.body.clientId),
-                eq(clients.workspaceId, ctx.workspaceId),
+                eq(clients.workspaceId, workspaceId),
               ),
             )
             .limit(1);
@@ -363,46 +328,85 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           }
         }
 
-        const [updated] = await deps.db
-          .update(projects)
-          .set({
-            name: request.body.name ?? existing.name,
-            description:
-              request.body.description === undefined
-                ? existing.description
-                : request.body.description,
-            clientId:
-              request.body.clientId === undefined
-                ? existing.clientId
-                : request.body.clientId,
-            status: request.body.status ?? existing.status,
-            dueAt:
-              request.body.dueAt === undefined
-                ? existing.dueAt
-                : request.body.dueAt
-                  ? new Date(request.body.dueAt)
-                  : null,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(projects.id, existing.id),
-              eq(projects.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .returning();
+        const audit = { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) };
+        const access = new AccessChanges();
+        const updated = await repo.transaction(async (tx) => {
+          // Lock order (§6.6): the project row, held to commit, before any deliverable. The
+          // values below start from this locked row, not the earlier read, so a concurrent
+          // change is neither written back nor missed when the client is compared.
+          const [locked] = await tx
+            .select()
+            .from(projects)
+            .where(and(eq(projects.id, existing.id), eq(projects.workspaceId, workspaceId)))
+            .limit(1)
+            .for("update");
+          if (!locked) {
+            throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
+          }
+          const [row] = await tx
+            .update(projects)
+            .set({
+              name: request.body.name ?? locked.name,
+              description:
+                request.body.description === undefined
+                  ? locked.description
+                  : request.body.description,
+              clientId:
+                request.body.clientId === undefined
+                  ? locked.clientId
+                  : request.body.clientId,
+              status: request.body.status ?? locked.status,
+              dueAt:
+                request.body.dueAt === undefined
+                  ? locked.dueAt
+                  : request.body.dueAt
+                    ? new Date(request.body.dueAt)
+                    : null,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(projects.id, locked.id),
+                eq(projects.workspaceId, workspaceId),
+              ),
+            )
+            .returning();
 
-        await deps.db.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action: "project.updated",
-          targetType: "project",
-          targetId: existing.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: { status: updated?.status ?? existing.status },
+          await tx.insert(auditLogs).values({
+            id: generateId(),
+            workspaceId: workspaceId,
+            actorUserId: audit.actorUserId,
+            action: "project.updated",
+            targetType: "project",
+            targetId: locked.id,
+            ipAddress: audit.ipAddress,
+            userAgent: audit.userAgent,
+            metadata: { status: row?.status ?? locked.status },
+          });
+
+          // A project that moves to another client takes its open client-stage seats with it (§5.8).
+          if ((row?.clientId ?? null) !== locked.clientId) {
+            await reviewSeats.reconcileProject(tx, { projectId: locked.id, audit });
+            // The previous client's users keep their grants but no longer see the project.
+            const holders = await tx
+              .select({ memberId: workspaceMembers.id, userId: workspaceMembers.userId })
+              .from(clientProjectAccess)
+              .innerJoin(workspaceMembers, eq(workspaceMembers.id, clientProjectAccess.memberId))
+              .where(and(eq(clientProjectAccess.projectId, locked.id), eq(clientProjectAccess.clientId, locked.clientId ?? "")));
+            for (const holder of holders) {
+              await access.record(tx, {
+                memberId: holder.memberId,
+                userId: holder.userId,
+                change: "grant_removed",
+                projectIds: [locked.id],
+                epoch: await currentEpoch(tx, holder.memberId),
+                actorUserId: audit.actorUserId,
+              });
+            }
+          }
+          return row;
         });
+        await access.publish(deps.redis);
 
         return { project: updated };
       },
@@ -416,48 +420,115 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireActiveWritableWorkspace(ctx);
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const workspaceId = repo.workspaceId;
+        const ref = { kind: "project", id: request.params.projectId } as const;
+        await authz.authorize(ref, "delete");
 
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only agency owners or project managers can delete projects.",
-          );
-        }
+        // The check, the delete and the audit row are one transaction; the lock
+        // holds off an approval until the delete is done.
+        const deleted = await repo
+          .transaction(async (tx) => {
+            // Lock order (§6.6): the members holding a grant or assignment here (the delete
+            // cascades to those rows), then project, deliverables, tasks.
+            const holders = await Promise.all([
+              tx.select({ id: clientProjectAccess.memberId }).from(clientProjectAccess).where(eq(clientProjectAccess.projectId, request.params.projectId)),
+              tx.select({ id: projectMemberAssignments.memberId }).from(projectMemberAssignments).where(eq(projectMemberAssignments.projectId, request.params.projectId)),
+            ]);
+            await lockMemberRows(tx, holders.flat().map((row) => row.id));
+            await tx
+              .select({ id: projects.id })
+              .from(projects)
+              .where(eq(projects.id, request.params.projectId))
+              .for("update");
+            const work = await tx
+              .select({ status: deliverables.status, deliveredAt: deliverables.deliveredAt })
+              .from(deliverables)
+              .where(eq(deliverables.projectId, request.params.projectId))
+              .orderBy(deliverables.id)
+              .for("update");
+            // The rule for deleting one of them (§5.6): approved and delivered work is archived.
+            if (work.some((row) => row.status === "approved" || row.deliveredAt !== null)) {
+              throw new ApiHttpError(
+                409,
+                "PROJECT_HAS_APPROVED_DELIVERABLES",
+                "This project has approved or delivered videos, so it cannot be deleted. Archive it instead.",
+              );
+            }
 
-        const [deleted] = await deps.db
-          .delete(projects)
-          .where(
-            and(
-              eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .returning({ id: projects.id, name: projects.name });
+            // Ledger rows are permanent (Invariant 14) and every FK to them is NO ACTION.
+            // Locking the tasks first holds off a per-task entry until the delete is done;
+            // a per-deliverable entry is held off by the deliverable locks above.
+            const projectTasks = await tx
+              .select({ id: tasks.id })
+              .from(tasks)
+              .where(eq(tasks.projectId, request.params.projectId))
+              .orderBy(tasks.id)
+              .for("update");
+            const [entry] = await tx
+              .select({ id: editorLedgerEntries.id })
+              .from(editorLedgerEntries)
+              .where(
+                or(
+                  eq(editorLedgerEntries.projectId, request.params.projectId),
+                  inArray(
+                    editorLedgerEntries.taskId,
+                    projectTasks.map((task) => task.id),
+                  ),
+                  inArray(
+                    editorLedgerEntries.deliverableId,
+                    tx
+                      .select({ id: deliverables.id })
+                      .from(deliverables)
+                      .where(eq(deliverables.projectId, request.params.projectId)),
+                  ),
+                ),
+              )
+              .limit(1);
+            if (entry) throw ledgerEntriesExist("project");
+
+            const [row] = await tx
+              .delete(projects)
+              .where(
+                and(
+                  eq(projects.id, request.params.projectId),
+                  eq(projects.workspaceId, workspaceId),
+                ),
+              )
+              .returning({ id: projects.id, name: projects.name });
+            if (row) {
+              await tx.insert(auditLogs).values({
+                id: generateId(),
+                workspaceId: workspaceId,
+                actorUserId: actorUserId(authz.actor),
+                action: "project.deleted",
+                targetType: "project",
+                targetId: row.id,
+                ipAddress: getClientIp(request),
+                userAgent: getUserAgent(request),
+                metadata: { name: row.name },
+              });
+            }
+            return row;
+          })
+          .catch((error: unknown) => {
+            // The ledger is append-only (Invariant 14), so its rows block the delete.
+            if (isLedgerForeignKeyViolation(error)) throw ledgerEntriesExist("project");
+            // Review records have no cascade either.
+            if (isForeignKeyViolation(error)) {
+              throw new ApiHttpError(
+                409,
+                "PROJECT_HAS_REVIEW_HISTORY",
+                "This project has review history, so it cannot be deleted. Archive it instead.",
+              );
+            }
+            throw error;
+          });
 
         if (!deleted) {
           throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
         }
-
-        await deps.db.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: ctx.workspaceId,
-          actorUserId: actor.userId,
-          action: "project.deleted",
-          targetType: "project",
-          targetId: deleted.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: { name: deleted.name },
-        });
 
         return { deleted: true, projectId: deleted.id };
       },
@@ -471,25 +542,19 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireActiveWritableWorkspace(ctx, INTERNAL_OR_PLATFORM_ROLES);
-        if (!canClaimProject(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Cannot claim projects.");
-        }
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "claim_project");
+        const workspaceId = repo.workspaceId;
+        const userId = actorUserId(authz.actor)!;
 
-        const [proj] = await deps.db
+        const [proj] = await repo
           .select({ id: projects.id })
           .from(projects)
           .where(
             and(
               eq(projects.id, request.params.projectId),
-              eq(projects.workspaceId, ctx.workspaceId),
+              eq(projects.workspaceId, workspaceId),
             ),
           )
           .limit(1);
@@ -497,13 +562,13 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
         }
 
-        const [member] = await deps.db
+        const [member] = await repo
           .select({ id: workspaceMembers.id })
           .from(workspaceMembers)
           .where(
             and(
-              eq(workspaceMembers.workspaceId, ctx.workspaceId),
-              eq(workspaceMembers.userId, actor.userId),
+              eq(workspaceMembers.workspaceId, workspaceId),
+              eq(workspaceMembers.userId, userId),
             ),
           )
           .limit(1);
@@ -511,7 +576,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           throw new ApiHttpError(403, "FORBIDDEN", "Workspace membership required.");
         }
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select({ id: projectMemberAssignments.id })
           .from(projectMemberAssignments)
           .where(
@@ -523,9 +588,9 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           .limit(1);
 
         if (!existing) {
-          await deps.db.insert(projectMemberAssignments).values({
+          await repo.insert(projectMemberAssignments).values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
+            workspaceId: workspaceId,
             projectId: proj.id,
             memberId: member.id,
           });

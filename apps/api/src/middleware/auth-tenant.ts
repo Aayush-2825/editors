@@ -1,12 +1,7 @@
 import type { AppAuth } from "@repo/auth";
-import {
-  eq,
-  getWorkspaceBySlug,
-  resolveTenantContext,
-  users,
-  type Database,
-  type TenantContext,
-} from "@repo/db";
+import { eq, users, type Database, type TenantContext } from "@repo/db";
+import { createGlobalRepo } from "@repo/db/global";
+import { findWorkspaceBySlug, resolveTenantContext } from "@repo/db/lookups";
 import type { FastifyRequest } from "fastify";
 import {
   extractTenantSlugFromHost,
@@ -18,6 +13,7 @@ import { ApiHttpError } from "../lib/errors.js";
 export interface AuthenticatedActor {
   userId: string;
   email: string;
+  emailVerified: boolean;
   name: string;
   isPlatformAdmin: boolean;
   twoFactorEnabled: boolean;
@@ -40,11 +36,12 @@ export function buildHeadersFromRequest(request: FastifyRequest): Headers {
   return headers;
 }
 
+/**
+ * The client address for audit rows: the one Fastify resolved through the
+ * trusted proxy hops (`trustProxy`), never the raw X-Forwarded-For, whose
+ * first entry the client writes itself (A9 review G).
+ */
 export function getClientIp(request: FastifyRequest): string | null {
-  const forwarded = request.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.trim().length > 0) {
-    return forwarded.split(",")[0]?.trim() ?? null;
-  }
   return request.ip || null;
 }
 
@@ -66,7 +63,7 @@ export async function requireAuthenticatedActor(
     throw new ApiHttpError(401, "UNAUTHORIZED", "Authentication required.");
   }
 
-  const [userRow] = await db
+  const [userRow] = await createGlobalRepo(db)
     .select({
       id: users.id,
       email: users.email,
@@ -74,6 +71,7 @@ export async function requireAuthenticatedActor(
       isPlatformAdmin: users.isPlatformAdmin,
       twoFactorEnabled: users.twoFactorEnabled,
       deletedAt: users.deletedAt,
+      emailVerified: users.emailVerified,
     })
     .from(users)
     .where(eq(users.id, sessionResult.user.id))
@@ -92,6 +90,7 @@ export async function requireAuthenticatedActor(
   return {
     userId: userRow.id,
     email: userRow.email,
+    emailVerified: userRow.emailVerified,
     name: userRow.name,
     isPlatformAdmin: userRow.isPlatformAdmin,
     twoFactorEnabled: userRow.twoFactorEnabled,
@@ -165,7 +164,7 @@ export async function resolveVerifiedTenantContext(
   paramSlug?: string,
 ): Promise<TenantContext> {
   const slug = resolveRequestedSlug(request, domainConfig, paramSlug);
-  const workspace = await getWorkspaceBySlug(db, slug);
+  const workspace = await findWorkspaceBySlug(db, slug);
 
   if (!workspace) {
     throw new ApiHttpError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");

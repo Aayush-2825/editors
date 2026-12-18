@@ -1,12 +1,14 @@
+import type { ScopedRepository } from "./repository/scoped.js";
 import {
+  isWorkspaceReadable,
   type GdprDeleteResult,
   type GdprExportPayload,
   type WorkspaceRole,
   type WorkspaceStatus,
 } from "@repo/shared";
-import { and, desc, eq, type SQL } from "drizzle-orm";
+import { and, desc, eq, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
-import type { Database } from "./client.js";
+import { rawDatabase, type Database } from "./handle.js";
 import {
   accounts,
   auditLogs,
@@ -30,6 +32,11 @@ export interface TenantContext {
   allowedProjectIds: readonly string[];
 }
 
+/** Readiness check: succeeds when the database answers. */
+export async function pingDatabase(db: Database): Promise<void> {
+  await rawDatabase(db).execute(sql`SELECT 1`);
+}
+
 export function generateId(): string {
   return globalThis.crypto.randomUUID();
 }
@@ -44,7 +51,8 @@ export function tenantWhere<TColumn extends PgColumn>(
   return eq(column, workspaceId);
 }
 
-export async function getWorkspaceBySlug(db: Database, slug: string) {
+export async function getWorkspaceBySlug(handle: Database, slug: string) {
+  const db = rawDatabase(handle);
   const normalized = slug.trim().toLowerCase();
   const [workspace] = await db
     .select()
@@ -54,10 +62,10 @@ export async function getWorkspaceBySlug(db: Database, slug: string) {
   return workspace ?? null;
 }
 
-export async function isWorkspaceSlugActive(db: Database, slug: string): Promise<boolean> {
-  const workspace = await getWorkspaceBySlug(db, slug);
+export async function isWorkspaceSlugActive(handle: Database, slug: string): Promise<boolean> {
+  const workspace = await getWorkspaceBySlug(handle, slug);
   if (!workspace) return false;
-  return workspace.status === "active" || workspace.status === "read_only";
+  return isWorkspaceReadable(workspace.status);
 }
 
 export interface ResolveTenantContextInput {
@@ -68,14 +76,17 @@ export interface ResolveTenantContextInput {
 /**
  * Resolves a verified `TenantContext` for a user against a workspace slug.
  * Never trusts client-supplied `activeOrganizationId` across subdomain mismatches.
- * Returns `null` if the workspace does not exist, is suspended, or the user is neither
- * a member of that workspace nor a platform admin.
+ * Returns `null` if the workspace does not exist, is suspended, or the user is not a
+ * member of it. This is the one place tenant routes learn who is asking, so it is
+ * where D17 holds: a platform admin acts here only as the member they are, and
+ * `isPlatformAdmin` is always false. Platform powers exist under `/api/v1/platform/*`.
  */
 export async function resolveTenantContext(
-  db: Database,
+  handle: Database,
   input: ResolveTenantContextInput,
 ): Promise<TenantContext | null> {
-  const workspace = await getWorkspaceBySlug(db, input.workspaceSlug);
+  const db = rawDatabase(handle);
+  const workspace = await getWorkspaceBySlug(handle, input.workspaceSlug);
   if (!workspace || workspace.status === "suspended") {
     return null;
   }
@@ -83,7 +94,6 @@ export async function resolveTenantContext(
   const [user] = await db
     .select({
       id: users.id,
-      isPlatformAdmin: users.isPlatformAdmin,
       deletedAt: users.deletedAt,
     })
     .from(users)
@@ -106,18 +116,6 @@ export async function resolveTenantContext(
     .limit(1);
 
   if (!membership) {
-    if (user.isPlatformAdmin) {
-      return {
-        workspaceId: workspace.id,
-        workspaceSlug: workspace.slug,
-        workspaceStatus: workspace.status,
-        userId: user.id,
-        role: "platform_admin",
-        isPlatformAdmin: true,
-        clientId: null,
-        allowedProjectIds: [],
-      };
-    }
     return null;
   }
 
@@ -141,7 +139,7 @@ export async function resolveTenantContext(
     workspaceStatus: workspace.status,
     userId: user.id,
     role: membership.role,
-    isPlatformAdmin: user.isPlatformAdmin,
+    isPlatformAdmin: false,
     clientId: membership.clientId ?? null,
     allowedProjectIds,
   };
@@ -159,11 +157,13 @@ export interface WriteAuditLogInput {
 }
 
 export async function writeAuditLog(
-  db: Database,
+  db: Database | Pick<ScopedRepository, "insert">,
   input: WriteAuditLogInput,
 ): Promise<string> {
   const id = generateId();
-  await db.insert(auditLogs).values({
+  // A handle is a full database at runtime; a repository already has `insert`.
+  const target = "insert" in db ? (db as Pick<ScopedRepository, "insert">) : rawDatabase(db);
+  await target.insert(auditLogs).values({
     id,
     workspaceId: input.workspaceId ?? null,
     actorUserId: input.actorUserId ?? null,
@@ -184,10 +184,11 @@ export async function writeAuditLog(
  * - Preserves workspace membership/audit history integrity without orphaned FKs.
  */
 export async function anonymizeUserPii(
-  db: Database,
+  handle: Database,
   userId: string,
   meta?: { ipAddress?: string | null; userAgent?: string | null },
 ): Promise<GdprDeleteResult> {
+  const db = rawDatabase(handle);
   const anonymizedEmail = `deleted-${userId}@anonymized.invalid`;
   const completedAt = new Date();
 
@@ -249,9 +250,10 @@ export async function anonymizeUserPii(
 }
 
 export async function exportUserGdprData(
-  db: Database,
+  handle: Database,
   userId: string,
 ): Promise<GdprExportPayload | null> {
+  const db = rawDatabase(handle);
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!user) return null;
 

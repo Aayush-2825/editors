@@ -1,4 +1,6 @@
-import { isWorkspaceSlugActive, type Database } from "@repo/db";
+import type { Database } from "@repo/db";
+import { findWorkspaceBySlug } from "@repo/db/lookups";
+import { isWorkspaceReadable, workspaceStatusSchema } from "@repo/shared";
 import type { Redis } from "ioredis";
 
 const CACHE_TTL_SECONDS = 30;
@@ -32,7 +34,9 @@ export function createWorkspaceSlugCache(
         }
       }
 
-      const active = await isWorkspaceSlugActive(db, normalized);
+      const workspace = await findWorkspaceBySlug(db, normalized);
+      const status = workspaceStatusSchema.safeParse(workspace?.status);
+      const active = status.success && isWorkspaceReadable(status.data);
 
       if (redis && redis.status === "ready") {
         try {

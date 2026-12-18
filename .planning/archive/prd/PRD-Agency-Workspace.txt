@@ -1,0 +1,317 @@
+ PRD - Agency Workspace for Video Editing
+ Teams
+ 24 November 2026 · Product requirements document for the development team
+
+
+ Overview
+ This product replaces the five or six apps a video agency juggles with one web workspace: chat, file
+ storage, video review, scripting, and a dashboard for every editor plus a master dashboard for the agency.
+
+ Problem. Agencies and firms that work with editors switch between Slack or Discord (chat), Frame.io and
+ Google Drive (files and review) and Notion (ideas and scripts) for every small task. Nothing shows in one
+ place what each editor is doing, so tracking means asking people.
+
+ Product. A multi-tenant web app. Each agency gets a private workspace with:
+ •   Projects and tasks per client
+ •   An individual dashboard for every editor
+ •   A master dashboard that tracks all editors, clients and deadlines
+ •   Frame.io-style video storage and review with timestamped comments
+ •   Notion-style scripting and ideation
+ •   Built-in chat (channels, direct messages, threads)
+
+ Who it is for. Video agencies, production houses and creator teams that manage several editors across
+ several client projects.
+
+ How it is sold. We set up each agency's workflow and dashboards for them, charge a one-time setup fee,
+ then charge for the storage they use (details in Pricing and billing model).
+
+
+ Goals and success metrics
+ The product succeeds if an agency can run a full client project, from script to approved video, without
+ leaving the workspace. Targets below are proposals to be confirmed.
+
+ Goal                            Metric                                              Proposed target
+
+ Replace the multi-app stack     Share of an agency's project activity done inside   90% or more after 30 days
+                                 the product
+
+ Make editor tracking            Time for an owner to see every editor's status      Under 10 seconds from login
+ effortless
+
+ Faster feedback loops           Average time from upload to client approval         30% shorter than the agency's old
+                                                                                     process
+
+ Reliable video playback         Time to first frame on a reviewed video             Under 3 seconds
+
+ Revenue                         Agencies onboarded and monthly storage              To be set by the product owner
+                                 revenue
+
+ Non-goals for this release: video editing inside the browser, a native mobile app, and a public
+ marketplace.
+
+
+ Users and roles
+
+
+PRD - Agency Workspace for Video Editing Teams                                                                        Page 1
+ Six roles cover everyone who touches the product. Permissions are enforced on the server for every
+ action, not only hidden in the interface.
+
+ Role                   Who                        Can do
+
+ Platform admin         The product owner's team   Create agency workspaces, configure dashboards, manage billing
+                                                   and storage limits across all agencies
+
+ Agency owner           Agency founder or head     Everything inside their workspace: members, clients, projects,
+                                                   master dashboard, billing view
+
+ Project manager        Producer or team lead      Create projects and tasks, assign editors, view the master
+                                                   dashboard for their projects, approve deliveries
+
+ Editor                 Freelance or in-house      See only assigned projects and tasks, upload versions, reply to
+                        editor                     feedback, use chat and scripts they are added to
+
+ Scriptwriter           Writer or strategist       Create and edit scripts and ideas, comment on videos, no access to
+                                                   storage settings
+
+ Client reviewer        The agency's end client    Guest access to chosen videos only: watch, comment, approve or
+                                                   request changes. Does not count as a paid seat
+
+
+
+ Product modules
+ The release has seven modules. Requirements are written as what the product must do; the developer
+ chooses how.
+
+ 1. Workspace, clients and projects
+ •   An agency workspace holds clients, projects, tasks and members.
+ •   A project belongs to one client and has a name, brief, deadline, assigned editors and a status.
+ •   Task statuses: Not started, Editing, In review, Revisions, Approved, Delivered. Agencies can rename or
+     add statuses.
+ •   Each task has an assignee, due date, priority, attached files, comments and an activity log.
+ •   List and board (kanban) views for tasks.
+
+ 2. Editor dashboard (one per editor)
+ •   Shows only that editor's work: tasks by due date, current project, feedback waiting to be fixed,
+     upcoming deadlines, unread chat.
+ •   One-click upload of a new version from a task.
+ •   Optional time tracking per task (start/stop timer or manual hours).
+
+ 3. Master dashboard (agency view)
+ •   Every editor in one table: tasks in progress, overdue, in review, delivered this week, and workload.
+ •   Click an editor to open their dashboard view (read-only for owners and project managers).
+ •   Filters by client, project, editor, status and date range.
+ •   Alerts for overdue tasks and editors with no recent activity.
+ •   Export to CSV.
+
+ 4. Video storage and review (Frame.io-style)
+ •   Folders per client and project, with role-based access.
+
+
+
+PRD - Agency Workspace for Video Editing Teams                                                                       Page 2
+ •   Resumable uploads for large video files, with a progress bar that survives a refresh.
+ •   Version stacking: v1, v2, v3 of the same video, with side-by-side comparison.
+ •   The browser plays a lightweight preview copy generated after upload; the original stays downloadable.
+ •   Comments pinned to a timestamp, with replies, resolve/unresolve and a status of Open or Done.
+ •   Drawing or pin annotations on a frame (should-have, can follow the first working review player).
+ •   Approve or Request changes buttons that update the task status automatically.
+ •   Share links for client reviewers, with optional password and expiry.
+ •   A storage meter per workspace, since storage is billed.
+
+ 5. Scripting and ideation (Notion-style)
+ •   Block-based editor: headings, lists, checklists, tables, images, links and embedded videos.
+ •   Script templates, for example Hook, Body and Call to action.
+ •   Link a script to a project or video, and show its status: Idea, Drafted, Approved, Shot, Edited.
+ •   Comments on any block, version history, and several people editing at once.
+ •   An ideas board for raw content ideas that can be turned into a project in one click.
+
+ 6. Chat
+ •   Channels (a channel is created automatically for every project), direct messages and threads.
+ •   Mentions, emoji reactions, file attachments picked from the workspace storage, and message search.
+ •   Real-time delivery, read/unread state and notification settings.
+ •   Chat messages can link to a task, video timestamp or script.
+
+ 7. Notifications and activity
+ •   In-app notification centre plus email digests for mentions, new feedback, approvals and due dates.
+ •   A workspace activity feed so the owner can see what changed and who changed it.
+
+
+ Per-agency customisation
+ Every agency gets dashboards shaped to its workflow, but the product should achieve this through
+ configuration, not separate code for each client. Separate code per agency becomes impossible to
+ maintain after the third customer.
+
+ The platform admin can set up each workspace with:
+ •   Dashboard layout: choose and arrange widgets (task list, workload chart, overdue alerts, deadline
+     calendar, storage meter, recent feedback) separately for each role.
+ •   Custom fields: add fields to projects and tasks, such as video type, platform, duration, revision count
+     or budget.
+ •   Custom statuses: rename or add task statuses and set which ones trigger notifications.
+ •   Templates: reusable project, task and script templates per agency.
+ •   Branding: logo, colours and an optional custom domain such as work.agencyname.com.
+ •   Role permissions: adjust what each role can see and do within the limits of the roles table.
+
+
+
+
+PRD - Agency Workspace for Video Editing Teams                                                            Page 3
+ If a request needs a widget that does not exist, the developer adds it to the shared widget library so every
+ agency can use it.
+
+
+ Key user flows
+ A. Onboarding a new agency
+
+ 1 Platform admin creates the workspace and configures dashboards, statuses and custom fields.
+ 2 Admin invites the agency owner, who invites project managers, editors and writers.
+ 3 Owner adds clients and creates the first project.
+ B. From idea to delivered video
+
+ 1 A writer adds an idea, which becomes a project with a script.
+ 2 The script is approved, and the project manager creates tasks and assigns an editor.
+ 3 The editor sees the task on their dashboard, edits, and uploads v1 to the project folder.
+ 4 The task moves to In review. The project manager and client reviewer leave timestamped comments.
+ 5 The editor fixes the comments and uploads v2. Repeat until the client taps Approve.
+ 6 The task moves to Approved, then Delivered. The master dashboard updates at each step.
+ C. Owner checks on the team
+
+ 1 Owner opens the master dashboard and sees every editor's workload, overdue tasks and tasks waiting
+     for review.
+
+ 2 Owner opens one editor's view, sees the current task and latest upload, and messages them from
+     there.
+
+ D. Client review without an account
+
+ 1 The project manager sends a share link for one video.
+ 2 The client watches, comments at timestamps and clicks Approve or Request changes, entering only a
+     name and email.
+
+ 3 The agency team is notified and the task status changes.
+
+ Non-functional requirements
+ The numbers are starting points; the developer should confirm they are achievable and price them.
+
+ Area                   Requirement
+
+ Security               Each agency's data is fully isolated from others. Role checks on the server for every request.
+                        Encryption in transit and at rest. Video files served through short-lived signed links, never public
+                        URLs. Optional two-factor login.
+
+ Performance            Video preview starts in under 3 seconds on a normal broadband connection. Dashboards load in
+                        under 2 seconds with 100 editors and 10,000 tasks. Chat messages appear in under 1 second.
+
+ Uploads                Resumable and parallel uploads. Maximum file size to be set by the product owner (suggest at
+                        least 20 GB per file).
+
+ Reliability            Daily backups of the database, versioned storage for files, and 99.5% or better uptime target.
+
+ Scalability            Add agencies without code changes. Storage and database grow independently.
+
+ Audit                  Log who uploaded, deleted, shared or downloaded files, and who changed roles.
+
+
+
+
+PRD - Agency Workspace for Video Editing Teams                                                                           Page 4
+ Area                     Requirement
+
+ Compatibility            Latest Chrome, Safari, Edge and Firefox. Fully usable on a phone browser for review and chat.
+
+ Compliance               Terms, privacy policy and a delete-my-data process. Data handling that meets India's data
+                          protection law and GDPR for international clients.
+
+ Observability            Error tracking, uptime alerts and per-agency usage logs.
+
+
+
+ Pricing and billing model
+ Revenue has two parts: a one-time setup fee for configuring the agency's workflow and dashboards, and a
+ recurring charge for the storage the agency uses. This PRD does not set prices.
+
+ The product must support:
+ •   Setup fee: recorded per agency by the platform admin, invoiced once, with a status of Pending, Paid or
+     Waived.
+ •   Storage metering: measure each workspace's stored GB every day and bill monthly on average or
+     peak usage (to be decided).
+ •   Usage alerts: warn the owner at 80% and 100% of any included or agreed storage limit.
+ •   Invoices and payments: a payment gateway with automatic monthly invoices and receipts. Razorpay
+     suits Indian clients; Stripe suits international ones. The developer should confirm support for both.
+ •   Billing console (platform admin): see every agency's storage, bandwidth, amount due and payment
+     status in one table.
+ •   Overdue handling: after a grace period, set the workspace to read-only rather than deleting data.
+
+ Video streaming and downloads also cost money (bandwidth). Decide whether storage pricing includes a
+ bandwidth allowance or whether bandwidth is billed separately; see the open questions.
+
+
+ Build order inside the single release
+ All modules launch together. The developer should still build them in this order so that each milestone can
+ be tested before the next depends on it. Durations are left for the developer to estimate.
+
+ Milestone                       What is built                                            Why this order
+
+ 1. Foundation                   Login, agency workspaces, roles and permissions,         Everything else depends on it
+                                 clients, projects, tasks
+
+ 2. Storage and review           Uploads, previews, versions, timestamped                 Highest technical risk and highest
+                                 comments, approvals, share links                         cost, so learn early
+
+ 3. Dashboards                   Editor dashboards, master dashboard, widgets and         Reads the data from milestones 1
+                                 filters                                                  and 2
+
+ 4. Chat                         Channels, direct messages, threads, notifications        Real-time infrastructure,
+                                                                                          independent of the rest
+
+ 5. Scripting                    Block editor, templates, linking to projects, version    Can reuse the real-time layer from
+                                 history                                                  chat
+
+ 6. Customisation and billing    Custom fields, statuses, branding, storage metering,     Needs the modules it configures
+                                 payments, billing console                                and measures
+
+ 7. Hardening and pilot          Security review, load test, bug fixing, pilot with one   Proves the product before selling it
+                                 real team
+
+
+
+
+PRD - Agency Workspace for Video Editing Teams                                                                            Page 5
+ A sensible pilot is the product owner's own editing team, since they can judge the dashboards against a
+ real workload.
+
+
+ Risks, assumptions and open questions
+ Risks
+ •   Scope: this is six products in one (chat, storage, review, scripting, dashboards, billing). Building
+     everything before the first user sees it delays learning what agencies actually use.
+ •   Video cost: storage, preview generation and streaming bandwidth are real costs per agency. A single
+     large client can make an account unprofitable if pricing ignores bandwidth.
+ •   Real-time features: chat and shared script editing are hard to get right and are where developers most
+     often underestimate the work.
+ •   Customisation: if each agency needs unique logic, maintenance grows with every customer. The
+     widget and custom-field approach limits this.
+ •   Competition: Frame.io, Notion and Slack are each strong at one thing. The reason to switch is having
+     everything linked (a chat message links to a video timestamp, a script links to a task) plus tracking they
+     cannot provide.
+
+ Assumptions
+ •   Web app only for this release; phone browsers are supported but there is no native app.
+ •   English interface only.
+ •   Agencies are onboarded by the product owner, not self-serve sign-up.
+
+ Open questions to settle before development
+ •   What is the product name and domain?
+ •   Is bandwidth included in the storage price, capped, or billed separately?
+ •   What is the maximum video file size and the default storage included per agency?
+ •   Should clients be able to review without logging in (as in flow D), or must they create accounts?
+ •   Which currencies and payment gateways are needed on day one?
+ •   Is there a data location requirement, for example storing Indian clients' data in India?
+ •   Should the product import existing files from Google Drive or Frame.io when an agency moves over?
+ •   Are plugins for Premiere Pro or After Effects (upload straight from the editor) wanted later?
+
+
+
+
+PRD - Agency Workspace for Video Editing Teams                                                              Page 6
+

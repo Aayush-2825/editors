@@ -44,16 +44,11 @@ import {
 
 export interface ProjectSharesPanelProps {
   projectId: string;
-  readOnly: boolean;
-  canManage: boolean;
 }
 
-export function ProjectSharesPanel({
-  projectId,
-  readOnly,
-  canManage,
-}: ProjectSharesPanelProps) {
+export function ProjectSharesPanel({ projectId }: ProjectSharesPanelProps) {
   const [links, setLinks] = React.useState<ShareLinkRow[]>([]);
+  const [canCreate, setCanCreate] = React.useState(false);
   const [assets, setAssets] = React.useState<VideoAssetRow[]>([]);
   const [folders, setFolders] = React.useState<ProjectFolderRow[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -64,7 +59,8 @@ export function ProjectSharesPanel({
   const [selectedAssetId, setSelectedAssetId] = React.useState<string>("");
   const [selectedFolder, setSelectedFolder] = React.useState<string>("all");
   const [canComment, setCanComment] = React.useState(true);
-  const [canApprove, setCanApprove] = React.useState(true);
+  // Off unless asked for: a guest cannot decide before B6, so the box would promise too much.
+  const [canApprove, setCanApprove] = React.useState(false);
   const [canDownload, setCanDownload] = React.useState(false);
   const [passcode, setPasscode] = React.useState("");
   const [expiresDate, setExpiresDate] = React.useState("");
@@ -79,6 +75,7 @@ export function ProjectSharesPanel({
         api.listProjectFolders(projectId),
       ]);
       setLinks(linksRes.shareLinks);
+      setCanCreate(Boolean(linksRes._perm?.actions.includes("share_link_create")));
       setAssets(videosRes.assets);
       setFolders(foldersRes.folders);
       if (videosRes.assets[0]?.id) {
@@ -105,6 +102,7 @@ export function ProjectSharesPanel({
       .then(([linksRes, videosRes, foldersRes]) => {
         if (!active) return;
         setLinks(linksRes.shareLinks);
+        setCanCreate(Boolean(linksRes._perm?.actions.includes("share_link_create")));
         setAssets(videosRes.assets);
         setFolders(foldersRes.folders);
         if (videosRes.assets[0]?.id) {
@@ -122,7 +120,7 @@ export function ProjectSharesPanel({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (creating || readOnly) return;
+    if (creating || !canCreate) return;
     setCreating(true);
     try {
       const res = await api.createShareLink({
@@ -157,9 +155,9 @@ export function ProjectSharesPanel({
     }
   };
 
-  const handleRevoke = async (id: string) => {
+  const handleRevoke = async (id: string, expectedRowVersion: number) => {
     try {
-      await api.revokeShareLink(id);
+      await api.revokeShareLink(id, expectedRowVersion);
       toast.success("Share link revoked.");
       await loadData();
     } catch (err) {
@@ -177,7 +175,7 @@ export function ProjectSharesPanel({
         <p className="text-sm text-muted-foreground">
           Share individual cuts or entire folders for external Review or Presentation.
         </p>
-        {canManage && !readOnly ? (
+        {canCreate ? (
           <Button
             type="button"
             size="sm"
@@ -241,14 +239,14 @@ export function ProjectSharesPanel({
                   </div>
                 </div>
 
-                {!isRevoked && canManage && !readOnly ? (
+                {link._perm.actions.includes("share_link_revoke") && !isRevoked ? (
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
                     className="text-muted-foreground hover:text-destructive"
                     onClick={() => {
-                      void handleRevoke(link.id);
+                      void handleRevoke(link.id, link.rowVersion);
                     }}
                   >
                     <Trash2Icon className="size-3.5" />

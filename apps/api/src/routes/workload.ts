@@ -1,7 +1,5 @@
-import {
-  requireWorkspaceMember,
-  type AppAuth,
-} from "@repo/auth";
+import type { AppAuth } from "@repo/auth";
+import { actorUserId, authorize, visibleTaskCondition } from "@repo/authz";
 import {
   and,
   asc,
@@ -11,44 +9,34 @@ import {
   isNull,
   projectMemberAssignments,
   projects,
-  sql,
   tasks,
   uploadReservations,
   users,
-  videoAssets,
-  videoVersions,
+  deliverables,
+  versions,
   workflowStatuses,
   workspaces,
   workspaceMembers,
+  createRepository,
   type Database,
+  sumOrZero,
 } from "@repo/db";
 import {
   businessHoursBetween,
-  canManageProjectsAndWorkflow,
   DEFAULT_INACTIVITY_BUSINESS_HOURS,
-  INTERNAL_TENANT_ROLES,
   toCsvString,
-  type WorkspaceRole,
 } from "@repo/shared";
+import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
-import { ApiHttpError } from "../lib/errors.js";
-import {
-  requireAuthenticatedActor,
-  resolveVerifiedTenantContext,
-} from "../middleware/auth-tenant.js";
+import { requireRequestAuthz } from "../middleware/authz.js";
 
 export interface WorkloadRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
 }
-
-const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
-  "platform_admin",
-  ...INTERNAL_TENANT_ROLES,
-];
 
 const TERMINAL_CATEGORIES = new Set(["approved", "delivered", "archived"]);
 
@@ -60,22 +48,24 @@ const booleanQueryParam = z
 export function createWorkloadRoutes(
   deps: WorkloadRoutesDeps,
 ): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
   async function computeWorkloadData(
     workspaceId: string,
-    actorUserId: string,
-    actorRole: WorkspaceRole | null,
-    isPlatformAdmin: boolean,
+    userId: string,
+    /** `view_team_workload`: everyone's numbers, not only the caller's. */
+    seesEveryone: boolean,
     myProjectsOnly: boolean,
   ) {
-    const isManager = canManageProjectsAndWorkflow(actorRole, isPlatformAdmin);
+    const repo = repository.scoped({ workspaceId });
 
-    const [ws] = await deps.db
+    const [ws] = await repo
       .select({ planConfig: workspaces.planConfig })
       .from(workspaces)
       .where(eq(workspaces.id, workspaceId))
       .limit(1);
 
-    const allMembers = await deps.db
+    const allMembers = await repo
       .select({
         id: workspaceMembers.id,
         userId: workspaceMembers.userId,
@@ -93,13 +83,13 @@ export function createWorkloadRoutes(
       )
       .orderBy(asc(users.name));
 
-    const members = isManager
+    const members = seesEveryone
       ? allMembers
-      : allMembers.filter((m) => m.userId === actorUserId);
+      : allMembers.filter((m) => m.userId === userId);
 
     let scopedProjectIds: string[] | null = null;
     if (myProjectsOnly) {
-      const assignedRows = await deps.db
+      const assignedRows = await repo
         .select({ projectId: projectMemberAssignments.projectId })
         .from(projectMemberAssignments)
         .innerJoin(
@@ -109,17 +99,17 @@ export function createWorkloadRoutes(
         .where(
           and(
             eq(projectMemberAssignments.workspaceId, workspaceId),
-            eq(workspaceMembers.userId, actorUserId),
+            eq(workspaceMembers.userId, userId),
           ),
         );
 
-      const taskProjectRows = await deps.db
+      const taskProjectRows = await repo
         .selectDistinct({ projectId: tasks.projectId })
         .from(tasks)
         .where(
           and(
             eq(tasks.workspaceId, workspaceId),
-            eq(tasks.assigneeId, actorUserId),
+            eq(tasks.assigneeId, userId),
           ),
         );
 
@@ -133,7 +123,7 @@ export function createWorkloadRoutes(
     const taskRows =
       scopedProjectIds && scopedProjectIds.length === 0
         ? []
-        : await deps.db
+        : await repo
             .select({
               id: tasks.id,
               title: tasks.title,
@@ -155,7 +145,7 @@ export function createWorkloadRoutes(
                 ...(scopedProjectIds
                   ? [inArray(tasks.projectId, scopedProjectIds)]
                   : []),
-                ...(!isManager ? [eq(tasks.assigneeId, actorUserId)] : []),
+                ...(!seesEveryone ? [eq(tasks.assigneeId, userId)] : []),
               ),
             );
 
@@ -165,26 +155,26 @@ export function createWorkloadRoutes(
 
     // Recent uploads for cadence + inactivity
     const fourteenDaysAgo = new Date(now.getTime() - 13 * 24 * 60 * 60 * 1000);
-    const versionRows = await deps.db
+    const versionRows = await repo
       .select({
-        id: videoVersions.id,
-        createdById: videoVersions.createdById,
-        createdAt: videoVersions.createdAt,
-        assetId: videoAssets.id,
-        assetTitle: videoAssets.title,
-        projectId: videoAssets.projectId,
+        id: versions.id,
+        createdById: versions.uploadedBy,
+        createdAt: versions.createdAt,
+        assetId: deliverables.id,
+        assetTitle: deliverables.name,
+        projectId: deliverables.projectId,
       })
-      .from(videoVersions)
-      .innerJoin(videoAssets, eq(videoVersions.assetId, videoAssets.id))
+      .from(versions)
+      .innerJoin(deliverables, eq(versions.deliverableId, deliverables.id))
       .where(
         and(
-          eq(videoVersions.workspaceId, workspaceId),
-          isNull(videoVersions.deletedAt),
-          isNull(videoAssets.deletedAt),
-          ...(!isManager ? [eq(videoVersions.createdById, actorUserId)] : []),
+          eq(versions.workspaceId, workspaceId),
+          isNull(versions.deletedAt),
+          isNull(deliverables.deletedAt),
+          ...(!seesEveryone ? [eq(versions.uploadedBy, userId)] : []),
         ),
       )
-      .orderBy(desc(videoVersions.createdAt));
+      .orderBy(desc(versions.createdAt));
 
     const lastUploadByUser = new Map<string, Date>();
     const cadenceMap = new Map<string, number>();
@@ -205,9 +195,9 @@ export function createWorkloadRoutes(
       }
     }
 
-    const visibleMembers = isManager
+    const visibleMembers = seesEveryone
       ? members
-      : members.filter((m) => m.userId === actorUserId);
+      : members.filter((m) => m.userId === userId);
 
     const editors = visibleMembers.map((member) => {
       const memberTasks = taskRows.filter((t) => t.assigneeId === member.userId);
@@ -298,16 +288,16 @@ export function createWorkloadRoutes(
         updatedAt: t.updatedAt.toISOString(),
       }));
 
-    const [billedRow] = await deps.db
+    const [billedRow] = await repo
       .select({
-        total: sql<number>`coalesce(sum(${videoVersions.fileSizeBytes}), 0)::bigint`,
+        total: sumOrZero(versions.sizeBytes),
       })
-      .from(videoVersions)
-      .where(eq(videoVersions.workspaceId, workspaceId));
+      .from(versions)
+      .where(eq(versions.workspaceId, workspaceId));
 
-    const [reservedRow] = await deps.db
+    const [reservedRow] = await repo
       .select({
-        total: sql<number>`coalesce(sum(${uploadReservations.reservedBytes}), 0)::bigint`,
+        total: sumOrZero(uploadReservations.reservedBytes),
       })
       .from(uploadReservations)
       .where(
@@ -339,6 +329,20 @@ export function createWorkloadRoutes(
     };
   }
 
+  /** The caller, and whether they see the whole team's work (§5.6). */
+  async function caller(request: FastifyRequest) {
+    const authz = await requireRequestAuthz(deps, request);
+    const ref = { kind: "workspace", id: authz.repo.workspaceId } as const;
+    const policy = await authz.authorize(ref, "view_studio");
+    return {
+      authz,
+      ref,
+      policy,
+      userId: actorUserId(authz.actor)!,
+      seesEveryone: authorize(policy, ref, "view_team_workload").allow,
+    };
+  }
+
   return async (app) => {
     app.get(
       "/api/v1/workspace/workload",
@@ -350,33 +354,11 @@ export function createWorkloadRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
+        const { authz, ref, policy, userId, seesEveryone } = await caller(request);
+        // Without it, only one's own projects.
+        if (!request.query.myProjectsOnly) authz.assert(policy, ref, "view_team_workload");
 
-        if (
-          !canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin) &&
-          !request.query.myProjectsOnly
-        ) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Studio-wide workload is restricted to owners and project managers.",
-          );
-        }
-
-        return computeWorkloadData(
-          ctx.workspaceId,
-          actor.userId,
-          ctx.role,
-          ctx.isPlatformAdmin,
-          request.query.myProjectsOnly,
-        );
+        return computeWorkloadData(ref.id, userId, seesEveryone, request.query.myProjectsOnly);
       },
     );
 
@@ -390,30 +372,10 @@ export function createWorkloadRoutes(
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
+        const { authz, ref, policy, userId, seesEveryone } = await caller(request);
+        authz.assert(policy, ref, "view_team_workload");
 
-        if (!canManageProjectsAndWorkflow(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Workload CSV export is restricted to owners and project managers.",
-          );
-        }
-
-        const data = await computeWorkloadData(
-          ctx.workspaceId,
-          actor.userId,
-          ctx.role,
-          ctx.isPlatformAdmin,
-          request.query.myProjectsOnly,
-        );
+        const data = await computeWorkloadData(ref.id, userId, seesEveryone, request.query.myProjectsOnly);
 
         const csv = toCsvString(
           [
@@ -464,21 +426,14 @@ export function createWorkloadRoutes(
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
+        const { authz, ref, policy, userId, seesEveryone } = await caller(request);
+        const { repo } = authz;
+        const { projectId } = request.query;
+        if (projectId) await authz.authorize({ kind: "project", id: projectId }, "view");
 
-        const isManager = canManageProjectsAndWorkflow(
-          ctx.role,
-          ctx.isPlatformAdmin,
-        );
-
-        const conditions = [eq(tasks.workspaceId, ctx.workspaceId)];
+        const conditions = [eq(tasks.workspaceId, ref.id)];
+        const visible = visibleTaskCondition(policy);
+        if (visible) conditions.push(visible);
         if (request.query.projectId) {
           conditions.push(eq(tasks.projectId, request.query.projectId));
         }
@@ -488,11 +443,12 @@ export function createWorkloadRoutes(
         if (request.query.assigneeId) {
           conditions.push(eq(tasks.assigneeId, request.query.assigneeId));
         }
-        if (!isManager) {
-          conditions.push(eq(tasks.assigneeId, actor.userId));
+        // Without the team's workload, the export is one's own tasks.
+        if (!seesEveryone) {
+          conditions.push(eq(tasks.assigneeId, userId));
         }
 
-        const rows = await deps.db
+        const rows = await repo
           .select({
             id: tasks.id,
             title: tasks.title,

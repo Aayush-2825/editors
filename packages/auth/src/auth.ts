@@ -2,17 +2,21 @@ import {
   and,
   betterAuthDrizzleSchema,
   clientProjectAccess,
+  createRepository,
   eq,
   generateId,
-  gt,
+  inArray,
   invitations,
   isNull,
   isWorkspaceSlugActive,
+  twoFactor as twoFactorTable,
   users,
   workspaceMembers,
   writeAuditLog,
   type Database,
 } from "@repo/db";
+import { createGlobalRepo } from "@repo/db/global";
+import { findPendingInvitationByEmail, isInvitationOpenForEmail } from "@repo/db/lookups";
 import {
   buildControlPlaneOrigin,
   isLocalhostHost,
@@ -21,7 +25,9 @@ import {
   type AuthEmailPayload,
   type AuthMethodsSummary,
 } from "@repo/shared";
+import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import { betterAuth } from "better-auth";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { lastLoginMethod } from "better-auth/plugins";
 import { emailOTP } from "better-auth/plugins/email-otp";
@@ -36,6 +42,103 @@ import {
   createRedisSecondaryStorage,
   type RedisClientLike,
 } from "./redis-storage.js";
+
+/** One answer for every refused sign-up, so it reveals nothing about the address (A9). */
+export const INVITE_REQUIRED_MESSAGE = "Sign-up needs a valid invitation.";
+
+/** How long an emailed verification link works (Better Auth's `emailVerification.expiresIn`). */
+export const EMAIL_VERIFICATION_TTL_SECONDS = 60 * 60;
+
+/**
+ * Proof that this browser created the account: set on the sign-up response,
+ * checked when the emailed verification link is opened. Sign-up does not sign
+ * in when sign-up is invite-only (the response is the same for an address that
+ * already has an account), so the session can no longer carry that proof.
+ *
+ * - Every generic sign-up 200 sets it the same way (new account, existing
+ *   account, uninvited). Outside the real case it is bound to the synthetic
+ *   user id Better Auth answers with, which belongs to no account, so it can
+ *   never verify; its presence and shape say nothing.
+ * - HttpOnly, SameSite=Lax, Secure wherever session cookies are, and it lives
+ *   exactly as long as a verification link. A resend from a browser that holds
+ *   a valid proof renews it.
+ * - MAC with a key derived from the auth secret for this purpose only, over
+ *   the user id, the lowercased email and when it was issued; not proof once
+ *   older than a verification link (or issued in the future).
+ * - Cleared once the account is verified.
+ * - Missing, expired or invalid are all the same: no proof (the creator's
+ *   password is removed when the link is opened without it).
+ */
+export const SIGN_UP_PROOF_COOKIE = "cs_signup_proof";
+
+function signUpProofKey(secret: string): Buffer {
+  return Buffer.from(hkdfSync("sha256", secret, "", "codec/auth/cs_signup_proof/v1", 32));
+}
+
+function signUpProofMac(secret: string, userId: string, email: string, issuedAt: number): string {
+  return createHmac("sha256", signUpProofKey(secret))
+    .update(`${userId}\n${email.trim().toLowerCase()}\n${issuedAt}`)
+    .digest("base64url");
+}
+
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+/** `<user id>.<issued at, unix seconds>.<mac>`. */
+export function signUpProofValue(secret: string, userId: string, email: string, issuedAt = nowSeconds()): string {
+  return `${userId}.${issuedAt}.${signUpProofMac(secret, userId, email, issuedAt)}`;
+}
+
+export interface SignUpProof {
+  readonly userId: string;
+  readonly issuedAt: number;
+  readonly mac: string;
+}
+
+/** Every proof cookie on the request, parsed but not yet checked. */
+export function readSignUpProofs(cookieHeader: string | null): SignUpProof[] {
+  if (!cookieHeader) return [];
+  const proofs: SignUpProof[] = [];
+  for (const part of cookieHeader.split(";")) {
+    const [name, ...rest] = part.trim().split("=");
+    if (name !== SIGN_UP_PROOF_COOKIE) continue;
+    let value: string;
+    try {
+      value = decodeURIComponent(rest.join("="));
+    } catch {
+      continue;
+    }
+    const match = /^(.+)\.(\d{1,12})\.([A-Za-z0-9_-]+)$/.exec(value);
+    if (!match) continue;
+    proofs.push({ userId: match[1]!, issuedAt: Number(match[2]), mac: match[3]! });
+  }
+  return proofs;
+}
+
+/** True when the request carries a valid, unexpired sign-up proof for this user and email. */
+export function hasSignUpProof(secret: string, userId: string, email: string, cookieHeader: string | null): boolean {
+  const now = nowSeconds();
+  return readSignUpProofs(cookieHeader).some(({ userId: named, issuedAt, mac }) => {
+    if (named !== userId) return false;
+    // A minute of clock skew between API instances; never older than a link.
+    if (issuedAt > now + 60 || now - issuedAt > EMAIL_VERIFICATION_TTL_SECONDS) return false;
+    const expected = Buffer.from(signUpProofMac(secret, userId, email, issuedAt));
+    const given = Buffer.from(mac);
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  });
+}
+
+/**
+ * A display name: 1 to 100 characters once trimmed, with no control or
+ * invisible format characters, no angle brackets and no link. Names appear in
+ * teammates' screens and in emails sent to other people.
+ */
+export function isAcceptableDisplayName(name: unknown): boolean {
+  if (typeof name !== "string") return false;
+  const trimmed = name.trim();
+  if (trimmed.length < 1 || trimmed.length > 100) return false;
+  if (/[\p{Cc}\p{Cf}<>]/u.test(trimmed)) return false;
+  return !/:\/\/|\bwww\./i.test(trimmed);
+}
 
 export type SendAuthEmailFn = (payload: AuthEmailPayload) => Promise<void>;
 
@@ -62,9 +165,7 @@ export interface CreateAuthOptions {
   nodeEnv?: string;
   sendEmail?: SendAuthEmailFn;
   isActiveWorkspaceSlug?: (slug: string) => Promise<boolean>;
-  rateLimitEnabled?: boolean;
   allowPublicSignUp?: boolean;
-  requireEmailVerification?: boolean;
   socialProviders?: AuthSocialProvidersConfig;
   /**
    * Optional extra static trusted origins (e.g., localhost test ports).
@@ -353,6 +454,106 @@ function getHeaderFromContext(
   return ctx?.headers?.get(name) ?? ctx?.request?.headers.get(name) ?? null;
 }
 
+interface VerificationContext {
+  revokeUnprovenAccess: (user: { id: string; email: string }, request: Request | undefined) => Promise<void>;
+}
+
+/**
+ * Better Auth endpoints our own routes replace (§5.6). They write and read the
+ * same tables without `authorize`, workspace status or our audit rows, so they
+ * answer 404 over HTTP. `delete` has no route of ours: nothing may call it.
+ * `accept-invitation` is replaced too: ours also refuses a read-only or
+ * suspended workspace. `leave` and `reject-invitation` change membership with no
+ * audit row, epoch bump or socket eviction. `list`, `set-active` and
+ * `list-user-invitations` return workspace billing fields and invitation
+ * internals to any member. `check-slug` tells anyone signed in whether a
+ * workspace slug exists; `has-permission` answers role questions outside our
+ * authz (A9 review E). The web app calls none of these. Sign-in and sign-out
+ * flows stay.
+ */
+export const DISABLED_AUTH_PATHS = [
+  "/organization/create",
+  "/organization/update",
+  "/organization/delete",
+  "/organization/invite-member",
+  "/organization/accept-invitation",
+  "/organization/cancel-invitation",
+  "/organization/get-invitation",
+  "/organization/list-invitations",
+  "/organization/update-member-role",
+  "/organization/remove-member",
+  "/organization/list-members",
+  "/organization/get-full-organization",
+  "/organization/get-organization",
+  "/organization/get-active-member",
+  "/organization/get-active-member-role",
+  "/organization/leave",
+  "/organization/reject-invitation",
+  "/organization/list",
+  "/organization/set-active",
+  "/organization/list-user-invitations",
+  "/organization/check-slug",
+  "/organization/has-permission",
+] as const;
+
+/**
+ * Every endpoint the API forwards to Better Auth (default deny, A9 review A).
+ * `:name` matches one path segment. A request for anything else, or for a
+ * kept path spelled any other way, is answered 404 before it reaches the
+ * library. A new endpoint must be added here or to `DISABLED_AUTH_PATHS`.
+ */
+export const ENABLED_AUTH_PATHS = [
+  "/account-info",
+  "/callback/:id",
+  "/change-email",
+  "/change-password",
+  "/delete-user",
+  "/delete-user/callback",
+  "/email-otp/change-email",
+  "/email-otp/check-verification-otp",
+  "/email-otp/request-email-change",
+  "/email-otp/request-password-reset",
+  "/email-otp/reset-password",
+  "/email-otp/send-verification-otp",
+  "/email-otp/verify-email",
+  "/error",
+  "/forget-password/email-otp",
+  "/get-access-token",
+  "/get-session",
+  "/link-social",
+  "/list-accounts",
+  "/list-sessions",
+  "/magic-link/verify",
+  "/ok",
+  "/refresh-token",
+  "/request-password-reset",
+  "/reset-password",
+  "/reset-password/:token",
+  "/revoke-other-sessions",
+  "/revoke-session",
+  "/revoke-sessions",
+  "/send-verification-email",
+  "/sign-in/email",
+  "/sign-in/email-otp",
+  "/sign-in/magic-link",
+  "/sign-in/social",
+  "/sign-out",
+  "/sign-up/email",
+  "/two-factor/disable",
+  "/two-factor/enable",
+  "/two-factor/generate-backup-codes",
+  "/two-factor/get-totp-uri",
+  "/two-factor/send-otp",
+  "/two-factor/verify-backup-code",
+  "/two-factor/verify-otp",
+  "/two-factor/verify-totp",
+  "/unlink-account",
+  "/update-session",
+  "/update-user",
+  "/verify-email",
+  "/verify-password",
+] as const;
+
 export function createAuth(options: CreateAuthOptions) {
   const {
     db,
@@ -367,9 +568,9 @@ export function createAuth(options: CreateAuthOptions) {
     nodeEnv = process.env.NODE_ENV ?? "development",
     sendEmail = defaultSendEmail,
     allowPublicSignUp = false,
-    requireEmailVerification = false,
     additionalTrustedOrigins = [],
   } = options;
+  const globalRepo = createGlobalRepo(db);
 
   const isProd = nodeEnv === "production";
   const useSecureCookies = isProd || !isLocalhostHost(rootDomain);
@@ -398,7 +599,11 @@ export function createAuth(options: CreateAuthOptions) {
     configuredSocialProviders.google || configuredSocialProviders.github,
   );
 
-  return betterAuth({
+  // The verification hook below needs the finished instance; TypeScript cannot
+  // infer `auth` from options that refer back to it.
+  const verification: { context?: VerificationContext } = {};
+
+  const auth = betterAuth({
     appName,
     baseURL,
     secret,
@@ -407,7 +612,21 @@ export function createAuth(options: CreateAuthOptions) {
       schema: betterAuthDrizzleSchema,
     }),
     ...(secondaryStorage ? { secondaryStorage } : {}),
-    ...(hasSocialProviders ? { socialProviders: configuredSocialProviders } : {}),
+    // A social sign-in never signs in or links an account whose provider has not
+    // verified the email address (A9 review).
+    ...(hasSocialProviders
+      ? {
+          socialProviders: {
+            ...(configuredSocialProviders.google
+              ? { google: { ...configuredSocialProviders.google, requireEmailVerification: true } }
+              : {}),
+            ...(configuredSocialProviders.github
+              ? { github: { ...configuredSocialProviders.github, requireEmailVerification: true } }
+              : {}),
+          },
+        }
+      : {}),
+    disabledPaths: [...DISABLED_AUTH_PATHS],
     user: {
       modelName: "users",
       additionalFields: {
@@ -431,47 +650,18 @@ export function createAuth(options: CreateAuthOptions) {
         if (source.method === "admin") {
           return;
         }
+        // Backstop behind the API's sign-up gate; also covers social sign-up,
+        // where the provider has proven the address.
         const email = typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
-        if (!email) {
-          return {
-            error: "INVITE_REQUIRED",
-            errorDescription: "A valid workspace invitation is required to register.",
-          };
-        }
-
-        const now = new Date();
-        const [pendingInvite] = await db
-          .select({ id: invitations.id })
-          .from(invitations)
-          .where(
-            and(
-              eq(invitations.email, email),
-              eq(invitations.status, "pending"),
-              gt(invitations.expiresAt, now),
-            ),
-          )
-          .limit(1);
-
-        if (!pendingInvite) {
-          return {
-            error: "INVITE_REQUIRED",
-            errorDescription:
-              "Public registration is disabled. Please use an active workspace invitation.",
-          };
+        if (!email || !(await findPendingInvitationByEmail(db, email))) {
+          return { error: "INVITE_REQUIRED", errorDescription: INVITE_REQUIRED_MESSAGE };
         }
       },
+      // Keep off. A verified account could move itself to an invited address: the
+      // mailbox owner's click then marks that address verified on that account,
+      // and `beforeEmailVerification` does not run for a change of email.
       changeEmail: {
-        enabled: true,
-        sendChangeEmailConfirmation: async ({ user, newEmail, url, token }) => {
-          await sendEmail({
-            type: "email_change_confirmation",
-            to: user.email,
-            subject: `Confirm email change to ${newEmail}`,
-            url,
-            token,
-            recipientName: user.name,
-          });
-        },
+        enabled: false,
       },
       deleteUser: {
         enabled: false,
@@ -487,6 +677,17 @@ export function createAuth(options: CreateAuthOptions) {
         enabled: true,
         maxAge: 60 * 5,
         strategy: "compact",
+        // A cookie cached while the account was unverified stops being trusted
+        // once it is verified, so sessions removed at that point die at once.
+        version: async (_session, user) => {
+          if (user.emailVerified) return "1";
+          const [row] = await globalRepo
+            .select({ emailVerified: users.emailVerified })
+            .from(users)
+            .where(eq(users.id, user.id))
+            .limit(1);
+          return row?.emailVerified ? "2" : "1";
+        },
       },
     },
     account: {
@@ -501,7 +702,14 @@ export function createAuth(options: CreateAuthOptions) {
       minPasswordLength: 12,
       maxPasswordLength: 256,
       revokeSessionsOnPasswordReset: true,
-      requireEmailVerification,
+      // Always: an account cannot sign in with its password until its address
+      // is proven, so whoever creates an account from a forwarded invitation
+      // never gets a session (or 2FA) on it (A9 review C).
+      requireEmailVerification: true,
+      // Invite-only: no session from sign-up, so an address that already has an
+      // account gets the same 200 as a new one (Better Auth's generic duplicate
+      // response). The verification link signs the new user in.
+      autoSignIn: allowPublicSignUp,
       sendResetPassword: async ({ user, url, token }, request) => {
         const rewrittenUrl = await rewriteAuthUrlToPlatformOrigin(
           url,
@@ -529,9 +737,17 @@ export function createAuth(options: CreateAuthOptions) {
       },
     },
     emailVerification: {
+      expiresIn: EMAIL_VERIFICATION_TTL_SECONDS,
       sendOnSignUp: true,
       sendOnSignIn: false,
       autoSignInAfterVerification: true,
+      // Anyone holding a forwarded invitation link can create the account for
+      // the invited address. If the mailbox owner verifies it from a browser
+      // that neither created it (sign-up proof cookie) nor is signed in to it,
+      // whoever created it loses the password and sessions.
+      beforeEmailVerification: async (user, request) => {
+        await verification.context!.revokeUnprovenAccess(user, request);
+      },
       sendVerificationEmail: async ({ user, url, token }, request) => {
         const rewrittenUrl = await rewriteAuthUrlToPlatformOrigin(
           url,
@@ -558,23 +774,117 @@ export function createAuth(options: CreateAuthOptions) {
         });
       },
     },
+    // Library errors (social callback, bad links) land in the app, whose root
+    // page sends link errors to /auth/link-expired and the rest to /sign-in.
+    onAPIError: {
+      errorURL: `${appURL.replace(/\/+$/, "")}/`,
+    },
+    hooks: {
+      // Account fields a user may set themselves (A9). `/update-user` keeps the
+      // name only: an avatar URL would load from any host in teammates'
+      // browsers, and the web app has no avatar upload, so a non-null `image`
+      // is refused. Email and the flags are never input (library and
+      // `input: false`).
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/update-user" && ctx.path !== "/sign-up/email") return;
+        const body = (ctx.body ?? {}) as Record<string, unknown>;
+        if (ctx.path === "/sign-up/email") {
+          // Sign-up is bound to one invitation: its id and the address it was
+          // sent to (A9). Checked here as well as in the API's gate, so it holds
+          // however the request reached the library. Missing, unknown,
+          // mismatched, expired, cancelled and accepted all get this answer.
+          const invitationId = body.invitationId;
+          delete body.invitationId;
+          if (!allowPublicSignUp) {
+            const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+            const open =
+              typeof invitationId === "string" &&
+              invitationId.length > 0 &&
+              invitationId.length <= 128 &&
+              email.length > 0 &&
+              (await isInvitationOpenForEmail(db, invitationId, email));
+            if (!open) {
+              throw new APIError("FORBIDDEN", { code: "INVITE_REQUIRED", message: INVITE_REQUIRED_MESSAGE });
+            }
+          }
+        }
+        if (body.image !== undefined && body.image !== null) {
+          throw new APIError("BAD_REQUEST", { code: "IMAGE_NOT_ALLOWED", message: "Profile images cannot be set." });
+        }
+        if ((ctx.path === "/sign-up/email" || body.name !== undefined) && !isAcceptableDisplayName(body.name)) {
+          throw new APIError("BAD_REQUEST", {
+            code: "INVALID_NAME",
+            message: "Use a name of 1 to 100 characters without links or special characters.",
+          });
+        }
+      }),
+      after: createAuthMiddleware(async (ctx) => {
+        const setProof = (value: string, maxAge: number) =>
+          ctx.setCookie(SIGN_UP_PROOF_COOKIE, value, {
+            httpOnly: true,
+            sameSite: "lax",
+            secure: useSecureCookies,
+            path: "/",
+            maxAge,
+          });
+
+        if (ctx.path === "/sign-up/email") {
+          const returned = ctx.context.returned as { user?: { id?: unknown; email?: unknown } } | undefined;
+          const user = returned && !(returned instanceof Error) ? returned.user : undefined;
+          if (typeof user?.id !== "string" || typeof user.email !== "string") return;
+          // Also for the synthetic user of a duplicate or uninvited sign-up, so
+          // every answer matches; that id belongs to no account.
+          setProof(signUpProofValue(secret, user.id, user.email), EMAIL_VERIFICATION_TTL_SECONDS);
+          return;
+        }
+
+        const cookieHeader = ctx.headers?.get("cookie") ?? null;
+        const proofs = readSignUpProofs(cookieHeader);
+        if (proofs.length === 0) return;
+
+        if (ctx.path === "/send-verification-email") {
+          // A new link from the browser that created the account: the proof
+          // lives as long as the new link. Without a valid proof nothing changes.
+          const email = (ctx.body as { email?: unknown } | undefined)?.email;
+          if (typeof email !== "string") return;
+          const valid = proofs.find((proof) => hasSignUpProof(secret, proof.userId, email, cookieHeader));
+          if (valid) setProof(signUpProofValue(secret, valid.userId, email), EMAIL_VERIFICATION_TTL_SECONDS);
+          return;
+        }
+
+        if (ctx.path === "/magic-link/verify" || ctx.path === "/sign-in/email-otp") {
+          // These also verify the address (a link or a code from the inbox), and
+          // nothing else clears the proof afterwards, so clear it here once an
+          // account it names is verified.
+          const named = [...new Set(proofs.map((proof) => proof.userId))];
+          const verified = await globalRepo
+            .select({ id: users.id })
+            .from(users)
+            .where(and(inArray(users.id, named), eq(users.emailVerified, true)))
+            .limit(1);
+          if (verified.length > 0) setProof("", 0);
+          return;
+        }
+
+        if (ctx.path === "/verify-email" || ctx.path === "/email-otp/verify-email") {
+          // Done with once an account any of them names is verified, by the
+          // link or by a code.
+          const named = [...new Set(proofs.map((proof) => proof.userId))];
+          const verified = await globalRepo
+            .select({ id: users.id })
+            .from(users)
+            .where(and(inArray(users.id, named), eq(users.emailVerified, true)))
+            .limit(1);
+          if (verified.length > 0) setProof("", 0);
+        }
+      }),
+    },
     trustedOrigins: async (request) =>
       resolveTrustedOrigins(request, trustedOriginDeps),
+    // Off: the API's limiter (apps/api `auth-rate-limit.ts`) covers every auth
+    // path, per IP and per email, with one 429 shape (A9).
     rateLimit: {
-      enabled: options.rateLimitEnabled ?? isProd,
-      storage: secondaryStorage ? "secondary-storage" : "memory",
-      window: 10,
-      max: 100,
-      customRules: {
-        "/sign-in/email": { window: 60, max: 10 },
-        "/sign-up/email": { window: 60, max: 5 },
-        "/sign-in/magic-link": { window: 60, max: 5 },
-        "/email-otp/send-verification-otp": { window: 60, max: 5 },
-        "/sign-in/email-otp": { window: 60, max: 10 },
-        "/request-password-reset": { window: 60, max: 5 },
-        "/two-factor/verify-totp": { window: 60, max: 5 },
-        "/two-factor/verify-backup-code": { window: 60, max: 5 },
-      },
+      enabled: false,
     },
     advanced: {
       useSecureCookies,
@@ -636,16 +946,19 @@ export function createAuth(options: CreateAuthOptions) {
                 type: "string",
                 required: false,
                 defaultValue: "active",
+                input: false,
               },
               setupFeeStatus: {
                 type: "string",
                 required: false,
                 defaultValue: "pending",
+                input: false,
               },
               payoutsEnabled: {
                 type: "boolean",
                 required: false,
                 defaultValue: false,
+                input: false,
               },
             },
           },
@@ -659,10 +972,12 @@ export function createAuth(options: CreateAuthOptions) {
                 type: "string",
                 required: false,
                 defaultValue: "in_house",
+                input: false,
               },
               clientId: {
                 type: "string",
                 required: false,
+                input: false,
               },
             },
           },
@@ -676,14 +991,17 @@ export function createAuth(options: CreateAuthOptions) {
                 type: "string",
                 required: false,
                 defaultValue: "in_house",
+                input: false,
               },
               clientId: {
                 type: "string",
                 required: false,
+                input: false,
               },
               projectIds: {
                 type: "string[]",
                 required: false,
+                input: false,
               },
             },
           },
@@ -708,7 +1026,8 @@ export function createAuth(options: CreateAuthOptions) {
             user,
             organization: org,
           }) => {
-            const [invRow] = await db
+            const repo = createRepository(db).systemScope(org.id, "accept invitation");
+            const [invRow] = await repo
               .select({
                 employmentType: invitations.employmentType,
                 clientId: invitations.clientId,
@@ -719,7 +1038,7 @@ export function createAuth(options: CreateAuthOptions) {
               .limit(1);
 
             if (invRow) {
-              await db
+              await repo
                 .update(workspaceMembers)
                 .set({
                   employmentType: invRow.employmentType,
@@ -733,7 +1052,7 @@ export function createAuth(options: CreateAuthOptions) {
                 invRow.projectIds.length > 0
               ) {
                 for (const projectId of invRow.projectIds) {
-                  await db
+                  await repo
                     .insert(clientProjectAccess)
                     .values({
                       id: generateId(),
@@ -840,10 +1159,14 @@ export function createAuth(options: CreateAuthOptions) {
       }),
       magicLink({
         disableSignUp: true,
+        // ARCHITECTURE and the link-expired page: single use, 15 minutes.
+        // Only a hash of the token is kept.
+        expiresIn: 15 * 60,
+        storeToken: "hashed",
         sendMagicLink: async ({ email, url, token }, ctx) => {
           const normalized = email.trim().toLowerCase();
           if (!allowPublicSignUp) {
-            const [existingUser] = await db
+            const [existingUser] = await globalRepo
               .select({ id: users.id })
               .from(users)
               .where(and(eq(users.email, normalized), isNull(users.deletedAt)))
@@ -868,11 +1191,14 @@ export function createAuth(options: CreateAuthOptions) {
       }),
       emailOTP({
         disableSignUp: true,
-        storeOTP: "encrypted",
+        // ARCHITECTURE: 6 digits, 10 minutes, 5 attempts. Only a hash is kept.
+        expiresIn: 10 * 60,
+        allowedAttempts: 5,
+        storeOTP: "hashed",
         sendVerificationOTP: async ({ email, otp, type }) => {
           const normalized = email.trim().toLowerCase();
           if (!allowPublicSignUp) {
-            const [existingUser] = await db
+            const [existingUser] = await globalRepo
               .select({ id: users.id })
               .from(users)
               .where(and(eq(users.email, normalized), isNull(users.deletedAt)))
@@ -974,6 +1300,32 @@ export function createAuth(options: CreateAuthOptions) {
       },
     },
   });
+
+  verification.context = {
+    async revokeUnprovenAccess(user, request) {
+      const userId = user.id;
+      if (request && hasSignUpProof(secret, userId, user.email, request.headers.get("cookie"))) return;
+      const current = request
+        ? await auth.api.getSession({
+            headers: request.headers,
+            query: { disableCookieCache: true },
+          })
+        : null;
+      if (current?.user.id === userId) return;
+
+      const { internalAdapter } = await auth.$context;
+      for (const account of await internalAdapter.findAccounts(userId)) {
+        await internalAdapter.deleteAccount(account.id);
+      }
+      await internalAdapter.deleteUserSessions(userId);
+      // And any second factor set up before the address was proven: it would
+      // lock the owner out, or let its creator back in.
+      await globalRepo.delete(twoFactorTable).where(eq(twoFactorTable.userId, userId));
+      await globalRepo.update(users).set({ twoFactorEnabled: false }).where(eq(users.id, userId));
+    },
+  };
+
+  return auth;
 }
 
 export type AppAuth = ReturnType<typeof createAuth>;

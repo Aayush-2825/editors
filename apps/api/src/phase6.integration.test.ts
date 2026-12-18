@@ -11,33 +11,25 @@ import {
   users,
   workspaceMembers,
   workspaces,
-} from "@repo/db";
+  testDatabaseUrls,
+} from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
 
-function extractCookies(setCookieHeader: string | string[] | undefined): string {
-  if (!setCookieHeader) return "";
-  const list = Array.isArray(setCookieHeader)
-    ? setCookieHeader
-    : [setCookieHeader];
-  return list
-    .map((c) => c.split(";")[0]?.trim() ?? "")
-    .filter(Boolean)
-    .join("; ");
-}
 
 describe("apps/api Phase 6 + Auth Handoff + Discord Chat RBAC integration tests", () => {
   const databaseUrl =
-    process.env.DATABASE_URL ??
-    "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
+    testDatabaseUrls().runtime;
   const redisUrl = process.env.REDIS_URL ?? "redis://localhost:6379";
 
   const dbHandle = createDb(databaseUrl);
   const redis = createRedisClient(redisUrl);
   const runTag = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
   const workspaceId = `ws-p6-${runTag}`;
+  const mailbox = createMailbox();
   const workspaceSlug = `p6-studio-${runTag}`;
   const clientId = `client-p6-${runTag}`;
 
@@ -72,7 +64,7 @@ describe("apps/api Phase 6 + Auth Handoff + Discord Chat RBAC integration tests"
       baseURL: "http://localhost:4000",
       appURL: "http://localhost:3000",
       rootDomain: "localhost",
-      sendEmail: async () => undefined,
+      sendEmail: mailbox.send,
     });
 
     app = await buildApiServer({
@@ -123,13 +115,16 @@ describe("apps/api Phase 6 + Auth Handoff + Discord Chat RBAC integration tests"
         expiresAt: new Date(Date.now() + 3600_000),
       });
 
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/auth/sign-up/email",
-        headers: { host: `${workspaceSlug}.localhost:4000` },
-        payload: { email, password, name, invitationId: invId },
-      });
-      const cookies = extractCookies(res.headers["set-cookie"]);
+      const cookies = (
+        await signUpInvited(app, dbHandle.db, mailbox, {
+          email,
+          password,
+          name,
+          invitationId: invId,
+          workspaceId,
+          headers: { host: `${workspaceSlug}.localhost:4000` },
+        })
+      ).cookie;
       const [u] = await dbHandle.db
         .select({ id: users.id })
         .from(users)
@@ -196,6 +191,24 @@ describe("apps/api Phase 6 + Auth Handoff + Discord Chat RBAC integration tests"
       headers: { host: `${workspaceSlug}.localhost:4000` },
     });
     expect(replayRes.statusCode).toBe(401);
+  });
+
+  it("a handoff token consumed twice at once signs in only once", async () => {
+    const handoffRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/handoff",
+      headers: { host: "localhost:4000", cookie: editorCookies },
+      payload: { targetSlug: workspaceSlug, redirectPath: "/" },
+    });
+    const { token } = handoffRes.json() as { token: string };
+    const consume = () =>
+      app.inject({
+        method: "GET",
+        url: `/api/v1/auth/handoff/consume?token=${encodeURIComponent(token)}`,
+        headers: { host: `${workspaceSlug}.localhost:4000` },
+      });
+    const results = await Promise.all([consume(), consume(), consume()]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([302, 401, 401]);
   });
 
   it("enforces Discord-like chat RBAC across channels, reactions, edits, deletes, and pins", async () => {
@@ -373,6 +386,25 @@ describe("apps/api Phase 6 + Auth Handoff + Discord Chat RBAC integration tests"
     expect(conv2.statusCode).toBe(200);
     expect((conv2.json() as { project: { id: string } }).project.id).toBe(proj1.project.id);
 
+    // A8: the script itself is the idempotency record, so a retry with another key
+    // returns the same project instead of making a second one.
+    const convert = (key: string) =>
+      app.inject({
+        method: "POST",
+        url: `/api/v1/workspace/scripts/${scriptId}/convert-to-project`,
+        headers: { host: `${workspaceSlug}.localhost:4000`, cookie: ownerCookies },
+        payload: { idempotencyKey: key, sectionTitles: ["Intro Hook", "Main Story"] },
+      });
+    const conv3 = await convert(`idem-other-${runTag}`);
+    expect(conv3.statusCode).toBe(200);
+    expect(conv3.json()).toMatchObject({ project: { id: proj1.project.id }, tasksCreated: 2 });
+
+    // Once its project is gone the script converts again; two converts at once make one project.
     await dbHandle.db.delete(projects).where(eq(projects.id, proj1.project.id));
+    const raced = await Promise.all([convert(`idem-race-a-${runTag}`), convert(`idem-race-b-${runTag}`)]);
+    expect(raced.map((res) => res.statusCode).sort()).toEqual([200, 201]);
+    const racedIds = raced.map((res) => (res.json() as { project: { id: string } }).project.id);
+    expect(racedIds[0]).toBe(racedIds[1]);
+    await dbHandle.db.delete(projects).where(eq(projects.id, racedIds[0]!));
   });
 });

@@ -7,6 +7,8 @@ export interface SendMailInput {
   subject: string;
   html: string;
   text: string;
+  /** Sent as the Message-ID header, so a repeat send is recognisable (`email_deliveries.id`). */
+  messageId?: string;
 }
 
 export interface MailTransport {
@@ -44,6 +46,7 @@ export function createSmtpTransport(
         subject: input.subject,
         html: input.html,
         text: input.text,
+        ...(input.messageId ? { messageId: `<${input.messageId}@codec.local>` } : {}),
       });
       return { messageId: info.messageId };
     },

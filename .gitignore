@@ -22,9 +22,9 @@ next-env.d.ts
 *.p12
 
 # Local uploads / object-storage mirrors
-uploads/
-storage/
-local-storage/
+/uploads/
+/storage/
+/local-storage/
 
 # Python
 __pycache__/
@@ -33,9 +33,15 @@ __pycache__/
 # Local design-tool artifacts
 .impeccable/
 
+# User-provided PRD text dump
+prd_text.txt
+
 # Logs & OS
 *.log
 npm-debug.log*
 pnpm-debug.log*
 .DS_Store
 Thumbs.db
+
+# Browser acceptance artifacts
+apps/web/e2e/artifacts/

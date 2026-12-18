@@ -1,14 +1,20 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { isLinkErrorCode } from "./lib/auth-errors";
 import { buildControlPlaneOrigin, resolveHostContext } from "./lib/tenant";
 
 const HEALTH_PATH = "/api/health";
 const PUBLIC_PREFIXES = [
   "/sign-in",
+  "/auth/link-expired",
   "/accept-invite",
   "/forgot-password",
   "/reset-password",
   "/verify-email",
   "/share",
+  "/request-access",
+  "/terms",
+  "/privacy",
+  "/contact",
   "/api",
   "/_next",
   "/favicon.ico",
@@ -41,8 +47,29 @@ export function proxy(request: NextRequest) {
     : request.nextUrl.origin;
   const context = resolveHostContext(hostHeader);
 
+  // Never let Better Auth or OAuth error callbacks land on the marketing site or home route.
+  if (pathname === "/") {
+    const authError = request.nextUrl.searchParams.get("error");
+    if (authError) {
+      const destPath = isLinkErrorCode(authError)
+        ? "/auth/link-expired"
+        : "/sign-in";
+      const target = new URL(destPath, currentOrigin);
+      target.searchParams.set("error", authError);
+      return new NextResponse(null, {
+        status: 307,
+        headers: {
+          Location: target.toString(),
+        },
+      });
+    }
+  }
+
   // Prevent tenant-scoped subdomains from accessing control-plane /admin routes directly.
-  if (context.mode === "tenant" && pathname.startsWith("/admin")) {
+  if (
+    context.mode === "tenant" &&
+    (pathname.startsWith("/admin") || pathname.startsWith("/request-access"))
+  ) {
     const controlOrigin = buildControlPlaneOrigin(currentOrigin);
     const target = new URL(`${pathname}${request.nextUrl.search}`, controlOrigin);
 

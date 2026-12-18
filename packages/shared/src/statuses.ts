@@ -6,9 +6,18 @@ export const DEFAULT_STORAGE_QUOTA_GB = 500;
 export const DEFAULT_STORAGE_QUOTA_BYTES = DEFAULT_STORAGE_QUOTA_GB * BYTES_PER_GB;
 export const DEFAULT_BURST_PERCENT = 10;
 
-export const WORKSPACE_STATUSES = ["active", "read_only", "suspended"] as const;
+/**
+ * Workspace billing states (ARCHITECTURE §7.1, §4.4). `past_due` stays writable;
+ * `read_only` applies the §5.7 allowlist; `suspended` blocks everything.
+ * Must equal `WORKSPACE_BILLING_STATES` in `@repo/domain` (alignment test there).
+ */
+export const WORKSPACE_STATUSES = ["active", "past_due", "read_only", "suspended"] as const;
 export type WorkspaceStatus = (typeof WORKSPACE_STATUSES)[number];
 export const workspaceStatusSchema = z.enum(WORKSPACE_STATUSES);
+
+/** Who locked a `read_only` workspace: the grace period, or a platform admin. */
+export const WORKSPACE_LOCK_SOURCES = ["overdue", "admin"] as const;
+export type WorkspaceLockSource = (typeof WORKSPACE_LOCK_SOURCES)[number];
 
 export const SETUP_FEE_STATUSES = ["pending", "paid", "waived"] as const;
 export type SetupFeeStatus = (typeof SETUP_FEE_STATUSES)[number];
@@ -33,10 +42,22 @@ export const CONSENT_TYPES = [
 export type ConsentType = (typeof CONSENT_TYPES)[number];
 export const consentTypeSchema = z.enum(CONSENT_TYPES);
 
+const WRITABLE_WORKSPACE_STATUSES: readonly WorkspaceStatus[] = ["active", "past_due"];
+const READABLE_WORKSPACE_STATUSES: readonly WorkspaceStatus[] = [
+  "active",
+  "past_due",
+  "read_only",
+];
+
+/** Writes are allowed (`active`, `past_due`). `read_only` allows only the §5.7 allowlist. */
 export function isWorkspaceWritable(status: WorkspaceStatus): boolean {
-  return status === "active";
+  return WRITABLE_WORKSPACE_STATUSES.includes(status);
 }
 
+/** Members can still read and play back (everything except `suspended`). */
 export function isWorkspaceReadable(status: WorkspaceStatus): boolean {
-  return status === "active" || status === "read_only";
+  return READABLE_WORKSPACE_STATUSES.includes(status);
 }
+
+/** `expectedRowVersion` on every state command (ARCHITECTURE §6.6). */
+export const expectedRowVersionSchema = z.number().int().min(0);

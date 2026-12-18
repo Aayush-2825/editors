@@ -4,23 +4,19 @@ import {
   getConfiguredAuthMethods,
   type AuthSocialProvidersConfig,
 } from "@repo/auth";
-import { createDb, sql } from "@repo/db";
+import { createDb, pingDatabase } from "@repo/db";
 import { createStorageClient } from "@repo/storage";
 import { buildApiServer } from "./app.js";
-import { loadApiEnv } from "./env.js";
+import { loadApiEnv, validateApiEnv } from "./env.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { createBullmqEmailQueue } from "./services/email-queue.js";
+import { createNotificationService } from "./services/notifications.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
 import { createBullmqVideoQueue } from "./services/video-queue.js";
 import { createWorkspaceSlugCache } from "./services/workspace-cache.js";
 
+validateApiEnv();
 const env = loadApiEnv();
-
-if (!env.betterAuthSecret || env.betterAuthSecret.length < 32) {
-  throw new Error(
-    "BETTER_AUTH_SECRET must be configured and at least 32 characters long.",
-  );
-}
 
 const domainConfig: DomainConfig = {
   nodeEnv: env.nodeEnv,
@@ -108,15 +104,33 @@ const app = await buildApiServer({
   db: dbHandle.db,
   auth,
   redis,
+  authRateLimit: env.authRateLimit,
+  trustProxy: env.trustProxy,
   domainConfig,
   workspaceCache,
   sendEmail: emailQueue.sendEmail,
   authMethods,
   storage,
   videoQueue,
+  notificationService: createNotificationService({
+    db: dbHandle.db,
+    redis,
+    enqueueEmail: async (job) => {
+      await emailQueue.sendNotificationEmail({
+        to: job.to,
+        recipientName: job.recipientName,
+        subject: job.subject,
+        body: job.body,
+        linkUrl: job.linkUrl,
+        notificationType: job.notificationType,
+        workspaceId: job.workspaceId,
+        userId: job.userId,
+      });
+    },
+  }),
   cookieSecret: env.betterAuthSecret,
   checkPostgres: async () => {
-    await dbHandle.db.execute(sql`SELECT 1`);
+    await pingDatabase(dbHandle.db);
   },
   checkRedis: async () => {
     const pong = await redis.ping();

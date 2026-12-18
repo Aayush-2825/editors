@@ -1,0 +1,180 @@
+/**
+ * The rule fixtures (`src/testing/fixtures.ts`) as real rows, so loaded
+ * contexts can be compared with hand-built ones. Workspace `ws-1` is the
+ * fixture world; `ws-2` is another tenant that must never show through.
+ */
+import {
+  clientProjectAccess,
+  clients,
+  comments,
+  createRepository,
+  deliverables,
+  guestIdentities,
+  payoutRequests,
+  projectMemberAssignments,
+  projects,
+  reviewRequestReviewers,
+  reviewRequests,
+  shareLinks,
+  tasks,
+  users,
+  versions,
+  workflowStatuses,
+  workspaceMembers,
+  workspaces,
+} from "@repo/db";
+import { createTestDatabase, type TestDatabase } from "@repo/db/testing";
+import type { MemberRole } from "../../src/actor.js";
+import { IDS, WS, world, type World } from "../../src/testing/fixtures.js";
+
+/** Tables with a UUID check need UUID ids (D18). */
+export const UUID = {
+  request: "00000000-0000-4000-8000-000000000001",
+  seatPm: "00000000-0000-4000-8000-000000000002",
+  seatOwner: "00000000-0000-4000-8000-000000000003",
+  guest: "00000000-0000-4000-8000-000000000004",
+} as const;
+
+const STAFF: [string, MemberRole, string][] = [
+  [IDS.owner, "agency_owner", "Olga"],
+  [IDS.pm, "project_manager", "Priya"],
+  [IDS.editor, "editor", "Ed"],
+  [IDS.otherEditor, "editor", "Tom"],
+  [IDS.scriptwriter, "scriptwriter", "Sam"],
+];
+
+/** `world()` with the ids the database accepts. */
+export function seededWorld(): World {
+  const w = world();
+  const request = w.requests[0]!;
+  request.id = UUID.request;
+  request.reviewers[0]!.id = UUID.seatPm;
+  request.reviewers[1]!.id = UUID.seatOwner;
+  w.members[0]!.id = `m-${IDS.editor}`;
+  return w;
+}
+
+export async function seedDatabase(label: string): Promise<TestDatabase> {
+  const database = await createTestDatabase(label);
+  const { db } = database.migrator;
+  const w = seededWorld();
+
+  await db.insert(workspaces).values([
+    { id: WS, name: "Starship Studio", slug: "starship" },
+    { id: "ws-2", name: "Other Studio", slug: "other" },
+  ]);
+  await db.insert(users).values(
+    [...STAFF.map(([id, , name]) => [id, name]), [IDS.client, "Carla"], ["u-admin", "Ada"], ["u-rival", "Rae"]].map(
+      ([id, name]) => ({ id: id!, name: name!, email: `${name!.toLowerCase()}@starship.test`, isPlatformAdmin: id === "u-admin" }),
+    ),
+  );
+  await db.insert(clients).values([
+    { id: "c-1", workspaceId: WS, name: "Nimbus Foods" },
+    { id: "c-2", workspaceId: WS, name: "Orbit Drinks" },
+  ]);
+  await db.insert(workspaceMembers).values([
+    ...STAFF.map(([userId, role]) => ({ id: `m-${userId}`, workspaceId: WS, userId, role })),
+    { id: `m-${IDS.client}`, workspaceId: WS, userId: IDS.client, role: "client_reviewer" as const, clientId: "c-1" },
+    { id: "m-rival", workspaceId: "ws-2", userId: "u-rival", role: "agency_owner" as const },
+  ]);
+
+  const repo = createRepository(db).systemScope(WS, "test fixtures");
+  await repo.insert(projects).values(w.projects.map((p) => ({ ...p, name: `Project ${p.id}` })));
+  await repo.insert(clientProjectAccess).values({ id: "g-1", clientId: "c-1", memberId: `m-${IDS.client}`, projectId: "p-1" });
+  await repo.insert(projectMemberAssignments).values(
+    [IDS.editor, IDS.scriptwriter].map((userId) => ({ id: `a-${userId}`, projectId: "p-1", memberId: `m-${userId}` })),
+  );
+  const categories = [...new Set(w.tasks.map((t) => t.category))];
+  await repo
+    .insert(workflowStatuses)
+    .values(categories.map((category) => ({ id: `st-${category}`, label: category, systemCategory: category })));
+  await repo.insert(tasks).values(
+    w.tasks.map((t) => ({
+      id: t.id,
+      projectId: t.projectId,
+      statusId: `st-${t.category}`,
+      assigneeId: t.assigneeId,
+      title: `Task ${t.id}`,
+    })),
+  );
+  await repo.insert(deliverables).values(
+    w.deliverables.map((d) => ({
+      id: d.id,
+      projectId: d.projectId,
+      taskId: d.taskId,
+      name: `Deliverable ${d.id}`,
+      createdById: d.createdById,
+      status: d.status,
+    })),
+  );
+  await repo.insert(versions).values(
+    w.versions.map((v) => ({
+      id: v.id,
+      deliverableId: v.deliverableId,
+      versionNumber: 1,
+      originalKey: `workspaces/${WS}/uploads/${v.id}/original`,
+      uploadedBy: v.uploadedBy,
+      processingStatus: v.processingStatus,
+      reviewStatus: v.reviewStatus,
+      isClientVisible: v.isClientVisible,
+      clientDownloadEnabled: v.clientDownloadEnabled,
+    })),
+  );
+  for (const request of w.requests) {
+    await repo.insert(reviewRequests).values({
+      id: request.id,
+      projectId: "p-1",
+      deliverableId: "d-1",
+      versionId: request.versionId,
+      stage: request.stage,
+      status: request.status,
+      statusBefore: "draft",
+      requestedBy: request.requestedBy,
+    });
+    await repo.insert(reviewRequestReviewers).values(request.reviewers.map((s) => ({ ...s, requestId: request.id })));
+  }
+  await repo.insert(comments).values(
+    w.comments.map((c) => ({
+      id: c.id,
+      versionId: c.versionId,
+      audience: c.audience,
+      authorUserId: c.authorUserId,
+      body: { type: "doc" },
+      plainText: `Note ${c.id}`,
+    })),
+  );
+  await repo.insert(shareLinks).values(
+    w.shareLinks.map((link) => ({ ...link, status: "active" as const, tokenHash: `hash-${link.id}` })),
+  );
+  await repo.insert(guestIdentities).values({
+    id: UUID.guest,
+    shareLinkId: "l-1",
+    email: IDS.guestEmail,
+    displayName: "Gina",
+    verifiedAt: new Date(),
+  });
+  await repo.insert(payoutRequests).values(
+    w.payouts.map((p) => ({
+      id: p.id,
+      editorUserId: p.requesterId,
+      status: p.status,
+      amountCents: 5000,
+      payoutMethod: "bank",
+      payoutDetails: "test",
+    })),
+  );
+
+  const rival = createRepository(db).systemScope("ws-2", "test fixtures");
+  await rival.insert(projects).values({ id: "p-rival", name: "Rival project" });
+  await rival.insert(deliverables).values({ id: "d-rival", projectId: "p-rival", name: "Rival cut" });
+  await rival.insert(versions).values({
+    id: "v-rival",
+    deliverableId: "d-rival",
+    versionNumber: 1,
+    originalKey: "workspaces/ws-2/uploads/v-rival/original",
+    uploadedBy: "u-rival",
+    isClientVisible: true,
+  });
+
+  return database;
+}

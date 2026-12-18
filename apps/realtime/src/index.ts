@@ -4,19 +4,26 @@ import {
   and,
   channels,
   canUserAccessChatChannel,
+  createRepository,
   createDb,
   eq,
+  inArray,
   projectMemberAssignments,
   scripts,
   workspaceMembers,
   workspaces,
 } from "@repo/db";
+import { findScriptWorkspace, findWorkspaceBySlug } from "@repo/db/lookups";
 import {
-  canAccessWorkspaceChat,
+  canConnectToWorkspaceRealtime,
   canEditScript,
   canViewScriptByVisibility,
+  CHAT_EVENTS_CHANNEL,
+  NOTIFICATIONS_CHANNEL,
   chatChannelEventSchema,
+  chatServerEventSchema,
   chatTypingEventSchema,
+  notificationServerEventSchema,
   type WorkspaceRole,
 } from "@repo/shared";
 import { Hocuspocus } from "@hocuspocus/server";
@@ -24,6 +31,10 @@ import { createAdapter } from "@socket.io/redis-adapter";
 import { Server, type Socket } from "socket.io";
 import { WebSocketServer } from "ws";
 import * as Y from "yjs";
+
+import { startAccessEviction } from "./access-eviction.js";
+import { canWriteWorkspaceRealtime } from "./realtime-policy.js";
+import { validateRealtimeEnv } from "./env.js";
 
 const port = Number(process.env.REALTIME_PORT ?? process.env.PORT ?? 4001);
 const host = process.env.HOST ?? "0.0.0.0";
@@ -42,6 +53,7 @@ export interface RealtimeSocketData {
   workspaceId: string;
   workspaceSlug: string;
   role: WorkspaceRole;
+  workspaceStatus: string;
 }
 
 export function createRealtimeServer(options?: {
@@ -52,26 +64,33 @@ export function createRealtimeServer(options?: {
   baseUrl?: string;
   rootDomain?: string;
 }) {
-  const databaseUrl =
-    options?.databaseUrl ??
-    process.env.DATABASE_URL ??
-    "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
-  const redisUrl =
-    options?.redisUrl ?? process.env.REDIS_URL ?? "redis://localhost:6379";
+  const effectiveEnv = {
+    ...process.env,
+    DATABASE_URL: options?.databaseUrl ?? process.env.DATABASE_URL,
+    REDIS_URL: options?.redisUrl ?? process.env.REDIS_URL,
+    BETTER_AUTH_SECRET: options?.authSecret ?? process.env.BETTER_AUTH_SECRET,
+    API_URL: options?.baseUrl ?? process.env.API_URL,
+    APP_URL: options?.appUrl ?? process.env.APP_URL,
+    ROOT_DOMAIN: options?.rootDomain ?? process.env.ROOT_DOMAIN,
+  };
+  validateRealtimeEnv(effectiveEnv);
+  const databaseUrl = effectiveEnv.DATABASE_URL!;
+  const redisUrl = effectiveEnv.REDIS_URL!;
 
   const dbHandle = createDb(databaseUrl);
+  const repository = createRepository(dbHandle.db);
   const pubClient = createRedisClient(redisUrl);
   const subClient = pubClient.duplicate();
+  const chatEventsClient = pubClient.duplicate();
+  const notificationEventsClient = pubClient.duplicate();
+  const accessEventsClient = pubClient.duplicate();
 
   const auth = createAuth({
     db: dbHandle.db,
-    secret:
-      options?.authSecret ??
-      process.env.BETTER_AUTH_SECRET ??
-      "dev-realtime-secret-0123456789abcdef",
-    baseURL: options?.baseUrl ?? process.env.API_URL ?? "http://localhost:4000",
-    appURL: options?.appUrl ?? process.env.APP_URL ?? "http://localhost:3000",
-    rootDomain: options?.rootDomain ?? process.env.ROOT_DOMAIN ?? "localhost",
+    secret: options?.authSecret ?? process.env.BETTER_AUTH_SECRET!,
+    baseURL: options?.baseUrl ?? process.env.API_URL!,
+    appURL: options?.appUrl ?? process.env.APP_URL!,
+    rootDomain: options?.rootDomain ?? process.env.ROOT_DOMAIN!,
     sendEmail: async () => undefined,
   });
 
@@ -96,6 +115,63 @@ export function createRealtimeServer(options?: {
 
   io.adapter(createAdapter(pubClient, subClient));
 
+  // Server-authoritative notification events published by the API.
+  void notificationEventsClient.subscribe(NOTIFICATIONS_CHANNEL);
+  notificationEventsClient.on("message", (channel, raw) => {
+    if (channel !== NOTIFICATIONS_CHANNEL) return;
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const parsed = notificationServerEventSchema.safeParse(parsedJson);
+    if (!parsed.success) return;
+    const event = parsed.data;
+    io.local
+      .to(`ws:${event.workspaceId}:user:${event.userId}`)
+      .emit("notification:new", event.notification);
+  });
+
+  // Access changes (§5.8): evict this node's sockets of a removed or re-roled member,
+  // or take them out of the chat rooms of a project they lost.
+  void startAccessEviction({
+    io,
+    subscriber: accessEventsClient,
+    channelIdsForProjects: async (workspaceId, projectIds) => {
+      if (projectIds.length === 0) return [];
+      const rows = await repository
+        .systemScope(workspaceId, "realtime access eviction")
+        .select({ id: channels.id })
+        .from(channels)
+        .where(inArray(channels.projectId, [...projectIds]));
+      return rows.map((row) => row.id);
+    },
+  }).catch((error: unknown) => {
+    console.error("[realtime] Could not subscribe to access changes:", error instanceof Error ? error.message : String(error));
+  });
+
+  // Server-authoritative chat events published by the API.
+  void chatEventsClient.subscribe(CHAT_EVENTS_CHANNEL);
+  chatEventsClient.on("message", (channel, raw) => {
+    if (channel !== CHAT_EVENTS_CHANNEL) return;
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const parsed = chatServerEventSchema.safeParse(parsedJson);
+    if (!parsed.success) return;
+    const event = parsed.data;
+    // Every realtime node consumes the API Redis event. Emit only to local
+    // sockets so the Redis adapter does not rebroadcast it from every node.
+    io.local.to(`ws:${event.workspaceId}:channel:${event.channelId}`).emit(
+      "chat:event",
+      event,
+    );
+  });
+
   io.use(async (socket, next) => {
     try {
       const cookieHeader = socket.handshake.headers.cookie ?? "";
@@ -116,37 +192,36 @@ export function createRealtimeServer(options?: {
         return next(new Error("UNAUTHORIZED"));
       }
 
-      const [ws] = await dbHandle.db
-        .select({ id: workspaces.id, slug: workspaces.slug, status: workspaces.status })
-        .from(workspaces)
-        .where(eq(workspaces.slug, slug.trim().toLowerCase()))
-        .limit(1);
+      const workspaceSlug = slug.trim().toLowerCase();
+      const ws = await findWorkspaceBySlug(dbHandle.db, workspaceSlug);
 
       if (!ws || ws.status === "suspended") {
         return next(new Error("WORKSPACE_UNAVAILABLE"));
       }
 
-      const [member] = await dbHandle.db
+      const repo = repository.systemScope(ws.workspaceId, "realtime handshake");
+      const [member] = await repo
         .select({ role: workspaceMembers.role })
         .from(workspaceMembers)
         .where(
           and(
-            eq(workspaceMembers.workspaceId, ws.id),
+            eq(workspaceMembers.workspaceId, ws.workspaceId),
             eq(workspaceMembers.userId, sessionResult.user.id),
           ),
         )
         .limit(1);
 
-      if (!member || !canAccessWorkspaceChat(member.role)) {
+      if (!member || !canConnectToWorkspaceRealtime(member.role)) {
         return next(new Error("FORBIDDEN"));
       }
 
       (socket.data as RealtimeSocketData) = {
         userId: sessionResult.user.id,
         userName: sessionResult.user.name,
-        workspaceId: ws.id,
-        workspaceSlug: ws.slug,
+        workspaceId: ws.workspaceId,
+        workspaceSlug,
         role: member.role,
+        workspaceStatus: ws.status,
       };
       return next();
     } catch (err) {
@@ -165,6 +240,7 @@ export function createRealtimeServer(options?: {
     const data = socket.data as RealtimeSocketData;
     const wsRoom = `ws:${data.workspaceId}`;
     void socket.join(wsRoom);
+    void socket.join(`${wsRoom}:user:${data.userId}`);
 
     let wsOnline = onlineByWorkspace.get(data.workspaceId);
     if (!wsOnline) {
@@ -184,9 +260,20 @@ export function createRealtimeServer(options?: {
       emitPresence(data.workspaceId);
     });
 
+    const repo = repository.scoped({ workspaceId: data.workspaceId });
+
+    const resolveWorkspaceStatus = async () => {
+      const [workspace] = await repo
+        .select({ status: workspaces.status })
+        .from(workspaces)
+        .where(eq(workspaces.id, data.workspaceId))
+        .limit(1);
+      return workspace?.status ?? "suspended";
+    };
+
     const resolveAccessibleChannel = async (channelId: unknown) => {
       if (typeof channelId !== "string") return null;
-      const [channel] = await dbHandle.db
+      const [channel] = await repo
         .select({
           id: channels.id,
           workspaceId: channels.workspaceId,
@@ -205,7 +292,7 @@ export function createRealtimeServer(options?: {
       if (
         !channel ||
         !(await canUserAccessChatChannel(
-          dbHandle.db,
+          repo,
           {
             userId: data.userId,
             role: data.role,
@@ -231,6 +318,7 @@ export function createRealtimeServer(options?: {
             return;
           }
           await socket.join(`${wsRoom}:channel:${channel.id}`);
+          socket.emit("channel:joined", { channelId: channel.id });
           acknowledge?.({ ok: true });
         } catch (error) {
           console.error("Could not authorize chat channel join.", error);
@@ -246,6 +334,10 @@ export function createRealtimeServer(options?: {
     });
 
     socket.on("chat:typing", async (payload: unknown) => {
+      if (!canWriteWorkspaceRealtime(await resolveWorkspaceStatus())) {
+        socket.emit("chat:error", { code: "FORBIDDEN", reason: "read_only" });
+        return;
+      }
       const parsed = chatTypingEventSchema.safeParse(payload);
       if (!parsed.success) {
         socket.emit("chat:error", { code: "INVALID_EVENT" });
@@ -271,6 +363,10 @@ export function createRealtimeServer(options?: {
     });
 
     socket.on("chat:refresh", async (payload: unknown) => {
+      if (!canWriteWorkspaceRealtime(await resolveWorkspaceStatus())) {
+        socket.emit("chat:error", { code: "FORBIDDEN", reason: "read_only" });
+        return;
+      }
       const parsed = chatChannelEventSchema.safeParse(payload);
       if (!parsed.success) {
         socket.emit("chat:error", { code: "INVALID_EVENT" });
@@ -292,6 +388,12 @@ export function createRealtimeServer(options?: {
   });
 
   // Phase 6: Hocuspocus /yjs collaborative scripting server
+  // A document is named by script alone, so its workspace is looked up first.
+  const scriptScope = async (scriptId: string) => {
+    const found = await findScriptWorkspace(dbHandle.db, scriptId);
+    return found ? repository.systemScope(found.workspaceId, "script collaboration") : null;
+  };
+
   const hocuspocus = new Hocuspocus({
     quiet: true,
     async onAuthenticate(ctx) {
@@ -304,16 +406,15 @@ export function createRealtimeServer(options?: {
       }
 
       const scriptId = ctx.documentName.replace(/^script:/, "");
-      const [script] = await dbHandle.db
-        .select()
-        .from(scripts)
-        .where(eq(scripts.id, scriptId))
-        .limit(1);
-      if (!script) {
+      const repo = await scriptScope(scriptId);
+      const [script] = repo
+        ? await repo.select().from(scripts).where(eq(scripts.id, scriptId)).limit(1)
+        : [];
+      if (!repo || !script) {
         throw new Error("SCRIPT_NOT_FOUND");
       }
 
-      const [ws] = await dbHandle.db
+      const [ws] = await repo
         .select({ status: workspaces.status })
         .from(workspaces)
         .where(eq(workspaces.id, script.workspaceId))
@@ -322,7 +423,7 @@ export function createRealtimeServer(options?: {
         throw new Error("WORKSPACE_UNAVAILABLE");
       }
 
-      const [member] = await dbHandle.db
+      const [member] = await repo
         .select({ id: workspaceMembers.id, role: workspaceMembers.role })
         .from(workspaceMembers)
         .where(
@@ -338,7 +439,7 @@ export function createRealtimeServer(options?: {
 
       let isAssignedToProject = false;
       if (script.projectId) {
-        const [assign] = await dbHandle.db
+        const [assign] = await repo
           .select({ id: projectMemberAssignments.id })
           .from(projectMemberAssignments)
           .where(
@@ -354,7 +455,6 @@ export function createRealtimeServer(options?: {
       if (
         !canViewScriptByVisibility({
           role: member.role,
-          isPlatformAdmin: Boolean(sessionResult.user.isPlatformAdmin),
           userId: sessionResult.user.id,
           visibility: script.visibility,
           createdByUserId: script.createdByUserId,
@@ -367,7 +467,7 @@ export function createRealtimeServer(options?: {
 
       if (
         ws.status === "read_only" ||
-        !canEditScript(member.role, Boolean(sessionResult.user.isPlatformAdmin))
+        !canEditScript(member.role)
       ) {
         ctx.connectionConfig.readOnly = true;
       }
@@ -380,7 +480,9 @@ export function createRealtimeServer(options?: {
     },
     async onLoadDocument(ctx) {
       const scriptId = ctx.documentName.replace(/^script:/, "");
-      const [script] = await dbHandle.db
+      const repo = await scriptScope(scriptId);
+      if (!repo) return;
+      const [script] = await repo
         .select({ yjsState: scripts.yjsState })
         .from(scripts)
         .where(eq(scripts.id, scriptId))
@@ -395,7 +497,9 @@ export function createRealtimeServer(options?: {
       const encoded = Buffer.from(Y.encodeStateAsUpdate(ctx.document)).toString(
         "base64",
       );
-      await dbHandle.db
+      const repo = await scriptScope(scriptId);
+      if (!repo) return;
+      await repo
         .update(scripts)
         .set({ yjsState: encoded, updatedAt: new Date() })
         .where(eq(scripts.id, scriptId));
@@ -431,7 +535,10 @@ export function createRealtimeServer(options?: {
     await io.close();
     await pubClient.quit().catch(() => undefined);
     await subClient.quit().catch(() => undefined);
-    await dbHandle.pool.end().catch(() => undefined);
+    await chatEventsClient.quit().catch(() => undefined);
+    await notificationEventsClient.quit().catch(() => undefined);
+    await accessEventsClient.quit().catch(() => undefined);
+    await dbHandle.close().catch(() => undefined);
   }
 
   return { httpServer, io, close };

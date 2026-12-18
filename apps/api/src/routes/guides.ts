@@ -1,8 +1,4 @@
-import {
-  requireActiveWritableWorkspace,
-  requireWorkspaceMember,
-  type AppAuth,
-} from "@repo/auth";
+import type { AppAuth } from "@repo/auth";
 import {
   and,
   desc,
@@ -13,20 +9,14 @@ import {
   type Database,
 } from "@repo/db";
 import {
-  canAuthorGuides,
   createGuideSchema,
-  INTERNAL_TENANT_ROLES,
   updateGuideSchema,
-  type WorkspaceRole,
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
-import {
-  requireAuthenticatedActor,
-  resolveVerifiedTenantContext,
-} from "../middleware/auth-tenant.js";
+import { requireWorkspaceAuthz } from "../middleware/authz.js";
 
 export interface GuideRoutesDeps {
   db: Database;
@@ -34,36 +24,24 @@ export interface GuideRoutesDeps {
   domainConfig: DomainConfig;
 }
 
-const GUIDE_ROLES: readonly WorkspaceRole[] = [
-  "platform_admin",
-  ...INTERNAL_TENANT_ROLES,
-];
-
 export function createGuideRoutes(deps: GuideRoutesDeps): FastifyPluginAsyncZod {
   return async (app) => {
     app.get("/api/v1/workspace/guides", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      requireWorkspaceMember(ctx, GUIDE_ROLES);
+      const { repo, workspaceId, userId, _perm } = await requireWorkspaceAuthz(deps, request, "view_studio");
 
       const [guides, reads] = await Promise.all([
-        deps.db
+        repo
           .select()
           .from(studioGuides)
-          .where(eq(studioGuides.workspaceId, ctx.workspaceId))
+          .where(eq(studioGuides.workspaceId, workspaceId))
           .orderBy(desc(studioGuides.updatedAt)),
-        deps.db
+        repo
           .select({ guideId: guideReads.guideId })
           .from(guideReads)
           .where(
             and(
-              eq(guideReads.workspaceId, ctx.workspaceId),
-              eq(guideReads.userId, actor.userId),
+              eq(guideReads.workspaceId, workspaceId),
+              eq(guideReads.userId, userId),
             ),
           ),
       ]);
@@ -76,6 +54,7 @@ export function createGuideRoutes(deps: GuideRoutesDeps): FastifyPluginAsyncZod 
       return {
         guides: guides.map((g) => ({ ...g, isRead: readSet.has(g.id) })),
         unreadRequiredCount,
+        _perm,
       };
     });
 
@@ -87,32 +66,18 @@ export function createGuideRoutes(deps: GuideRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request, reply) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireActiveWritableWorkspace(ctx, GUIDE_ROLES);
-        if (!canAuthorGuides(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(
-            403,
-            "FORBIDDEN",
-            "Only owners and project managers can author studio guides.",
-          );
-        }
-
-        const [created] = await deps.db
+        const { repo, workspaceId, userId } = await requireWorkspaceAuthz(deps, request, "manage_guides");
+        
+        const [created] = await repo
           .insert(studioGuides)
           .values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
+            workspaceId,
             title: request.body.title,
             category: request.body.category,
             isRequired: request.body.isRequired,
             bodyMarkdown: request.body.bodyMarkdown,
-            authorUserId: actor.userId,
+            authorUserId: userId,
           })
           .returning();
 
@@ -129,19 +94,9 @@ export function createGuideRoutes(deps: GuideRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireActiveWritableWorkspace(ctx, GUIDE_ROLES);
-        if (!canAuthorGuides(ctx.role, ctx.isPlatformAdmin)) {
-          throw new ApiHttpError(403, "FORBIDDEN", "Cannot edit studio guides.");
-        }
-
-        const [updated] = await deps.db
+        const { repo, workspaceId } = await requireWorkspaceAuthz(deps, request, "manage_guides");
+        
+        const [updated] = await repo
           .update(studioGuides)
           .set({
             ...(request.body.title !== undefined ? { title: request.body.title } : {}),
@@ -159,7 +114,7 @@ export function createGuideRoutes(deps: GuideRoutesDeps): FastifyPluginAsyncZod 
           .where(
             and(
               eq(studioGuides.id, request.params.guideId),
-              eq(studioGuides.workspaceId, ctx.workspaceId),
+              eq(studioGuides.workspaceId, workspaceId),
             ),
           )
           .returning();
@@ -179,32 +134,34 @@ export function createGuideRoutes(deps: GuideRoutesDeps): FastifyPluginAsyncZod 
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireWorkspaceMember(ctx, GUIDE_ROLES);
+        const { repo, workspaceId, userId } = await requireWorkspaceAuthz(deps, request, "view_studio");
 
-        const [existing] = await deps.db
+        const [guide] = await repo
+          .select({ id: studioGuides.id })
+          .from(studioGuides)
+          .where(eq(studioGuides.id, request.params.guideId))
+          .limit(1);
+        if (!guide) {
+          throw new ApiHttpError(404, "GUIDE_NOT_FOUND", "Guide not found.");
+        }
+
+        const [existing] = await repo
           .select({ id: guideReads.id })
           .from(guideReads)
           .where(
             and(
               eq(guideReads.guideId, request.params.guideId),
-              eq(guideReads.userId, actor.userId),
+              eq(guideReads.userId, userId),
             ),
           )
           .limit(1);
 
         if (!existing) {
-          await deps.db.insert(guideReads).values({
+          await repo.insert(guideReads).values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
+            workspaceId,
             guideId: request.params.guideId,
-            userId: actor.userId,
+            userId: userId,
           });
         }
         return { ok: true };

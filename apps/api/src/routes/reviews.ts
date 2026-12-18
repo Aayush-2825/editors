@@ -1,0 +1,199 @@
+/**
+ * Review requests (ARCHITECTURE §4.2, F3, F5): request, decide, cancel, amend.
+ * Each route authorizes, then runs one command in one transaction. Members get
+ * the staff projection; clients and guests get only their version's status.
+ */
+import type { AppAuth } from "@repo/auth";
+import { actorUserId, authorize, deny, isManager } from "@repo/authz";
+import type { Database } from "@repo/db";
+import {
+  amendReviewersSchema,
+  cancelReviewRequestSchema,
+  createReviewRequestSchema,
+  decideReviewRequestSchema,
+  type ReviewDecisionValue,
+} from "@repo/shared";
+import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import { z } from "zod";
+import { reviews } from "../commands/reviews.js";
+import type { DomainConfig } from "../lib/domain.js";
+import { idempotently } from "../lib/idempotency.js";
+import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
+import {
+  assertAllowed,
+  AuthzDeniedError,
+  requireRequestAuthz,
+  type RequestAuthz,
+} from "../middleware/authz.js";
+
+export interface ReviewRoutesDeps {
+  db: Database;
+  auth: Pick<AppAuth, "api">;
+  domainConfig: DomainConfig;
+}
+
+/**
+ * Before the idempotency claim: may this caller see the request, and is their
+ * role one that ever decides? `view` first (404 for what they cannot see).
+ */
+export async function authorizeDecisionAccess(authz: RequestAuthz, requestId: string) {
+  const policy = await authz.load({ requestIds: [requestId] });
+  authz.assert(policy, { kind: "review_request", id: requestId }, "view");
+  const { actor } = authz;
+  // Editors and scriptwriters never decide, open or closed (§5.5 #2).
+  if (actor.kind === "member" && !isManager(actor)) throw new AuthzDeniedError(deny("role"));
+  return policy;
+}
+
+/**
+ * Inside the claim, so that a retry of a decision that closed its own request
+ * replays instead of answering REQUEST_CLOSED: a closed or replaced request
+ * (409), then the version's decide rules (§5.5, D10).
+ */
+export function assertDecidable(
+  authz: RequestAuthz,
+  policy: Awaited<ReturnType<typeof authorizeDecisionAccess>>,
+  requestId: string,
+  decision: ReviewDecisionValue,
+) {
+  const fact = policy.reviewRequests.get(requestId)!;
+  // A stale tab names an older request of the same version: it is closed, whatever is open now.
+  if (fact.status !== "open" || policy.openRequestByVersion.get(fact.versionId)?.id !== requestId) {
+    throw new AuthzDeniedError(deny("state", "REQUEST_CLOSED"));
+  }
+  authz.assert(policy, { kind: "version", id: fact.versionId }, decision === "approve" ? "approve" : "request_changes");
+}
+
+type ClientReviewStatus = "awaiting_review" | "changes_requested" | "approved";
+
+/** What a client or guest sees of the version after a decision: no seats, no internal state. */
+export function externalStatus(requestStatus: string, versionStatus: string): ClientReviewStatus {
+  if (versionStatus === "approved") return "approved";
+  if (requestStatus === "changes_requested") return "changes_requested";
+  return "awaiting_review";
+}
+
+export function createReviewRoutes(deps: ReviewRoutesDeps): FastifyPluginAsyncZod {
+  return async (app) => {
+    app.post(
+      "/api/v1/workspace/videos/versions/:versionId/review-requests",
+      {
+        schema: {
+          params: z.object({ versionId: z.string().min(1) }),
+          body: createReviewRequestSchema,
+        },
+      },
+      async (request, reply) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo, actor } = authz;
+        const ref = { kind: "version", id: request.params.versionId } as const;
+        const policy = await authz.load({ versionIds: [ref.id] });
+        const decision = authorize(
+          policy,
+          ref,
+          request.body.stage === "internal" ? "request_review_internal" : "request_review_client",
+        );
+        // A version in the wrong state goes on to the command, which checks the
+        // caller's copy first and answers with the current row (§6.6).
+        if (!decision.allow && decision.reason !== "state") assertAllowed(decision);
+
+        return idempotently(repo, request, reply, actorUserId(actor)!, (complete) =>
+          reviews.requestReview(repo, {
+            versionId: ref.id,
+            body: request.body,
+            actor,
+            workspaceStatus: policy.workspace.status,
+            audit: { actorUserId: actorUserId(actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+            complete,
+          }),
+        );
+      },
+    );
+
+    app.post(
+      "/api/v1/workspace/review-requests/:requestId/decisions",
+      {
+        schema: {
+          params: z.object({ requestId: z.string().min(1) }),
+          body: decideReviewRequestSchema,
+        },
+      },
+      async (request, reply) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo, actor } = authz;
+        const policy = await authorizeDecisionAccess(authz, request.params.requestId);
+        const staff = actor.kind === "member";
+        const project = (full: Awaited<ReturnType<typeof reviews.decide>>): object =>
+          staff
+            ? full
+            : { version: { id: full.version.id, reviewStatus: externalStatus(full.reviewRequest.status, full.version.reviewStatus) } };
+
+        return idempotently(repo, request, reply, actorUserId(actor)!, async (complete) => {
+          assertDecidable(authz, policy, request.params.requestId, request.body.decision);
+          const full = await reviews.decide(repo, {
+            requestId: request.params.requestId,
+            decision: request.body.decision,
+            reason: request.body.reason,
+            expectedRowVersion: request.body.expectedRowVersion,
+            actor,
+            workspaceStatus: policy.workspace.status,
+            audit: { actorUserId: actorUserId(actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+            complete: (tx, body) => complete(tx, project(body as Awaited<ReturnType<typeof reviews.decide>>)),
+          });
+          return project(full);
+        });
+      },
+    );
+
+    app.post(
+      "/api/v1/workspace/review-requests/:requestId/cancel",
+      {
+        schema: {
+          params: z.object({ requestId: z.string().min(1) }),
+          body: cancelReviewRequestSchema,
+        },
+      },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo, actor } = authz;
+        const ref = { kind: "review_request", id: request.params.requestId } as const;
+        const policy = await authz.load({ requestIds: [ref.id] });
+        const decision = authorize(policy, ref, "cancel_request");
+        if (!decision.allow && decision.reason !== "state") assertAllowed(decision);
+        return reviews.cancel(repo, {
+          requestId: ref.id,
+          expectedRowVersion: request.body.expectedRowVersion,
+          reason: request.body.reason,
+          actor,
+          workspaceStatus: policy.workspace.status,
+          audit: { actorUserId: actorUserId(actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+        });
+      },
+    );
+
+    app.patch(
+      "/api/v1/workspace/review-requests/:requestId/reviewers",
+      {
+        schema: {
+          params: z.object({ requestId: z.string().min(1) }),
+          body: amendReviewersSchema,
+        },
+      },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo, actor } = authz;
+        const ref = { kind: "review_request", id: request.params.requestId } as const;
+        const policy = await authz.load({ requestIds: [ref.id] });
+        const decision = authorize(policy, ref, "amend_reviewers");
+        if (!decision.allow && decision.reason !== "state") assertAllowed(decision);
+        return reviews.amendReviewers(repo, {
+          requestId: ref.id,
+          body: request.body,
+          actor,
+          workspaceStatus: policy.workspace.status,
+          audit: { actorUserId: actorUserId(actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+        });
+      },
+    );
+  };
+}

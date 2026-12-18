@@ -3,11 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { CalendarIcon, FolderKanbanIcon, PlusIcon, SearchIcon } from "lucide-react";
-import {
-  canManageProjectsAndWorkflow,
-  type ProjectStatus,
-  type TaskPriority,
-} from "@repo/shared";
+import type { ProjectStatus, TaskPriority } from "@repo/shared";
 import {
   Button,
   CountNumeral,
@@ -39,6 +35,7 @@ import {
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { TaskInspectorPanel } from "@/components/projects/task-inspector-panel";
+import { taskMoveErrorMessage } from "@/components/projects/task-move-errors";
 import {
   TaskKanbanBoard,
   TaskListView,
@@ -74,6 +71,8 @@ export function ProjectsDirectoryClient() {
     null,
   );
   const [projects, setProjects] = React.useState<WorkspaceProjectRow[]>([]);
+  /** What the server says may be done in this workspace (Invariant 11). */
+  const [workspaceActions, setWorkspaceActions] = React.useState<string[]>([]);
   const [clients, setClients] = React.useState<WorkspaceClientRow[]>([]);
   const [members, setMembers] = React.useState<WorkspaceMemberRow[]>([]);
   const [statuses, setStatuses] = React.useState<WorkflowStatusRow[]>([]);
@@ -120,8 +119,9 @@ export function ProjectsDirectoryClient() {
       setListTasks(listRes.tasks);
       setListCursor(listRes.nextCursor);
       setListHasMore(listRes.hasMore);
+      setWorkspaceActions(projRes._perm?.actions ?? []);
 
-      if (canManageProjectsAndWorkflow(ws.actor.role, ws.actor.isPlatformAdmin)) {
+      if (projRes._perm?.actions.includes("view_team")) {
         const [clientRes, membersRes] = await Promise.all([
           api.listClients(),
           api.listMembers(),
@@ -157,8 +157,9 @@ export function ProjectsDirectoryClient() {
         setListTasks(listRes.tasks);
         setListCursor(listRes.nextCursor);
         setListHasMore(listRes.hasMore);
+        setWorkspaceActions(projRes._perm?.actions ?? []);
 
-        if (canManageProjectsAndWorkflow(ws.actor.role, ws.actor.isPlatformAdmin)) {
+        if (projRes._perm?.actions.includes("view_team")) {
           const [clientRes, membersRes] = await Promise.all([
             api.listClients(),
             api.listMembers(),
@@ -185,13 +186,8 @@ export function ProjectsDirectoryClient() {
     };
   }, []);
 
-  const canManage = workspace
-    ? canManageProjectsAndWorkflow(
-        workspace.actor.role,
-        workspace.actor.isPlatformAdmin,
-      )
-    : false;
-  const isReadOnly = workspace?.workspace.status === "read_only";
+  const canCreateProject = workspaceActions.includes("manage_projects");
+  const canClaim = workspaceActions.includes("claim_project");
 
   const filteredProjects = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -253,8 +249,17 @@ export function ProjectsDirectoryClient() {
     }
   };
 
+  const findBoardTask = (taskId: string): WorkspaceTaskRow | null => {
+    if (!board) return null;
+    for (const col of Object.values(board.columns)) {
+      const found = col.tasks.find((t) => t.id === taskId);
+      if (found) return found;
+    }
+    return null;
+  };
+
   const handleMoveTask = async (taskId: string, targetStatusId: string) => {
-    if (!board || isReadOnly) return;
+    if (!board) return;
 
     let sourceStatusId: string | null = null;
     let movingTask: WorkspaceTaskRow | null = null;
@@ -267,7 +272,7 @@ export function ProjectsDirectoryClient() {
       }
     }
 
-    if (!movingTask || !sourceStatusId || sourceStatusId === targetStatusId) {
+    if (!movingTask?._perm?.actions.includes("update") || !sourceStatusId || sourceStatusId === targetStatusId) {
       return;
     }
 
@@ -304,7 +309,11 @@ export function ProjectsDirectoryClient() {
     }
 
     try {
-      await api.moveTask(taskId, { statusId: targetStatusId, position: 0 });
+      await api.moveTask(taskId, {
+        statusId: targetStatusId,
+        position: 0,
+        expectedRowVersion: movingTask.rowVersion,
+      });
       toast.success(`Moved to ${targetStatus.label}.`);
       await loadDirectory();
     } catch (err) {
@@ -312,11 +321,10 @@ export function ProjectsDirectoryClient() {
       if (selectedTask?.id === taskId) {
         setSelectedTask(movingTask);
       }
-      toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Transition not allowed for your role.",
-      );
+      toast.error(taskMoveErrorMessage(err));
+      if (err instanceof ApiClientError && err.code === "STALE_RESOURCE") {
+        await loadDirectory();
+      }
     }
   };
 
@@ -332,7 +340,12 @@ export function ProjectsDirectoryClient() {
     },
   ) => {
     try {
-      await api.updateTask(taskId, patch);
+      // A status change is versioned (§6.6); other edits are not.
+      const expectedRowVersion = patch.statusId ? findBoardTask(taskId)?.rowVersion : undefined;
+      await api.updateTask(
+        taskId,
+        expectedRowVersion === undefined ? patch : { ...patch, expectedRowVersion },
+      );
       toast.success("Task updated.");
       await loadDirectory();
       setSelectedTask((prev) =>
@@ -340,7 +353,12 @@ export function ProjectsDirectoryClient() {
       );
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not update task.",
+        err instanceof ApiClientError &&
+          (err.code === "SYSTEM_TRANSITION" || err.code === "STALE_RESOURCE")
+          ? taskMoveErrorMessage(err)
+          : err instanceof ApiClientError
+            ? err.message
+            : "Could not update task.",
       );
     }
   };
@@ -392,7 +410,7 @@ export function ProjectsDirectoryClient() {
           : undefined
       }
       headerActions={
-        canManage && !isReadOnly ? (
+        canCreateProject ? (
           <Button size="sm" onClick={() => setCreateOpen(true)}>
             <PlusIcon className="size-3.5" />
             New project
@@ -406,7 +424,6 @@ export function ProjectsDirectoryClient() {
             task={selectedTask}
             statuses={statuses}
             members={members}
-            readOnly={isReadOnly}
             onClose={() => setSelectedTask(null)}
             onUpdate={handleUpdateTask}
             onDelete={handleDeleteTask}
@@ -520,7 +537,6 @@ export function ProjectsDirectoryClient() {
           <TaskKanbanBoard
             board={board}
             selectedTaskId={selectedTask?.id}
-            readOnly={isReadOnly}
             showProjectName
             onSelectTask={setSelectedTask}
             onMoveTask={handleMoveTask}
@@ -529,7 +545,6 @@ export function ProjectsDirectoryClient() {
           <TaskListView
             tasks={filteredListTasks}
             hasMore={listHasMore}
-            readOnly={isReadOnly}
             showProjectName
             onSelectTask={setSelectedTask}
             onLoadMore={handleLoadMoreList}
@@ -542,12 +557,12 @@ export function ProjectsDirectoryClient() {
               </EmptyMedia>
               <EmptyTitle>No projects yet</EmptyTitle>
               <EmptyDescription>
-                {canManage
+                {canCreateProject
                   ? "Create your first project to organize deliverables and workflow columns."
                   : "No projects match the current filter."}
               </EmptyDescription>
             </EmptyHeader>
-            {canManage && !isReadOnly ? (
+            {canCreateProject ? (
               <Button className="min-h-11" onClick={() => setCreateOpen(true)}>
                 New project
               </Button>
@@ -555,7 +570,8 @@ export function ProjectsDirectoryClient() {
           </Empty>
         ) : (
           <div className="space-y-6">
-            {!assignedOnly &&
+            {canClaim &&
+            !assignedOnly &&
             projects.some((p) => p.status === "active" && !p.isAssignedToMe) ? (
               <div className="space-y-3 rounded-2xl border border-border bg-[#141417] p-5">
                 <div className="flex items-center justify-between">
@@ -591,27 +607,25 @@ export function ProjectsDirectoryClient() {
                             {p.openTasks} open task{p.openTasks === 1 ? "" : "s"}
                           </p>
                         </div>
-                        {!isReadOnly ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={async () => {
-                              try {
-                                await api.claimProject(p.id);
-                                toast.success(`Claimed "${p.name}".`);
-                                await loadDirectory();
-                              } catch (err) {
-                                toast.error(
-                                  err instanceof ApiClientError
-                                    ? err.message
-                                    : "Could not claim project.",
-                                );
-                              }
-                            }}
-                          >
-                            Claim
-                          </Button>
-                        ) : null}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={async () => {
+                            try {
+                              await api.claimProject(p.id);
+                              toast.success(`Claimed "${p.name}".`);
+                              await loadDirectory();
+                            } catch (err) {
+                              toast.error(
+                                err instanceof ApiClientError
+                                  ? err.message
+                                  : "Could not claim project.",
+                              );
+                            }
+                          }}
+                        >
+                          Claim
+                        </Button>
                       </div>
                     ))}
                 </div>
@@ -637,10 +651,6 @@ export function ProjectsDirectoryClient() {
                       {project.isAssignedToMe ? (
                         <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-foreground">
                           Assigned
-                          {project.assignedFolders &&
-                          project.assignedFolders.length > 0
-                            ? `: ${project.assignedFolders.join(", ")}`
-                            : ""}
                         </span>
                       ) : null}
                     </div>

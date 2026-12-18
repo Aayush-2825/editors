@@ -7,9 +7,9 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "tsc -p tsconfig.build.json",
     "check-types": "tsc --noEmit",
-    "dev": "tsc --watch",
+    "dev": "node ../../scripts/dev-node-service.mjs",
     "lint": "eslint .",
     "start": "node dist/index.js",
     "test": "vitest run --passWithNoTests"
@@ -31,6 +31,7 @@
     "@types/node": "^22.0.0",
     "@types/ws": "^8.18.2",
     "eslint": "^9.39.0",
+    "socket.io-client": "^4.8.4",
     "typescript": "^5.8.0",
     "vitest": "^5.1.2"
   }

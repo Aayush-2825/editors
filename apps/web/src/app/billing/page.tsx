@@ -1,14 +1,24 @@
 "use client";
 
 import * as React from "react";
-import { AlertCircleIcon, CreditCardIcon, HardDriveIcon } from "lucide-react";
-import { BYTES_PER_GB_DECIMAL } from "@repo/shared";
+import {
+  AlertCircleIcon,
+  CreditCardIcon,
+  HardDriveIcon,
+  ShieldAlertIcon,
+} from "lucide-react";
+import { BYTES_PER_GB_DECIMAL, GRACE_PERIOD_DAYS } from "@repo/shared";
 import {
   Alert,
   AlertDescription,
   AlertTitle,
   Badge,
   Button,
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldLabel,
+  Input,
   LevelMeter,
   Skeleton,
   toast,
@@ -22,6 +32,8 @@ export default function BillingPage() {
   const [data, setData] = React.useState<BillingData | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [storageGb, setStorageGb] = React.useState("100");
+  const [busy, setBusy] = React.useState(false);
 
   const loadBilling = React.useCallback(async () => {
     const res = await api.getWorkspaceBilling();
@@ -51,13 +63,16 @@ export default function BillingPage() {
     };
   }, []);
 
-  const handleCheckout = async (provider: "stripe" | "razorpay" | "manual") => {
+  // One key per payment attempt, so a double click or a retry makes one invoice.
+  const checkoutKeys = React.useRef(new Map<string, string>());
+
+  const handleCheckout = async (provider: "stripe" | "razorpay") => {
+    const key = checkoutKeys.current.get(provider) ?? crypto.randomUUID();
+    checkoutKeys.current.set(provider, key);
+    setBusy(true);
     try {
-      const res = await api.createBillingInvoice({
-        amountCents: 9900,
-        currency: "USD",
-        provider,
-      });
+      const res = await api.createBillingInvoice({ provider }, key);
+      checkoutKeys.current.delete(provider);
       await loadBilling();
       toast.success(`Invoice created via ${provider}.`);
       if (res.checkoutUrl) {
@@ -65,8 +80,66 @@ export default function BillingPage() {
       }
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Could not create invoice.");
+    } finally {
+      setBusy(false);
     }
   };
+
+  // The key belongs to one purchase intent: a retry of it reuses the key, and
+  // only success or a different amount starts a new one.
+  const storageIntent = React.useRef<{ gigabytes: number; key: string } | null>(null);
+
+  const handlePurchaseStorage = async () => {
+    const gigabytes = Number(storageGb);
+    if (!Number.isInteger(gigabytes) || gigabytes < 1 || gigabytes > 1000) {
+      toast.error("Enter a whole number of GB from 1 to 1000.");
+      return;
+    }
+    if (storageIntent.current?.gigabytes !== gigabytes) {
+      storageIntent.current = { gigabytes, key: crypto.randomUUID() };
+    }
+    setBusy(true);
+    try {
+      const res = await api.purchaseStorage({ gigabytes, provider: "manual" }, storageIntent.current.key);
+      storageIntent.current = null;
+      await loadBilling();
+      toast.success(`Invoice created for ${gigabytes} GB.`);
+      if (res.checkoutUrl) {
+        window.open(res.checkoutUrl, "_blank", "noopener,noreferrer");
+      }
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError ? err.message : "Could not purchase storage.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Read-only: payment is confirmed by the provider, never by this button.
+  const handleRefresh = async () => {
+    setBusy(true);
+    try {
+      await loadBilling();
+      toast.success("Billing status refreshed.");
+    } catch (err) {
+      toast.error(err instanceof ApiClientError ? err.message : "Could not refresh billing.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Actions come from the server; paying stays allowed in a read-only workspace.
+  const can = (action: string) => Boolean(data?._perm.actions.includes(action));
+
+  const pricePerGbCents = data?.planConfig.storagePricePerGbCents;
+  const storagePriceLabel =
+    pricePerGbCents === undefined
+      ? "Extra storage has no price yet. Contact support to add it."
+      : `${new Intl.NumberFormat(undefined, {
+          style: "currency",
+          currency: data?.planConfig.currency ?? "USD",
+        }).format(pricePerGbCents / 100)} per GB.`;
 
   const billedGb = (data?.billedBytes ?? 0) / BYTES_PER_GB_DECIMAL;
   const previewGb = (data?.previewBytes ?? 0) / BYTES_PER_GB_DECIMAL;
@@ -92,6 +165,19 @@ export default function BillingPage() {
         </Alert>
       ) : data ? (
         <div className="space-y-6">
+          {data.workspaceStatus === "read_only" ? (
+            <Alert variant="warning">
+              <ShieldAlertIcon />
+              <AlertTitle>Workspace is read-only</AlertTitle>
+              <AlertDescription>
+                An invoice is past its grace period of {GRACE_PERIOD_DAYS} days.
+                Uploads, task changes and new comments are paused until the
+                payment is confirmed. Existing files and playback stay
+                available.
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
           <div className="grid gap-4 md:grid-cols-3">
             <div className="rounded-2xl border border-border bg-[#141417] p-5 md:col-span-2">
               <div className="mb-3 flex items-center justify-between">
@@ -142,15 +228,67 @@ export default function BillingPage() {
                 </p>
               </div>
               <div className="mt-4 flex flex-wrap gap-2">
-                <Button size="sm" variant="brand" onClick={() => void handleCheckout("stripe")}>
-                  Pay via Stripe
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => void handleCheckout("razorpay")}>
-                  Razorpay
+                {can("billing_pay") ? (
+                  <>
+                    <Button size="sm" variant="brand" disabled={busy} onClick={() => void handleCheckout("stripe")}>
+                      Pay via Stripe
+                    </Button>
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => void handleCheckout("razorpay")}>
+                      Razorpay
+                    </Button>
+                  </>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void handleRefresh()}
+                >
+                  Refresh status
                 </Button>
               </div>
             </div>
           </div>
+
+          {can("billing_purchase_storage") ? (
+            <div className="rounded-2xl border border-border bg-[#141417] p-5">
+              <div className="mb-3 flex items-center gap-2">
+                <HardDriveIcon className="size-4 text-[#FACC15]" />
+                <h3 className="text-sm font-medium text-foreground">
+                  Add storage capacity
+                </h3>
+              </div>
+              <Field>
+                <FieldLabel htmlFor="storage-gb">Extra gigabytes</FieldLabel>
+                <FieldDescription>
+                  Capacity is added to the workspace entitlement only after the
+                  payment is confirmed by the provider webhook. {storagePriceLabel}
+                </FieldDescription>
+                <FieldContent>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Input
+                      id="storage-gb"
+                      type="number"
+                      min={1}
+                      max={1000}
+                      step={1}
+                      value={storageGb}
+                      onChange={(event) => setStorageGb(event.target.value)}
+                      className="w-32"
+                    />
+                    <Button
+                      size="sm"
+                      variant="brand"
+                      disabled={busy || pricePerGbCents === undefined}
+                      onClick={() => void handlePurchaseStorage()}
+                    >
+                      Purchase storage
+                    </Button>
+                  </div>
+                </FieldContent>
+              </Field>
+            </div>
+          ) : null}
 
           <div className="rounded-2xl border border-border bg-[#141417] p-5">
             <h3 className="mb-3 text-sm font-medium text-foreground">

@@ -254,6 +254,35 @@ export function renderEmailTemplate(payload: EmailJobPayload): RenderedEmail {
       return { subject, html, text };
     }
 
+    case "notification_email": {
+      const greeting = payload.recipientName
+        ? `Hi ${escapeHtml(payload.recipientName)},`
+        : "Hi,";
+      const safeUrl = payload.linkUrl
+        ? sanitizeHttpUrl(payload.linkUrl)
+        : undefined;
+
+      const html = wrapEmailLayout(
+        payload.subject,
+        [
+          `<p style="margin:0 0 12px;line-height:1.6;color:#d4d4d8;">${greeting}</p>`,
+          `<p style="margin:0 0 12px;line-height:1.6;color:#d4d4d8;">${escapeHtml(payload.body)}</p>`,
+          safeUrl ? renderActionButton("Open in Codec Studio", safeUrl) : "",
+          `<p style="margin:0;font-size:12px;color:#71717a;">Notification type: ${escapeHtml(payload.notificationType)}</p>`,
+        ].join(""),
+      );
+
+      const text = [
+        payload.recipientName ? `Hi ${payload.recipientName},` : "Hi,",
+        payload.body,
+        safeUrl ? `Open in Codec Studio: ${safeUrl}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+
+      return { subject: payload.subject, html, text };
+    }
+
     case "raw": {
       return {
         subject: payload.subject,

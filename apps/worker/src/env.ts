@@ -20,9 +20,42 @@ export interface WorkerEnv {
   s3AccessKeyId: string;
   s3SecretAccessKey: string;
   transcodeTmpDir: string;
+  /** Where workspace links in emails point: `<slug>.<rootDomain>` on the app's scheme and port. */
+  appUrl: string;
+  rootDomain: string;
+}
+
+export function validateWorkerEnv(source: NodeJS.ProcessEnv = process.env): void {
+  const required = [
+    "DATABASE_URL",
+    "REDIS_URL",
+    "SMTP_HOST",
+    "SMTP_PORT",
+    "EMAIL_FROM",
+    "S3_ENDPOINT",
+    "S3_REGION",
+    "S3_BUCKET",
+    "S3_ACCESS_KEY_ID",
+    "S3_SECRET_ACCESS_KEY",
+  ] as const;
+  const missing = required.filter((key) => !source[key]?.trim());
+  if (missing.length > 0) {
+    throw new Error(
+      `Worker startup configuration is incomplete. Missing required environment variables: ${missing.join(", ")}. Load the repository .env file (pnpm dev does this automatically).`,
+    );
+  }
+
+  for (const key of ["DATABASE_URL", "REDIS_URL", "S3_ENDPOINT"] as const) {
+    try {
+      new URL(source[key]!);
+    } catch {
+      throw new Error(`${key} must be a valid absolute URL.`);
+    }
+  }
 }
 
 export function loadWorkerEnv(source: NodeJS.ProcessEnv = process.env): WorkerEnv {
+  validateWorkerEnv(source);
   const healthPortRaw = Number(source.WORKER_HEALTH_PORT ?? 4002);
   const smtpPortRaw = Number(source.SMTP_PORT ?? 1025);
   const concurrencyRaw = Number(source.EMAIL_QUEUE_CONCURRENCY ?? 5);
@@ -31,9 +64,7 @@ export function loadWorkerEnv(source: NodeJS.ProcessEnv = process.env): WorkerEn
     nodeEnv: source.NODE_ENV ?? "development",
     host: source.HOST ?? "0.0.0.0",
     healthPort: Number.isFinite(healthPortRaw) && healthPortRaw > 0 ? healthPortRaw : 4002,
-    databaseUrl:
-      source.DATABASE_URL ??
-      "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace",
+    databaseUrl: source.DATABASE_URL!,
     redisUrl: source.REDIS_URL ?? "redis://localhost:6379",
     smtpHost: source.SMTP_HOST ?? "localhost",
     smtpPort: Number.isFinite(smtpPortRaw) && smtpPortRaw > 0 ? smtpPortRaw : 1025,
@@ -48,6 +79,8 @@ export function loadWorkerEnv(source: NodeJS.ProcessEnv = process.env): WorkerEn
     s3Bucket: source.S3_BUCKET ?? "agency-media",
     s3AccessKeyId: source.S3_ACCESS_KEY_ID ?? "minioadmin",
     s3SecretAccessKey: source.S3_SECRET_ACCESS_KEY ?? "minioadmin_change_me",
+    appUrl: source.APP_URL ?? "http://localhost:3000",
+    rootDomain: source.ROOT_DOMAIN ?? "localhost",
     transcodeTmpDir:
       source.TRANSCODE_TMP_DIR ??
       (process.platform === "win32"

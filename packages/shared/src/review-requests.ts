@@ -1,0 +1,81 @@
+import { z } from "zod";
+import { APPROVAL_RULES, REVIEW_DECISION_VALUES, REVIEW_STAGES } from "./review.js";
+import { expectedRowVersionSchema } from "./statuses.js";
+
+/** A reviewer seat in a request body: a member or client by user id, or a guest by email (§4.2). */
+export const reviewerInputSchema = z.union([
+  z.object({ userId: z.string().trim().min(1) }).strict(),
+  z.object({ guestEmail: z.string().trim().toLowerCase().email() }).strict(),
+]);
+export type ReviewerInput = z.infer<typeof reviewerInputSchema>;
+
+/** `POST /videos/versions/:versionId/review-requests` (F3). */
+export const createReviewRequestSchema = z.object({
+  stage: z.enum(REVIEW_STAGES),
+  rule: z.enum(APPROVAL_RULES).optional(),
+  isFinal: z.boolean().optional(),
+  reviewers: z.array(reviewerInputSchema).min(1).max(20),
+  message: z.string().trim().max(2000).optional(),
+  dueAt: z.string().datetime({ offset: true }).optional(),
+  /** The version's `row_version` the caller saw. */
+  expectedRowVersion: expectedRowVersionSchema,
+});
+
+/**
+ * `POST /review-requests/:requestId/decisions` (F5). `expectedRowVersion` is
+ * optional here and checked only when sent (ARCHITECTURE §6.6, A6).
+ */
+export const decideReviewRequestSchema = z.object({
+  decision: z.enum(REVIEW_DECISION_VALUES),
+  reason: z.string().trim().max(2000).optional(),
+  expectedRowVersion: expectedRowVersionSchema.optional(),
+});
+
+/** `POST /review-requests/:requestId/cancel`. */
+export const cancelReviewRequestSchema = z.object({
+  expectedRowVersion: expectedRowVersionSchema,
+  reason: z.string().trim().max(500).optional(),
+});
+
+/** `PATCH /review-requests/:requestId/reviewers` (`amend_reviewers`, §4.2). */
+export const amendReviewersSchema = z
+  .object({
+    add: z.array(reviewerInputSchema).max(20).optional(),
+    /** `review_request_reviewers.id` of pending seats. */
+    remove: z.array(z.string().trim().min(1)).max(20).optional(),
+    expectedRowVersion: expectedRowVersionSchema,
+  })
+  .refine((body) => (body.add?.length ?? 0) + (body.remove?.length ?? 0) > 0, {
+    message: "Add or remove at least one reviewer.",
+  });
+
+export type CreateReviewRequestInput = z.infer<typeof createReviewRequestSchema>;
+export type DecideReviewRequestInput = z.infer<typeof decideReviewRequestSchema>;
+export type CancelReviewRequestInput = z.infer<typeof cancelReviewRequestSchema>;
+export type AmendReviewersInput = z.infer<typeof amendReviewersSchema>;
+
+/** One seat as staff see it. Never sent to clients or guests (invariant 12). */
+export interface StaffReviewerView {
+  id: string;
+  kind: "user" | "guest";
+  userId: string | null;
+  guestEmail: string | null;
+  name: string;
+  role: string | null;
+  state: "pending" | "approved" | "changes_requested" | "ineligible";
+}
+
+/** `openRequest` on the staff version response and the command responses (§5.10). */
+export interface StaffReviewRequestView {
+  id: string;
+  versionId: string;
+  stage: "internal" | "client";
+  rule: "any" | "all";
+  isFinal: boolean;
+  status: string;
+  message: string | null;
+  dueAt: string | null;
+  requestedBy: { id: string; name: string };
+  reviewers: StaffReviewerView[];
+  rowVersion: number;
+}

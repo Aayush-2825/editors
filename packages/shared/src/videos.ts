@@ -1,7 +1,5 @@
 import { z } from "zod";
-import { canManageProjectsAndWorkflow } from "./projects.js";
-import type { WorkspaceRole } from "./roles.js";
-import { BYTES_PER_GB } from "./statuses.js";
+import { BYTES_PER_GB, expectedRowVersionSchema } from "./statuses.js";
 
 /** Maximum single video upload size (20 GB decimal, matching R2 billing). */
 export const MAX_VIDEO_UPLOAD_BYTES = 20 * BYTES_PER_GB;
@@ -12,51 +10,6 @@ export const DEFAULT_MULTIPART_CHUNK_BYTES = 32 * 1024 * 1024;
 export const VIDEO_ASSET_KINDS = ["edit", "reference"] as const;
 export type VideoAssetKind = (typeof VIDEO_ASSET_KINDS)[number];
 export const videoAssetKindSchema = z.enum(VIDEO_ASSET_KINDS);
-
-/**
- * RBAC check for initiating a file or video upload:
- * - `platform_admin`, `agency_owner`, `project_manager`: can upload both `edit` cuts and `reference` materials.
- * - `scriptwriter`: can upload `reference` materials (scripts/briefs) and `edit` cuts.
- * - `editor`: can upload `edit` cuts only (reference materials are owned by agency/PM/scriptwriter).
- * - `client_reviewer`: cannot upload any assets.
- */
-export function canUploadVideoAsset(
-  role: WorkspaceRole | null,
-  assetKind: VideoAssetKind = "edit",
-  isPlatformAdmin = false,
-): boolean {
-  if (canManageProjectsAndWorkflow(role, isPlatformAdmin)) {
-    return true;
-  }
-  if (role === "scriptwriter") {
-    return true;
-  }
-  if (role === "editor") {
-    return assetKind === "edit";
-  }
-  return false;
-}
-
-/**
- * RBAC check for deleting an uploaded asset or version:
- * - `platform_admin`, `agency_owner`, `project_manager`: can delete any asset or version.
- * - `editor`, `scriptwriter`: can only delete assets/versions they uploaded themselves.
- * - `client_reviewer`: cannot delete any assets or versions.
- */
-export function canDeleteVideoAsset(
-  role: WorkspaceRole | null,
-  createdById: string | null | undefined,
-  actorUserId: string | null | undefined,
-  isPlatformAdmin = false,
-): boolean {
-  if (canManageProjectsAndWorkflow(role, isPlatformAdmin)) {
-    return true;
-  }
-  if (role === "editor" || role === "scriptwriter") {
-    return Boolean(createdById && actorUserId && createdById === actorUserId);
-  }
-  return false;
-}
 
 export const VIDEO_TRANSCODE_STATUSES = [
   "uploading",
@@ -177,36 +130,6 @@ export function denormalizeExcalidrawElements(
   }));
 }
 
-export const initiateVideoUploadSchema = z.object({
-  projectId: z.string().trim().min(1),
-  taskId: z.string().trim().min(1).nullable().optional(),
-  assetId: z.string().trim().min(1).optional(),
-  title: z.string().trim().min(1).max(200),
-  folderName: z.string().trim().max(120).nullable().optional(),
-  fileName: z.string().trim().min(1).max(255),
-  contentType: z.string().trim().min(1).max(120).default("video/mp4"),
-  fileSizeBytes: z.number().int().positive().max(MAX_VIDEO_UPLOAD_BYTES),
-  assetKind: videoAssetKindSchema.default("edit"),
-  isClientVisible: z.boolean().default(false),
-});
-
-export type InitiateVideoUploadInput = z.infer<typeof initiateVideoUploadSchema>;
-
-export const presignUploadPartsSchema = z.object({
-  partNumbers: z.array(z.number().int().min(1).max(10_000)).min(1).max(100),
-});
-
-export const completeVideoUploadSchema = z.object({
-  parts: z
-    .array(
-      z.object({
-        partNumber: z.number().int().min(1).max(10_000),
-        eTag: z.string().trim().min(1),
-      }),
-    )
-    .min(1),
-});
-
 export const updateVideoVisibilitySchema = z.object({
   isClientVisible: z.boolean(),
 });
@@ -225,9 +148,9 @@ export const updateProjectClientAccessSchema = z.object({
   granted: z.boolean(),
 });
 
-export const assignProjectMemberSchema = z.object({
+/** Strict: per-folder assignment is deferred, so `folderName` is refused, not ignored. */
+export const assignProjectMemberSchema = z.strictObject({
   memberId: z.string().trim().min(1),
-  folderName: z.string().trim().max(120).nullable().optional(),
   assigned: z.boolean(),
 });
 
@@ -236,7 +159,8 @@ export const createVideoCommentSchema = z.object({
   frameNumber: z.number().int().min(0).default(0),
   body: z.string().trim().min(1).max(4000),
   parentId: z.string().trim().min(1).nullable().optional(),
-  visibility: commentVisibilitySchema.default("internal"),
+  // No default: the comment command sets the audience (D9).
+  visibility: commentVisibilitySchema.optional(),
   annotation: z
     .object({
       aspectRatio: z.string().trim().min(1).max(20).default("16:9"),
@@ -254,8 +178,14 @@ export const createShareLinkSchema = z.object({
   passcode: z.string().trim().min(4).max(64).optional(),
   expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
   canComment: z.boolean().default(true),
-  canApprove: z.boolean().default(true),
+  // §7.1: a link approves only when its creator opts in.
+  canApprove: z.boolean().default(false),
   canDownload: z.boolean().default(false),
+});
+
+/** `DELETE /share-links/:id` body: revoking is a state change (§6.6). */
+export const revokeShareLinkSchema = z.object({
+  expectedRowVersion: expectedRowVersionSchema,
 });
 
 export const guestSessionSchema = z.object({

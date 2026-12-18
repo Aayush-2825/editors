@@ -5,13 +5,16 @@ import {
   auditLogs,
   createDb,
   eq,
+  projects,
   generateId,
   inArray,
+  invitations,
   sessions,
   sql,
   users,
   workspaces,
-} from "@repo/db";
+  testDatabaseUrls,
+} from "@repo/db/testing";
 import type { AuthEmailPayload } from "@repo/shared";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -21,8 +24,7 @@ import { toAuthRedisAdapter } from "./services/redis-adapter.js";
 import { createWorkspaceSlugCache } from "./services/workspace-cache.js";
 
 const DATABASE_URL =
-  process.env.DATABASE_URL ??
-  "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
+  testDatabaseUrls().runtime;
 const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
 const TEST_SECRET = "test-better-auth-secret-minimum-32-chars-long";
 
@@ -84,6 +86,8 @@ function generateTotpCode(totpUri: string, periodSeconds = 30, digits = 6): stri
 
 describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", () => {
   const dbHandle = createDb(DATABASE_URL);
+  /** `app_runtime` cannot delete audit rows, so cleanup runs as `app_migrator`. */
+  const cleanupHandle = createDb(testDatabaseUrls().migrator);
   const redis = createRedisClient(REDIS_URL);
   const sentEmails: AuthEmailPayload[] = [];
   const createdUserIds: string[] = [];
@@ -135,20 +139,37 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
     cookie: string;
     userId: string;
   }> {
+    // Sign-up names the invitation it answers (A9).
+    const [invitation] = await dbHandle.db
+      .select({ id: invitations.id })
+      .from(invitations)
+      .where(eq(invitations.email, email))
+      .limit(1);
     const signUpRes = await app.inject({
       method: "POST",
       url: "/api/auth/sign-up/email",
       headers: { origin: "http://localhost:3000" },
-      payload: { email, password, name },
+      payload: { email, password, name, invitationId: invitation?.id },
     });
     expect(signUpRes.statusCode).toBe(200);
-    const signUpBody = signUpRes.json() as { user: { id: string } };
+    const signUpBody = signUpRes.json() as { token: string | null; user: { id: string } };
     createdUserIds.push(signUpBody.user.id);
+    // Invite-only sign-up does not sign in; its cookie is the sign-up proof.
+    expect(signUpBody.token).toBeNull();
 
     const cookie = extractCookies(signUpRes.headers["set-cookie"]);
-    if (cookie) {
-      return { cookie, userId: signUpBody.user.id };
-    }
+
+    // Accepting an invitation requires a verified email: open the emailed link.
+    const verification = [...sentEmails].reverse().find(
+      (payload) => payload.type === "verification" && payload.to === email,
+    );
+    const link = new URL((verification as { url: string }).url);
+    const verifyRes = await app.inject({
+      method: "GET",
+      url: `${link.pathname}${link.search}`,
+      headers: { cookie },
+    });
+    expect(verifyRes.statusCode).toBe(302);
 
     const signInRes = await app.inject({
       method: "POST",
@@ -181,7 +202,6 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       nodeEnv: "development",
       sendEmail,
       isActiveWorkspaceSlug: workspaceCache.isActive,
-      rateLimitEnabled: false,
     });
 
     app = await buildApiServer({
@@ -262,7 +282,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
 
   afterAll(async () => {
     if (createdWorkspaceIds.length > 0) {
-      await dbHandle.db
+      await cleanupHandle.db
         .delete(auditLogs)
         .where(inArray(auditLogs.workspaceId, createdWorkspaceIds));
       await dbHandle.db
@@ -270,7 +290,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
         .where(inArray(workspaces.id, createdWorkspaceIds));
     }
     if (createdUserIds.length > 0) {
-      await dbHandle.db
+      await cleanupHandle.db
         .delete(auditLogs)
         .where(inArray(auditLogs.actorUserId, createdUserIds));
       await dbHandle.db.delete(users).where(inArray(users.id, createdUserIds));
@@ -278,6 +298,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
     await app?.close();
     await redis.quit();
     await dbHandle.close();
+    await cleanupHandle.close();
   });
 
   it("serves /health, /ready, security headers, and enforces invite-only public signup block", async () => {
@@ -434,6 +455,12 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
     expect(clientRes.statusCode).toBe(201);
     clientAId = (clientRes.json() as { client: { id: string } }).client.id;
 
+    // Client access can only be granted on projects that exist in this workspace.
+    const [workspaceA] = await dbHandle.db.select().from(workspaces).where(eq(workspaces.slug, slugA));
+    await dbHandle.db.insert(projects).values(
+      ["proj-alpha", "proj-beta"].map((id) => ({ id, workspaceId: workspaceA!.id, name: id })),
+    );
+
     // Owner invites PM, Editor, Scriptwriter, and client_reviewer
     const inviteRole = async (
       email: string,
@@ -558,7 +585,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       expect(logsDenied.statusCode).toBe(403);
     }
 
-    // client_reviewer can read /portal scoped to clientId + allowedProjectIds, and is blocked from internal management
+    // client_reviewer can read /portal scoped to their client and granted projects, and is blocked from internal management
     const portalRes = await app.inject({
       method: "GET",
       url: "/api/v1/workspace/portal",
@@ -566,9 +593,8 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
     });
     expect(portalRes.statusCode).toBe(200);
     expect(portalRes.json()).toMatchObject({
-      role: "client_reviewer",
       client: { id: clientAId, name: "Northstar Brand" },
-      allowedProjectIds: ["proj-alpha"],
+      projects: [{ id: "proj-alpha" }],
     });
 
     const clientMembersDenied = await app.inject({
@@ -653,13 +679,38 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
   });
 
   it("blocks mutations in read_only workspaces while allowing reads, and blocks all access when suspended", async () => {
+    const [before] = await dbHandle.db
+      .select({ rowVersion: workspaces.rowVersion })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceAId));
+
+    // A direct lock is admin_lock (§4.4): refused without a reason.
+    const lockWithoutReason = await app.inject({
+      method: "PATCH",
+      url: `/api/v1/platform/workspaces/${workspaceAId}/status`,
+      headers: { cookie: platformCookie },
+      payload: { status: "read_only", expectedRowVersion: before!.rowVersion },
+    });
+    expect(lockWithoutReason.statusCode).toBe(409);
+    expect(lockWithoutReason.json()).toMatchObject({
+      code: "INVALID_TRANSITION",
+      command: "admin_lock",
+      reason: "reason_required",
+    });
+
     const toReadOnly = await app.inject({
       method: "PATCH",
       url: `/api/v1/platform/workspaces/${workspaceAId}/status`,
       headers: { cookie: platformCookie },
-      payload: { status: "read_only", reason: "Overdue invoice > 7 days" },
+      payload: {
+        status: "read_only",
+        reason: "Overdue invoice > 7 days",
+        expectedRowVersion: before!.rowVersion,
+      },
     });
     expect(toReadOnly.statusCode).toBe(200);
+    const locked = (toReadOnly.json() as { workspace: { rowVersion: number } }).workspace;
+    expect(locked.rowVersion).toBe(before!.rowVersion + 1);
 
     // Reads & Caddy TLS remain allowed
     const readCurrent = await app.inject({
@@ -675,7 +726,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
     });
     expect(caddyReadOnly.statusCode).toBe(200);
 
-    // Mutations blocked with WORKSPACE_READ_ONLY
+    // Mutations blocked: `authorize` answers `read_only` (§5.7).
     const blockedInvite = await app.inject({
       method: "POST",
       url: "/api/v1/workspace/invitations",
@@ -683,7 +734,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       payload: { email: `ro-blocked-${runTag}@studio.test`, role: "editor" },
     });
     expect(blockedInvite.statusCode).toBe(403);
-    expect(blockedInvite.json()).toMatchObject({ code: "WORKSPACE_READ_ONLY" });
+    expect(blockedInvite.json()).toMatchObject({ reason: "read_only" });
 
     const blockedRoleUpdate = await app.inject({
       method: "PATCH",
@@ -692,15 +743,17 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       payload: { role: "editor" },
     });
     expect(blockedRoleUpdate.statusCode).toBe(403);
-    expect(blockedRoleUpdate.json()).toMatchObject({ code: "WORKSPACE_READ_ONLY" });
+    expect(blockedRoleUpdate.json()).toMatchObject({ reason: "read_only" });
 
     // Suspended blocks even reads and Caddy TLS
-    await app.inject({
+    const toSuspended = await app.inject({
       method: "PATCH",
       url: `/api/v1/platform/workspaces/${workspaceAId}/status`,
       headers: { cookie: platformCookie },
-      payload: { status: "suspended" },
+      payload: { status: "suspended", expectedRowVersion: locked.rowVersion },
     });
+    expect(toSuspended.statusCode).toBe(200);
+    const suspended = (toSuspended.json() as { workspace: { rowVersion: number } }).workspace;
 
     const suspendedRead = await app.inject({
       method: "GET",
@@ -721,7 +774,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       method: "PATCH",
       url: `/api/v1/platform/workspaces/${workspaceAId}/status`,
       headers: { cookie: platformCookie },
-      payload: { status: "active" },
+      payload: { status: "active", expectedRowVersion: suspended.rowVersion },
     });
     expect(restore.statusCode).toBe(200);
   });

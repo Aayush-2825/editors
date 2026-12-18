@@ -1,21 +1,26 @@
 import type {
+  AccessRequestBuyingRoute,
+  AccessRequestSource,
+  AccessRequestStatus,
+  AccessRequestTeamSize,
   AuditLogEntry,
   AuthMethodsSummary,
   CommentVisibility,
   ConsentRecordInput,
   ConsentType,
+  CreateAccessRequestInput,
   CreateClientInput,
   CreateLedgerAdjustmentInput,
   CreatePayoutRequestInput,
   CreateProjectInput,
   CreateTaskInput,
+  CreateUploadInput,
   CreateWorkflowStatusInput,
   CreateWorkspaceInput,
   CurrentActor,
   EmploymentType,
   GdprDeleteResult,
   GdprExportPayload,
-  InitiateVideoUploadInput,
   InvitationInput,
   InvitationStatus,
   LedgerEntryType,
@@ -25,9 +30,10 @@ import type {
   PayoutRequestStatus,
   ProjectStatus,
   PuckDashboardLayout,
-  ReviewDecision,
   ReviewPayoutRequestInput,
   RoleUpdateInput,
+  SignUploadRequest,
+  UploadResult,
   SetupFeeStatus,
   ShareLinkMode,
   ShareLinkScope,
@@ -36,7 +42,9 @@ import type {
   UpdateProjectInput,
   UpdateTaskInput,
   UpdateWorkflowStatusInput,
+  UpdateNotificationPreferencesInput,
   UpsertCompensationProfileInput,
+  UpdateAccessRequestInput,
   VideoAssetKind,
   VideoTranscodeStatus,
   WorkflowSystemCategory,
@@ -49,27 +57,67 @@ import { getApiBaseUrl } from "./auth-client";
 export { getApiBaseUrl };
 import { resolveHostContext } from "./tenant";
 
+/** What `POST /workspace/uploads` returns: the reservation Uppy then fills. */
+export interface UploadSession {
+  id: string;
+  intent: "new_version" | "new_deliverable" | "project_file";
+  objectKey: string;
+  contentType: string;
+  partSizeBytes: number;
+  totalParts: number;
+  expiresAt: string;
+}
+
 export class ApiClientError extends Error {
   status: number;
   code: string;
 
-  constructor(status: number, code: string, message: string) {
+  /** Why `authorize` refused (§5.9), such as `read_only` or `state`. */
+  reason?: string;
+
+  /** Seconds from `Retry-After` on a 429. */
+  retryAfterSeconds?: number;
+
+  constructor(status: number, code: string, message: string, reason?: string, retryAfterSeconds?: number) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
     this.code = code;
+    this.reason = reason;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
 export interface PlatformWorkspaceRow extends WorkspaceSummary {
+  /** §6.6: sent back as `expectedRowVersion` on a status change. */
+  rowVersion: number;
   memberCount: number;
   pendingInvitationCount: number;
+}
+
+export interface AccessRequestRow {
+  id: string;
+  name: string;
+  email: string;
+  agencyName: string;
+  teamSize: AccessRequestTeamSize;
+  buyingRoute: AccessRequestBuyingRoute;
+  status: AccessRequestStatus;
+  message: string | null;
+  reviewNote: string | null;
+  reviewedByUserId: string | null;
+  reviewedAt: string | null;
+  workspaceId: string | null;
+  source: AccessRequestSource;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface MeResponse {
   user: {
     id: string;
     email: string;
+    emailVerified: boolean;
     name: string;
     isPlatformAdmin: boolean;
     twoFactorEnabled: boolean;
@@ -100,38 +148,85 @@ export interface WorkspaceCurrentResponse {
   workspace: WorkspaceSummary;
   actor: CurrentActor;
   allowedProjectIds: string[];
+  _perm: Perm;
 }
 
-export interface PortalProjectRow {
+/** What the server lets this caller do with one object (§5.9). */
+export interface Perm {
+  actions: string[];
+  /** Actions to show disabled, with why. */
+  denied?: Record<string, string>;
+  rowVersion?: number;
+}
+
+/* What clients and guests receive: the server's projections, never staff rows. */
+
+export type ClientReviewStatus =
+  | "in_preparation"
+  | "awaiting_review"
+  | "changes_requested"
+  | "approved"
+  | "delivered";
+
+export interface ClientProjectRow {
   id: string;
   name: string;
   status: ProjectStatus;
   dueAt: string | null;
-  updatedAt: string;
+  _perm: Perm;
 }
 
-export interface PortalDeliverableRow {
+export interface ClientDeliverableRow {
   id: string;
   projectId: string;
-  title: string;
-  statusLabel: string;
-  systemCategory: WorkflowSystemCategory;
-  statusColor: string;
-  dueAt: string | null;
-  updatedAt: string;
+  name: string;
+  folderName: string | null;
+  status: ClientReviewStatus | null;
+  deliveredAt: string | null;
+  versionCount: number;
+  currentVersion: { id: string; versionNumber: number; reviewStatus: ClientReviewStatus } | null;
+  _perm: Perm;
 }
 
-export interface PortalVideoRow {
-  assetId: string;
-  versionId: string;
-  projectId: string;
-  title: string;
-  folderName: string | null;
-  assetKind: VideoAssetKind;
+export interface ClientVersionRow {
+  id: string;
+  deliverableId: string;
   versionNumber: number;
-  durationMs: number | null;
-  transcodeStatus: VideoTranscodeStatus;
-  updatedAt: string;
+  processingStatus: "uploading" | "processing" | "ready" | "failed" | "trashed";
+  reviewStatus: ClientReviewStatus;
+  durationFrames: number | null;
+  fpsNum: number | null;
+  fpsDen: number | null;
+  width: number | null;
+  height: number | null;
+  createdAt: string;
+  posterUrl: string | null;
+  _perm: Perm;
+}
+
+export interface ClientCommentRow {
+  id: string;
+  versionId: string;
+  parentId: string | null;
+  frame: number | null;
+  plainText: string | null;
+  annotations: Array<{
+    id: string;
+    frame: number;
+    aspectRatio: string;
+    elements: NormalizedAnnotationElement[];
+  }>;
+  author: { kind: "member" | "client" | "guest"; name: string | null; role: string | null };
+  createdAt: string;
+  resolvedAt: string | null;
+  _perm: Perm;
+}
+
+export interface ClientVideoDetailResponse {
+  deliverable: ClientDeliverableRow;
+  version: ClientVersionRow;
+  versions: ClientVersionRow[];
+  comments: ClientCommentRow[];
 }
 
 export interface WorkspacePortalResponse {
@@ -141,19 +236,19 @@ export interface WorkspacePortalResponse {
     slug: string;
     status: WorkspaceStatus;
   } | null;
-  role: WorkspaceRole;
   client: {
     id: string;
     name: string;
     company: string | null;
   } | null;
-  allowedProjectIds: string[];
-  projects: PortalProjectRow[];
-  deliverables: PortalDeliverableRow[];
-  videos: PortalVideoRow[];
+  projects: ClientProjectRow[];
+  deliverables: ClientDeliverableRow[];
+  /** The current version of each deliverable above. */
+  versions: ClientVersionRow[];
 }
 
 export interface WorkspaceProjectRow {
+  _perm?: Perm;
   id: string;
   workspaceId: string;
   clientId: string | null;
@@ -169,7 +264,6 @@ export interface WorkspaceProjectRow {
   totalTasks: number;
   openTasks: number;
   isAssignedToMe?: boolean;
-  assignedFolders?: string[];
 }
 
 export interface WorkflowStatusRow {
@@ -183,7 +277,10 @@ export interface WorkflowStatusRow {
 }
 
 export interface WorkspaceTaskRow {
+  _perm?: Perm;
   id: string;
+  /** §6.6: sent back as `expectedRowVersion` on a state change. */
+  rowVersion: number;
   workspaceId: string;
   projectId: string;
   projectName: string;
@@ -197,12 +294,15 @@ export interface WorkspaceTaskRow {
   description: string | null;
   priority: TaskPriority;
   dueAt: string | null;
-  position: number;
+  /** Fractional-indexing key; sorts by byte. Requests still send a column index. */
+  position: string;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface VideoVersionRow {
+  /** Present on staff lists and the version page. */
+  _perm?: Perm;
   id: string;
   assetId: string;
   versionNumber: number;
@@ -220,6 +320,8 @@ export interface VideoVersionRow {
 }
 
 export interface VideoAssetRow {
+  _perm?: Perm;
+  isArchived?: boolean;
   id: string;
   projectId: string;
   taskId: string | null;
@@ -257,23 +359,39 @@ export interface VideoAnnotationRow {
   elements: NormalizedAnnotationElement[];
 }
 
-export interface VideoApprovalRow {
+/** The open review request of a version, as staff see it (§5.10). */
+export interface OpenReviewRequest {
   id: string;
   versionId: string;
-  decision: ReviewDecision;
-  note: string | null;
-  guestName: string | null;
-  createdAt: string;
+  stage: "internal" | "client";
+  rule: "any" | "all";
+  isFinal: boolean;
+  status: string;
+  message: string | null;
+  dueAt: string | null;
+  requestedBy: { id: string; name: string };
+  reviewers: Array<{
+    id: string;
+    kind: "user" | "guest";
+    userId: string | null;
+    guestEmail: string | null;
+    name: string;
+    role: string | null;
+    state: "pending" | "approved" | "changes_requested" | "ineligible";
+  }>;
+  rowVersion: number;
+  _perm?: Perm;
 }
 
 export interface VideoVersionDetailResponse {
-  asset: VideoAssetRow;
-  version: VideoVersionRow;
+  asset: VideoAssetRow & { _perm: Perm };
+  version: VideoVersionRow & { _perm: Perm };
   versions: VideoVersionRow[];
   posterUrl: string | null;
   comments: VideoCommentRow[];
   annotations: VideoAnnotationRow[];
-  approvals: VideoApprovalRow[];
+  /** `null` when no review is open on this version. */
+  openRequest: OpenReviewRequest | null;
 }
 
 export interface ProjectFolderRow {
@@ -293,11 +411,12 @@ export interface ProjectMemberRow {
   email: string;
   hasProjectAccess: boolean;
   isAssignedToProject: boolean;
-  assignedFolders: string[];
 }
 
 export interface ShareLinkRow {
   id: string;
+  /** §6.6: sent back as `expectedRowVersion` on a state change. */
+  rowVersion: number;
   scope: ShareLinkScope;
   mode: ShareLinkMode;
   assetId: string | null;
@@ -310,6 +429,7 @@ export interface ShareLinkRow {
   canDownload: boolean;
   revokedAt: string | null;
   createdAt: string;
+  _perm: Perm;
 }
 
 export interface WorkloadEditorRow {
@@ -383,6 +503,8 @@ export interface PayoutLedgerEntryRow {
 
 export interface PayoutRequestRow {
   id: string;
+  /** §6.6: sent back as `expectedRowVersion` on a state change. */
+  rowVersion: number;
   editorUserId: string;
   editorName: string;
   amountCents: number;
@@ -394,9 +516,11 @@ export interface PayoutRequestRow {
   note: string | null;
   reviewedAt: string | null;
   createdAt: string;
+  _perm: Perm;
 }
 
 export interface PayoutSummaryResponse {
+  _perm: Perm;
   payoutsEnabled: boolean;
   editors: PayoutEditorSummaryRow[];
   ledgerEntries: PayoutLedgerEntryRow[];
@@ -410,26 +534,9 @@ export interface ShareViewResponse {
   workspaceName: string;
   scope: ShareLinkScope;
   mode: ShareLinkMode;
-  canComment?: boolean;
-  canApprove?: boolean;
-  canDownload?: boolean;
-  assets: Array<{
-    id: string;
-    title: string;
-    folderName: string | null;
-    versions: Array<{
-      id: string;
-      versionNumber: number;
-      durationMs: number | null;
-      fps: number | null;
-      width: number | null;
-      height: number | null;
-      transcodeStatus: VideoTranscodeStatus;
-    }>;
-  }>;
-  comments?: VideoCommentRow[];
-  annotations?: VideoAnnotationRow[];
-  approvals?: VideoApprovalRow[];
+  deliverables: ClientDeliverableRow[];
+  versions: ClientVersionRow[];
+  comments: ClientCommentRow[];
 }
 
 export interface KanbanBoardResponse {
@@ -442,6 +549,19 @@ export interface KanbanBoardResponse {
       totalCount: number;
     }
   >;
+}
+
+export interface NotificationPreferencesRow {
+  id: string;
+  workspaceId: string;
+  userId: string;
+  emailApprovals: boolean;
+  emailMentions: boolean;
+  emailDailyDigest: boolean;
+  quietHoursStart: number | null;
+  quietHoursEnd: number | null;
+  unsubscribeToken: string;
+  updatedAt: string;
 }
 
 export interface WorkspaceMemberRow {
@@ -547,7 +667,14 @@ export async function apiRequest<T>(
       typeof errObj.message === "string"
         ? errObj.message
         : `Request failed with status ${response.status}`;
-    throw new ApiClientError(response.status, code, message);
+    const retryAfter = Number(response.headers.get("retry-after"));
+    throw new ApiClientError(
+      response.status,
+      code,
+      message,
+      typeof errObj.reason === "string" ? errObj.reason : undefined,
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+    );
   }
 
   return parsed as T;
@@ -605,6 +732,16 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
+  // Public onboarding requests (Gate 1 manual review)
+  submitAccessRequest: (input: CreateAccessRequestInput) =>
+    apiRequest<{ ok: boolean }>(
+      "/api/v1/public/access-requests",
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    ),
+
   // Platform Admin
   listPlatformWorkspaces: () =>
     apiRequest<{ workspaces: PlatformWorkspaceRow[] }>(
@@ -621,13 +758,14 @@ export const api = {
   updateWorkspaceStatus: (
     workspaceId: string,
     status: WorkspaceStatus,
+    expectedRowVersion: number,
     reason?: string,
   ) =>
     apiRequest<{ workspace: WorkspaceSummary }>(
       `/api/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/status`,
       {
         method: "PATCH",
-        body: JSON.stringify({ status, reason }),
+        body: JSON.stringify({ status, expectedRowVersion, reason }),
       },
     ),
   updateWorkspaceSettings: (
@@ -639,6 +777,23 @@ export const api = {
       {
         method: "PATCH",
         body: JSON.stringify(payload),
+      },
+    ),
+  listAccessRequests: (status?: AccessRequestStatus) =>
+    apiRequest<{ accessRequests: AccessRequestRow[] }>(
+      status
+        ? `/api/v1/platform/access-requests?status=${encodeURIComponent(status)}`
+        : "/api/v1/platform/access-requests",
+    ),
+  updateAccessRequest: (
+    requestId: string,
+    input: UpdateAccessRequestInput,
+  ) =>
+    apiRequest<{ accessRequest: AccessRequestRow }>(
+      `/api/v1/platform/access-requests/${encodeURIComponent(requestId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(input),
       },
     ),
 
@@ -673,7 +828,7 @@ export const api = {
       workspaceSlug: slug,
     }),
   listInvitations: (slug?: string | null) =>
-    apiRequest<{ invitations: WorkspaceInvitationRow[] }>(
+    apiRequest<{ invitations: WorkspaceInvitationRow[]; _perm?: Perm }>(
       "/api/v1/workspace/invitations",
       { workspaceSlug: slug },
     ),
@@ -746,11 +901,11 @@ export const api = {
 
   // Phase 2: Projects, Workflow Statuses & Flat Tasks
   listProjects: (slug?: string | null) =>
-    apiRequest<{ projects: WorkspaceProjectRow[] }>("/api/v1/workspace/projects", {
+    apiRequest<{ projects: WorkspaceProjectRow[]; _perm?: Perm }>("/api/v1/workspace/projects", {
       workspaceSlug: slug,
     }),
   getProject: (projectId: string, slug?: string | null) =>
-    apiRequest<{ project: WorkspaceProjectRow; statuses: WorkflowStatusRow[] }>(
+    apiRequest<{ project: WorkspaceProjectRow; statuses: WorkflowStatusRow[]; _perm?: Perm }>(
       `/api/v1/workspace/projects/${encodeURIComponent(projectId)}`,
       { workspaceSlug: slug },
     ),
@@ -903,64 +1058,37 @@ export const api = {
 
   // Phase 3: Videos, HLS, Excalidraw Annotations & Share Links
   listProjectVideos: (projectId: string, slug?: string | null) =>
-    apiRequest<{ assets: VideoAssetRow[] }>(
+    apiRequest<{ assets: VideoAssetRow[]; _perm?: Perm }>(
       `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/videos`,
       { workspaceSlug: slug },
     ),
-  initiateVideoUpload: (input: InitiateVideoUploadInput, slug?: string | null) =>
-    apiRequest<{
-      reservationId: string;
-      assetId: string;
-      versionId: string;
-      versionNumber: number;
-      uploadId: string;
-      objectKey: string;
-      chunkSizeBytes: number;
-      totalParts: number;
-    }>("/api/v1/workspace/videos/upload/initiate", {
+  // Upload sessions (A7a): initiate reserves, Uppy signs and uploads, complete verifies.
+  createUpload: (input: CreateUploadInput, idempotencyKey: string, slug?: string | null) =>
+    apiRequest<UploadSession>("/api/v1/workspace/uploads", {
       method: "POST",
       body: JSON.stringify(input),
+      headers: { "Idempotency-Key": idempotencyKey },
       workspaceSlug: slug,
     }),
-  presignUploadParts: (
-    reservationId: string,
-    partNumbers: number[],
-    slug?: string | null,
-  ) =>
-    apiRequest<{ parts: Array<{ partNumber: number; url: string }> }>(
-      `/api/v1/workspace/videos/upload/${encodeURIComponent(reservationId)}/parts`,
-      {
-        method: "POST",
-        body: JSON.stringify({ partNumbers }),
-        workspaceSlug: slug,
-      },
+  signUpload: (id: string, request: SignUploadRequest, slug?: string | null) =>
+    apiRequest<{ url: string; headers?: Record<string, string> }>(
+      `/api/v1/workspace/uploads/${encodeURIComponent(id)}/sign`,
+      { method: "POST", body: JSON.stringify(request), workspaceSlug: slug },
     ),
-  completeVideoUpload: (
-    reservationId: string,
-    parts: Array<{ partNumber: number; eTag: string }>,
-    slug?: string | null,
-  ) =>
-    apiRequest<{
-      completed: boolean;
-      assetId: string;
-      versionId: string;
-      actualBytes: number;
-      transcodeStatus: VideoTranscodeStatus;
-    }>(
-      `/api/v1/workspace/videos/upload/${encodeURIComponent(reservationId)}/complete`,
-      {
-        method: "POST",
-        body: JSON.stringify({ parts }),
-        workspaceSlug: slug,
-      },
+  markUploadStarted: (id: string, uploadId: string, slug?: string | null) =>
+    apiRequest<{ id: string; uploadId: string }>(
+      `/api/v1/workspace/uploads/${encodeURIComponent(id)}/started`,
+      { method: "POST", body: JSON.stringify({ uploadId }), workspaceSlug: slug },
     ),
-  abortVideoUpload: (reservationId: string, slug?: string | null) =>
-    apiRequest<{ aborted: boolean }>(
-      `/api/v1/workspace/videos/upload/${encodeURIComponent(reservationId)}/abort`,
-      {
-        method: "POST",
-        workspaceSlug: slug,
-      },
+  completeUpload: (id: string, slug?: string | null) =>
+    apiRequest<{ status: "completed"; actualBytes: number; result: UploadResult }>(
+      `/api/v1/workspace/uploads/${encodeURIComponent(id)}/complete`,
+      { method: "POST", body: JSON.stringify({}), workspaceSlug: slug },
+    ),
+  abortUpload: (id: string, slug?: string | null) =>
+    apiRequest<{ id: string; status: "aborted" }>(
+      `/api/v1/workspace/uploads/${encodeURIComponent(id)}/abort`,
+      { method: "POST", workspaceSlug: slug },
     ),
   toggleVideoVisibility: (
     versionId: string,
@@ -989,7 +1117,7 @@ export const api = {
       },
     ),
   getVideoVersionDetail: (versionId: string, slug?: string | null) =>
-    apiRequest<VideoVersionDetailResponse>(
+    apiRequest<VideoVersionDetailResponse | ClientVideoDetailResponse>(
       `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}`,
       { workspaceSlug: slug },
     ),
@@ -1046,20 +1174,6 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
-  submitVideoReview: (
-    versionId: string,
-    decision: ReviewDecision,
-    note?: string,
-    slug?: string | null,
-  ) =>
-    apiRequest<{ approval: VideoApprovalRow }>(
-      `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/review`,
-      {
-        method: "POST",
-        body: JSON.stringify({ decision, note }),
-        workspaceSlug: slug,
-      },
-    ),
   createShareLink: (
     input: {
       scope: ShareLinkScope;
@@ -1084,15 +1198,16 @@ export const api = {
       workspaceSlug: slug,
     }),
   listShareLinks: (projectId?: string, slug?: string | null) =>
-    apiRequest<{ shareLinks: ShareLinkRow[] }>(
+    apiRequest<{ shareLinks: ShareLinkRow[]; _perm?: Perm }>(
       `/api/v1/workspace/share-links${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`,
       { workspaceSlug: slug },
     ),
-  revokeShareLink: (shareLinkId: string, slug?: string | null) =>
+  revokeShareLink: (shareLinkId: string, expectedRowVersion: number, slug?: string | null) =>
     apiRequest<{ revoked: boolean; shareLinkId: string }>(
       `/api/v1/workspace/share-links/${encodeURIComponent(shareLinkId)}`,
       {
         method: "DELETE",
+        body: JSON.stringify({ expectedRowVersion }),
         workspaceSlug: slug,
       },
     ),
@@ -1143,6 +1258,15 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
+  archiveVideoAsset: (assetId: string, expectedRowVersion: number, slug?: string | null) =>
+    apiRequest<{ asset: VideoAssetRow }>(
+      `/api/v1/workspace/videos/assets/${encodeURIComponent(assetId)}/archive`,
+      {
+        method: "POST",
+        body: JSON.stringify({ expectedRowVersion }),
+        workspaceSlug: slug,
+      },
+    ),
   deleteVideoAsset: (assetId: string, slug?: string | null) =>
     apiRequest<{ deleted: boolean; assetId: string }>(
       `/api/v1/workspace/videos/assets/${encodeURIComponent(assetId)}`,
@@ -1180,13 +1304,12 @@ export const api = {
     ),
   updateProjectMemberAssignment: (
     projectId: string,
-    input: { memberId: string; folderName?: string | null; assigned: boolean },
+    input: { memberId: string; assigned: boolean },
     slug?: string | null,
   ) =>
     apiRequest<{
       memberId: string;
       projectId: string;
-      folderName: string | null;
       assigned: boolean;
     }>(
       `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/member-assignments`,
@@ -1227,24 +1350,11 @@ export const api = {
       };
     },
   ) =>
-    apiRequest<{ comment: VideoCommentRow; annotation: VideoAnnotationRow | null }>(
+    apiRequest<{ comment: ClientCommentRow; annotation: null }>(
       `/api/v1/share/${encodeURIComponent(token)}/versions/${encodeURIComponent(versionId)}/comments`,
       {
         method: "POST",
         body: JSON.stringify(input),
-      },
-    ),
-  submitShareReview: (
-    token: string,
-    versionId: string,
-    decision: ReviewDecision,
-    note?: string,
-  ) =>
-    apiRequest<{ approval: VideoApprovalRow }>(
-      `/api/v1/share/${encodeURIComponent(token)}/versions/${encodeURIComponent(versionId)}/review`,
-      {
-        method: "POST",
-        body: JSON.stringify({ decision, note }),
       },
     ),
 
@@ -1331,12 +1441,14 @@ export const api = {
   // Phase 5: Realtime Chat, Notifications & Postgres FTS
   listChannels: (slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       channels: Array<{
         id: string;
         kind: "workspace" | "project" | "dm";
         name: string;
         description?: string | null;
         projectId: string | null;
+        unreadCount?: number;
       }>;
     }>("/api/v1/workspace/channels", { workspaceSlug: slug }),
   createChannel: (
@@ -1382,8 +1494,7 @@ export const api = {
       limit?: number;
       before?: { createdAt: string; id: string };
     },
-  ) => {
-    const query = new URLSearchParams();
+  ) => {    const query = new URLSearchParams();
     if (options?.q) query.set("q", options.q);
     if (options?.limit) query.set("limit", String(options.limit));
     if (options?.before) {
@@ -1430,6 +1541,11 @@ export const api = {
       { workspaceSlug: slug },
     );
   },
+  markChannelRead: (channelId: string, slug?: string | null) =>
+    apiRequest<{ ok: boolean; lastReadAt: string }>(
+      `/api/v1/workspace/channels/${encodeURIComponent(channelId)}/read`,
+      { method: "POST", workspaceSlug: slug },
+    ),
   sendChannelMessage: (
     channelId: string,
     body: string,
@@ -1513,6 +1629,29 @@ export const api = {
       `/api/v1/workspace/notifications/${encodeURIComponent(notificationId)}/read`,
       { method: "POST", body: "{}", workspaceSlug: slug },
     ),
+  markAllNotificationsRead: (slug?: string | null) =>
+    apiRequest<{ ok?: boolean }>("/api/v1/workspace/notifications/read-all", {
+      method: "POST",
+      body: "{}",
+      workspaceSlug: slug,
+    }),
+  getNotificationPreferences: (slug?: string | null) =>
+    apiRequest<{ preferences: NotificationPreferencesRow; _perm: Perm }>(
+      "/api/v1/workspace/notification-preferences",
+      { workspaceSlug: slug },
+    ),
+  updateNotificationPreferences: (
+    input: UpdateNotificationPreferencesInput,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ preferences: NotificationPreferencesRow; _perm: Perm }>(
+      "/api/v1/workspace/notification-preferences",
+      {
+        method: "PATCH",
+        body: JSON.stringify(input),
+        workspaceSlug: slug,
+      },
+    ),
   searchWorkspace: (q: string, slug?: string | null) =>
     apiRequest<{
       projects: Array<{ id: string; name: string; status: string }>;
@@ -1530,6 +1669,7 @@ export const api = {
   // Phase 6: Collaborative Scripting & Idea Conversion
   listScripts: (slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       scripts: Array<{
         id: string;
         title: string;
@@ -1565,6 +1705,7 @@ export const api = {
     }),
   getScript: (scriptId: string, slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       script: {
         id: string;
         title: string;
@@ -1611,7 +1752,6 @@ export const api = {
       allowedUserIds?: string[];
       yjsState?: string;
       plainText?: string;
-      approvalStatus?: "draft" | "in_review" | "approved";
     },
     slug?: string | null,
   ) =>
@@ -1692,11 +1832,14 @@ export const api = {
   // Phase 7: Billing, Library, Guides
   getWorkspaceBilling: (slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       planConfig: {
         tierName: string;
         storageQuotaBytes: number;
         burstPercent: number;
         overageEnabled: boolean;
+        currency?: string;
+        storagePricePerGbCents?: number;
       };
       workspaceStatus: string;
       billedBytes: number;
@@ -1723,19 +1866,59 @@ export const api = {
       }>;
     }>("/api/v1/workspace/billing", { workspaceSlug: slug }),
   createBillingInvoice: (
-    input: {
-      amountCents: number;
-      currency?: string;
-      provider?: "stripe" | "razorpay" | "manual";
-    },
+    input: { provider: "stripe" | "razorpay" | "manual" },
+    idempotencyKey: string,
     slug?: string | null,
   ) =>
     apiRequest<{ invoice: { id: string }; checkoutUrl: string }>(
       "/api/v1/workspace/billing/invoices",
-      { method: "POST", body: JSON.stringify(input), workspaceSlug: slug },
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+        headers: { "Idempotency-Key": idempotencyKey },
+        workspaceSlug: slug,
+      },
     ),
+  purchaseStorage: (
+    input: { gigabytes: number; provider?: "stripe" | "razorpay" | "manual" },
+    idempotencyKey: string,
+    slug?: string | null,
+  ) =>
+    apiRequest<{
+      invoice: { id: string; status: string };
+      checkoutUrl: string;
+    }>("/api/v1/workspace/billing/storage", {
+      method: "POST",
+      body: JSON.stringify(input),
+      headers: { "Idempotency-Key": idempotencyKey },
+      workspaceSlug: slug,
+    }),
+  getPlatformBilling: () =>
+    apiRequest<{
+      workspaces: Array<{
+        id: string;
+        name: string;
+        slug: string;
+        status: string;
+        setupFeeStatus: string;
+        planName: string;
+        storageQuotaBytes: number;
+        billedBytes: number;
+        quotaState: {
+          percentUsed: number;
+          level: "ok" | "warning_80" | "limit_100" | "blocked_110";
+          uploadsBlocked: boolean;
+        };
+        amountDueCents: number;
+        currency: string;
+        overdueInvoiceCount: number;
+        openInvoiceCount: number;
+        createdAt: string;
+      }>;
+    }>("/api/v1/platform/billing"),
   listLibraryResources: (slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       resources: Array<{
         id: string;
         title: string;
@@ -1770,6 +1953,7 @@ export const api = {
     ),
   listStudioGuides: (slug?: string | null) =>
     apiRequest<{
+      _perm: Perm;
       guides: Array<{
         id: string;
         title: string;

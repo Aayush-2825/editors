@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import { EVENT_CATALOGUE, EVENT_TYPES, parseEventPayload } from "./catalogue.js";
+import { destinationsFor, EMAIL_QUEUE, eventJobId, INBOX_QUEUE, REALTIME_ACCESS_QUEUE, TRANSCODE_QUEUE, typesForQueue } from "./routes.js";
+
+const transcode = {
+  workspaceId: "w",
+  assetId: "d",
+  versionId: "v",
+  originalObjectKey: "workspaces/w/uploads/u/original",
+  previewPrefix: "workspaces/w/derived/v/",
+};
+
+describe("parseEventPayload", () => {
+  it("accepts a valid event", () => {
+    const parsed = parseEventPayload({
+      type: "version.transcode_requested",
+      schemaVersion: 1,
+      aggregateType: "version",
+      payload: transcode,
+    });
+    expect(parsed).toEqual({ ok: true, type: "version.transcode_requested", payload: transcode });
+  });
+
+  it.each([
+    ["an unknown type", { type: "nope", schemaVersion: 1, aggregateType: "version", payload: transcode }],
+    ["an unknown schema version", { type: "version.transcode_requested", schemaVersion: 2, aggregateType: "version", payload: transcode }],
+    ["the wrong aggregate", { type: "version.transcode_requested", schemaVersion: 1, aggregateType: "task", payload: transcode }],
+    ["a missing field", { type: "version.transcode_requested", schemaVersion: 1, aggregateType: "version", payload: { ...transcode, versionId: undefined } }],
+    ["an extra field", { type: "version.transcode_requested", schemaVersion: 1, aggregateType: "version", payload: { ...transcode, email: "a@b.c" } }],
+    ["a non-object payload", { type: "version.transcode_requested", schemaVersion: 1, aggregateType: "version", payload: "x" }],
+  ])("refuses %s as poison", (_label, event) => {
+    expect(parseEventPayload(event).ok).toBe(false);
+  });
+
+  it("keeps personal data out of every payload", () => {
+    const keys = EVENT_TYPES.flatMap((type) => Object.keys(EVENT_CATALOGUE[type].payload.shape));
+    for (const forbidden of ["email", "name", "token", "passcode", "reason_text"]) {
+      expect(keys.filter((key) => key.toLowerCase().includes(forbidden))).toEqual([]);
+    }
+  });
+});
+
+describe("routes", () => {
+  it("sends the transcode request to the transcode queue keyed by version", () => {
+    const [destination] = destinationsFor("version.transcode_requested");
+    expect(destination?.queue).toBe(TRANSCODE_QUEUE);
+    expect(destination?.jobId({ id: "42", payload: transcode })).toBe("v");
+    expect(destination?.data?.({ id: "42", payload: transcode })).toEqual(transcode);
+  });
+
+  it("names event jobs so BullMQ accepts them (never all digits, never a colon)", () => {
+    const jobId = eventJobId({ id: "123" });
+    expect(jobId).toBe("evt-123");
+    expect(/^\d+$/.test(jobId) || jobId.includes(":")).toBe(false);
+  });
+
+  it("routes each event to the consumer queues that handle it, and nothing else", () => {
+    const queues = (type: Parameters<typeof destinationsFor>[0]) => destinationsFor(type).map((d) => d.queue);
+    expect(queues("review.requested")).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
+    expect(queues("review.completed")).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
+    expect(queues("review.reviewers_amended")).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
+    for (const type of ["review.decided", "review.cancelled", "review.superseded", "review.no_eligible_reviewers", "version.ready", "version.failed"] as const) {
+      expect(queues(type)).toEqual([INBOX_QUEUE]);
+    }
+    expect(queues("member.access_changed")).toEqual([REALTIME_ACCESS_QUEUE]);
+    // No consumer yet (activity feed later).
+    for (const type of ["version.upload_completed", "share_link.created", "share_link.revoked", "deliverable.payable_editor_changed"] as const) {
+      expect(queues(type)).toEqual([]);
+    }
+  });
+
+  it("lists the event types a queue receives, for replay", () => {
+    expect(typesForQueue(REALTIME_ACCESS_QUEUE)).toEqual(["member.access_changed"]);
+    expect(typesForQueue(EMAIL_QUEUE)).toEqual(["review.requested", "review.completed", "review.reviewers_amended"]);
+  });
+
+  it("gives every consumer job the same ids, and every event job the evt- id", () => {
+    for (const type of EVENT_TYPES) {
+      for (const destination of destinationsFor(type)) {
+        if (destination.queue !== TRANSCODE_QUEUE) expect(destination.jobId({ id: "7", payload: {} })).toBe("evt-7");
+      }
+    }
+  });
+});

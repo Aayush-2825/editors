@@ -1,102 +1,162 @@
-# Execution Roadmap & Release Gates
+# Codec Studio — Roadmap v1.1
 
-This roadmap sequences **Phase 0 through Phase 7** across the **3 locked release gates**. Each phase has strict scope boundaries, architectural invariants, and automated verification criteria.
+**Read order for the agent:** CONTEXT.md → ARCHITECTURE.md → this file. Section numbers (§) refer to ARCHITECTURE.md.
 
----
-
-## Release Gate Overview
-- **Gate 1 — Early Pilot Release** *(end of Phase 4)*: Features #1–#4 live (Subdomain Auth/RBAC + Invited Client Portal, Projects/Tasks, 20 GB Video Review + FFmpeg HLS + Excalidraw + Share Links, Workload + Puck Dashboards + Editor Payout Requests + CSV) with manual pilot setup/invoice tracking.
-- **Gate 2 — Expanded Pilot Release** *(end of Phase 6)*: Features #5–#6 live (Realtime Chat + Hybrid Notifications/Activity Feed + Postgres FTS + Collaborative BlockNote/Yjs Scripting + Transactional Idea->Project Conversion).
-- **Gate 3 — Production Launch** *(end of Phase 7)*: Feature #7 + Hardening live (Automated Daily-Avg Storage/Bandwidth Metering, 80/100/110% Enforcement, Stripe + Razorpay Webhooks, 7-Day Grace -> `read_only`, Load/Security/Restore Verification).
+Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**: no new feature work until Gate 1 passes (§12).
 
 ---
 
-## Phase 0: Monorepo Boundaries, Infrastructure & Planning *(Active — Finishing Now)*
-- **Scope:** Lock `turbo boundaries` (`frontend` / `shared` / `server-only`), split `@repo/auth-client` from `@repo/auth`, align Docker/Compose/Caddy/CI/Backup-Restore scripts, and finalize `.planning/` specs.
-- **Deliverables:**
-  - `packages/auth-client` + updated `apps/web` dependencies.
-  - `turbo.json` boundaries + all 13 workspace `turbo.json` tag files.
-  - `packages/typescript-config/nextjs.json` + `packages/db/package.json` (`files: ["dist", "drizzle"]`).
-  - Hardened `docker-compose.yml`, `docker-compose.prod.yml`, `apps/web/Dockerfile`, `apps/worker/Dockerfile`, `.env.example`, `Caddyfile`, `.github/workflows/docker.yml`, `scripts/backup-postgres.sh`, `scripts/restore-test.sh`.
-- **Verification:** `pnpm turbo run check-types`, `pnpm turbo run build`, `pnpm turbo boundaries`, `docker compose config -q`, `docker compose -f docker-compose.prod.yml config -q`, prod Docker builds (`api`, `realtime`, `worker`) non-root `whoami`, Caddyfile validation via `caddy:2`.
+## Phase 4.5A — Core Integrity (blocking; no new UI beyond fixes)
+
+**Goal:** the server enforces the domain. After 4.5A, review security is correct and the model is right, even if screens are still ugly.
+
+| # | Milestone | Done when |
+|---|---|---|
+| A1 | **Wipe & re-seed** (§7.4). Drop dev DB, run migrations, new seed script (5 users, realistic data) | `pnpm db:reset && pnpm db:seed` yields a clean demo workspace; orphan R2 objects removed |
+| A2 | **`@repo/db` scoped repository** (§5.3) + ESLint ban on raw client + composite FKs | Cross-workspace fuzz suite passes (404 everywhere) |
+| A3 | **`@repo/domain`** state-machine tables (§4) + `row_version` handling + `409` contracts | Transition tests generated from tables; invalid transitions rejected |
+| A4 | **Schema migration** (§7): deliverables, versions, review_requests (+reviewers, decisions), comments audience/frame, upload_sessions, outbox, processed_events, idempotency_keys | Migrations apply on empty DB; Drizzle types compile |
+| A5 | **`@repo/authz`**: Actor union, `loadPolicyContext`, `authorize`, `allowedActions`, projections `toStaff/Client/GuestView` (§5) | Generated permission matrix (roles × actions × states) green; list endpoints constant query count |
+| A6 | **Review security fix**: decide / request-review / comment / share endpoints go through domain + authz only; old endpoints removed | E2E steps 3–4 and 9 of §12.1: editor/uploader decide → 403; guest needs verified assigned email |
+| A7 | **Upload sessions** (§8 F2): intent, Uppy 6 `signRequest`, server-side resume, idempotent complete, version numbering, supersede (D7) | Two uploads → one deliverable v1,v2; duplicate completion safe |
+| A8 | **Outbox relay + consumers + audit/ledger in-tx** (§6) | Crash-after-claim redelivered once; dead-letter alert; earning created once |
+| A9 | **Auth error pages** (F1): `/auth/link-expired`, magic-link failure, workspace picker. **Auth hardening (found in A2.2a review):** sign-up is bound to an invitation (invitation id + matching email required; uninvited, mismatched and expired all return the same generic 403, so invitation status can't be probed by email); strict per-IP rate limits on sign-up, OTP and magic-link endpoints. **Billing webhook hardening (found in A2 review):** `BILLING_WEBHOOK_SECRET` is required in production (startup fails without it) and `/api/v1/webhooks/billing/:provider` refuses unsigned or badly signed deliveries; today an unset secret skips verification. (Acceptance itself is done: since A5.3b our accept route is the only one, and it requires a verified, matching email and a writable workspace.) | No auth error ever lands on the marketing site; a forwarded invitation link alone cannot join a workspace; anonymous callers cannot tell whether an email is invited; an unsigned billing webhook gets 401 and changes nothing |
+
+**v1.3 clarifications**
+- A2 and A3 may run before A4's renames (constraints survive renames); A4 extends the seed with a closed review history.
+- A4 also: DB roles `app_migrator`/`app_runtime` (§7.3), `tasks.position` → text, drop `video_approvals`, text-UUID `CHECK`s (D18), `deliverables.delivered_at`.
+- A5 also: lock platform admins out of tenant routes (D17).
+- A8 also: replace the existing `outbox_events` and port `scripts.ts`.
+- Until A6/A8 land, task moves create **no** earnings (the old drag-to-approved accrual violates D6); say so in the A3 PR.
+
+**A5 decisions**
+- A5 ships as A5.1 (`@repo/authz` core, pure), A5.2 (`loadPolicyContext`, projections, query-count proof), A5.3a (middleware, D17 lockout, platform billing endpoints under `/api/v1/platform/workspaces/:id/billing/*`) and A5.3b (route-by-route swap to `authorize`, web `_perm`, removal of the old role checks).
+- **Behaviour changes at A5.3b** (routes switch to `authorize`):
+  - Upload needs a project assignment or an assigned task: an unassigned editor or scriptwriter gets `not_member` (404). Today any of them can upload to any project.
+  - A deliverable that is approved or delivered, or has review or ledger history, can be archived but not deleted (§5.6).
+- A5 increments `permission_epoch` on member removal, role change, and project assignment or client grant removal. It does not change reviewer seats or sockets.
+- A5.3b also: on `/admin`, drop the shell's workspace search and switcher (they call tenant routes; see `apps/web/src/__tests__/platform-pages.test.ts`), and stop the shell showing platform-admin navigation on tenant pages.
+- **A5.3b ships as eight PRs**, each based on the merged one before: PR 0 foundation (actions, loader, route inventory), 1 reviews, comments and share links, 2 videos, deliverables and uploads, 3 projects and tasks, 4 members and clients (3 and 4 may merge if small), 5 notifications, settings, search and the admin shell, 6 billing and payouts, 7 chat, scripts, guides, library and cleanup. (5 and 6 shipped together, on branch `A5.3b-4-notifications-settings`.)
+- **A5.3b decisions** (approved):
+  - Missing actions are added to `@repo/authz` and recorded in ARCHITECTURE §5.6. Script and chat access rules move there unchanged in PR 7, with parity tests only.
+  - `POST /api/v1/workspace/videos/assets/:assetId/archive` (with `expectedRowVersion` and an audit row) is added; unarchive is B2.
+  - A client with no project grant sees nothing.
+  - A link without a passcode stays viewable before a name is entered, as a view-only guest; expiry, revocation and link permissions still apply.
+  - Staff responses keep their shapes and gain `_perm`. Client and guest responses use the projections, which gain folder name and poster URL; poster URLs are signed after authorization (§9.4), never raw storage keys.
+  - A single version may be deleted by its uploader or a manager, unless it has review or ledger history or is the current version of an approved or delivered deliverable.
+  - Every web read-only check moves to `reason: "read_only"` in the same PR as its API change.
+  - PR 1's leak test fails on storage keys, uploader ids, internal task data, internal review states and reviewer seats, with an open internal review in the fixture.
+  - Screenshots for PR 1 and PR 5 only; the other PRs rely on component and API tests.
+  - Claiming a project is owner/PM only. The rule changed with PR 1; the claim route switches in PR 2.
+- **A5.3b PR 2 also closes the access-grant gaps** found by scanning every route that grants access. Rule: only owners and PMs grant access, and nobody grants more than their own role allows (ARCHITECTURE §5.6). `apps/api/src/access-grants.integration.test.ts` has a test per route; the broken ones are `it.fails` until fixed.
+
+  | Route | Rule it follows today | PR 2 work |
+  |---|---|---|
+  | `PUT /projects/:projectId/member-assignments` | owner, PM | switch to `manage_access` |
+  | `PUT /projects/:projectId/client-access` | owner, PM | switch to `manage_access` |
+  | `PUT /members/:memberId/client-access` | owner, PM | switch to `manage_team` |
+  | `POST /projects/:projectId/claim` | **any editor or scriptwriter, any project** | switch to `claim_project` (owner, PM); hide Claim in the web app |
+  | `POST /tasks` with `assigneeId` | **any staff, any project, any assignee** (assignment gives project access) | assigning needs owner or PM (new task action `assign`); creating needs project membership (`create_task`) |
+  | `PATCH /tasks/:taskId` `assigneeId` | **any staff, any task, including themselves** | `assign` |
+  | folder restrictions (`folderName` on assignments) | owner, PM set them; **no read route enforces them** and `@repo/authz` gives the whole project | **done** (PR 3): `folderName` is refused and gone from the UI. The column stays and any old row grants the whole project. Per-folder access is deferred past Gate 1 (B2) |
+  | `POST /share-links` | owner, PM | switches in PR 1 |
+  | `PATCH /videos/versions/:versionId/visibility`, `/download-access` | owner, PM | `set_client_visible` (PR 1), `set_download_access` |
+  | `POST /videos/upload/initiate` with `isClientVisible` | **any uploader** | `upload_client_visible` (owner, PM) |
+  | `POST /invitations` (role, client, project grants) | owner any; PM editor, scriptwriter, client | switch to `manage_team` and `grant_privileged_role` |
+  | `POST /invitations/:invitationId/accept` | the verified invited email; applies what the invitation holds | none |
+  | `PATCH /members/:memberId/role`, `DELETE /members/:memberId` | owner any; PM editors, scriptwriters, clients | `update_member`, `remove_member`, `grant_privileged_role` |
+  | `/api/auth/organization/invite-member` | **a PM can invite a PM**; skips workspace status, client checks | **done** (org-endpoints PR): blocked |
+  | `/api/auth/organization/update-member-role` | **a PM can promote to PM or demote a PM**; no audit row | **done**: blocked |
+  | `/api/auth/organization/remove-member` | **a PM can remove a PM**; no audit row | **done**: blocked |
+  | `/api/auth/organization/update` | **an owner can set `status`, lifting a billing lock**, and the other platform fields | **done**: blocked; `status`, `setupFeeStatus`, `payoutsEnabled` are not client input |
+  | `/api/auth/organization/delete` | an owner can delete the whole workspace | **done**: blocked |
+
+  The web app calls none of the `/api/auth/organization/*` endpoints. The org-endpoints PR (before PR 2) also blocked `create`, `accept-invitation` (it added members to a `read_only` workspace; the web app uses our accept route), `cancel-invitation`, `get-invitation`, `list-invitations`, `list-members`, `get-full-organization`, `get-organization`, `get-active-member` and `get-active-member-role` (a client could read staff emails through the member reads).
+- A6 also: mark reviewer seats `ineligible` when a member or client grant is removed or a role change means the user can no longer decide; ALL-rule requests recompute over eligible reviewers, and the PM is notified when none remain (§4.2, §5.8).
+- **A6 decisions** (approved): shared review code lives in the server-only `@repo/commands` (used by the API and the worker). Seat ineligibility hooks into the commands that bump the epoch (role change, member removal, assignment and grant removal), not into the DB triggers. A6 writes audit rows only; outbox events, consumers and the D6 earning are A8 (`it.todo` tests listed in the A6 PR). `payable_editor_id` is set only to an editor: the task assignee if the task has one, else the uploader; null when that person is not an editor. Deferred: `expiresAt` and the expiry job, comment audience-change and resolve routes (B2/B3), request/decide UI (B3).
+- B6 also: `422 EMPTY_SCOPE` when creating a share link whose scope has no client-visible version (F6).
+- B6 also (from the Gate 1 scenario test, PR #47):
+  - "Send to client" is one command (today it is three PM calls: `PATCH /visibility`, the client-stage request, `POST /share-links`).
+  - Action-required Inbox kinds (such as `send_to_client_ready`) do not skip the acting user; the generic actor exclusion stays for the other kinds. The assigned PM is added to the owners as recipients, not substituted for them. Turns the `it.fails` of §12.1 step 7 green.
+  - The editor's `isClientVisible` upload flag is ignored today; it becomes `403` or is removed (only PM or owner make a version client-visible).
+  - F8 Deliver (approved → delivered, "Final files ready" to the client, `asset.download_authorized` audited) is built here; the §12.1 step 10 `it.todo` waits for it.
+- B8 also (from the Gate 1 scenario test, PR #47): writes by the system (upload completion, the worker, recomputes) carry an explicit system actor, not a null `actor_user_id`; `review_request.decided` records the status before→after. Turns the `it.fails` of §12.1 step 12 green.
+- Later: per-workspace `requireInternalReview` setting (D2 is locked to required, so a one-person workspace cannot reach the client stage today).
+- Later: `Idempotency-Key` on `POST /share-links`. A replayed 201 would have to store the raw token in `idempotency_keys`, and only its hash is kept at rest; needs a derived-token design first (A6 made the create atomic with its audit row instead).
+- Later: `Idempotency-Key` on comment create (approved in A6 Q7, not built). The response differs for staff, clients and guests and is composed after the transaction, so the stored replay body needs a per-audience projection inside the transaction. The frame range check (422 FRAME_OUT_OF_RANGE) did ship.
+- **A7 ships as A7a (sessions, uploads API, outbox relay, janitor, web; branch `A7a-upload-sessions`) and A7b (VFR and media pipeline, derived layout with stored-key validation, project-file list and download; branch `A7b-media`).** Production R2 CORS must be updated by hand (POST, DELETE, `Content-Type`) before A7a deploys.
+- A7: upload complete idempotency (a retried complete after a crash between commit and enqueue), and the post-commit transcode enqueue: a crash after the commit leaves a `processing` version nothing will encode. Needs an outbox-backed enqueue.
+- A7 also (deferred from the A6 re-review of PR #37; the lock order of ARCHITECTURE §6.6 applies to all of these):
+  - upload/initiate: re-check delivered or archived under the lock, and the storage call made under the deliverable lock
+  - upload/complete: reads before the transaction; unconditional reservation update; same-reservation concurrent test; returns ready when skipped
+  - abort: reads versions unlocked
+  - worker `startProcessing`: unlocked read; race with a concurrent mark-ready or delete
+- A7a notes carried forward: **done in A8** (A8a: janitor and relay attempt counters, the `dead` state and the `[alert]`; the encode claim is `versions.transcode_claimed_until` and `transcode_attempts`, taken in `startProcessing` under the version lock, not a `transcoding_started_at` column).
+  - Deploy checklist: after the production R2 CORS update, run one real upload on staging (R2, not MinIO): a part over 32 MiB, check `ETag` is exposed, `POST`/`DELETE` preflights pass, `HeadObject` content type matches, and the object is deleted by abort. R2 and RustFS differ on multipart edge cases, and CI uses a fake.
+- B-phase hardening: unlocked reads in `deleteDeliverable`, `tasks.transition` and the same-status `PATCH /tasks/:id`; take them under the §6.6 lock order and re-validate after locking.
+- Later (expiry job): a request whose only seats are guests stays open after its share link is revoked or expires; the job must close or flag it, since no member change reconciles guest seats.
+- B6 (found in the A9 review): the guest cookie is one name with `Path=/` instead of `cs_guest_{linkId}` scoped to the link's route (F7), and the share passcode is a salted SHA-256 instead of argon2 (F7). Fix both with the guest OTP.
+- Gate 3: owner 2FA enforcement (A9 Q4). ARCHITECTURE says "2FA if enforced" but defines no setting; enforcing it needs a workspace setting (for example `require2faForOwners`) and a sign-in check, so it waits for the Gate 3 hardening.
+- Gate 3: accept checks workspace status before its transaction; a suspension landing mid-accept can add a member to a suspended workspace. Harmless (access is still gated); closing it needs `workspaces` locked first.
+- B6: re-check the share link (status, expiry, `can_approve`) inside the decide transaction, not only before it; today a link revoked between `authorize` and the commit still lets a guest decision through once guests can decide.
+- Note only: the idempotency claim expires after 60s, so a command slower than that can run twice under one key; and two worker retries of one transcode can overwrite the same S3 preview objects (identical bytes, so harmless today).
+- Later: deactivate and anonymise users who hold review decisions instead of hard-deleting them (`review_request_reviewers.user_id` is NO ACTION).
+- A8 also (done in A8b): realtime sockets are evicted when access moves. The seven access-changing routes write `member.access_changed` in their transaction and publish on `realtime:access` after commit; every realtime node acts on its own sockets (`io.local`): disconnect on member removal or role change, leave the project's chat-channel rooms on grant or assignment removal (there are no project rooms, §5.8). The web chat provider reconnects once after a server disconnect and stops on `FORBIDDEN`.
+- A8b done: Inbox, email and realtime-access consumers; `pnpm events:replay`; the A6/A8a `it.todo` consumer tests; the nightly reconciliation of emails stuck in `sending` (marked `unknown`, never resent).
+- Deferred to B4: the existing direct sends (`task_assigned`, video comments, chat, billing notices) still bypass the outbox and the email consumer, so they ignore `email_deliveries` and the `source_event_id` dedupe. B4 moves them behind events together with the Inbox rebuild. A8 adds no new direct send.
+- B2 also: cursor pagination on list endpoints. A5 proves a constant query count for whole lists (1 vs 50 rows) without pagination.
+- B2 also: unarchive a deliverable (A5.3b adds archive only).
+- B2 also: per-folder project assignment, enforced on reads, if still wanted (A5.3b removed the unenforced `folderName` field).
+- B2 also: a "request access" flow for editors, to ask a PM for a project they are not assigned to (claiming is owner/PM only from A5.3b).
+- B2 also (UX): when a PM adds a project for a client, offer "give this client's contacts access", off by default (A5.3b makes client grants strict).
+
+**Baseline chores** (not tied to a milestone)
+- Flaky parallel test run: one `pnpm test` had 5 `@repo/db` suites fail to load while every test that ran passed (seen 2026-12-14 in A5.3a). A second parallel run, `pnpm --filter @repo/db test` alone and `turbo run test --concurrency=1` were clean. Cause not found; suspect contention creating throwaway test databases.
+- **Done** (PR #38): CI runs the `apps/worker` tests (with a Mailpit service), the `apps/web` tests and the `apps/realtime` tests (`Worker Build & Test`, `Web Build & Test`, `Realtime Build & Test`).
+- API suite times out under parallel load locally.
+
+**Exit criteria 4.5A:** API-level Playwright/Vitest run of §12.1 steps 1–12 passes with seeded users, using only HTTP (no UI), plus the §12.2 matrix subset (permissions, tenant fuzz, concurrency, idempotency, relay).
 
 ---
 
-## Phase 1: Core Platform, Multi-Tenant Auth, RBAC & Subdomains *(Feature #1)*
-- **Scope:** Scaffold Next.js (`apps/web`), Fastify (`apps/api`), Drizzle (`@repo/db`), Better Auth (`@repo/auth` + `@repo/auth-client`), and tenant middleware.
-- **Deliverables:**
-  - Drizzle schema + initial migrations: `users` (`isPlatformAdmin`), `workspaces` (`slug`, `status`, `planConfig`, `setupFeeStatus`, `payoutsEnabled`), `workspace_members` (5 tenant roles + optional `clientId`), `client_project_access`, `invitations` (including invite-only `client_reviewer` onboarding), `sessions`, `audit_logs`, `consent_records`.
-  - Better Auth integration with optional/enforced 2FA, invite-only join flow, `crossSubDomainCookies` on `.ROOT_DOMAIN`, dynamic `trustedOrigins`.
-  - `[slug].ROOT_DOMAIN` tenant resolution in Next.js + Fastify + Caddy `allow-domain` internal verification endpoint, scoped `/portal` shell for signed-in `client_reviewer` accounts, plus `/api/health` on `apps/web` bypassing tenant host redirects (switching `apps/web/tsconfig.json` to `@repo/typescript-config/nextjs.json` and updating `apps/web/Dockerfile` + `docker-compose.prod.yml` `web` healthchecks to `/api/health`).
-  - GDPR/DPDP compliance endpoints: user PII anonymization on deletion, workspace export job, immutable audit trails.
-  - Dark-obsidian studio UI shell (`apps/web` + `@repo/ui` design tokens aligned with `wesite/`).
-  - Wire `lint` (ESLint 9 via `@repo/eslint-config`) and `test` (Vitest) scripts across workspace packages (`apps/*`, `packages/*`) so `pnpm turbo run lint` and `pnpm turbo run test` execute alongside `check-types` and `build`.
-- **Verification:** Tenant isolation tests (cross-tenant ID access denied), 6-role RBAC matrix tests, cookie/origin tests across subdomains, 2FA + invite-only integration tests, plus workspace `lint` and `test` gates passing.
+## Phase 4.5B — Workflows & UI
+
+**Goal:** every flow in §8 is usable in the product, with guardrails from §11.
+
+| # | Milestone | Done when |
+|---|---|---|
+| B1 | **Design system pass** (§11): AppShell, PageHeader, primitives, tokens, lint rules; ReadOnlyBanner | Lint blocks arbitrary values/hex; one primary action per page |
+| B2 | **Deliverables & Version page**: VersionStack, Review/Comments/Versions tabs, `ActionButton` from `_perm`, timing per §9.2 | Duplicate-row problem gone; timing fixtures ≤ ±1 frame |
+| B3 | **Request review + Decide UI** (F3, F5): dialogs, reviewer picker, rule selector, due date | Editor sees no decision buttons; PM/clients do when eligible |
+| B4 | **Inbox rebuild** (F10): tabs, grouping, actions, read/unread/archive, email suppression | "Needs my review" works from live data; cross-tab sync |
+| B5 | **Kanban** (F9): `@dnd-kit/core`+`sortable`, transition vs reorder endpoints, system-column locks | Keyboard + mouse drag; snap-back messages; stale move → 409 handled |
+| B6 | **Send to client + share registry** (F6, F7, F8): single command, link scope validation, guest OTP, revoke semantics, Shares tab shows scope/status/last opened. Guest verification is bound to the session (signed cookie or `guest_sessions`), never a shared `email_verified` on `guest_identities` (D10) | Client and guest see only the sent version |
+| B7 | **Do first:** (1) a job that voids a storage invoice still unpaid after 7 days, so abandoned checkouts stop counting against the limit of three (three of them block further purchases today); (2) fix the grace check, which reads only `open` invoices: a failed plan payment marks the invoice `overdue` and the workspace `past_due`, and nothing ever locks it (`it.todo` in `billing-pay.integration.test.ts`). Then: **manual billing console** (F11) + read-only enforcement UI; set each workspace's plan price (`priceCents`); platform endpoint to resend an expired owner invitation; set the storage price (`storagePricePerGbCents`) from the console | Status change locks uploads in <5 s; allowlist actions still work |
+| B8 | **Audit log UI**: actor, action, target link, before→after | No entry without actor and target |
+| B9 | **Gate 1 certification**: full §12.1 scenario via UI Playwright + §12.2 matrix + screenshots (§11.4) | All green on a fresh seed |
 
 ---
 
-## Phase 2: Projects, Flat Tasks & Server-Enforced Workflows *(Feature #2)*
-- **Scope:** Client organizations, Projects, flat Tasks, custom workflow statuses mapped to system categories, custom field schema, List + Kanban views.
-- **Deliverables:**
-  - Drizzle tables: `clients`, `projects`, `workflow_statuses` (with immutable `systemCategory`), `tasks` (`assigneeId`, `dueAt`, `statusId`, `position`), `custom_field_definitions`, `custom_field_values`.
-  - Fastify domain services enforcing `editor` (and `scriptwriter`) cannot transition into OR out of `approved` / `delivered` / `archived` categories (`client_reviewer` acts only via video/script review endpoints); `platform_admin`/`agency_owner`/`project_manager` visibility & assignment rules; Client Portal read endpoints exposing live project & deliverable status updates strictly for that client's projects (masking internal-only editor details/rates).
-  - List view (keyset pagination) + Kanban board (per-column paginated columns + drag/drop with optimistic rollback on server 403) + inline filters.
-- **Verification:** API RBAC transition guard tests (`editor` -> `approved`/`delivered` returns `403`), `< 2s` query/render benchmark seeded with 100 editors and 10,000 tasks.
+## Gate 1 (end of 4.5B)
+Review workflow, task/Kanban, uploads, Inbox, sharing, manual billing, audit — verified by §12. **Chat and Docs are not part of Gate 1** (D15).
+
+## Phase 5 — Chat & Communication
+Read `FUTURE_CHAT_DOCS.md` §Chat then. Builds on Inbox and outbox. TipTap 3 composer (shared pinned versions, ARCHITECTURE §10.1).
+
+## Phase 5.5 — Review Pro
+Read `FUTURE_REVIEW_PRO.md` then: frame-accurate stepping validation, comparison viewer, QC with spec snapshots, marker export, watermarks, safe zones, waveform.
+
+## Phase 6 — Docs & Scripts
+Read `FUTURE_CHAT_DOCS.md` §Docs then (BlockNote ≥ 0.39 on pinned TipTap 3). Gate 2 after this phase.
+
+**First item:** collaborative script editing does not sync, because `apps/realtime` hands the socket to Hocuspocus `handleConnection` but never forwards the socket's messages to it. Fix the forwarding and add an end-to-end test: two clients edit the same script and each sees the other's change.
+
+## Phase 7 — Billing automation & hardening
+Stripe/Razorpay webhooks (idempotency per §6.7), metering, **Postgres RLS (defense in depth)**, support-grant tooling, load tests. Gate 3.
+
+- authz loader plan stability (query 3, nested IN chain): re-check with `EXPLAIN` on realistic data before Gate 3.
 
 ---
 
-## Phase 3: Video Upload, Self-Hosted FFmpeg HLS, Excalidraw & Share Links *(Feature #3)*
-- **Scope:** Direct 20 GB multipart upload to R2/MinIO, BullMQ FFmpeg transcoding worker, frame-accurate player, lazy Excalidraw annotations, accountless client share links.
-- **Deliverables:**
-  - `@repo/storage` S3/R2 multipart presign (bucket CORS with `ExposeHeaders: ["ETag"]`) + atomic `upload_reservations` quota check (against billed `originals + stacked versions + chat/asset files + Trash`, excluding platform-generated HLS preview assets/segments, poster frames, and VTT thumbnail sprites) + complete + abort + 24h incomplete multipart cleanup.
-  - `apps/worker` FFmpeg/ffprobe pipeline producing multi-bitrate HLS (`1080p/720p/480p`), VTT scrubbing sprites, poster frames, and metadata (`durationMs`, `fps`, `width`, `height`), with `ffmpeg` installed in `apps/worker/Dockerfile` (HLS preview assets/segments, poster frames, and VTT thumbnail sprites excluded from billed customer storage).
-  - `apps/api` signed master + variant `.m3u8` / VTT playlist rewriter (direct quantized-TTL R2 presigned segment URLs, zero VPS media proxying).
-  - Frame-accurate `hls.js` player + lazy-loaded Excalidraw overlay (`next/dynamic`, normalized `0..1` coordinates) + threaded timestamped comments (`visibility: 'internal' | 'client'`) + version switcher (`v1..vN`) + `isClientVisible` gating for signed-in Client Portal direct video previews.
-  - Option A Accountless Share Links (`SHA-256` token hashes, single-video & folder share views, optional passcode/expiry/download toggle, guest `name + email` entry + signed guest review cookie, optional opt-in reply notifications with RFC 8058 unsubscribe) alongside Option B Client Portal direct previews.
-- **Verification:** Multipart upload + quota reservation tests, real FFmpeg HLS playback test (`< 3s` TTFF check), Excalidraw annotation save/render round-trip across aspect ratios, guest share-link & Client Portal isolation/visibility security tests.
-
----
-
-## Phase 4: Workload, Editor Home, Puck Dashboards, Editor Payouts & CSV Export *(Feature #4)* -> **GATE 1: EARLY PILOT**
-- **Scope:** Agency workload aggregation, 48-business-hour inactivity detection, Editor Home KPIs, `@puckeditor/core` customizable dashboards, lightweight Editor Payout Ledger & Request workflow, sanitized CSV exports.
-- **Deliverables:**
-  - Workload API + `"My Projects Only"` toggle: active count, `overdue`, `dueSoon`, `inReview`, `deliveredThisWeek`, and `48 business hours` inactivity flag (timezone/workday aware).
-  - `@repo/ui` modular Widget Registry + `@puckeditor/core` config editor with Zod-validated per-role defaults & user overrides (including `editor-payouts` widget).
-  - Editor Home widgets (`wesite/` style KPIs, upload cadence heatmap, clips needing revision, `Your payouts` balance & request shortcut).
-  - Editor Payout Ledger & Request workflow (`editor_compensation_profiles`, `editor_ledger_entries` with idempotent single-credit accrual on task approval, `payout_requests` with transactional `SELECT ... FOR UPDATE` balance locking, and `agency_owner` approve/reject/mark-paid settlement with external reference & audit logs).
-  - CSV export endpoints (Workload Summary + Filtered Task List) with formula-injection escaping (`=`, `+`, `-`, `@`, `\t`, `\r`).
-- **Gate 1 Exit Criteria:** All Phase 1–4 tests passing (including idempotent payout accrual, concurrent payout request lock, and client portal isolation tests); manual pilot onboarding (`SetupFeeStatus`) ready; staging restore test via `scripts/restore-test.sh` passing; **Early Pilot Launch approved**.
-
----
-
-## Phase 5: Realtime Chat, Hybrid Notifications, Activity Feed & Postgres FTS *(Feature #5)*
-- **Scope:** Socket.IO (`/socket.io` + Redis Pub/Sub), channels/DMs/threads, DM visibility policies, DB-first hybrid notifications + BullMQ email digests, Activity Feed, Postgres FTS.
-- **Deliverables:**
-  - `apps/realtime` Socket.IO auth middleware + Redis adapter + project-scoped rooms + presence + typing.
-  - DM policy engine enforcing project visibility + role exceptions (`editor`/`scriptwriter` cold-DM blocks).
-  - `notifications` + `notification_preferences` + BullMQ delayed jobs (immediate approvals/changes, 5–10 min read-suppressed grace for `@mentions`/DMs/video comments, daily deadline digest, quiet hours, RFC 8058 1-click unsubscribe).
-  - Postgres `tsvector` + GIN + `pg_trgm` unified search endpoint across projects, tasks, messages, scripts, and assets.
-- **Verification:** Multi-instance Socket.IO Redis Pub/Sub test, DM policy boundary tests, read-suppression cancellation timing tests, FTS relevance/tenant-isolation tests.
-
----
-
-## Phase 6: Collaborative Scripting (BlockNote + Yjs + Hocuspocus) & Idea Conversion *(Feature #6)* -> **GATE 2: EXPANDED PILOT**
-- **Scope:** BlockNote (MPL-2.0 only) collaborative editor on Hocuspocus `/yjs`, custom script/media blocks, two-layer version history, 3-tier visibility, transactional Idea -> Project conversion.
-- **Deliverables:**
-  - Hocuspocus server mounted on `apps/realtime` `/yjs` via explicit HTTP `upgrade` dispatcher, authenticating session, `read_only` billing mode, and 3-tier visibility (`workspace`/`project`/`restricted`) in `onAuthenticate`.
-  - BlockNote MPL-2.0 custom Yjs schemas strictly limited to the 4 blocks (`VideoEmbedBlock`, `ScriptSectionBlock`, `TaskReferenceBlock`, `AssetBlock`) + relational Postgres `script_comments` rows anchored to `blockId` and `script_approvals` (no comment blocks in Yjs, and no `@blocknote/xl-*` GPL-3.0 packages).
-  - Two-layer history: Yjs binary state/checkpoints + immutable 5-min/manual/approval `script_versions`, with version restore dispatched through live `apps/realtime` Y.Doc.
-  - Transactional 1-click Idea -> Project conversion (`idempotencyKey` + `outbox_events`) + PM-controlled task creation from script sections.
-- **Gate 2 Exit Criteria:** Dependency license audit confirms zero GPL-3.0 `@blocknote/xl-*`; concurrent Yjs sync + crash/recovery tests pass; Hocuspocus visibility boundary test passes; **Expanded Pilot Release approved**.
-
----
-
-## Phase 7: Storage Metering, Automated Billing, Grace Period & Hardening *(Feature #7)* -> **GATE 3: PRODUCTION LAUNCH**
-- **Scope:** Daily storage & bandwidth metering, 80/100/110% quota enforcement, provider-independent `BillingProvider` (Stripe + Razorpay + Manual), 7-day grace -> `read_only`, production hardening.
-- **Deliverables:**
-  - Worker daily metering cron computing billed R2 usage (`originals + stacked versions + chat/asset files + Trash` soft-deleted until purged, **excluding** platform-generated HLS preview assets/segments, poster frames, and VTT thumbnail sprites under derived preview prefixes, using `1 GB = 10^9 bytes`), monthly daily-average overage, and egress bandwidth tracking.
-  - Threshold alerts at 80% / 100%, 10% burst allowance (550 GB), and >110% upload block unless paid overage enabled.
-  - `@repo/billing` `BillingProvider` interface + Stripe adapter + Razorpay adapter + idempotent `billing_webhook_events` ledger.
-  - 7-calendar-day overdue grace job -> `read_only` enforcement across `apps/api` and `apps/realtime` (preserving read/playback & share links).
-  - Load test (`100` editors / `10k` tasks, concurrent HLS playback, Socket.IO/Hocuspocus stress), full backup/restore drill, and security audit.
-- **Gate 3 Exit Criteria:** End-to-end Stripe/Razorpay webhook replay & grace-transition tests pass; load/latency targets verified; `scripts/restore-test.sh` passes on production-like snapshot; **Production Launch approved**.
+## Parked until needed (do not build now)
+Comparison viewer, marker export, FFmpeg QC, watermarks, drop-frame/VFR exactness, WebCodecs stepping, task threads, auto-created chat channels, doc skeleton templates, AI features, analytics beyond the existing dashboards.

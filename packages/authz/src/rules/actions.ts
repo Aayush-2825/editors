@@ -1,0 +1,379 @@
+import {
+  actorMatches,
+  payoutRequestMachine,
+  reviewRequestMachine,
+  shareLinkMachine,
+  SYSTEM_ACTOR,
+  taskMachine,
+  versionReviewMachine,
+  type AnyMachine,
+  type UserActor,
+  type VersionReviewCommand,
+} from "@repo/domain";
+import { RESTRICTED_EDITOR_CATEGORIES } from "@repo/shared";
+import { ALLOW, deny, type Action, type Decision } from "../actions.js";
+import { isManager, type Actor, type MemberRole } from "../actor.js";
+import { domainActorFor, findSeat } from "../actor-classes.js";
+import type { PolicyContext, ReviewRequestFacts } from "../policy-context.js";
+import type { Target } from "./target.js";
+
+/**
+ * The §5.6 matrix, §5.5 separation of duties and the resource state, for an
+ * actor who may already see the resource. Role and duty checks come before
+ * state, so `state` reaches only someone who could otherwise act.
+ *
+ * Reasons: `role` for what a role may never do (including §5.5 #2 and #4);
+ * `separation_of_duties` for the row-data duties (uploader ≠ decider, D13);
+ * `not_assigned_reviewer` for deciding without an eligible seat;
+ * `not_found` for a request action on a version with no open request.
+ */
+export function actionRule(ctx: PolicyContext, target: Target, action: Action): Decision {
+  const { actor } = ctx;
+  switch (action) {
+    case "view":
+      return ALLOW;
+    case "download":
+      return download(ctx, target);
+    case "comment":
+      return comment(ctx, target);
+    case "comment_internal":
+      return actor.kind === "member" ? ALLOW : deny("role");
+    // A new top-level comment the client can read. Staff need to be managers (D9).
+    case "comment_client":
+      if (actor.kind === "member" && !isManager(actor)) return deny("role");
+      return comment(ctx, target);
+    case "resolve":
+      return resolve(actor, target);
+    case "change_audience":
+      if (!isManager(actor)) return deny("role");
+      return target.comment?.deleted ? deny("state") : ALLOW;
+    case "set_client_visible":
+      if (!isManager(actor)) return deny("role");
+      return target.version?.processingStatus === "ready" ? ALLOW : deny("state");
+    case "upload":
+      if (actor.kind !== "member") return deny("role");
+      // A new deliverable needs project membership; task-scoped access covers its own tasks only.
+      if (target.ref.kind === "project" && !inProject(ctx, target)) return deny("role");
+      if (target.ref.kind === "deliverable" && target.deliverable?.delivered) {
+        return deny("state", "DELIVERABLE_DELIVERED"); // D7
+      }
+      if (target.ref.kind === "deliverable" && target.deliverable?.isArchived) return deny("state");
+      return ALLOW;
+    case "request_review_internal":
+      return requestReview(ctx, target, "open_internal_review");
+    case "request_review_client":
+      return requestReview(ctx, target, "open_client_review");
+    case "cancel_request":
+      return requestCommand(actor, target, "cancel");
+    case "amend_reviewers":
+      return requestCommand(actor, target, "amend_reviewers");
+    case "approve":
+    case "request_changes":
+      return decide(ctx, target);
+    case "deliver":
+      if (target.ref.kind === "task") return taskCommand(actor, target, "deliver");
+      if (!isManager(actor)) return deny("role");
+      return target.deliverable?.status === "approved" &&
+        !target.deliverable.delivered &&
+        !target.deliverable.isArchived
+        ? ALLOW
+        : deny("state");
+    case "reopen":
+      if (target.ref.kind === "task") return taskCommand(actor, target, "reopen");
+      if (!isManager(actor)) return deny("role");
+      return target.deliverable?.delivered ? ALLOW : deny("state");
+    case "archive":
+      if (target.ref.kind === "task") return taskCommand(actor, target, "archive");
+      if (!isManager(actor)) return deny("role");
+      return target.deliverable?.isArchived ? deny("state") : ALLOW;
+    case "delete_deliverable":
+      return deleteDeliverable(actor, target);
+    case "set_payable_editor":
+      return allowRoles(actor, MANAGERS);
+    case "share_link_create":
+      return isManager(actor) ? ALLOW : deny("role");
+    case "share_link_revoke": {
+      const link = target.shareLink;
+      if (!link) return deny("not_found");
+      return machineDecision(shareLinkMachine, link.status, "revoke", domainActorFor(actor));
+    }
+    case "payout_settle":
+      return payoutSettle(ctx, target);
+    case "payout_reject": {
+      const payout = target.payout;
+      if (!payout) return deny("not_found");
+      return machineDecision(payoutRequestMachine, payout.status, "reject", domainActorFor(actor));
+    }
+    case "billing_pay":
+    case "billing_purchase_storage":
+      return allowRoles(actor, OWNER);
+    case "update":
+      if (target.ref.kind === "project") return allowRoles(actor, MANAGERS);
+      // Content edits of a task or deliverable; status changes are domain commands.
+      // Role first: `state` reaches only someone who could otherwise act.
+      if (actor.kind !== "member") return deny("role");
+      return target.ref.kind === "deliverable" && target.deliverable?.isArchived ? deny("state") : ALLOW;
+    case "delete":
+      if (target.ref.kind === "project") return allowRoles(actor, MANAGERS);
+      return deleteTask(actor, target);
+    case "delete_version":
+      return deleteVersion(actor, target);
+    case "set_download_access":
+    case "upload_client_visible":
+    case "manage_upload":
+    case "manage_access":
+    case "assign":
+    case "delete_folder":
+    case "create_closed_task":
+      return allowRoles(actor, MANAGERS);
+    case "view_members":
+      return allowRoles(actor, STAFF);
+    // A task alone shows its project, not the project's files.
+    case "view_project_files":
+      if (!inProject(ctx, target)) return deny("role");
+      return allowRoles(actor, STAFF);
+    case "create_folder":
+    case "create_task":
+      if (!inProject(ctx, target)) return deny("role");
+      return allowRoles(actor, STAFF);
+    case "update_member":
+    case "remove_member":
+      return manageMember(actor, target);
+    case "view_studio":
+    case "save_dashboard":
+    case "send_message":
+    case "comment_script":
+      return allowRoles(actor, STAFF);
+    case "write_script":
+      return allowRoles(actor, SCRIPT_WRITERS);
+    // `claim_project` assigns yourself to a project: a grant, so managers only.
+    case "manage_projects":
+    case "claim_project":
+    case "view_team":
+    case "manage_team":
+    case "view_team_workload":
+    case "view_share_links":
+    case "view_all_payouts":
+    case "manage_library":
+    case "manage_guides":
+    case "manage_channels":
+    case "moderate_messages":
+    case "approve_script":
+      return allowRoles(actor, MANAGERS);
+    case "grant_privileged_role":
+    case "manage_payouts":
+    case "view_billing":
+      return allowRoles(actor, OWNER);
+    case "view_payouts":
+      return allowRoles(actor, ["agency_owner", "project_manager", "editor"]);
+    case "request_payout":
+      return allowRoles(actor, ["editor"]);
+    case "manage_notifications":
+      return actor.kind === "member" || actor.kind === "client" ? ALLOW : deny("role");
+  }
+}
+
+const OWNER: readonly MemberRole[] = ["agency_owner"];
+const MANAGERS: readonly MemberRole[] = ["agency_owner", "project_manager"];
+const STAFF: readonly MemberRole[] = ["agency_owner", "project_manager", "editor", "scriptwriter"];
+const SCRIPT_WRITERS: readonly MemberRole[] = ["agency_owner", "project_manager", "scriptwriter"];
+/** The roles a project manager may invite, change or remove. */
+const PM_MANAGEABLE = new Set(["editor", "scriptwriter", "client_reviewer"]);
+
+function allowRoles(actor: Actor, roles: readonly MemberRole[]): Decision {
+  return actor.kind === "member" && roles.includes(actor.role) ? ALLOW : deny("role");
+}
+
+/** Owners and PMs work workspace-wide; other staff need a `project_member_assignments` row. */
+function inProject(ctx: PolicyContext, target: Target): boolean {
+  if (isManager(ctx.actor) || ctx.memberProjectIds === null) return true;
+  return ctx.memberProjectIds.has(target.project?.id ?? "");
+}
+
+/** A PM manages editors, scriptwriters and clients only; other changes are the owner's. */
+function manageMember(actor: Actor, target: Target): Decision {
+  const member = target.member;
+  if (!member) return deny("not_found");
+  if (actor.kind !== "member" || !MANAGERS.includes(actor.role)) return deny("role");
+  return actor.role === "agency_owner" || PM_MANAGEABLE.has(member.role) ? ALLOW : deny("role");
+}
+
+/** Editors and scriptwriters cannot remove a task that is approved, delivered or archived. */
+function deleteTask(actor: Actor, target: Target): Decision {
+  const task = target.task;
+  if (!task) return deny("not_found");
+  const closed = RESTRICTED_EDITOR_CATEGORIES.includes(task.category);
+  return allowRoles(actor, closed ? MANAGERS : STAFF);
+}
+
+/**
+ * Managers, or the uploader, unless it has review history or is the current
+ * version of an approved or delivered deliverable.
+ */
+function deleteVersion(actor: Actor, target: Target): Decision {
+  const { version, deliverable } = target;
+  if (!version || !deliverable) return deny("not_found");
+  const own = actor.kind === "member" && version.uploadedBy === actor.userId;
+  if (!isManager(actor) && !own) return deny("role");
+  const final =
+    deliverable.currentVersionId === version.id &&
+    (deliverable.status === "approved" || deliverable.delivered);
+  return version.hasHistory || final ? deny("state") : ALLOW;
+}
+
+/** Managers, or the staff member who created it, while nothing depends on it; else archive. */
+function deleteDeliverable(actor: Actor, target: Target): Decision {
+  const deliverable = target.deliverable;
+  if (!deliverable) return deny("not_found");
+  const own = actor.kind === "member" && deliverable.createdById === actor.userId;
+  if (!isManager(actor) && !own) return deny("role");
+  if (deliverable.hasLedgerEntries) return deny("state", "LEDGER_ENTRIES_EXIST");
+  const kept = deliverable.status === "approved" || deliverable.delivered || deliverable.hasHistory;
+  return kept ? deny("state") : ALLOW;
+}
+
+function download(ctx: PolicyContext, target: Target): Decision {
+  const { actor } = ctx;
+  const version = target.version;
+  if (!version) return deny("not_found");
+  if (actor.kind === "client" && !version.clientDownloadEnabled) return deny("role");
+  if (actor.kind === "guest") {
+    const link = ctx.shareLinks.get(actor.shareLinkId);
+    // Q8: a guest needs the link's permission and the version's client flag.
+    if (!link?.canDownload || !version.clientDownloadEnabled) return deny("link_permission");
+  }
+  return version.processingStatus === "uploading" ? deny("state") : ALLOW;
+}
+
+function comment(ctx: PolicyContext, target: Target): Decision {
+  const { actor } = ctx;
+  if (actor.kind === "guest") {
+    const link = ctx.shareLinks.get(actor.shareLinkId);
+    // Someone who has not given a name may only view and download.
+    if (actor.anonymous || !link || link.mode !== "review" || !link.canComment) return deny("link_permission");
+  }
+  // A reply inherits its parent's audience (D9); visibility already hid
+  // internal threads from clients and guests. Tombstones take no replies.
+  return target.comment?.deleted ? deny("state") : ALLOW;
+}
+
+function resolve(actor: Actor, target: Target): Decision {
+  let allowed = actor.kind === "member" && actor.role !== "scriptwriter";
+  // Clients resolve their own comments only; at version level they have no blanket resolve.
+  if (actor.kind === "client" && target.comment) allowed = target.comment.authorUserId === actor.userId;
+  if (!allowed) return deny("role");
+  return target.comment?.deleted ? deny("state") : ALLOW;
+}
+
+function requestReview(
+  ctx: PolicyContext,
+  target: Target,
+  command: Extract<VersionReviewCommand, "open_internal_review" | "open_client_review">,
+): Decision {
+  const { actor } = ctx;
+  const version = target.version;
+  if (!version) return deny("not_found");
+  let allowed = isManager(actor);
+  if (command === "open_internal_review" && actor.kind === "member" && actor.role === "editor") {
+    // §5.6: an editor may request internal review of their own upload or their task's deliverable.
+    allowed = version.uploadedBy === actor.userId || target.task?.assigneeId === actor.userId;
+  }
+  if (!allowed) return deny("role");
+  // One open request per version: the version is `in_review`, which the table does not open again.
+  if (target.request) return deny("state", "INVALID_TRANSITION");
+  const context = {
+    processingStatus: version.processingStatus,
+    requireInternalReview: ctx.workspace.requireInternalReview,
+  };
+  const opens = versionReviewMachine.transitions.some(
+    (row) =>
+      row.from === version.reviewStatus &&
+      row.command === command &&
+      (row.guard === undefined || row.guard(context, SYSTEM_ACTOR).ok),
+  );
+  return opens ? ALLOW : deny("state", "INVALID_TRANSITION");
+}
+
+function requestCommand(actor: Actor, target: Target, command: "cancel" | "amend_reviewers"): Decision {
+  const request = target.request;
+  if (!request) return deny("not_found");
+  return machineDecision(
+    reviewRequestMachine,
+    request.status,
+    command,
+    domainActorFor(actor, { request, task: target.task ?? null }),
+  );
+}
+
+/** §5.5 #1–#3, §5.6 "Decide" and D10. */
+function decide(ctx: PolicyContext, target: Target): Decision {
+  const { actor } = ctx;
+  const version = target.version;
+  const request: ReviewRequestFacts | undefined = target.request;
+  // Like every request action: no open request, nothing to act on.
+  if (!version || !request) return deny("not_found");
+  // §5.5 #2: editors and scriptwriters never decide, whatever a reviewer row says.
+  if (actor.kind === "member" && !isManager(actor)) return deny("role");
+  if (actor.kind !== "member" && actor.kind !== "client" && actor.kind !== "guest") return deny("role");
+
+  if (actor.kind === "guest") {
+    const link = ctx.shareLinks.get(actor.shareLinkId);
+    // The link is a ceiling: it never grants more than the assignment (§5.6).
+    if (!link || link.mode !== "review" || !link.canApprove) return deny("link_permission");
+  } else if (version.uploadedBy === actor.userId) {
+    return deny("separation_of_duties"); // §5.5 #1
+  }
+
+  // Clients and guests decide only at the client stage (D10, A5.1 Q2).
+  if (actor.kind !== "member" && request.stage !== "client") return deny("not_assigned_reviewer");
+  const seat = findSeat(actor, request);
+  if (!seat || seat.state === "ineligible") return deny("not_assigned_reviewer");
+  if (actor.kind === "guest" && !actor.emailVerified) return deny("email_unverified");
+  // A closed request answers REQUEST_CLOSED (409) whatever the seat says (§6.6, A6).
+  if (request.status !== "open") return deny("state", "REQUEST_CLOSED");
+  return seat.state === "pending" ? ALLOW : deny("state", "ALREADY_DECIDED");
+}
+
+function taskCommand(actor: Actor, target: Target, command: "deliver" | "reopen" | "archive"): Decision {
+  const task = target.task;
+  if (!task) return deny("not_found");
+  return machineDecision(taskMachine, task.category, command, domainActorFor(actor, { task }));
+}
+
+function payoutSettle(ctx: PolicyContext, target: Target): Decision {
+  const payout = target.payout;
+  if (!payout) return deny("not_found");
+  const actor = domainActorFor(ctx.actor, { payoutRequesterId: payout.requesterId });
+  if (!actor || !actor.classes.includes("owner")) return deny("role");
+  const command = payout.status === "pending" ? "approve" : payout.status === "approved" ? "mark_paid" : null;
+  if (command === null) return deny("state", "INVALID_TRANSITION");
+  const row = payoutRequestMachine.transitions.find((r) => r.from === payout.status && r.command === command);
+  if (!row || !actorMatches(actor, row.actors)) return deny("role");
+  const verdict = row.guard?.(
+    { requesterId: payout.requesterId, ownerUserIds: ctx.workspace.ownerUserIds },
+    actor,
+  );
+  if (verdict && !verdict.ok) {
+    return verdict.reason === "another_owner_must_settle" ? deny("separation_of_duties") : deny("role");
+  }
+  return ALLOW;
+}
+
+/**
+ * A user command on a state machine: `role` when no row of that command names
+ * one of the actor's classes, `state` when it does but not from this state.
+ * Guards that need command input (a reason, for example) run in the domain.
+ */
+export function machineDecision(
+  machine: AnyMachine,
+  from: string,
+  command: string,
+  actor: UserActor | null,
+): Decision {
+  if (!actor) return deny("role");
+  const rows = machine.transitions.filter((row) => row.command === command);
+  if (!rows.some((row) => actorMatches(actor, row.actors))) return deny("role");
+  return rows.some((row) => row.from === from && actorMatches(actor, row.actors))
+    ? ALLOW
+    : deny("state", "INVALID_TRANSITION");
+}

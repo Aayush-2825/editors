@@ -55,6 +55,17 @@ export type EmailJobPayload =
       subject: string;
       html: string;
       text?: string;
+    }
+  | {
+      type: "notification_email";
+      to: string;
+      recipientName?: string;
+      subject: string;
+      body: string;
+      linkUrl?: string;
+      notificationType: string;
+      workspaceId: string;
+      userId: string;
     };
 
 export interface RenderedEmail {

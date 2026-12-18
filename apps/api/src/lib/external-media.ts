@@ -1,0 +1,84 @@
+/**
+ * What clients and guests receive for review media (§5.9): every object comes
+ * from `toClientView` / `toGuestView`, which check `authorize` and pick fields.
+ * Routes pass candidate ids; anything the caller may not see is left out.
+ */
+import { derivedKeyOrNull } from "./derived-keys.js";
+import {
+  authorize,
+  loadViewData,
+  toClientView,
+  toGuestView,
+  type ClientCommentView,
+  type ClientDeliverableView,
+  type ClientVersionView,
+  type PolicyContext,
+  type PolicyRefs,
+  type ViewData,
+} from "@repo/authz";
+import { getQuantizedPresignTtl, type StorageClient } from "@repo/storage";
+import type { RequestAuthz } from "../middleware/authz.js";
+
+export interface ExternalRefs {
+  readonly projectIds?: readonly string[];
+  readonly deliverableIds: readonly string[];
+  readonly versionIds: readonly string[];
+  /** Also load the comments of these versions. */
+  readonly withComments?: boolean;
+}
+
+const present = <T>(value: T | null): value is T => value !== null;
+
+export interface ExternalMedia {
+  readonly policy: PolicyContext;
+  readonly data: ViewData;
+  readonly deliverables: ClientDeliverableView[];
+  readonly versions: ClientVersionView[];
+  readonly comments: ClientCommentView[];
+}
+
+export async function externalMedia(
+  authz: RequestAuthz,
+  refs: ExternalRefs,
+  storage?: StorageClient,
+): Promise<ExternalMedia> {
+  const { actor } = authz;
+  if (actor.kind !== "client" && actor.kind !== "guest") {
+    throw new Error(`External views were asked for a ${actor.kind}.`);
+  }
+  const page = {
+    projectIds: refs.projectIds,
+    deliverableIds: refs.deliverableIds,
+    versionIds: refs.versionIds,
+    ...(refs.withComments ? { commentVersionIds: refs.versionIds } : {}),
+  } satisfies PolicyRefs;
+  const [policy, data] = await Promise.all([authz.load(page), loadViewData(authz.repo, page)]);
+  const view = actor.kind === "client" ? toClientView : toGuestView;
+
+  // Sign only after the version is known to be visible: a URL is access (§9.4).
+  const posterUrls = new Map<string, string>();
+  if (storage) {
+    const ttl = getQuantizedPresignTtl();
+    await Promise.all(
+      refs.versionIds.map(async (id) => {
+        const key = derivedKeyOrNull(data.versions.get(id)?.posterKey, authz.repo.workspaceId);
+        if (key && authorize(policy, { kind: "version", id }, "view").allow) {
+          posterUrls.set(id, await storage.presignGetObject(key, ttl));
+        }
+      }),
+    );
+  }
+
+  const comments = [...data.comments.values()]
+    .sort((a, b) => (a.frame ?? 0) - (b.frame ?? 0) || a.createdAt.getTime() - b.createdAt.getTime())
+    .map((row) => view.comment(policy, data, row.id))
+    .filter(present);
+
+  return {
+    policy,
+    data,
+    deliverables: refs.deliverableIds.map((id) => view.deliverable(policy, data, id)).filter(present),
+    versions: refs.versionIds.map((id) => view.version(policy, data, id, posterUrls)).filter(present),
+    comments,
+  };
+}

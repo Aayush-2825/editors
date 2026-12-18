@@ -2,6 +2,7 @@ import { createAuth, createRedisClient } from "@repo/auth";
 import {
   clients,
   createDb,
+  editorLedgerEntries,
   eq,
   generateId,
   inArray,
@@ -13,9 +14,12 @@ import {
   workflowStatuses,
   workspaceMembers,
   workspaces,
-} from "@repo/db";
+  purgeLedgerForTests,
+  testDatabaseUrls,
+} from "@repo/db/testing";
 import { DEFAULT_WORKFLOW_STATUSES } from "@repo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
@@ -33,14 +37,14 @@ function extractCookies(setCookieHeader: string | string[] | undefined): string 
 
 describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck)", () => {
   const databaseUrl =
-    process.env.DATABASE_URL ??
-    "postgresql://postgres:postgres_dev_password_change_me@localhost:5432/agency_workspace";
+    testDatabaseUrls().runtime;
   const redisUrl = process.env.REDIS_URL ?? "redis://localhost:6379";
 
   const dbHandle = createDb(databaseUrl);
   const redis = createRedisClient(redisUrl);
   const runTag = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
   const workspaceId = `ws-p4-${runTag}`;
+  const mailbox = createMailbox();
   const workspaceSlug = `p4-studio-${runTag}`;
   const clientId = `client-p4-${runTag}`;
   const projectId = `proj-p4-${runTag}`;
@@ -68,7 +72,6 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
   let reviewerCookies = "";
   let editorUserId = "";
   let inProgressStatusId = "";
-  let changesRequestedStatusId = "";
   let approvedStatusId = "";
 
   beforeAll(async () => {
@@ -79,7 +82,7 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
       baseURL: "http://localhost:4000",
       appURL: "http://localhost:3000",
       rootDomain: "localhost",
-      sendEmail: async () => undefined,
+      sendEmail: mailbox.send,
     });
 
     app = await buildApiServer({
@@ -89,7 +92,6 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
       sendEmail: async () => undefined,
       redis,
       rateLimitMax: 500,
-      allowPublicSignUp: true,
     });
 
     await dbHandle.db.insert(workspaces).values({
@@ -154,10 +156,7 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
       [editorEmail, "Editor P4"],
       [reviewerEmail, "Reviewer P4"],
     ] as const) {
-      await auth.api.signUpEmail({
-        body: { email, password, name },
-        headers: new Headers({ origin: "http://localhost:3000" }),
-      });
+      await signUpInvited(app, dbHandle.db, mailbox, { email, password, name, workspaceId, inviterId: inviterSeedId });
     }
 
     const userRows = await dbHandle.db
@@ -232,9 +231,6 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
         isDefault: tpl.isDefault,
       });
       if (tpl.systemCategory === "in_progress") inProgressStatusId = id;
-      if (tpl.systemCategory === "changes_requested") {
-        changesRequestedStatusId = id;
-      }
       if (tpl.systemCategory === "approved") approvedStatusId = id;
     }
 
@@ -269,6 +265,8 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
       );
     const uids = userRows.map((u) => u.id);
 
+    // Ledger rows are permanent (Invariant 14): only the migrator can clear them for cleanup.
+    await purgeLedgerForTests([workspaceId]);
     await dbHandle.db.delete(workspaces).where(eq(workspaces.id, workspaceId));
     if (uids.length > 0) {
       await dbHandle.db.delete(sessions).where(inArray(sessions.userId, uids));
@@ -279,7 +277,7 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
     await dbHandle.close();
   });
 
-  it("enforces workload RBAC, CSV formula escaping, idempotent payout accrual, tips, and concurrent payout locks", async () => {
+  it("enforces workload RBAC, CSV formula escaping, no earning on task moves (D6), tips, and concurrent payout locks", async () => {
     const ownerHeaders = {
       cookie: ownerCookies,
       "x-workspace-slug": workspaceSlug,
@@ -303,7 +301,7 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
       assigneeId: editorUserId,
       title: "=HYPERLINK(\"http://evil.example\")",
       priority: "high",
-      position: 0,
+      position: "a0",
     });
 
     // 2. client_reviewer is blocked from workload and payouts
@@ -344,33 +342,41 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
       url: `/api/v1/workspace/payouts/profiles/${editorUserId}`,
       headers: ownerHeaders,
       payload: {
-        rateMode: "per_approved_task",
+        rateMode: "per_task",
         rateCents: 5000,
         currency: "USD",
       },
     });
     expect(rateRes.statusCode).toBe(200);
 
-    // 5. Approve task -> accrues 5000 cents once; revision loop does NOT double-credit
-    const approve1 = await app.inject({
+    // 5. D6: earnings accrue only on final review approval (A8). Dragging to
+    //    approved is a system move: 409 SYSTEM_TRANSITION, and no earning.
+    const dragApprove = await app.inject({
       method: "POST",
       url: `/api/v1/workspace/tasks/${taskId}/move`,
       headers: ownerHeaders,
-      payload: { statusId: approvedStatusId, position: 0 },
+      payload: { statusId: approvedStatusId, position: 0, expectedRowVersion: 0 },
     });
-    expect(approve1.statusCode).toBe(200);
+    expect(dragApprove.statusCode).toBe(409);
+    expect(dragApprove.json()).toMatchObject({ code: "SYSTEM_TRANSITION" });
+    const dragEarnings = await dbHandle.db
+      .select({ id: editorLedgerEntries.id })
+      .from(editorLedgerEntries)
+      .where(eq(editorLedgerEntries.taskId, taskId));
+    expect(dragEarnings).toHaveLength(0);
 
-    await app.inject({
-      method: "POST",
-      url: `/api/v1/workspace/tasks/${taskId}/move`,
-      headers: ownerHeaders,
-      payload: { statusId: changesRequestedStatusId, position: 0 },
-    });
-    await app.inject({
-      method: "POST",
-      url: `/api/v1/workspace/tasks/${taskId}/move`,
-      headers: ownerHeaders,
-      payload: { statusId: approvedStatusId, position: 0 },
+    // Until A8 accrues on final approval, a fixture stands in for that earning
+    // so the balance and payout-lock checks below keep their meaning.
+    await dbHandle.db.insert(editorLedgerEntries).values({
+      id: generateId(),
+      workspaceId,
+      editorUserId,
+      projectId,
+      taskId,
+      entryType: "earning",
+      amountCents: 5000,
+      currency: "USD",
+      note: "Fixture: final approval earning (A8)",
     });
 
     // 6. Send a $25 (2500 cents) tip
@@ -527,4 +533,7 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
       (getLayout.json() as { isCustom: boolean }).isCustom,
     ).toBe(true);
   });
+
+  // D6 accrual (A8) is tested where final approvals happen: reviews.integration.test.ts
+  // ("A8: outbox events and D6 earnings") and @repo/commands ledger.db.test.ts.
 });

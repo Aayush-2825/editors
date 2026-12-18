@@ -1,11 +1,20 @@
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
-import { eq, videoVersions, type Database } from "@repo/db";
+import { appendEvent, eventActorOf, markVersionReady, SYSTEM_SOURCE } from "@repo/commands";
+import { and, createRepository, deliverables, eq, versions, type Database } from "@repo/db";
+import { SYSTEM_ACTOR, versionProcessingMachine, type VersionProcessingCommand } from "@repo/domain";
 import type { StorageClient } from "@repo/storage";
-import { Worker, type ConnectionOptions, type Job } from "bullmq";
+import { DelayedError, Worker, type ConnectionOptions, type Job } from "bullmq";
+import { assertJobKeys } from "./media-policy.js";
 import { probeVideoMetadata, transcodeToHlsAndAssets } from "./transcode.js";
 
 export const VIDEO_TRANSCODE_QUEUE_NAME = "video-transcode" as const;
+
+/** How long an encode holds its version; renewed every `TRANSCODE_HEARTBEAT_MS` while it runs. */
+export const TRANSCODE_LEASE_MS = 2 * 60_000;
+export const TRANSCODE_HEARTBEAT_MS = 30_000;
+/** Encode starts before a version is failed for good (a job that keeps crashing the worker). */
+export const MAX_TRANSCODE_ATTEMPTS = 5;
 
 export interface VideoTranscodeJobPayload {
   workspaceId: string;
@@ -23,24 +32,178 @@ export interface CreateVideoWorkerOptions {
   concurrency?: number;
 }
 
+type Repo = ReturnType<ReturnType<typeof createRepository>["systemScope"]>;
+
+/**
+ * Applies one §4.1 processing command as the system, under a row lock. Returns
+ * false when the version is gone or the machine does not allow the command from
+ * its current status (e.g. it was trashed while transcoding).
+ */
+async function moveProcessing(
+  repo: Repo,
+  versionId: string,
+  command: VersionProcessingCommand,
+  set: Partial<typeof versions.$inferInsert> = {},
+): Promise<boolean> {
+  return repo.transaction(async (tx) => {
+    const [version] = await tx
+      .select()
+      .from(versions)
+      .where(eq(versions.id, versionId))
+      .limit(1)
+      .for("update");
+    if (!version) return false;
+    const from = version.processingStatus;
+    if (!versionProcessingMachine.allowedCommands(from, SYSTEM_ACTOR).includes(command)) {
+      return false;
+    }
+    const { to } = versionProcessingMachine.transition({ from, command, actor: SYSTEM_ACTOR });
+    const updated = await tx.updateVersioned(versions, {
+      id: versionId,
+      expectedRowVersion: version.rowVersion,
+      set: { ...set, processingStatus: to, updatedAt: new Date() },
+    });
+    if (to === "failed") {
+      // The previous version stays current and its review goes on (D7); the uploader is told (A8b).
+      const [deliverable] = await tx
+        .select({ projectId: deliverables.projectId, taskId: deliverables.taskId })
+        .from(deliverables)
+        .where(eq(deliverables.id, version.deliverableId))
+        .limit(1);
+      if (deliverable) {
+        await appendEvent(tx, {
+          type: "version.failed",
+          aggregate: { id: updated.id, seq: updated.eventSeq },
+          actor: eventActorOf(SYSTEM_SOURCE("transcode_failed")),
+          payload: {
+            versionId: updated.id,
+            deliverableId: version.deliverableId,
+            projectId: deliverable.projectId,
+            taskId: deliverable.taskId,
+            versionNumber: version.versionNumber,
+            uploadedBy: version.uploadedBy,
+          },
+        });
+      }
+    }
+    return true;
+  });
+}
+
+type Start =
+  | { readonly kind: "start" }
+  | { readonly kind: "skip" }
+  | { readonly kind: "busy"; readonly until: Date }
+  | { readonly kind: "exhausted"; readonly attempts: number };
+
+/**
+ * Claims the version's encode (A8) in one locked transaction, moving a pending
+ * or failed version into `processing`. The API sets `processing` when the
+ * upload completes, so most jobs start from it; the claim
+ * (`transcode_claimed_until`, a lease the running encode renews) is what keeps
+ * two jobs for one version (a replayed event after the first job was removed,
+ * a stalled job rerun) from both encoding. An expired lease is a crashed
+ * encode and is taken over. Each start counts; past `MAX_TRANSCODE_ATTEMPTS`
+ * the version fails rather than crash the worker again.
+ *
+ * `skip` for a deleted or trashed version or one whose status does not allow
+ * the move (for example `ready`).
+ */
+async function startProcessing(repo: Repo, versionId: string, now = new Date()): Promise<Start> {
+  return repo.transaction(async (tx) => {
+    const [version] = await tx
+      .select()
+      .from(versions)
+      .where(eq(versions.id, versionId))
+      .limit(1)
+      .for("update");
+    if (!version || version.deletedAt) return { kind: "skip" };
+    const from = version.processingStatus;
+    if (from === "processing" && version.transcodeClaimedUntil && version.transcodeClaimedUntil > now) {
+      return { kind: "busy", until: version.transcodeClaimedUntil };
+    }
+    const attempts = version.transcodeAttempts + 1;
+    const claim = { transcodeClaimedUntil: new Date(now.getTime() + TRANSCODE_LEASE_MS), transcodeAttempts: attempts };
+    if (from === "processing") {
+      if (attempts > MAX_TRANSCODE_ATTEMPTS) return { kind: "exhausted", attempts: version.transcodeAttempts };
+      // The claim is bookkeeping, not a change anyone sees: no row_version bump.
+      await tx.update(versions).set(claim).where(eq(versions.id, versionId));
+      return { kind: "start" };
+    }
+    const command: VersionProcessingCommand = from === "failed" ? "retry" : "start_processing";
+    if (!versionProcessingMachine.allowedCommands(from, SYSTEM_ACTOR).includes(command)) return { kind: "skip" };
+    const { to } = versionProcessingMachine.transition({ from, command, actor: SYSTEM_ACTOR });
+    await tx.updateVersioned(versions, {
+      id: versionId,
+      expectedRowVersion: version.rowVersion,
+      set: { ...claim, processingStatus: to, updatedAt: new Date() },
+    });
+    return { kind: "start" };
+  });
+}
+
+/** Renews the lease while the encode runs; stopped before the version is marked. */
+function holdClaim(repo: Repo, versionId: string) {
+  const timer = setInterval(() => {
+    void repo
+      .update(versions)
+      .set({ transcodeClaimedUntil: new Date(Date.now() + TRANSCODE_LEASE_MS) })
+      .where(and(eq(versions.id, versionId), eq(versions.processingStatus, "processing")))
+      .catch((err: unknown) => {
+        console.error(`[worker] Could not renew the transcode claim on ${versionId}: ${err instanceof Error ? err.message : String(err)}`);
+      });
+  }, TRANSCODE_HEARTBEAT_MS);
+  return () => clearInterval(timer);
+}
+
 export function createVideoTranscodeProcessor(deps: {
   db: Database;
   storage: StorageClient;
   tmpRootDir: string;
 }) {
   return async function processVideoJob(
-    job: Pick<Job<VideoTranscodeJobPayload>, "id" | "data">,
+    job: Pick<Job<VideoTranscodeJobPayload>, "id" | "data"> & Partial<Pick<Job<VideoTranscodeJobPayload>, "moveToDelayed">>,
+    token?: string,
   ) {
     const { workspaceId, versionId, originalObjectKey, previewPrefix } = job.data;
     const workDir = path.join(deps.tmpRootDir, `${versionId}-${job.id ?? "run"}`);
     const inputPath = path.join(workDir, "input.mp4");
     const outDir = path.join(workDir, "out");
 
+    const repo = createRepository(deps.db).systemScope(workspaceId, "video transcode");
+
+    // The payload is queue data: prove it stays inside this workspace before any read, status change or
+    // directory. A rejected job fails its version (if it is processing) and never touches storage.
+    try {
+      assertJobKeys(job.data);
+    } catch (err) {
+      await moveProcessing(repo, versionId, "mark_failed", {
+        transcodeError: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    }
+
+    // A late job for a deleted, trashed or already finished version does nothing.
+    const start = await startProcessing(repo, versionId);
+    if (start.kind === "skip") return { workspaceId, versionId, skipped: true as const };
+    if (start.kind === "exhausted") {
+      const error = `gave up after ${start.attempts} encode attempts`;
+      await moveProcessing(repo, versionId, "mark_failed", { transcodeError: error, transcodeClaimedUntil: null });
+      console.error(`[alert] [worker] Transcode of ${versionId} ${error}`);
+      return { workspaceId, versionId, skipped: true as const };
+    }
+    if (start.kind === "busy") {
+      // Another encode holds the version: come back when its lease would have run out.
+      // A delayed job keeps its attempts (BullMQ DelayedError).
+      if (job.moveToDelayed) {
+        await job.moveToDelayed(start.until.getTime() + 1_000, token);
+        throw new DelayedError();
+      }
+      return { workspaceId, versionId, skipped: true as const, busy: true as const };
+    }
+
     await mkdir(workDir, { recursive: true });
-    await deps.db
-      .update(videoVersions)
-      .set({ transcodeStatus: "processing", updatedAt: new Date() })
-      .where(eq(videoVersions.id, versionId));
+    const release = holdClaim(repo, versionId);
 
     try {
       await deps.storage.getObjectToFile(originalObjectKey, inputPath);
@@ -55,21 +218,26 @@ export function createVideoTranscodeProcessor(deps: {
         );
       }
 
-      await deps.db
-        .update(videoVersions)
-        .set({
-          transcodeStatus: "ready",
+      // D7: current version, supersede and task recompute commit with `ready`.
+      release();
+      await markVersionReady(repo, {
+        versionId,
+        set: {
           transcodeError: null,
+          transcodeClaimedUntil: null,
+          transcodeAttempts: 0,
           hlsMasterKey: `${previewPrefix}/master.m3u8`,
           posterKey: `${previewPrefix}/poster.jpg`,
           vttSpriteKey: `${previewPrefix}/sprites.vtt`,
-          durationMs: metadata.durationMs,
-          fps: metadata.fps,
+          fpsNum: metadata.fpsNum,
+          fpsDen: metadata.fpsDen,
+          durationFrames: Math.round(
+            (metadata.durationMs * metadata.fpsNum) / (metadata.fpsDen * 1000),
+          ),
           width: metadata.width,
           height: metadata.height,
-          updatedAt: new Date(),
-        })
-        .where(eq(videoVersions.id, versionId));
+        },
+      });
 
       return {
         workspaceId,
@@ -78,16 +246,14 @@ export function createVideoTranscodeProcessor(deps: {
         durationMs: metadata.durationMs,
       };
     } catch (err) {
-      await deps.db
-        .update(videoVersions)
-        .set({
-          transcodeStatus: "failed",
-          transcodeError: err instanceof Error ? err.message : String(err),
-          updatedAt: new Date(),
-        })
-        .where(eq(videoVersions.id, versionId));
+      release();
+      await moveProcessing(repo, versionId, "mark_failed", {
+        transcodeError: err instanceof Error ? err.message : String(err),
+        transcodeClaimedUntil: null,
+      });
       throw err;
     } finally {
+      release();
       await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
     }
   };
@@ -102,7 +268,7 @@ export function createVideoTranscodeWorker(options: CreateVideoWorkerOptions) {
 
   return new Worker<VideoTranscodeJobPayload>(
     VIDEO_TRANSCODE_QUEUE_NAME,
-    async (job) => processor(job),
+    async (job, token) => processor(job, token),
     {
       connection: options.connection,
       concurrency: options.concurrency ?? 1,

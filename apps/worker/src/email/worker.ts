@@ -40,6 +40,14 @@ export function isValidEmailJobPayload(data: unknown): data is EmailJobPayload {
       return typeof record.otp === "string" && record.otp.length > 0;
     case "raw":
       return typeof record.subject === "string" && typeof record.html === "string";
+    case "notification_email":
+      return (
+        typeof record.subject === "string" &&
+        typeof record.body === "string" &&
+        typeof record.notificationType === "string" &&
+        typeof record.workspaceId === "string" &&
+        typeof record.userId === "string"
+      );
     default:
       return false;
   }

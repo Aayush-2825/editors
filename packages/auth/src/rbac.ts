@@ -1,5 +1,5 @@
 import type { TenantContext } from "@repo/db";
-import type { WorkspaceRole } from "@repo/shared";
+import { isWorkspaceWritable, type WorkspaceRole } from "@repo/shared";
 
 export type AuthPolicyErrorCode =
   | "UNAUTHORIZED"
@@ -29,15 +29,13 @@ export interface PlatformActor {
 
 /**
  * Checks whether a resolved tenant context satisfies one of the allowed roles.
+ * The platform admin flag grants nothing inside a workspace (D17).
  */
 export function hasRole(
-  context: Pick<TenantContext, "role" | "isPlatformAdmin">,
+  context: Pick<TenantContext, "role">,
   allowed: readonly WorkspaceRole[],
 ): boolean {
-  if (allowed.includes(context.role)) {
-    return true;
-  }
-  return context.isPlatformAdmin && allowed.includes("platform_admin");
+  return allowed.includes(context.role);
 }
 
 /**
@@ -81,14 +79,16 @@ export function requireWorkspaceMember(
 }
 
 /**
- * Requires the workspace to be `active` (rejects `read_only` and `suspended` workspaces on mutations).
+ * Requires a writable workspace (`active` or `past_due`); rejects `read_only`
+ * and `suspended` workspaces on mutations. Commands on the §5.7 allowlist
+ * (for example share-link revoke) check the domain flag instead.
  */
 export function requireActiveWritableWorkspace(
   context: TenantContext | null | undefined,
   allowed?: readonly WorkspaceRole[],
 ): asserts context is TenantContext {
   requireWorkspaceMember(context, allowed);
-  if (context.workspaceStatus === "read_only") {
+  if (!isWorkspaceWritable(context.workspaceStatus)) {
     throw new AuthPolicyError(
       403,
       "WORKSPACE_READ_ONLY",
@@ -148,3 +148,5 @@ export function assertClientScope(
     }
   }
 }
+
+export { PLATFORM_CONSOLE_CLASSES } from "@repo/authz";

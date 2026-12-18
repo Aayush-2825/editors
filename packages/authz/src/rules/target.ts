@@ -1,0 +1,95 @@
+import type { ResourceRef } from "../actions.js";
+import type {
+  CommentFacts,
+  DeliverableFacts,
+  MemberFacts,
+  PayoutRequestFacts,
+  PolicyContext,
+  ProjectFacts,
+  ReviewRequestFacts,
+  ShareLinkFacts,
+  TaskFacts,
+  VersionFacts,
+} from "../policy-context.js";
+
+/**
+ * A resource with the rows above it (comment → version → deliverable → project).
+ * `request` is the open request of a version, or the request itself.
+ */
+export interface Target {
+  readonly ref: ResourceRef;
+  readonly project?: ProjectFacts;
+  readonly task?: TaskFacts;
+  readonly deliverable?: DeliverableFacts;
+  readonly version?: VersionFacts;
+  readonly request?: ReviewRequestFacts;
+  readonly comment?: CommentFacts;
+  readonly shareLink?: ShareLinkFacts;
+  readonly payout?: PayoutRequestFacts;
+  readonly member?: MemberFacts;
+}
+
+/** Resolves the chain; `null` when any row of it is missing (`not_found`). */
+export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | null {
+  switch (ref.kind) {
+    case "project": {
+      const project = ctx.projects.get(ref.id);
+      return project ? { ref, project } : null;
+    }
+    case "task": {
+      const task = ctx.tasks.get(ref.id);
+      const project = task && ctx.projects.get(task.projectId);
+      return task && project ? { ref, task, project } : null;
+    }
+    case "deliverable":
+      return deliverableChain(ctx, ref, ref.id);
+    case "version":
+      return versionChain(ctx, ref, ref.id);
+    case "comment": {
+      const comment = ctx.comments.get(ref.id);
+      const chain = comment && versionChain(ctx, ref, comment.versionId);
+      return comment && chain ? { ...chain, comment } : null;
+    }
+    case "review_request": {
+      const request = ctx.reviewRequests.get(ref.id);
+      const chain = request && versionChain(ctx, ref, request.versionId);
+      return request && chain ? { ...chain, request } : null;
+    }
+    case "share_link": {
+      const shareLink = ctx.shareLinks.get(ref.id);
+      if (!shareLink) return null;
+      if (shareLink.deliverableId !== null) {
+        const chain = deliverableChain(ctx, ref, shareLink.deliverableId);
+        return chain ? { ...chain, shareLink } : null;
+      }
+      const project = shareLink.projectId !== null ? ctx.projects.get(shareLink.projectId) : undefined;
+      return project ? { ref, project, shareLink } : null;
+    }
+    case "member": {
+      const member = ctx.members.get(ref.id);
+      return member ? { ref, member } : null;
+    }
+    case "workspace":
+      return ref.id === ctx.workspace.id ? { ref } : null;
+    case "payout_request": {
+      const payout = ctx.payoutRequests.get(ref.id);
+      return payout ? { ref, payout } : null;
+    }
+  }
+}
+
+function deliverableChain(ctx: PolicyContext, ref: ResourceRef, deliverableId: string): Target | null {
+  const deliverable = ctx.deliverables.get(deliverableId);
+  const project = deliverable && ctx.projects.get(deliverable.projectId);
+  if (!deliverable || !project) return null;
+  const task = deliverable.taskId !== null ? ctx.tasks.get(deliverable.taskId) : undefined;
+  return task ? { ref, project, deliverable, task } : { ref, project, deliverable };
+}
+
+function versionChain(ctx: PolicyContext, ref: ResourceRef, versionId: string): Target | null {
+  const version = ctx.versions.get(versionId);
+  const chain = version && deliverableChain(ctx, ref, version.deliverableId);
+  if (!version || !chain) return null;
+  const request = ctx.openRequestByVersion.get(version.id);
+  return request ? { ...chain, version, request } : { ...chain, version };
+}

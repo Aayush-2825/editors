@@ -1,5 +1,11 @@
 import { createAuth } from "@repo/auth";
-import { createDb, eq, users, writeAuditLog } from "@repo/db";
+import {
+  createDb,
+  eq,
+  users,
+  writeAuditLog,
+} from "@repo/db";
+import { createGlobalRepo } from "@repo/db/global";
 import { loadApiEnv } from "../env.js";
 
 const DEFAULT_ADMIN_EMAIL = "admin@studioops.local";
@@ -32,6 +38,7 @@ async function main() {
   }
 
   const handle = createDb(env.databaseUrl);
+  const globalRepo = createGlobalRepo(handle.db);
 
   try {
     const auth = createAuth({
@@ -43,13 +50,11 @@ async function main() {
       appDomain: env.appDomain,
       realtimeDomain: env.realtimeDomain,
       nodeEnv: env.nodeEnv,
-      rateLimitEnabled: false,
       allowPublicSignUp: true,
-      requireEmailVerification: false,
       sendEmail: async () => {},
     });
 
-    const [existingUser] = await handle.db
+    const [existingUser] = await globalRepo
       .select({
         id: users.id,
         email: users.email,
@@ -63,7 +68,7 @@ async function main() {
 
     if (existingUser) {
       adminUserId = existingUser.id;
-      await handle.db
+      await globalRepo
         .update(users)
         .set({
           name,
@@ -85,7 +90,7 @@ async function main() {
       });
 
       adminUserId = signUpResult.user.id;
-      await handle.db
+      await globalRepo
         .update(users)
         .set({
           isPlatformAdmin: true,
@@ -94,7 +99,7 @@ async function main() {
         })
         .where(eq(users.id, adminUserId));
 
-      await writeAuditLog(handle.db, {
+      await writeAuditLog(globalRepo, {
         actorUserId: adminUserId,
         action: "platform.admin_seeded",
         targetType: "user",

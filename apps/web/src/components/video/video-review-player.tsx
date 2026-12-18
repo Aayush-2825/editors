@@ -18,7 +18,6 @@ import {
   formatTimecodeMs,
   type CommentVisibility,
   type NormalizedAnnotationElement,
-  type ReviewDecision,
 } from "@repo/shared";
 import {
   Button,
@@ -39,7 +38,7 @@ import {
 } from "@repo/ui";
 import type {
   VideoAnnotationRow,
-  VideoApprovalRow,
+  OpenReviewRequest,
   VideoCommentRow,
   VideoVersionRow,
 } from "@/lib/api-client";
@@ -65,13 +64,16 @@ export interface VideoReviewPlayerProps {
   versions?: Array<Pick<VideoVersionRow, "id" | "versionNumber">>;
   comments: VideoCommentRow[];
   annotations: VideoAnnotationRow[];
-  approvals: VideoApprovalRow[];
+  /** The open review request, for staff; clients and guests pass `null`. */
+  openRequest: OpenReviewRequest | null;
   canComment?: boolean;
   canApprove?: boolean;
   canDownload?: boolean;
   isPresentationMode?: boolean;
   canToggleVisibility?: boolean;
   canChooseVisibility?: boolean;
+  /** PM and owner only (D9): everyone else on staff posts top-level notes internally. */
+  canShareWithClient?: boolean;
   onSelectVersion?: (versionId: string) => void;
   onDownload?: () => Promise<void>;
   onToggleClientVisible?: (next: boolean) => Promise<void>;
@@ -91,7 +93,6 @@ export interface VideoReviewPlayerProps {
       elements: NormalizedAnnotationElement[];
     };
   }) => Promise<void>;
-  onSubmitReview: (decision: ReviewDecision, note?: string) => Promise<void>;
 }
 
 export function VideoReviewPlayer({
@@ -102,19 +103,19 @@ export function VideoReviewPlayer({
   versions = [],
   comments,
   annotations,
-  approvals,
+  openRequest,
   canComment = true,
   canApprove = true,
   canDownload = false,
   isPresentationMode = false,
   canToggleVisibility = false,
   canChooseVisibility = false,
+  canShareWithClient = false,
   onSelectVersion,
   onDownload,
   onToggleClientVisible,
   onCreateShareLink,
   onPostComment,
-  onSubmitReview,
 }: VideoReviewPlayerProps) {
   const videoRef = React.useRef<HTMLVideoElement | null>(null);
   const stageRef = React.useRef<HTMLDivElement | null>(null);
@@ -128,7 +129,7 @@ export function VideoReviewPlayer({
 
   const [commentBody, setCommentBody] = React.useState("");
   const [commentVisibility, setCommentVisibility] =
-    React.useState<CommentVisibility>("client");
+    React.useState<CommentVisibility>("internal");
   const [submittingComment, setSubmittingComment] = React.useState(false);
 
   const [shareOpen, setShareOpen] = React.useState(false);
@@ -477,35 +478,24 @@ export function VideoReviewPlayer({
               <span className="text-sm font-medium text-foreground">
                 Review decision
               </span>
-              {approvals[0] ? (
+              {openRequest ? (
                 <span className="text-xs text-muted-foreground">
-                  Latest: {approvals[0].decision.replace(/_/g, " ")}
+                  {openRequest.stage === "client" ? "Client" : "Internal"} review open ·{" "}
+                  {openRequest.reviewers.filter((seat) => seat.state === "pending").length} waiting
                 </span>
               ) : null}
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                className="min-h-11"
-                onClick={() => {
-                  void onSubmitReview("changes_requested");
-                }}
-              >
+              <Button type="button" variant="outline" className="min-h-11" disabled>
                 <MessageSquareIcon className="size-4" />
                 Request changes
               </Button>
-              <Button
-                type="button"
-                className="min-h-11"
-                onClick={() => {
-                  void onSubmitReview("approved");
-                }}
-              >
+              <Button type="button" className="min-h-11" disabled>
                 <CheckCircle2Icon className="size-4" />
                 Approve cut
               </Button>
             </div>
+            <p className="text-xs text-muted-foreground">Deciding from this screen is coming soon.</p>
           </div>
         ) : null}
 
@@ -563,7 +553,9 @@ export function VideoReviewPlayer({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="client">Client</SelectItem>
+                      {canShareWithClient ? (
+                        <SelectItem value="client">Client</SelectItem>
+                      ) : null}
                       <SelectItem value="internal">Internal</SelectItem>
                     </SelectContent>
                   </Select>

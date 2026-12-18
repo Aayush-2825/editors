@@ -92,6 +92,7 @@ import {
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { hasActiveSession } from "@/lib/auth-client";
+import { invitationErrorMessage } from "@/lib/auth-errors";
 import {
   api,
   ApiClientError,
@@ -142,6 +143,8 @@ export default function TeamManagementPage() {
   const [invitations, setInvitations] = React.useState<
     WorkspaceInvitationRow[]
   >([]);
+  /** What the server says may be done with the team (Invariant 11). */
+  const [teamActions, setTeamActions] = React.useState<string[]>([]);
   const [clients, setClients] = React.useState<WorkspaceClientRow[]>([]);
   const [auditLogs, setAuditLogs] = React.useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -216,6 +219,7 @@ export default function TeamManagementPage() {
       setCurrent(wsCurrent);
       setMembers(mRes.members);
       setInvitations(iRes.invitations);
+      setTeamActions(iRes._perm?.actions ?? []);
       setClients(cRes.clients);
       setAuditLogs(aRes.auditLogs);
     } catch (err) {
@@ -237,6 +241,7 @@ export default function TeamManagementPage() {
         setCurrent(wsCurrent);
         setMembers(mRes.members);
         setInvitations(iRes.invitations);
+        setTeamActions(iRes._perm?.actions ?? []);
         setClients(cRes.clients);
         setAuditLogs(aRes.auditLogs);
       })
@@ -264,7 +269,6 @@ export default function TeamManagementPage() {
     canClientInviteRoleHint(
       actor?.role ?? null,
       roleOption,
-      actor?.isPlatformAdmin ?? false,
     ),
   );
 
@@ -305,7 +309,10 @@ export default function TeamManagementPage() {
       await loadWorkspaceData();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Failed to send invitation.",
+        invitationErrorMessage(
+          err instanceof ApiClientError ? err : null,
+          err instanceof Error ? err.message : "Failed to send invitation.",
+        ),
       );
     } finally {
       setInviting(false);
@@ -372,7 +379,10 @@ export default function TeamManagementPage() {
       await loadWorkspaceData();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Could not revoke invitation.",
+        invitationErrorMessage(
+          err instanceof ApiClientError ? err : null,
+          err instanceof Error ? err.message : "Could not revoke invitation.",
+        ),
       );
     }
   };
@@ -430,7 +440,6 @@ export default function TeamManagementPage() {
         actor?.role ?? null,
         member.role,
         r,
-        actor?.isPlatformAdmin ?? false,
       ),
     );
     const canRemove =
@@ -438,7 +447,6 @@ export default function TeamManagementPage() {
         actor?.role ?? null,
         member.role,
         member.role,
-        actor?.isPlatformAdmin ?? false,
       ) &&
       member.userId !== actor?.userId &&
       !isReadOnly;
@@ -1152,14 +1160,18 @@ export default function TeamManagementPage() {
                               <CopyIcon data-icon="inline-start" />
                               Copy link
                             </Button>
-                            <Button
-                              variant="destructive"
-                              size="sm"
-                              disabled={isReadOnly}
-                              onClick={() => void handleRevokeInvitation(inv.id)}
-                            >
-                              Revoke
-                            </Button>
+                            {/* Owner and PM invitations are cancelled by whoever may send them. */}
+                            {teamActions.includes("manage_team") &&
+                            (teamActions.includes("grant_privileged_role") ||
+                              (inv.role !== "agency_owner" && inv.role !== "project_manager")) ? (
+                              <Button
+                                variant="destructive"
+                                size="sm"
+                                onClick={() => void handleRevokeInvitation(inv.id)}
+                              >
+                                Revoke
+                              </Button>
+                            ) : null}
                           </div>
                         ) : null}
                       </div>

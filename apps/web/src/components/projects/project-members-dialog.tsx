@@ -24,8 +24,8 @@ export interface ProjectMembersDialogProps {
   projectId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** `manage_access` from the project's `_perm`. */
   canManage: boolean;
-  readOnly: boolean;
 }
 
 export function ProjectMembersDialog({
@@ -33,7 +33,6 @@ export function ProjectMembersDialog({
   open,
   onOpenChange,
   canManage,
-  readOnly,
 }: ProjectMembersDialogProps) {
   const [members, setMembers] = React.useState<ProjectMemberRow[]>([]);
   const [loading, setLoading] = React.useState(false);
@@ -156,16 +155,13 @@ export function ProjectMembersDialog({
                       </p>
                       <p className="truncate text-xs text-muted-foreground">
                         {member.email}
-                        {member.assignedFolders.length > 0
-                          ? ` · Folders: ${member.assignedFolders.join(", ")}`
-                          : ""}
                       </p>
                     </div>
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2">
                     <RoleBadge role={member.role} />
-                    {isClient && canManage && !readOnly ? (
+                    {isClient && canManage ? (
                       <Button
                         type="button"
                         size="sm"
@@ -178,7 +174,7 @@ export function ProjectMembersDialog({
                       >
                         {member.hasProjectAccess ? "Assigned" : "Grant"}
                       </Button>
-                    ) : !isClient && canManage && !readOnly ? (
+                    ) : !isClient && canManage ? (
                       <Button
                         type="button"
                         size="sm"

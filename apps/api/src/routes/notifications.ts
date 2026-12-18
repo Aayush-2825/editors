@@ -1,31 +1,25 @@
-import {
-  requireWorkspaceMember,
-  type AppAuth,
-} from "@repo/auth";
+import type { AppAuth } from "@repo/auth";
+import { actorUserId, toPerm } from "@repo/authz";
 import {
   and,
   auditLogs,
   desc,
   eq,
   generateId,
+  isNull,
   notificationPreferences,
   notifications,
   type Database,
+  createRepository,
 } from "@repo/db";
-import {
-  INTERNAL_TENANT_ROLES,
-  updateNotificationPreferencesSchema,
-  WORKSPACE_ROLES,
-  type WorkspaceRole,
-} from "@repo/shared";
+import { findNotificationPreferencesByToken } from "@repo/db/lookups";
+import { updateNotificationPreferencesSchema } from "@repo/shared";
+import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
-import {
-  requireAuthenticatedActor,
-  resolveVerifiedTenantContext,
-} from "../middleware/auth-tenant.js";
+import { requireRequestAuthz } from "../middleware/authz.js";
 
 export interface NotificationRoutesDeps {
   db: Database;
@@ -33,39 +27,51 @@ export interface NotificationRoutesDeps {
   domainConfig: DomainConfig;
 }
 
-const INTERNAL_OR_PLATFORM_ROLES: readonly WorkspaceRole[] = [
-  "platform_admin",
-  ...INTERNAL_TENANT_ROLES,
-];
+/** The wire shape keeps `isRead`; storage has only `read_at`. */
+const toNotificationWire = <Row extends { readAt: Date | null }>(row: Row) => ({
+  ...row,
+  // A8b Inbox rows carry the outbox event id as a bigint, which JSON cannot hold.
+  sourceEventId: undefined,
+  isRead: row.readAt !== null,
+});
 
 export function createNotificationRoutes(
   deps: NotificationRoutesDeps,
 ): FastifyPluginAsyncZod {
+  const repository = createRepository(deps.db);
+
+  /** The caller's own notifications and preferences: any member or client. */
+  const own = async (request: FastifyRequest) => {
+    const authz = await requireRequestAuthz(deps, request);
+    const { repo } = authz;
+    const ref = { kind: "workspace", id: repo.workspaceId } as const;
+    const policy = await authz.authorize(ref, "manage_notifications");
+    return {
+      repo,
+      workspaceId: repo.workspaceId,
+      userId: actorUserId(authz.actor)!,
+      _perm: toPerm(authz.allowedActions(policy, ref)),
+    };
+  };
+
   return async (app) => {
     app.get("/api/v1/workspace/notifications", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
+      const { repo, workspaceId, userId, _perm } = await own(request);
 
-      const rows = await deps.db
+      const rows = await repo
         .select()
         .from(notifications)
         .where(
           and(
-            eq(notifications.workspaceId, ctx.workspaceId),
-            eq(notifications.userId, actor.userId),
+            eq(notifications.workspaceId, workspaceId),
+            eq(notifications.userId, userId),
           ),
         )
         .orderBy(desc(notifications.createdAt))
         .limit(50);
 
-      const unreadCount = rows.filter((r) => !r.isRead).length;
-      return { notifications: rows, unreadCount };
+      const unreadCount = rows.filter((r) => r.readAt === null).length;
+      return { notifications: rows.map(toNotificationWire), unreadCount, _perm };
     });
 
     app.post(
@@ -76,23 +82,16 @@ export function createNotificationRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
+        const { repo, workspaceId, userId } = await own(request);
 
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(notifications)
-          .set({ isRead: true, readAt: new Date() })
+          .set({ readAt: new Date() })
           .where(
             and(
               eq(notifications.id, request.params.notificationId),
-              eq(notifications.workspaceId, ctx.workspaceId),
-              eq(notifications.userId, actor.userId),
+              eq(notifications.workspaceId, workspaceId),
+              eq(notifications.userId, userId),
             ),
           )
           .returning();
@@ -105,28 +104,21 @@ export function createNotificationRoutes(
           );
         }
 
-        return { notification: updated };
+        return { notification: toNotificationWire(updated) };
       },
     );
 
     app.post("/api/v1/workspace/notifications/read-all", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
+      const { repo, workspaceId, userId } = await own(request);
 
-      await deps.db
+      await repo
         .update(notifications)
-        .set({ isRead: true, readAt: new Date() })
+        .set({ readAt: new Date() })
         .where(
           and(
-            eq(notifications.workspaceId, ctx.workspaceId),
-            eq(notifications.userId, actor.userId),
-            eq(notifications.isRead, false),
+            eq(notifications.workspaceId, workspaceId),
+            eq(notifications.userId, userId),
+            isNull(notifications.readAt),
           ),
         );
 
@@ -134,40 +126,33 @@ export function createNotificationRoutes(
     });
 
     app.get("/api/v1/workspace/notification-preferences", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
+      const { repo, workspaceId, userId, _perm } = await own(request);
 
-      let [prefs] = await deps.db
+      let [prefs] = await repo
         .select()
         .from(notificationPreferences)
         .where(
           and(
-            eq(notificationPreferences.workspaceId, ctx.workspaceId),
-            eq(notificationPreferences.userId, actor.userId),
+            eq(notificationPreferences.workspaceId, workspaceId),
+            eq(notificationPreferences.userId, userId),
           ),
         )
         .limit(1);
 
       if (!prefs) {
-        const [created] = await deps.db
+        const [created] = await repo
           .insert(notificationPreferences)
           .values({
             id: generateId(),
-            workspaceId: ctx.workspaceId,
-            userId: actor.userId,
+            workspaceId: workspaceId,
+            userId: userId,
             unsubscribeToken: generateId(),
           })
           .returning();
         prefs = created;
       }
 
-      return { preferences: prefs };
+      return { preferences: prefs, _perm };
     });
 
     app.patch(
@@ -178,41 +163,34 @@ export function createNotificationRoutes(
         },
       },
       async (request) => {
-        const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-        const ctx = await resolveVerifiedTenantContext(
-          deps.db,
-          request,
-          actor,
-          deps.domainConfig,
-        );
-        requireWorkspaceMember(ctx, ["platform_admin", ...WORKSPACE_ROLES]);
+        const { repo, workspaceId, userId, _perm } = await own(request);
 
-        const [existing] = await deps.db
+        const [existing] = await repo
           .select()
           .from(notificationPreferences)
           .where(
             and(
-              eq(notificationPreferences.workspaceId, ctx.workspaceId),
-              eq(notificationPreferences.userId, actor.userId),
+              eq(notificationPreferences.workspaceId, workspaceId),
+              eq(notificationPreferences.userId, userId),
             ),
           )
           .limit(1);
 
         if (!existing) {
-          const [created] = await deps.db
+          const [created] = await repo
             .insert(notificationPreferences)
             .values({
               id: generateId(),
-              workspaceId: ctx.workspaceId,
-              userId: actor.userId,
+              workspaceId: workspaceId,
+              userId: userId,
               unsubscribeToken: generateId(),
               ...request.body,
             })
             .returning();
-          return { preferences: created };
+          return { preferences: created, _perm };
         }
 
-        const [updated] = await deps.db
+        const [updated] = await repo
           .update(notificationPreferences)
           .set({
             ...request.body,
@@ -221,7 +199,7 @@ export function createNotificationRoutes(
           .where(eq(notificationPreferences.id, existing.id))
           .returning();
 
-        return { preferences: updated };
+        return { preferences: updated, _perm };
       },
     );
 
@@ -229,21 +207,30 @@ export function createNotificationRoutes(
     app.post(
       "/api/v1/notifications/unsubscribe/:token",
       {
+        // A public lookup by secret id or token (A9): 30 per minute per IP.
+        config: { rateLimit: { max: 30, timeWindow: 60_000 } },
         schema: {
           params: z.object({ token: z.string().min(1) }),
         },
       },
       async (request) => {
-        const [updated] = await deps.db
-          .update(notificationPreferences)
-          .set({
-            emailApprovals: false,
-            emailMentions: false,
-            emailDailyDigest: false,
-            updatedAt: new Date(),
-          })
-          .where(eq(notificationPreferences.unsubscribeToken, request.params.token))
-          .returning();
+        const found = await findNotificationPreferencesByToken(
+          deps.db,
+          request.params.token,
+        );
+        const [updated] = found
+          ? await repository
+              .systemScope(found.workspaceId, "unsubscribe by token")
+              .update(notificationPreferences)
+              .set({
+                emailApprovals: false,
+                emailMentions: false,
+                emailDailyDigest: false,
+                updatedAt: new Date(),
+              })
+              .where(eq(notificationPreferences.unsubscribeToken, request.params.token))
+              .returning()
+          : [];
 
         if (!updated) {
           throw new ApiHttpError(
@@ -258,19 +245,15 @@ export function createNotificationRoutes(
     );
 
     app.get("/api/v1/workspace/activity", async (request) => {
-      const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
-      const ctx = await resolveVerifiedTenantContext(
-        deps.db,
-        request,
-        actor,
-        deps.domainConfig,
-      );
-      requireWorkspaceMember(ctx, INTERNAL_OR_PLATFORM_ROLES);
+      const authz = await requireRequestAuthz(deps, request);
+      const { repo } = authz;
+      const workspaceId = repo.workspaceId;
+      await authz.authorize({ kind: "workspace", id: workspaceId }, "view_team");
 
-      const rows = await deps.db
+      const rows = await repo
         .select()
         .from(auditLogs)
-        .where(eq(auditLogs.workspaceId, ctx.workspaceId))
+        .where(eq(auditLogs.workspaceId, workspaceId))
         .orderBy(desc(auditLogs.createdAt))
         .limit(40);
 

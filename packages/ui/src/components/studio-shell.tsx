@@ -81,6 +81,10 @@ export interface StudioNotificationItem {
   title: string;
   detail?: string;
   time?: string;
+  /** Unread notifications are highlighted and counted in the header badge. */
+  isRead?: boolean;
+  /** Optional in-app destination opened when the notification is selected. */
+  href?: string;
 }
 
 export interface StudioShellProps {
@@ -94,6 +98,12 @@ export interface StudioShellProps {
   workspaceOptions?: StudioWorkspaceOption[];
   onSwitchControlPlane?: () => void;
   notifications?: StudioNotificationItem[];
+  /** Called when a notification is selected; the app marks it as read. */
+  onNotificationSelect?: (notification: StudioNotificationItem) => void;
+  /** Called when the user clears the notification centre. */
+  onMarkAllNotificationsRead?: () => void;
+  /** Link to the full notification settings page. */
+  onNavigateNotificationSettings?: () => void;
   headerActions?: React.ReactNode;
   secondarySidebar?: React.ReactNode;
   inspector?: React.ReactNode;
@@ -163,11 +173,15 @@ export function StudioShell({
   renderLink,
   onSignOut,
   onNavigateSecurity,
+  onNotificationSelect,
+  onMarkAllNotificationsRead,
+  onNavigateNotificationSettings,
   children,
 }: StudioShellProps) {
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [railExpanded, setRailExpanded] = React.useState(defaultRailExpanded);
   const userClip = user ? getClipColor(user.email || user.name) : null;
+  const unreadCount = notifications.filter((note) => note.isRead === false).length;
 
   const primaryItems = navItems.filter((item) => item.section !== "utility");
   const utilityItems = navItems.filter((item) => item.section === "utility");
@@ -522,11 +536,15 @@ export function StudioShell({
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  aria-label="Notifications"
+                  aria-label={
+                    unreadCount > 0
+                      ? `Notifications (${unreadCount} unread)`
+                      : "Notifications"
+                  }
                   className="relative"
                 >
                   <BellIcon />
-                  {notifications.length > 0 ? (
+                  {unreadCount > 0 ? (
                     <span
                       aria-hidden="true"
                       className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-studio-red"
@@ -534,26 +552,67 @@ export function StudioShell({
                   ) : null}
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-72">
-                <DropdownMenuLabel>Notifications</DropdownMenuLabel>
+              <DropdownMenuContent align="end" className="w-80">
+                <div className="flex items-center justify-between gap-2 px-2 py-1.5">
+                  <DropdownMenuLabel className="p-0">
+                    Notifications
+                    {unreadCount > 0 ? (
+                      <span className="ml-2 text-[11px] font-normal text-muted-foreground">
+                        {unreadCount} unread
+                      </span>
+                    ) : null}
+                  </DropdownMenuLabel>
+                  <div className="flex items-center gap-1">
+                    {unreadCount > 0 && onMarkAllNotificationsRead ? (
+                      <button
+                        type="button"
+                        className="rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                        onClick={onMarkAllNotificationsRead}
+                      >
+                        Mark all read
+                      </button>
+                    ) : null}
+                    {onNavigateNotificationSettings ? (
+                      <button
+                        type="button"
+                        className="rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                        onClick={onNavigateNotificationSettings}
+                      >
+                        Settings
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
                 <DropdownMenuSeparator />
                 {notifications.length === 0 ? (
                   <div className="px-3 py-5 text-center text-xs text-muted-foreground">
                     No notifications right now.
                   </div>
                 ) : (
-                  <DropdownMenuGroup>
+                  <DropdownMenuGroup className="max-h-80 overflow-y-auto">
                     {notifications.map((note) => (
                       <DropdownMenuItem
                         key={note.id}
                         className="flex flex-col items-start gap-0.5 py-2"
+                        onSelect={() => onNotificationSelect?.(note)}
                       >
-                        <span className="text-xs font-medium text-foreground">
+                        <span
+                          className={
+                            note.isRead === false
+                              ? "text-xs font-semibold text-foreground"
+                              : "text-xs font-medium text-foreground"
+                          }
+                        >
                           {note.title}
                         </span>
                         {note.detail ? (
                           <span className="text-xs text-muted-foreground">
                             {note.detail}
+                          </span>
+                        ) : null}
+                        {note.time ? (
+                          <span className="text-[11px] text-muted-foreground/80">
+                            {note.time}
                           </span>
                         ) : null}
                       </DropdownMenuItem>

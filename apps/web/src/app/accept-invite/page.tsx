@@ -8,6 +8,7 @@ import {
   AlertCircleIcon,
   ArrowRightIcon,
   CheckCircle2Icon,
+  MailCheckIcon,
   MailOpenIcon,
 } from "lucide-react";
 import {
@@ -33,16 +34,28 @@ import {
 import { AuthFrame } from "@/components/auth/auth-frame";
 import { api, ApiClientError, type PublicInvitationDetail } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
+import { authErrorMessage, invitationErrorMessage } from "@/lib/auth-errors";
 import { buildWorkspaceOrigin, resolveHostContext } from "@/lib/tenant";
+
+interface JoinedWorkspace {
+  workspaceSlug: string;
+  workspaceName: string;
+  role: PublicInvitationDetail["role"];
+}
 
 function AcceptInviteContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const initialId = searchParams.get("id") ?? "";
+  // Better Auth appends `error` when an emailed verification link is rejected.
+  const linkError = searchParams.get("error");
 
   const [inviteIdInput, setInviteIdInput] = React.useState(initialId);
   const [invite, setInvite] = React.useState<PublicInvitationDetail | null>(null);
   const [signedInEmail, setSignedInEmail] = React.useState<string | null>(null);
+  const [needsVerification, setNeedsVerification] = React.useState(false);
+  // Sign-up does not sign in (A9): the emailed link does, in this browser.
+  const [awaitingVerification, setAwaitingVerification] = React.useState(false);
   const [loading, setLoading] = React.useState(Boolean(initialId));
   const [submitting, setSubmitting] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
@@ -92,15 +105,22 @@ function AcceptInviteContent() {
         setErrorMsg(null);
       } else {
         setInvite(null);
+        // The API shows only invitations that can still be accepted; any
+        // other (canceled, used, expired, unknown) is the same 404.
+        const gone =
+          inviteRes.reason instanceof ApiClientError && inviteRes.reason.status === 404;
         setErrorMsg(
-          inviteRes.reason instanceof Error
-            ? inviteRes.reason.message
-            : "Invitation not found.",
+          gone
+            ? "This invitation link is no longer valid. Ask your studio to resend the invitation."
+            : inviteRes.reason instanceof Error
+              ? inviteRes.reason.message
+              : "Could not load the invitation. Try again.",
         );
       }
 
       if (meRes.status === "fulfilled") {
         setSignedInEmail(meRes.value.user.email);
+        setNeedsVerification(!meRes.value.user.emailVerified);
       } else {
         setSignedInEmail(null);
       }
@@ -142,14 +162,43 @@ function AcceptInviteContent() {
         .catch(() => undefined);
     }
 
-    const accepted = await api.acceptInvitation(invitationId);
-    toast.success(`Joined ${accepted.workspaceName}.`);
+    let joined: JoinedWorkspace;
+    try {
+      const accepted = await api.acceptInvitation(invitationId);
+      toast.success(`Joined ${accepted.workspaceName}.`);
+      joined = accepted;
+    } catch (err) {
+      if (!(err instanceof ApiClientError)) throw err;
+      const already = await findExistingMembership(err);
+      if (!already) throw new Error(invitationErrorMessage(err, err.message));
+      toast.success(`You already joined ${already.workspaceName}.`);
+      joined = already;
+    }
+    enterWorkspace(joined);
+  };
 
-    const destPath = accepted.role === "client_reviewer" ? "/portal" : "/";
+  /**
+   * The API turns away an accept for an invitation that is no longer pending (a second tab,
+   * a retry). If this account is now a member of that workspace, the earlier accept worked:
+   * go in. Otherwise the invitation was withdrawn or used by someone else's turn.
+   */
+  const findExistingMembership = async (err: ApiClientError): Promise<JoinedWorkspace | null> => {
+    if (err.code !== "INVITATION_NOT_PENDING" && err.code !== "ALREADY_WORKSPACE_MEMBER") return null;
+    const workspaceId = invite?.workspaceId;
+    if (!workspaceId) return null;
+    const { memberships } = await api.getMe();
+    const membership = memberships.find((m) => m.workspaceId === workspaceId);
+    return membership
+      ? { workspaceSlug: membership.workspaceSlug, workspaceName: membership.workspaceName, role: membership.role }
+      : null;
+  };
+
+  const enterWorkspace = (joined: JoinedWorkspace) => {
+    const destPath = joined.role === "client_reviewer" ? "/portal" : "/";
     const currentCtx = resolveHostContext(window.location.host);
     if (
       currentCtx.mode === "tenant" &&
-      currentCtx.slug === accepted.workspaceSlug
+      currentCtx.slug === joined.workspaceSlug
     ) {
       router.replace(destPath);
       router.refresh();
@@ -157,10 +206,73 @@ function AcceptInviteContent() {
     }
 
     const targetOrigin = buildWorkspaceOrigin(
-      accepted.workspaceSlug,
+      joined.workspaceSlug,
       window.location.origin,
     );
     window.location.href = `${targetOrigin}${destPath}`;
+  };
+
+  /** The API refuses unverified accounts, so ask for verification first. */
+  const continueAfterAuth = async (invitationId: string) => {
+    if (!(await hasActiveSession())) {
+      setSignedInEmail(null);
+      setErrorMsg(
+        "You are no longer signed in here. Sign in again, or use Forgot password to set a new password.",
+      );
+      return false;
+    }
+    const { user } = await api.getMe();
+    setSignedInEmail(user.email);
+    setNeedsVerification(!user.emailVerified);
+    if (!user.emailVerified) return false;
+    await finishAndRedirect(invitationId);
+    return true;
+  };
+
+  const verificationCallbackUrl = (invitationId: string) =>
+    `/accept-invite?id=${encodeURIComponent(invitationId)}`;
+
+  const handleCheckVerification = async () => {
+    if (!invite) return;
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const accepted = await continueAfterAuth(invite.id);
+      if (!accepted && (await hasActiveSession())) {
+        setErrorMsg(
+          "Your email is not verified yet. Open the link we sent, then try again.",
+        );
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Could not accept invitation.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!invite) return;
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const res = await authClient.sendVerificationEmail({
+        email: invite.email,
+        callbackURL: verificationCallbackUrl(invite.id),
+      });
+      if (res.error) {
+        setErrorMsg(authErrorMessage(res.error, "Could not send the verification email. Try again."));
+        return;
+      }
+      toast.success("Verification email sent.");
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Could not send verification email.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleAcceptAuthenticated = async () => {
@@ -168,7 +280,7 @@ function AcceptInviteContent() {
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      await finishAndRedirect(invite.id);
+      await continueAfterAuth(invite.id);
     } catch (err) {
       setErrorMsg(
         err instanceof ApiClientError || err instanceof Error
@@ -196,21 +308,30 @@ function AcceptInviteContent() {
 
     setSubmitting(true);
     try {
-      const signUpRes = await authClient.signUp.email({
+      // Sign-up is bound to this invitation (A9); the API checks the id and
+      // that the email is the one it was sent to.
+      const signUpInput = {
         email: invite.email,
         password,
         name: name.trim(),
-      });
+        callbackURL: verificationCallbackUrl(invite.id),
+        invitationId: invite.id,
+      };
+      const signUpRes = await authClient.signUp.email(signUpInput);
 
       if (signUpRes.error) {
         setErrorMsg(
-          signUpRes.error.message ??
-            "Could not create account. If you already have an account, switch to Sign in.",
+          authErrorMessage(
+            signUpRes.error,
+            "Could not create the account. If you already have one, use Existing account.",
+          ),
         );
         return;
       }
 
-      await finishAndRedirect(invite.id);
+      // The same answer comes back whether or not the address already has an
+      // account, so the next step is always the inbox.
+      setAwaitingVerification(true);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Failed to complete invitation.",
@@ -233,7 +354,7 @@ function AcceptInviteContent() {
       });
 
       if (signInRes.error) {
-        setErrorMsg(signInRes.error.message ?? "Invalid email or password.");
+        setErrorMsg(authErrorMessage(signInRes.error, "Invalid email or password."));
         return;
       }
 
@@ -245,7 +366,7 @@ function AcceptInviteContent() {
         return;
       }
 
-      await finishAndRedirect(invite.id);
+      await continueAfterAuth(invite.id);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Sign-in failed.",
@@ -350,6 +471,16 @@ function AcceptInviteContent() {
         </Alert>
       ) : null}
 
+      {linkError && !(emailMatches && !needsVerification) ? (
+        <Alert variant="warning">
+          <AlertCircleIcon />
+          <AlertTitle>Verification link not accepted</AlertTitle>
+          <AlertDescription>
+            The link is invalid or has expired. Sign in and request a new one.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
       {!isClaimable ? (
         <Alert variant="warning">
           <AlertCircleIcon />
@@ -358,6 +489,75 @@ function AcceptInviteContent() {
             This invitation is {invite.isExpired ? "expired" : invite.status}. Ask your agency owner or project manager to send a fresh invite.
           </AlertDescription>
         </Alert>
+      ) : awaitingVerification && !signedInEmail ? (
+        <div className="flex flex-col gap-4">
+          <Alert variant="success">
+            <MailCheckIcon />
+            <AlertTitle>Check your inbox</AlertTitle>
+            <AlertDescription>
+              We sent a link to <span className="font-mono">{invite.email}</span>. Open it in this
+              browser within an hour to verify your email and join {invite.workspaceName}. If you
+              open it in another browser or device, the password you set here is removed as a
+              precaution; you can still join from there, then set a new password with{" "}
+              <Link href="/forgot-password" className="underline underline-offset-4">
+                Forgot password
+              </Link>
+              . If you already have an account, no email is sent: use Existing account instead.
+            </AlertDescription>
+          </Alert>
+          <Button
+            variant="outline"
+            size="lg"
+            onClick={handleResendVerification}
+            disabled={submitting}
+          >
+            Resend verification email
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setAwaitingVerification(false);
+              setModeTab("sign-in");
+            }}
+            disabled={submitting}
+          >
+            Use an existing account
+          </Button>
+        </div>
+      ) : emailMatches && needsVerification ? (
+        <div className="flex flex-col gap-4">
+          <Alert variant="warning">
+            <MailCheckIcon />
+            <AlertTitle>Verify your email to join</AlertTitle>
+            <AlertDescription>
+              Open the link we emailed to <span className="font-mono">{invite.email}</span>.
+              If you open it on another device or browser, the password you set here is
+              removed as a precaution; use{" "}
+              <Link href="/forgot-password" className="underline underline-offset-4">
+                Forgot password
+              </Link>{" "}
+              to set a new one.
+            </AlertDescription>
+          </Alert>
+          <Button
+            variant="brand"
+            size="lg"
+            onClick={handleCheckVerification}
+            disabled={submitting}
+          >
+            {submitting ? <Spinner data-icon="inline-start" /> : null}
+            I&apos;ve verified my email
+          </Button>
+          <Button
+            variant="outline"
+            size="lg"
+            onClick={handleResendVerification}
+            disabled={submitting}
+          >
+            Resend verification email
+          </Button>
+        </div>
       ) : emailMatches ? (
         <div className="flex flex-col gap-4">
           <Alert variant="success">
@@ -525,6 +725,13 @@ function AcceptInviteContent() {
                     />
                   </Field>
                 </FieldGroup>
+
+                <Link
+                  href="/forgot-password"
+                  className="self-start text-xs text-muted-foreground underline-offset-4 hover:underline"
+                >
+                  Forgot password?
+                </Link>
 
                 <Button
                   type="submit"

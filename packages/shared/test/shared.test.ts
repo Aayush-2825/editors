@@ -36,7 +36,7 @@ describe("@repo/shared roles and RBAC helpers", () => {
   });
 
   it("enforces invitation role matrix", () => {
-    expect(canInviteRole("platform_admin", "agency_owner", true)).toBe(true);
+    expect(canInviteRole("platform_admin", "agency_owner")).toBe(false);
     expect(canInviteRole("agency_owner", "project_manager")).toBe(true);
     expect(canInviteRole("project_manager", "editor")).toBe(true);
     expect(canInviteRole("project_manager", "client_reviewer")).toBe(true);

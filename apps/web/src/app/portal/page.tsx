@@ -25,7 +25,7 @@ import { ClientPortalShell } from "@/components/portal/client-portal-shell";
 import {
   api,
   ApiClientError,
-  getApiBaseUrl,
+  type ClientDeliverableRow,
   type MeResponse,
   type WorkspacePortalResponse,
 } from "@/lib/api-client";
@@ -135,35 +135,38 @@ export default function ClientPortalPage() {
 
       <div className="space-y-6">
         {(() => {
-          const featuredVideo = portal.videos[0] ?? null;
-          const otherVideos = portal.videos.slice(1);
-          const featuredProject = featuredVideo
-            ? portal.projects.find((p) => p.id === featuredVideo.projectId)
+          // Every shared video stays watchable; only the client stage asks for a decision.
+          const shared = portal.deliverables.filter((d) => d.currentVersion);
+          const open = shared.filter((d) => d.status !== "approved" && d.status !== "delivered");
+          const featured = open.find((d) => d.status === "awaiting_review") ?? open[0] ?? null;
+          const awaiting = featured?.status === "awaiting_review";
+          const otherVideos = shared.filter((d) => d !== featured);
+          const featuredProject = featured
+            ? portal.projects.find((p) => p.id === featured.projectId)
             : null;
-          const apiBase = getApiBaseUrl().replace(/\/+$/, "");
+          const posterOf = (deliverable: ClientDeliverableRow) =>
+            portal.versions.find((v) => v.id === deliverable.currentVersion?.id)?.posterUrl ?? null;
+          const watchHref = (deliverable: ClientDeliverableRow) =>
+            `/portal/videos/${encodeURIComponent(deliverable.currentVersion!.id)}`;
 
           const approvedDeliverables = portal.deliverables.filter(
-            (d) =>
-              d.systemCategory === "approved" ||
-              d.systemCategory === "delivered",
+            (d) => d.status === "approved" || d.status === "delivered",
           );
 
           return (
             <>
               <PriorityHeroCard
                 label={
-                  featuredVideo
+                  awaiting
                     ? "Waiting for your approval"
-                    : "All caught up"
+                    : featured
+                      ? "Latest video"
+                      : "All caught up"
                 }
-                urgent={Boolean(featuredVideo)}
-                headline={
-                  featuredVideo
-                    ? featuredVideo.title
-                    : "No videos waiting for approval"
-                }
+                urgent={awaiting}
+                headline={featured ? featured.name : "No videos waiting for approval"}
                 subtitle={
-                  featuredVideo
+                  featured
                     ? `${featuredProject?.name ?? "Project"}${
                         featuredProject?.dueAt
                           ? ` · Due ${new Date(
@@ -177,16 +180,15 @@ export default function ClientPortalPage() {
                     : "Published cuts ready for your sign-off will appear here."
                 }
                 mediaSlot={
-                  featuredVideo ? (
+                  featured ? (
                     <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black/40 sm:w-72">
-                      <img
-                        src={`${apiBase}/api/v1/workspace/videos/versions/${encodeURIComponent(featuredVideo.versionId)}/thumbnail`}
-                        alt={featuredVideo.title}
-                        className="h-full w-full object-cover"
-                        onError={(e) => {
-                          e.currentTarget.style.display = "none";
-                        }}
-                      />
+                      {posterOf(featured) ? (
+                        <img
+                          src={posterOf(featured)!}
+                          alt={featured.name}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : null}
                       <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                         <span className="flex size-10 items-center justify-center rounded-full bg-black/50 text-white">
                           <FilmIcon className="size-5" />
@@ -196,9 +198,9 @@ export default function ClientPortalPage() {
                   ) : undefined
                 }
                 ctaSlot={
-                  featuredVideo ? (
+                  featured ? (
                     <Link
-                      href={`/portal/videos/${encodeURIComponent(featuredVideo.versionId)}`}
+                      href={watchHref(featured)}
                       className="inline-flex min-h-11 items-center gap-2 rounded-full bg-[#FACC15] px-5 py-2.5 text-xs font-semibold text-[#0A0A0A] transition-opacity hover:opacity-90"
                     >
                       <PlayIcon className="size-4" />
@@ -211,28 +213,28 @@ export default function ClientPortalPage() {
               {otherVideos.length > 0 ? (
                 <section className="space-y-2">
                   <h2 className="text-sm font-medium text-foreground">
-                    Other videos waiting
+                    Other videos
                   </h2>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    {otherVideos.map((vid) => {
+                    {otherVideos.map((video) => {
                       const proj = portal.projects.find(
-                        (p) => p.id === vid.projectId,
+                        (p) => p.id === video.projectId,
                       );
+                      const poster = posterOf(video);
                       return (
                         <Link
-                          key={vid.versionId}
-                          href={`/portal/videos/${encodeURIComponent(vid.versionId)}`}
+                          key={video.id}
+                          href={watchHref(video)}
                           className="group overflow-hidden rounded-2xl border border-border bg-[#141417] p-4 transition-colors hover:border-foreground/20"
                         >
                           <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black/40">
-                            <img
-                              src={`${apiBase}/api/v1/workspace/videos/versions/${encodeURIComponent(vid.versionId)}/thumbnail`}
-                              alt={vid.title}
-                              className="h-full w-full object-cover"
-                              onError={(e) => {
-                                e.currentTarget.style.display = "none";
-                              }}
-                            />
+                            {poster ? (
+                              <img
+                                src={poster}
+                                alt={video.name}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : null}
                             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                               <span className="flex size-9 items-center justify-center rounded-full bg-black/50 text-white">
                                 <PlayIcon className="size-4" />
@@ -241,7 +243,7 @@ export default function ClientPortalPage() {
                           </div>
                           <div className="mt-3 space-y-1">
                             <p className="truncate text-sm font-medium text-foreground">
-                              {vid.title}
+                              {video.name}
                             </p>
                             <p className="truncate text-xs text-muted-foreground">
                               {proj?.name ?? "Project"}
@@ -274,9 +276,7 @@ export default function ClientPortalPage() {
                         (d) => d.projectId === proj.id,
                       );
                       const doneCount = projItems.filter(
-                        (d) =>
-                          d.systemCategory === "approved" ||
-                          d.systemCategory === "delivered",
+                        (d) => d.status === "approved" || d.status === "delivered",
                       ).length;
                       const totalCount = projItems.length;
                       const pct =
@@ -320,16 +320,16 @@ export default function ClientPortalPage() {
                   );
                   return {
                     id: item.id,
-                    title: item.title,
+                    title: item.name,
                     subtitle: `${proj?.name ?? "Project"}${
-                      item.dueAt
-                        ? ` · ${new Date(item.dueAt).toLocaleDateString(
+                      item.deliveredAt
+                        ? ` · ${new Date(item.deliveredAt).toLocaleDateString(
                             "en-US",
                             { month: "short", day: "numeric" },
                           )}`
                         : ""
                     }`,
-                    badgeLabel: item.statusLabel,
+                    badgeLabel: item.status === "delivered" ? "Delivered" : "Approved",
                     badgeTone: "green" as const,
                   };
                 })}

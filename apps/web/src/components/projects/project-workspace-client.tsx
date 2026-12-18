@@ -10,10 +10,7 @@ import {
   SearchIcon,
   UsersIcon,
 } from "lucide-react";
-import {
-  canManageProjectsAndWorkflow,
-  type TaskPriority,
-} from "@repo/shared";
+import type { TaskPriority } from "@repo/shared";
 import {
   Button,
   Dialog,
@@ -43,6 +40,7 @@ import {
   TaskKanbanBoard,
   TaskListView,
 } from "@/components/projects/task-views";
+import { taskMoveErrorMessage } from "@/components/projects/task-move-errors";
 import { ProjectSharesPanel } from "@/components/video/project-shares-panel";
 import { ProjectVideosPanel } from "@/components/video/project-videos-panel";
 import {
@@ -63,6 +61,8 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
   const [project, setProject] = React.useState<WorkspaceProjectRow | null>(null);
   const [statuses, setStatuses] = React.useState<WorkflowStatusRow[]>([]);
   const [members, setMembers] = React.useState<WorkspaceMemberRow[]>([]);
+  /** What the server says may be done in this workspace (Invariant 11). */
+  const [workspaceActions, setWorkspaceActions] = React.useState<string[]>([]);
   const [board, setBoard] = React.useState<KanbanBoardResponse | null>(null);
   const [listTasks, setListTasks] = React.useState<WorkspaceTaskRow[]>([]);
   const [listCursor, setListCursor] = React.useState<string | null>(null);
@@ -103,6 +103,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
       setWorkspace(ws);
       setProject(projRes.project);
       setStatuses(projRes.statuses);
+      setWorkspaceActions(projRes._perm?.actions ?? []);
 
       if (!newStatusId && projRes.statuses.length > 0) {
         const def =
@@ -110,7 +111,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
         if (def) setNewStatusId(def.id);
       }
 
-      if (canManageProjectsAndWorkflow(ws.actor.role, ws.actor.isPlatformAdmin)) {
+      if (projRes._perm?.actions.includes("view_team")) {
         const membersRes = await api.listMembers();
         setMembers(membersRes.members);
       }
@@ -160,6 +161,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
         setWorkspace(ws);
         setProject(projRes.project);
         setStatuses(projRes.statuses);
+        setWorkspaceActions(projRes._perm?.actions ?? []);
         setBoard(kanbanRes);
         setListTasks(listRes.tasks);
         setListCursor(listRes.nextCursor);
@@ -171,9 +173,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
           if (def) setNewStatusId(def.id);
         }
 
-        if (
-          canManageProjectsAndWorkflow(ws.actor.role, ws.actor.isPlatformAdmin)
-        ) {
+        if (projRes._perm?.actions.includes("view_team")) {
           const membersRes = await api.listMembers();
           if (active) setMembers(membersRes.members);
         }
@@ -193,13 +193,10 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
     };
   }, [assigneeFilter, newStatusId, priorityFilter, projectId, searchQuery]);
 
-  const isReadOnly = workspace?.workspace.status === "read_only";
-  const canManage = workspace
-    ? canManageProjectsAndWorkflow(
-        workspace.actor.role,
-        workspace.actor.isPlatformAdmin,
-      )
-    : false;
+  const projectActions = project?._perm?.actions ?? [];
+  const canCreateTask = projectActions.includes("create_task");
+  const canAssign = projectActions.includes("assign");
+  const canSeeTeam = workspaceActions.includes("view_team");
 
   const handleLoadMoreList = async () => {
     if (!listCursor || !listHasMore) return;
@@ -253,8 +250,17 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
     }
   };
 
+  const findBoardTask = (taskId: string): WorkspaceTaskRow | null => {
+    if (!board) return null;
+    for (const col of Object.values(board.columns)) {
+      const found = col.tasks.find((t) => t.id === taskId);
+      if (found) return found;
+    }
+    return null;
+  };
+
   const handleMoveTask = async (taskId: string, targetStatusId: string) => {
-    if (!board || isReadOnly) return;
+    if (!board) return;
 
     let sourceStatusId: string | null = null;
     let movingTask: WorkspaceTaskRow | null = null;
@@ -267,7 +273,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
       }
     }
 
-    if (!movingTask || !sourceStatusId || sourceStatusId === targetStatusId) {
+    if (!movingTask?._perm?.actions.includes("update") || !sourceStatusId || sourceStatusId === targetStatusId) {
       return;
     }
 
@@ -304,7 +310,11 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
     }
 
     try {
-      await api.moveTask(taskId, { statusId: targetStatusId, position: 0 });
+      await api.moveTask(taskId, {
+        statusId: targetStatusId,
+        position: 0,
+        expectedRowVersion: movingTask.rowVersion,
+      });
       toast.success(`Moved to ${targetStatus.label}.`);
       await loadData();
     } catch (err) {
@@ -312,11 +322,10 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
       if (selectedTask?.id === taskId) {
         setSelectedTask(movingTask);
       }
-      toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Transition not allowed for your role.",
-      );
+      toast.error(taskMoveErrorMessage(err));
+      if (err instanceof ApiClientError && err.code === "STALE_RESOURCE") {
+        await loadData();
+      }
     }
   };
 
@@ -332,7 +341,12 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
     },
   ) => {
     try {
-      await api.updateTask(taskId, patch);
+      // A status change is versioned (§6.6); other edits are not.
+      const expectedRowVersion = patch.statusId ? findBoardTask(taskId)?.rowVersion : undefined;
+      await api.updateTask(
+        taskId,
+        expectedRowVersion === undefined ? patch : { ...patch, expectedRowVersion },
+      );
       toast.success("Task updated.");
       await loadData();
       setSelectedTask((prev) =>
@@ -340,7 +354,12 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
       );
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not update task.",
+        err instanceof ApiClientError &&
+          (err.code === "SYSTEM_TRANSITION" || err.code === "STALE_RESOURCE")
+          ? taskMoveErrorMessage(err)
+          : err instanceof ApiClientError
+            ? err.message
+            : "Could not update task.",
       );
     }
   };
@@ -392,7 +411,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
             <UsersIcon className="size-3.5" />
             Members
           </Button>
-          {!isReadOnly ? (
+          {canCreateTask ? (
             <Button size="sm" onClick={() => setCreateOpen(true)}>
               <PlusIcon className="size-3.5" />
               New task
@@ -407,7 +426,6 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
             task={selectedTask}
             statuses={statuses}
             members={members}
-            readOnly={isReadOnly}
             onClose={() => setSelectedTask(null)}
             onUpdate={handleUpdateTask}
             onDelete={handleDeleteTask}
@@ -515,14 +533,12 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
               </Select>
             ) : null}
 
-            {!isReadOnly ? (
-              <Button variant="outline" size="sm" className="min-h-11" asChild>
-                <a href={api.getTasksCsvUrl(projectId)}>
-                  <DownloadIcon className="size-3.5" />
-                  Export CSV
-                </a>
-              </Button>
-            ) : null}
+            <Button variant="outline" size="sm" className="min-h-11" asChild>
+              <a href={api.getTasksCsvUrl(projectId)}>
+                <DownloadIcon className="size-3.5" />
+                Export CSV
+              </a>
+            </Button>
           </div>
         </div>
 
@@ -535,25 +551,14 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
             {error}
           </div>
         ) : viewMode === "videos" ? (
-          <ProjectVideosPanel
-            projectId={projectId}
-            readOnly={isReadOnly}
-            canManageFolders={canManage}
-            actorRole={workspace?.actor.role ?? null}
-            actorUserId={workspace?.actor.userId ?? null}
-            isPlatformAdmin={workspace?.actor.isPlatformAdmin ?? false}
-          />
+          <ProjectVideosPanel projectId={projectId} />
         ) : viewMode === "shares" ? (
-          <ProjectSharesPanel
-            projectId={projectId}
-            readOnly={isReadOnly}
-            canManage={canManage}
-          />
+          <ProjectSharesPanel projectId={projectId} />
         ) : viewMode === "kanban" && board ? (
           <TaskKanbanBoard
             board={board}
             selectedTaskId={selectedTask?.id}
-            readOnly={isReadOnly}
+            canCreate={canCreateTask}
             onSelectTask={setSelectedTask}
             onMoveTask={handleMoveTask}
             onAddInColumn={(statusId) => {
@@ -565,7 +570,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
           <TaskListView
             tasks={listTasks}
             hasMore={listHasMore}
-            readOnly={isReadOnly}
+            canCreate={canCreateTask}
             onSelectTask={setSelectedTask}
             onLoadMore={handleLoadMoreList}
             onCreateClick={() => setCreateOpen(true)}
@@ -631,22 +636,24 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="task-assignee">Assignee</Label>
-                <Select value={newAssigneeId} onValueChange={setNewAssigneeId}>
-                  <SelectTrigger id="task-assignee" className="min-h-11">
-                    <SelectValue placeholder="Unassigned" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="unassigned">Unassigned</SelectItem>
-                    {internalMembers.map((m) => (
-                      <SelectItem key={m.userId} value={m.userId}>
-                        {m.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              {canAssign && canSeeTeam ? (
+                <div className="space-y-2">
+                  <Label htmlFor="task-assignee">Assignee</Label>
+                  <Select value={newAssigneeId} onValueChange={setNewAssigneeId}>
+                    <SelectTrigger id="task-assignee" className="min-h-11">
+                      <SelectValue placeholder="Unassigned" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="unassigned">Unassigned</SelectItem>
+                      {internalMembers.map((m) => (
+                        <SelectItem key={m.userId} value={m.userId}>
+                          {m.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : null}
 
               <div className="space-y-2">
                 <Label htmlFor="task-due">Deadline</Label>
@@ -692,8 +699,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
         projectId={projectId}
         open={membersOpen}
         onOpenChange={setMembersOpen}
-        canManage={canManage}
-        readOnly={isReadOnly}
+        canManage={projectActions.includes("manage_access")}
       />
     </AppStudioFrame>
   );
