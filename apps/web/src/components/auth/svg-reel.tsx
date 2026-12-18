@@ -34,7 +34,7 @@ export function SvgTimelineReel({ compact = false }: { compact?: boolean }) {
     return (
       <div className="flex h-full w-full items-center justify-between bg-surface px-4">
         <div className="flex items-center gap-2.5">
-          <span className="flex size-8 items-center justify-center rounded-md bg-studio-red text-white">
+          <span className="flex size-8 items-center justify-center rounded-md bg-accent-bg text-accent-fg">
             <BrandMark className="size-4" />
           </span>
           <span className="text-label text-foreground">Codec Studio</span>
@@ -51,7 +51,7 @@ export function SvgTimelineReel({ compact = false }: { compact?: boolean }) {
       {/* Top Brand + Timecode */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <span className="flex size-8 items-center justify-center rounded-md bg-studio-red text-white">
+          <span className="flex size-8 items-center justify-center rounded-md bg-accent-bg text-accent-fg">
             <BrandMark className="size-4" />
           </span>
           <span className="text-label text-foreground">Codec Studio</span>
@@ -106,7 +106,7 @@ export function SvgTimelineReel({ compact = false }: { compact?: boolean }) {
             <div className="relative h-1.5 w-full rounded-full bg-raised">
               <div
                 style={{ width: sweeping ? "100%" : "38%" }}
-                className="h-full rounded-full bg-studio-red transition-all duration-250 ease-out"
+                className="h-full rounded-full bg-accent-bg transition-all duration-250 ease-out"
               />
               <span
                 style={{ left: "24%", backgroundColor: CLIP_COLORS[1]!.hex }}
@@ -175,7 +175,7 @@ export function SvgTimelineReel({ compact = false }: { compact?: boolean }) {
           {/* Red Playhead */}
           <div
             style={{ left: sweeping ? "96%" : "42%" }}
-            className="pointer-events-none absolute inset-y-0 w-px bg-studio-red transition-all duration-250 ease-out"
+            className="pointer-events-none absolute inset-y-0 w-px bg-accent-bg transition-all duration-250 ease-out"
           />
         </div>
       </div>

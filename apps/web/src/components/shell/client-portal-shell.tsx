@@ -68,7 +68,7 @@ export function ClientPortalShell({
             ) : null}
           </Link>
           <div className="flex shrink-0 items-center gap-2">
-            <span className="hidden rounded-full bg-status-neutral-tint px-2.5 py-0.5 text-caption text-status-neutral-fg sm:inline">
+            <span className="hidden rounded-full bg-selected px-2.5 py-0.5 text-caption text-fg-secondary sm:inline">
               Client Reviewer
             </span>
             {workspaceBadge ? (

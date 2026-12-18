@@ -438,7 +438,7 @@ export function ProjectsDirectoryClient() {
       <div className="space-y-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="text-display font-medium leading-none tracking-tight text-foreground md:text-stat">
+            <h1 className="text-display tracking-heading text-foreground">
               Projects
             </h1>
             <p className="mt-2 text-sm text-muted-foreground">

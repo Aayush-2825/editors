@@ -352,6 +352,11 @@
   }
 }
 
+/* Heading letter-spacing: the type scale tokens carry it; use this on headings that set size another way */
+@utility tracking-heading {
+  letter-spacing: -0.01em;
+}
+
 @utility pb-safe {
   padding-bottom: env(safe-area-inset-bottom);
 }

@@ -95,7 +95,7 @@ export default function ClientPortalPage() {
   if (error || !portal) {
     return (
       <ClientPortalShell workspaceName="Client Review Portal">
-        <Card className="mx-auto mt-8 w-full max-w-lg border-t-2 border-t-studio-red">
+        <Card className="mx-auto mt-8 w-full max-w-lg">
           <CardHeader>
             <CardTitle>Client portal access required</CardTitle>
             <CardDescription>
@@ -201,7 +201,7 @@ export default function ClientPortalPage() {
                   featured ? (
                     <Link
                       href={watchHref(featured)}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-full bg-status-attention px-5 py-2.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90"
+                      className="inline-flex min-h-11 items-center gap-2 rounded-full bg-accent-bg px-5 py-2.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90"
                     >
                       <PlayIcon className="size-4" />
                       Watch &amp; Review

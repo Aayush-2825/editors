@@ -168,7 +168,7 @@ export default function LibraryPage() {
                 }`}
               >
                 <span className="flex items-center gap-2">
-                  <FolderIcon className="size-3.5 text-status-attention-fg" />
+                  <FolderIcon className="size-3.5 text-fg-muted" />
                   <span>{CATEGORY_LABELS[cat] ?? cat}</span>
                 </span>
                 <span className="font-mono text-xs">{count}</span>
@@ -182,7 +182,7 @@ export default function LibraryPage() {
           {editingKit.length > 0 ? (
             <div className="space-y-3 rounded-2xl border border-border bg-surface p-5">
               <div className="flex items-center gap-2">
-                <LayersIcon className="size-4 text-status-attention-fg" />
+                <LayersIcon className="size-4 text-fg-muted" />
                 <h2 className="text-sm font-medium text-foreground">Editing Kit</h2>
               </div>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -256,7 +256,7 @@ export default function LibraryPage() {
                       href={res.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-xs font-medium text-status-attention-fg hover:underline"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-fg-strong hover:underline"
                     >
                       <DownloadIcon className="size-3.5" />
                       <span>Open / Download</span>

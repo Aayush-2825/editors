@@ -126,7 +126,7 @@ export default function PublicShareReviewPage() {
             onSubmit={handleGuestSubmit}
             className="mx-auto max-w-md space-y-4 rounded-md border border-border bg-card p-6"
           >
-            <h1 className="text-xl font-medium">Enter review room</h1>
+            <h1 className="text-h1 tracking-heading">Enter review room</h1>
             <p className="text-sm text-muted-foreground">
               Provide your name and email so feedback is attributed to you.
             </p>

@@ -49,13 +49,13 @@ const studioBlockNoteTheme: Theme = {
     },
     selected: {
       text: "var(--fg-strong)",
-      background: "var(--border-control)",
+      background: "var(--bg-selected)",
     },
     disabled: {
-      text: "var(--fg-muted)",
+      text: "var(--fg-disabled)",
       background: "var(--bg-raised)",
     },
-    border: "var(--bg-selected)",
+    border: "var(--border-subtle)",
     sideMenu: "var(--fg-muted)",
     highlights: darkDefaultTheme.colors.highlights,
   },

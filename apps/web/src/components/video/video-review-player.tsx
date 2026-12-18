@@ -282,7 +282,7 @@ export function VideoReviewPlayer({
       <div className="space-y-3 lg:col-span-8">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
-            <h1 className="text-xl font-medium tracking-tight text-foreground">
+            <h1 className="text-h1 tracking-heading text-foreground">
               {title}
             </h1>
             {versions.length > 0 && onSelectVersion ? (
@@ -400,7 +400,7 @@ export function VideoReviewPlayer({
               value={Math.min(currentMs, Math.max(1000, durationMs))}
               onChange={(e) => seekToMs(Number(e.target.value))}
               aria-label="Timeline scrub"
-              className="h-1.5 w-full cursor-pointer accent-status-urgent"
+              className="h-1.5 w-full cursor-pointer accent-accent-bg"
             />
           </div>
 
@@ -521,7 +521,7 @@ export function VideoReviewPlayer({
                     <span className="font-medium text-foreground">
                       {comment.authorDisplayName}
                     </span>
-                    <span className="font-mono tabular-nums text-studio-red">
+                    <span className="font-mono tabular-nums text-fg-secondary">
                       {formatTimecodeMs(comment.timestampMs, fps)}
                     </span>
                   </div>

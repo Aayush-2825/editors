@@ -40,6 +40,7 @@ import {
   getInitials,
 } from "@repo/ui";
 
+import { ICON_STROKE } from "@/lib/icon-stroke";
 const SAMPLE_AVATARS = [
   { id: "mem_1", name: "Aria Vance" },
   { id: "mem_2", name: "Marcus Chen" },
@@ -74,7 +75,7 @@ export function DesignBoardClient() {
           {/* Header */}
           <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
             <div className="flex items-center gap-3.5">
-              <span className="flex size-10 items-center justify-center rounded-md bg-studio-red text-studio-red-foreground">
+              <span className="flex size-10 items-center justify-center rounded-md bg-accent-bg text-accent-fg">
                 <BrandMark className="size-5" />
               </span>
               <div className="flex flex-col gap-1">
@@ -82,7 +83,7 @@ export function DesignBoardClient() {
                   Codec Studio design board
                 </h1>
                 <p className="text-caption text-muted-foreground">
-                  Geist variable · 4px grid · 1.5px stroke · medium-saturation clip colours
+                  Plus Jakarta Sans · 4px grid · 1.5px stroke · medium-saturation clip colours
                 </p>
               </div>
             </div>
@@ -248,12 +249,12 @@ export function DesignBoardClient() {
                 ))}
               </div>
               <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border bg-card px-4 py-3 text-muted-foreground">
-                <UsersIcon className="size-4 stroke-2" />
-                <ShieldCheckIcon className="size-4 stroke-2" />
-                <BellIcon className="size-4 stroke-2" />
-                <Building2Icon className="size-4 stroke-2" />
-                <SearchIcon className="size-4 stroke-2" />
-                <PlusIcon className="size-4 stroke-2" />
+                <UsersIcon strokeWidth={ICON_STROKE} className="size-4" />
+                <ShieldCheckIcon strokeWidth={ICON_STROKE} className="size-4" />
+                <BellIcon strokeWidth={ICON_STROKE} className="size-4" />
+                <Building2Icon strokeWidth={ICON_STROKE} className="size-4" />
+                <SearchIcon strokeWidth={ICON_STROKE} className="size-4" />
+                <PlusIcon strokeWidth={ICON_STROKE} className="size-4" />
                 <span className="text-caption text-tertiary-foreground">
                   1.5px stroke · 16px / 20px
                 </span>

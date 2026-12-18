@@ -185,7 +185,7 @@ export default function GuidesPage() {
                   <p className="text-xs font-medium uppercase tracking-wider text-amber-400">
                     {activeGuide.category}
                   </p>
-                  <h1 className="mt-0.5 text-xl font-semibold text-foreground">
+                  <h1 className="mt-0.5 text-h1 tracking-heading text-foreground">
                     {activeGuide.title}
                   </h1>
                 </div>

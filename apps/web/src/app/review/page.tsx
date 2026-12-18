@@ -140,7 +140,7 @@ export default function ReviewQueuePage() {
         <section className="space-y-4 lg:col-span-9">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <ClapperboardIcon className="size-4 text-status-attention-fg" />
+              <ClapperboardIcon className="size-4 text-fg-muted" />
               <h2 className="text-sm font-medium text-foreground">
                 {filtered.length} {filtered.length === 1 ? "Asset" : "Assets"}
               </h2>
@@ -170,7 +170,7 @@ export default function ReviewQueuePage() {
                   className="group flex flex-col justify-between gap-3 rounded-2xl border border-border bg-surface p-4 transition-colors hover:border-zinc-700 hover:bg-raised"
                 >
                   <div className="relative flex aspect-video items-center justify-center rounded-xl bg-canvas">
-                    <PlayIcon className="size-8 text-muted-foreground transition-transform group-hover:scale-110 group-hover:text-status-attention-fg" />
+                    <PlayIcon className="size-8 text-muted-foreground transition-transform group-hover:scale-110 group-hover:text-fg-strong" />
                     <span className="absolute top-2 right-2 rounded-full bg-black/70 px-2 py-0.5 font-mono text-xs text-emerald-400">
                       v{item.versionNumber}
                     </span>

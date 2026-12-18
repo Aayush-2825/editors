@@ -353,7 +353,7 @@ export default function ScriptEditorPage() {
 
             <div className="flex flex-wrap items-center gap-2.5 text-xs">
               <span className="inline-flex items-center gap-1 text-muted-foreground">
-                <SparklesIcon className="size-3.5 text-status-attention-fg" />
+                <SparklesIcon className="size-3.5 text-fg-muted" />
                 <span>Type</span>
                 <kbd className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-xs">
                   /
@@ -381,7 +381,7 @@ export default function ScriptEditorPage() {
               {detail.script.convertedProjectId ? (
                 <Link
                   href={`/projects/${encodeURIComponent(detail.script.convertedProjectId)}`}
-                  className="font-medium text-status-attention-fg hover:underline"
+                  className="font-medium text-fg-strong hover:underline"
                 >
                   Open project →
                 </Link>
@@ -452,7 +452,7 @@ export default function ScriptEditorPage() {
                           onClick={() =>
                             setCommentFilter((f) => (f === "all" ? "block" : "all"))
                           }
-                          className="text-status-attention-fg hover:underline"
+                          className="text-fg-strong hover:underline"
                         >
                           {commentFilter === "all" ? "Show block only" : "Show all"}
                         </button>
@@ -493,7 +493,7 @@ export default function ScriptEditorPage() {
                                     type="button"
                                     onClick={() => void handleResolveComment(c.id)}
                                     disabled={commentLocked}
-                                    className="text-xs text-status-attention-fg hover:underline"
+                                    className="text-xs text-fg-strong hover:underline"
                                   >
                                     Resolve
                                   </button>

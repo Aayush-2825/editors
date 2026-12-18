@@ -11,7 +11,7 @@ const buttonVariants = cva(
         default:
           "bg-primary text-primary-foreground hover:bg-primary/90",
         brand:
-          "bg-studio-red text-white hover:bg-[#C22620]",
+          "bg-accent-bg text-accent-fg hover:bg-accent-bg/90",
         destructive:
           "border border-studio-red/40 bg-studio-red/10 text-studio-red hover:bg-studio-red/20",
         outline:

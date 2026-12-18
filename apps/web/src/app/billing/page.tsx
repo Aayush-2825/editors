@@ -182,7 +182,7 @@ export default function BillingPage() {
             <div className="rounded-2xl border border-border bg-surface p-5 md:col-span-2">
               <div className="mb-3 flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <HardDriveIcon className="size-4 text-status-attention-fg" />
+                  <HardDriveIcon className="size-4 text-fg-muted" />
                   <h2 className="text-sm font-medium text-foreground">
                     Billed Storage ({data.planConfig.tierName})
                   </h2>
@@ -253,7 +253,7 @@ export default function BillingPage() {
           {can("billing_purchase_storage") ? (
             <div className="rounded-2xl border border-border bg-surface p-5">
               <div className="mb-3 flex items-center gap-2">
-                <HardDriveIcon className="size-4 text-status-attention-fg" />
+                <HardDriveIcon className="size-4 text-fg-muted" />
                 <h3 className="text-sm font-medium text-foreground">
                   Add storage capacity
                 </h3>

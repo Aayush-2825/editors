@@ -46,6 +46,7 @@ import {
 import { hasActiveSession } from "@/lib/auth-client";
 import { buildWorkspaceOrigin } from "@/lib/tenant";
 
+import { ICON_STROKE } from "@/lib/icon-stroke";
 function getTimeGreeting(): string {
   const hour = new Date().getHours();
   if (hour < 12) return "Good morning";
@@ -282,10 +283,10 @@ export function WorkspaceHomeClient({
         }
       >
         <div className="flex flex-col gap-6">
-          {/* Header: 40px Geist Greeting + Caption Date + Actions */}
+          {/* Header: Display greeting + Caption Date + Actions */}
           <header className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div className="flex flex-col gap-1.5">
-              <h1 className="text-display leading-none font-medium tracking-tight text-foreground md:text-stat">
+              <h1 className="text-display tracking-heading text-foreground">
                 {getTimeGreeting()}, {firstName}
               </h1>
               <p className="text-caption text-muted-foreground">
@@ -345,7 +346,7 @@ export function WorkspaceHomeClient({
       <div className="flex min-h-dvh w-full max-w-full flex-col justify-between overflow-x-hidden bg-background text-foreground">
         <header className="flex h-12 items-center justify-between border-b border-border px-4 md:px-10">
           <div className="flex items-center gap-2.5 text-label text-foreground">
-            <span className="flex size-7 items-center justify-center rounded-md bg-studio-red text-studio-red-foreground">
+            <span className="flex size-7 items-center justify-center rounded-md bg-accent-bg text-accent-fg">
               <BrandMark className="size-4" />
             </span>
             <span>Codec Studio</span>
@@ -399,7 +400,7 @@ export function WorkspaceHomeClient({
       <div className="flex flex-col gap-8">
         <header className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div className="flex flex-col gap-1.5">
-            <h1 className="text-display leading-none font-medium tracking-tight text-foreground md:text-stat">
+            <h1 className="text-display tracking-heading text-foreground">
               {getTimeGreeting()}, {firstName}
             </h1>
             <p className="text-caption text-muted-foreground">{todayLabel}</p>
@@ -452,7 +453,7 @@ export function WorkspaceHomeClient({
                       <CountNumeral value={ws.memberCount} className="text-foreground" />{" "}
                       {ws.memberCount === 1 ? "member" : "members"}
                     </span>
-                    <ExternalLinkIcon className="size-4 stroke-2" />
+                    <ExternalLinkIcon strokeWidth={ICON_STROKE} className="size-4" />
                   </div>
                 </button>
               );
@@ -511,7 +512,7 @@ export function WorkspaceHomeClient({
                       <RoleGlyph role={m.role} />
                       <span>{formatRoleLabel(m.role)}</span>
                     </span>
-                    <ExternalLinkIcon className="size-4 stroke-2" />
+                    <ExternalLinkIcon strokeWidth={ICON_STROKE} className="size-4" />
                   </div>
                 </button>
               );

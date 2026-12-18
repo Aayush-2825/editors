@@ -428,11 +428,11 @@ export default function PlatformAdminPage() {
         <div className="flex flex-col gap-6">
           {/* Asymmetric Operational Header Bento */}
           <div className="grid gap-5 lg:grid-cols-12">
-            <Card className="lg:col-span-7 border-t-2 border-t-studio-red">
+            <Card className="lg:col-span-7">
               <CardHeader>
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h1 className="text-2xl font-semibold tracking-tight">
+                    <h1 className="text-h1 tracking-heading">
                       Agency Workspaces
                     </h1>
                     <CardDescription className="mt-1">

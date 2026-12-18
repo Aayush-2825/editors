@@ -50,7 +50,7 @@ export function PlatformShell({
       <div aria-hidden="true" className="h-0.75 shrink-0 bg-status-info" />
       <header className="flex h-topbar shrink-0 items-center gap-3 px-gutter">
         <span className="text-h3 text-fg-strong">Codec Studio</span>
-        <span className="rounded-full bg-status-info-tint px-2.5 py-0.5 text-caption text-status-info-fg">
+        <span className="rounded-full bg-selected px-2.5 py-0.5 text-caption text-fg-secondary">
           Platform admin
         </span>
         <div className="flex-1" />

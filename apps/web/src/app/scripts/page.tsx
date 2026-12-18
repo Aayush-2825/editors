@@ -174,7 +174,7 @@ export default function ScriptsPage() {
           </div>
           <div className="rounded-2xl border border-border bg-surface p-4">
             <p className="text-xs text-muted-foreground">Converted to projects</p>
-            <p className="mt-1 font-mono text-2xl font-semibold text-status-attention-fg">
+            <p className="mt-1 font-mono text-2xl font-semibold text-fg-strong">
               {convertedCount}
             </p>
           </div>
@@ -197,7 +197,7 @@ export default function ScriptsPage() {
                 onClick={() => setFilter(tab.id)}
                 className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                   filter === tab.id
-                    ? "border-status-attention/50 bg-status-attention/15 text-status-attention-fg"
+                    ? "border-control bg-selected text-fg-strong"
                     : "border-border bg-surface text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -259,7 +259,7 @@ export default function ScriptsPage() {
                     <h2 className="line-clamp-2 text-base font-medium text-foreground group-hover:text-white">
                       {s.title}
                     </h2>
-                    <ArrowUpRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-status-attention-fg" />
+                    <ArrowUpRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-fg-strong" />
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">

@@ -667,7 +667,7 @@ export default function ChatPage() {
                     <HashIcon className="size-3.5 shrink-0" />
                     <span className="truncate">{c.name}</span>
                     {c.unreadCount && c.id !== activeChannelId ? (
-                      <span className="ml-auto rounded-full bg-status-attention px-1.5 py-0.5 text-xs font-semibold text-black">
+                      <span className="ml-auto rounded-full bg-status-urgent px-1.5 py-0.5 text-xs font-semibold text-status-urgent-on">
                         {c.unreadCount > 99 ? "99+" : c.unreadCount}
                       </span>
                     ) : null}
@@ -696,7 +696,7 @@ export default function ChatPage() {
                       <HashIcon className="size-3.5 shrink-0" />
                       <span className="truncate">{c.name}</span>
                     {c.unreadCount && c.id !== activeChannelId ? (
-                      <span className="ml-auto rounded-full bg-status-attention px-1.5 py-0.5 text-xs font-semibold text-black">
+                      <span className="ml-auto rounded-full bg-status-urgent px-1.5 py-0.5 text-xs font-semibold text-status-urgent-on">
                         {c.unreadCount > 99 ? "99+" : c.unreadCount}
                       </span>
                     ) : null}
@@ -725,7 +725,7 @@ export default function ChatPage() {
                     <AtSignIcon className="size-3.5 shrink-0" />
                     <span className="truncate">{c.name}</span>
                     {c.unreadCount && c.id !== activeChannelId ? (
-                      <span className="ml-auto rounded-full bg-status-attention px-1.5 py-0.5 text-xs font-semibold text-black">
+                      <span className="ml-auto rounded-full bg-status-urgent px-1.5 py-0.5 text-xs font-semibold text-status-urgent-on">
                         {c.unreadCount > 99 ? "99+" : c.unreadCount}
                       </span>
                     ) : null}
@@ -1114,7 +1114,7 @@ export default function ChatPage() {
                           <button
                             type="button"
                             onClick={() => setThreadParentId(msg.id)}
-                            className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-status-attention-fg hover:bg-secondary/50"
+                            className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-fg-strong hover:bg-secondary/50"
                           >
                             <MessageSquareIcon className="size-3" />
                             <span>

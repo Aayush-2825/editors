@@ -103,6 +103,7 @@ import {
 } from "@/lib/api-client";
 import { buildControlPlaneOrigin } from "@/lib/tenant";
 
+import { ICON_STROKE } from "@/lib/icon-stroke";
 function formatDayHeading(iso: string): string {
   const d = new Date(iso);
   const now = new Date();
@@ -481,7 +482,7 @@ export default function TeamManagementPage() {
             onClick={() => setSelectedMemberId(null)}
             className="hidden lg:inline-flex"
           >
-            <XIcon className="size-4 stroke-2" />
+            <XIcon strokeWidth={ICON_STROKE} className="size-4" />
           </Button>
         </div>
 
@@ -633,7 +634,7 @@ export default function TeamManagementPage() {
         <div className="flex flex-col gap-6">
           <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div className="flex flex-col gap-1.5">
-              <h1 className="text-display leading-none font-medium tracking-tight text-foreground md:text-stat">
+              <h1 className="text-display tracking-heading text-foreground">
                 Team &amp; Access
               </h1>
               <p className="flex items-center gap-2 text-caption text-muted-foreground">
@@ -1042,7 +1043,7 @@ export default function TeamManagementPage() {
 
                           {/* Desktop: Type (120) */}
                           <div className="hidden min-w-0 items-center gap-1.5 pr-2 md:flex">
-                            <BriefcaseIcon className="size-4 shrink-0 stroke-2 text-tertiary-foreground" />
+                            <BriefcaseIcon strokeWidth={ICON_STROKE} className="size-4 shrink-0 text-tertiary-foreground" />
                             <span className="truncate text-caption text-muted-foreground">
                               {formatEmploymentLabel(member.employmentType)}
                             </span>
@@ -1085,7 +1086,7 @@ export default function TeamManagementPage() {
                               }}
                               className="transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
                             >
-                              <MoreHorizontalIcon className="size-4 stroke-2" />
+                              <MoreHorizontalIcon strokeWidth={ICON_STROKE} className="size-4" />
                             </Button>
                           </div>
                         </div>
@@ -1224,9 +1225,9 @@ export default function TeamManagementPage() {
                                   className="flex size-7 shrink-0 items-center justify-center rounded-md"
                                 >
                                   {isInvite ? (
-                                    <UserPlusIcon className="size-4 stroke-2" />
+                                    <UserPlusIcon strokeWidth={ICON_STROKE} className="size-4" />
                                   ) : (
-                                    <ActivityIcon className="size-4 stroke-2" />
+                                    <ActivityIcon strokeWidth={ICON_STROKE} className="size-4" />
                                   )}
                                 </span>
                                 <span className="truncate text-body text-foreground">

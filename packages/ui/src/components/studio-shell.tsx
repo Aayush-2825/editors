@@ -238,7 +238,7 @@ export function StudioShell({
     <LinkRenderer
       href="/"
       aria-label={`${workspaceName} home`}
-      className="flex size-7 shrink-0 items-center justify-center rounded-md bg-studio-red text-studio-red-foreground shadow-[inset_0_1px_0_0_rgba(255,255,255,0.2)] transition-opacity duration-150 hover:opacity-90"
+      className="flex size-7 shrink-0 items-center justify-center rounded-md bg-accent-bg text-accent-fg shadow-[inset_0_1px_0_0_rgba(255,255,255,0.2)] transition-opacity duration-150 hover:opacity-90"
     >
       {workspaceMonogram ? (
         <span className="font-mono text-xs font-semibold">{workspaceMonogram}</span>
@@ -256,7 +256,7 @@ export function StudioShell({
         {item.active ? (
           <span
             aria-hidden="true"
-            className="absolute top-2 bottom-2 -left-1.5 w-0.5 rounded-r-full bg-studio-red"
+            className="absolute top-2 bottom-2 -left-1.5 w-0.5 rounded-r-full bg-accent-bg"
           />
         ) : null}
         <LinkRenderer
@@ -330,7 +330,7 @@ export function StudioShell({
               <SheetContent side="left" className="p-0">
                 <SheetHeader className="border-b border-border px-4 py-4">
                   <div className="flex items-center gap-3 pr-6">
-                    <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-studio-red text-studio-red-foreground">
+                    <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-accent-bg text-accent-fg">
                       <FilmIcon className="size-4" aria-hidden="true" />
                     </div>
                     <div className="min-w-0">
@@ -793,7 +793,7 @@ export function StudioShell({
                   {item.active ? (
                     <span
                       aria-hidden="true"
-                      className="absolute top-0 h-0.5 w-6 rounded-full bg-studio-red"
+                      className="absolute top-0 h-0.5 w-6 rounded-full bg-accent-bg"
                     />
                   ) : null}
                   <Icon className="size-4 shrink-0" />

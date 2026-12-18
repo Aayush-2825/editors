@@ -144,7 +144,7 @@ export function ProjectMembersDialog({
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span
-                      className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-medium text-black"
+                      className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-medium text-accent-fg"
                       style={{ backgroundColor: clip.hex }}
                     >
                       {getInitials(member.name)}

@@ -91,7 +91,7 @@ export function TaskKanbanBoard({
                 setDragTaskId(null);
               }
             }}
-            className={`flex w-68 shrink-0 flex-col rounded-md border bg-canvas transition-colors ${
+            className={`flex w-68 shrink-0 flex-col rounded-md border bg-inset transition-colors ${
               isDropTarget ? "border-foreground/50" : "border-border"
             }`}
           >
@@ -168,7 +168,7 @@ export function TaskKanbanBoard({
                           ) : null}
                           {task.assigneeName ? (
                             <span
-                              className="inline-flex size-5 items-center justify-center rounded-full text-xs font-medium text-black"
+                              className="inline-flex size-5 items-center justify-center rounded-full text-xs font-medium text-accent-fg"
                               style={{ backgroundColor: clip.hex }}
                               title={task.assigneeName}
                             >
@@ -264,7 +264,7 @@ export function TaskListView({
                   {formatTaskDate(task.dueAt)}
                 </span>
                 <span
-                  className="inline-flex size-6 items-center justify-center rounded-full text-xs font-medium text-black"
+                  className="inline-flex size-6 items-center justify-center rounded-full text-xs font-medium text-accent-fg"
                   style={{
                     backgroundColor: task.assigneeName ? clip.hex : unassignedChip.background,
                     color: task.assigneeName ? unassignedChip.assignedText : unassignedChip.text,

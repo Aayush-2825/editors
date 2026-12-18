@@ -491,7 +491,7 @@ export function SignInForm({
     return (
       <form onSubmit={handleVerifyTwoFactor} className="flex flex-col gap-5">
         <div className="flex items-center gap-2.5 text-sm font-medium text-foreground">
-          <ShieldCheckIcon className="size-4 text-studio-red" />
+          <ShieldCheckIcon className="size-4 text-fg-secondary" />
           <span>Two-factor challenge for {email}</span>
         </div>
 
