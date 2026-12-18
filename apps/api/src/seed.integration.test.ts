@@ -73,9 +73,7 @@ describe("db:seed", () => {
       baseURL: "http://localhost:4000",
       appURL: "http://localhost:3000",
       rootDomain: "localhost",
-      rateLimitEnabled: false,
       allowPublicSignUp: true,
-      requireEmailVerification: false,
       sendEmail: async () => undefined,
     });
     const seedDeps: SeedDeps = {

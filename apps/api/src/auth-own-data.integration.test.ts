@@ -4,7 +4,7 @@
  */
 import { accounts, eq, invitations, sessions, users, workspaceMembers } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { PASSWORD, app, handle, startHarness, stopHarness } from "../test/fixtures.js";
+import { app, handle, inviteUser, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
 
 const HEADERS = { origin: "http://localhost:3000" };
 const CALLERS = ["editor", "client", "invitee"] as const;
@@ -36,13 +36,7 @@ beforeAll(async () => {
   await startHarness();
   for (const who of CALLERS) {
     const email = `${who}@starship.test`;
-    await app.inject({
-      method: "POST",
-      url: "/api/auth/sign-up/email",
-      headers: HEADERS,
-      payload: { name: who, email, password: PASSWORD },
-    });
-    const [user] = await handle.db.update(users).set({ emailVerified: true }).where(eq(users.email, email)).returning();
+    const user = { id: (await inviteUser({ email, name: who, headers: HEADERS })).userId };
     ids[who] = user!.id;
     cookies[who] = await signIn(email);
   }

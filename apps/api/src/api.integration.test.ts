@@ -8,6 +8,7 @@ import {
   projects,
   generateId,
   inArray,
+  invitations,
   sessions,
   sql,
   users,
@@ -138,15 +139,23 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
     cookie: string;
     userId: string;
   }> {
+    // Sign-up names the invitation it answers (A9).
+    const [invitation] = await dbHandle.db
+      .select({ id: invitations.id })
+      .from(invitations)
+      .where(eq(invitations.email, email))
+      .limit(1);
     const signUpRes = await app.inject({
       method: "POST",
       url: "/api/auth/sign-up/email",
       headers: { origin: "http://localhost:3000" },
-      payload: { email, password, name },
+      payload: { email, password, name, invitationId: invitation?.id },
     });
     expect(signUpRes.statusCode).toBe(200);
-    const signUpBody = signUpRes.json() as { user: { id: string } };
+    const signUpBody = signUpRes.json() as { token: string | null; user: { id: string } };
     createdUserIds.push(signUpBody.user.id);
+    // Invite-only sign-up does not sign in; its cookie is the sign-up proof.
+    expect(signUpBody.token).toBeNull();
 
     const cookie = extractCookies(signUpRes.headers["set-cookie"]);
 
@@ -161,10 +170,6 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       headers: { cookie },
     });
     expect(verifyRes.statusCode).toBe(302);
-
-    if (cookie) {
-      return { cookie, userId: signUpBody.user.id };
-    }
 
     const signInRes = await app.inject({
       method: "POST",
@@ -197,7 +202,6 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       nodeEnv: "development",
       sendEmail,
       isActiveWorkspaceSlug: workspaceCache.isActive,
-      rateLimitEnabled: false,
     });
 
     app = await buildApiServer({

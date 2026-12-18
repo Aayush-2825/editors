@@ -16,7 +16,7 @@ import {
 import { accessChangedEventSchema, REALTIME_ACCESS_CHANNEL, type AccessChangedEvent } from "@repo/shared";
 import { Redis } from "ioredis";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { PASSWORD, app, asOwnerA, handle, startHarnessWith, stopHarness } from "../test/fixtures.js";
+import { app, asOwnerA, handle, inviteUser, PASSWORD, startHarnessWith, stopHarness } from "../test/fixtures.js";
 
 const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
 
@@ -191,13 +191,11 @@ describe("member.access_changed", () => {
 
   it("DELETE /me: removed, for each workspace the account was in", async () => {
     const email = `me-${runTag}-${counter}@starship.test`;
-    await app.inject({ method: "POST", url: "/api/auth/sign-up/email", headers: { origin: "http://localhost:3000" }, payload: { name: "Priya", email, password: PASSWORD } });
-    const [leaver] = await handle.db.select().from(users).where(eq(users.email, email));
-    expect(leaver).toBeDefined();
-    ownedUserIds.add(leaver!.id);
+    const invited = await inviteUser({ name: "Priya", email });
+    const leaver = { id: invited.userId };
+    ownedUserIds.add(leaver.id);
     const leaverMember = `member-leaver-${runTag}-${counter}`;
     const leaverMemberB = `member-leaver-b-${runTag}-${counter}`;
-    await handle.db.update(users).set({ emailVerified: true }).where(eq(users.id, leaver!.id));
     await handle.db.insert(workspaceMembers).values({ id: leaverMember, workspaceId: "a", userId: leaver!.id, role: "editor" });
     await handle.db.insert(workspaceMembers).values({ id: leaverMemberB, workspaceId: "b", userId: leaver!.id, role: "editor" });
     const signIn = await app.inject({

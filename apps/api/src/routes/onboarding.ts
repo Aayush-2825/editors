@@ -18,6 +18,7 @@ import {
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { ApiHttpError } from "../lib/errors.js";
+import type { RateLimiter } from "../plugins/auth-rate-limit.js";
 import {
   getClientIp,
   getUserAgent,
@@ -27,6 +28,8 @@ import {
 export interface OnboardingRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
+  /** Adds the per-email limit (3 per hour) on top of the route's per-IP one. */
+  limiter?: RateLimiter;
 }
 
 const DUPLICATE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -53,10 +56,13 @@ export function createOnboardingRoutes(
       async (request, reply) => {
         const body = request.body;
 
-        // Honeypot: silently accept so bots do not learn the field is ignored.
-        if (body.website && body.website.trim().length > 0) {
-          return reply.status(202).send({ ok: true });
-        }
+        // One answer for every outcome (A9 review F): new, already pending, or
+        // a bot that filled the honeypot. Nothing says which it was.
+        const accepted = () => reply.status(202).send({ ok: true });
+
+        if (body.website && body.website.trim().length > 0) return accepted();
+
+        await deps.limiter?.checkEmail("access-request", body.email, { max: 3, windowMs: 60 * 60_000 });
 
         const since = new Date(Date.now() - DUPLICATE_WINDOW_MS);
         const [duplicate] = await globalRepo
@@ -71,9 +77,7 @@ export function createOnboardingRoutes(
           )
           .limit(1);
 
-        if (duplicate) {
-          return reply.status(202).send({ ok: true, duplicate: true });
-        }
+        if (duplicate) return accepted();
 
         await globalRepo.insert(accessRequests).values({
           id: generateId(),
@@ -86,7 +90,7 @@ export function createOnboardingRoutes(
           source: body.source,
         });
 
-        return reply.status(201).send({ ok: true });
+        return accepted();
       },
     );
 

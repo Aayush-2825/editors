@@ -17,20 +17,11 @@ import {
   testDatabaseUrls,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
 
-function extractCookies(setCookieHeader: string | string[] | undefined): string {
-  if (!setCookieHeader) return "";
-  const list = Array.isArray(setCookieHeader)
-    ? setCookieHeader
-    : [setCookieHeader];
-  return list
-    .map((c) => c.split(";")[0]?.trim() ?? "")
-    .filter(Boolean)
-    .join("; ");
-}
 
 describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & FTS)", () => {
   const databaseUrl =
@@ -41,6 +32,7 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
   const redis = createRedisClient(redisUrl);
   const runTag = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
   const workspaceId = `ws-p5-${runTag}`;
+  const mailbox = createMailbox();
   const workspaceSlug = `p5-studio-${runTag}`;
   const clientId = `client-p5-${runTag}`;
   const projectId = `proj-p5-${runTag}`;
@@ -80,7 +72,7 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
       baseURL: "http://localhost:4000",
       appURL: "http://localhost:3000",
       rootDomain: "localhost",
-      sendEmail: async () => undefined,
+      sendEmail: mailbox.send,
     });
 
     app = await buildApiServer({
@@ -90,7 +82,6 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
       sendEmail: async () => undefined,
       redis,
       rateLimitMax: 500,
-      allowPublicSignUp: true,
       publishChatEvent: async (event) => {
         publishedChatEvents.push(event as unknown as Record<string, unknown>);
       },
@@ -126,14 +117,7 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
     ]);
 
     const signUpRole = async (email: string, name: string, role: "agency_owner" | "editor" | "scriptwriter" | "client_reviewer") => {
-      const r = await app.inject({
-        method: "POST",
-        url: "/api/auth/sign-up/email",
-        headers: { origin: "http://localhost:3000" },
-        payload: { email, password, name },
-      });
-      expect(r.statusCode).toBe(200);
-      const cookies = extractCookies(r.headers["set-cookie"]);
+      const cookies = (await signUpInvited(app, dbHandle.db, mailbox, { email, password, name, workspaceId, headers: { origin: "http://localhost:3000" } })).cookie;
       const [u] = await dbHandle.db.select().from(users).where(eq(users.email, email)).limit(1);
       const memberId = generateId();
       await dbHandle.db.insert(workspaceMembers).values({

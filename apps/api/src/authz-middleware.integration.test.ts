@@ -38,7 +38,6 @@ const authFor = (database: DbClientHandle) =>
     appURL: "http://localhost:3000",
     rootDomain: "localhost",
     nodeEnv: "test",
-    rateLimitEnabled: false,
     sendEmail: async () => undefined,
   });
 

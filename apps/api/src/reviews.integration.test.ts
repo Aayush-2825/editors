@@ -41,7 +41,7 @@ import { listReplayCandidates, markStaleEmailDeliveriesUnknown, reviveDeadEvents
 import { EMAIL_QUEUE, INBOX_QUEUE, replayEvents, TRANSCODE_QUEUE, type ReplayQueue } from "@repo/events";
 import { parseConsumerEvent } from "@repo/events/consumers";
 import { consumerEventOf, eventRows, inboxOf, runEmail, runInbox } from "../test/consume.js";
-import { analyzeTestDatabase, app, handle, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
+import { analyzeTestDatabase, app, handle, inviteUser, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
 
 type Who =
   | "owner"
@@ -94,13 +94,7 @@ beforeAll(async () => {
   const { db } = handle;
   for (const who of Object.keys(PEOPLE) as (keyof typeof PEOPLE)[]) {
     const email = `${who}@starship.test`;
-    await app.inject({
-      method: "POST",
-      url: "/api/auth/sign-up/email",
-      headers: HEADERS,
-      payload: { name: who, email, password: PASSWORD },
-    });
-    const [user] = await db.update(users).set({ emailVerified: true }).where(eq(users.email, email)).returning();
+    const user = { id: (await inviteUser({ email, name: who, headers: HEADERS })).userId };
     ids[who] = user!.id;
     await db.insert(workspaceMembers).values({
       id: `m-${who}`,

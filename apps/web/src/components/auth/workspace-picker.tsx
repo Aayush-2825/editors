@@ -17,7 +17,6 @@ import {
   AlertTitle,
   Button,
   Empty,
-  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
@@ -216,23 +215,17 @@ export function WorkspacePicker({
           <EmptyHeader>
             <EmptyTitle>No workspace access</EmptyTitle>
             <EmptyDescription>
-              You are not a member of any studio workspace yet.
+              You are not a member of any studio workspace yet. Ask your
+              studio&apos;s owner or project manager for an invitation, then
+              open the link in that email.
             </EmptyDescription>
           </EmptyHeader>
-          <EmptyContent>
-            <Button variant="brand" size="lg" asChild>
-              <Link href="/accept-invite">
-                Accept invitation
-                <ArrowRightIcon data-icon="inline-end" />
-              </Link>
-            </Button>
-          </EmptyContent>
         </Empty>
 
         <Button
           type="button"
-          variant="ghost"
-          size="sm"
+          variant="outline"
+          size="lg"
           disabled={signingOut}
           onClick={() => void handleSignOut()}
         >

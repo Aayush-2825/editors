@@ -24,6 +24,7 @@ import {
 } from "@repo/ui";
 import { authClient } from "@/lib/auth-client";
 import {
+  authErrorMessage,
   formatAuthLinkError,
   normalizeAuthLinkKind,
   sanitizeAuthRedirectPath,
@@ -60,9 +61,7 @@ export function LinkExpiredView() {
           callbackURL: `${window.location.origin}/verify-email?verified=1`,
         });
         if (res.error) {
-          setRequestError(
-            res.error.message ?? "Could not send a new verification link.",
-          );
+          setRequestError(authErrorMessage(res.error, "Could not send a new link. Try again."));
           return;
         }
       } else {
@@ -86,20 +85,15 @@ export function LinkExpiredView() {
           errorCallbackURL,
         });
         if (res.error) {
-          setRequestError(
-            res.error.message ??
-              "Could not send a new sign-in link. Check your email address and try again.",
-          );
+          setRequestError(authErrorMessage(res.error, "Could not send a new link. Try again."));
           return;
         }
       }
 
       setSent(true);
       toast.success("New link sent.");
-    } catch (err) {
-      setRequestError(
-        err instanceof Error ? err.message : "Could not send a new link.",
-      );
+    } catch {
+      setRequestError("Could not send a new link. Try again.");
     } finally {
       setSending(false);
     }

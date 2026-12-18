@@ -2,65 +2,14 @@
  * Which `/api/auth/*` endpoints answer. Better Auth's organization endpoints
  * skip `authorize`, so the ones our routes replace are off (`DISABLED_AUTH_PATHS`).
  */
-import { createAuth, DISABLED_AUTH_PATHS } from "@repo/auth";
+import { createAuth, DISABLED_AUTH_PATHS, ENABLED_AUTH_PATHS } from "@repo/auth";
 import { eq, invitations, users, workspaceMembers, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { PASSWORD, app, handle, startHarness, stopHarness } from "../test/fixtures.js";
+import { app, handle, inviteUser, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
+import { AUTH_FLOW_RULES } from "./plugins/auth-rate-limit.js";
 
-/** Endpoints left on. A new one must be added here or blocked, on purpose. */
-const KEPT = [
-  "/account-info",
-  "/callback/:id",
-  "/change-email",
-  "/change-password",
-  "/delete-user",
-  "/delete-user/callback",
-  "/email-otp/change-email",
-  "/email-otp/check-verification-otp",
-  "/email-otp/request-email-change",
-  "/email-otp/request-password-reset",
-  "/email-otp/reset-password",
-  "/email-otp/send-verification-otp",
-  "/email-otp/verify-email",
-  "/error",
-  "/forget-password/email-otp",
-  "/get-access-token",
-  "/get-session",
-  "/link-social",
-  "/list-accounts",
-  "/list-sessions",
-  "/magic-link/verify",
-  "/ok",
-  "/organization/check-slug",
-  "/organization/has-permission",
-  "/refresh-token",
-  "/request-password-reset",
-  "/reset-password",
-  "/reset-password/:token",
-  "/revoke-other-sessions",
-  "/revoke-session",
-  "/revoke-sessions",
-  "/send-verification-email",
-  "/sign-in/email",
-  "/sign-in/email-otp",
-  "/sign-in/magic-link",
-  "/sign-in/social",
-  "/sign-out",
-  "/sign-up/email",
-  "/two-factor/disable",
-  "/two-factor/enable",
-  "/two-factor/generate-backup-codes",
-  "/two-factor/get-totp-uri",
-  "/two-factor/send-otp",
-  "/two-factor/verify-backup-code",
-  "/two-factor/verify-otp",
-  "/two-factor/verify-totp",
-  "/unlink-account",
-  "/update-session",
-  "/update-user",
-  "/verify-email",
-  "/verify-password",
-];
+/** Endpoints left on (`ENABLED_AUTH_PATHS`). A new one must be added there or blocked, on purpose. */
+const KEPT = ENABLED_AUTH_PATHS;
 
 const HEADERS = { origin: "http://localhost:3000", "x-workspace-slug": "studio-a" };
 const ROLES = { owner: "agency_owner", pm: "project_manager", editor: "editor", client: "client_reviewer" } as const;
@@ -82,13 +31,7 @@ async function signIn(email: string) {
 
 async function addUser(who: string) {
   const email = `${who}@starship.test`;
-  await app.inject({
-    method: "POST",
-    url: "/api/auth/sign-up/email",
-    headers: HEADERS,
-    payload: { name: who, email, password: PASSWORD },
-  });
-  const [user] = await handle.db.update(users).set({ emailVerified: true }).where(eq(users.email, email)).returning();
+  const user = { id: (await inviteUser({ email, name: who, headers: HEADERS })).userId };
   return { email, id: user!.id };
 }
 
@@ -137,6 +80,8 @@ const BLOCKED: Record<(typeof DISABLED_AUTH_PATHS)[number], { method: "GET" | "P
   "/organization/list": { method: "GET", input: {} },
   "/organization/set-active": { method: "POST", input: { organizationId: "a" } },
   "/organization/list-user-invitations": { method: "GET", input: {} },
+  "/organization/check-slug": { method: "POST", input: { slug: "a" } },
+  "/organization/has-permission": { method: "POST", input: { organizationId: "a", permissions: { member: ["delete"] } } },
 };
 
 const rows = () =>
@@ -167,6 +112,19 @@ describe("blocked organization endpoints", () => {
     expect(await rows()).toEqual(before);
   });
 
+  it("check-slug and has-permission are off: they would tell a caller which workspaces exist and what it may do", async () => {
+    // The web app calls neither (A9 review E).
+    const slug = await call("owner", "POST", "/organization/check-slug", { slug: "a" });
+    expect(slug.statusCode).toBe(404);
+    const permission = await call("owner", "POST", "/organization/has-permission", {
+      organizationId: "a",
+      permissions: { member: ["delete"] },
+    });
+    expect(permission.statusCode).toBe(404);
+    expect(KEPT).not.toContain("/organization/check-slug");
+    expect(KEPT).not.toContain("/organization/has-permission");
+  });
+
   it("every endpoint the library mounts is either blocked or listed as kept", () => {
     const provider = { clientId: "id", clientSecret: "secret" };
     const auth = createAuth({
@@ -181,6 +139,33 @@ describe("blocked organization endpoints", () => {
     });
     const mounted = Object.values(auth.api as Record<string, { path?: string }>).flatMap((e) => e.path ?? []);
     expect([...new Set(mounted)].sort()).toEqual([...KEPT, ...DISABLED_AUTH_PATHS].sort());
+  });
+
+  it("every enabled endpoint that is not GET-only has its own rate-limit rule", () => {
+    const provider = { clientId: "id", clientSecret: "secret" };
+    const auth = createAuth({
+      db: handle.db,
+      secret: "endpoint-inventory-secret-0123456789",
+      baseURL: "http://localhost:4000",
+      appURL: "http://localhost:3000",
+      rootDomain: "localhost",
+      nodeEnv: "test",
+      sendEmail: async () => undefined,
+      socialProviders: { google: provider, github: provider },
+    });
+    const methods = new Map<string, Set<string>>();
+    for (const endpoint of Object.values(auth.api as Record<string, { path?: string; options?: { method?: string | string[] } }>)) {
+      if (!endpoint.path) continue;
+      const set = methods.get(endpoint.path) ?? new Set<string>();
+      for (const m of [endpoint.options?.method ?? "*"].flat()) set.add(m);
+      methods.set(endpoint.path, set);
+    }
+    const missing = ENABLED_AUTH_PATHS.filter((path) => {
+      const verbs = methods.get(path) ?? new Set(["*"]);
+      const getOnly = [...verbs].every((verb) => verb === "GET");
+      return !getOnly && !AUTH_FLOW_RULES[path];
+    });
+    expect(missing).toEqual([]);
   });
 });
 
@@ -372,5 +357,101 @@ describe("accepting an invitation", () => {
     });
     expect(response.statusCode).toBe(404);
     await expectNotJoined(id, invitation);
+  });
+});
+
+/**
+ * A9 decisions on the library's account endpoints. `/change-email` and the
+ * OTP email change stay off (A2.3: an account could move onto an invited
+ * address); `/delete-user` stays off (our `DELETE /api/v1/me` anonymises and
+ * closes review seats instead); `/update-user` keeps the name only.
+ */
+describe("account endpoint decisions", () => {
+  const me = async () => (await handle.db.select().from(users).where(eq(users.email, "editor@starship.test")))[0]!;
+
+  it("/change-email and the OTP email change are refused and change nothing", async () => {
+    const before = await me();
+    const change = await call("editor", "POST", "/change-email", { newEmail: "moved@starship.test" });
+    expect(change.statusCode).toBe(400);
+    expect(change.json()).toMatchObject({ code: "CHANGE_EMAIL_DISABLED" });
+    for (const [path, input] of [
+      ["/email-otp/request-email-change", { newEmail: "moved@starship.test" }],
+      ["/email-otp/change-email", { newEmail: "moved@starship.test", otp: "000000" }],
+    ] as const) {
+      expect((await call("editor", "POST", path, input)).statusCode).toBe(400);
+    }
+    expect((await me()).email).toBe(before.email);
+  });
+
+  it("/delete-user and its callback are refused and the account stays", async () => {
+    const remove = await call("editor", "POST", "/delete-user", { password: PASSWORD });
+    expect(remove.statusCode).toBe(404);
+    const callback = await call("editor", "GET", "/delete-user/callback", { token: "anything" });
+    expect(callback.statusCode).toBe(404);
+    expect((await me()).deletedAt).toBeNull();
+  });
+
+  it("/update-user sets a valid name and nothing else", async () => {
+    const renamed = await call("editor", "POST", "/update-user", { name: "Ed Itor" });
+    expect(renamed.statusCode).toBe(200);
+    expect((await me()).name).toBe("Ed Itor");
+
+    const flags = await call("editor", "POST", "/update-user", {
+      name: "Ed Itor",
+      isPlatformAdmin: true,
+      emailVerified: false,
+      deletedAt: new Date().toISOString(),
+    });
+    expect(flags.statusCode).toBe(400);
+    const row = await me();
+    expect(row.isPlatformAdmin).toBe(false);
+    expect(row.emailVerified).toBe(true);
+    expect(row.deletedAt).toBeNull();
+
+    const email = await call("editor", "POST", "/update-user", { email: "moved@starship.test" });
+    expect(email.statusCode).toBe(400);
+    expect(email.json()).toMatchObject({ code: "EMAIL_CAN_NOT_BE_UPDATED" });
+  });
+
+  it("/update-user refuses an image and a bad name", async () => {
+    const image = await call("editor", "POST", "/update-user", { image: "https://tracker.example/pixel.png" });
+    expect(image.statusCode).toBe(400);
+    expect(image.json()).toMatchObject({ code: "IMAGE_NOT_ALLOWED" });
+    // Clearing the image is allowed.
+    expect((await call("editor", "POST", "/update-user", { image: null })).statusCode).toBe(200);
+
+    for (const name of ["", "   ", "x".repeat(101), "Ed\u0000itor", "Ed‮itor", "<b>Ed</b>", "Visit https://evil.example", "www.evil.example"]) {
+      const response = await call("editor", "POST", "/update-user", { name });
+      expect(response.statusCode, JSON.stringify(name)).toBe(400);
+      expect(response.json()).toMatchObject({ code: "INVALID_NAME" });
+    }
+    expect((await me()).name).toBe("Ed Itor");
+    expect((await me()).image).toBeNull();
+  });
+
+  it("sign-up refuses an image and a bad name too", async () => {
+    const [owner] = await handle.db.select().from(users).where(eq(users.email, "maya@starship.test"));
+    await handle.db.insert(invitations).values({
+      id: "invite-bad-name",
+      workspaceId: "a",
+      email: "bad-name@starship.test",
+      role: "editor",
+      inviterId: owner!.id,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+    const attempt = (payload: object) =>
+      app.inject({
+        method: "POST",
+        url: "/api/auth/sign-up/email",
+        headers: HEADERS,
+        payload: { email: "bad-name@starship.test", password: PASSWORD, invitationId: "invite-bad-name", ...payload },
+      });
+    const badName = await attempt({ name: "<script>" });
+    expect(badName.statusCode).toBe(400);
+    expect(badName.json()).toMatchObject({ code: "INVALID_NAME" });
+    const image = await attempt({ name: "Fine Name", image: "https://tracker.example/pixel.png" });
+    expect(image.statusCode).toBe(400);
+    expect(image.json()).toMatchObject({ code: "IMAGE_NOT_ALLOWED" });
+    expect(await handle.db.select().from(users).where(eq(users.email, "bad-name@starship.test"))).toEqual([]);
   });
 });

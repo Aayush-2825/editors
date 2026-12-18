@@ -26,6 +26,11 @@ services:
         required: false
     environment:
       <<: *no-db-admin
+    # Fixed addresses: the API trusts X-Forwarded-For only from these two hops
+    # (TRUST_PROXY below), never from the rest of the network.
+    networks:
+      default:
+        ipv4_address: 172.30.0.10
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -57,6 +62,9 @@ services:
       NODE_ENV: production
       PORT: "3000"
       HOSTNAME: "0.0.0.0"
+    networks:
+      default:
+        ipv4_address: 172.30.0.11
     mem_limit: 512m
     depends_on:
       api:
@@ -85,6 +93,8 @@ services:
       NODE_ENV: production
       PORT: "4000"
       HOST: "0.0.0.0"
+      # Caddy and the web proxy; client IPs come from X-Forwarded-For only through them.
+      TRUST_PROXY: "172.30.0.10,172.30.0.11"
     mem_limit: 1g
     depends_on:
       postgres:
@@ -188,6 +198,12 @@ services:
       timeout: 5s
       retries: 5
     logging: *default-logging
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
 
 volumes:
   caddy_data: {}

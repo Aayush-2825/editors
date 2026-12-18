@@ -18,7 +18,7 @@ import {
 import type { StorageClient } from "@repo/storage";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { app, handle, PASSWORD, startHarnessWith, stopHarness } from "../test/fixtures.js";
+import { app, handle, inviteUser, startHarnessWith, stopHarness } from "../test/fixtures.js";
 
 let signed = 0;
 /** Signed URLs that say nothing about the key they were signed for. */
@@ -45,23 +45,8 @@ const cookieOf = (response: LightMyRequestResponse) =>
     .join("; ");
 
 async function signUp(name: string, email: string) {
-  const headers = { origin: "http://localhost:3000" };
-  const created = await app.inject({
-    method: "POST",
-    url: "/api/auth/sign-up/email",
-    headers,
-    payload: { name, email, password: PASSWORD },
-  });
-  expect(created.statusCode).toBe(200);
-  await handle.db.update(users).set({ emailVerified: true }).where(eq(users.email, email));
-  const signedIn = await app.inject({
-    method: "POST",
-    url: "/api/auth/sign-in/email",
-    headers,
-    payload: { email, password: PASSWORD },
-  });
-  const [user] = await handle.db.select({ id: users.id }).from(users).where(eq(users.email, email));
-  return { id: user!.id, cookie: cookieOf(signedIn) };
+  const { userId, cookie } = await inviteUser({ name, email });
+  return { id: userId, cookie };
 }
 
 beforeAll(async () => {

@@ -152,6 +152,7 @@ describe("production configuration", () => {
     S3_BUCKET: "media",
     S3_ACCESS_KEY_ID: "key",
     S3_SECRET_ACCESS_KEY: "secret",
+    TRUST_PROXY: "172.30.0.10,172.30.0.11",
   };
 
   it("does not start without the webhook secret", () => {

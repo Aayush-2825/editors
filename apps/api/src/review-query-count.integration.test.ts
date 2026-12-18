@@ -1,7 +1,18 @@
 /**
  * No N+1 in the review reads and writes (ARCHITECTURE §5.4): the same requests
  * cost the same number of queries with 1 seat or deliverable and with 50.
- * Counted at the connection pool, so nothing slips past the repository.
+ * Counted at the database client (every query of every pooled connection,
+ * inside transactions too), so nothing slips past the repository.
+ *
+ * Why a count once read 0 (A9 review I): `cost` spied on `pool.query`, which
+ * (a) never sees queries inside a transaction (they run on a checked-out
+ * client: a decide sent 34 queries, the spy saw 13), and (b) was one shared
+ * spy: when the 50-deliverable test overran its 15 s budget under full-suite
+ * load, vitest moved on while that test's `cost` was still running, and its
+ * `mockRestore()` removed the next test's spy mid-request. Reproduced by
+ * giving that test a 400 ms budget. Now one counter is installed for the
+ * file, a measurement refuses to overlap another, and the fixtures are
+ * inserted in bulk so the test stays well inside its budget.
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -11,13 +22,12 @@ import {
   reviewRequestReviewers,
   reviewRequests,
   tasks,
-  users,
   versions,
   workflowStatuses,
   workspaceMembers,
 } from "@repo/db/testing";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { analyzeTestDatabase, app, handle, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { analyzeTestDatabase, app, handle, inviteUser, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
 
 const HEADERS = { origin: "http://localhost:3000", "x-workspace-slug": "studio-a" };
 let pmCookie = "";
@@ -29,13 +39,34 @@ async function signIn(email: string) {
   return [response.headers["set-cookie"] ?? []].flat().map((entry) => entry.split(";")[0]).join("; ");
 }
 
+/** Queries sent by any client of the test pool; installed once for the file. */
+let queries = 0;
+let measuring = false;
+/** Fixture builds in flight, and whether one ran during a measurement. */
+let building = 0;
+let interfered = false;
+let restoreCounter = () => {};
+
+function installCounter() {
+  const proto = (handle.pool as unknown as { Client: { prototype: { query: (...args: unknown[]) => unknown } } }).Client
+    .prototype;
+  const original = proto.query;
+  proto.query = function (this: unknown, ...args: unknown[]) {
+    queries += 1;
+    return original.apply(this, args);
+  };
+  restoreCounter = () => {
+    proto.query = original;
+  };
+}
+
 beforeAll(async () => {
   await startHarness();
+  installCounter();
   const { db } = handle;
   for (const [who, role] of [["pm", "project_manager"], ["editor", "editor"]] as const) {
     const email = `${who}@starship.test`;
-    await app.inject({ method: "POST", url: "/api/auth/sign-up/email", headers: HEADERS, payload: { name: who, email, password: PASSWORD } });
-    const [user] = await db.update(users).set({ emailVerified: true }).where(eq(users.email, email)).returning();
+    const user = { id: (await inviteUser({ email, name: who, headers: HEADERS })).userId };
     await db.insert(workspaceMembers).values({ id: `m-${who}`, workspaceId: "a", userId: user!.id, role });
     if (who === "pm") pmId = user!.id;
     else editorId = user!.id;
@@ -48,10 +79,23 @@ beforeAll(async () => {
   );
   await analyzeTestDatabase();
 }, 60_000);
-afterAll(stopHarness);
+afterAll(async () => {
+  restoreCounter();
+  await stopHarness();
+});
 
 /** A deliverable whose version is in review with an open request seating the PM and `guests` guests. */
 async function reviewed(options: { guests: number; rule?: "any" | "all" }) {
+  building += 1;
+  if (measuring) interfered = true;
+  try {
+    return await buildReviewed(options);
+  } finally {
+    building -= 1;
+  }
+}
+
+async function buildReviewed(options: { guests: number; rule?: "any" | "all" }) {
   const taskId = generateId();
   const deliverableId = generateId();
   const versionId = generateId();
@@ -77,14 +121,23 @@ async function reviewed(options: { guests: number; rule?: "any" | "all" }) {
   return { versionId, requestId, deliverableId };
 }
 
-/** Queries one request costs at the pool. */
+/** Queries one request costs, transactions included. Never overlaps another measurement. */
 async function cost(run: () => Promise<{ statusCode: number; body: string }>, status: number) {
-  const spy = vi.spyOn(handle.pool, "query");
-  const response = await run();
-  const count = spy.mock.calls.length;
-  spy.mockRestore();
-  expect(response.statusCode, response.body).toBe(status);
-  return count;
+  const overlap = "measurement overlapped other work: an earlier test is still running (did it time out?)";
+  if (measuring || building > 0) throw new Error(overlap);
+  measuring = true;
+  interfered = false;
+  const before = queries;
+  try {
+    const response = await run();
+    const count = queries - before;
+    if (interfered || building > 0) throw new Error(overlap);
+    expect(response.statusCode, response.body).toBe(status);
+    expect(count).toBeGreaterThan(0);
+    return count;
+  } finally {
+    measuring = false;
+  }
 }
 
 const get = (url: string) => app.inject({ method: "GET", url: `/api/v1/workspace${url}`, headers: { ...HEADERS, cookie: pmCookie } });
@@ -106,7 +159,8 @@ describe("review query counts", () => {
     await analyzeTestDatabase();
     await get("/projects/project-a/videos");
     const before = await cost(() => get("/projects/project-a/videos"), 200);
-    for (let n = 0; n < 49; n++) await reviewed({ guests: 1 });
+    // In parallel batches: 49 one by one overran the test budget under load.
+    for (let batch = 0; batch < 7; batch++) await Promise.all(Array.from({ length: 7 }, () => reviewed({ guests: 1 })));
     await analyzeTestDatabase();
     const after = await cost(() => get("/projects/project-a/videos"), 200);
     expect(before).toBeGreaterThan(0);

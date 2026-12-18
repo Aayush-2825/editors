@@ -86,3 +86,47 @@ export function formatSignInError(code: string | null | undefined): string | nul
 
   return "We could not complete sign-in. Try again.";
 }
+
+/** What an auth or API error carries that the copy below depends on. */
+export interface AuthErrorLike {
+  status?: number;
+  code?: string;
+  /** Seconds, from `Retry-After`, when the client could read it. */
+  retryAfterSeconds?: number;
+}
+
+/** Plain wording for a wait, rounded up to whole minutes past one minute. */
+export function formatRetryAfter(seconds: number | undefined): string {
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return "in a few minutes";
+  if (seconds < 60) return `in ${Math.ceil(seconds)} seconds`;
+  const minutes = Math.ceil(seconds / 60);
+  return `in ${minutes} minute${minutes === 1 ? "" : "s"}`;
+}
+
+/**
+ * Fixed copy for auth errors (A9). Server messages are never shown as they
+ * come: a message that differed for an address with an account, or with an
+ * invitation, would tell anyone who typed it.
+ */
+export function authErrorMessage(error: AuthErrorLike | null | undefined, fallback: string): string {
+  if (!error) return fallback;
+  if (error.status === 429 || error.code === "RATE_LIMITED") {
+    return `Too many attempts. Try again ${formatRetryAfter(error.retryAfterSeconds)}.`;
+  }
+  switch (error.code) {
+    case "INVITE_REQUIRED":
+      return "Sign-up needs a valid invitation. Open the link in your invitation email.";
+    case "INVALID_NAME":
+      return "Use a name of 1 to 100 characters without links or special characters.";
+    case "EMAIL_NOT_VERIFIED":
+      return "Verify your email first: open the link we sent you. If it has expired, sign in with an emailed code instead.";
+    case "AUTH_TEMPORARILY_UNAVAILABLE":
+      return "Sign-in is briefly unavailable. Try again in a minute.";
+    case "INVALID_EMAIL_OR_PASSWORD":
+      return "Invalid email or password.";
+    case "PASSWORD_TOO_SHORT":
+      return "Password must be at least 12 characters.";
+    default:
+      return fallback;
+  }
+}

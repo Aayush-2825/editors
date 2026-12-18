@@ -335,6 +335,8 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
     app.get(
       "/api/v1/auth/handoff/consume",
       {
+        // A public lookup by secret id or token (A9): 30 per minute per IP.
+        config: { rateLimit: { max: 30, timeWindow: 60_000 } },
         schema: {
           querystring: z.object({
             token: z.string().min(10).max(128),
@@ -346,10 +348,8 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
         let rawPayload: string | null = null;
 
         if (deps.redis) {
-          rawPayload = await deps.redis.get(key);
-          if (rawPayload) {
-            await deps.redis.del(key);
-          }
+          // Read and delete in one step: two concurrent consumes cannot both win.
+          rawPayload = await deps.redis.getdel(key);
         } else {
           const entry = memoryHandoffs.get(request.query.token);
           memoryHandoffs.delete(request.query.token);

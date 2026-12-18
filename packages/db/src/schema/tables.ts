@@ -1659,14 +1659,18 @@ export const billingWebhookEvents = pgTable(
   {
     id: text("id").primaryKey(),
     provider: text("provider").$type<BillingProviderName>().notNull(),
-    eventId: text("event_id").notNull().unique(),
+    eventId: text("event_id").notNull(),
     workspaceId: text("workspace_id").references(() => workspaces.id, {
       onDelete: "set null",
     }),
     eventType: text("event_type").notNull(),
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    /** When the provider says the event happened; orders subscription toggles. */
+    occurredAt: timestamp("occurred_at", { withTimezone: true }),
     processedAt: timestamp("processed_at", { withTimezone: true }).notNull().defaultNow(),
   },
+  // An event id is the provider's: two providers may use the same one.
+  (table) => [uniqueIndex("billing_webhook_events_provider_event_uidx").on(table.provider, table.eventId)],
 );
 
 export const workspaceInvoices = pgTable(

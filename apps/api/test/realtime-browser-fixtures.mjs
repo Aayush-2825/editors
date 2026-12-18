@@ -71,7 +71,6 @@ try {
       rootDomain: process.env.ROOT_DOMAIN ?? "localhost",
       sendEmail: async () => undefined,
       allowPublicSignUp: true,
-      requireEmailVerification: false,
       rateLimitEnabled: false,
     });
 
@@ -92,6 +91,8 @@ try {
       const created = await auth.api.signUpEmail({
         body: { name: account.name, email: account.email, password },
       });
+      // Sign-in needs a verified address; the fixture accounts are provisioned.
+      await dbHandle.db.update(users).set({ emailVerified: true }).where(eq(users.id, created.user.id));
       await dbHandle.db.insert(workspaceMembers).values({
         id: generateId(),
         workspaceId,

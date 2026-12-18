@@ -2,7 +2,8 @@
  * Two seeded workspaces on a throwaway database, with the API signed in as the
  * owner of workspace A. Used by the tenant isolation and fuzz suites.
  */
-import { createAuth } from "@repo/auth";
+import { createAuth, type CreateAuthOptions } from "@repo/auth";
+import { signBillingWebhook } from "@repo/billing";
 import {
   channels,
   clients,
@@ -44,7 +45,8 @@ import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from "fas
 import type { StorageClient } from "@repo/storage";
 import { createHash } from "node:crypto";
 import type { Redis } from "ioredis";
-import { buildApiServer } from "../src/app.js";
+import { buildApiServer, type BuildApiServerDeps } from "../src/app.js";
+import { createMailbox, signUpInvited, type InvitedUser, type InvitedUserInput } from "./invited-user.js";
 import type { DomainConfig } from "../src/lib/domain.js";
 
 
@@ -70,6 +72,18 @@ export const FILE_B = "00000000-0000-4000-8000-0000000000f2";
 export let handle: DbClientHandle;
 export let app: FastifyInstance;
 export let cookie = "";
+/** What the served auth has sent (verification links and the rest). */
+export let mailbox = createMailbox();
+
+/**
+ * A new account in the harness, made through an invitation (see
+ * `invited-user.ts`). Workspace "a" and the editor role unless given.
+ */
+export function inviteUser(
+  input: Omit<InvitedUserInput, "workspaceId" | "password"> & { workspaceId?: string; password?: string },
+): Promise<InvitedUser> {
+  return signUpInvited(app, handle.db, mailbox, { workspaceId: "a", password: PASSWORD, ...input });
+}
 /** Every route the server registered, for the fuzz suite. */
 export const routes: { method: string; url: string }[] = [];
 
@@ -297,6 +311,28 @@ const unreachableStorage = new Proxy({} as StorageClient, {
         },
 });
 
+export const WEBHOOK_SECRET = "test-billing-webhook-secret";
+
+/** A billing webhook delivery signed as a provider signs it (A9: raw body + timestamp). */
+export function signedWebhook(
+  provider: string,
+  payload: object,
+  options: { secret?: string; timestamp?: number; server?: FastifyInstance } = {},
+) {
+  const body = JSON.stringify(payload);
+  const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000);
+  return (options.server ?? app).inject({
+    method: "POST",
+    url: `/api/v1/webhooks/billing/${provider}`,
+    headers: {
+      "content-type": "application/json",
+      "x-billing-timestamp": String(timestamp),
+      "x-billing-signature": signBillingWebhook(options.secret ?? WEBHOOK_SECRET, timestamp, body),
+    },
+    payload: body,
+  });
+}
+
 /** Vitest reads a hook's parameters as fixtures, so this one takes none. */
 export async function startHarness() {
   await startHarnessWith();
@@ -307,22 +343,33 @@ export async function startHarnessWith(
   register?: (app: FastifyInstance) => void,
   storage: StorageClient = unreachableStorage,
   redis?: Redis,
+  serverOptions: Partial<BuildApiServerDeps> = {},
+  authOptions: Partial<CreateAuthOptions> = {},
 ) {
   database = await createTestDatabase("tenant");
   // The API and the assertions run with the rights production services have.
   handle = database.runtime;
 
-  const auth = createAuth({
+  const baseAuthOptions: CreateAuthOptions = {
     db: handle.db,
     secret: "tenant-isolation-test-secret-0123456789",
     baseURL: "http://localhost:4000",
     appURL: "http://localhost:3000",
     rootDomain: "localhost",
     nodeEnv: "test",
-    rateLimitEnabled: false,
     allowPublicSignUp: true,
-    requireEmailVerification: false,
     sendEmail: async () => undefined,
+  };
+  // The two workspace owners are provisioned server-side, as the seed script
+  // and platform provisioning do (no inviter exists yet). Everyone else signs
+  // up over HTTP through an invitation: the served auth is invite-only.
+  const seedAuth = createAuth(baseAuthOptions);
+  mailbox = createMailbox();
+  const auth = createAuth({
+    ...baseAuthOptions,
+    allowPublicSignUp: false,
+    sendEmail: mailbox.send,
+    ...authOptions,
   });
   app = await buildApiServer({
     db: handle.db,
@@ -330,18 +377,20 @@ export async function startHarnessWith(
     domainConfig,
     sendEmail: async () => undefined,
     rateLimitMax: 1000,
-    allowPublicSignUp: true,
+    billingWebhookSecret: WEBHOOK_SECRET,
+    allowPublicSignUp: false,
     storage,
     ...(redis ? { redis } : {}),
     onRoute: ({ method, url }) => {
       for (const verb of [method].flat()) routes.push({ method: verb, url });
     },
+    ...serverOptions,
   });
   register?.(app);
   await app.ready();
 
   const signUp = async (name: string, email: string) =>
-    (await auth.api.signUpEmail({ body: { name, email, password: PASSWORD } })).user.id;
+    (await seedAuth.api.signUpEmail({ body: { name, email, password: PASSWORD } })).user.id;
   const ownerA = await signUp("Maya Okafor", "maya@starship.test");
   const ownerB = await signUp(`${B_MARK} Owner`, "owner@borealis.test");
   await handle.db.update(users).set({ emailVerified: true });

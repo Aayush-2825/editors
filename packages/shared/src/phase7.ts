@@ -120,6 +120,8 @@ export const billingWebhookSchema = z.object({
   /** What the provider collected; `invoice.paid` must carry both. */
   amountCents: z.number().int().min(0).optional(),
   currency: z.string().trim().min(3).max(8).optional(),
+  /** When the event happened at the provider; subscription toggles must carry it. */
+  occurredAt: z.string().datetime({ offset: true }).optional(),
 });
 
 export function canManageBilling(role: WorkspaceRole | null | undefined): boolean {

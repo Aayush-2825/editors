@@ -17,6 +17,7 @@ import {
   getApiBaseUrl,
   type ShareViewResponse,
 } from "@/lib/api-client";
+import { authErrorMessage } from "@/lib/auth-errors";
 
 const firstVersionId = (share: ShareViewResponse) =>
   share.deliverables[0]?.currentVersion?.id ?? share.versions[0]?.id ?? null;
@@ -81,9 +82,11 @@ export default function PublicShareReviewPage() {
       await loadShare();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not start guest review.",
+        err instanceof ApiClientError && err.status === 429
+          ? authErrorMessage(err, "Could not start guest review.")
+          : err instanceof ApiClientError
+            ? err.message
+            : "Could not start guest review.",
       );
     }
   };

@@ -343,7 +343,6 @@ beforeAll(async () => {
         appURL: "http://localhost:3000",
         rootDomain: "localhost",
         nodeEnv: "test",
-        rateLimitEnabled: false,
         sendEmail: async () => undefined,
       });
       const authz = await requireRequestAuthz({ db: handle.db, auth, domainConfig }, request);

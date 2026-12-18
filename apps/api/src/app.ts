@@ -3,12 +3,14 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import {
   AuthPolicyError,
+  ENABLED_AUTH_PATHS,
   getConfiguredAuthMethods,
+  INVITE_REQUIRED_MESSAGE,
   type AppAuth,
   type SendAuthEmailFn,
 } from "@repo/auth";
 import { pingDatabase, type Database } from "@repo/db";
-import { findPendingInvitationByEmail } from "@repo/db/lookups";
+import { isInvitationOpenForEmail } from "@repo/db/lookups";
 import type { AuthMethodsSummary } from "@repo/shared";
 import { CHAT_EVENTS_CHANNEL } from "@repo/shared";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
@@ -23,6 +25,14 @@ import { isAllowedCorsOrigin, type DomainConfig } from "./lib/domain.js";
 import { ApiHttpError } from "./lib/errors.js";
 import { DomainError, domainErrorBody } from "./lib/domain-errors.js";
 import { AuthzDeniedError } from "./middleware/authz.js";
+import {
+  AUTH_FLOW_RULES,
+  authPathOf,
+  createRateLimiter,
+  rateLimited,
+  readBodyEmail,
+  type RateLimiter,
+} from "./plugins/auth-rate-limit.js";
 import {
   registerBetterAuthRoutes,
   type BetterAuthHandlerLike,
@@ -72,6 +82,16 @@ export interface BuildApiServerDeps {
   rateLimitMax?: number;
   rateLimitWindowMs?: number;
   allowPublicSignUp?: boolean;
+  /**
+   * The A9 auth limiter (per IP and per email on every flow that sends mail or
+   * checks a secret). `index.ts` turns it on from `AUTH_RATE_LIMIT`; test
+   * servers leave it off unless a suite is about it.
+   */
+  authRateLimit?: boolean;
+  /** Signs billing webhooks; without one every delivery is refused. Defaults to `BILLING_WEBHOOK_SECRET`. */
+  billingWebhookSecret?: string;
+  /** Proxy hops whose `X-Forwarded-For` is believed (Fastify `trustProxy`). Default: loopback only. */
+  trustProxy?: string;
   authMethods?: AuthMethodsSummary;
   logger?: boolean;
   storage?: StorageClient;
@@ -83,19 +103,34 @@ export interface BuildApiServerDeps {
   onRoute?: (route: { method: string | string[]; url: string }) => void;
 }
 
-function extractEmailFromSignUpBody(request: FastifyRequest): string | null {
-  if (!request.body || typeof request.body !== "object") {
-    return null;
-  }
-  const email = (request.body as Record<string, unknown>).email;
-  return typeof email === "string" ? email.trim().toLowerCase() : null;
+/** The invitation a sign-up names; taken off the body before Better Auth sees it. */
+/** The invitation a sign-up names. Left in the body: Better Auth checks it again and removes it. */
+function readInvitationId(request: FastifyRequest): string | null {
+  const body = request.body;
+  if (!body || typeof body !== "object") return null;
+  const value = (body as Record<string, unknown>).invitationId;
+  return typeof value === "string" && value.length > 0 && value.length <= 128 ? value : null;
 }
+
+/**
+ * Mail-sending flows answer no faster than this, so a slow send (account
+ * exists) and a quick return (no account) take the same time.
+ */
+const MAIL_FLOW_MIN_RESPONSE_MS = 400;
+// Every flow that may send mail answers no sooner than this, sign-up
+// included: a new account sends a verification email, an existing one does
+// not, and the floor hides that difference.
+const MAIL_FLOWS = new Set(
+  Object.entries(AUTH_FLOW_RULES)
+    .filter(([, rule]) => rule.email === "send")
+    .map(([path]) => path),
+);
 
 export async function buildApiServer(
   deps: BuildApiServerDeps,
 ): Promise<FastifyInstance> {
   const app = Fastify({
-    trustProxy: true,
+    trustProxy: deps.trustProxy ?? "loopback",
     logger: deps.logger ?? false,
   });
 
@@ -147,6 +182,14 @@ export async function buildApiServer(
     timeWindow: deps.rateLimitWindowMs ?? 60_000,
     skipOnError: true,
     ...(deps.redis ? { redis: deps.redis } : {}),
+    // Every limiter answers the same 429 (`RATE_LIMITED` + `Retry-After`).
+    errorResponseBuilder: (_request, context) => rateLimited(context.ttl / 1000),
+  });
+
+  const limiter: RateLimiter = createRateLimiter({
+    enabled: deps.authRateLimit ?? false,
+    ...(deps.redis ? { redis: deps.redis } : {}),
+    log: (message) => app.log.warn(message),
   });
 
   app.setErrorHandler((error, _request, reply) => {
@@ -226,30 +269,24 @@ export async function buildApiServer(
   registerBetterAuthRoutes(app, {
     auth: deps.auth,
     basePath: "/api/auth",
-    onBeforeAuthRequest: async (request, reply) => {
-      if (
-        !deps.allowPublicSignUp &&
-        request.method === "POST" &&
-        request.url.startsWith("/api/auth/sign-up/")
-      ) {
-        const email = extractEmailFromSignUpBody(request);
-        if (!email) {
-          await reply.status(403).send({
-            code: "INVITE_REQUIRED",
-            message: "Public registration is disabled. Use a workspace invitation.",
-          });
-          return;
-        }
-
-        const pendingInvite = await findPendingInvitationByEmail(deps.db, email);
-
-        if (!pendingInvite) {
-          await reply.status(403).send({
-            code: "INVITE_REQUIRED",
-            message: "Public registration is disabled. Use a workspace invitation.",
-          });
-        }
+    enabledPaths: ENABLED_AUTH_PATHS,
+    onBeforeAuthRequest: async (request) => {
+      await limiter.checkAuthRequest(request);
+      const authPath = authPathOf(request.url);
+      if (request.method !== "POST" || !authPath?.startsWith("/sign-up/")) return;
+      if (deps.allowPublicSignUp) return;
+      const invitationId = readInvitationId(request);
+      // Sign-up is bound to one invitation: its id and the address it was sent
+      // to. Missing, unknown, mismatched, expired, cancelled and accepted all
+      // get this same answer, so nothing about the address can be learned.
+      const email = readBodyEmail(request);
+      if (!email || !invitationId || !(await isInvitationOpenForEmail(deps.db, invitationId, email))) {
+        throw new ApiHttpError(403, "INVITE_REQUIRED", INVITE_REQUIRED_MESSAGE);
       }
+    },
+    minimumResponseMs: (request) => {
+      const authPath = authPathOf(request.url);
+      return request.method === "POST" && authPath && MAIL_FLOWS.has(authPath) ? MAIL_FLOW_MIN_RESPONSE_MS : 0;
     },
   });
 
@@ -425,6 +462,7 @@ export async function buildApiServer(
     createOnboardingRoutes({
       db: deps.db,
       auth: deps.auth,
+      limiter,
     }),
   );
 
@@ -457,6 +495,7 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
+      webhookSecret: deps.billingWebhookSecret ?? process.env.BILLING_WEBHOOK_SECRET,
       notificationService,
     }),
   );

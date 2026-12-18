@@ -82,6 +82,17 @@ describe("accept-invite email verification", () => {
     mocks.sendVerificationEmail.mockResolvedValue({ error: null });
   });
 
+  it("an invitation that is no longer open asks the invitee to have the studio resend it", async () => {
+    const { ApiClientError } = await import("@/lib/api-client");
+    mocks.getInvitation.mockRejectedValue(new ApiClientError(404, "INVITATION_NOT_FOUND", "Invitation not found."));
+    render(<AcceptInvitePage />);
+    expect(
+      await screen.findByText(
+        "This invitation link is no longer valid. Ask your studio to resend the invitation.",
+      ),
+    ).toBeTruthy();
+  });
+
   it("asks an unverified invitee to verify, and resends a link back to the invite", async () => {
     render(<AcceptInvitePage />);
 
@@ -125,11 +136,7 @@ describe("accept-invite email verification", () => {
     });
   });
 
-  it("stops at verification after creating an account", async () => {
-    mocks.hasActiveSession.mockResolvedValueOnce(false);
-    mocks.signUp.mockResolvedValue({ error: null });
-    render(<AcceptInvitePage />);
-
+  const createAccount = async () => {
     fireEvent.change(await screen.findByLabelText("Full name"), {
       target: { value: "Alex" },
     });
@@ -137,11 +144,55 @@ describe("accept-invite email verification", () => {
       target: { value: "a-long-test-password" },
     });
     fireEvent.click(screen.getByRole("button", { name: /create account/i }));
+  };
 
-    expect(await screen.findByText("Verify your email to join")).toBeTruthy();
+  it("binds sign-up to the invitation and sends the invitee to their inbox", async () => {
+    mocks.hasActiveSession.mockResolvedValue(false);
+    mocks.signUp.mockResolvedValue({ data: { token: null }, error: null });
+    render(<AcceptInvitePage />);
+    await createAccount();
+
+    expect(await screen.findByText("Check your inbox")).toBeTruthy();
     expect(mocks.signUp).toHaveBeenCalledWith(
-      expect.objectContaining({ callbackURL: "/accept-invite?id=inv-1" }),
+      expect.objectContaining({
+        email,
+        invitationId: "inv-1",
+        callbackURL: "/accept-invite?id=inv-1",
+      }),
     );
+    // Sign-up gives no session (A9), so nothing is asked of the API yet.
+    expect(mocks.getMe).not.toHaveBeenCalled();
     expect(mocks.acceptInvitation).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /resend verification email/i }));
+    await waitFor(() => {
+      expect(mocks.sendVerificationEmail).toHaveBeenCalledWith({
+        email,
+        callbackURL: "/accept-invite?id=inv-1",
+      });
+    });
+  });
+
+  it("shows fixed copy, not the server's message, when sign-up is refused", async () => {
+    mocks.hasActiveSession.mockResolvedValue(false);
+    mocks.signUp.mockResolvedValue({
+      error: { status: 403, code: "INVITE_REQUIRED", message: "server text that must not show" },
+    });
+    render(<AcceptInvitePage />);
+    await createAccount();
+
+    expect(await screen.findByText(/sign-up needs a valid invitation/i)).toBeTruthy();
+    expect(screen.queryByText(/server text/i)).toBeNull();
+  });
+
+  it("tells a rate-limited invitee when to try again", async () => {
+    mocks.hasActiveSession.mockResolvedValue(false);
+    mocks.signUp.mockResolvedValue({
+      error: { status: 429, code: "RATE_LIMITED", message: "Too many attempts." },
+    });
+    render(<AcceptInvitePage />);
+    await createAccount();
+
+    expect(await screen.findByText("Too many attempts. Try again in a few minutes.")).toBeTruthy();
   });
 });

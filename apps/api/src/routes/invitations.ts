@@ -37,6 +37,8 @@ export function createInvitationRoutes(deps: InvitationRoutesDeps): FastifyPlugi
     app.get(
       "/api/v1/invitations/:invitationId",
       {
+        // A public lookup by secret id or token (A9): 30 per minute per IP.
+        config: { rateLimit: { max: 30, timeWindow: 60_000 } },
         schema: {
           params: z.object({ invitationId: z.string().min(1) }),
         },
@@ -65,14 +67,17 @@ export function createInvitationRoutes(deps: InvitationRoutesDeps): FastifyPlugi
               .limit(1)
           : [];
 
-        if (!row) {
+        // Only an invitation that can still be accepted is shown (A9 review F).
+        // Canceled, accepted, rejected, expired and unknown ids all get the
+        // same 404, so the id says nothing about what became of it.
+        if (!row || row.status !== "pending" || row.expiresAt.getTime() <= Date.now()) {
           throw new ApiHttpError(404, "INVITATION_NOT_FOUND", "Invitation not found.");
         }
 
         return {
           invitation: {
             ...row,
-            isExpired: row.expiresAt.getTime() <= Date.now(),
+            isExpired: false,
           },
         };
       },

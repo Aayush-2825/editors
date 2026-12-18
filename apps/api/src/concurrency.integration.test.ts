@@ -17,14 +17,15 @@ import {
   writtenByTransaction,
 } from "@repo/db/testing";
 import type { InjectOptions, LightMyRequestResponse } from "fastify";
-import { createHash, createHmac } from "node:crypto";
+import { createHash } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   analyzeTestDatabase,
   app,
   asOwnerA,
   handle,
-  PASSWORD,
+  inviteUser,
+  signedWebhook,
   startHarness,
   stopHarness,
 } from "../test/fixtures.js";
@@ -58,26 +59,7 @@ let editorCookie = "";
 let platformCookie = "";
 
 async function signUpAndIn(name: string, email: string): Promise<{ id: string; cookie: string }> {
-  const signUp = await app.inject({
-    method: "POST",
-    url: "/api/auth/sign-up/email",
-    headers: { origin: "http://localhost:3000" },
-    payload: { name, email, password: PASSWORD },
-  });
-  expect(signUp.statusCode, signUp.body).toBe(200);
-  const id = (signUp.json() as { user: { id: string } }).user.id;
-  await handle.db.update(users).set({ emailVerified: true }).where(eq(users.id, id));
-  const signIn = await app.inject({
-    method: "POST",
-    url: "/api/auth/sign-in/email",
-    headers: { origin: "http://localhost:3000" },
-    payload: { email, password: PASSWORD },
-  });
-  expect(signIn.statusCode, signIn.body).toBe(200);
-  const cookie = [signIn.headers["set-cookie"] ?? []]
-    .flat()
-    .map((entry) => entry.split(";")[0])
-    .join("; ");
+  const { userId: id, cookie } = await inviteUser({ name, email });
   return { id, cookie };
 }
 
@@ -151,11 +133,7 @@ async function webhook(eventType: string, invoiceId: string) {
     amountCents: invoice!.amountCents,
     currency: invoice!.currency,
   };
-  const secret = process.env.BILLING_WEBHOOK_SECRET;
-  const headers = secret
-    ? { "x-billing-signature": createHmac("sha256", secret).update(JSON.stringify(payload)).digest("hex") }
-    : {};
-  return app.inject({ method: "POST", url: "/api/v1/webhooks/billing/stripe", headers, payload });
+  return signedWebhook("stripe", payload);
 }
 
 async function workspaceA() {

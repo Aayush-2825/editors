@@ -89,6 +89,8 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
   - Deploy checklist: after the production R2 CORS update, run one real upload on staging (R2, not MinIO): a part over 32 MiB, check `ETag` is exposed, `POST`/`DELETE` preflights pass, `HeadObject` content type matches, and the object is deleted by abort. R2 and RustFS differ on multipart edge cases, and CI uses a fake.
 - B-phase hardening: unlocked reads in `deleteDeliverable`, `tasks.transition` and the same-status `PATCH /tasks/:id`; take them under the §6.6 lock order and re-validate after locking.
 - Later (expiry job): a request whose only seats are guests stays open after its share link is revoked or expires; the job must close or flag it, since no member change reconciles guest seats.
+- B6 (found in the A9 review): the guest cookie is one name with `Path=/` instead of `cs_guest_{linkId}` scoped to the link's route (F7), and the share passcode is a salted SHA-256 instead of argon2 (F7). Fix both with the guest OTP.
+- Gate 3: owner 2FA enforcement (A9 Q4). ARCHITECTURE says "2FA if enforced" but defines no setting; enforcing it needs a workspace setting (for example `require2faForOwners`) and a sign-in check, so it waits for the Gate 3 hardening.
 - B6: re-check the share link (status, expiry, `can_approve`) inside the decide transaction, not only before it; today a link revoked between `authorize` and the commit still lets a guest decision through once guests can decide.
 - Note only: the idempotency claim expires after 60s, so a command slower than that can run twice under one key; and two worker retries of one transcode can overwrite the same S3 preview objects (identical bytes, so harmless today).
 - Later: deactivate and anonymise users who hold review decisions instead of hard-deleting them (`review_request_reviewers.user_id` is NO ACTION).
@@ -103,7 +105,7 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 
 **Baseline chores** (not tied to a milestone)
 - Flaky parallel test run: one `pnpm test` had 5 `@repo/db` suites fail to load while every test that ran passed (seen 2026-12-14 in A5.3a). A second parallel run, `pnpm --filter @repo/db test` alone and `turbo run test --concurrency=1` were clean. Cause not found; suspect contention creating throwaway test databases.
-- Later CI step: CI does not run the `apps/worker` tests (they need a Mailpit service), the `apps/web` tests or the `apps/realtime` tests. Add all three.
+- **Done** (PR #38): CI runs the `apps/worker` tests (with a Mailpit service), the `apps/web` tests and the `apps/realtime` tests (`Worker Build & Test`, `Web Build & Test`, `Realtime Build & Test`).
 - API suite times out under parallel load locally.
 
 **Exit criteria 4.5A:** API-level Playwright/Vitest run of §12.1 steps 1–12 passes with seeded users, using only HTTP (no UI), plus the §12.2 matrix subset (permissions, tenant fuzz, concurrency, idempotency, relay).

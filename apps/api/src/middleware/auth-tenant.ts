@@ -36,11 +36,12 @@ export function buildHeadersFromRequest(request: FastifyRequest): Headers {
   return headers;
 }
 
+/**
+ * The client address for audit rows: the one Fastify resolved through the
+ * trusted proxy hops (`trustProxy`), never the raw X-Forwarded-For, whose
+ * first entry the client writes itself (A9 review G).
+ */
 export function getClientIp(request: FastifyRequest): string | null {
-  const forwarded = request.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.trim().length > 0) {
-    return forwarded.split(",")[0]?.trim() ?? null;
-  }
   return request.ip || null;
 }
 

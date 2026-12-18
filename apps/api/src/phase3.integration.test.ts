@@ -25,6 +25,7 @@ import { createFakeStorage } from "@repo/storage/testing";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { hashShareToken } from "./routes/share-links.js";
@@ -130,7 +131,8 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
     apiUrl: "http://localhost:4000",
   };
 
-  const sendEmail: SendAuthEmailFn = async () => {};
+  const mailbox = createMailbox();
+  const sendEmail: SendAuthEmailFn = mailbox.send;
 
   beforeAll(async () => {
     const workspaceCache = createWorkspaceSlugCache(dbHandle.db, redis);
@@ -204,12 +206,8 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       },
     ]);
 
-    await auth.api.signUpEmail({
-      body: { email: ownerEmail, password, name: "Owner" },
-    });
-    await auth.api.signUpEmail({
-      body: { email: reviewerEmail, password, name: "Client" },
-    });
+    await signUpInvited(app, dbHandle.db, mailbox, { email: ownerEmail, password, name: "Owner", workspaceId, inviterId: inviterSeedId });
+    await signUpInvited(app, dbHandle.db, mailbox, { email: reviewerEmail, password, name: "Client", workspaceId, inviterId: inviterSeedId });
 
     const userRows = await dbHandle.db
       .select({ id: users.id, email: users.email })

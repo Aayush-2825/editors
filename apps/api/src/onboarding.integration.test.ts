@@ -12,20 +12,11 @@ import {
   testDatabaseUrls,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
 
-function extractCookies(setCookieHeader: string | string[] | undefined): string {
-  if (!setCookieHeader) return "";
-  const list = Array.isArray(setCookieHeader)
-    ? setCookieHeader
-    : [setCookieHeader];
-  return list
-    .map((c) => c.split(";")[0]?.trim() ?? "")
-    .filter(Boolean)
-    .join("; ");
-}
 
 describe("apps/api onboarding access requests", () => {
   const databaseUrl =
@@ -40,6 +31,7 @@ describe("apps/api onboarding access requests", () => {
   const requestEmail = `agency-${runTag}@example.com`;
   const testIp = `203.0.113.${Math.floor(Math.random() * 200) + 10}`;
   const workspaceId = `ws-onboarding-${runTag}`;
+  const mailbox = createMailbox();
   const inviterUserId = `inviter-onboarding-${runTag}`;
 
   const domainConfig: DomainConfig = {
@@ -64,7 +56,7 @@ describe("apps/api onboarding access requests", () => {
       baseURL: "http://localhost:4000",
       appURL: "http://localhost:3000",
       rootDomain: "localhost",
-      sendEmail: async () => undefined,
+      sendEmail: mailbox.send,
     });
 
     app = await buildApiServer({
@@ -73,7 +65,6 @@ describe("apps/api onboarding access requests", () => {
       redis,
       domainConfig,
       rateLimitMax: 1000,
-      allowPublicSignUp: true,
       sendEmail: async () => undefined,
       logger: false,
     });
@@ -102,18 +93,10 @@ describe("apps/api onboarding access requests", () => {
       expiresAt: new Date(Date.now() + 3600_000),
     });
 
-    const signUp = await app.inject({
-      method: "POST",
-      url: "/api/auth/sign-up/email",
-      headers: { host: "localhost:4000" },
-      payload: {
-        email: adminEmail,
+    adminCookies = (await signUpInvited(app, dbHandle.db, mailbox, { email: adminEmail,
         password,
         name: "Onboarding Admin",
-        invitationId,
-      },
-    });
-    adminCookies = extractCookies(signUp.headers["set-cookie"]);
+        invitationId, workspaceId, headers: { host: "localhost:4000" } })).cookie;
 
     await dbHandle.db
       .update(users)
@@ -166,8 +149,10 @@ describe("apps/api onboarding access requests", () => {
       headers: { host: "localhost:4000", "x-forwarded-for": testIp },
       payload,
     });
-    expect(created.statusCode).toBe(201);
-    expect(created.json()).toMatchObject({ ok: true });
+    // New, duplicate and honeypot get the same status and body (A9 review F):
+    // the answer does not say whether a request for the address is pending.
+    expect(created.statusCode).toBe(202);
+    expect(created.json()).toEqual({ ok: true });
 
     const duplicate = await app.inject({
       method: "POST",
@@ -176,7 +161,7 @@ describe("apps/api onboarding access requests", () => {
       payload,
     });
     expect(duplicate.statusCode).toBe(202);
-    expect(duplicate.json()).toMatchObject({ ok: true, duplicate: true });
+    expect(duplicate.body).toBe(created.body);
 
     const honeypot = await app.inject({
       method: "POST",
@@ -185,6 +170,7 @@ describe("apps/api onboarding access requests", () => {
       payload: { ...payload, email: `bot-${runTag}@example.com`, website: "spam" },
     });
     expect(honeypot.statusCode).toBe(202);
+    expect(honeypot.body).toBe(created.body);
 
     const [row] = await dbHandle.db
       .select()

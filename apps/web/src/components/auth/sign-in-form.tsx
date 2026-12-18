@@ -37,6 +37,7 @@ import {
   toast,
 } from "@repo/ui";
 import { authClient } from "@/lib/auth-client";
+import { authErrorMessage } from "@/lib/auth-errors";
 import { api, DEFAULT_AUTH_METHODS } from "@/lib/api-client";
 import { buildWorkspaceOrigin, resolveHostContext } from "@/lib/tenant";
 
@@ -268,7 +269,7 @@ export function SignInForm({
 
       if (res.error) {
         setErrorMsg(
-          res.error.message ?? "Unable to sign in. Check your credentials.",
+          authErrorMessage(res.error, "Unable to sign in. Check your credentials."),
         );
         return;
       }
@@ -307,8 +308,7 @@ export function SignInForm({
 
       if (res.error) {
         setErrorMsg(
-          res.error.message ??
-            "Could not send sign-in code. Only invited accounts can sign in.",
+          authErrorMessage(res.error, "Could not send the sign-in code. Try again."),
         );
         return;
       }
@@ -338,7 +338,7 @@ export function SignInForm({
 
       if (res.error) {
         setErrorMsg(
-          res.error.message ?? "Invalid or expired 6-digit email code.",
+          authErrorMessage(res.error, "Invalid or expired 6-digit email code."),
         );
         return;
       }
@@ -397,8 +397,7 @@ export function SignInForm({
 
       if (res.error) {
         setErrorMsg(
-          res.error.message ??
-            "Could not send magic link. Ensure your email belongs to an active studio account.",
+          authErrorMessage(res.error, "Could not send the sign-in link. Try again."),
         );
         return;
       }
@@ -436,7 +435,7 @@ export function SignInForm({
 
       if (res.error) {
         setErrorMsg(
-          res.error.message ?? `Unable to continue with ${provider}.`,
+          authErrorMessage(res.error, `Unable to continue with ${provider}.`),
         );
         setSocialPending(null);
       }
@@ -462,7 +461,7 @@ export function SignInForm({
           trustDevice,
         });
         if (res.error) {
-          setErrorMsg(res.error.message ?? "Invalid 6-digit authenticator code.");
+          setErrorMsg(authErrorMessage(res.error, "Invalid 6-digit authenticator code."));
           return;
         }
       } else {
@@ -471,7 +470,7 @@ export function SignInForm({
           trustDevice,
         });
         if (res.error) {
-          setErrorMsg(res.error.message ?? "Invalid backup recovery code.");
+          setErrorMsg(authErrorMessage(res.error, "Invalid backup recovery code."));
           return;
         }
       }

@@ -160,7 +160,7 @@ describe("A9 auth recovery & verification UI", () => {
       mocks.searchParams = new URLSearchParams("error=TOKEN_EXPIRED");
       mocks.magicLink.mockResolvedValue({
         data: null,
-        error: { message: "Too many attempts. Wait a minute." },
+        error: { status: 400, message: "server text that must not show" },
       });
 
       render(await LinkExpiredPage());
@@ -172,9 +172,25 @@ describe("A9 auth recovery & verification UI", () => {
       fireEvent.click(screen.getByRole("button", { name: /send a new link/i }));
 
       expect(await screen.findByText("Could not send link")).toBeTruthy();
-      expect(
-        screen.getByText("Too many attempts. Wait a minute."),
-      ).toBeTruthy();
+      // Fixed copy only (A9): a server message could differ by address.
+      expect(screen.getByText("Could not send a new link. Try again.")).toBeTruthy();
+      expect(screen.queryByText(/server text/i)).toBeNull();
+    });
+
+    it("says when to try again after too many requests for a new link", async () => {
+      mocks.searchParams = new URLSearchParams("error=TOKEN_EXPIRED");
+      mocks.magicLink.mockResolvedValue({
+        data: null,
+        error: { status: 429, code: "RATE_LIMITED", message: "Too many attempts." },
+      });
+
+      render(await LinkExpiredPage());
+      fireEvent.change(screen.getByLabelText("Work email"), {
+        target: { value: "pm@acme.studio" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /send a new link/i }));
+
+      expect(await screen.findByText("Too many attempts. Try again in a few minutes.")).toBeTruthy();
     });
 
     it("supports verification link recovery via sendVerificationEmail", async () => {
@@ -382,9 +398,10 @@ describe("A9 auth recovery & verification UI", () => {
       render(<WorkspacesPickerPage />);
 
       expect(await screen.findByText("No workspace access")).toBeTruthy();
-      expect(
-        screen.getAllByRole("link", { name: /accept invitation/i }).at(0)?.getAttribute("href"),
-      ).toBe("/accept-invite");
+      // An invitation is opened from its email link, which carries its id;
+      // a bare /accept-invite button would lead nowhere (A9).
+      expect(screen.getByText(/ask your studio.s owner or project manager for an invitation/i)).toBeTruthy();
+      expect(screen.queryByRole("link", { name: /accept invitation/i })).toBeNull();
     });
 
     it("shows error state and retries when loading workspaces fails", async () => {
@@ -434,5 +451,24 @@ describe("A9 auth recovery & verification UI", () => {
         ),
       ).toBeTruthy();
     });
+  });
+});
+
+describe("authErrorMessage", () => {
+  it("maps known codes to fixed copy and hides everything else", async () => {
+    const { authErrorMessage, formatRetryAfter } = await import("@/lib/auth-errors");
+    expect(authErrorMessage({ status: 429 }, "x")).toBe("Too many attempts. Try again in a few minutes.");
+    expect(authErrorMessage({ status: 429, retryAfterSeconds: 30 }, "x")).toBe("Too many attempts. Try again in 30 seconds.");
+    expect(formatRetryAfter(61)).toBe("in 2 minutes");
+    expect(formatRetryAfter(60)).toBe("in 1 minute");
+    expect(authErrorMessage({ status: 403, code: "INVITE_REQUIRED" }, "x")).toMatch(/needs a valid invitation/);
+    expect(authErrorMessage({ status: 403, code: "EMAIL_NOT_VERIFIED" }, "x")).toBe(
+      "Verify your email first: open the link we sent you. If it has expired, sign in with an emailed code instead.",
+    );
+    expect(authErrorMessage({ status: 503, code: "AUTH_TEMPORARILY_UNAVAILABLE" }, "x")).toBe(
+      "Sign-in is briefly unavailable. Try again in a minute.",
+    );
+    expect(authErrorMessage({ status: 400, code: "USER_ALREADY_EXISTS" }, "fallback")).toBe("fallback");
+    expect(authErrorMessage(null, "fallback")).toBe("fallback");
   });
 });

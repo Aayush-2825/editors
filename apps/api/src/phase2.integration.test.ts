@@ -16,6 +16,7 @@ import {
 } from "@repo/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
@@ -68,7 +69,8 @@ describe("apps/api Phase 2 integration tests (Projects, Workflows & Flat Tasks)"
     apiUrl: "http://localhost:4000",
   };
 
-  const sendEmail: SendAuthEmailFn = async () => {};
+  const mailbox = createMailbox();
+  const sendEmail: SendAuthEmailFn = mailbox.send;
 
   beforeAll(async () => {
     const workspaceCache = createWorkspaceSlugCache(dbHandle.db, redis);
@@ -94,7 +96,6 @@ describe("apps/api Phase 2 integration tests (Projects, Workflows & Flat Tasks)"
       redis,
       workspaceCache,
       rateLimitMax: 500,
-      allowPublicSignUp: true,
     });
     await app.ready();
 
@@ -150,9 +151,7 @@ describe("apps/api Phase 2 integration tests (Projects, Workflows & Flat Tasks)"
       [editorEmail, "Lead Editor"],
       [reviewerEmail, "Client Reviewer"],
     ] as const) {
-      await auth.api.signUpEmail({
-        body: { email, password, name },
-      });
+      await signUpInvited(app, dbHandle.db, mailbox, { email, password, name, workspaceId, inviterId: inviterSeedId });
     }
 
     const userRows = await dbHandle.db
