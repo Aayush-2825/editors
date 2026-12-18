@@ -22,7 +22,7 @@ import type { StorageClient } from "@repo/storage";
 import { createFakeStorage } from "@repo/storage/testing";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { app, handle, inviteUser, PASSWORD, startHarnessWith, stopHarness } from "../test/fixtures.js";
+import { analyzeTestDatabase, app, handle, inviteUser, PASSWORD, startHarnessWith, stopHarness } from "../test/fixtures.js";
 
 type Who = "owner" | "pm" | "editor" | "outsider" | "tasked" | "writer" | "client";
 
@@ -112,6 +112,7 @@ beforeAll(async () => {
     name: "Tasked cut",
     createdById: owner!.id,
   });
+  await analyzeTestDatabase();
 }, 60_000);
 afterAll(stopHarness);
 beforeEach(async () => {
@@ -420,8 +421,10 @@ describe("lists", () => {
     };
 
     await add(1);
+    await analyzeTestDatabase();
     const one = await measure();
     await add(49);
+    await analyzeTestDatabase();
     const fifty = await measure();
     expect([one.shown, fifty.shown]).toEqual([[1], [50]]);
     // A spy that saw nothing would make the two sides equal for free.

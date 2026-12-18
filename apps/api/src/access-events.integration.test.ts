@@ -2,6 +2,7 @@
  * A8b: every route that moves access writes `member.access_changed` in its
  * transaction and publishes on `realtime:access` strictly after commit (§5.8).
  */
+import { randomUUID } from "node:crypto";
 import {
   clientProjectAccess,
   clients,
@@ -25,6 +26,8 @@ interface Seen {
   readonly committed: boolean;
 }
 
+const runTag = randomUUID().slice(0, 8);
+const ownedUserIds = new Set<string>();
 let redis: Redis;
 let subscriber: Redis;
 let seen: Seen[] = [];
@@ -37,6 +40,8 @@ const accessEvents = async (member: string) =>
     (row) => row.aggregateId === member,
   );
 const settle = (ms = 150) => new Promise((resolve) => setTimeout(resolve, ms));
+const seenFor = (targetUserId: string, workspaces: readonly string[] = ["a"]) =>
+  seen.filter((s) => s.event.userId === targetUserId && workspaces.includes(s.event.workspaceId));
 
 beforeAll(async () => {
   redis = new Redis(REDIS_URL);
@@ -48,6 +53,7 @@ beforeAll(async () => {
   subscriber.on("message", (channel, raw) => {
     if (channel !== REALTIME_ACCESS_CHANNEL) return;
     const event = accessChangedEventSchema.parse(JSON.parse(raw));
+    if (!ownedUserIds.has(event.userId)) return;
     void handle.db
       .select()
       .from(outboxEvents)
@@ -68,9 +74,10 @@ afterAll(async () => {
 beforeEach(async () => {
   seen = [];
   counter += 1;
-  memberId = `member-access-${counter}`;
-  userId = `user-access-${counter}`;
-  await handle.db.insert(users).values({ id: userId, name: "Priya Nair", email: `access${counter}@starship.test`, emailVerified: true });
+  memberId = `member-access-${runTag}-${counter}`;
+  userId = `user-access-${runTag}-${counter}`;
+  ownedUserIds.add(userId);
+  await handle.db.insert(users).values({ id: userId, name: "Priya Nair", email: `access-${runTag}-${counter}@starship.test`, emailVerified: true });
   await handle.db.insert(workspaceMembers).values({ id: memberId, workspaceId: "a", userId, role: "editor" });
 });
 
@@ -85,7 +92,7 @@ const makeClient = async () => {
     .where(eq(workspaceMembers.id, memberId));
   await handle.db
     .insert(clientProjectAccess)
-    .values({ id: `grant-access-${counter}`, workspaceId: "a", clientId: "client-a", memberId, projectId: "project-a" });
+    .values({ id: `grant-access-${runTag}-${counter}`, workspaceId: "a", clientId: "client-a", memberId, projectId: "project-a" });
 };
 
 describe("member.access_changed", () => {
@@ -96,14 +103,18 @@ describe("member.access_changed", () => {
     const [member] = await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.id, memberId));
     expect(row!.aggregateSeq).toBe(member!.permissionEpoch);
     await settle();
-    expect(seen).toEqual([{ event: { workspaceId: "a", userId, change: "role_changed", projectIds: [] }, committed: true }]);
+    const events = seenFor(userId);
+    expect(events.length).toBeGreaterThan(0);
+    expect(events).toEqual([{ event: { workspaceId: "a", userId, change: "role_changed", projectIds: [] }, committed: true }]);
   });
 
   it("DELETE /members/:id: removed", async () => {
     await ok("DELETE", `/members/${memberId}`);
     expect((await accessEvents(memberId)).map((row) => row.payload)).toEqual([{ userId, change: "removed", projectIds: [] }]);
     await settle();
-    expect(seen.map((s) => [s.event.change, s.committed])).toEqual([["removed", true]]);
+    const events = seenFor(userId);
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.map((s) => [s.event.change, s.committed])).toEqual([["removed", true]]);
   });
 
   it("PUT /members/:id/client-access: grant_removed names the projects that went", async () => {
@@ -113,13 +124,15 @@ describe("member.access_changed", () => {
       { userId, change: "grant_removed", projectIds: ["project-a"] },
     ]);
     await settle();
-    expect(seen.map((s) => s.event.change)).toEqual(["grant_removed"]);
+    const events = seenFor(userId);
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.map((s) => s.event.change)).toEqual(["grant_removed"]);
     // Keeping every grant removes nothing, so says nothing.
     seen = [];
     await ok("PUT", `/members/${memberId}/client-access`, { projectIds: [] });
     await settle();
     expect(await accessEvents(memberId)).toHaveLength(1);
-    expect(seen).toEqual([]);
+    expect(seenFor(userId)).toEqual([]);
   });
 
   it("PUT /projects/:id/member-assignments: only removing an assignment says anything", async () => {
@@ -130,7 +143,9 @@ describe("member.access_changed", () => {
       { userId, change: "assignment_removed", projectIds: ["project-a"] },
     ]);
     await settle();
-    expect(seen.map((s) => [s.event.change, s.event.projectIds, s.committed])).toEqual([["assignment_removed", ["project-a"], true]]);
+    const events = seenFor(userId);
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.map((s) => [s.event.change, s.event.projectIds, s.committed])).toEqual([["assignment_removed", ["project-a"], true]]);
     expect(await handle.db.select().from(projectMemberAssignments).where(eq(projectMemberAssignments.memberId, memberId))).toHaveLength(0);
   });
 
@@ -143,11 +158,13 @@ describe("member.access_changed", () => {
       { userId, change: "grant_removed", projectIds: ["project-a"] },
     ]);
     await settle();
-    expect(seen.map((s) => s.event.change)).toEqual(["grant_removed"]);
+    const events = seenFor(userId);
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.map((s) => s.event.change)).toEqual(["grant_removed"]);
   });
 
   it("PATCH /projects/:id moving to another client: every grant holder of the old client", async () => {
-    const projectId = `project-access-${counter}`;
+    const projectId = `project-access-${runTag}-${counter}`;
     await handle.db.insert(projects).values({ id: projectId, workspaceId: "a", name: "Spring Launch", clientId: "client-a" });
     await handle.db
       .update(workspaceMembers)
@@ -155,33 +172,36 @@ describe("member.access_changed", () => {
       .where(eq(workspaceMembers.id, memberId));
     await handle.db
       .insert(clientProjectAccess)
-      .values({ id: `grant-access-p-${counter}`, workspaceId: "a", clientId: "client-a", memberId, projectId });
+      .values({ id: `grant-access-p-${runTag}-${counter}`, workspaceId: "a", clientId: "client-a", memberId, projectId });
     await ok("PATCH", `/projects/${projectId}`, { clientId: "client-a2" });
     expect((await accessEvents(memberId)).map((row) => row.payload)).toEqual([
       { userId, change: "grant_removed", projectIds: [projectId] },
     ]);
     await settle();
-    expect(seen.map((s) => [s.event.userId, s.event.change])).toEqual([[userId, "grant_removed"]]);
+    const events = seenFor(userId).filter((s) => s.event.projectIds.includes(projectId));
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.map((s) => [s.event.userId, s.event.change])).toEqual([[userId, "grant_removed"]]);
 
     // Renaming it says nothing.
     seen = [];
     await ok("PATCH", `/projects/${projectId}`, { name: "Spring Launch 2" });
     await settle();
-    expect(seen).toEqual([]);
+    expect(seenFor(userId)).toEqual([]);
   });
 
   it("DELETE /me: removed, for each workspace the account was in", async () => {
-    const invited = await inviteUser({ name: "Priya", email: `me${counter}@starship.test` });
+    const invited = await inviteUser({ name: "Priya", email: `me-${runTag}-${counter}@starship.test` });
     const leaver = { id: invited.userId };
-    const leaverMember = `member-leaver-${counter}`;
-    const leaverMemberB = `member-leaver-b-${counter}`;
+    ownedUserIds.add(leaver.id);
+    const leaverMember = `member-leaver-${runTag}-${counter}`;
+    const leaverMemberB = `member-leaver-b-${runTag}-${counter}`;
     await handle.db.insert(workspaceMembers).values({ id: leaverMember, workspaceId: "a", userId: leaver!.id, role: "editor" });
     await handle.db.insert(workspaceMembers).values({ id: leaverMemberB, workspaceId: "b", userId: leaver!.id, role: "editor" });
     const signIn = await app.inject({
       method: "POST",
       url: "/api/auth/sign-in/email",
       headers: { origin: "http://localhost:3000" },
-      payload: { email: `me${counter}@starship.test`, password: PASSWORD },
+      payload: { email, password: PASSWORD },
     });
     const cookie = [signIn.headers["set-cookie"] ?? []].flat().map((entry) => entry.split(";")[0]).join("; ");
     const deleted = await app.inject({ method: "DELETE", url: "/api/v1/me", headers: { origin: "http://localhost:3000", cookie } });
@@ -192,7 +212,9 @@ describe("member.access_changed", () => {
       ]);
     }
     await settle();
-    expect(seen.filter((s) => s.event.userId === leaver!.id).map((s) => [s.event.workspaceId, s.event.userId, s.event.change]).sort()).toEqual([
+    const events = seenFor(leaver!.id, ["a", "b"]);
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.map((s) => [s.event.workspaceId, s.event.userId, s.event.change]).sort()).toEqual([
       ["a", leaver!.id, "removed"],
       ["b", leaver!.id, "removed"],
     ]);
@@ -201,11 +223,12 @@ describe("member.access_changed", () => {
   it("a command that rolls back writes no event and publishes nothing", async () => {
     const owners = await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.role, "agency_owner"));
     const only = owners.find((m) => m.workspaceId === "a")!;
+    ownedUserIds.add(only.userId);
     const response = await asOwnerA("PATCH", `/members/${only.id}/role`, { role: "editor" });
     expect(response.statusCode).toBe(409);
     expect(response.json<{ code: string }>().code).toBe("LAST_OWNER_PROTECTED");
     await settle();
     expect(await accessEvents(only.id)).toHaveLength(0);
-    expect(seen.filter((s) => s.event.userId === only.userId)).toEqual([]);
+    expect(seenFor(only.userId)).toEqual([]);
   });
 });

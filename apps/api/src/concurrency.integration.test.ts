@@ -19,7 +19,16 @@ import {
 import type { InjectOptions, LightMyRequestResponse } from "fastify";
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { app, asOwnerA, handle, inviteUser, signedWebhook, startHarness, stopHarness } from "../test/fixtures.js";
+import {
+  analyzeTestDatabase,
+  app,
+  asOwnerA,
+  handle,
+  inviteUser,
+  signedWebhook,
+  startHarness,
+  stopHarness,
+} from "../test/fixtures.js";
 
 /**
  * A3.2: the four state commands under §6.6 optimistic locking, the 409
@@ -30,6 +39,7 @@ import { app, asOwnerA, handle, inviteUser, signedWebhook, startHarness, stopHar
 beforeAll(async () => {
   await startHarness();
   await seedWorkspaceA();
+  await analyzeTestDatabase();
 }, 60_000);
 afterAll(stopHarness);
 

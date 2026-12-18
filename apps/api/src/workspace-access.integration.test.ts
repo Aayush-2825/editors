@@ -25,7 +25,7 @@ import {
   workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { app, handle, inviteUser, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
+import { analyzeTestDatabase, app, handle, inviteUser, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
 
 type Who = "owner" | "pm" | "editor" | "outsider" | "tasked" | "scriptwriter" | "client" | "stranger";
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -139,6 +139,7 @@ beforeAll(async () => {
     payoutMethod: "Wise",
     payoutDetails: "editor account",
   });
+  await analyzeTestDatabase();
 }, 60_000);
 afterAll(stopHarness);
 beforeEach(async () => {
@@ -504,8 +505,10 @@ describe("page cost", () => {
     };
 
     await add(0, 1);
+    await analyzeTestDatabase();
     const one = await measure();
     await add(1, 50);
+    await analyzeTestDatabase();
     const fifty = await measure();
     expect((await read<Hits>("client", "/search?q=Nimbus&limit=50")).videos).toHaveLength(50);
     expect((await read<{ requests: unknown[] }>("owner", "/payouts/summary")).requests).toHaveLength(50);

@@ -147,6 +147,8 @@ Read `FUTURE_CHAT_DOCS.md` §Docs then (BlockNote ≥ 0.39 on pinned TipTap 3). 
 ## Phase 7 — Billing automation & hardening
 Stripe/Razorpay webhooks (idempotency per §6.7), metering, **Postgres RLS (defense in depth)**, support-grant tooling, load tests. Gate 3.
 
+- authz loader plan stability (query 3, nested IN chain): re-check with `EXPLAIN` on realistic data before Gate 3.
+
 ---
 
 ## Parked until needed (do not build now)

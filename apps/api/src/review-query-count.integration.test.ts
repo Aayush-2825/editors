@@ -27,7 +27,7 @@ import {
   workspaceMembers,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { app, handle, inviteUser, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
+import { analyzeTestDatabase, app, handle, inviteUser, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
 
 const HEADERS = { origin: "http://localhost:3000", "x-workspace-slug": "studio-a" };
 let pmCookie = "";
@@ -77,6 +77,7 @@ beforeAll(async () => {
       id: `status-a-${systemCategory}`, workspaceId: "a", label: systemCategory, systemCategory, position: position + 1,
     })),
   );
+  await analyzeTestDatabase();
 }, 60_000);
 afterAll(async () => {
   restoreCounter();
@@ -145,6 +146,7 @@ describe("review query counts", () => {
   it("version GET with 1 and with 50 seats on the open request", async () => {
     const small = await reviewed({ guests: 0 });
     const large = await reviewed({ guests: 49 });
+    await analyzeTestDatabase();
     await get(`/videos/versions/${small.versionId}`); // warm
     const one = await cost(() => get(`/videos/versions/${small.versionId}`), 200);
     const fifty = await cost(() => get(`/videos/versions/${large.versionId}`), 200);
@@ -154,10 +156,12 @@ describe("review query counts", () => {
 
   it("project videos list with 1 and with 50 deliverables, each with an open request", async () => {
     await reviewed({ guests: 1 });
+    await analyzeTestDatabase();
     await get("/projects/project-a/videos");
     const before = await cost(() => get("/projects/project-a/videos"), 200);
     // In parallel batches: 49 one by one overran the test budget under load.
     for (let batch = 0; batch < 7; batch++) await Promise.all(Array.from({ length: 7 }, () => reviewed({ guests: 1 })));
+    await analyzeTestDatabase();
     const after = await cost(() => get("/projects/project-a/videos"), 200);
     expect(before).toBeGreaterThan(0);
     expect(after).toBe(before);
@@ -166,6 +170,7 @@ describe("review query counts", () => {
   it("deciding an ALL request with 1 and with 50 seats", async () => {
     const small = await reviewed({ guests: 1, rule: "all" });
     const large = await reviewed({ guests: 49, rule: "all" });
+    await analyzeTestDatabase();
     const decide = (requestId: string) =>
       app.inject({
         method: "POST",
