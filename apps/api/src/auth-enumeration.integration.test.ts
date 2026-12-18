@@ -34,6 +34,13 @@ const cookieNames = (headers: Record<string, unknown>) =>
 
 async function invite(key: string, email: string, status = "pending", expiresInMs = 7 * DAY) {
   ids[key] = generateId();
+  // One address has one pending invitation (0019): a new one replaces the old, as sending does.
+  if (status === "pending") {
+    await handle.db
+      .update(invitations)
+      .set({ status: "canceled" })
+      .where(and(eq(invitations.workspaceId, "a"), eq(invitations.email, email), eq(invitations.status, "pending")));
+  }
   await handle.db.insert(invitations).values({
     id: ids[key]!,
     workspaceId: "a",

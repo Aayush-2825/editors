@@ -3,7 +3,7 @@
  * skip `authorize`, so the ones our routes replace are off (`DISABLED_AUTH_PATHS`).
  */
 import { createAuth, DISABLED_AUTH_PATHS, ENABLED_AUTH_PATHS } from "@repo/auth";
-import { eq, invitations, users, workspaceMembers, workspaces } from "@repo/db/testing";
+import { and, eq, invitations, users, workspaceMembers, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, handle, inviteUser, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
 import { AUTH_FLOW_RULES } from "./plugins/auth-rate-limit.js";
@@ -206,6 +206,11 @@ describe("a client_reviewer reads no internal fields", () => {
 
   beforeAll(async () => {
     const [owner] = await handle.db.select().from(users).where(eq(users.email, "maya@starship.test"));
+    // The fixture that created this client left its invitation pending; one address has one pending invitation (0019).
+    await handle.db
+      .update(invitations)
+      .set({ status: "canceled" })
+      .where(and(eq(invitations.email, "client@starship.test"), eq(invitations.status, "pending")));
     await handle.db.insert(invitations).values({
       id: "invite-client-own",
       workspaceId: "a",
@@ -343,7 +348,7 @@ describe("accepting an invitation", () => {
   it("a user cannot accept an invitation addressed to someone else", async () => {
     const theirs = await invited();
     const me = await invited();
-    expect((await accept(theirs.invitation, me.cookie)).statusCode).toBe(403);
+    expect((await accept(theirs.invitation, me.cookie)).statusCode).toBe(404);
     await expectNotJoined(me.id, theirs.invitation);
   });
 

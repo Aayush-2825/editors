@@ -42,7 +42,8 @@ import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { lockMemberRows, lockOwnersAndTarget } from "../commands/member-locks.js";
 import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
 import { reviewSeats } from "../commands/reviews.js";
-import { ApiHttpError } from "../lib/errors.js";
+import type { InvitationConflictCode } from "@repo/shared";
+import { ApiHttpError, isUniqueViolation } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
 import {
   getClientIp,
@@ -59,6 +60,8 @@ export interface WorkspaceRoutesDeps {
   redis?: Redis;
 }
 
+/** The partial unique index of migration 0019: one pending invitation per address. */
+const PENDING_INVITATION_INDEX = "invitations_pending_workspace_email_uidx";
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Giving one of these needs `grant_privileged_role` as well (§5.6). */
 const PRIVILEGED_ROLES: ReadonlySet<string> = new Set(["agency_owner", "project_manager"]);
@@ -302,14 +305,17 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         const ipAddress = getClientIp(request);
         const userAgent = getUserAgent(request);
 
-        const created = await repo.transaction(async (tx) => {
+        // One pending invitation per address (migration 0019): cancel the old one, insert the new
+        // one. A parallel send that commits between the two makes the insert fail on the index;
+        // the transaction is rolled back and tried once more, which then cancels that send's row.
+        const sendOnce = () => repo.transaction(async (tx) => {
           await tx
             .update(invitations)
             .set({ status: "canceled" })
             .where(
               and(
                 eq(invitations.workspaceId, workspaceId),
-                eq(invitations.email, body.email),
+                equalsIgnoreCase(invitations.email, body.email),
                 eq(invitations.status, "pending"),
               ),
             );
@@ -349,6 +355,23 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
 
           return inserted;
         });
+        let created: Awaited<ReturnType<typeof sendOnce>>;
+        try {
+          created = await sendOnce();
+        } catch (error) {
+          if (!isUniqueViolation(error, [PENDING_INVITATION_INDEX])) throw error;
+          try {
+            created = await sendOnce();
+          } catch (retryError) {
+            if (!isUniqueViolation(retryError, [PENDING_INVITATION_INDEX])) throw retryError;
+            const conflict: InvitationConflictCode = "INVITATION_SEND_CONFLICT";
+            throw new ApiHttpError(
+              409,
+              conflict,
+              "Another invitation for this address was sent at the same time. Try again.",
+            );
+          }
+        }
 
         const inviteOrigin = buildWorkspaceAppUrl(
           workspace.slug,
@@ -425,6 +448,8 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         if (PRIVILEGED_ROLES.has(existing.role)) authz.assert(policy, ref, "grant_privileged_role");
 
         const updated = await repo.transaction(async (tx) => {
+          // Only a pending invitation can be withdrawn. The update waits for an accept that holds
+          // the row, then finds it accepted: 409, no audit row, nothing rewritten (§6.6).
           const [canceled] = await tx
             .update(invitations)
             .set({ status: "canceled" })
@@ -432,9 +457,17 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
               and(
                 eq(invitations.id, existing.id),
                 eq(invitations.workspaceId, workspaceId),
+                eq(invitations.status, "pending"),
               ),
             )
             .returning();
+          if (!canceled) {
+            throw new ApiHttpError(
+              409,
+              "INVITATION_NOT_PENDING",
+              "Only a pending invitation can be canceled.",
+            );
+          }
 
           await tx.insert(auditLogs).values({
             id: generateId(),
@@ -447,7 +480,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             userAgent: getUserAgent(request),
             metadata: {
               email: existing.email,
-              previousStatus: existing.status,
+              previousStatus: "pending",
             },
           });
 

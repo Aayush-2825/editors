@@ -91,6 +91,7 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 - Later (expiry job): a request whose only seats are guests stays open after its share link is revoked or expires; the job must close or flag it, since no member change reconciles guest seats.
 - B6 (found in the A9 review): the guest cookie is one name with `Path=/` instead of `cs_guest_{linkId}` scoped to the link's route (F7), and the share passcode is a salted SHA-256 instead of argon2 (F7). Fix both with the guest OTP.
 - Gate 3: owner 2FA enforcement (A9 Q4). ARCHITECTURE says "2FA if enforced" but defines no setting; enforcing it needs a workspace setting (for example `require2faForOwners`) and a sign-in check, so it waits for the Gate 3 hardening.
+- Gate 3: accept checks workspace status before its transaction; a suspension landing mid-accept can add a member to a suspended workspace. Harmless (access is still gated); closing it needs `workspaces` locked first.
 - B6: re-check the share link (status, expiry, `can_approve`) inside the decide transaction, not only before it; today a link revoked between `authorize` and the commit still lets a guest decision through once guests can decide.
 - Note only: the idempotency claim expires after 60s, so a command slower than that can run twice under one key; and two worker retries of one transcode can overwrite the same S3 preview objects (identical bytes, so harmless today).
 - Later: deactivate and anonymise users who hold review decisions instead of hard-deleting them (`review_request_reviewers.user_id` is NO ACTION).

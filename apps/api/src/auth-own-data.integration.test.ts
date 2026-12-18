@@ -2,7 +2,7 @@
  * Every endpoint left on that returns data answers about the caller only: never
  * another user's email, even when the request names someone else.
  */
-import { accounts, eq, invitations, sessions, users, workspaceMembers } from "@repo/db/testing";
+import { accounts, and, eq, invitations, sessions, users, workspaceMembers } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, handle, inviteUser, PASSWORD, startHarness, stopHarness } from "../test/fixtures.js";
 
@@ -48,6 +48,11 @@ beforeAll(async () => {
   ownerId = owner!.id;
   await signIn(owner!.email);
   // The invitee has an invitation of their own; invite-a and invite-b are other people's.
+  // The fixture that created this invitee left an invitation pending; one address has one pending invitation (0019).
+  await handle.db
+    .update(invitations)
+    .set({ status: "canceled" })
+    .where(and(eq(invitations.email, "invitee@starship.test"), eq(invitations.status, "pending")));
   await handle.db.insert(invitations).values({
     id: "invite-mine",
     workspaceId: "a",

@@ -16,6 +16,7 @@ import {
   users,
   workspaceMembers,
   workspaces,
+  sql,
   testDatabaseUrls,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -417,7 +418,7 @@ describe("apps/api Invitation role & security integration tests", () => {
     expect(res.json<{ code: string }>().code).toBe("CHANGE_EMAIL_DISABLED");
     expect(sentEmails).toHaveLength(mailBefore);
 
-    expect((await accept(invitationId, session)).statusCode).toBe(403);
+    expect((await accept(invitationId, session)).statusCode).toBe(404);
     expect(await membershipsOf(victimEmail)).toHaveLength(0);
   });
 
@@ -602,42 +603,48 @@ describe("apps/api Invitation role & security integration tests", () => {
     }
   });
 
-  it("rejects acceptance by a wrong signed-in user with 403 INVITATION_EMAIL_MISMATCH", async () => {
+  it("answers a signed-in user who is not the invitee with the same 404 as an unknown id, whatever became of the invitation", async () => {
     const targetEmail = `inv-wrong-target-${runTag}@example.com`;
-    createdUserEmails.push(targetEmail);
+    const pendingId = await inviteEditor(targetEmail);
 
-    const createRes = await app.inject({
-      method: "POST",
-      url: "/api/v1/workspace/invitations",
-      headers: {
-        cookie: ownerCookies,
-        "x-workspace-slug": workspaceSlug,
-      },
-      payload: {
-        email: targetEmail,
+    // Another person's invitation in every state a status answer could leak.
+    const stateOf = async (status: string, expiresAt: Date) => {
+      const id = generateId();
+      await dbHandle.db.insert(invitations).values({
+        id,
+        workspaceId,
+        email: `inv-wrong-${status}-${id}@example.com`,
         role: "editor",
-        employmentType: "in_house",
-      },
-    });
-    expect(createRes.statusCode).toBe(201);
-    const invId = createRes.json<{ invitation: { id: string } }>().invitation.id;
+        status: status as "pending",
+        expiresAt,
+        inviterId: ownerUserId,
+      });
+      return id;
+    };
+    const future = new Date(Date.now() + 60 * 60 * 1000);
+    const past = new Date(Date.now() - 60 * 1000);
+    const others = [
+      pendingId,
+      await stateOf("accepted", future),
+      await stateOf("canceled", future),
+      await stateOf("pending", past),
+      await stateOf("canceled", past),
+    ];
 
-    // Owner (different email) attempts to accept targetEmail's editor invitation
-    const acceptAsOwner = await app.inject({
-      method: "POST",
-      url: `/api/v1/invitations/${invId}/accept`,
-      headers: { cookie: ownerCookies },
-      payload: {},
-    });
-    expect(acceptAsOwner.statusCode).toBe(403);
-    expect(acceptAsOwner.json<{ code: string }>().code).toBe(
-      "INVITATION_EMAIL_MISMATCH",
-    );
+    const unknown = await accept(`no-such-invitation-${runTag}`, ownerCookies);
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.json<{ code: string }>().code).toBe("INVITATION_NOT_FOUND");
+
+    for (const id of others) {
+      const res = await accept(id, ownerCookies);
+      expect(res.statusCode).toBe(404);
+      expect(res.json()).toEqual(unknown.json());
+    }
 
     const [invRow] = await dbHandle.db
       .select()
       .from(invitations)
-      .where(eq(invitations.id, invId))
+      .where(eq(invitations.id, pendingId))
       .limit(1);
     expect(invRow?.status).toBe("pending");
   });
@@ -839,33 +846,34 @@ describe("apps/api Invitation role & security integration tests", () => {
     );
   });
 
-  it("cancels other pending invites on accept and on member removal", async () => {
+  it("keeps one pending invite per address, and cancels the pending one on member removal", async () => {
     const multiEmail = `inv-multi-${runTag}@example.com`;
     createdUserEmails.push(multiEmail);
 
     const inv1Id = generateId();
     const inv2Id = generateId();
     const exp = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-    await dbHandle.db.insert(invitations).values([
-      {
-        id: inv1Id,
-        workspaceId,
-        email: multiEmail,
-        role: "editor",
-        status: "pending",
-        expiresAt: exp,
-        inviterId: ownerUserId,
-      },
-      {
+    await dbHandle.db.insert(invitations).values({
+      id: inv1Id,
+      workspaceId,
+      email: multiEmail,
+      role: "editor",
+      status: "pending",
+      expiresAt: exp,
+      inviterId: ownerUserId,
+    });
+    // A second pending row for the address (any letter case) is refused by the database (0019).
+    await expect(
+      dbHandle.db.insert(invitations).values({
         id: inv2Id,
         workspaceId,
-        email: multiEmail,
+        email: multiEmail.toUpperCase(),
         role: "scriptwriter",
         status: "pending",
         expiresAt: exp,
         inviterId: ownerUserId,
-      },
-    ]);
+      }),
+    ).rejects.toMatchObject({ cause: { code: "23505" } });
 
     const multiCookies = await signUpVerified(multiEmail, "Multi Invite");
 
@@ -878,12 +886,6 @@ describe("apps/api Invitation role & security integration tests", () => {
     expect(acceptRes.statusCode).toBe(200);
     const memberId = acceptRes.json<{ memberId: string }>().memberId;
 
-    const [inv2AfterAccept] = await dbHandle.db
-      .select()
-      .from(invitations)
-      .where(eq(invitations.id, inv2Id))
-      .limit(1);
-    expect(inv2AfterAccept?.status).toBe("canceled");
 
     // Create a fresh pending invite for multiEmail, then remove the member -> must cancel pending invite
     const inv3Id = generateId();
@@ -913,6 +915,274 @@ describe("apps/api Invitation role & security integration tests", () => {
       .where(eq(invitations.id, inv3Id))
       .limit(1);
     expect(inv3AfterRemove?.status).toBe("canceled");
+  });
+
+  // ---- A9.1: accept takes turns with itself, member removal and account deletion ----
+
+  const RACE_LOOPS = 8;
+
+  /** A fresh invitee with a verified session and a pending editor invitation. */
+  async function invitedSession(label: string) {
+    const email = `inv-${label}-${generateId()}@example.com`;
+    const id = await inviteEditor(email);
+    const cookie = await signUpVerified(email, label);
+    const [user] = await dbHandle.db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+    return { email, id, cookie, userId: user!.id };
+  }
+
+  function statusOf(id: string) {
+    return dbHandle.db
+      .select({ status: invitations.status })
+      .from(invitations)
+      .where(eq(invitations.id, id))
+      .limit(1)
+      .then((rows) => rows[0]?.status);
+  }
+
+  function membersOfUser(userId: string) {
+    return dbHandle.db
+      .select({ id: workspaceMembers.id })
+      .from(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)));
+  }
+
+  async function acceptedAuditRows(invitationId: string) {
+    const rows = await dbHandle.db
+      .select({ metadata: auditLogs.metadata })
+      .from(auditLogs)
+      .where(and(eq(auditLogs.workspaceId, workspaceId), eq(auditLogs.action, "member.invitation_accepted")));
+    return rows.filter((row) => (row.metadata as { invitationId?: string }).invitationId === invitationId);
+  }
+
+  it("two parallel accepts of one invitation by the same session: one 200, one 409, one member, never a 500", async () => {
+    for (let i = 0; i < RACE_LOOPS; i++) {
+      const invitee = await invitedSession(`double-${i}`);
+      const results = await Promise.all([accept(invitee.id, invitee.cookie), accept(invitee.id, invitee.cookie)]);
+      const codes = results.map((res) => res.statusCode).sort();
+      expect(codes).toEqual([200, 409]);
+      const loser = results.find((res) => res.statusCode === 409)!;
+      expect(loser.json<{ code: string }>().code).toBe("INVITATION_NOT_PENDING");
+      expect(await membersOfUser(invitee.userId)).toHaveLength(1);
+      expect(await acceptedAuditRows(invitee.id)).toHaveLength(1);
+      expect(await statusOf(invitee.id)).toBe("accepted");
+    }
+  }, 120_000);
+
+  it("a stale accept answers 409 INVITATION_NOT_PENDING even when the invitation has also expired", async () => {
+    const invitee = await invitedSession("stale-expired");
+    expect((await accept(invitee.id, invitee.cookie)).statusCode).toBe(200);
+    await dbHandle.db
+      .update(invitations)
+      .set({ expiresAt: new Date(Date.now() - 60_000) })
+      .where(eq(invitations.id, invitee.id));
+    const again = await accept(invitee.id, invitee.cookie);
+    expect(again.statusCode).toBe(409);
+    expect(again.json<{ code: string }>().code).toBe("INVITATION_NOT_PENDING");
+
+    const canceled = await invitedSession("canceled-expired");
+    await dbHandle.db
+      .update(invitations)
+      .set({ status: "canceled", expiresAt: new Date(Date.now() - 60_000) })
+      .where(eq(invitations.id, canceled.id));
+    const res = await accept(canceled.id, canceled.cookie);
+    expect(res.statusCode).toBe(409);
+    expect(res.json<{ code: string }>().code).toBe("INVITATION_NOT_PENDING");
+  });
+
+  it("a member removal racing an accept by the same user ends cleanly: no 500, no deadlock, no member left", async () => {
+    for (let i = 0; i < RACE_LOOPS; i++) {
+      const invitee = await invitedSession(`removal-${i}`);
+      const first = await accept(invitee.id, invitee.cookie);
+      expect(first.statusCode).toBe(200);
+      const memberId = first.json<{ memberId: string }>().memberId;
+      // A newer invitation to the same address, sent after the first was accepted.
+      const second = generateId();
+      await dbHandle.db.insert(invitations).values({
+        id: second,
+        workspaceId,
+        email: invitee.email,
+        role: "scriptwriter",
+        status: "pending",
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        inviterId: ownerUserId,
+      });
+
+      const [removal, again] = await Promise.all([
+        app.inject({
+          method: "DELETE",
+          url: `/api/v1/workspace/members/${memberId}`,
+          headers: { cookie: ownerCookies, "x-workspace-slug": workspaceSlug },
+        }),
+        accept(second, invitee.cookie),
+      ]);
+      expect(removal.statusCode).toBe(200);
+      // The accept either still saw the member or found the invitation withdrawn by the removal.
+      expect(again.statusCode).toBe(409);
+      expect(["ALREADY_WORKSPACE_MEMBER", "INVITATION_NOT_PENDING"]).toContain(
+        again.json<{ code: string }>().code,
+      );
+      expect(await membersOfUser(invitee.userId)).toHaveLength(0);
+      expect(await statusOf(second)).toBe("canceled");
+    }
+  }, 120_000);
+
+  /** Anonymises the account the way DELETE /me does, in a transaction the test holds open. */
+  async function holdAccountDeletion(userId: string) {
+    const client = await dbHandle.pool.connect();
+    await client.query("BEGIN");
+    await client.query(
+      `UPDATE users SET name = 'Deleted User', email = $2, email_verified = false, deleted_at = now() WHERE id = $1`,
+      [userId, `deleted-${userId}@anonymized.invalid`],
+    );
+    return {
+      commit: async () => {
+        await client.query("COMMIT");
+        client.release();
+      },
+    };
+  }
+
+  it("an accept that waits for an account deletion to commit answers 401 and leaves no member row", async () => {
+    const invitee = await invitedSession("deleted-while-accepting");
+    const deletion = await holdAccountDeletion(invitee.userId);
+    const pending = accept(invitee.id, invitee.cookie);
+    const early = await Promise.race([
+      pending.then(() => "answered"),
+      new Promise<string>((resolve) => setTimeout(() => resolve("waiting"), 700)),
+    ]);
+    // The deletion has not committed: the accept must wait on the account row, not answer.
+    expect(early).toBe("waiting");
+    await deletion.commit();
+    const res = await pending;
+    expect(res.statusCode).toBe(401);
+    expect(res.json<{ code: string }>().code).toBe("UNAUTHORIZED");
+    expect(await membersOfUser(invitee.userId)).toHaveLength(0);
+    expect(await statusOf(invitee.id)).toBe("pending");
+  });
+
+  it("an accept racing DELETE /me never answers 500 and never leaves a member for an account it refused", async () => {
+    for (let i = 0; i < RACE_LOOPS; i++) {
+      const invitee = await invitedSession(`delete-me-${i}`);
+      const [accepted, deleted] = await Promise.all([
+        accept(invitee.id, invitee.cookie),
+        app.inject({ method: "DELETE", url: "/api/v1/me", headers: { cookie: invitee.cookie } }),
+      ]);
+      expect(deleted.statusCode).toBe(200);
+      expect([200, 401]).toContain(accepted.statusCode);
+      const members = await membersOfUser(invitee.userId);
+      if (accepted.statusCode === 401) {
+        expect(accepted.json<{ code: string }>().code).toBe("UNAUTHORIZED");
+        expect(members).toHaveLength(0);
+        expect(await statusOf(invitee.id)).toBe("pending");
+      } else {
+        expect(members).toHaveLength(1);
+        expect(await statusOf(invitee.id)).toBe("accepted");
+      }
+    }
+  }, 120_000);
+
+  function cancelInvitation(id: string) {
+    return app.inject({
+      method: "DELETE",
+      url: `/api/v1/workspace/invitations/${id}`,
+      headers: { cookie: ownerCookies, "x-workspace-slug": workspaceSlug },
+    });
+  }
+
+  function sendInvitation(email: string) {
+    return app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/invitations",
+      headers: { cookie: ownerCookies, "x-workspace-slug": workspaceSlug },
+      payload: { email, role: "editor", employmentType: "in_house" },
+    });
+  }
+
+  async function cancelAuditRows(invitationId: string) {
+    const rows = await dbHandle.db
+      .select({ targetId: auditLogs.targetId })
+      .from(auditLogs)
+      .where(and(eq(auditLogs.workspaceId, workspaceId), eq(auditLogs.action, "member.invitation_canceled")));
+    return rows.filter((row) => row.targetId === invitationId);
+  }
+
+  it("cancel of an accepted or already canceled invitation answers 409 and changes nothing", async () => {
+    const invitee = await invitedSession("cancel-accepted");
+    expect((await accept(invitee.id, invitee.cookie)).statusCode).toBe(200);
+    const res = await cancelInvitation(invitee.id);
+    expect(res.statusCode).toBe(409);
+    expect(res.json<{ code: string }>().code).toBe("INVITATION_NOT_PENDING");
+    expect(await statusOf(invitee.id)).toBe("accepted");
+    expect(await cancelAuditRows(invitee.id)).toHaveLength(0);
+
+    const pendingId = await inviteEditor(`inv-cancel-twice-${generateId()}@example.com`);
+    expect((await cancelInvitation(pendingId)).statusCode).toBe(200);
+    const again = await cancelInvitation(pendingId);
+    expect(again.statusCode).toBe(409);
+    expect(again.json<{ code: string }>().code).toBe("INVITATION_NOT_PENDING");
+    expect(await cancelAuditRows(pendingId)).toHaveLength(1);
+
+    const unknown = await cancelInvitation(`no-such-${generateId()}`);
+    expect(unknown.statusCode).toBe(404);
+  });
+
+  it("accept and cancel in parallel: one wins, the other gets 409, never a member from a withdrawn invitation", async () => {
+    for (let i = 0; i < RACE_LOOPS; i++) {
+      const invitee = await invitedSession(`accept-cancel-${i}`);
+      const [accepted, canceled] = await Promise.all([
+        accept(invitee.id, invitee.cookie),
+        cancelInvitation(invitee.id),
+      ]);
+      const members = await membersOfUser(invitee.userId);
+      if (accepted.statusCode === 200) {
+        expect(canceled.statusCode).toBe(409);
+        expect(canceled.json<{ code: string }>().code).toBe("INVITATION_NOT_PENDING");
+        expect(await statusOf(invitee.id)).toBe("accepted");
+        expect(members).toHaveLength(1);
+        expect(await cancelAuditRows(invitee.id)).toHaveLength(0);
+      } else {
+        expect(accepted.statusCode).toBe(409);
+        expect(accepted.json<{ code: string }>().code).toBe("INVITATION_NOT_PENDING");
+        expect(canceled.statusCode).toBe(200);
+        expect(await statusOf(invitee.id)).toBe("canceled");
+        expect(members).toHaveLength(0);
+        expect(await cancelAuditRows(invitee.id)).toHaveLength(1);
+      }
+    }
+  }, 120_000);
+
+  it("two sends in parallel to one address leave exactly one pending invitation, whatever the letter case", async () => {
+    for (let i = 0; i < RACE_LOOPS; i++) {
+      const local = `inv-send-race-${i}-${generateId()}`;
+      createdUserEmails.push(`${local}@example.com`);
+      const results = await Promise.all([
+        sendInvitation(`${local}@example.com`),
+        sendInvitation(`${local.toUpperCase()}@Example.com`),
+      ]);
+      for (const res of results) {
+        expect([201, 409]).toContain(res.statusCode);
+        if (res.statusCode === 409) {
+          expect(res.json<{ code: string }>().code).toBe("INVITATION_SEND_CONFLICT");
+        }
+      }
+      expect(results.some((res) => res.statusCode === 201)).toBe(true);
+      const rows = await dbHandle.db
+        .select({ id: invitations.id, status: invitations.status, email: invitations.email })
+        .from(invitations)
+        .where(and(eq(invitations.workspaceId, workspaceId), sql`lower(${invitations.email}) = ${`${local}@example.com`}`));
+      expect(rows.filter((row) => row.status === "pending")).toHaveLength(1);
+      // Every send that answered 201 either holds the pending row or was replaced by the other.
+      expect(rows.length).toBe(results.filter((res) => res.statusCode === 201).length);
+    }
+  }, 120_000);
+
+  it("a resend in another letter case replaces the pending invitation", async () => {
+    const email = `inv-resend-case-${generateId()}@example.com`;
+    const first = await inviteEditor(email);
+    const res = await sendInvitation(email.toUpperCase().replace("@EXAMPLE.COM", "@example.com"));
+    expect(res.statusCode).toBe(201);
+    expect(await statusOf(first)).toBe("canceled");
+    expect(await statusOf(res.json<{ invitation: { id: string } }>().invitation.id)).toBe("pending");
   });
 
   it("prevents demoting or removing the last agency_owner of a workspace", async () => {
