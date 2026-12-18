@@ -8,6 +8,7 @@ Multi-tenant SaaS workspace for video-editing teams: task management, Frame.io-s
 3. `.planning/ROADMAP.md`: current phase and milestone order
 
 Conflicts: ARCHITECTURE > ROADMAP > CONTEXT for product behaviour; CONTEXT > ARCHITECTURE for infrastructure. `.planning/DESIGN.md` and `.planning/STATE.md` (if present) are secondary: visual detail and status log only. Do not read `.planning/FUTURE_*.md` or `.planning/archive/` unless the current roadmap phase names them. `.planning/CONTEXT.md` and the permission matrix (`packages/authz/test/permission-matrix.md`) outrank any role rules you remember from older docs.
+Design system: `.planning/design-system/` (canonical UI guide: `.planning/design-system/DESIGN_SYSTEM.md`).
 
 ## 2. Repository map and boundaries
 Boundaries are enforced by `pnpm turbo boundaries` (tags: `frontend`, `shared`, `server-only`). Never import server-only packages into `apps/web`.
@@ -30,7 +31,7 @@ Boundaries are enforced by `pnpm turbo boundaries` (tags: `frontend`, `shared`, 
 - Library auth endpoints (`/api/auth/*`) are blocked unless classified as kept (see the endpoint classification test). Do not enable a new Better Auth endpoint without classifying it.
 - Billing: payment amounts are always computed server-side from stored plan config; confirmation only by the signed provider webhook (`BILLING_WEBHOOK_SECRET`); payment never lifts an admin lock.
 - Out of scope until Gate 1 passes: chat, docs, comparison viewer, marker export, QC, watermarks, RLS. Do not start them.
-- UI: only `@repo/ui` primitives and the tokens in ARCHITECTURE §11. One primary action per page. No arbitrary Tailwind values, raw hex, marketing text or placeholder copy.
+- UI: Use the primitives in `apps/web/src/components/ui/` and follow `.planning/design-system/DESIGN_SYSTEM.md`. Do not add a second primitive with the same role in `@repo/ui` or in a page. Colours, radii and spacing come from semantic tokens only; raw colour values and arbitrary Tailwind values are lint errors (escape hatch: `apps/web/src/lib/design-tokens.ts`).
 - Pin library majors per ARCHITECTURE §10 and §10.1. If an installed version conflicts, stop and report.
 
 ## 4. Database safety
