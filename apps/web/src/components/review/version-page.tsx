@@ -5,7 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArchiveIcon, ArrowLeftIcon, VideoOffIcon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, ArrowLeftIcon, VideoOffIcon } from "lucide-react";
 import { parseAsInteger, parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
 import { toast } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
@@ -118,25 +118,46 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
               }}
             />
           ) : null}
-          <ActionButton
-            action="archive"
-            perm={detail.asset._perm}
-            variant="secondary"
-            size="sm"
-            confirmLabel="Confirm archive"
-            onPress={async () => {
-              try {
-                await api.archiveVideoAsset(detail.asset.id, detail.asset._perm.rowVersion!);
-                toast.success("Video archived.");
-              } catch (error) {
-                toast.error(errorCopy(error));
-              }
-              await refresh();
-            }}
-          >
-            <ArchiveIcon aria-hidden="true" className="size-3.5" />
-            Archive
-          </ActionButton>
+          {detail.asset.isArchived ? (
+            <ActionButton
+              action="unarchive"
+              perm={detail.asset._perm}
+              variant="secondary"
+              size="sm"
+              onPress={async () => {
+                try {
+                  await api.unarchiveVideoAsset(detail.asset.id, detail.asset._perm.rowVersion!);
+                  toast.success("Video unarchived.");
+                } catch (error) {
+                  toast.error(errorCopy(error));
+                }
+                await refresh();
+              }}
+            >
+              <ArchiveRestoreIcon aria-hidden="true" className="size-3.5" />
+              Unarchive
+            </ActionButton>
+          ) : (
+            <ActionButton
+              action="archive"
+              perm={detail.asset._perm}
+              variant="secondary"
+              size="sm"
+              confirmLabel="Confirm archive"
+              onPress={async () => {
+                try {
+                  await api.archiveVideoAsset(detail.asset.id, detail.asset._perm.rowVersion!);
+                  toast.success("Video archived.");
+                } catch (error) {
+                  toast.error(errorCopy(error));
+                }
+                await refresh();
+              }}
+            >
+              <ArchiveIcon aria-hidden="true" className="size-3.5" />
+              Archive
+            </ActionButton>
+          )}
         </ReviewHeader>
         <ReviewSurface
           src={`${apiBase}/api/v1/workspace/videos/versions/${encodeURIComponent(detail.version.id)}/hls/master.m3u8`}

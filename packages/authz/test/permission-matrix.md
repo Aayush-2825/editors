@@ -341,6 +341,16 @@ PM or owner, from anything not yet archived.
 | task delivered | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
 | task archived | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
 
+### unarchive
+
+PM or owner, only an archived deliverable.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| deliverable archived | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| deliverable active | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| deliverable archived, read_only | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+
 ### delete_deliverable
 
 PM, owner, or the creator, while it is not approved or delivered and has no review request or ledger row. Otherwise archive.

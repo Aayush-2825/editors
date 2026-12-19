@@ -86,6 +86,9 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
       if (target.ref.kind === "task") return taskCommand(actor, target, "archive");
       if (!isManager(actor)) return deny("role");
       return target.deliverable?.isArchived ? deny("state") : ALLOW;
+    case "unarchive":
+      if (!isManager(actor)) return deny("role");
+      return target.deliverable?.isArchived ? ALLOW : deny("state");
     case "delete_deliverable":
       return deleteDeliverable(actor, target);
     case "set_payable_editor":

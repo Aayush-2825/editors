@@ -1307,6 +1307,15 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
+  unarchiveVideoAsset: (assetId: string, expectedRowVersion: number, slug?: string | null) =>
+    apiRequest<{ asset: VideoAssetRow }>(
+      `/api/v1/workspace/videos/assets/${encodeURIComponent(assetId)}/unarchive`,
+      {
+        method: "POST",
+        body: JSON.stringify({ expectedRowVersion }),
+        workspaceSlug: slug,
+      },
+    ),
   deleteVideoAsset: (assetId: string, slug?: string | null) =>
     apiRequest<{ deleted: boolean; assetId: string }>(
       `/api/v1/workspace/videos/assets/${encodeURIComponent(assetId)}`,

@@ -160,6 +160,10 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     url: "/videos/assets/asset-a/archive",
     payload: { expectedRowVersion: 0 },
   },
+  [`POST ${WORKSPACE}/videos/assets/:assetId/unarchive`]: {
+    url: "/videos/assets/asset-a/unarchive",
+    payload: { expectedRowVersion: 0 },
+  },
   [`DELETE ${VERSION}`]: { url: "/videos/versions/version-a" },
   // Routes that grant access.
   [`POST ${WORKSPACE}/projects/:projectId/claim`]: { url: "/projects/project-a/claim" },

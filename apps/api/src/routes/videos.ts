@@ -44,14 +44,14 @@ import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { createComment, refuseAnnotation, setCommentResolved } from "../commands/comments.js";
 import { reviews } from "../commands/reviews.js";
-import { archiveDeliverable, deleteDeliverable, deleteVersion } from "../commands/deliverables.js";
+import { deleteDeliverable, deleteVersion, setDeliverableArchived } from "../commands/deliverables.js";
 import { setPayableEditor } from "../commands/payable-editor.js";
 import { derivedKeyOrNull, ownObjectKeyOrNull, requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
 import { externalMedia } from "../lib/external-media.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { toAssetWire, toCommentWire, toVersionWire } from "../lib/media-wire.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
-import { requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
+import { assertAllowed, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 import {
   rewriteMasterPlaylist,
   rewriteVariantPlaylist,
@@ -402,6 +402,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             ...toAssetWire(row.asset, {
               isClientVisible: allVersions.some((v) => v.isClientVisible),
             }),
+            isArchived: row.asset.isArchived,
             _perm: perm("deliverable", row.asset.id, row.asset.rowVersion),
           },
           version: {
@@ -660,41 +661,48 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
       );
     }
 
-    app.post(
-      "/api/v1/workspace/videos/assets/:assetId/archive",
-      {
-        schema: {
-          params: z.object({ assetId: z.string().min(1) }),
-          body: z.object({ expectedRowVersion: z.number().int().min(0) }),
+    for (const [verb, archived] of [["archive", true], ["unarchive", false]] as const) {
+      app.post(
+        `/api/v1/workspace/videos/assets/:assetId/${verb}`,
+        {
+          schema: {
+            params: z.object({ assetId: z.string().min(1) }),
+            body: z.object({ expectedRowVersion: z.number().int().min(0) }),
+          },
         },
-      },
-      async (request) => {
-        const authz = await requireRequestAuthz(deps, request);
-        const { repo } = authz;
-        const id = request.params.assetId;
-        await authz.authorize({ kind: "deliverable", id }, "archive");
+        async (request) => {
+          const authz = await requireRequestAuthz(deps, request);
+          const { repo } = authz;
+          const id = request.params.assetId;
+          const policy = await authz.load({ deliverableIds: [id] });
+          const decision = authorize(policy, { kind: "deliverable", id }, verb);
+          // A video in the wrong state goes on to the command, which checks the
+          // caller's copy first and answers with the current row (§6.6).
+          if (!decision.allow && decision.reason !== "state") assertAllowed(decision);
 
-        const [shared] = await repo
-          .select({ id: versions.id })
-          .from(versions)
-          .where(and(eq(versions.deliverableId, id), eq(versions.isClientVisible, true), isNull(versions.deletedAt)))
-          .limit(1);
-        const wire = (row: typeof deliverables.$inferSelect) => ({
-          ...toAssetWire(row, { isClientVisible: Boolean(shared) }),
-          isArchived: row.isArchived,
-          rowVersion: row.rowVersion,
-        });
+          const [shared] = await repo
+            .select({ id: versions.id })
+            .from(versions)
+            .where(and(eq(versions.deliverableId, id), eq(versions.isClientVisible, true), isNull(versions.deletedAt)))
+            .limit(1);
+          const wire = (row: typeof deliverables.$inferSelect) => ({
+            ...toAssetWire(row, { isClientVisible: Boolean(shared) }),
+            isArchived: row.isArchived,
+            rowVersion: row.rowVersion,
+          });
 
-        const archived = await archiveDeliverable(repo, {
-          deliverableId: id,
-          expectedRowVersion: request.body.expectedRowVersion,
-          project: wire,
-          notFound: () => new ApiHttpError(404, "ASSET_NOT_FOUND", "Asset not found."),
-          audit: auditSource(request, authz),
-        });
-        return { asset: wire(archived) };
-      },
-    );
+          const updated = await setDeliverableArchived(repo, {
+            deliverableId: id,
+            archived,
+            expectedRowVersion: request.body.expectedRowVersion,
+            project: wire,
+            notFound: () => new ApiHttpError(404, "ASSET_NOT_FOUND", "Asset not found."),
+            audit: auditSource(request, authz),
+          });
+          return { asset: wire(updated) };
+        },
+      );
+    }
 
     // D6 (A8): who the deliverable's earning goes to. Owner or PM.
     app.put(
@@ -730,15 +738,13 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const id = request.params.assetId;
         await authz.authorize({ kind: "deliverable", id }, "delete_deliverable");
 
-        const [asset] = await repo.select().from(deliverables).where(eq(deliverables.id, id)).limit(1);
-        if (!asset) {
-          throw new ApiHttpError(404, "ASSET_NOT_FOUND", "Asset not found.");
-        }
-        const versionRows = await repo.select().from(versions).where(eq(versions.deliverableId, id));
-
-        await deleteDeliverable(repo, { deliverable: asset, audit: auditSource(request, authz) });
+        const removed = await deleteDeliverable(repo, {
+          deliverableId: id,
+          notFound: () => new ApiHttpError(404, "ASSET_NOT_FOUND", "Asset not found."),
+          audit: auditSource(request, authz),
+        });
         // Only once the rows are gone: a refused delete must keep its files.
-        await deleteStoredFiles(versionRows);
+        await deleteStoredFiles(removed);
 
         return { deleted: true, assetId: id };
       },

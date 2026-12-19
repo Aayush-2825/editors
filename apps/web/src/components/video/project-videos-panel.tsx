@@ -51,6 +51,7 @@ import {
   type VideoAssetRow,
 } from "@/lib/api-client";
 import { DuplicateDialog, type PendingDuplicate } from "@/components/video/duplicate-dialog";
+import { ActionButton } from "@/components/ui/action-button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { VersionStack } from "@/components/ui/version-stack";
 import { errorCopy } from "@/lib/reason-copy";
@@ -107,6 +108,8 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
   const [confirmArchiveAssetId, setConfirmArchiveAssetId] = React.useState<string | null>(null);
   const [archivingId, setArchivingId] = React.useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  /** The "Archived" filter; off, archived videos are left out of every view. */
+  const [showArchived, setShowArchived] = React.useState(false);
 
   const canUploadEdit = projectActions.includes("upload");
   const canCreateFolder = projectActions.includes("create_folder");
@@ -309,6 +312,18 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
     }
   };
 
+  const handleUnarchiveAsset = async (asset: VideoAssetRow) => {
+    const rowVersion = asset._perm?.rowVersion;
+    if (rowVersion === undefined) return;
+    try {
+      await api.unarchiveVideoAsset(asset.id, rowVersion);
+      toast.success(`Unarchived "${asset.title}".`);
+    } catch (err) {
+      toast.error(errorCopy(err));
+    }
+    await loadData();
+  };
+
   const handleDeleteAsset = async (asset: VideoAssetRow) => {
     setDeletingId(asset.id);
     try {
@@ -432,13 +447,16 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
     return Array.from(names).sort();
   }, [assets, folders]);
 
+  const liveAssets = React.useMemo(() => assets.filter((a) => !a.isArchived), [assets]);
+  const archivedCount = assets.length - liveAssets.length;
   const filteredAssets = React.useMemo(() => {
-    if (activeFolder === "all") return assets;
+    if (showArchived) return assets.filter((a) => a.isArchived);
+    if (activeFolder === "all") return liveAssets;
     if (activeFolder === "unfiled") {
-      return assets.filter((a) => !a.folderName);
+      return liveAssets.filter((a) => !a.folderName);
     }
-    return assets.filter((a) => a.folderName === activeFolder);
-  }, [activeFolder, assets]);
+    return liveAssets.filter((a) => a.folderName === activeFolder);
+  }, [activeFolder, assets, liveAssets, showArchived]);
 
   return (
     <div className="space-y-5">
@@ -448,23 +466,29 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
           <Button
             type="button"
             size="sm"
-            variant={activeFolder === "all" ? "secondary" : "ghost"}
-            onClick={() => setActiveFolder("all")}
+            variant={!showArchived && activeFolder === "all" ? "secondary" : "ghost"}
+            onClick={() => {
+              setShowArchived(false);
+              setActiveFolder("all");
+            }}
             className="gap-1.5"
           >
             All cuts
-            <CountNumeral value={assets.length} className="text-xs" />
+            <CountNumeral value={liveAssets.length} className="text-xs" />
           </Button>
           {folderNames.map((name) => {
             const folderRow = folders.find((f) => f.name === name);
-            const count = assets.filter((a) => a.folderName === name).length;
+            const count = liveAssets.filter((a) => a.folderName === name).length;
             return (
               <div key={name} className="inline-flex items-center">
                 <Button
                   type="button"
                   size="sm"
-                  variant={activeFolder === name ? "secondary" : "ghost"}
-                  onClick={() => setActiveFolder(name)}
+                  variant={!showArchived && activeFolder === name ? "secondary" : "ghost"}
+                  onClick={() => {
+                    setShowArchived(false);
+                    setActiveFolder(name);
+                  }}
                   className="gap-1.5"
                 >
                   <FolderIcon className="size-3.5" />
@@ -486,10 +510,24 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
               </div>
             );
           })}
+          {archivedCount > 0 || showArchived ? (
+            <Button
+              type="button"
+              size="sm"
+              variant={showArchived ? "secondary" : "ghost"}
+              aria-pressed={showArchived}
+              onClick={() => setShowArchived(true)}
+              className="gap-1.5"
+            >
+              <ArchiveIcon className="size-3.5" />
+              Archived
+              <CountNumeral value={archivedCount} className="text-xs" />
+            </Button>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {filteredAssets.some((a) => a.versions[0]?._perm?.actions.includes("download")) ? (
+          {!showArchived && filteredAssets.some((a) => a.versions[0]?._perm?.actions.includes("download")) ? (
             <Button
               type="button"
               size="sm"
@@ -509,6 +547,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
           ) : null}
 
           {canShareFolder &&
+          !showArchived &&
           activeFolder !== "all" &&
           activeFolder !== "unfiled" ? (
             <Button
@@ -780,8 +819,17 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
                     </Button>
                   ) : null}
 
-                  {/* No unarchive yet, so the click is confirmed like a delete. */}
-                  {canArchiveAsset ? (
+                  {asset.isArchived ? (
+                    <ActionButton
+                      action="unarchive"
+                      perm={asset._perm}
+                      variant="secondary"
+                      size="sm"
+                      onPress={() => handleUnarchiveAsset(asset)}
+                    >
+                      Unarchive
+                    </ActionButton>
+                  ) : canArchiveAsset ? (
                     confirmArchiveAssetId === asset.id ? (
                       <div className="flex items-center gap-1.5">
                         <Button

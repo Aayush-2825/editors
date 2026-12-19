@@ -1,6 +1,6 @@
 /** Deliverable rows show versions and review status; the queue skips archived videos. */
 import * as React from "react";
-import { cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ReviewQueuePage from "@/app/review/page";
 import { ProjectVideosPanel } from "@/components/video/project-videos-panel";
@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   listProjects: vi.fn(),
   listProjectVideos: vi.fn(),
   listProjectFolders: vi.fn(),
+  unarchiveVideoAsset: vi.fn(),
 }));
 
 vi.mock("@/lib/api-client", async (importOriginal) => {
@@ -40,7 +41,7 @@ const asset = (id: string, title: string, isArchived: boolean) => ({
   assetKind: "edit",
   folderName: null,
   versions: [version(2, "changes_requested"), version(1, "superseded")],
-  _perm: { actions: ["view"] },
+  _perm: isArchived ? { actions: ["view", "unarchive"], rowVersion: 3 } : { actions: ["view"], rowVersion: 1 },
 });
 
 beforeEach(() => {
@@ -64,6 +65,23 @@ describe("deliverable rows", () => {
     expect(within(row).getByRole("list", { name: "Versions" }).textContent).toMatch(/v2.*v1.*Superseded/);
     const badge = within(row).getByText("Changes requested");
     expect(badge.getAttribute("data-status")).toBe("urgent");
+  });
+});
+
+describe("archived filter", () => {
+  it("keeps archived videos out of the list until asked, and unarchives from there", async () => {
+    mocks.unarchiveVideoAsset.mockResolvedValue({ asset: {} });
+    renderWithTooltips(<ProjectVideosPanel projectId="p1" />);
+    await screen.findByText("Live cut");
+    expect(screen.queryByText("Old cut")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Archived/ }));
+    const row = screen.getByText("Old cut").closest("[data-deliverable]") as HTMLElement;
+    expect(screen.queryByText("Live cut")).toBeNull();
+    await act(async () => {
+      fireEvent.click(within(row).getByRole("button", { name: "Unarchive" }));
+    });
+    expect(mocks.unarchiveVideoAsset).toHaveBeenCalledWith("d2", 3);
   });
 });
 

@@ -7,7 +7,7 @@ import { lockTask, recomputeTask, SYSTEM_SOURCE, syncDeliverableStatus } from "@
 import { and, auditLogs, deliverables, desc, eq, generateId, reviewRequests, versions, workspaceMembers, type ScopedRepository } from "@repo/db";
 import { ApiHttpError, isForeignKeyViolation, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
 import { AuthzDeniedError } from "../middleware/authz.js";
-import { versioned, type AuditSource } from "./support.js";
+import { assertFresh, versioned, type AuditSource } from "./support.js";
 
 /**
  * Review requests and ledger rows are permanent (Invariant 14, `NO ACTION`
@@ -39,10 +39,37 @@ async function record(
   });
 }
 
-export async function archiveDeliverable(
+/**
+ * The §6.6 locks on one deliverable: deliverable → open requests → versions →
+ * task, each `FOR UPDATE`. Everything a command decides from is what it reads
+ * here: the caller's copies may be older than a version that became ready, or an
+ * approval, that committed while this waited. Null when the deliverable is gone.
+ */
+async function lockDeliverable(tx: ScopedRepository, id: string) {
+  const [deliverable] = await tx.select().from(deliverables).where(eq(deliverables.id, id)).limit(1).for("update");
+  if (!deliverable || deliverable.deletedAt !== null) return null;
+  await tx
+    .select({ id: reviewRequests.id })
+    .from(reviewRequests)
+    .where(and(eq(reviewRequests.deliverableId, id), eq(reviewRequests.status, "open")))
+    .orderBy(reviewRequests.id)
+    .for("update");
+  const versionRows = await tx
+    .select()
+    .from(versions)
+    .where(eq(versions.deliverableId, id))
+    .orderBy(versions.id)
+    .for("update");
+  if (deliverable.taskId) await lockTask(tx, deliverable.taskId);
+  return { deliverable, versions: versionRows };
+}
+
+/** Archive and unarchive: one command, so both lock, version, recompute and audit alike. */
+export async function setDeliverableArchived(
   repo: ScopedRepository,
   input: {
     deliverableId: string;
+    archived: boolean;
     expectedRowVersion: number;
     /** The current row as the caller may see it, for `STALE_RESOURCE`. */
     project: (row: Deliverable) => unknown;
@@ -50,16 +77,32 @@ export async function archiveDeliverable(
     audit: AuditSource;
   },
 ): Promise<Deliverable> {
+  const { deliverableId, archived, expectedRowVersion } = input;
   return repo.transaction(async (tx) => {
+    const found = await lockDeliverable(tx, deliverableId);
+    if (!found) throw input.notFound();
+    // §6.6: a stale copy is told so before its transition is judged.
+    assertFresh("deliverable", found.deliverable, expectedRowVersion, input.project);
+    if (found.deliverable.isArchived === archived) {
+      throw new ApiHttpError(
+        409,
+        "INVALID_TRANSITION",
+        archived ? "This video is already archived." : "This video is not archived.",
+      );
+    }
     const updated = await versioned("deliverable", input.project, input.notFound, () =>
       tx.updateVersioned(deliverables, {
-        id: input.deliverableId,
-        expectedRowVersion: input.expectedRowVersion,
-        set: { isArchived: true, updatedAt: new Date() },
+        id: deliverableId,
+        expectedRowVersion,
+        set: { isArchived: archived, updatedAt: new Date() },
       }),
     );
+    // §4.3: a task counts only the videos that are not archived.
+    if (updated.taskId) {
+      await recomputeTask(tx, updated.taskId, SYSTEM_SOURCE(archived ? "deliverable_archived" : "deliverable_unarchived"));
+    }
     await record(tx, input.audit, {
-      action: "video.asset_archived",
+      action: archived ? "video.asset_archived" : "video.asset_unarchived",
       targetType: "video_asset",
       targetId: updated.id,
       metadata: { projectId: updated.projectId, title: updated.name },
@@ -68,29 +111,36 @@ export async function archiveDeliverable(
   });
 }
 
+/** Returns the versions that went with the deliverable, whose files the caller removes. */
 export async function deleteDeliverable(
   repo: ScopedRepository,
-  input: { deliverable: Deliverable; audit: AuditSource },
-): Promise<void> {
-  const { deliverable, audit } = input;
-  await repo
+  input: { deliverableId: string; notFound: () => Error; audit: AuditSource },
+): Promise<Version[]> {
+  return repo
     .transaction(async (tx) => {
+      const found = await lockDeliverable(tx, input.deliverableId);
+      if (!found) throw input.notFound();
+      const { deliverable } = found;
+      // Approved and delivered work is archived, never deleted (§5.6); review and
+      // ledger history are held off by their foreign keys.
+      if (deliverable.status === "approved" || deliverable.deliveredAt !== null) {
+        throw new AuthzDeniedError(deny("state"));
+      }
       await tx.delete(deliverables).where(eq(deliverables.id, deliverable.id));
-      await record(tx, audit, {
+      await record(tx, input.audit, {
         action: "video.asset_deleted",
         targetType: "video_asset",
         targetId: deliverable.id,
         metadata: { projectId: deliverable.projectId, title: deliverable.name },
       });
+      return found.versions;
     })
     .catch(refuseHistoryDelete);
 }
 
 /**
  * Removing the only version removes its deliverable too; `assertLast` authorizes that.
- * Locks in the §6.6 order (deliverable → open requests → versions → task) and decides
- * from what it reads under those locks: the caller's copies may be older than a version
- * that became ready, or a deliverable that was deleted, while this waited.
+ * Decides from what it reads under the §6.6 locks.
  */
 export async function deleteVersion(
   repo: ScopedRepository,
@@ -100,28 +150,10 @@ export async function deleteVersion(
   const gone = () => new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
   return repo
     .transaction(async (tx) => {
-      const [deliverable] = await tx
-        .select()
-        .from(deliverables)
-        .where(eq(deliverables.id, input.deliverable.id))
-        .limit(1)
-        .for("update");
-      if (!deliverable || deliverable.deletedAt !== null) throw gone();
-      await tx
-        .select({ id: reviewRequests.id })
-        .from(reviewRequests)
-        .where(and(eq(reviewRequests.deliverableId, deliverable.id), eq(reviewRequests.status, "open")))
-        .orderBy(reviewRequests.id)
-        .for("update");
-      const siblings = await tx
-        .select({ id: versions.id })
-        .from(versions)
-        .where(eq(versions.deliverableId, deliverable.id))
-        .orderBy(versions.id)
-        .for("update");
-      if (!siblings.some((row) => row.id === version.id)) throw gone();
-      if (deliverable.taskId) await lockTask(tx, deliverable.taskId);
-      const assetDeleted = siblings.length <= 1;
+      const found = await lockDeliverable(tx, input.deliverable.id);
+      if (!found || !found.versions.some((row) => row.id === version.id)) throw gone();
+      const { deliverable } = found;
+      const assetDeleted = found.versions.length <= 1;
 
       if (assetDeleted) {
         input.assertLast();
