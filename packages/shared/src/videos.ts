@@ -154,19 +154,15 @@ export const assignProjectMemberSchema = z.strictObject({
   assigned: z.boolean(),
 });
 
+/** A comment is pinned to a source frame (§9.2); `null` is a general note. */
 export const createVideoCommentSchema = z.object({
-  timestampMs: z.number().int().min(0),
-  frameNumber: z.number().int().min(0).default(0),
+  frame: z.number().int().min(0).max(2_147_483_647).nullable(),
   body: z.string().trim().min(1).max(4000),
   parentId: z.string().trim().min(1).nullable().optional(),
   // No default: the comment command sets the audience (D9).
   visibility: commentVisibilitySchema.optional(),
-  annotation: z
-    .object({
-      aspectRatio: z.string().trim().min(1).max(20).default("16:9"),
-      elements: z.array(normalizedAnnotationElementSchema).min(1),
-    })
-    .optional(),
+  // Drawing is not accepted; declared only so the route can refuse it with 422.
+  annotation: z.unknown().optional(),
 });
 
 export const createShareLinkSchema = z.object({

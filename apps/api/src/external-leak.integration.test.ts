@@ -197,8 +197,7 @@ describe("client responses", () => {
   it("comment", async () => {
     const response = await asClient("POST", "/videos/versions/version-a/comments", {
       body: "Love the opening",
-      timestampMs: 0,
-      frameNumber: 0,
+      frame: 0,
       visibility: "internal",
     });
     expectClean(response, 201);
@@ -220,7 +219,7 @@ describe("guest responses", () => {
     const posted = await app.inject({
       method: "POST",
       url: `${share}/versions/version-a/comments`,
-      payload: { body: "anonymous", timestampMs: 0, frameNumber: 0 },
+      payload: { body: "anonymous", frame: 0 },
     });
     expect(posted.statusCode).toBe(401);
   });
@@ -238,7 +237,7 @@ describe("guest responses", () => {
       method: "POST",
       url: `${share}/versions/version-a/comments`,
       headers,
-      payload: { body: "Trim the end", timestampMs: 0, frameNumber: 0 },
+      payload: { body: "Trim the end", frame: 0 },
     });
     expectClean(posted, 201);
     const page = await app.inject({ method: "GET", url: share, headers });

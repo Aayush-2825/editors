@@ -161,11 +161,10 @@ export async function seedReviewHistory(repo: ScopedRepository, input: SeedRevie
       parentId?: string,
     ) => {
       const { comment } = await createComment(tx, {
-        version: { id: versionId, workspaceId, fpsNum: input.fps, fpsDen: 1 },
+        version: { id: versionId, workspaceId },
         author,
         body: note.text,
-        timestampMs: note.atMs,
-        frameNumber: Math.round((note.atMs * input.fps) / 1000),
+        frame: Math.round((note.atMs * input.fps) / 1000),
         parentId,
       });
       await tx

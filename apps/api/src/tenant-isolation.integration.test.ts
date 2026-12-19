@@ -50,14 +50,14 @@ describe("cross-tenant access", () => {
     ["GET", "/projects/project-b/videos"],
     ["GET", "/videos/versions/version-b"],
     ["GET", "/videos/versions/version-b/comments"],
-    ["POST", "/videos/versions/version-b/comments", { body: "Taken", timestampMs: 0, frameNumber: 0 }],
+    ["POST", "/videos/versions/version-b/comments", { body: "Taken", frame: 0 }],
     ["PATCH", "/videos/versions/version-b/visibility", { isClientVisible: false }],
     ["DELETE", "/videos/assets/asset-b"],
     ["DELETE", "/videos/versions/version-b"],
     [
       "POST",
       "/videos/versions/version-a/comments",
-      { body: "Taken", timestampMs: 0, frameNumber: 0, parentId: "comment-b-client" },
+      { body: "Taken", frame: 0, parentId: "comment-b-client" },
     ],
     ["POST", "/share-links", { scope: "video", mode: "review", assetId: "asset-b" }],
     ["POST", "/share-links", { scope: "folder", mode: "review", projectId: "project-b" }],
@@ -160,7 +160,7 @@ describe("cross-tenant access", () => {
 });
 
 describe("references to things that are gone or hidden", () => {
-  const comment = { body: "Trim the intro", timestampMs: 0, frameNumber: 0 };
+  const comment = { body: "Trim the intro", frame: 0 };
 
   it("lets a guest reply to a client comment but not to an internal or foreign one", async () => {
     const guest = await app.inject({

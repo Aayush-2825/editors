@@ -11,7 +11,7 @@ import {
   toast,
 } from "@repo/ui";
 import { VideoReviewPlayer } from "@/components/video/video-review-player";
-import { toPlayerAnnotations, toPlayerComments, toPlayerVersion } from "@/lib/external-review";
+import { toPlayerComments, toPlayerVersion } from "@/lib/external-review";
 import {
   api,
   ApiClientError,
@@ -217,11 +217,9 @@ export default function PublicShareReviewPage() {
             <VideoReviewPlayer
               title={activeDeliverable.name}
               hlsMasterUrl={`${apiBase}/api/v1/share/${encodeURIComponent(token)}/hls/${encodeURIComponent(activeVersion.id)}/master.m3u8`}
-              posterUrl={activeVersion.posterUrl}
               version={toPlayerVersion(activeVersion)}
               versions={share.versions.filter((v) => v.deliverableId === activeDeliverable.id)}
               comments={toPlayerComments(activeComments, activeVersion)}
-              annotations={toPlayerAnnotations(activeComments, activeVersion)}
               openRequest={null}
               canComment={can.includes("comment")}
               canApprove={false}

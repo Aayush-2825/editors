@@ -84,12 +84,21 @@ const comment: ClientCommentRow = {
 };
 
 describe("player adapter", () => {
-  it("turns frames into milliseconds", () => {
-    expect(toPlayerVersion(version([])).durationMs).toBe(2000);
-    expect(toPlayerComments([comment], version([]))[0]).toMatchObject({
-      timestampMs: 1000,
+  it("passes the exact rate and the stored frame through", () => {
+    const ntsc = { ...version([]), fpsNum: 24000, fpsDen: 1001, durationFrames: 2000 };
+    expect(toPlayerVersion(ntsc)).toMatchObject({ fpsNum: 24000, fpsDen: 1001, durationFrames: 2000 });
+    expect(toPlayerComments([{ ...comment, frame: 1800 }], ntsc)[0]).toMatchObject({
+      frameNumber: 1800,
+      timestampMs: 75075,
       body: "Tighten the intro",
       authorDisplayName: "Gale",
+    });
+  });
+
+  it("keeps a general note without a frame", () => {
+    expect(toPlayerComments([{ ...comment, frame: null }], version([]))[0]).toMatchObject({
+      frameNumber: null,
+      timestampMs: null,
     });
   });
 });

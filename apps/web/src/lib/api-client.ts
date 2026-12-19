@@ -308,7 +308,11 @@ export interface VideoVersionRow {
   versionNumber: number;
   fileSizeBytes: number;
   durationMs: number | null;
+  /** Rounded, for lists only; the player counts frames with `fpsNum` / `fpsDen`. */
   fps: number | null;
+  fpsNum: number | null;
+  fpsDen: number | null;
+  durationFrames: number | null;
   width: number | null;
   height: number | null;
   transcodeStatus: VideoTranscodeStatus;
@@ -336,13 +340,22 @@ export interface VideoAssetRow {
   versions: VideoVersionRow[];
 }
 
+/** A comment is pinned to a source frame; `null` is a general note. */
+export interface CreateCommentBody {
+  frame: number | null;
+  body: string;
+  parentId?: string | null;
+  visibility?: CommentVisibility;
+}
+
 export interface VideoCommentRow {
   id: string;
   versionId: string;
   parentId: string | null;
   authorDisplayName: string;
-  timestampMs: number;
-  frameNumber: number;
+  /** Both null for a general note. */
+  timestampMs: number | null;
+  frameNumber: number | null;
   body: string;
   visibility: CommentVisibility;
   resolvedAt: string | null;
@@ -1153,20 +1166,10 @@ export const api = {
   },
   createVideoComment: (
     versionId: string,
-    input: {
-      timestampMs: number;
-      frameNumber: number;
-      body: string;
-      parentId?: string | null;
-      visibility?: CommentVisibility;
-      annotation?: {
-        aspectRatio: string;
-        elements: NormalizedAnnotationElement[];
-      };
-    },
+    input: CreateCommentBody,
     slug?: string | null,
   ) =>
-    apiRequest<{ comment: VideoCommentRow; annotation: VideoAnnotationRow | null }>(
+    apiRequest<{ comment: VideoCommentRow; annotation: null }>(
       `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/comments`,
       {
         method: "POST",
@@ -1340,15 +1343,7 @@ export const api = {
   postShareComment: (
     token: string,
     versionId: string,
-    input: {
-      timestampMs: number;
-      frameNumber: number;
-      body: string;
-      annotation?: {
-        aspectRatio: string;
-        elements: NormalizedAnnotationElement[];
-      };
-    },
+    input: CreateCommentBody,
   ) =>
     apiRequest<{ comment: ClientCommentRow; annotation: null }>(
       `/api/v1/share/${encodeURIComponent(token)}/versions/${encodeURIComponent(versionId)}/comments`,

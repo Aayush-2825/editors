@@ -15,6 +15,7 @@ import {
   sessions,
   shareLinks,
   users,
+  videoAnnotations,
   workspaceMembers,
   workspaces,
   purgeLedgerForTests,
@@ -309,8 +310,7 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       url: `/api/v1/workspace/videos/versions/${initBody.versionId}/comments`,
       headers: ownerHeaders,
       payload: {
-        timestampMs: 1200,
-        frameNumber: 28,
+        frame: 28,
         body: "Internal editor note",
         visibility: "internal",
       },
@@ -459,7 +459,7 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
         method: "POST",
         url: `/api/v1/share/${token}/versions/${initBody.versionId}/comments`,
         headers: { cookie: guestCookie },
-        payload: { timestampMs: 1000, visibility: "internal", ...payload },
+        payload: { frame: 24, visibility: "internal", ...payload },
       });
     const first = await guestComment({ body: "Tighten the intro" });
     expect(first.statusCode).toBe(201);
@@ -546,23 +546,31 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
     });
     expect(v2.res.statusCode).toBe(201);
 
-    // Post an internal comment WITH an Excalidraw annotation on v1
+    // Post an internal comment on v1, and give it a drawing from before Gate 1 (none can be created now).
     const internalCommentRes = await app.inject({
       method: "POST",
       url: `/api/v1/workspace/videos/versions/${v1.versionId}/comments`,
       headers: ownerHeaders,
       payload: {
-        timestampMs: 500,
-        frameNumber: 12,
+        frame: 12,
         body: "Secret internal note",
         visibility: "internal",
-        annotation: {
-          aspectRatio: "16:9",
-          elements: [{ id: "el-int", type: "rectangle", x: 0.1, y: 0.1 }],
-        },
       },
     });
     expect(internalCommentRes.statusCode).toBe(201);
+    const drawnOn = (internalCommentRes.json() as { comment: { id: string; workspaceId: string; authorUserId: string } })
+      .comment;
+    await dbHandle.db.insert(videoAnnotations).values({
+      id: generateId(),
+      workspaceId: drawnOn.workspaceId,
+      versionId: v1.versionId,
+      commentId: drawnOn.id,
+      authorUserId: drawnOn.authorUserId,
+      timestampMs: 500,
+      frameNumber: 12,
+      aspectRatio: "16:9",
+      elements: [{ id: "el-int", type: "rectangle", x: 0.1, y: 0.1 }],
+    });
 
     // 1. client_reviewer cannot create or list share links
     const createShareRes = await app.inject({
@@ -605,8 +613,7 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       url: `/api/v1/workspace/videos/versions/${v1.versionId}/comments`,
       headers: reviewerHeaders,
       payload: {
-        timestampMs: 900,
-        frameNumber: 22,
+        frame: 22,
         body: "Client comment attempt as internal",
         visibility: "internal",
       },

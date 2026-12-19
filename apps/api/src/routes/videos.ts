@@ -39,7 +39,7 @@ import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
-import { createComment } from "../commands/comments.js";
+import { createComment, refuseAnnotation } from "../commands/comments.js";
 import { reviews } from "../commands/reviews.js";
 import { archiveDeliverable, deleteDeliverable, deleteVersion } from "../commands/deliverables.js";
 import { setPayableEditor } from "../commands/payable-editor.js";
@@ -562,9 +562,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const { repo, actor } = authz;
         const ref = { kind: "version", id: request.params.versionId } as const;
         const policy = await authz.authorize(ref, "comment");
+        refuseAnnotation(request.body);
         const row = await versionRow(repo, ref.id);
         const userId = actorUserId(actor)!;
-        const { comment, annotation } = await createComment(repo, {
+        const { comment } = await createComment(repo, {
           version: row.version,
           author:
             actor.kind === "client"
@@ -575,11 +576,9 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
                   mayChooseAudience: authorize(policy, ref, "comment_client").allow,
                 },
           body: request.body.body,
-          timestampMs: request.body.timestampMs,
-          frameNumber: request.body.frameNumber,
+          frame: request.body.frame,
           parentId: request.body.parentId,
           requestedAudience: request.body.visibility,
-          annotation: request.body.annotation,
         });
         const commentId = comment.id;
         const [author] = await repo
@@ -632,7 +631,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         }
         return reply
           .status(201)
-          .send({ comment: toCommentWire(comment, row.version), annotation });
+          .send({ comment: toCommentWire(comment, row.version), annotation: null });
       },
     );
 

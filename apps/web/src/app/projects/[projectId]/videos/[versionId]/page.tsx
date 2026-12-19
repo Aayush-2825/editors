@@ -104,11 +104,9 @@ export default function VideoReviewPage() {
           <VideoReviewPlayer
             title={detail.asset.title}
             hlsMasterUrl={`${apiBase}/api/v1/workspace/videos/versions/${encodeURIComponent(detail.version.id)}/hls/master.m3u8`}
-            posterUrl={detail.posterUrl}
             version={detail.version}
             versions={detail.versions}
             comments={detail.comments}
-            annotations={detail.annotations}
             openRequest={detail.openRequest}
             canComment={can.includes("comment")}
             canToggleVisibility={can.includes("set_client_visible")}

@@ -147,8 +147,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`GET ${WORKSPACE}/videos/versions/:versionId/sprites.vtt`]: undefined,
   [`POST ${WORKSPACE}/videos/versions/:versionId/comments`]: {
     body: "Taken",
-    timestampMs: 0,
-    frameNumber: 0,
+    frame: 0,
   },
   [`DELETE ${WORKSPACE}/videos/assets/:assetId`]: undefined,
   [`DELETE ${WORKSPACE}/videos/versions/:versionId`]: undefined,
@@ -297,7 +296,7 @@ describe("allowlisted routes", () => {
     const attempts: [InjectOptions["method"], string, object?][] = [
       ["GET", `${base}/hls/version-b/master.m3u8`],
       ["GET", `${base}/hls/version-b/720p.m3u8`],
-      ["POST", `${base}/versions/version-b/comments`, { body: "x", timestampMs: 0, frameNumber: 0 }],
+      ["POST", `${base}/versions/version-b/comments`, { body: "x", frame: 0 }],
       ["GET", `${base}/versions/version-b/download`],
     ];
     for (const [method, url, payload] of attempts) {

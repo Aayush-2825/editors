@@ -1,24 +1,18 @@
 "use client";
 
 import * as React from "react";
-import dynamic from "next/dynamic";
 import Hls from "hls.js";
 import {
   CheckCircle2Icon,
   DownloadIcon,
   MessageSquareIcon,
   PauseIcon,
-  PencilIcon,
   PlayIcon,
   Share2Icon,
   SkipBackIcon,
   SkipForwardIcon,
 } from "lucide-react";
-import {
-  formatTimecodeMs,
-  type CommentVisibility,
-  type NormalizedAnnotationElement,
-} from "@repo/shared";
+import { formatFrameTimecode, type CommentVisibility } from "@repo/shared";
 import {
   Button,
   Dialog,
@@ -36,34 +30,23 @@ import {
   SelectValue,
   toast,
 } from "@repo/ui";
+import { useFrameClock } from "@/components/review/use-frame-clock";
 import type {
-  VideoAnnotationRow,
+  CreateCommentBody,
   OpenReviewRequest,
   VideoCommentRow,
   VideoVersionRow,
 } from "@/lib/api-client";
 
-const LazyExcalidrawOverlay = dynamic(
-  () =>
-    import("@/components/video/excalidraw-overlay").then(
-      (mod) => mod.ExcalidrawOverlay,
-    ),
-  { ssr: false },
-);
-
-const EMPTY_ELEMENTS: NormalizedAnnotationElement[] = [];
-
 export interface VideoReviewPlayerProps {
   title: string;
   hlsMasterUrl: string;
-  posterUrl?: string | null;
   version: Pick<
     VideoVersionRow,
-    "id" | "versionNumber" | "fps" | "width" | "height" | "durationMs" | "transcodeStatus" | "isClientVisible"
+    "id" | "versionNumber" | "fpsNum" | "fpsDen" | "durationFrames" | "width" | "height" | "transcodeStatus" | "isClientVisible"
   >;
   versions?: Array<Pick<VideoVersionRow, "id" | "versionNumber">>;
   comments: VideoCommentRow[];
-  annotations: VideoAnnotationRow[];
   /** The open review request, for staff; clients and guests pass `null`. */
   openRequest: OpenReviewRequest | null;
   canComment?: boolean;
@@ -83,26 +66,15 @@ export interface VideoReviewPlayerProps {
     canApprove: boolean;
     canDownload: boolean;
   }) => Promise<string>;
-  onPostComment: (input: {
-    timestampMs: number;
-    frameNumber: number;
-    body: string;
-    visibility?: CommentVisibility;
-    annotation?: {
-      aspectRatio: string;
-      elements: NormalizedAnnotationElement[];
-    };
-  }) => Promise<void>;
+  onPostComment: (input: CreateCommentBody) => Promise<void>;
 }
 
 export function VideoReviewPlayer({
   title,
   hlsMasterUrl,
-  posterUrl,
   version,
   versions = [],
   comments,
-  annotations,
   openRequest,
   canComment = true,
   canApprove = true,
@@ -117,16 +89,7 @@ export function VideoReviewPlayer({
   onCreateShareLink,
   onPostComment,
 }: VideoReviewPlayerProps) {
-  const videoRef = React.useRef<HTMLVideoElement | null>(null);
-  const stageRef = React.useRef<HTMLDivElement | null>(null);
-
-  const [playing, setPlaying] = React.useState(false);
-  const [currentMs, setCurrentMs] = React.useState(0);
-  const [durationMs, setDurationMs] = React.useState(version.durationMs ?? 0);
-  const [drawMode, setDrawMode] = React.useState(false);
-  const draftElementsRef = React.useRef<NormalizedAnnotationElement[]>([]);
-  const [stageSize, setStageSize] = React.useState({ width: 960, height: 540 });
-
+  const [video, setVideo] = React.useState<HTMLVideoElement | null>(null);
   const [commentBody, setCommentBody] = React.useState("");
   const [commentVisibility, setCommentVisibility] =
     React.useState<CommentVisibility>("internal");
@@ -136,11 +99,20 @@ export function VideoReviewPlayer({
   const [sharePasscode, setSharePasscode] = React.useState("");
   const [shareUrl, setShareUrl] = React.useState<string | null>(null);
 
-  const fps = version.fps && version.fps > 0 ? version.fps : 24;
-  const currentFrame = Math.floor((currentMs / 1000) * fps);
+  const rate = React.useMemo(
+    () => (version.fpsNum && version.fpsDen ? { num: version.fpsNum, den: version.fpsDen } : null),
+    [version.fpsNum, version.fpsDen],
+  );
+  const clock = useFrameClock({
+    video,
+    rate,
+    durationFrames: version.durationFrames,
+    sourceKey: version.id,
+  });
+  const lastFrame = Math.max(0, (version.durationFrames ?? 1) - 1);
+  const timecode = (frame: number) => (rate ? formatFrameTimecode(frame, rate) : "--:--:--:--");
 
   React.useEffect(() => {
-    const video = videoRef.current;
     if (!video || version.transcodeStatus !== "ready") return;
 
     if (Hls.isSupported()) {
@@ -160,88 +132,19 @@ export function VideoReviewPlayer({
       video.src = hlsMasterUrl;
     }
     return undefined;
-  }, [hlsMasterUrl, version.transcodeStatus]);
-
-  React.useEffect(() => {
-    const el = stageRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect;
-      if (rect && rect.width > 0 && rect.height > 0) {
-        setStageSize({ width: rect.width, height: rect.height });
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const togglePlay = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    if (video.paused) {
-      setDrawMode(false);
-      void video.play();
-      setPlaying(true);
-    } else {
-      video.pause();
-      setPlaying(false);
-    }
-  };
-
-  const stepFrames = (delta: number) => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.pause();
-    setPlaying(false);
-    const nextSec = Math.max(0, video.currentTime + delta / fps);
-    video.currentTime = nextSec;
-    setCurrentMs(Math.round(nextSec * 1000));
-  };
-
-  const seekToMs = (ms: number) => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.pause();
-    setPlaying(false);
-    video.currentTime = ms / 1000;
-    setCurrentMs(ms);
-  };
-
-  const activeFrameAnnotations = React.useMemo(() => {
-    if (playing) return [];
-    const matching = annotations.filter(
-      (a) => Math.abs(a.timestampMs - currentMs) <= Math.ceil(1000 / fps),
-    );
-    return matching.flatMap((a) => a.elements);
-  }, [annotations, currentMs, fps, playing]);
+  }, [video, hlsMasterUrl, version.transcodeStatus]);
 
   const handleSubmitComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!commentBody.trim() || submittingComment) return;
     setSubmittingComment(true);
     try {
-      const aspectRatio =
-        version.width && version.height
-          ? `${version.width}:${version.height}`
-          : "16:9";
-      const currentDraft = draftElementsRef.current;
       await onPostComment({
-        timestampMs: currentMs,
-        frameNumber: currentFrame,
+        frame: clock.frame,
         body: commentBody.trim(),
         visibility: canChooseVisibility ? commentVisibility : "client",
-        ...(currentDraft.length > 0
-          ? {
-              annotation: {
-                aspectRatio,
-                elements: currentDraft,
-              },
-            }
-          : {}),
       });
       setCommentBody("");
-      draftElementsRef.current = [];
-      setDrawMode(false);
       toast.success("Note added.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not post note.");
@@ -268,13 +171,6 @@ export function VideoReviewPlayer({
       );
     }
   };
-
-  const handleDraftElementsChange = React.useCallback(
-    (elements: NormalizedAnnotationElement[]) => {
-      draftElementsRef.current = elements;
-    },
-    [],
-  );
 
   return (
     <div className="grid gap-6 lg:grid-cols-12">
@@ -350,24 +246,13 @@ export function VideoReviewPlayer({
           </div>
         </div>
 
-        <div
-          ref={stageRef}
-          className="relative aspect-video w-full overflow-hidden rounded-md border border-border bg-black"
-        >
+        <div className="relative aspect-video w-full overflow-hidden rounded-md border border-border bg-black">
           {version.transcodeStatus === "ready" ? (
+            // No poster: the first presented frame calibrates the clock.
             <video
-              ref={videoRef}
-              poster={posterUrl ?? undefined}
+              ref={setVideo}
+              preload="auto"
               playsInline
-              onTimeUpdate={(e) => {
-                setCurrentMs(Math.round(e.currentTarget.currentTime * 1000));
-              }}
-              onLoadedMetadata={(e) => {
-                if (Number.isFinite(e.currentTarget.duration)) {
-                  setDurationMs(Math.round(e.currentTarget.duration * 1000));
-                }
-              }}
-              onEnded={() => setPlaying(false)}
               className="size-full object-contain"
             />
           ) : (
@@ -375,19 +260,6 @@ export function VideoReviewPlayer({
               Preview status: {version.transcodeStatus}
             </div>
           )}
-
-          {drawMode || (!playing && activeFrameAnnotations.length > 0) ? (
-            <LazyExcalidrawOverlay
-              key={drawMode ? "draw" : `view-${currentMs}`}
-              width={stageSize.width}
-              height={stageSize.height}
-              readOnly={!drawMode}
-              initialNormalizedElements={
-                drawMode ? EMPTY_ELEMENTS : activeFrameAnnotations
-              }
-              onElementsChange={drawMode ? handleDraftElementsChange : undefined}
-            />
-          ) : null}
         </div>
 
         {/* Transport & Timeline */}
@@ -396,9 +268,9 @@ export function VideoReviewPlayer({
             <input
               type="range"
               min={0}
-              max={Math.max(1000, durationMs)}
-              value={Math.min(currentMs, Math.max(1000, durationMs))}
-              onChange={(e) => seekToMs(Number(e.target.value))}
+              max={lastFrame}
+              value={Math.min(clock.frame, lastFrame)}
+              onChange={(e) => clock.seekToFrame(Number(e.target.value))}
               aria-label="Timeline scrub"
               className="h-1.5 w-full cursor-pointer accent-accent-bg"
             />
@@ -410,7 +282,7 @@ export function VideoReviewPlayer({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                onClick={() => stepFrames(-1)}
+                onClick={() => clock.seekToFrame(clock.frame - 1)}
                 aria-label="Previous frame"
               >
                 <SkipBackIcon className="size-4" />
@@ -419,10 +291,10 @@ export function VideoReviewPlayer({
                 type="button"
                 variant="secondary"
                 size="icon-sm"
-                onClick={togglePlay}
-                aria-label={playing ? "Pause" : "Play"}
+                onClick={clock.togglePlay}
+                aria-label={clock.playing ? "Pause" : "Play"}
               >
-                {playing ? (
+                {clock.playing ? (
                   <PauseIcon className="size-4" />
                 ) : (
                   <PlayIcon className="size-4" />
@@ -432,39 +304,19 @@ export function VideoReviewPlayer({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                onClick={() => stepFrames(1)}
+                onClick={() => clock.seekToFrame(clock.frame + 1)}
                 aria-label="Next frame"
               >
                 <SkipForwardIcon className="size-4" />
               </Button>
               <span className="ml-2 font-mono text-xs tabular-nums text-foreground">
-                {formatTimecodeMs(currentMs, fps)}
+                {timecode(clock.frame)}
               </span>
               <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                / {formatTimecodeMs(durationMs, fps)}
+                / {timecode(version.durationFrames ?? 0)}
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
-              {canComment && !isPresentationMode ? (
-                <Button
-                  type="button"
-                  variant={drawMode ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => {
-                    const video = videoRef.current;
-                    if (video && !video.paused) {
-                      video.pause();
-                      setPlaying(false);
-                    }
-                    setDrawMode((prev) => !prev);
-                  }}
-                >
-                  <PencilIcon className="size-3.5" />
-                  {drawMode ? "Finish sketch" : "Annotate frame"}
-                </Button>
-              ) : null}
-            </div>
           </div>
         </div>
       </div>
@@ -507,14 +359,16 @@ export function VideoReviewPlayer({
           <div className="mt-3 flex-1 space-y-2.5 overflow-y-auto max-h-96">
             {comments.length === 0 ? (
               <p className="py-6 text-center text-xs text-muted-foreground">
-                Pause on any frame to leave a timestamped note or sketch.
+                Pause on any frame to leave a timestamped note.
               </p>
             ) : (
               comments.map((comment) => (
                 <button
                   key={comment.id}
                   type="button"
-                  onClick={() => seekToMs(comment.timestampMs)}
+                  onClick={() => {
+                    if (comment.frameNumber !== null) clock.seekToFrame(comment.frameNumber);
+                  }}
                   className="w-full rounded border border-border bg-background p-3 text-left transition-colors hover:bg-accent/50"
                 >
                   <div className="flex items-center justify-between text-xs">
@@ -522,7 +376,7 @@ export function VideoReviewPlayer({
                       {comment.authorDisplayName}
                     </span>
                     <span className="font-mono tabular-nums text-fg-secondary">
-                      {formatTimecodeMs(comment.timestampMs, fps)}
+                      {comment.frameNumber !== null ? timecode(comment.frameNumber) : "General"}
                     </span>
                   </div>
                   <p className="mt-1.5 text-sm text-muted-foreground">
@@ -540,7 +394,7 @@ export function VideoReviewPlayer({
             >
               <div className="flex items-center justify-between text-xs text-muted-foreground">
                 <span className="font-mono tabular-nums">
-                  At {formatTimecodeMs(currentMs, fps)}
+                  {`At ${timecode(clock.frame)}`}
                 </span>
                 {canChooseVisibility ? (
                   <Select

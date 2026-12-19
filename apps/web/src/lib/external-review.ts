@@ -1,31 +1,19 @@
 /**
- * The player speaks milliseconds; client and guest projections speak frames
- * (§7.4). These turn one into the other.
+ * Client and guest projections in the shape the player reads. Frames pass
+ * through untouched; only the display milliseconds are derived.
  */
-import type {
-  ClientCommentRow,
-  ClientVersionRow,
-  VideoAnnotationRow,
-  VideoCommentRow,
-} from "@/lib/api-client";
-
-/** The rate the player and the server assume until a version has been probed. */
-const FALLBACK_FPS = 24;
-
-const framesPerSecond = ({ fpsNum, fpsDen }: ClientVersionRow) =>
-  fpsNum && fpsDen ? fpsNum / fpsDen : FALLBACK_FPS;
-
-const msAt = (frame: number, version: ClientVersionRow) =>
-  Math.round((frame * 1000) / framesPerSecond(version));
+import { timestampMsForFrame } from "@repo/shared";
+import type { ClientCommentRow, ClientVersionRow, VideoCommentRow } from "@/lib/api-client";
 
 export function toPlayerVersion(version: ClientVersionRow) {
   return {
     id: version.id,
     versionNumber: version.versionNumber,
-    fps: Math.round(framesPerSecond(version)),
+    fpsNum: version.fpsNum,
+    fpsDen: version.fpsDen,
+    durationFrames: version.durationFrames,
     width: version.width,
     height: version.height,
-    durationMs: version.durationFrames === null ? null : msAt(version.durationFrames, version),
     transcodeStatus: version.processingStatus === "trashed" ? "failed" : version.processingStatus,
     // Whatever reaches a client or guest has been shared with them.
     isClientVisible: true,
@@ -34,35 +22,21 @@ export function toPlayerVersion(version: ClientVersionRow) {
 
 export function toPlayerComments(
   comments: ClientCommentRow[],
-  version: ClientVersionRow,
+  { fpsNum, fpsDen }: ClientVersionRow,
 ): VideoCommentRow[] {
   return comments.map((comment) => ({
     id: comment.id,
     versionId: comment.versionId,
     parentId: comment.parentId,
     authorDisplayName: comment.author.name ?? "Reviewer",
-    timestampMs: msAt(comment.frame ?? 0, version),
-    frameNumber: comment.frame ?? 0,
+    timestampMs:
+      comment.frame !== null && fpsNum && fpsDen
+        ? timestampMsForFrame(comment.frame, { num: fpsNum, den: fpsDen })
+        : null,
+    frameNumber: comment.frame,
     body: comment.plainText ?? "",
     visibility: "client",
     resolvedAt: comment.resolvedAt,
     createdAt: comment.createdAt,
   }));
-}
-
-export function toPlayerAnnotations(
-  comments: ClientCommentRow[],
-  version: ClientVersionRow,
-): VideoAnnotationRow[] {
-  return comments.flatMap((comment) =>
-    comment.annotations.map((annotation) => ({
-      id: annotation.id,
-      versionId: comment.versionId,
-      commentId: comment.id,
-      timestampMs: msAt(annotation.frame, version),
-      frameNumber: annotation.frame,
-      aspectRatio: annotation.aspectRatio,
-      elements: annotation.elements,
-    })),
-  );
 }

@@ -7,7 +7,7 @@ import { ArrowLeftIcon } from "lucide-react";
 import { RenderBar, toast } from "@repo/ui";
 import { ClientPortalShell } from "@/components/shell/client-portal-shell";
 import { VideoReviewPlayer } from "@/components/video/video-review-player";
-import { toPlayerAnnotations, toPlayerComments, toPlayerVersion } from "@/lib/external-review";
+import { toPlayerComments, toPlayerVersion } from "@/lib/external-review";
 import {
   api,
   ApiClientError,
@@ -93,11 +93,9 @@ export default function PortalVideoReviewPage() {
           <VideoReviewPlayer
             title={detail.deliverable.name}
             hlsMasterUrl={`${apiBase}/api/v1/workspace/videos/versions/${encodeURIComponent(detail.version.id)}/hls/master.m3u8`}
-            posterUrl={detail.version.posterUrl}
             version={toPlayerVersion(detail.version)}
             versions={detail.versions}
             comments={toPlayerComments(detail.comments, detail.version)}
-            annotations={toPlayerAnnotations(detail.comments, detail.version)}
             openRequest={null}
             canComment={detail.version._perm.actions.includes("comment")}
             canDownload={detail.version._perm.actions.includes("download")}
