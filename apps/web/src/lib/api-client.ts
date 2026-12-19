@@ -55,6 +55,7 @@ import type {
   DuplicateSuggestion,
   ReviewStatus,
 } from "@repo/shared";
+import { announceSessionBoundary } from "./session-boundary";
 import { getApiBaseUrl } from "./auth-client";
 export { getApiBaseUrl };
 import { resolveHostContext } from "./tenant";
@@ -644,6 +645,9 @@ function getActiveBrowserTenantSlug(): string | null {
   return ctx.mode === "tenant" ? ctx.slug : null;
 }
 
+/** The workspace the loaded data came from. */
+let requestedSlug: string | null = null;
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit & { workspaceSlug?: string | null } = {},
@@ -659,6 +663,8 @@ export async function apiRequest<T>(
     workspaceSlug !== undefined ? workspaceSlug : getActiveBrowserTenantSlug();
   if (resolvedSlug) {
     headers.set("X-Workspace-Slug", resolvedSlug);
+    if (requestedSlug && requestedSlug !== resolvedSlug) announceSessionBoundary("workspace");
+    requestedSlug = resolvedSlug;
   }
 
   const baseUrl = getApiBaseUrl().replace(/\/+$/, "");
@@ -677,6 +683,8 @@ export async function apiRequest<T>(
       parsed = { message: text };
     }
   }
+
+  if (response.status === 401) announceSessionBoundary("unauthorized");
 
   if (!response.ok) {
     const errObj =

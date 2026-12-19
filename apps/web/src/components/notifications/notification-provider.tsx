@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { onSessionBoundary } from "@/lib/session-boundary";
 import { api } from "@/lib/api-client";
 import { useWorkspaceSession } from "@/components/providers";
 import { useChatRealtime } from "@/components/chat/chat-realtime-provider";
@@ -38,6 +39,18 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   const [unreadCount, setUnreadCount] = React.useState(0);
   const [isLoading, setIsLoading] = React.useState(false);
 
+  /** Bumped at a session boundary, so a late answer for the last user is dropped. */
+  const sessionRef = React.useRef(0);
+  React.useEffect(
+    () =>
+      onSessionBoundary(() => {
+        sessionRef.current += 1;
+        setNotifications([]);
+        setUnreadCount(0);
+      }),
+    [],
+  );
+
   const load = React.useCallback(
     async (options: { withSpinner?: boolean } = {}) => {
       if (!workspaceSlug) {
@@ -47,7 +60,9 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       }
       if (options.withSpinner) setIsLoading(true);
       try {
+        const asked = sessionRef.current;
         const res = await api.listNotifications(workspaceSlug);
+        if (asked !== sessionRef.current) return;
         setNotifications(res.notifications);
         setUnreadCount(res.unreadCount ?? 0);
       } catch {

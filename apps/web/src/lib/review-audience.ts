@@ -1,9 +1,10 @@
 /**
  * The audience last chosen for a note. Another version of a deliverable is
  * another page, so the choice is kept in memory, for one user in one workspace
- * on one deliverable. Anything else starts at Team, and so does any sign-in or
- * sign-out (see `auth-client`).
+ * on one deliverable. Anything else starts at Team, and so does any session
+ * boundary.
  */
+import { onSessionBoundary } from "./session-boundary";
 export type Audience = "internal" | "client";
 
 let remembered: { scope: string; deliverableId: string; audience: Audience } | null = null;
@@ -27,3 +28,5 @@ export function keepAudienceOnlyFor(scope: string | undefined, deliverableId: st
 export function forgetAudience(): void {
   remembered = null;
 }
+
+onSessionBoundary(forgetAudience);

@@ -16,6 +16,7 @@ import {
 import { hasActiveSession } from "@/lib/auth-client";
 import { resolveHostContext } from "@/lib/tenant";
 import { canConnectToWorkspaceRealtime } from "@repo/shared";
+import { onSessionBoundary, type SessionBoundary } from "@/lib/session-boundary";
 import { ChatRealtimeProvider } from "@/components/chat/chat-realtime-provider";
 import { NotificationProvider } from "@/components/notifications/notification-provider";
 
@@ -92,6 +93,36 @@ function WorkspaceChatRealtime({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** `codec.rail.pinned.<email>` was written before the key used the user id. */
+function removeStoredEmails() {
+  try {
+    for (const key of Object.keys(window.localStorage)) {
+      if (key.startsWith("codec.") && key.includes("@")) window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Storage can be blocked, and then there is nothing in it.
+  }
+}
+
+/**
+ * Empties the cache. A sign-in or sign-out also refetches what is on screen; a
+ * 401 or another workspace does not, or the refetch would set it off again.
+ */
+function clearCache(client: QueryClient, boundary: SessionBoundary) {
+  client.getMutationCache().clear();
+  client.removeQueries({ type: "inactive" });
+  if (boundary === "auth") {
+    void client.resetQueries();
+    return;
+  }
+  for (const query of client.getQueryCache().getAll()) {
+    if (query.state.data === undefined) continue;
+    // The query that drew the 401 keeps running, so it can end in its error.
+    if (boundary === "unauthorized") query.setState({ data: undefined, dataUpdatedAt: 0, status: "pending" });
+    else query.reset();
+  }
+}
+
 export function AppProviders({ children }: { children: React.ReactNode }) {
   const [queryClient] = React.useState(
     () =>
@@ -105,6 +136,15 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
           },
         },
       }),
+  );
+
+  React.useEffect(
+    () =>
+      onSessionBoundary((boundary) => {
+        clearCache(queryClient, boundary);
+        removeStoredEmails();
+      }),
+    [queryClient],
   );
 
   return (

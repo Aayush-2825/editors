@@ -242,7 +242,8 @@ export function AppStudioFrame({
       items={items}
       newEntries={controlPlane ? [] : visibleNewEntries(actions)}
       breadcrumbs={crumbs}
-      pinKey={effectiveUser?.email ?? "anonymous"}
+      // Stored in the browser, so an id and never an email address.
+      pinKey={sessionCtx?.currentWorkspace?.actor.userId ?? sessionCtx?.me?.user.id ?? "anonymous"}
       onSearch={canSearch ? openSearch : undefined}
       menu={
         effectiveUser
