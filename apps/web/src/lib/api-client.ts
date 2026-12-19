@@ -623,6 +623,8 @@ export interface WorkspaceClientRow {
   company: string | null;
   contactEmail: string | null;
   createdAt: string;
+  /** Members of this client who can sign in; on the list only. */
+  contactCount?: number;
 }
 
 export interface PublicInvitationDetail {
@@ -984,7 +986,7 @@ export const api = {
       { method: "POST", body: JSON.stringify(input), workspaceSlug: slug },
     ),
   createProject: (input: CreateProjectInput, slug?: string | null) =>
-    apiRequest<{ project: WorkspaceProjectRow }>("/api/v1/workspace/projects", {
+    apiRequest<{ project: WorkspaceProjectRow; grantedContacts: number }>("/api/v1/workspace/projects", {
       method: "POST",
       body: JSON.stringify(input),
       workspaceSlug: slug,

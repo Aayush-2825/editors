@@ -5,6 +5,7 @@ import {
 import { actorUserId, toClientView, toPerm } from "@repo/authz";
 import {
   and,
+  count,
   auditLogs,
   clientProjectAccess,
   clients,
@@ -760,8 +761,14 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         .from(clients)
         .where(eq(clients.workspaceId, workspaceId))
         .orderBy(desc(clients.createdAt));
+      const contacts = await repo
+        .select({ clientId: workspaceMembers.clientId, total: count() })
+        .from(workspaceMembers)
+        .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.role, "client_reviewer")))
+        .groupBy(workspaceMembers.clientId);
+      const contactCounts = new Map(contacts.map((row) => [row.clientId, row.total]));
 
-      return { clients: rows };
+      return { clients: rows.map((row) => ({ ...row, contactCount: contactCounts.get(row.id) ?? 0 })) };
     });
 
     app.post(
