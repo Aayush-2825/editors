@@ -2,3 +2,5 @@
 @import "@repo/ui/styles/tokens.css";
 @import "../styles/theme.css";
 @source "../../../../packages/ui/src";
+/* Lint tests hold deliberately bad class names, which must not become CSS. */
+@source not "../__tests__";
