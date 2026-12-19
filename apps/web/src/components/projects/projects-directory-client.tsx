@@ -53,6 +53,7 @@ import {
   type WorkspaceProjectRow,
   type WorkspaceTaskRow,
 } from "@/lib/api-client";
+import { errorCopy } from "@/lib/reason-copy";
 
 const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
   active: "Active",
@@ -149,9 +150,7 @@ export function ProjectsDirectoryClient() {
       }
     } catch (err) {
       const message =
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not load studio projects.";
+        errorCopy(err, "Could not load studio projects.");
       setError(message);
     } finally {
       setLoading(false);
@@ -191,9 +190,7 @@ export function ProjectsDirectoryClient() {
       .catch((err) => {
         if (!active) return;
         setError(
-          err instanceof ApiClientError
-            ? err.message
-            : "Could not load studio projects.",
+          errorCopy(err, "Could not load studio projects."),
         );
       })
       .finally(() => {
@@ -263,7 +260,7 @@ export function ProjectsDirectoryClient() {
       await loadDirectory();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not create project.",
+        errorCopy(err, "Could not create project."),
       );
     } finally {
       setCreating(false);
@@ -377,9 +374,7 @@ export function ProjectsDirectoryClient() {
         err instanceof ApiClientError &&
           (err.code === "SYSTEM_TRANSITION" || err.code === "STALE_RESOURCE")
           ? taskMoveErrorMessage(err)
-          : err instanceof ApiClientError
-            ? err.message
-            : "Could not update task.",
+          : errorCopy(err, "Could not update task."),
       );
     }
   };
@@ -394,7 +389,7 @@ export function ProjectsDirectoryClient() {
       await loadDirectory();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not delete task.",
+        errorCopy(err, "Could not delete task."),
       );
     }
   };
@@ -408,7 +403,7 @@ export function ProjectsDirectoryClient() {
       setListHasMore(res.hasMore);
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not load more tasks.",
+        errorCopy(err, "Could not load more tasks."),
       );
     }
   };
@@ -640,9 +635,7 @@ export function ProjectsDirectoryClient() {
                               await loadDirectory();
                             } catch (err) {
                               toast.error(
-                                err instanceof ApiClientError
-                                  ? err.message
-                                  : "Could not claim project.",
+                                errorCopy(err, "Could not claim project."),
                               );
                             }
                           }}

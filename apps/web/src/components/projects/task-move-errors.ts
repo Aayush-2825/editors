@@ -1,4 +1,5 @@
 import { ApiClientError } from "@/lib/api-client";
+import { errorCopy } from "@/lib/reason-copy";
 
 /**
  * Message for a refused task move (F9). The board has already snapped back.
@@ -13,7 +14,7 @@ export function taskMoveErrorMessage(err: unknown): string {
     if (err.code === "STALE_RESOURCE") {
       return "This task changed. The board has been refreshed.";
     }
-    return err.message;
+    return errorCopy(err, "Could not move the task.");
   }
   return "Transition not allowed for your role.";
 }

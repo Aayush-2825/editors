@@ -54,6 +54,7 @@ import {
   type WorkspaceProjectRow,
   type WorkspaceTaskRow,
 } from "@/lib/api-client";
+import { errorCopy } from "@/lib/reason-copy";
 
 export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
   const [workspace, setWorkspace] = React.useState<WorkspaceCurrentResponse | null>(
@@ -136,7 +137,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
       setListHasMore(listRes.hasMore);
     } catch (err) {
       setError(
-        err instanceof ApiClientError ? err.message : "Could not load project.",
+        errorCopy(err, "Could not load project."),
       );
     } finally {
       setLoading(false);
@@ -184,7 +185,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
         if (!active) return;
         setNoAccess(err instanceof ApiClientError && (err.status === 403 || err.status === 404));
         setError(
-          err instanceof ApiClientError ? err.message : "Could not load project.",
+          errorCopy(err, "Could not load project."),
         );
       })
       .finally(() => {
@@ -217,7 +218,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
       setListHasMore(res.hasMore);
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not load more tasks.",
+        errorCopy(err, "Could not load more tasks."),
       );
     }
   };
@@ -246,7 +247,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not create task.",
+        errorCopy(err, "Could not create task."),
       );
     } finally {
       setCreating(false);
@@ -360,9 +361,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
         err instanceof ApiClientError &&
           (err.code === "SYSTEM_TRANSITION" || err.code === "STALE_RESOURCE")
           ? taskMoveErrorMessage(err)
-          : err instanceof ApiClientError
-            ? err.message
-            : "Could not update task.",
+          : errorCopy(err, "Could not update task."),
       );
     }
   };
@@ -377,7 +376,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not delete task.",
+        errorCopy(err, "Could not delete task."),
       );
     }
   };

@@ -29,6 +29,7 @@ import {
 import { api, type MeResponse } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
 import { buildWorkspaceOrigin } from "@/lib/tenant";
+import { errorCopy } from "@/lib/reason-copy";
 
 function toStudioStatus(status: WorkspaceStatus): StudioStatusKind {
   switch (status) {
@@ -97,9 +98,7 @@ export function WorkspacePicker({
       } catch (err) {
         setHandoffSlug(null);
         setHandoffError(
-          err instanceof Error
-            ? err.message
-            : "Could not open workspace. Try again.",
+          errorCopy(err, "Could not open workspace. Try again."),
         );
       }
     },
@@ -138,9 +137,7 @@ export function WorkspacePicker({
       } catch (err) {
         if (!active) return;
         setLoadError(
-          err instanceof Error
-            ? err.message
-            : "Could not load your workspaces. Try again.",
+          errorCopy(err, "Could not load your workspaces. Try again."),
         );
       } finally {
         if (active) {

@@ -124,6 +124,10 @@ export function authErrorMessage(error: AuthErrorLike | null | undefined, fallba
       return "Sign-in is briefly unavailable. Try again in a minute.";
     case "INVALID_EMAIL_OR_PASSWORD":
       return "Invalid email or password.";
+    case "INVALID_PASSWORD":
+      return "That password is not right.";
+    case "INVALID_TOKEN":
+      return "This link is invalid or has expired. Request a new one.";
     case "PASSWORD_TOO_SHORT":
       return "Password must be at least 12 characters.";
     default:

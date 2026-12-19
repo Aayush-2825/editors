@@ -66,6 +66,7 @@ export function DataTable<Row>({
   if (error) {
     return (
       <div role="alert" className="rounded-well border border-status-urgent bg-status-urgent-tint p-4 text-body-sm text-status-urgent-fg">
+        {/* eslint-disable-next-line codec/no-raw-error-message -- a prop: the caller passes fixed copy */}
         <p>{error.message}</p>
         {error.requestId ? (
           <p className="mt-1 font-mono text-mono text-fg-secondary">Request {error.requestId}</p>
