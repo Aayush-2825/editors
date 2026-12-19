@@ -761,7 +761,7 @@ Universal: entry class rules (§5.1) · scoped repository · `authorize` · doma
 - **VFR detection and clamping:** treat the source as VFR when `|r_frame_rate − avg_frame_rate| / avg_frame_rate > 0.01`. For VFR (phone footage often reports bogus rates like 600/1 or 90000/1) use `avg_frame_rate` snapped to the nearest standard rate {24000/1001, 24, 25, 30000/1001, 30, 50, 60000/1001, 60}. **Clamp the proxy rate to ≤ 60 fps**; reject sources whose snapped rate cannot be determined with a clear error rather than transcoding at an absurd rate. The original's probed timing is stored unchanged.
 
 ### 9.2 Player timing (Phase 4.5 — "±1 frame")
-- hls.js for playback; `requestVideoFrameCallback` where available reads `metadata.mediaTime` (frame presentation timestamp) → `frame = round(mediaTime * num / den)`; fallback to `timeupdate`/`currentTime` where rVFC is unavailable.
+- hls.js for playback; `requestVideoFrameCallback` where available reads `metadata.mediaTime` (frame presentation timestamp) → `frame = round(mediaTime * num / den)`; fallback to `timeupdate`/`currentTime` where rVFC is unavailable → `frame = floor(currentTime * num / den + 1e-6)` (`currentTime` is anywhere inside a frame, so rounding would report the next one).
 - Seeks target frame centre: `t = (frame + 0.5) * den / num`.
 - Comments store `frame` (integer, source-aligned) — never floating seconds.
 - Timecode display: non-drop-frame `HH:MM:SS:FF` in 4.5. Drop-frame, VFR sources, frame stepping, WebCodecs-based exact stepping → `FUTURE_REVIEW_PRO.md`.
@@ -846,7 +846,7 @@ The three critical surfaces — **Deliverables list, Version review, Inbox** —
 
 ### 11.5 Key screens (4.5)
 - **Deliverables list:** one row per deliverable — name, `VersionStack` (v3 · 3), status badge, last activity, primary row action from `_perm`.
-- **Version page:** player left, `SidePanel` right with tabs *Comments · Review · Versions*; header primary action by role/state (editor draft → *Request review*; reviewer → *Approve* + *Request changes*; PM after internal approval → *Send to client*).
+- **Version page:** player left, `SidePanel` right with tabs *Comments, Details, Versions*; header primary action by role/state (editor draft → *Request review*; reviewer → *Approve* + *Request changes*; PM after internal approval → *Send to client*).
 - **Inbox:** two-pane (list + preview), tabs per F10.
 - **Kanban:** columns from workflow statuses; system-only columns show a lock icon with tooltip.
 
@@ -859,7 +859,7 @@ The three critical surfaces — **Deliverables list, Version review, Inbox** —
 2. Editor uploads `hero_v1.mov` (new deliverable) → v1 processing → ready; no reviewer notified.
 3. Editor requests internal review (PM) → task `in_review`; PM "Needs my review".
 4. Editor calls approve API → 403. Editor's page shows no decision buttons.
-5. PM comments at frame 768 with a drawing; requests changes → task `changes_requested`; Editor notified.
+5. PM comments at frame 768 (no drawing until Phase 5.5); requests changes → task `changes_requested`; Editor notified.
 6. Editor uploads v2 as new version → same deliverable; v1 history intact.
 7. Editor requests review → PM approves (internal, not final) → PM Inbox "Send to client".
 8. PM sends to client: Client (portal) + Guest email (link) → both see only v2.
@@ -884,6 +884,7 @@ Generated permission matrix (roles × actions × states) · tenant fuzz (cross-w
 ---
 
 ## Changelog
+- **B2 planning:** §9.2 gives the `currentTime` fallback rounding (`floor`); §11.5 version page tabs are Comments, Details, Versions; §12.1 step 5 is a comment without a drawing (drawing returns in Phase 5.5).
 - **v1.3, A9:** F1 says the session cookie is host-only, as the code and AGENTS.md always had it (the `.ROOT_DOMAIN` wording was stale).
 - **v1.3, A8b:** Inbox, email and realtime-access consumers (`@repo/events/consumers`); the payee route and ledger rules of D6 are written into the decision (A8a); F10 gains `review_closed`, `payable_editor_missing` and `no_eligible_reviewers`; §6.4 records the `evt-<id>` BullMQ job id, the at-most-once email consumer and the full `events:replay` options; §5.8 says what "project rooms evicted" means (chat-channel rooms) and how eviction reaches every instance; `member.access_changed` is written on the seven access-changing routes.
 - **v1.3, A6:** review endpoints (request, decide, cancel, amend, supersede at version-ready); decide takes an optional `expectedRowVersion` (§6.6); new review error codes and seat-ineligibility hooks (§6.6); `payable_editor_id` is set only to an editor: the task assignee if the task has one, else the uploader; null when that person is not an editor (D6).
