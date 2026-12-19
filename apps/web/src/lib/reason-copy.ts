@@ -11,6 +11,7 @@ const READ_ONLY = "This workspace is read-only until billing is settled.";
 
 const DISABLED_BY_ACTION: Record<string, string> = {
   "archive:state": "This video is already archived.",
+  "unarchive:state": "This video is not archived.",
   "resolve:state": "This note was deleted.",
   "comment:state": "Notes can no longer be added here.",
 };

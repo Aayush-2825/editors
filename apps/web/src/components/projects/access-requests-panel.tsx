@@ -2,8 +2,8 @@
 
 import * as React from "react";
 import type { ProjectAccessRequestView } from "@repo/shared";
-import { toast } from "@repo/ui";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
 
@@ -12,26 +12,27 @@ export function AccessRequestsPanel({ onApproved }: { onApproved?: () => void })
   const [requests, setRequests] = React.useState<ProjectAccessRequestView[]>([]);
   const [deciding, setDeciding] = React.useState<string | null>(null);
   const [version, reload] = React.useReducer((count: number) => count + 1, 0);
+  const { push } = useToast();
 
   React.useEffect(() => {
     let active = true;
     api
       .listProjectAccessRequests()
       .then((res) => active && setRequests(res.requests))
-      .catch((error) => active && toast.error(errorCopy(error)));
+      .catch((error) => active && push({ message: errorCopy(error), tone: "urgent" }));
     return () => {
       active = false;
     };
-  }, [version]);
+  }, [version, push]);
 
   const decide = async (request: ProjectAccessRequestView, decision: "approve" | "decline") => {
     setDeciding(request.id);
     try {
       await api.decideProjectAccessRequest(request.id, { decision, expectedRowVersion: request.rowVersion });
-      toast.success(decision === "approve" ? "Access granted." : "Request declined.");
+      push({ message: decision === "approve" ? "Access granted." : "Request declined.", tone: "success" });
       if (decision === "approve") onApproved?.();
     } catch (error) {
-      toast.error(errorCopy(error));
+      push({ message: errorCopy(error), tone: "urgent" });
     } finally {
       // Either way the list may have moved on.
       reload();

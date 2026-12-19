@@ -16,17 +16,14 @@ const mocks = vi.hoisted(() => ({
   requestProjectAccess: vi.fn(),
   listProjectAccessRequests: vi.fn(),
   decideProjectAccessRequest: vi.fn(),
-  toast: { success: vi.fn(), error: vi.fn() },
+  push: vi.fn(),
 }));
 
-vi.mock("@repo/ui", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@repo/ui")>()),
-  toast: mocks.toast,
-}));
+vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ push: mocks.push }) }));
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
-  const { toast, ...api } = mocks;
-  void toast;
+  const { push, ...api } = mocks;
+  void push;
   return { ...actual, api: { ...actual.api, ...api } };
 });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/" }));
@@ -81,7 +78,7 @@ describe("request access state", () => {
     state();
     fireEvent.click(await screen.findByRole("button", ASK));
     await waitFor(() =>
-      expect(mocks.toast.error).toHaveBeenCalledWith("This workspace is read-only until billing is settled."),
+      expect(mocks.push).toHaveBeenCalledWith({ message: "This workspace is read-only until billing is settled.", tone: "urgent" }),
     );
     expect(screen.getByRole("button", ASK)).toBeTruthy();
   });
@@ -136,7 +133,7 @@ describe("access requests panel", () => {
     render(<AccessRequestsPanel />);
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
     await waitFor(() =>
-      expect(mocks.toast.error).toHaveBeenCalledWith("This person's membership changed. Showing the latest."),
+      expect(mocks.push).toHaveBeenCalledWith({ message: "This person's membership changed. Showing the latest.", tone: "urgent" }),
     );
     await waitFor(() => expect(mocks.listProjectAccessRequests).toHaveBeenCalledTimes(2));
   });

@@ -3,9 +3,9 @@
 import * as React from "react";
 import { LockIcon } from "lucide-react";
 import { PROJECT_ACCESS_MESSAGE_MAX } from "@repo/shared";
-import { toast } from "@repo/ui";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
 
@@ -14,6 +14,7 @@ import { errorCopy } from "@/lib/reason-copy";
  * editor learns no more than the link already told them.
  */
 export function RequestAccessState({ projectId, fallback }: { projectId: string; fallback: string }) {
+  const { push } = useToast();
   const [canAsk, setCanAsk] = React.useState<boolean | null>(null);
   const [message, setMessage] = React.useState("");
   const [sending, setSending] = React.useState(false);
@@ -50,7 +51,7 @@ export function RequestAccessState({ projectId, fallback }: { projectId: string;
       await api.requestProjectAccess(projectId, note ? { message: note } : {}, key);
       setSent(true);
     } catch (error) {
-      toast.error(errorCopy(error));
+      push({ message: errorCopy(error), tone: "urgent" });
     } finally {
       setSending(false);
     }
