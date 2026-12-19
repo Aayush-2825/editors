@@ -87,8 +87,8 @@
   --review-action-h: 32px;
   /* The transport well around its row of controls: padding, timeline, gap. */
   --review-transport-chrome: 62px;
-  /* Back link and the space between rows, above and below the stage. */
-  --review-gutters: 68px;
+  /* Back link, the space between rows, and the page's own bottom padding. */
+  --review-gutters: 92px;
 
   /* 2.6 Motion */
   --dur-hover: 120ms;
