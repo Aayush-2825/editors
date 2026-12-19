@@ -46,7 +46,6 @@ import {
 } from "@repo/ui";
 import {
   api,
-  ApiClientError,
   type ProjectFolderRow,
   type VideoAssetRow,
 } from "@/lib/api-client";
@@ -124,7 +123,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
       setFolders(foldersRes.folders);
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not load videos.",
+        errorCopy(err, "Could not load videos."),
       );
     } finally {
       setLoading(false);
@@ -165,7 +164,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not create folder.",
+        errorCopy(err, "Could not create folder."),
       );
     } finally {
       setCreatingFolder(false);
@@ -180,7 +179,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not delete folder.",
+        errorCopy(err, "Could not delete folder."),
       );
     }
   };
@@ -197,7 +196,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not move asset.",
+        errorCopy(err, "Could not move asset."),
       );
     }
   };
@@ -208,9 +207,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
       window.open(res.downloadUrl, "_blank", "noopener,noreferrer");
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not start download.",
+        errorCopy(err, "Could not start download."),
       );
     }
   };
@@ -247,9 +244,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
       });
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not download folder.",
+        errorCopy(err, "Could not download folder."),
       );
     } finally {
       setDownloadingFolder(false);
@@ -282,9 +277,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
       toast.success(`Share link created for "${activeFolder}".`);
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not create folder share link.",
+        errorCopy(err, "Could not create folder share link."),
       );
     } finally {
       setCreatingShare(false);
@@ -300,7 +293,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
       toast.success(`Archived "${asset.title}".`);
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not archive asset.",
+        errorCopy(err, "Could not archive asset."),
       );
     } finally {
       setConfirmArchiveAssetId(null);
@@ -318,7 +311,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not delete asset.",
+        errorCopy(err, "Could not delete asset."),
       );
     } finally {
       setDeletingId(null);
@@ -333,7 +326,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not delete version.",
+        errorCopy(err, "Could not delete version."),
       );
     } finally {
       setDeletingId(null);

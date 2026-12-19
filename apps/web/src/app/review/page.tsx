@@ -7,10 +7,10 @@ import { Badge, Skeleton, toast } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import {
   api,
-  ApiClientError,
   type WorkspaceCurrentResponse,
   type WorkspaceProjectRow,
 } from "@/lib/api-client";
+import { errorCopy } from "@/lib/reason-copy";
 
 interface ReviewQueueItem {
   versionId: string;
@@ -76,7 +76,7 @@ export default function ReviewQueuePage() {
         setItems(queue);
       } catch (err) {
         if (active) {
-          toast.error(err instanceof ApiClientError ? err.message : "Could not load review queue.");
+          toast.error(errorCopy(err, "Could not load review queue."));
         }
       } finally {
         if (active) setLoading(false);

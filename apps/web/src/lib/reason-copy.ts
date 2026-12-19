@@ -1,6 +1,7 @@
 /**
  * The only words shown for a refusal (DESIGN_SYSTEM 7). A server message is
- * never rendered: an unknown code gets one generic sentence.
+ * never rendered: an unknown code gets the caller's fixed sentence, or one
+ * generic one. `codec/no-raw-error-message` enforces it.
  */
 import { ApiClientError } from "@/lib/api-client";
 
@@ -37,11 +38,54 @@ const BY_CODE: Record<string, string> = {
   DELIVERABLE_DELIVERED: "This video is delivered; reopen it to add a version.",
   DELIVERABLE_ARCHIVED: "This video is archived.",
   UNSUPPORTED_MEDIA_TYPE: "This file type cannot be uploaded as a video.",
+  UNAUTHORIZED: "Sign in to continue.",
+  RATE_LIMITED: "Too many attempts. Try again in a few minutes.",
+  AUTH_TEMPORARILY_UNAVAILABLE: "Sign-in is briefly unavailable. Try again in a minute.",
+  EMAIL_NOT_VERIFIED: "Verify your email first.",
+  INVITE_REQUIRED: "Sign-up needs a valid invitation.",
+  INVITE_ONLY: "Sign-up needs a valid invitation.",
+  INVALID_NAME: "Use a name of 1 to 100 characters without links or special characters.",
+  VALIDATION_ERROR: "Check the details and try again.",
+  WORKSPACE_SUSPENDED: "This workspace is suspended.",
+  SYSTEM_TRANSITION: "This status is set by the review flow.",
+  INVALID_TRANSITION: "Not available in its current state.",
+  INVALID_PASSCODE: "That passcode is not right.",
+  GUEST_LIMIT_REACHED: "Too many new people have opened this link. Try again in an hour.",
+  GUEST_SESSION_REQUIRED: "Enter your name and email first.",
+  SOLE_OWNER_MUST_TRANSFER: "Transfer ownership before deleting your account.",
+  LEDGER_ENTRIES_EXIST: "This has payout ledger entries and cannot be deleted.",
+  PROJECT_HAS_REVIEW_HISTORY: "This project has review history and cannot be deleted.",
+  PROJECT_HAS_APPROVED_DELIVERABLES: "This project has approved videos and cannot be deleted.",
+  STORAGE_INVOICE_LIMIT: "There are too many open storage invoices. Settle one first.",
+  PLAN_PRICE_NOT_SET: "Your plan has no price yet. Contact support to arrange payment.",
+  STORAGE_PRICE_NOT_SET: "Extra storage has no price yet. Contact support to add it.",
+  REVIEWER_NOT_ELIGIBLE: "Those reviewers cannot be assigned to this review.",
+  REVIEW_OPTION_NOT_ALLOWED: "That approval rule is not allowed here.",
+  REASON_REQUIRED: "Say why, or leave a note on this version, before requesting changes.",
+  SEAT_DECIDED: "A reviewer who has decided cannot be removed.",
+  PROJECT_CHANGED: "The video moved to another project. Try again.",
+  PAYEE_NOT_EDITOR: "Earnings can only go to an editor who works on this video.",
+  EARNING_ACCRUED: "This video's earning is already in the payout ledger.",
+  TASK_CLOSED: "This task is delivered or archived; reopen it before adding a video.",
+  UPLOAD_EXPIRED: "This upload has expired.",
+  UPLOAD_NOT_OPEN: "This upload is no longer open.",
+  UPLOAD_COMPLETING: "This upload is being completed.",
+  UPLOAD_SIZE_MISMATCH: "The uploaded file does not match the declared size.",
+  UPLOAD_TYPE_MISMATCH: "The uploaded file does not match the declared type.",
+  STORAGE_UNAVAILABLE: "Storage is unreachable. Try again.",
+  IDEMPOTENCY_IN_PROGRESS: "This request is already being processed.",
+  DM_POLICY_BLOCKED: "Direct messages between editors and scriptwriters need a shared project.",
+  INVALID_RECIPIENT: "You cannot message yourself.",
 };
 
+/** A refusal whose sentence the web app wrote itself, so `errorCopy` may show it. */
+export class CopyError extends Error {}
+
 /** The sentence for a failed request. */
-export function errorCopy(error: unknown): string {
-  if (!(error instanceof ApiClientError)) return GENERIC_ERROR;
+export function errorCopy(error: unknown, fallback: string = GENERIC_ERROR): string {
+  // eslint-disable-next-line codec/no-raw-error-message -- CopyError is web-authored copy
+  if (error instanceof CopyError) return error.message;
+  if (!(error instanceof ApiClientError)) return fallback;
   if (error.reason === "read_only") return READ_ONLY;
-  return BY_CODE[error.code] ?? GENERIC_ERROR;
+  return BY_CODE[error.code] ?? fallback;
 }

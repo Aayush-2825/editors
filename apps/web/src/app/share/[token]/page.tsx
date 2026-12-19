@@ -21,6 +21,7 @@ import {
   type ShareViewResponse,
 } from "@/lib/api-client";
 import { authErrorMessage } from "@/lib/auth-errors";
+import { errorCopy } from "@/lib/reason-copy";
 
 const firstVersionId = (share: ShareViewResponse) =>
   share.deliverables[0]?.currentVersion?.id ?? share.versions[0]?.id ?? null;
@@ -59,9 +60,7 @@ export default function PublicShareReviewPage() {
       .catch((err) => {
         if (!active) return;
         setError(
-          err instanceof ApiClientError
-            ? err.message
-            : "Share link is invalid or expired.",
+          errorCopy(err, "Share link is invalid or expired."),
         );
       })
       .finally(() => {
@@ -87,9 +86,7 @@ export default function PublicShareReviewPage() {
       toast.error(
         err instanceof ApiClientError && err.status === 429
           ? authErrorMessage(err, "Could not start guest review.")
-          : err instanceof ApiClientError
-            ? err.message
-            : "Could not start guest review.",
+          : errorCopy(err, "Could not start guest review."),
       );
     }
   };

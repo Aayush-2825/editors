@@ -32,7 +32,8 @@ import {
   Textarea,
 } from "@repo/ui";
 import { AuthFrame } from "@/components/auth/auth-frame";
-import { api, ApiClientError } from "@/lib/api-client";
+import { api } from "@/lib/api-client";
+import { errorCopy } from "@/lib/reason-copy";
 
 const ROUTE_LABELS: Record<AccessRequestBuyingRoute, string> = {
   pilot: "Pilot",
@@ -85,9 +86,7 @@ export default function RequestAccessPage() {
       setSubmitted(true);
     } catch (err) {
       setErrorMsg(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not submit your request. Try again in a moment.",
+        errorCopy(err, "Could not submit your request. Try again in a moment."),
       );
     } finally {
       setPending(false);

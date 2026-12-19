@@ -51,9 +51,11 @@ import {
 import { TotpQrCode } from "@/components/auth/totp-qr";
 import { ClientPortalShell } from "@/components/shell/client-portal-shell";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
-import { api, ApiClientError, type MeResponse } from "@/lib/api-client";
+import { api, type MeResponse } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
 import { resolveHostContext } from "@/lib/tenant";
+import { errorCopy, CopyError } from "@/lib/reason-copy";
+import { authErrorMessage } from "@/lib/auth-errors";
 
 const CONSENT_ITEMS: Array<{
   type: ConsentType;
@@ -121,11 +123,7 @@ export function SecuritySettingsClient({
     const ctx = resolveHostContext(window.location.host);
     const signedIn = await hasActiveSession();
     if (!signedIn) {
-      throw new ApiClientError(
-        401,
-        "UNAUTHORIZED",
-        "Sign in to manage account security settings.",
-      );
+      throw new CopyError("Sign in to manage account security settings.");
     }
     const data = await api.getMe();
     return { ctx, data };
@@ -143,9 +141,7 @@ export function SecuritySettingsClient({
       setMe(data);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : "Sign in to manage account security settings.",
+        errorCopy(err, "Sign in to manage account security settings."),
       );
     } finally {
       setLoading(false);
@@ -166,9 +162,7 @@ export function SecuritySettingsClient({
       .catch((err) => {
         if (!active) return;
         setErrorMsg(
-          err instanceof Error
-            ? err.message
-            : "Sign in to manage account security settings.",
+          errorCopy(err, "Sign in to manage account security settings."),
         );
       })
       .finally(() => {
@@ -187,7 +181,7 @@ export function SecuritySettingsClient({
         password: setupPassword,
       });
       if (res.error) {
-        toast.error(res.error.message ?? "Could not start 2FA enrollment.");
+        toast.error(authErrorMessage(res.error, "Could not start 2FA enrollment."));
         return;
       }
       const data = res.data as {
@@ -202,7 +196,7 @@ export function SecuritySettingsClient({
       }
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "2FA initialization failed.",
+        errorCopy(err, "2FA initialization failed."),
       );
     } finally {
       setTfaPending(false);
@@ -217,7 +211,7 @@ export function SecuritySettingsClient({
         code: verifyCode.trim(),
       });
       if (res.error) {
-        toast.error(res.error.message ?? "Invalid 6-digit verification code.");
+        toast.error(authErrorMessage(res.error, "Invalid 6-digit verification code."));
         return;
       }
       setTotpUri(null);
@@ -226,7 +220,7 @@ export function SecuritySettingsClient({
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Could not verify TOTP code.",
+        errorCopy(err, "Could not verify TOTP code."),
       );
     } finally {
       setTfaPending(false);
@@ -241,7 +235,7 @@ export function SecuritySettingsClient({
         password: disablePassword,
       });
       if (res.error) {
-        toast.error(res.error.message ?? "Could not disable 2FA.");
+        toast.error(authErrorMessage(res.error, "Could not disable 2FA."));
         return;
       }
       setDisablePassword("");
@@ -250,7 +244,7 @@ export function SecuritySettingsClient({
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Failed to disable 2FA.",
+        errorCopy(err, "Failed to disable 2FA."),
       );
     } finally {
       setTfaPending(false);
@@ -268,7 +262,7 @@ export function SecuritySettingsClient({
         password: disablePassword,
       });
       if (res.error) {
-        toast.error(res.error.message ?? "Could not regenerate backup codes.");
+        toast.error(authErrorMessage(res.error, "Could not regenerate backup codes."));
         return;
       }
       const data = res.data as { backupCodes?: string[] } | null;
@@ -294,7 +288,7 @@ export function SecuritySettingsClient({
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Could not update consent.",
+        errorCopy(err, "Could not update consent."),
       );
     } finally {
       setConsentPending(null);
@@ -323,7 +317,7 @@ export function SecuritySettingsClient({
       toast.success("GDPR / DPDP data export downloaded.");
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Failed to export account data.",
+        errorCopy(err, "Failed to export account data."),
       );
     } finally {
       setExporting(false);
@@ -341,9 +335,7 @@ export function SecuritySettingsClient({
       router.refresh();
     } catch (err) {
       const msg =
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not delete account.";
+        errorCopy(err, "Could not delete account.");
       toast.error(msg);
     } finally {
       setDeleting(false);

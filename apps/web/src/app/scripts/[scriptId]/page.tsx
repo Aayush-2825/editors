@@ -22,10 +22,10 @@ import { Badge, Button, Input, Skeleton, toast } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import {
   api,
-  ApiClientError,
   type WorkspaceCurrentResponse,
 } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
+import { errorCopy } from "@/lib/reason-copy";
 
 const ScriptBlockNoteEditor = dynamic(
   () =>
@@ -95,7 +95,7 @@ export default function ScriptEditorPage() {
         await loadDetail();
       } catch (err) {
         if (active) {
-          toast.error(err instanceof ApiClientError ? err.message : "Could not load script.");
+          toast.error(errorCopy(err, "Could not load script."));
         }
       } finally {
         if (active) setLoading(false);
@@ -147,7 +147,7 @@ export default function ScriptEditorPage() {
       await loadDetail();
       toast.success("Script saved.");
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Could not save.");
+      toast.error(errorCopy(err, "Could not save."));
     } finally {
       setSaving(false);
     }
@@ -160,7 +160,7 @@ export default function ScriptEditorPage() {
       await loadDetail();
       toast.success(`Visibility set to ${next}.`);
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Could not update visibility.");
+      toast.error(errorCopy(err, "Could not update visibility."));
     }
   };
 
@@ -180,7 +180,7 @@ export default function ScriptEditorPage() {
       await loadDetail();
       toast.success("Snapshot saved.");
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Snapshot failed.");
+      toast.error(errorCopy(err, "Snapshot failed."));
     }
   };
 
@@ -190,7 +190,7 @@ export default function ScriptEditorPage() {
       await loadDetail();
       toast.success("Version restored.");
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Restore failed.");
+      toast.error(errorCopy(err, "Restore failed."));
     }
   };
 
@@ -202,7 +202,7 @@ export default function ScriptEditorPage() {
       setCommentBody("");
       await loadDetail();
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Comment failed.");
+      toast.error(errorCopy(err, "Comment failed."));
     }
   };
 
@@ -211,7 +211,7 @@ export default function ScriptEditorPage() {
       await api.resolveScriptComment(scriptId, commentId);
       await loadDetail();
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Resolve failed.");
+      toast.error(errorCopy(err, "Resolve failed."));
     }
   };
 
@@ -223,7 +223,7 @@ export default function ScriptEditorPage() {
         decision === "approved" ? "Script approved." : "Changes requested.",
       );
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Approval failed.");
+      toast.error(errorCopy(err, "Approval failed."));
     }
   };
 
@@ -242,7 +242,7 @@ export default function ScriptEditorPage() {
       );
       router.push(`/projects/${encodeURIComponent(res.project.id)}`);
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Conversion failed.");
+      toast.error(errorCopy(err, "Conversion failed."));
     }
   };
 

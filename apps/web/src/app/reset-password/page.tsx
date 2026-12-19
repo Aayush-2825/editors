@@ -20,6 +20,8 @@ import {
 } from "@repo/ui";
 import { AuthFrame } from "@/components/auth/auth-frame";
 import { authClient } from "@/lib/auth-client";
+import { errorCopy } from "@/lib/reason-copy";
+import { authErrorMessage } from "@/lib/auth-errors";
 
 function ResetPasswordContent() {
   const searchParams = useSearchParams();
@@ -60,7 +62,7 @@ function ResetPasswordContent() {
       });
 
       if (res.error) {
-        setErrorMsg(res.error.message ?? "Could not reset password.");
+        setErrorMsg(authErrorMessage(res.error, "Could not reset password."));
         return;
       }
 
@@ -71,7 +73,7 @@ function ResetPasswordContent() {
       }, 1500);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Password reset failed.",
+        errorCopy(err, "Password reset failed."),
       );
     } finally {
       setPending(false);

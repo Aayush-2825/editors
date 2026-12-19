@@ -68,6 +68,9 @@
   --viz-4: #4a8ad0;
   --viz-5: #60a5fa;
 
+  /* The empty part of a bar, meter or chart column: diagonal stripes. */
+  --track-hatch: repeating-linear-gradient(-45deg, var(--border-subtle) 0 4px, transparent 4px 8px);
+
   /* 3. Elevation is the surface step in dark; a light theme sets real shadows */
   --shadow-card: none;
   --shadow-pop: none;
@@ -396,6 +399,12 @@
 /* Heading letter-spacing: the type scale tokens carry it; use this on headings that set size another way */
 @utility tracking-heading {
   letter-spacing: -0.01em;
+}
+
+/* A hatched track: class="track-hatch" */
+@utility track-hatch {
+  background-color: var(--bg-inset);
+  background-image: var(--track-hatch);
 }
 
 @utility pb-safe {

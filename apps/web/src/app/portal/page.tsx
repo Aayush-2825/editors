@@ -24,12 +24,12 @@ import {
 import { ClientPortalShell } from "@/components/shell/client-portal-shell";
 import {
   api,
-  ApiClientError,
   type ClientDeliverableRow,
   type MeResponse,
   type WorkspacePortalResponse,
 } from "@/lib/api-client";
 import { hasActiveSession } from "@/lib/auth-client";
+import { errorCopy, CopyError } from "@/lib/reason-copy";
 
 export default function ClientPortalPage() {
   const [portal, setPortal] = React.useState<WorkspacePortalResponse | null>(
@@ -37,21 +37,14 @@ export default function ClientPortalPage() {
   );
   const [me, setMe] = React.useState<MeResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState<{
-    code: string;
-    message: string;
-  } | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     let active = true;
     hasActiveSession()
       .then((signedIn) => {
         if (!signedIn) {
-          throw new ApiClientError(
-            401,
-            "UNAUTHORIZED",
-            "Sign in on your workspace subdomain to open the Client Portal.",
-          );
+          throw new CopyError("Sign in on your workspace subdomain to open the Client Portal.");
         }
         return Promise.all([api.getPortalContext(), api.getMe()]);
       })
@@ -62,15 +55,7 @@ export default function ClientPortalPage() {
       })
       .catch((err) => {
         if (!active) return;
-        if (err instanceof ApiClientError) {
-          setError({ code: err.code, message: err.message });
-        } else {
-          setError({
-            code: "LOAD_FAILED",
-            message:
-              "Sign in on your workspace subdomain to open the Client Portal.",
-          });
-        }
+        setError(errorCopy(err, "Sign in on your workspace subdomain to open the Client Portal."));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -99,7 +84,7 @@ export default function ClientPortalPage() {
           <CardHeader>
             <CardTitle>Client portal access required</CardTitle>
             <CardDescription>
-              {error?.message ??
+              {error ??
                 "Please sign in with an invited client reviewer account."}
             </CardDescription>
           </CardHeader>
