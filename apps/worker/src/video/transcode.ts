@@ -208,7 +208,7 @@ export async function transcodeToHlsAndAssets(
       "0:v:0",
       ...(metadata.hasAudio ? ["-map", "0:a:0"] : []),
       "-vf",
-      `scale=-2:'min(${profile.height},ih)'`,
+      `scale=-2:'min(${profile.height},trunc(ih/2)*2)'`,
       "-fps_mode",
       "cfr",
       "-r",
@@ -219,6 +219,9 @@ export async function transcodeToHlsAndAssets(
       "veryfast",
       "-profile:v",
       "main",
+      // Main profile is 8-bit 4:2:0 only; ProRes and DNxHR sources are 10-bit 4:2:2 or 4:4:4.
+      "-pix_fmt",
+      "yuv420p",
       "-crf",
       "21",
       "-b:v",
@@ -251,11 +254,11 @@ export async function transcodeToHlsAndAssets(
 
     await execFileAsync("ffmpeg", args, { maxBuffer: 10 * 1024 * 1024, timeout });
 
+    const scaledHeight = Math.min(profile.height, Math.floor(metadata.height / 2) * 2);
     const scaledWidth = Math.max(
       2,
-      Math.round((metadata.width * Math.min(profile.height, metadata.height)) / Math.max(1, metadata.height) / 2) * 2,
+      Math.round((metadata.width * scaledHeight) / Math.max(1, metadata.height) / 2) * 2,
     );
-    const scaledHeight = Math.min(profile.height, metadata.height);
     masterLines.push(
       `#EXT-X-STREAM-INF:BANDWIDTH=${profile.bandwidth},RESOLUTION=${scaledWidth}x${scaledHeight}`,
       playlistName,
