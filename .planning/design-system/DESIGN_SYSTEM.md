@@ -32,7 +32,7 @@ All values below are the **dark theme**. Components use semantic names only, nev
 | `--border-control` | `#6B6B75` | input, button-outline and chip boundaries (at least 3:1 on surface and raised) |
 | `--overlay-scrim` | `rgba(0,0,0,0.6)` | dialog backdrop |
 
-The Stitch greys `#161619`, `#1A1A1E` and `#1D1D22` collapse into `--bg-raised` or `--bg-inset`; they were not distinguishable.
+The Stitch greys `#161619`, `#1A1A1E` and `#1D1D22` collapse into `--bg-raised` or `--bg-inset`; they were not distinguishable. Unfilled progress tracks use `--track-hatch`.
 
 ### 2.2 Text and accent
 
@@ -75,6 +75,7 @@ Rules:
 - Vermilion is never used as a decorative or "danger-looking" accent on a normal action (no red dot on "Request changes").
 - Status colours never encode quantity. Charts use the `--viz-1` to `--viz-5` single-hue ramp: `#1B2A3D`, `#24476B`, `#2F6AA3`, `#4A8AD0`, `#60A5FA`.
 - Do not put white text on solid vermilion: white on `#FA4A1D` is about 3.5:1, which fails AA for body text. Use `--status-urgent-on`.
+- Role badges are neutral; Client uses info tint, never status colours.
 
 ### 2.4 Typography
 
@@ -99,6 +100,7 @@ Mono is only for timecodes, version labels (`v2`) and audit before/after values.
 - Spacing scale: 4, 8, 12, 16, 20, 24, 32. `rail-w` 64, `rail-gap` 10, `topbar-h` 52, page gutter 16 (24 from 1440 up).
 - Radii: `sm` 4, `tile` 8, `well` 16, `bento` 24, `full` 9999.
 - **Concentric rule:** a child's radius is the parent's radius minus the padding between them, never below 4. `bento` is for top-level page cards with padding of at least 20. Kanban lanes are `bento`, Kanban cards are `well`, rows and inputs are `tile`, buttons and chips are `full`.
+- **Viewport layouts:** no `h-screen` single-viewport layouts except Review; tables scroll with the page, with sticky headers.
 
 ### 2.6 Motion
 
@@ -179,7 +181,7 @@ Build these once in `apps/web/src/components/ui/`. Screens compose them; screens
 - Empty lane: dashed inset with one line, no illustration.
 
 ### 6.4 Deliverable Review
-- Layout: player column flexible, comments panel 340 to 420px (context-panel slot). Under the player: transport row 48px, then action row 56px with VersionStack and status chip on the left and Request changes / Approve on the right.
+- Layout: player column flexible, comments panel 340 to 420px (context-panel slot). Under the player: transport row 48px, then action row 56px with VersionStack and status chip on the left and Request changes / Approve on the right. The composer is pinned at the bottom of the comments panel.
 - Vertical budget: player height is `calc(100dvh - 52px - 48px - 56px - 48px)` at most, letterboxed on `--media-stage`. Version stack, actions and composer are visible without scrolling at 1440x900 and 1280x800.
 - Timeline markers: colour encodes **comment state** (open = `attention`, resolved = hollow `--fg-muted`); shape encodes **audience** (circle client, diamond internal). No red on the timeline. Markers are keyboard focusable and open the comment.
 - Player keys: Space play, `,` and `.` step a frame, `J` `K` `L` shuttle, arrows seek 5s, `C` focus composer.

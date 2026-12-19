@@ -9,6 +9,13 @@
 
 ---
 
+## Stitch leakage
+
+- Ignore the **Messages** rail item, the **`#spring-launch`** mention, and the **drawn circle annotation** (Phase 5 and Phase 5.5).
+- `/signup` is in `stripped/marketing/WorkspaceSignup.html` (`marketing/WorkspaceSignup.html`) and **B1c** reads it from there.
+
+---
+
 ## Screen Inventory
 
 | Screen | Node ID | Phase | Stripped HTML Path | Stripped Size | Stitch Quirks / React Notes |
