@@ -66,6 +66,7 @@ Boundaries are enforced by `pnpm turbo boundaries` (tags: `frontend`, `shared`, 
 - API integration tests need local Postgres and Redis. CI runs them (`Lint & Typecheck` and `Build & Test` jobs). There is no root `test:e2e` script.
 
 ## 8. Commands (from repo root)
+- Node.js: use Node 22 LTS (`.nvmrc`, `engines.node: ">=22 <23"`), matching CI; Node 24.15.0 on Windows showed intermittent Vitest worker crashes (`0xC0000409`, see `.planning/investigations/windows-worker-crash.md`).
 - `pnpm dev`: web (:3000), api (:4000), realtime (:4001), worker (health :4002)
 - `pnpm db:roles`, `pnpm db:migrate`, `pnpm db:seed`; `pnpm db:reset` (guarded, destructive)
 - `pnpm check-types`, `pnpm lint`, `pnpm test`; per package: `pnpm --filter @repo/<name> test`
