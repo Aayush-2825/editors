@@ -6,6 +6,7 @@ import { auditLogs, deliverables, eq, generateId, shareLinks, versions, workspac
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { app, handle } from "../test/fixtures.js";
+import { inOrder } from "../test/in-order.js";
 import {
   as,
   category,
@@ -120,40 +121,60 @@ describe("unarchive races", () => {
     }
   });
 
-  it("archive × unarchive of an archived video: only the unarchive can apply", async () => {
-    for (let round = 0; round < ROUNDS; round++) {
-      const w = await archived();
-      const [archive, unarchive] = await Promise.all([
-        call("archive", "pm", w.deliverableId, w.rowVersion),
-        call("unarchive", "owner", w.deliverableId, w.rowVersion),
-      ]);
-      expect([archive.statusCode, unarchive.statusCode], archive.body + unarchive.body).toEqual([409, 200]);
-      expect(["INVALID_TRANSITION", "STALE_RESOURCE"]).toContain(json(archive).code);
-      expect((await deliverableRow(w.deliverableId)).isArchived).toBe(false);
-      expect(await audits(w.deliverableId)).toHaveLength(1);
-    }
+  const held = (id: string) => ({ table: "deliverables", id }) as const;
+
+  it.each([
+    ["archive", "INVALID_TRANSITION"],
+    ["unarchive", "STALE_RESOURCE"],
+  ] as const)("archive × unarchive of an archived video, %s first: only the unarchive applies", async (order, code) => {
+    const w = await archived();
+    const archive = () => call("archive", "pm", w.deliverableId, w.rowVersion);
+    const unarchive = () => call("unarchive", "owner", w.deliverableId, w.rowVersion);
+    const [a, u] =
+      order === "archive"
+        ? await inOrder(held(w.deliverableId), archive, unarchive)
+        : (await inOrder(held(w.deliverableId), unarchive, archive)).reverse();
+    expect([a!.statusCode, u!.statusCode], a!.body + u!.body).toEqual([409, 200]);
+    expect(json(a!).code).toBe(code);
+    expect((await deliverableRow(w.deliverableId)).isArchived).toBe(false);
+    expect(await audits(w.deliverableId)).toHaveLength(1);
   });
 
-  it("unarchive × upload initiate: the upload is accepted or refused, never half", async () => {
-    for (let round = 0; round < ROUNDS; round++) {
-      const w = await archived();
-      const [unarchive, upload] = await Promise.all([
-        call("unarchive", "pm", w.deliverableId, w.rowVersion),
-        as("editor", "POST", "/uploads", {
-          intent: "new_version",
-          projectId: "project-a",
-          targetDeliverableId: w.deliverableId,
-          fileName: "cut.mp4",
-          size: 10,
-          mime: "video/mp4",
-        }),
-      ]);
-      expect(unarchive.statusCode, unarchive.body).toBe(200);
-      expect([201, 403], upload.body).toContain(upload.statusCode);
-      if (upload.statusCode === 201) {
-        await as("editor", "POST", `/uploads/${json(upload).id}/abort`);
-      }
+  const newVersion = (targetDeliverableId: string) =>
+    as("editor", "POST", "/uploads", {
+      intent: "new_version",
+      projectId: "project-a",
+      targetDeliverableId,
+      fileName: "cut.mp4",
+      size: 10,
+      mime: "video/mp4",
+    });
+
+  // Upload initiate refuses an archived video before it takes any lock, so it never queues.
+  it("unarchive × upload initiate: refused while the unarchive is uncommitted, accepted after", async () => {
+    const w = await archived();
+    const client = await handle.pool.connect();
+    let unarchive: ReturnType<typeof call>;
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT id FROM deliverables WHERE id = $1 FOR UPDATE", [w.deliverableId]);
+      let settled = false;
+      unarchive = Promise.resolve(call("unarchive", "pm", w.deliverableId, w.rowVersion)).then((response) => {
+        settled = true;
+        return response;
+      }) as ReturnType<typeof call>;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const early = await newVersion(w.deliverableId);
+      expect(early.statusCode, early.body).toBe(403);
+      expect(settled, "the unarchive must still be waiting").toBe(false);
+      await client.query("COMMIT");
+    } finally {
+      client.release();
     }
+    expect((await unarchive).statusCode).toBe(200);
+    const late = await newVersion(w.deliverableId);
+    expect(late.statusCode, late.body).toBe(201);
+    await as("editor", "POST", `/uploads/${json(late).id}/abort`);
   });
 });
 

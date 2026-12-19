@@ -13,6 +13,7 @@ import {
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { handle } from "../test/fixtures.js";
+import { inOrder } from "../test/in-order.js";
 import { as, ids, json, startReviewsHarness, stopHarness, type Who } from "../test/reviews-harness.js";
 
 beforeAll(async () => {
@@ -91,31 +92,35 @@ describe("creating a client project", () => {
     expect(counts).toEqual({ "client-a": 1, "client-a2": 1 });
   });
 
-  it("never leaves a grant for a contact removed at the same time", async () => {
-    const ROUNDS = 10;
-    const outcomes = new Set<number>();
-    for (let round = 0; round < ROUNDS; round += 1) {
-      await handle.db
-        .insert(workspaceMembers)
-        .values({ id: "m-client2", workspaceId: "a", userId: ids.client2, role: "client_reviewer", clientId: "client-a" })
-        .onConflictDoNothing();
-      // Staggered both ways, so each side gets to the member row first in some rounds.
-      const after = <T>(ms: number, run: () => PromiseLike<T>) => new Promise((done) => setTimeout(done, ms)).then(run);
-      const lead = (round - ROUNDS / 2) * 6;
-      const [created, removed] = await Promise.all([
-        after(Math.max(0, -lead), () => create("owner", { clientId: "client-a", grantClientContacts: true })),
-        after(Math.max(0, lead), () => as("owner", "DELETE", "/members/m-client2")),
-      ]);
-      expect(created.statusCode, created.body).toBe(201);
-      expect(removed.statusCode, removed.body).toBe(200);
-      outcomes.add(json(created).grantedContacts);
-      const left = await handle.db
-        .select()
-        .from(clientProjectAccess)
-        .where(and(eq(clientProjectAccess.memberId, "m-client2"), eq(clientProjectAccess.projectId, json(created).project.id)));
-      expect(left).toEqual([]);
-    }
-    expect([...outcomes].every((count) => count === 1 || count === 2)).toBe(true);
-    console.log(`client offer x removal: granted counts seen ${[...outcomes].sort().join(",")}`);
+  const offer = () => create("owner", { clientId: "client-a", grantClientContacts: true });
+  const remove = () => as("owner", "DELETE", "/members/m-client2");
+  const held = { table: "workspace_members", id: "m-client2" } as const;
+  const restore = () =>
+    handle.db
+      .insert(workspaceMembers)
+      .values({ id: "m-client2", workspaceId: "a", userId: ids.client2, role: "client_reviewer", clientId: "client-a" })
+      .onConflictDoNothing();
+  const grantsOfRemoved = (projectId: string) =>
+    handle.db
+      .select()
+      .from(clientProjectAccess)
+      .where(and(eq(clientProjectAccess.memberId, "m-client2"), eq(clientProjectAccess.projectId, projectId)));
+
+  it("grants nothing to a contact whose removal got there first", async () => {
+    await restore();
+    const [removed, created] = await inOrder(held, remove, offer);
+    expect(removed.statusCode, removed.body).toBe(200);
+    expect(created.statusCode, created.body).toBe(201);
+    expect(json(created).grantedContacts).toBe(1);
+    expect(await grantsOfRemoved(json(created).project.id)).toEqual([]);
+  });
+
+  it("takes the grant away again when the removal waited for the new project", async () => {
+    await restore();
+    const [created, removed] = await inOrder(held, offer, remove);
+    expect(created.statusCode, created.body).toBe(201);
+    expect(removed.statusCode, removed.body).toBe(200);
+    expect(json(created).grantedContacts).toBe(2);
+    expect(await grantsOfRemoved(json(created).project.id)).toEqual([]);
   });
 });

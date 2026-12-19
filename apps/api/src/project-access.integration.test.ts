@@ -18,6 +18,7 @@ import {
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { inboxOf, runInbox } from "../test/consume.js";
 import { handle } from "../test/fixtures.js";
+import { inOrder } from "../test/in-order.js";
 import { as, ids, json, startReviewsHarness, stopHarness, type Who } from "../test/reviews-harness.js";
 
 /** Every query any pooled connection sends, so a count includes those inside transactions. */
@@ -229,32 +230,49 @@ describe("deciding", () => {
   });
 });
 
-describe("decision races", () => {
-  const ROUNDS = 10;
+describe("decision races, both orderings", () => {
+  const request = (id: string) => ({ table: "project_access_requests", id }) as const;
+  const member = { table: "workspace_members", id: "m-editor2" } as const;
+  const decisions = async (projectId: string) =>
+    (await auditsFor(projectId)).filter((action) => action.startsWith("project.access_request_"));
 
-  it("approve × decline: one decision, and access only if it was approve", async () => {
-    for (let round = 0; round < ROUNDS; round++) {
-      await handle.db.delete(projectAccessRequests);
-      const { projectId, id } = await pending();
-      const [approve, decline] = await Promise.all([decide("pm", id, "approve"), decide("owner", id, "decline")]);
-      expect([approve.statusCode, decline.statusCode].sort(), approve.body + decline.body).toEqual([200, 409]);
-      expect(await assignments(projectId)).toHaveLength(approve.statusCode === 200 ? 1 : 0);
-      const decisions = (await auditsFor(projectId)).filter((action) => action.startsWith("project.access_request_"));
-      expect(decisions).toEqual([approve.statusCode === 200 ? "project.access_request_approved" : "project.access_request_declined"]);
-    }
+  it("approve before decline: access, and the decline is stale", async () => {
+    const { projectId, id } = await pending();
+    const [approve, decline] = await inOrder(request(id), () => decide("pm", id, "approve"), () => decide("owner", id, "decline"));
+    expect([approve.statusCode, decline.statusCode], approve.body + decline.body).toEqual([200, 409]);
+    expect(json(decline).code).toBe("STALE_RESOURCE");
+    expect(await assignments(projectId)).toHaveLength(1);
+    expect(await decisions(projectId)).toEqual(["project.access_request_approved"]);
   });
 
-  it("approve × member removal: never an assignment for a removed member", async () => {
-    const [member] = await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.id, "m-editor2"));
-    for (let round = 0; round < ROUNDS; round++) {
-      await handle.db.delete(projectAccessRequests);
-      const { projectId, id } = await pending();
-      const [approve, removal] = await Promise.all([decide("pm", id, "approve"), as("owner", "DELETE", "/members/m-editor2")]);
-      expect(removal.statusCode, removal.body).toBe(200);
-      expect([200, 409], approve.body).toContain(approve.statusCode);
-      if (approve.statusCode === 409) expect(json(approve).code).toBe("MEMBER_CHANGED");
-      expect(await assignments(projectId)).toHaveLength(0);
-      await handle.db.insert(workspaceMembers).values(member!);
-    }
+  it("decline before approve: no access, and the approve is stale", async () => {
+    const { projectId, id } = await pending();
+    const [decline, approve] = await inOrder(request(id), () => decide("owner", id, "decline"), () => decide("pm", id, "approve"));
+    expect([decline.statusCode, approve.statusCode], approve.body + decline.body).toEqual([200, 409]);
+    expect(json(approve).code).toBe("STALE_RESOURCE");
+    expect(await assignments(projectId)).toHaveLength(0);
+    expect(await decisions(projectId)).toEqual(["project.access_request_declined"]);
+  });
+
+  const approval = (id: string) => () => decide("pm", id, "approve");
+  const removal = () => as("owner", "DELETE", "/members/m-editor2");
+
+  it("approve before removal: the removal takes the new assignment with it", async () => {
+    const [row] = await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.id, "m-editor2"));
+    const { projectId, id } = await pending();
+    const [approve, removed] = await inOrder(member, approval(id), removal);
+    expect([approve.statusCode, removed.statusCode], approve.body + removed.body).toEqual([200, 200]);
+    expect(await assignments(projectId)).toHaveLength(0);
+    await handle.db.insert(workspaceMembers).values(row!);
+  });
+
+  it("removal before approve: nothing is assigned", async () => {
+    const [row] = await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.id, "m-editor2"));
+    const { projectId, id } = await pending();
+    const [removed, approve] = await inOrder(member, removal, approval(id));
+    expect([removed.statusCode, approve.statusCode], approve.body + removed.body).toEqual([200, 409]);
+    expect(json(approve).code).toBe("MEMBER_CHANGED");
+    expect(await assignments(projectId)).toHaveLength(0);
+    await handle.db.insert(workspaceMembers).values(row!);
   });
 });
