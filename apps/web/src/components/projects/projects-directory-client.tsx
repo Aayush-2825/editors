@@ -35,6 +35,7 @@ import {
   toast,
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
+import { AccessRequestsPanel } from "@/components/projects/access-requests-panel";
 import { TaskInspectorPanel } from "@/components/projects/task-inspector-panel";
 import { taskMoveErrorMessage } from "@/components/projects/task-move-errors";
 import {
@@ -117,6 +118,8 @@ export function ProjectsDirectoryClient() {
   const [newDescription, setNewDescription] = React.useState("");
   const [newClientId, setNewClientId] = React.useState<string>("none");
   const [newDueDate, setNewDueDate] = React.useState("");
+  const [grantContacts, setGrantContacts] = React.useState(false);
+  const contactCount = clients.find((client) => client.id === newClientId)?.contactCount ?? 0;
   const [creating, setCreating] = React.useState(false);
 
   const loadDirectory = React.useCallback(async () => {
@@ -245,11 +248,13 @@ export function ProjectsDirectoryClient() {
         clientId: newClientId === "none" ? null : newClientId,
         status: "active",
         dueAt,
+        ...(grantContacts && contactCount > 0 ? { grantClientContacts: true } : {}),
       });
       toast.success("Project created.");
       setNewName("");
       setNewDescription("");
       setNewClientId("none");
+      setGrantContacts(false);
       setNewDueDate("");
       setCreate(false);
       await loadDirectory();
@@ -536,6 +541,8 @@ export function ProjectsDirectoryClient() {
           </div>
         </div>
 
+        {canCreateProject ? <AccessRequestsPanel onApproved={() => void loadDirectory()} /> : null}
+
         {loading ? (
           <div className="py-10">
             <RenderBar label="Loading studio workspace" />
@@ -717,7 +724,13 @@ export function ProjectsDirectoryClient() {
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="proj-client">Client</Label>
-                <Select value={newClientId} onValueChange={setNewClientId}>
+                <Select
+                  value={newClientId}
+                  onValueChange={(value) => {
+                    setNewClientId(value);
+                    setGrantContacts(false);
+                  }}
+                >
                   <SelectTrigger id="proj-client" className="min-h-11">
                     <SelectValue placeholder="Internal studio" />
                   </SelectTrigger>
@@ -745,6 +758,18 @@ export function ProjectsDirectoryClient() {
                 />
               </div>
             </div>
+
+            {contactCount > 0 ? (
+              <label className="flex min-h-11 items-center gap-2 text-sm text-foreground">
+                <input
+                  type="checkbox"
+                  checked={grantContacts}
+                  onChange={(e) => setGrantContacts(e.target.checked)}
+                  className="size-4 accent-accent-bg"
+                />
+                <span>{`Give this client's contacts access (${contactCount} ${contactCount === 1 ? "person" : "people"})`}</span>
+              </label>
+            ) : null}
 
             <div className="space-y-2">
               <Label htmlFor="proj-desc">Brief notes</Label>

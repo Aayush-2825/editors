@@ -62,6 +62,8 @@ export const ROUTES: Partial<Record<EventType, readonly Destination[]>> = {
   "review.no_eligible_reviewers": [inbox],
   "version.ready": [inbox],
   "version.failed": [inbox],
+  "project.access_requested": [inbox],
+  "project.access_decided": [inbox],
   "member.access_changed": [toQueue(REALTIME_ACCESS_QUEUE, "access")],
 };
 

@@ -5,12 +5,12 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArchiveIcon, ArrowLeftIcon, VideoOffIcon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, ArrowLeftIcon } from "lucide-react";
 import { parseAsInteger, parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
 import { toast } from "@repo/ui";
+import { RequestAccessState } from "@/components/projects/request-access-state";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { ActionButton } from "@/components/ui/action-button";
-import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { PlayerSkeleton } from "@/components/ui/skeleton";
 import { api, ApiClientError, getApiBaseUrl } from "@/lib/api-client";
@@ -68,12 +68,7 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
 
   let body: React.ReactNode;
   if (refused) {
-    body = (
-      <EmptyState
-        icon={<VideoOffIcon aria-hidden="true" className="size-5" />}
-        message="This video is not available to you."
-      />
-    );
+    body = <RequestAccessState projectId={projectId} fallback="This video is not available to you." />;
     // The composer needs to know who is signed in before it recalls an audience.
   } else if (detail && !workspace.isPending) {
     const perm = detail.version._perm;
@@ -118,25 +113,46 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
               }}
             />
           ) : null}
-          <ActionButton
-            action="archive"
-            perm={detail.asset._perm}
-            variant="secondary"
-            size="sm"
-            confirmLabel="Confirm archive"
-            onPress={async () => {
-              try {
-                await api.archiveVideoAsset(detail.asset.id, detail.asset._perm.rowVersion!);
-                toast.success("Video archived.");
-              } catch (error) {
-                toast.error(errorCopy(error));
-              }
-              await refresh();
-            }}
-          >
-            <ArchiveIcon aria-hidden="true" className="size-3.5" />
-            Archive
-          </ActionButton>
+          {detail.asset.isArchived ? (
+            <ActionButton
+              action="unarchive"
+              perm={detail.asset._perm}
+              variant="secondary"
+              size="sm"
+              onPress={async () => {
+                try {
+                  await api.unarchiveVideoAsset(detail.asset.id, detail.asset._perm.rowVersion!);
+                  toast.success("Video unarchived.");
+                } catch (error) {
+                  toast.error(errorCopy(error));
+                }
+                await refresh();
+              }}
+            >
+              <ArchiveRestoreIcon aria-hidden="true" className="size-3.5" />
+              Unarchive
+            </ActionButton>
+          ) : (
+            <ActionButton
+              action="archive"
+              perm={detail.asset._perm}
+              variant="secondary"
+              size="sm"
+              confirmLabel="Confirm archive"
+              onPress={async () => {
+                try {
+                  await api.archiveVideoAsset(detail.asset.id, detail.asset._perm.rowVersion!);
+                  toast.success("Video archived.");
+                } catch (error) {
+                  toast.error(errorCopy(error));
+                }
+                await refresh();
+              }}
+            >
+              <ArchiveIcon aria-hidden="true" className="size-3.5" />
+              Archive
+            </ActionButton>
+          )}
         </ReviewHeader>
         <ReviewSurface
           src={`${apiBase}/api/v1/workspace/videos/versions/${encodeURIComponent(detail.version.id)}/hls/master.m3u8`}

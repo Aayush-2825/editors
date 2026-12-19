@@ -7,7 +7,7 @@
 import { createAuth } from "@repo/auth";
 import type { InjectOptions } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { asOwnerA, FILE_A, handle, routes, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
+import { ACCESS_A, asOwnerA, FILE_A, handle, routes, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { requireRequestAuthz } from "./middleware/authz.js";
 
@@ -160,8 +160,18 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     url: "/videos/assets/asset-a/archive",
     payload: { expectedRowVersion: 0 },
   },
+  [`POST ${WORKSPACE}/videos/assets/:assetId/unarchive`]: {
+    url: "/videos/assets/asset-a/unarchive",
+    payload: { expectedRowVersion: 0 },
+  },
   [`DELETE ${VERSION}`]: { url: "/videos/versions/version-a" },
   // Routes that grant access.
+  [`POST ${WORKSPACE}/projects/:projectId/access-requests`]: { url: "/projects/project-a/access-requests", payload: {} },
+  [`GET ${WORKSPACE}/access-requests`]: { url: "/access-requests" },
+  [`POST ${WORKSPACE}/access-requests/:requestId/decision`]: {
+    url: `/access-requests/${ACCESS_A}/decision`,
+    payload: { decision: "approve", expectedRowVersion: 0 },
+  },
   [`POST ${WORKSPACE}/projects/:projectId/claim`]: { url: "/projects/project-a/claim" },
   [`PUT ${WORKSPACE}/projects/:projectId/member-assignments`]: {
     url: "/projects/project-a/member-assignments",

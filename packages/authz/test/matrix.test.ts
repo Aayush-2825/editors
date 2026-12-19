@@ -743,6 +743,7 @@ function actionTables(): string[] {
   const reopenTask = on(TASK, "reopen");
   const archive = on(DELIVERABLE, "archive");
   const archiveTask = on(TASK, "archive");
+  const unarchive = on(DELIVERABLE, "unarchive");
   const remove = on(DELIVERABLE, "delete_deliverable");
   const revoke = on(LINK, "share_link_revoke");
   const settle = on(PAYOUT, "payout_settle");
@@ -767,6 +768,11 @@ function actionTables(): string[] {
       archive("deliverable archived", deliverableWith({ isArchived: true })),
       archive("deliverable active, read_only", deliverableWith({}, "read_only")),
       ...TASK_CATEGORIES.map((c) => archiveTask(`task ${c}`, taskWith(c))),
+    ]),
+    stateTable("unarchive", "PM or owner, only an archived deliverable.", [
+      unarchive("deliverable archived", deliverableWith({ isArchived: true })),
+      unarchive("deliverable active", deliverableWith({})),
+      unarchive("deliverable archived, read_only", deliverableWith({ isArchived: true }, "read_only")),
     ]),
     stateTable(
       "delete_deliverable",

@@ -54,6 +54,7 @@ import type {
   WorkspaceSummary,
   DuplicateSuggestion,
   ReviewStatus,
+  ProjectAccessRequestView,
 } from "@repo/shared";
 import { announceSessionBoundary, onSessionBoundary } from "./session-boundary";
 import { getApiBaseUrl } from "./auth-client";
@@ -622,6 +623,8 @@ export interface WorkspaceClientRow {
   company: string | null;
   contactEmail: string | null;
   createdAt: string;
+  /** Members of this client who can sign in; on the list only. */
+  contactCount?: number;
 }
 
 export interface PublicInvitationDetail {
@@ -954,8 +957,36 @@ export const api = {
       `/api/v1/workspace/projects/${encodeURIComponent(projectId)}`,
       { workspaceSlug: slug },
     ),
+  requestProjectAccess: (
+    projectId: string,
+    input: { message?: string },
+    idempotencyKey: string,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ status: "received" }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/access-requests`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+        headers: { "Idempotency-Key": idempotencyKey },
+        workspaceSlug: slug,
+      },
+    ),
+  listProjectAccessRequests: (slug?: string | null) =>
+    apiRequest<{ requests: ProjectAccessRequestView[] }>("/api/v1/workspace/access-requests", {
+      workspaceSlug: slug,
+    }),
+  decideProjectAccessRequest: (
+    requestId: string,
+    input: { decision: "approve" | "decline"; expectedRowVersion: number },
+    slug?: string | null,
+  ) =>
+    apiRequest<{ request: ProjectAccessRequestView }>(
+      `/api/v1/workspace/access-requests/${encodeURIComponent(requestId)}/decision`,
+      { method: "POST", body: JSON.stringify(input), workspaceSlug: slug },
+    ),
   createProject: (input: CreateProjectInput, slug?: string | null) =>
-    apiRequest<{ project: WorkspaceProjectRow }>("/api/v1/workspace/projects", {
+    apiRequest<{ project: WorkspaceProjectRow; grantedContacts: number }>("/api/v1/workspace/projects", {
       method: "POST",
       body: JSON.stringify(input),
       workspaceSlug: slug,
@@ -1301,6 +1332,15 @@ export const api = {
   archiveVideoAsset: (assetId: string, expectedRowVersion: number, slug?: string | null) =>
     apiRequest<{ asset: VideoAssetRow }>(
       `/api/v1/workspace/videos/assets/${encodeURIComponent(assetId)}/archive`,
+      {
+        method: "POST",
+        body: JSON.stringify({ expectedRowVersion }),
+        workspaceSlug: slug,
+      },
+    ),
+  unarchiveVideoAsset: (assetId: string, expectedRowVersion: number, slug?: string | null) =>
+    apiRequest<{ asset: VideoAssetRow }>(
+      `/api/v1/workspace/videos/assets/${encodeURIComponent(assetId)}/unarchive`,
       {
         method: "POST",
         body: JSON.stringify({ expectedRowVersion }),

@@ -285,7 +285,8 @@ describe("archive", () => {
     const audit = await handle.db.select().from(auditLogs).where(eq(auditLogs.targetId, asset.id));
     expect(audit.map((row) => [row.action, row.actorUserId])).toEqual([["video.asset_archived", userIds.pm]]);
 
-    expect((await archive("pm", asset.id, before!.rowVersion + 1)).statusCode).toBe(403);
+    const repeat = await archive("pm", asset.id, before!.rowVersion + 1);
+    expect([repeat.statusCode, repeat.json().code]).toEqual([409, "INVALID_TRANSITION"]);
     expect((await upload("editor", { assetId: asset.id })).statusCode).toBe(403);
   });
 });

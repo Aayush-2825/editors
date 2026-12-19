@@ -31,6 +31,7 @@ import type { DomainConfig } from "../lib/domain.js";
 import { lockMemberRows } from "../commands/member-locks.js";
 import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
 import { reviewSeats } from "../commands/reviews.js";
+import { setProjectAssignment } from "../commands/assignments.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { toAssetWire } from "../lib/media-wire.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
@@ -359,13 +360,6 @@ export function createProjectFolderRoutes(
           );
         }
 
-        // Removing takes every row, so none from the folder era is left granting access.
-        const theirs = and(
-          eq(projectMemberAssignments.workspaceId, workspaceId),
-          eq(projectMemberAssignments.projectId, project.id),
-          eq(projectMemberAssignments.memberId, member.id),
-        );
-
         const access = new AccessChanges();
         await repo.transaction(async (tx) => {
           // Lock order (§6.6): the member row before any assignment is deleted.
@@ -373,57 +367,13 @@ export function createProjectFolderRoutes(
           if (!locked || locked.role === "client_reviewer") {
             throw new ApiHttpError(409, "MEMBER_CHANGED", "This member changed while you were editing. Reload and try again.");
           }
-          if (request.body.assigned) {
-            const [existing] = await tx
-              .select({ id: projectMemberAssignments.id })
-              .from(projectMemberAssignments)
-              .where(theirs)
-              .limit(1);
-
-            if (!existing) {
-              await tx.insert(projectMemberAssignments).values({
-                id: generateId(),
-                workspaceId: workspaceId,
-                projectId: project.id,
-                memberId: member.id,
-                assignedById: actorUserId(authz.actor),
-              });
-            }
-          } else {
-            await tx.delete(projectMemberAssignments).where(theirs);
-          }
-
-          await tx.insert(auditLogs).values({
-            id: generateId(),
-            workspaceId: workspaceId,
-            actorUserId: actorUserId(authz.actor),
-            action: "project.member_assigned",
-            targetType: "project",
-            targetId: project.id,
-            ipAddress: getClientIp(request),
-            userAgent: getUserAgent(request),
-            metadata: {
-              memberId: member.id,
-              assigned: request.body.assigned,
-            },
-          });
-
-          await reviewSeats.reconcile(tx, {
-            userIds: [member.userId],
-            cause: "assignment_removed",
+          await setProjectAssignment(tx, {
+            member,
+            projectId: project.id,
+            assigned: request.body.assigned,
             audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+            access,
           });
-
-          if (!request.body.assigned) {
-            await access.record(tx, {
-              memberId: member.id,
-              userId: member.userId,
-              change: "assignment_removed",
-              projectIds: [project.id],
-              epoch: await currentEpoch(tx, member.id),
-              actorUserId: actorUserId(authz.actor),
-            });
-          }
         });
         await access.publish(deps.redis);
 
