@@ -143,6 +143,16 @@ export type SignUploadRequest = z.infer<typeof signUploadRequestSchema>;
 export const startedUploadSchema = z.strictObject({ uploadId: z.string().min(1).max(1024) });
 export const completeUploadSchema = z.strictObject({});
 
+/** D11: the existing deliverable a new upload probably belongs to. Suggested, never merged. */
+export interface DuplicateSuggestion {
+  deliverableId: string;
+  name: string;
+  nextVersionNumber: number;
+  match: "name" | "content";
+  /** The version holding the same file, for a content match. */
+  matchedVersionNumber: number | null;
+}
+
 export interface UploadResult {
   kind: "version" | "project_file";
   versionId?: string;

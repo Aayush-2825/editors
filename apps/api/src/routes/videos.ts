@@ -327,11 +327,24 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         authz.assert(policy, ref, "view");
         const row = await versionRow(repo, ref.id);
 
-        const allVersions = await repo
-          .select()
+        const versionRows = await repo
+          .select({ version: versions, uploaderName: users.name, uploaderRole: workspaceMembers.role })
           .from(versions)
+          .leftJoin(users, eq(users.id, versions.uploadedBy))
+          .leftJoin(workspaceMembers, eq(workspaceMembers.userId, versions.uploadedBy))
           .where(and(eq(versions.deliverableId, row.asset.id), isNull(versions.deletedAt)))
           .orderBy(desc(versions.versionNumber));
+        const allVersions = versionRows.map((r) => r.version);
+        const uploaders = new Map(
+          versionRows.map((r) => [
+            r.version.id,
+            r.uploaderName === null ? null : { name: r.uploaderName, role: r.uploaderRole },
+          ]),
+        );
+        const staffVersion = (v: typeof versions.$inferSelect) => ({
+          ...toVersionWire(v),
+          uploadedBy: uploaders.get(v.id) ?? null,
+        });
 
         // Clients get the projections: no keys, no uploader ids, no internal review.
         if (actor.kind === "client") {
@@ -391,10 +404,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             _perm: perm("deliverable", row.asset.id, row.asset.rowVersion),
           },
           version: {
-            ...toVersionWire(row.version),
+            ...staffVersion(row.version),
             _perm: perm("version", row.version.id, row.version.rowVersion),
           },
-          versions: allVersions.map(toVersionWire),
+          versions: allVersions.map(staffVersion),
           posterUrl,
           comments: commentRows.map(({ comment, authorName, guestName }) => {
             return {

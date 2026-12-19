@@ -65,6 +65,7 @@ export function toVersionWire(row: typeof versions.$inferSelect) {
     height: row.height,
     transcodeStatus: row.processingStatus,
     transcodeError: row.transcodeError,
+    reviewStatus: row.reviewStatus,
     isClientVisible: row.isClientVisible,
     clientDownloadEnabled: row.clientDownloadEnabled,
     createdById: row.uploadedBy,

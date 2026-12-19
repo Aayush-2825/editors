@@ -98,3 +98,29 @@ describe("comment create carries the frame", () => {
     expect(audiences.get("From editor")).toBe("internal");
   });
 });
+
+describe("version detail", () => {
+  it("gives staff the exact rate, the review status and who uploaded each version", async () => {
+    const w = await probed();
+    const response = await as("pm", "GET", `/videos/versions/${w.versionId}`);
+    expect(response.statusCode, response.body).toBe(200);
+    const fields = {
+      fpsNum: 24000,
+      fpsDen: 1001,
+      durationFrames: 2000,
+      reviewStatus: "draft",
+      uploadedBy: { name: "editor", role: "editor" },
+    };
+    expect(json(response).version).toMatchObject(fields);
+    expect(json(response).versions).toHaveLength(1);
+    expect(json(response).versions[0]).toMatchObject(fields);
+  });
+
+  it("gives clients no uploader field", async () => {
+    const w = await probed();
+    const response = await as("client", "GET", `/videos/versions/${w.versionId}`);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(json(response).version).toMatchObject({ fpsNum: 24000, durationFrames: 2000 });
+    expect(response.body).not.toContain("uploadedBy");
+  });
+});
