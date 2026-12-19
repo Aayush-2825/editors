@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { io, type Socket } from "socket.io-client";
+import { onSessionBoundary } from "@/lib/session-boundary";
 import { getRealtimeSocketOrigin } from "@/lib/realtime-url";
 
 export type ChatConnectionState =
@@ -42,6 +43,18 @@ export function ChatRealtimeProvider({
   const joiningChannels = React.useRef(new Set<string>());
   const requestJoinRef = React.useRef<((channelId: string) => void) | null>(null);
   const joinedListeners = React.useRef(new Set<(channelId: string) => void>());
+
+  // The effect below disconnects and reconnects as the workspace is reloaded;
+  // until then nothing may use the old connection.
+  React.useEffect(
+    () =>
+      onSessionBoundary(() => {
+        setSocket(null);
+        setConnectionState("offline");
+        setConnectionError(null);
+      }),
+    [],
+  );
 
   React.useEffect(() => {
     if (!enabled || !workspaceSlug) return;

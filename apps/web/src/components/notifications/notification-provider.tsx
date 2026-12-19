@@ -47,6 +47,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         sessionRef.current += 1;
         setNotifications([]);
         setUnreadCount(0);
+        setIsLoading(false);
       }),
     [],
   );
@@ -89,8 +90,10 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
   React.useEffect(() => {
     if (!socket) return;
+    // This socket belongs to whoever was signed in when it was opened.
+    const openedIn = sessionRef.current;
     const handleNew = (incoming: WorkspaceNotification) => {
-      if (!incoming?.id) return;
+      if (!incoming?.id || openedIn !== sessionRef.current) return;
       setNotifications((current) => {
         if (current.some((item) => item.id === incoming.id)) return current;
         return [incoming, ...current].slice(0, 50);

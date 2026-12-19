@@ -15,6 +15,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { PlayerSkeleton } from "@/components/ui/skeleton";
 import { api, ApiClientError, getApiBaseUrl } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
+import { onSessionBoundary } from "@/lib/session-boundary";
 import { DetailsTab } from "./details-tab";
 import { commentAccess, staffNotes } from "./notes";
 import { ReviewHeader } from "./review-header";
@@ -56,6 +57,13 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
     router.push(`/projects/${encodeURIComponent(projectId)}/videos/${encodeURIComponent(id)}`);
   const onPausedFrame = React.useCallback((f: number) => void setUrl({ f }), [setUrl]);
 
+  // A 401 removes the queries above. Rendering again asks once more, and that
+  // refusal is what reaches the screen. Sign-out must not ask at all.
+  const [, renderAgain] = React.useReducer((count: number) => count + 1, 0);
+  React.useEffect(
+    () => onSessionBoundary((boundary) => boundary === "unauthorized" && renderAgain()),
+    [],
+  );
   const me = workspace.data;
 
   let body: React.ReactNode;

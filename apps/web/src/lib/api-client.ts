@@ -55,7 +55,7 @@ import type {
   DuplicateSuggestion,
   ReviewStatus,
 } from "@repo/shared";
-import { announceSessionBoundary } from "./session-boundary";
+import { announceSessionBoundary, onSessionBoundary } from "./session-boundary";
 import { getApiBaseUrl } from "./auth-client";
 export { getApiBaseUrl };
 import { resolveHostContext } from "./tenant";
@@ -645,6 +645,16 @@ function getActiveBrowserTenantSlug(): string | null {
   return ctx.mode === "tenant" ? ctx.slug : null;
 }
 
+/**
+ * Paths whose 401 is already announced. Without this, a query that keeps being
+ * refused would clear the cache and ask again for ever. A success on the path,
+ * or a new sign-in, arms it again.
+ */
+const refused = new Set<string>();
+onSessionBoundary((boundary) => {
+  if (boundary === "auth") refused.clear();
+});
+
 /** The workspace the loaded data came from. */
 let requestedSlug: string | null = null;
 
@@ -684,7 +694,12 @@ export async function apiRequest<T>(
     }
   }
 
-  if (response.status === 401) announceSessionBoundary("unauthorized");
+  if (response.status === 401 && !refused.has(path)) {
+    refused.add(path);
+    announceSessionBoundary("unauthorized");
+  } else if (response.ok) {
+    refused.delete(path);
+  }
 
   if (!response.ok) {
     const errObj =
@@ -1361,7 +1376,11 @@ export const api = {
         method: "POST",
         body: JSON.stringify(input),
       },
-    ),
+    ).then((session) => {
+      // A guest is someone new in this tab.
+      announceSessionBoundary("auth");
+      return session;
+    }),
   postShareComment: (
     token: string,
     versionId: string,

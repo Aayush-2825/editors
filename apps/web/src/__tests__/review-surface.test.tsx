@@ -236,6 +236,19 @@ describe("the stage", () => {
     }
     expect(rule).toContain("min(56.25vw, 45dvh)");
     expect(rule).toContain("min-height: 240px");
+    expect(rule).toContain("var(--banner-h, 0px)");
+    const panel = css.slice(css.indexOf("@utility review-panel"));
+    expect(panel).toContain("var(--banner-h, 0px)");
+  });
+
+  it("limits the comments panel and scrolls the list, not the composer", () => {
+    mount();
+    const panel = screen.getByRole("complementary", { name: "Comments" });
+    expect(panel.classList).toContain("review-panel");
+    const list = screen.getByText("Trim this").closest("[data-scroll]")!;
+    expect(list.className).toContain("lg:overflow-y-auto");
+    expect(panel.contains(list)).toBe(true);
+    expect(list.contains(screen.getByRole("textbox", { name: "Note" }))).toBe(false);
   });
 });
 

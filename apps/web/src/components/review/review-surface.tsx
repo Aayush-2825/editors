@@ -192,7 +192,7 @@ export function ReviewSurface({
       </div>
 
       {presentation ? null : panelOpen ? (
-        <aside aria-label="Comments" className="flex w-full flex-col gap-3 rounded-bento bg-surface p-3 lg:w-85 xl:w-panel">
+        <aside aria-label="Comments" className="review-panel flex w-full flex-col gap-3 rounded-bento bg-surface p-3 lg:w-85 xl:w-panel">
           <div className="flex items-center justify-between gap-2">
             {tabs ? (
               <Tabs value={tabs.value} onValueChange={tabs.onChange}>
@@ -218,9 +218,15 @@ export function ReviewSurface({
               <PanelRightCloseIcon aria-hidden="true" className="size-4" />
             </Button>
           </div>
-          {tabs?.items.map((item) => (item.value === tabs.value ? <div key={item.value}>{item.content}</div> : null))}
+          {tabs?.items.map((item) =>
+            item.value === tabs.value ? (
+              <div key={item.value} className="lg:min-h-0 lg:overflow-y-auto">
+                {item.content}
+              </div>
+            ) : null,
+          )}
           {/* Hidden rather than removed, so a half-written note survives a tab change. */}
-          <div className="flex flex-col gap-3" hidden={tabs !== undefined && tabs.value !== "comments"}>
+          <div className="flex flex-col gap-3 lg:min-h-0 lg:flex-1" hidden={tabs !== undefined && tabs.value !== "comments"}>
           {composes ? (
             <CommentComposer
               key={`${audienceScope}:${deliverableId}`}

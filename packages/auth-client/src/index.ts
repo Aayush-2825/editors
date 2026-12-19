@@ -22,8 +22,12 @@ export interface AuthClientConfig {
   onSessionChange?: () => void;
 }
 
+/**
+ * Requests whose success changes who is signed in. Asking for a magic link or a
+ * social redirect does not: that sign-in ends in a page load.
+ */
 const SESSION_CHANGING_PATH =
-  /\/(sign-in|sign-up|sign-out|two-factor\/verify[a-z-]*|verify-email|email-otp\/verify-email|magic-link\/verify|revoke-session|revoke-sessions|delete-user|organization\/set-active)(\/|$)/;
+  /\/(sign-in\/(email|email-otp|username|phone-number|anonymous)|sign-up\/email|sign-out|two-factor\/verify-[a-z-]+|verify-email|magic-link\/verify|reset-password|revoke-session|revoke-sessions|delete-user)\/?$/;
 
 export interface ClientSessionContext {
   userId: string;

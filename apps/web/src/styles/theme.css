@@ -351,7 +351,20 @@
     min-height: 240px;
     max-height: calc(
       100dvh - var(--topbar-h) - var(--review-transport-chrome) - var(--control-h) - var(--review-action-h) -
-        var(--review-gutters)
+        var(--review-gutters) - var(--banner-h, 0px)
+    );
+  }
+}
+
+/*
+ * The comments beside the player: never taller than the screen, so its list
+ * scrolls instead of the page. The floor matches the stage's and its controls.
+ */
+@utility review-panel {
+  @media (min-width: 1024px) {
+    max-height: max(
+      calc(240px + var(--review-transport-chrome) + var(--control-h)),
+      calc(100dvh - var(--topbar-h) - var(--review-action-h) - var(--review-gutters) - var(--banner-h, 0px))
     );
   }
 }

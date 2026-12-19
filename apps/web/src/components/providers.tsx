@@ -16,7 +16,7 @@ import {
 import { hasActiveSession } from "@/lib/auth-client";
 import { resolveHostContext } from "@/lib/tenant";
 import { canConnectToWorkspaceRealtime } from "@repo/shared";
-import { onSessionBoundary, type SessionBoundary } from "@/lib/session-boundary";
+import { onSessionBoundary } from "@/lib/session-boundary";
 import { ChatRealtimeProvider } from "@/components/chat/chat-realtime-provider";
 import { NotificationProvider } from "@/components/notifications/notification-provider";
 
@@ -39,6 +39,11 @@ function WorkspaceSessionProvider({ children }: { children: React.ReactNode }) {
     }
     return resolveHostContext(window.location.host);
   }, []);
+
+  // A boundary removes the queries below; rendering again is what drops their
+  // old results from the context.
+  const [, renderAgain] = React.useReducer((count: number) => count + 1, 0);
+  React.useEffect(() => onSessionBoundary(renderAgain), []);
 
   const { data: sessionActive } = useQuery({
     queryKey: ["auth-session-active", hostCtx.slug ?? "control"],
@@ -105,22 +110,13 @@ function removeStoredEmails() {
 }
 
 /**
- * Empties the cache. A sign-in or sign-out also refetches what is on screen; a
- * 401 or another workspace does not, or the refetch would set it off again.
+ * Drops every query, finished or not. Nothing is refetched from here: what is
+ * still on screen asks again when it next renders.
  */
-function clearCache(client: QueryClient, boundary: SessionBoundary) {
+function clearCache(client: QueryClient) {
   client.getMutationCache().clear();
-  client.removeQueries({ type: "inactive" });
-  if (boundary === "auth") {
-    void client.resetQueries();
-    return;
-  }
-  for (const query of client.getQueryCache().getAll()) {
-    if (query.state.data === undefined) continue;
-    // The query that drew the 401 keeps running, so it can end in its error.
-    if (boundary === "unauthorized") query.setState({ data: undefined, dataUpdatedAt: 0, status: "pending" });
-    else query.reset();
-  }
+  void client.cancelQueries();
+  client.removeQueries();
 }
 
 export function AppProviders({ children }: { children: React.ReactNode }) {
@@ -138,14 +134,13 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       }),
   );
 
-  React.useEffect(
-    () =>
-      onSessionBoundary((boundary) => {
-        clearCache(queryClient, boundary);
-        removeStoredEmails();
-      }),
-    [queryClient],
-  );
+  React.useEffect(() => {
+    removeStoredEmails();
+    return onSessionBoundary(() => {
+      clearCache(queryClient);
+      removeStoredEmails();
+    });
+  }, [queryClient]);
 
   return (
     <QueryClientProvider client={queryClient}>

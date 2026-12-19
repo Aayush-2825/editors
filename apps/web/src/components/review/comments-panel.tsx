@@ -42,13 +42,15 @@ export function CommentsPanel({ notes, staff, selectedId, filter, onFilter, ...t
     .sort((a, b) => (a.frame ?? Infinity) - (b.frame ?? Infinity) || 0);
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3 lg:min-h-0 lg:flex-1">
       <SegmentedControl
         aria-label="Show"
         options={staff ? STAFF_FILTERS : EXTERNAL_FILTERS}
         value={filter}
         onChange={onFilter}
       />
+      {/* The padding keeps focus rings from being clipped. */}
+      <div data-scroll className="lg:-m-1 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:p-1">
       {threads.length ? (
         <ul className="flex flex-col gap-2">
           {threads.map((note) => (
@@ -68,6 +70,7 @@ export function CommentsPanel({ notes, staff, selectedId, filter, onFilter, ...t
           message={notes.length ? "Nothing matches this filter." : "Pause on any frame to leave a timestamped note."}
         />
       )}
+      </div>
     </div>
   );
 }
