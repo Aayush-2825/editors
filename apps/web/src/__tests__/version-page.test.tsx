@@ -9,6 +9,7 @@ import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
   getCurrentWorkspace: vi.fn(),
+  listProjects: vi.fn(),
   getVideoVersionDetail: vi.fn(),
   archiveVideoAsset: vi.fn(),
   unarchiveVideoAsset: vi.fn(),
@@ -257,6 +258,8 @@ describe("loading and refusal", () => {
   });
 
   it("says a missing or hidden video is not available", async () => {
+    // The refusal asks who may request access; nothing here may reach the network.
+    mocks.listProjects.mockResolvedValue({ projects: [], _perm: { actions: [] } });
     mocks.getVideoVersionDetail.mockRejectedValue(new ApiClientError(404, "VERSION_NOT_FOUND", "nope"));
     open();
     expect(await screen.findByText("This video is not available to you.")).toBeDefined();
