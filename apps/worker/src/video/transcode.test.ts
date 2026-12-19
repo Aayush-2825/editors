@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -127,6 +127,45 @@ describe("worker FFmpeg HLS transcoding pipeline", () => {
       await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
     }
   }, 30_000);
+
+  // Editing masters are 4:2:2 or 4:4:4 at 10 bits, which the Main profile cannot encode (and no browser
+  // plays): the proxy has to be converted to 8-bit 4:2:0. 4:2:0 also needs even dimensions.
+  it.each([
+    ["ProRes 4:2:2 10-bit", "standard", "yuv422p10le", "640x360", "640x360"],
+    ["ProRes 4:4:4 10-bit", "4444", "yuv444p10le", "640x360", "640x360"],
+    ["ProRes 4:4:4 with an odd height", "4444", "yuv444p10le", "640x361", "638x360"],
+  ])("encodes a %s source as an 8-bit 4:2:0 proxy with poster and sprite", async (_name, profile, pixFmt, size, proxySize) => {
+    const workDir = await mkdtemp(path.join(os.tmpdir(), "codec-ffmpeg-prores-"));
+    const inputPath = path.join(workDir, "master.mov");
+    const outDir = path.join(workDir, "out");
+    try {
+      await execFileAsync("ffmpeg", [
+        "-y", "-f", "lavfi", "-i", `testsrc=duration=2:size=${size}:rate=24`,
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+        "-vf", `format=${pixFmt}`, "-c:v", "prores_ks", "-profile:v", profile, "-pix_fmt", pixFmt,
+        "-c:a", "pcm_s16le", "-shortest", inputPath,
+      ]);
+      expect(await firstVideoStream(inputPath)).toMatchObject({ codec_name: "prores", pix_fmt: expect.stringContaining(pixFmt.slice(0, 7)) });
+
+      const meta = await probeVideoMetadata(inputPath);
+      const outputs = await transcodeToHlsAndAssets(inputPath, outDir, meta);
+
+      const [width, height] = proxySize.split("x").map(Number);
+      expect(await firstVideoStream(path.join(outDir, "480p.m3u8"))).toMatchObject({ profile: "Main", pix_fmt: "yuv420p", width, height });
+      expect(await readFile(outputs.masterPlaylistPath, "utf-8")).toContain(`RESOLUTION=${proxySize}`);
+      expect((await stat(outputs.posterPath)).size).toBeGreaterThan(0);
+      expect((await stat(path.join(outDir, "sprite.jpg"))).size).toBeGreaterThan(0);
+    } finally {
+      await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }, 60_000);
+
+  async function firstVideoStream(file: string) {
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "quiet", "-print_format", "json", "-show_streams", "-select_streams", "v:0", file,
+    ]);
+    return (JSON.parse(stdout) as { streams: Array<Record<string, unknown>> }).streams[0];
+  }
 
   async function proxyRate(outDir: string) {
     const { stdout } = await execFileAsync("ffprobe", [
