@@ -106,7 +106,7 @@ export default function ReviewQueuePage() {
     >
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left status sidebar inspired by ref-6 */}
-        <aside className="space-y-3 rounded-2xl border border-border bg-surface p-4 lg:col-span-3">
+        <aside className="space-y-3 rounded-2xl border border-border bg-surface p-card lg:col-span-3">
           <p className="px-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
             Statuses
           </p>
@@ -168,7 +168,7 @@ export default function ReviewQueuePage() {
                 <Link
                   key={item.versionId}
                   href={`/projects/${encodeURIComponent(item.projectId)}/videos/${encodeURIComponent(item.versionId)}`}
-                  className="group flex flex-col justify-between gap-3 rounded-2xl border border-border bg-surface p-4 transition-colors hover:border-zinc-700 hover:bg-raised"
+                  className="group flex flex-col justify-between gap-3 rounded-2xl border border-border bg-surface p-card transition-colors hover:border-zinc-700 hover:bg-raised"
                 >
                   <div className="relative flex aspect-video items-center justify-center rounded-xl bg-canvas">
                     <PlayIcon className="size-8 text-muted-foreground transition-transform group-hover:scale-110 group-hover:text-fg-strong" />

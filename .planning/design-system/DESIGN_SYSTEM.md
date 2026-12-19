@@ -96,7 +96,7 @@ Mono is only for timecodes, version labels (`v2`) and audit before/after values.
 
 ### 2.5 Spacing, radii, layout constants
 
-- Spacing scale: 4, 8, 12, 16, 20, 24, 32. `rail-w` 64, `rail-gap` 10, `topbar-h` 52, page gutter 16 (24 from 1280 up).
+- Spacing scale: 4, 8, 12, 16, 20, 24, 32. `rail-w` 64, `rail-gap` 10, `topbar-h` 52, page gutter 16 (24 from 1440 up).
 - Radii: `sm` 4, `tile` 8, `well` 16, `bento` 24, `full` 9999.
 - **Concentric rule:** a child's radius is the parent's radius minus the padding between them, never below 4. `bento` is for top-level page cards with padding of at least 20. Kanban lanes are `bento`, Kanban cards are `well`, rows and inputs are `tile`, buttons and chips are `full`.
 
@@ -108,7 +108,10 @@ Mono is only for timecodes, version labels (`v2`) and audit before/after values.
 
 `data-density="comfortable"` (client portal, guest, settings) and `"compact"` (staff lists, Kanban, queues, tables).
 - Row height: 56 / 44. Card padding: 20 / 12. Control height: 40 / 32. On touch devices every hit area is at least 44px.
-- Default is `compact` inside the staff app and `comfortable` in the portal and guest shells.
+- Default is `compact` inside the staff app and `comfortable` in the portal, guest and settings screens (`AppStudioFrame density="comfortable"`).
+- Card padding is the `p-card` utility (`--card-pad`), never a fixed step. `@repo/ui` Card and the dashboard cards read it. Exception: `components/ui/card` keeps 20 because a `bento` radius needs it (2.5).
+- Page gutter: 16 below 1440px wide, 24 from 1440 up, at either density.
+- Staff page headers: 16 between header and content blocks (12 on a project page), 4 between a title and its subtitle.
 
 ## 3. Light-theme readiness checklist
 

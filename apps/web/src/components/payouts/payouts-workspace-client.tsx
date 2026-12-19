@@ -308,13 +308,13 @@ export function PayoutsWorkspaceClient() {
         <div className="space-y-6">
           {myRow ? (
             <div className="grid gap-3 sm:grid-cols-4">
-              <div className="rounded-md border border-border bg-card p-4">
+              <div className="rounded-md border border-border bg-card p-card">
                 <p className="text-xs text-muted-foreground">Owed Now</p>
                 <p className="mt-1 font-mono text-2xl font-medium text-foreground">
                   {formatCents(myRow.owedNowCents, myRow.currency)}
                 </p>
               </div>
-              <div className="rounded-md border border-border bg-card p-4">
+              <div className="rounded-md border border-border bg-card p-card">
                 <p className="text-xs text-muted-foreground">
                   Approved This Month
                 </p>
@@ -322,13 +322,13 @@ export function PayoutsWorkspaceClient() {
                   {formatCents(myRow.approvedThisMonthCents, myRow.currency)}
                 </p>
               </div>
-              <div className="rounded-md border border-border bg-card p-4">
+              <div className="rounded-md border border-border bg-card p-card">
                 <p className="text-xs text-muted-foreground">Tips &amp; Bonuses</p>
                 <p className="mt-1 font-mono text-2xl font-medium text-foreground">
                   {formatCents(myRow.totalTipsCents, myRow.currency)}
                 </p>
               </div>
-              <div className="rounded-md border border-border bg-card p-4">
+              <div className="rounded-md border border-border bg-card p-card">
                 <p className="text-xs text-muted-foreground">Current Rate</p>
                 <p className="mt-1 font-mono text-xl font-medium text-foreground">
                   {formatCents(myRow.rateCents, myRow.currency)}{" "}
@@ -345,7 +345,7 @@ export function PayoutsWorkspaceClient() {
             {canRequest ? (
               <form
                 onSubmit={handleSubmitRequest}
-                className="space-y-3 rounded-md border border-border bg-card p-4"
+                className="space-y-3 rounded-md border border-border bg-card p-card"
               >
                 <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
                   <WalletIcon className="size-4" />
@@ -409,7 +409,7 @@ export function PayoutsWorkspaceClient() {
             {canManage ? (
               <form
                 onSubmit={handleSendTip}
-                className="space-y-3 rounded-md border border-border bg-card p-4"
+                className="space-y-3 rounded-md border border-border bg-card p-card"
               >
                 <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
                   <GiftIcon className="size-4" />
@@ -466,7 +466,7 @@ export function PayoutsWorkspaceClient() {
           {canManage ? (
             <form
               onSubmit={handleSaveRate}
-              className="flex flex-wrap items-end gap-3 rounded-md border border-border bg-card p-4"
+              className="flex flex-wrap items-end gap-3 rounded-md border border-border bg-card p-card"
             >
               <div className="w-48 space-y-1">
                 <Label htmlFor="rate-editor">Configure Editor Rate</Label>
@@ -521,7 +521,7 @@ export function PayoutsWorkspaceClient() {
           ) : null}
 
           {/* Payout Requests Table */}
-          <div className="rounded-md border border-border bg-card p-4">
+          <div className="rounded-md border border-border bg-card p-card">
             <h2 className="mb-3 text-sm font-medium text-foreground">
               Payout Requests
             </h2>
@@ -600,7 +600,7 @@ export function PayoutsWorkspaceClient() {
           </div>
 
           {/* Ledger Entries */}
-          <div className="rounded-md border border-border bg-card p-4">
+          <div className="rounded-md border border-border bg-card p-card">
             <h2 className="mb-3 text-sm font-medium text-foreground">
               Ledger History
             </h2>

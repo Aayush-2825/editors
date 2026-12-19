@@ -336,7 +336,7 @@ export function StudioPuckDashboard({
           },
           defaultProps: { title: "Team Workload Breakdown" },
           render: ({ title }: { title?: string }) => (
-            <section className="rounded-md border border-border bg-card p-4">
+            <section className="rounded-md border border-border bg-card p-card">
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-sm font-medium text-foreground">
                   {title || "Team Workload Breakdown"}
@@ -468,7 +468,7 @@ export function StudioPuckDashboard({
           },
           defaultProps: { title: "Your Payouts & Tips" },
           render: ({ title }: { title?: string }) => (
-            <section className="rounded-md border border-border bg-card p-4">
+            <section className="rounded-md border border-border bg-card p-card">
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="flex items-center gap-2 text-sm font-medium text-foreground">
                   <WalletIcon className="size-4 text-muted-foreground" />
@@ -523,7 +523,7 @@ export function StudioPuckDashboard({
               (workload?.storage.quotaBytes ?? 500 * BYTES_PER_GB) /
               BYTES_PER_GB;
             return (
-              <section className="rounded-md border border-border bg-card p-4">
+              <section className="rounded-md border border-border bg-card p-card">
                 <div className="mb-2 flex items-center justify-between text-xs">
                   <h3 className="text-sm font-medium text-foreground">
                     {title || "Storage & Quota"}
@@ -582,7 +582,7 @@ export function StudioPuckDashboard({
   const overdueCount = workload?.summary.overdue ?? 0;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {canViewStudioWorkload ? (
           <div className="flex items-center gap-2">
@@ -628,7 +628,7 @@ export function StudioPuckDashboard({
           />
         </div>
       ) : role === "editor" || role === "scriptwriter" ? (
-        <div className="space-y-6">
+        <div className="space-y-4">
           {/* Row 1: Hero (next item to fix) + 2 KPIs (Next deadline, Amount owed for editor only) */}
           <div className="grid gap-4 lg:grid-cols-12">
             <div className="min-w-0 lg:col-span-8">
@@ -828,7 +828,7 @@ export function StudioPuckDashboard({
           const pct = Math.min(100, Math.round((usedGb / quotaGb) * 100));
 
           return (
-            <div className="space-y-6">
+            <div className="space-y-4">
               {/* Row 1: Hero (most urgent queue) + 2 KPIs (Overdue, Inactive editors) */}
               <div className="grid gap-4 lg:grid-cols-12">
                 <div className="min-w-0 lg:col-span-8">
@@ -943,7 +943,7 @@ export function StudioPuckDashboard({
 
               {/* Row 3: Storage | Activity | Upload cadence */}
               <div className="grid gap-4 md:grid-cols-3">
-                <section className="flex min-w-0 flex-col justify-between rounded-2xl border border-border bg-surface p-4 sm:p-6">
+                <section className="flex min-w-0 flex-col justify-between rounded-2xl border border-border bg-surface p-card">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <h3 className="text-sm font-medium text-foreground">
                       Storage
@@ -993,7 +993,7 @@ export function StudioPuckDashboard({
           );
         })()
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-4">
           <Render config={config} data={layout as unknown as Data} />
         </div>
       )}

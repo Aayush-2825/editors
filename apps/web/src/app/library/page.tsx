@@ -180,7 +180,7 @@ export default function LibraryPage() {
         {/* Right Editing Kit + Asset Grid */}
         <section className="space-y-6 lg:col-span-9">
           {editingKit.length > 0 ? (
-            <div className="space-y-3 rounded-2xl border border-border bg-surface p-5">
+            <div className="space-y-3 rounded-2xl border border-border bg-surface p-card">
               <div className="flex items-center gap-2">
                 <LayersIcon className="size-4 text-fg-muted" />
                 <h2 className="text-sm font-medium text-foreground">Editing Kit</h2>

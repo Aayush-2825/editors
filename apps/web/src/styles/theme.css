@@ -102,7 +102,7 @@
   --control-h: 32px;
 }
 
-@media (min-width: 1280px) {
+@media (min-width: 1440px) {
   :root,
   .dark {
     --gutter: 24px;

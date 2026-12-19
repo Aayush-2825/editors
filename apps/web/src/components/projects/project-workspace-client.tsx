@@ -433,7 +433,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
         ) : undefined
       }
     >
-      <div className="space-y-5">
+      <div className="space-y-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <Link
@@ -447,7 +447,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
               {project?.name ?? "Project"}
             </h1>
             {project?.description ? (
-              <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+              <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
                 {project.description}
               </p>
             ) : null}
