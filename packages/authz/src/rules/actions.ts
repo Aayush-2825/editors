@@ -86,6 +86,8 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
       if (target.ref.kind === "task") return taskCommand(actor, target, "archive");
       if (!isManager(actor)) return deny("role");
       return target.deliverable?.isArchived ? deny("state") : ALLOW;
+    // A `state` denial of archive or unarchive on a deliverable is not the HTTP answer: the
+    // route falls through to the command, which answers 409 INVALID_TRANSITION under its locks.
     case "unarchive":
       if (!isManager(actor)) return deny("role");
       return target.deliverable?.isArchived ? ALLOW : deny("state");

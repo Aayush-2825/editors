@@ -570,6 +570,10 @@ describe("named cases, as HTTP answers", () => {
 const cell = (actor: Actor, edit: (w: World) => void, ref: ResourceRef, action: Action): string => {
   const decision = authorize(ctxFor(actor, edit), ref, action);
   if (decision.allow) return "✅";
+  // These two commands run on a `state` denial and answer for themselves, under their locks.
+  if (decision.reason === "state" && ref.kind === "deliverable" && (action === "archive" || action === "unarchive")) {
+    return "state → falls through to the command: 409 INVALID_TRANSITION";
+  }
   const http = httpDenial(decision);
   return `${http.reason} → ${http.status} ${http.code}`;
 };
