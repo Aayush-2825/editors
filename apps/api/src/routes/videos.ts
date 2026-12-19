@@ -14,10 +14,12 @@ import {
 import {
   and,
   asc,
+  auditLogs,
   comments,
   deliverables,
   desc,
   eq,
+  generateId,
   guestIdentities,
   inArray,
   isNull,
@@ -117,6 +119,47 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
     const authz = await requireRequestAuthz(deps, request);
     await authz.authorize({ kind: "version", id: versionId }, action);
     return { authz, ...(await versionRow(authz.repo, versionId)) };
+  }
+
+  /**
+   * One client-facing switch of a version. The row is locked so that `before` is
+   * what this change replaced, and the audit row commits with it or not at all.
+   */
+  async function toggleVersion(
+    request: FastifyRequest,
+    authz: RequestAuthz,
+    versionId: string,
+    change: {
+      column: "isClientVisible" | "clientDownloadEnabled";
+      value: boolean;
+      action: "version.client_visibility_changed" | "version.download_access_changed";
+    },
+  ) {
+    return authz.repo.transaction(async (tx) => {
+      const live = and(eq(versions.id, versionId), isNull(versions.deletedAt));
+      const [current] = await tx.select().from(versions).where(live).for("update");
+      if (!current) throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
+      const before = current[change.column];
+      const [updated] = await tx
+        .update(versions)
+        .set({ [change.column]: change.value, updatedAt: new Date() })
+        .where(live)
+        .returning();
+      if (before !== change.value) {
+        await tx.insert(auditLogs).values({
+          id: generateId(),
+          workspaceId: tx.workspaceId,
+          actorUserId: actorUserId(authz.actor),
+          action: change.action,
+          targetType: "version",
+          targetId: versionId,
+          ipAddress: getClientIp(request),
+          userAgent: getUserAgent(request),
+          metadata: { before, after: change.value },
+        });
+      }
+      return updated!;
+    });
   }
 
   /**
@@ -299,16 +342,13 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
       },
       async (request) => {
         const { authz, version } = await versionFor(request, request.params.versionId, "set_client_visible");
-        const [updated] = await authz.repo
-          .update(versions)
-          .set({
-            isClientVisible: request.body.isClientVisible,
-            updatedAt: new Date(),
-          })
-          .where(eq(versions.id, version.id))
-          .returning();
+        const updated = await toggleVersion(request, authz, version.id, {
+          column: "isClientVisible",
+          value: request.body.isClientVisible,
+          action: "version.client_visibility_changed",
+        });
 
-        return { version: toVersionWire(updated!) };
+        return { version: toVersionWire(updated) };
       },
     );
 
@@ -460,13 +500,13 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
       },
       async (request) => {
         const { authz, version } = await versionFor(request, request.params.versionId, "set_download_access");
-        const [updated] = await authz.repo
-          .update(versions)
-          .set({ clientDownloadEnabled: request.body.clientDownloadEnabled })
-          .where(eq(versions.id, version.id))
-          .returning();
+        const updated = await toggleVersion(request, authz, version.id, {
+          column: "clientDownloadEnabled",
+          value: request.body.clientDownloadEnabled,
+          action: "version.download_access_changed",
+        });
 
-        return { version: toVersionWire(updated!) };
+        return { version: toVersionWire(updated) };
       },
     );
 

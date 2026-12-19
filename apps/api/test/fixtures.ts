@@ -66,6 +66,8 @@ export const PASSWORD = "TenantIsolation!2026";
 export const B_MARK = "Borealis";
 
 let database: TestDatabase;
+/** The table owner's connection, for a test that has to change the schema (a trigger). */
+export const ownerPool = () => database.migrator.pool;
 export const UPLOAD_A = "00000000-0000-4000-8000-0000000000a1";
 export const UPLOAD_B = "00000000-0000-4000-8000-0000000000b1";
 export const FILE_A = "00000000-0000-4000-8000-0000000000f1";
