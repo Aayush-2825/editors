@@ -783,6 +783,7 @@ export function SecuritySettingsClient({
 
   return (
     <AppStudioFrame
+      density="comfortable"
       mode={hostMode}
       workspaceName={activeMembership?.workspaceName ?? workspaceName}
       workspaceStatus={activeMembership?.workspaceStatus}

@@ -447,13 +447,13 @@ export function ProjectsDirectoryClient() {
         ) : undefined
       }
     >
-      <div className="space-y-6">
+      <div className="space-y-4">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="text-display tracking-heading text-foreground">
               Projects
             </h1>
-            <p className="mt-2 text-sm text-muted-foreground">
+            <p className="mt-1 text-sm text-muted-foreground">
               Active productions, Kanban workflow, and deliverable deadlines.
             </p>
           </div>
@@ -585,11 +585,11 @@ export function ProjectsDirectoryClient() {
             ) : null}
           </Empty>
         ) : (
-          <div className="space-y-6">
+          <div className="space-y-4">
             {canClaim &&
             !assignedOnly &&
             projects.some((p) => p.status === "active" && !p.isAssignedToMe) ? (
-              <div className="space-y-3 rounded-2xl border border-border bg-surface p-5">
+              <div className="space-y-3 rounded-2xl border border-border bg-surface p-card">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-medium text-foreground">
                     Available to claim

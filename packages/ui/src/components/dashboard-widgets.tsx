@@ -58,7 +58,7 @@ export function PriorityHeroCard({
     return (
       <div
         className={cn(
-          "rounded-2xl border border-destructive/40 bg-[#141417] p-6 text-xs text-destructive",
+          "rounded-2xl border border-destructive/40 bg-[#141417] p-card text-xs text-destructive",
           className,
         )}
       >
@@ -196,7 +196,7 @@ export function KpiTileCard({
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-col justify-between rounded-2xl border border-border bg-[#141417] p-4 sm:p-6",
+        "flex min-w-0 flex-col justify-between rounded-2xl border border-border bg-[#141417] p-card",
         className,
       )}
     >
@@ -273,7 +273,7 @@ export function HatchedBarChart({
   return (
     <section
       className={cn(
-        "min-w-0 rounded-2xl border border-border bg-[#141417] p-4 sm:p-6",
+        "min-w-0 rounded-2xl border border-border bg-[#141417] p-card",
         className,
       )}
     >
@@ -372,7 +372,7 @@ export function DashboardListCard({
   return (
     <section
       className={cn(
-        "min-w-0 rounded-2xl border border-border bg-[#141417] p-4 sm:p-6",
+        "min-w-0 rounded-2xl border border-border bg-[#141417] p-card",
         className,
       )}
     >

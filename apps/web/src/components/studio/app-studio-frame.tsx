@@ -43,6 +43,8 @@ export interface AppStudioFrameMembership {
 }
 
 export interface AppStudioFrameProps {
+  /** Settings pages pass `comfortable` (DESIGN_SYSTEM 2.7). */
+  density?: "compact" | "comfortable";
   mode: "control-plane" | "tenant";
   workspaceName: string;
   workspaceStatus?: StudioStatusKind;
@@ -78,6 +80,7 @@ export function AppStudioFrame({
   headerActions,
   inspector,
   banner,
+  density,
   children,
 }: AppStudioFrameProps) {
   const pathname = usePathname();
@@ -238,6 +241,7 @@ export function AppStudioFrame({
 
   return (
     <AppShell
+      density={density}
       brand={controlPlane ? "Codec Studio" : effectiveWorkspaceName}
       items={items}
       newEntries={controlPlane ? [] : visibleNewEntries(actions)}

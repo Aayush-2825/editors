@@ -252,7 +252,7 @@ export default function ScriptsPage() {
               <Link
                 key={s.id}
                 href={`/scripts/${encodeURIComponent(s.id)}`}
-                className="group flex flex-col justify-between gap-4 rounded-2xl border border-border bg-surface p-5 transition-colors hover:border-zinc-700 hover:bg-raised"
+                className="group flex flex-col justify-between gap-4 rounded-2xl border border-border bg-surface p-card transition-colors hover:border-zinc-700 hover:bg-raised"
               >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">

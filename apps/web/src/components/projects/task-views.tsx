@@ -94,7 +94,7 @@ export function TaskKanbanBoard({
               isDropTarget ? "border-foreground/50" : "border-border"
             }`}
           >
-            <div className="flex items-center justify-between border-b border-border px-3 py-2.5">
+            <div className="flex items-center justify-between border-b border-border px-3 py-2">
               <div className="flex min-w-0 items-center gap-2">
                 <span
                   className="size-2 shrink-0 rounded-full"
@@ -238,7 +238,7 @@ export function TaskListView({
               key={task.id}
               type="button"
               onClick={() => onSelectTask(task)}
-              className="flex min-h-14 w-full flex-col gap-2 px-4 py-3 text-left transition-colors hover:bg-accent/50 sm:flex-row sm:items-center sm:justify-between"
+              className="flex min-h-row w-full flex-col gap-2 px-4 py-1 text-left transition-colors hover:bg-accent/50 sm:flex-row sm:items-center sm:justify-between"
             >
               <div className="flex min-w-0 items-center gap-3">
                 <span

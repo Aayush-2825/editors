@@ -282,10 +282,10 @@ export function WorkspaceHomeClient({
           ) : null
         }
       >
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-4">
           {/* Header: Display greeting + Caption Date + Actions */}
           <header className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-1">
               <h1 className="text-display tracking-heading text-foreground">
                 {getTimeGreeting()}, {firstName}
               </h1>
@@ -397,9 +397,9 @@ export function WorkspaceHomeClient({
         role: me.user.isPlatformAdmin ? "platform_admin" : undefined,
       }}
     >
-      <div className="flex flex-col gap-8">
+      <div className="flex flex-col gap-4">
         <header className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1">
             <h1 className="text-display tracking-heading text-foreground">
               {getTimeGreeting()}, {firstName}
             </h1>
@@ -432,7 +432,7 @@ export function WorkspaceHomeClient({
                     borderLeftWidth: "3px",
                     borderLeftColor: clip.hex,
                   }}
-                  className="flex flex-col justify-between gap-5 rounded-lg border border-border bg-card p-6 text-left transition-colors hover:bg-secondary/60"
+                  className="flex flex-col justify-between gap-3 rounded-lg border border-border bg-card p-card text-left transition-colors hover:bg-secondary/60"
                 >
                   <div className="flex w-full items-start justify-between gap-2">
                     <h2 className="truncate text-heading text-foreground">
@@ -491,7 +491,7 @@ export function WorkspaceHomeClient({
                     borderLeftWidth: "3px",
                     borderLeftColor: clip.hex,
                   }}
-                  className="flex flex-col justify-between gap-5 rounded-lg border border-border bg-card p-6 text-left transition-colors hover:bg-secondary/60"
+                  className="flex flex-col justify-between gap-3 rounded-lg border border-border bg-card p-card text-left transition-colors hover:bg-secondary/60"
                 >
                   <div className="flex w-full items-start justify-between gap-2">
                     <h2 className="truncate text-heading text-foreground">

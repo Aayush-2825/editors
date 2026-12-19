@@ -146,6 +146,7 @@ export function NotificationSettingsClient({
 
   return (
     <AppStudioFrame
+      density="comfortable"
       mode={hostMode}
       workspaceName={activeMembership?.workspaceName ?? "Workspace"}
       workspaceStatus={activeMembership?.workspaceStatus}
