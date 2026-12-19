@@ -727,6 +727,7 @@ export const projectAccessRequests = pgTable(
   },
   (table) => [
     uuidCheck("project_access_requests_id_uuid_check", table.id),
+    check("project_access_requests_message_length_check", sql`char_length(${table.message}) <= 500`),
     check("project_access_requests_status_check", sql`${table.status} IN ('pending', 'approved', 'declined')`),
     uniqueIndex("project_access_requests_pending_uidx")
       .on(table.workspaceId, table.projectId, table.userId)

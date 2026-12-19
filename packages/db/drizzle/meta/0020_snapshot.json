@@ -1,5 +1,5 @@
 {
-  "id": "ee5cb81a-7ad6-426d-a46a-dfddbed08943",
+  "id": "e33a0d83-1877-471e-a78d-c60a40dc59d7",
   "prevId": "55937731-b4bc-4433-907e-30c48104349c",
   "version": "7",
   "dialect": "postgresql",
@@ -4752,6 +4752,10 @@
         "project_access_requests_id_uuid_check": {
           "name": "project_access_requests_id_uuid_check",
           "value": "\"project_access_requests\".\"id\" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"
+        },
+        "project_access_requests_message_length_check": {
+          "name": "project_access_requests_message_length_check",
+          "value": "char_length(\"project_access_requests\".\"message\") <= 500"
         },
         "project_access_requests_status_check": {
           "name": "project_access_requests_status_check",

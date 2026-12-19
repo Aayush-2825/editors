@@ -62,6 +62,20 @@ describe("0020 project access requests", () => {
     await expect(insert({ id: "one", user: "flo", status: "declined" })).rejects.toMatchObject({ code: "23514" });
   });
 
+  it("refuses a message longer than 500 characters", async () => {
+    const write = (message: string) =>
+      database.runtime.pool.query(
+        `insert into project_access_requests (id, workspace_id, project_id, user_id, message, status)
+         values ($1, $2, 'project-a', 'flo', $3, 'declined')`,
+        [randomUUID(), wsA, message],
+      );
+    await expect(write("x".repeat(501))).rejects.toMatchObject({
+      code: "23514",
+      constraint: "project_access_requests_message_length_check",
+    });
+    await expect(write("x".repeat(500))).resolves.toMatchObject({ rowCount: 1 });
+  });
+
   it("goes with its project", async () => {
     await q(`delete from projects where id = 'project-a'`);
     const { rows } = await q(`select count(*)::int as n from project_access_requests`);

@@ -12,6 +12,7 @@ CREATE TABLE "project_access_requests" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "project_access_requests_id_uuid_check" CHECK ("project_access_requests"."id" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
+	CONSTRAINT "project_access_requests_message_length_check" CHECK (char_length("project_access_requests"."message") <= 500),
 	CONSTRAINT "project_access_requests_status_check" CHECK ("project_access_requests"."status" IN ('pending', 'approved', 'declined'))
 );
 --> statement-breakpoint
