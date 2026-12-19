@@ -185,7 +185,9 @@ describe("the query cache at a session boundary", () => {
 });
 
 const BOUNDARIES = {
-  auth: () => authClient.signOut(),
+  auth: async () => {
+    await authClient.signOut();
+  },
   workspace: async () => {
     await api.getCurrentWorkspace("studio-a");
     server.hold = true;
