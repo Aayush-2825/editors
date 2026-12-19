@@ -80,6 +80,23 @@ beforeAll(async () => {
     .set({ ...KEYS, processingStatus: "ready", reviewStatus: "in_review", clientDownloadEnabled: true })
     .where(eq(versions.id, "version-a"));
   await db.update(comments).set({ plainText: "studio-only-remark" }).where(eq(comments.id, "comment-a-internal"));
+  // B2a: an internal reply under the client comment, a resolved internal note, and a client reply.
+  const note = (id: string, audience: "client" | "internal", plainText: string, parentId: string | null) => ({
+    id,
+    workspaceId: "a",
+    versionId: "version-a",
+    authorUserId: editor.id,
+    parentId,
+    body: { type: "doc" },
+    plainText,
+    audience,
+    resolvedAt: id === "comment-a-resolved" ? new Date() : null,
+  });
+  await db.insert(comments).values([
+    note("comment-a-hidden-reply", "internal", "studio-only-reply", "comment-a-client"),
+    note("comment-a-resolved", "internal", "studio-only-resolved", null),
+    note("comment-a-client-reply", "client", "Shown reply", "comment-a-client"),
+  ]);
 
   // An open internal review with a reviewer seat.
   const [owner] = await db.select({ id: users.id }).from(users).where(eq(users.email, "maya@starship.test"));
@@ -112,6 +129,9 @@ beforeAll(async () => {
     "in_review",
     "internal",
     "studio-only",
+    "comment-a-hidden-reply",
+    "comment-a-resolved",
+    "comment-a-internal",
     requestId,
     seatId,
     createHash("sha256").update("token-a").digest("hex"),
@@ -194,15 +214,68 @@ describe("client responses", () => {
     expect(response.json()).not.toHaveProperty("asset");
   });
 
+  it("counts client replies only", async () => {
+    const response = await asClient("GET", "/videos/versions/version-a");
+    expectClean(response);
+    const seen = (response.json() as { comments: { id: string; replyCount: number }[] }).comments;
+    expect(seen.find((c) => c.id === "comment-a-client")!.replyCount).toBe(1);
+  });
+
+  it("cannot resolve or answer an internal comment", async () => {
+    for (const verb of ["resolve", "reopen"]) {
+      expectClean(await asClient("POST", `/comments/comment-a-internal/${verb}`, {}), 404);
+    }
+    expectClean(
+      await asClient("POST", "/videos/versions/version-a/comments", {
+        body: "Reply",
+        frame: null,
+        parentId: "comment-a-internal",
+      }),
+      404,
+    );
+  });
+
   it("comment", async () => {
     const response = await asClient("POST", "/videos/versions/version-a/comments", {
       body: "Love the opening",
-      timestampMs: 0,
-      frameNumber: 0,
+      frame: 0,
       visibility: "internal",
     });
     expectClean(response, 201);
     expect(response.body).toContain("Love the opening");
+    expect(response.json()).toMatchObject({ comment: { replyCount: 0 } });
+  });
+
+  it("resolves and reopens their own thread, counting only its live client replies", async () => {
+    const created = await asClient("POST", "/videos/versions/version-a/comments", { body: "Mine", frame: 1 });
+    expectClean(created, 201);
+    expect(created.json()).toMatchObject({ comment: { replyCount: 0 } });
+    const { id } = (created.json() as { comment: { id: string } }).comment;
+
+    const reply = (suffix: string, audience: "client" | "internal", deletedAt: Date | null = null) => ({
+      id: `${suffix}-${id}`,
+      workspaceId: "a",
+      versionId: "version-a",
+      authorUserId: ownerId,
+      parentId: id,
+      body: { type: "doc" },
+      plainText: audience === "client" ? "Shown answer" : "studio-only-answer",
+      audience,
+      deletedAt,
+    });
+    await handle.db
+      .insert(comments)
+      .values([reply("kept", "client"), reply("hidden", "internal"), reply("removed", "client", new Date())]);
+
+    for (const verb of ["resolve", "reopen"]) {
+      const response = await asClient("POST", `/comments/${id}/${verb}`, {});
+      expectClean(response);
+      expect(response.json(), verb).toMatchObject({ comment: { id, replyCount: 1 } });
+    }
+    const page = await asClient("GET", "/videos/versions/version-a");
+    expectClean(page);
+    const shown = (page.json() as { comments: { id: string; replyCount: number }[] }).comments;
+    expect(shown.find((c) => c.id === id)!.replyCount).toBe(1);
   });
 });
 
@@ -220,7 +293,7 @@ describe("guest responses", () => {
     const posted = await app.inject({
       method: "POST",
       url: `${share}/versions/version-a/comments`,
-      payload: { body: "anonymous", timestampMs: 0, frameNumber: 0 },
+      payload: { body: "anonymous", frame: 0 },
     });
     expect(posted.statusCode).toBe(401);
   });
@@ -238,11 +311,21 @@ describe("guest responses", () => {
       method: "POST",
       url: `${share}/versions/version-a/comments`,
       headers,
-      payload: { body: "Trim the end", timestampMs: 0, frameNumber: 0 },
+      payload: { body: "Trim the end", frame: 0 },
     });
     expectClean(posted, 201);
     const page = await app.inject({ method: "GET", url: share, headers });
     expectClean(page);
     expect(page.body).toContain("Trim the end");
+    const shown = (page.json() as { comments: { id: string; replyCount: number }[] }).comments;
+    expect(shown.find((c) => c.id === "comment-a-client")!.replyCount).toBe(1);
+
+    const reply = await app.inject({
+      method: "POST",
+      url: `${share}/versions/version-a/comments`,
+      headers,
+      payload: { body: "Reply", frame: null, parentId: "comment-a-internal" },
+    });
+    expectClean(reply, 404);
   });
 });

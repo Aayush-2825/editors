@@ -223,7 +223,7 @@ describe("decide", () => {
   it("a request for changes can rest on the reviewer's own open comment", async () => {
     const w = await world();
     const requestId = await open(w, "editor", { reviewers: [{ userId: ids.pm }] });
-    const note = await as("pm", "POST", `/videos/versions/${w.versionId}/comments`, { body: "Cut here", timestampMs: 0, frameNumber: 0 }, null);
+    const note = await as("pm", "POST", `/videos/versions/${w.versionId}/comments`, { body: "Cut here", frame: 0 }, null);
     expect(note.statusCode, note.body).toBe(201);
     const response = await decide("pm", requestId, { decision: "request_changes" });
     expect(response.statusCode, response.body).toBe(201);

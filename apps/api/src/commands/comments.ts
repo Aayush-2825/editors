@@ -2,20 +2,22 @@
  * F4 comment/annotate. The audience is decided here and nowhere else (D9):
  * staff top level is internal unless a PM or owner picks otherwise, clients and
  * guests write to the client audience, and replies inherit their parent's.
+ * Replies are one level deep.
  */
 import {
   and,
+  auditLogs,
   comments,
   eq,
   generateId,
+  isNotNull,
   isNull,
-  videoAnnotations,
   type ScopedRepository,
 } from "@repo/db";
-import type { CommentAudience, NormalizedAnnotationElement } from "@repo/shared";
+import type { CommentAudience } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import { guestIdentityFor } from "./guests.js";
-import { frameFromMs } from "../lib/media-wire.js";
+import type { AuditSource } from "./support.js";
 
 export type CommentAuthor =
   | { kind: "staff"; userId: string; mayChooseAudience: boolean }
@@ -26,19 +28,23 @@ export interface CreateCommentInput {
   readonly version: {
     id: string;
     workspaceId: string;
-    fpsNum: number | null;
-    fpsDen: number | null;
     /** Known once the file is probed; a frame past it is refused (F4). */
     durationFrames?: number | null;
   };
   readonly author: CommentAuthor;
   readonly body: string;
-  readonly timestampMs: number;
-  readonly frameNumber: number;
+  /** Stored as sent: the source frame the client saw, or `null` for a general note. */
+  readonly frame: number | null;
   readonly parentId?: string | null;
   /** Honoured only for a top-level comment by a PM or owner. */
   readonly requestedAudience?: CommentAudience;
-  readonly annotation?: { aspectRatio: string; elements: NormalizedAnnotationElement[] };
+}
+
+/** Gate 1 creates no drawings (§6.4); a request carrying one is refused whole. */
+export function refuseAnnotation(body: { annotation?: unknown }): void {
+  if (body.annotation !== undefined) {
+    throw new ApiHttpError(422, "ANNOTATION_NOT_ACCEPTED", "Drawings cannot be added to comments.");
+  }
 }
 
 /** The body as a one-paragraph TipTap document, as migration 0011 wrote old ones. */
@@ -48,18 +54,18 @@ const toRichText = (text: string) => ({
 });
 
 export async function createComment(repo: ScopedRepository, input: CreateCommentInput) {
-  const { version, author } = input;
+  const { version, author, frame } = input;
   const authorUserId = author.kind === "guest" ? null : author.userId;
   const lastFrame = version.durationFrames;
-  if (lastFrame !== undefined && lastFrame !== null && input.frameNumber > lastFrame) {
-    throw new ApiHttpError(422, "FRAME_OUT_OF_RANGE", `Frame ${input.frameNumber} is past the end of the video.`);
+  if (frame !== null && lastFrame !== undefined && lastFrame !== null && frame > lastFrame) {
+    throw new ApiHttpError(422, "FRAME_OUT_OF_RANGE", `Frame ${frame} is past the end of the video.`);
   }
 
   return repo.transaction(async (tx) => {
     let inherited: CommentAudience | undefined;
     if (input.parentId) {
       const [parent] = await tx
-        .select({ audience: comments.audience })
+        .select({ audience: comments.audience, parentId: comments.parentId })
         .from(comments)
         .where(
           and(
@@ -72,6 +78,9 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       // Clients and guests cannot see internal comments, so cannot reply to one.
       if (!parent || (author.kind !== "staff" && parent.audience !== "client")) {
         throw new ApiHttpError(404, "COMMENT_NOT_FOUND", "Parent comment not found.");
+      }
+      if (parent.parentId) {
+        throw new ApiHttpError(422, "REPLY_DEPTH", "Reply to the first comment of the thread.");
       }
       inherited = parent.audience;
     }
@@ -96,32 +105,50 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         parentId: input.parentId ?? null,
         authorUserId,
         guestIdentityId: guest?.id ?? null,
-        frame: frameFromMs(input.timestampMs, version),
+        frame,
         body: toRichText(input.body),
         plainText: input.body,
         audience,
       })
       .returning();
 
-    let annotation = null;
-    if (input.annotation) {
-      const [row] = await tx
-        .insert(videoAnnotations)
-        .values({
-          id: generateId(),
-          workspaceId: version.workspaceId,
-          versionId: version.id,
-          commentId: comment!.id,
-          authorUserId,
-          timestampMs: input.timestampMs,
-          frameNumber: input.frameNumber,
-          aspectRatio: input.annotation.aspectRatio,
-          elements: input.annotation.elements,
-        })
-        .returning();
-      annotation = row ?? null;
-    }
+    return { comment: comment!, guestName: guest?.name ?? null };
+  });
+}
 
-    return { comment: comment!, annotation, guestName: guest?.name ?? null };
+/**
+ * Resolve or reopen. Comments have no row version, so this is one conditional
+ * update: no row means the state is already reached, and nothing is audited.
+ */
+export async function setCommentResolved(
+  repo: ScopedRepository,
+  input: { commentId: string; resolved: boolean; audit: AuditSource },
+): Promise<void> {
+  const { commentId, resolved, audit } = input;
+  await repo.transaction(async (tx) => {
+    const now = new Date();
+    const [changed] = await tx
+      .update(comments)
+      .set({ resolvedAt: resolved ? now : null, updatedAt: now })
+      .where(
+        and(
+          eq(comments.id, commentId),
+          resolved ? isNull(comments.resolvedAt) : isNotNull(comments.resolvedAt),
+          isNull(comments.deletedAt),
+        ),
+      )
+      .returning({ versionId: comments.versionId });
+    if (!changed) return;
+    await tx.insert(auditLogs).values({
+      id: generateId(),
+      workspaceId: tx.workspaceId,
+      actorUserId: audit.actorUserId,
+      ipAddress: audit.ipAddress ?? null,
+      userAgent: audit.userAgent ?? null,
+      action: resolved ? "comment.resolved" : "comment.reopened",
+      targetType: "comment",
+      targetId: commentId,
+      metadata: { versionId: changed.versionId },
+    });
   });
 }

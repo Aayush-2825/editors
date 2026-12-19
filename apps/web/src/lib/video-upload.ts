@@ -6,7 +6,7 @@
  */
 import AwsS3 from "@uppy/aws-s3";
 import Uppy from "@uppy/core";
-import type { CreateUploadInput, SignUploadRequest, UploadResult } from "@repo/shared";
+import type { CreateUploadInput, DuplicateSuggestion, SignUploadRequest, UploadResult } from "@repo/shared";
 import { api, ApiClientError, type UploadSession } from "./api-client";
 
 export type UploadTarget =
@@ -21,6 +21,41 @@ export interface UploadFileOptions {
   signal?: AbortSignal;
   /** Reused when the same selection is retried, so a retry never reserves twice. */
   idempotencyKey?: string;
+  /** Asked before any byte is sent when the file looks like an existing cut. */
+  onDuplicate?: (suggestion: DuplicateSuggestion) => Promise<DuplicateChoice>;
+}
+
+export type DuplicateChoice = "new_version" | "separate" | "cancel";
+
+const HASH_CHUNK_BYTES = 1024 * 1024;
+
+/** `Blob.arrayBuffer` where there is one; `FileReader` for older engines. */
+const readBytes = async (blob: Blob): Promise<Uint8Array> => {
+  if (typeof blob.arrayBuffer === "function") return new Uint8Array(await blob.arrayBuffer());
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(blob);
+  });
+};
+
+/**
+ * SHA-256 of the size, the first MiB and the last MiB: enough to recognise the
+ * same file without reading all of it. Absent where the browser has no
+ * `crypto.subtle` (an insecure origin), which only loses the suggestion.
+ */
+async function partialHashOf(file: File): Promise<string | undefined> {
+  if (!globalThis.crypto?.subtle) return undefined;
+  const size = new TextEncoder().encode(String(file.size));
+  const head = await readBytes(file.slice(0, HASH_CHUNK_BYTES));
+  const tail = await readBytes(file.slice(Math.max(0, file.size - HASH_CHUNK_BYTES)));
+  const input = new Uint8Array(size.length + head.length + tail.length);
+  input.set(size);
+  input.set(head, size.length);
+  input.set(tail, size.length + head.length);
+  const digest = await crypto.subtle.digest("SHA-256", input);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 const COMPLETE_RETRIES = 6;
@@ -39,16 +74,34 @@ async function completeWithRetry(id: string): Promise<UploadResult> {
   }
 }
 
-export async function uploadFile(options: UploadFileOptions): Promise<UploadResult> {
-  const { file, target, onProgress, signal } = options;
+/** `null` when the person chose not to upload the file. */
+export async function uploadFile(options: UploadFileOptions): Promise<UploadResult | null> {
+  const { file, onProgress, signal } = options;
+  let { target } = options;
   const idempotencyKey = options.idempotencyKey ?? crypto.randomUUID();
-  const body = {
-    ...target,
-    fileName: file.name,
-    size: file.size,
-    mime: file.type,
-  } as CreateUploadInput;
-  const session: UploadSession = await api.createUpload(body, idempotencyKey);
+  const partialHash = await partialHashOf(file);
+  const bodyFor = (to: UploadTarget) =>
+    ({
+      ...to,
+      fileName: file.name,
+      size: file.size,
+      mime: file.type,
+      ...(partialHash ? { partialHash } : {}),
+    }) as CreateUploadInput;
+  let session: UploadSession = await api.createUpload(bodyFor(target), idempotencyKey);
+
+  const suggestion = session.duplicateSuggestion;
+  if (suggestion && options.onDuplicate) {
+    const choice = await options.onDuplicate(suggestion);
+    if (choice !== "separate") await api.abortUpload(session.id);
+    if (choice === "cancel") return null;
+    if (choice === "new_version" && target.intent === "new_deliverable") {
+      const { projectId, isClientVisible } = target;
+      target = { intent: "new_version", projectId, targetDeliverableId: suggestion.deliverableId, isClientVisible };
+      // A different request, so a key of its own.
+      session = await api.createUpload(bodyFor(target), crypto.randomUUID());
+    }
+  }
 
   const uppy = new Uppy({ autoProceed: false, allowMultipleUploadBatches: false });
   let started = false;

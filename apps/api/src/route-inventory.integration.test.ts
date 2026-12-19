@@ -94,8 +94,10 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`GET ${VERSION}/sprites.vtt`]: { url: "/videos/versions/version-a/sprites.vtt" },
   [`POST ${VERSION}/comments`]: {
     url: "/videos/versions/version-a/comments",
-    payload: { body: "note", timestampMs: 0, frameNumber: 0 },
+    payload: { body: "note", frame: 0 },
   },
+  [`POST ${WORKSPACE}/comments/:commentId/resolve`]: { url: "/comments/comment-a-client/resolve", payload: {} },
+  [`POST ${WORKSPACE}/comments/:commentId/reopen`]: { url: "/comments/comment-a-client/reopen", payload: {} },
   [`PATCH ${VERSION}/visibility`]: {
     url: "/videos/versions/version-a/visibility",
     payload: { isClientVisible: false },

@@ -1,5 +1,5 @@
 import type { comments, deliverables, versions } from "@repo/db";
-import type { ShareLinkScopeType } from "@repo/shared";
+import { timestampMsForFrame, type ShareLinkScopeType } from "@repo/shared";
 
 /**
  * JSON wire names that predate the A4.2 renames (ARCHITECTURE §7.1). Responses
@@ -56,11 +56,16 @@ export function toVersionWire(row: typeof versions.$inferSelect) {
     vttSpriteKey: row.vttSpriteKey,
     fileSizeBytes: row.sizeBytes,
     durationMs: durationMsOf(row),
+    // Rounded, for lists only: the player counts frames with the exact rate.
     fps: row.fpsNum && row.fpsDen ? Math.round(row.fpsNum / row.fpsDen) : null,
+    fpsNum: row.fpsNum,
+    fpsDen: row.fpsDen,
+    durationFrames: row.durationFrames,
     width: row.width,
     height: row.height,
     transcodeStatus: row.processingStatus,
     transcodeError: row.transcodeError,
+    reviewStatus: row.reviewStatus,
     isClientVisible: row.isClientVisible,
     clientDownloadEnabled: row.clientDownloadEnabled,
     createdById: row.uploadedBy,
@@ -70,28 +75,21 @@ export function toVersionWire(row: typeof versions.$inferSelect) {
   };
 }
 
-/** The player's fallback rate, used until a version has been probed. */
-const FALLBACK_FPS = 24;
-
 interface FrameRate {
   fpsNum: number | null;
   fpsDen: number | null;
 }
 
-const framesPerSecond = ({ fpsNum, fpsDen }: FrameRate): number =>
-  fpsNum && fpsDen ? fpsNum / fpsDen : FALLBACK_FPS;
-
-/** Comments are stored by frame (§7.4); the wire still speaks milliseconds. */
-export const frameFromMs = (timestampMs: number, rate: FrameRate): number =>
-  Math.round((timestampMs / 1000) * framesPerSecond(rate));
-
-/** A comment row under the field names the API has always used. */
+/**
+ * A comment row under the field names the API has always used. The frame is the
+ * stored truth; the milliseconds are derived from it and are null for a general
+ * note or an unprobed version.
+ */
 export function toCommentWire(
   row: typeof comments.$inferSelect,
-  rate: FrameRate,
+  { fpsNum, fpsDen }: FrameRate,
   guestName: string | null = null,
 ) {
-  const frame = row.frame ?? 0;
   return {
     id: row.id,
     workspaceId: row.workspaceId,
@@ -99,8 +97,9 @@ export function toCommentWire(
     parentId: row.parentId,
     authorUserId: row.authorUserId,
     guestName,
-    timestampMs: Math.round((frame * 1000) / framesPerSecond(rate)),
-    frameNumber: frame,
+    timestampMs:
+      row.frame !== null && fpsNum && fpsDen ? timestampMsForFrame(row.frame, { num: fpsNum, den: fpsDen }) : null,
+    frameNumber: row.frame,
     body: row.plainText,
     visibility: row.audience,
     resolvedAt: row.resolvedAt,

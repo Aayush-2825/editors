@@ -2,7 +2,10 @@ import type { AppAuth } from "@repo/auth";
 import {
   actorUserId,
   authorize,
+  loadViewData,
+  toClientView,
   toPerm,
+  toStaffView,
   type PolicyContext,
   type ResourceAction,
   type ResourceKind,
@@ -39,7 +42,7 @@ import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
-import { createComment } from "../commands/comments.js";
+import { createComment, refuseAnnotation, setCommentResolved } from "../commands/comments.js";
 import { reviews } from "../commands/reviews.js";
 import { archiveDeliverable, deleteDeliverable, deleteVersion } from "../commands/deliverables.js";
 import { setPayableEditor } from "../commands/payable-editor.js";
@@ -349,22 +352,28 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           };
         }
 
+        const uploaderRows = await repo
+          .select({ versionId: versions.id, name: users.name, role: workspaceMembers.role })
+          .from(versions)
+          .leftJoin(users, eq(users.id, versions.uploadedBy))
+          .leftJoin(workspaceMembers, eq(workspaceMembers.userId, versions.uploadedBy))
+          .where(and(eq(versions.deliverableId, row.asset.id), isNull(versions.deletedAt)));
+        const uploaders = new Map(
+          uploaderRows.map((r) => [r.versionId, r.name === null ? null : { name: r.name, role: r.role }]),
+        );
+        const staffVersion = (v: typeof versions.$inferSelect) => ({
+          ...toVersionWire(v),
+          uploadedBy: uploaders.get(v.id) ?? null,
+        });
+
         const commentRows = await repo
-          .select({ comment: comments, authorName: users.name })
+          .select({ comment: comments, authorName: users.name, guestName: guestIdentities.displayName })
           .from(comments)
           .leftJoin(users, eq(comments.authorUserId, users.id))
+          // Joined, so a guest note costs no extra query.
+          .leftJoin(guestIdentities, eq(guestIdentities.id, comments.guestIdentityId))
           .where(and(eq(comments.versionId, row.version.id), isNull(comments.deletedAt)))
           .orderBy(asc(comments.frame), asc(comments.createdAt));
-
-        const guestIds = commentRows.flatMap((c) => c.comment.guestIdentityId ?? []);
-        const guests =
-          guestIds.length > 0
-            ? await repo
-                .select({ id: guestIdentities.id, name: guestIdentities.displayName })
-                .from(guestIdentities)
-                .where(inArray(guestIdentities.id, guestIds))
-            : [];
-        const guestNames = new Map(guests.map((g) => [g.id, g.name]));
 
         const annotations = await repo
           .select()
@@ -396,15 +405,12 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             _perm: perm("deliverable", row.asset.id, row.asset.rowVersion),
           },
           version: {
-            ...toVersionWire(row.version),
+            ...staffVersion(row.version),
             _perm: perm("version", row.version.id, row.version.rowVersion),
           },
-          versions: allVersions.map(toVersionWire),
+          versions: allVersions.map(staffVersion),
           posterUrl,
-          comments: commentRows.map(({ comment, authorName }) => {
-            const guestName = comment.guestIdentityId
-              ? (guestNames.get(comment.guestIdentityId) ?? null)
-              : null;
+          comments: commentRows.map(({ comment, authorName, guestName }) => {
             return {
               ...toCommentWire(comment, row.version, guestName),
               authorName,
@@ -562,9 +568,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const { repo, actor } = authz;
         const ref = { kind: "version", id: request.params.versionId } as const;
         const policy = await authz.authorize(ref, "comment");
+        refuseAnnotation(request.body);
         const row = await versionRow(repo, ref.id);
         const userId = actorUserId(actor)!;
-        const { comment, annotation } = await createComment(repo, {
+        const { comment } = await createComment(repo, {
           version: row.version,
           author:
             actor.kind === "client"
@@ -575,11 +582,9 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
                   mayChooseAudience: authorize(policy, ref, "comment_client").allow,
                 },
           body: request.body.body,
-          timestampMs: request.body.timestampMs,
-          frameNumber: request.body.frameNumber,
+          frame: request.body.frame,
           parentId: request.body.parentId,
           requestedAudience: request.body.visibility,
-          annotation: request.body.annotation,
         });
         const commentId = comment.id;
         const [author] = await repo
@@ -632,9 +637,28 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         }
         return reply
           .status(201)
-          .send({ comment: toCommentWire(comment, row.version), annotation });
+          .send({ comment: toCommentWire(comment, row.version), annotation: null });
       },
     );
+
+    for (const [verb, resolved] of [["resolve", true], ["reopen", false]] as const) {
+      app.post(
+        `/api/v1/workspace/comments/:commentId/${verb}`,
+        { schema: { params: z.object({ commentId: z.string().min(1) }) } },
+        async (request) => {
+          const authz = await requireRequestAuthz(deps, request);
+          const id = request.params.commentId;
+          await authz.authorize({ kind: "comment", id }, "resolve");
+          await setCommentResolved(authz.repo, { commentId: id, resolved, audit: auditSource(request, authz) });
+
+          // Read after the change, so a repeat answers with the current comment.
+          const refs = { commentIds: [id] };
+          const [policy, data] = await Promise.all([authz.load(refs), loadViewData(authz.repo, refs)]);
+          const view = authz.actor.kind === "client" ? toClientView : toStaffView;
+          return { comment: view.comment(policy, data, id) };
+        },
+      );
+    }
 
     app.post(
       "/api/v1/workspace/videos/assets/:assetId/archive",

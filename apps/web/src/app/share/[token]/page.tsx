@@ -10,8 +10,10 @@ import {
   RenderBar,
   toast,
 } from "@repo/ui";
-import { VideoReviewPlayer } from "@/components/video/video-review-player";
-import { toPlayerAnnotations, toPlayerComments, toPlayerVersion } from "@/lib/external-review";
+import { commentAccess, externalNotes } from "@/components/review/notes";
+import { ReviewHeader } from "@/components/review/review-header";
+import { ReviewSurface } from "@/components/review/review-surface";
+import { toPlayerVersion } from "@/lib/external-review";
 import {
   api,
   ApiClientError,
@@ -120,7 +122,6 @@ export default function PublicShareReviewPage() {
     share.versions.find((v) => v.id === selectedVersionId) ?? share.versions[0];
   const activeDeliverable = share.deliverables.find((d) => d.id === activeVersion?.deliverableId);
   const activeComments = share.comments.filter((c) => c.versionId === activeVersion?.id);
-  const can = activeVersion?._perm.actions ?? [];
 
   return (
     <GuestShell workspaceName={share.workspaceName} reviewerName={share.guest?.name}>
@@ -214,31 +215,29 @@ export default function PublicShareReviewPage() {
               </form>
             ) : null}
 
-            <VideoReviewPlayer
+            <ReviewHeader
               title={activeDeliverable.name}
-              hlsMasterUrl={`${apiBase}/api/v1/share/${encodeURIComponent(token)}/hls/${encodeURIComponent(activeVersion.id)}/master.m3u8`}
-              posterUrl={activeVersion.posterUrl}
-              version={toPlayerVersion(activeVersion)}
               versions={share.versions.filter((v) => v.deliverableId === activeDeliverable.id)}
-              comments={toPlayerComments(activeComments, activeVersion)}
-              annotations={toPlayerAnnotations(activeComments, activeVersion)}
-              openRequest={null}
-              canComment={can.includes("comment")}
-              canApprove={false}
-              canDownload={can.includes("download")}
-              isPresentationMode={share.mode === "presentation"}
+              currentId={activeVersion.id}
               onSelectVersion={setSelectedVersionId}
-              onDownload={async () => {
-                const { downloadUrl } = await api.getShareDownloadUrl(
-                  token,
-                  activeVersion.id,
-                );
-                window.open(downloadUrl, "_blank", "noopener,noreferrer");
-              }}
-              onPostComment={async (input) => {
-                await api.postShareComment(token, activeVersion.id, input);
+              perm={activeVersion._perm}
+              downloadUrl={() => api.getShareDownloadUrl(token, activeVersion.id)}
+            />
+            <ReviewSurface
+              src={`${apiBase}/api/v1/share/${encodeURIComponent(token)}/hls/${encodeURIComponent(activeVersion.id)}/master.m3u8`}
+              version={toPlayerVersion(activeVersion)}
+              deliverableId={activeDeliverable.id}
+              viewer="external"
+              canChooseAudience={false}
+              {...commentAccess(activeVersion._perm)}
+              presentation={share.mode === "presentation"}
+              notes={externalNotes(activeComments)}
+              onPost={async (draft) => {
+                await api.postShareComment(token, activeVersion.id, draft);
                 await loadShare();
               }}
+              // A guest is never offered it: their `_perm` does not allow resolving.
+              onResolve={async () => {}}
             />
           </div>
         ) : (

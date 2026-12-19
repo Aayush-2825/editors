@@ -40,6 +40,7 @@ import {
   uploadPartSizeBytes,
   uploadTotalParts,
   type CreateUploadInput,
+  type DuplicateSuggestion,
   type SignUploadRequest,
   type UploadResult,
 } from "@repo/shared";
@@ -54,6 +55,7 @@ import { ApiHttpError } from "../lib/errors.js";
 import { AuthzDeniedError, assertAllowed, type RequestAuthz } from "../middleware/authz.js";
 import { moveProcessing } from "./versions.js";
 import { payableEditorFor } from "./deliverables.js";
+import { DUPLICATE_NAME_RATIO, nameSimilarity } from "../lib/duplicate-match.js";
 import type { AuditSource } from "./support.js";
 
 type Session = typeof uploadSessions.$inferSelect;
@@ -92,6 +94,68 @@ export interface UploadPlan {
   readonly targetDeliverableId: string | null;
   readonly taskId: string | null;
   readonly isClientVisible: boolean;
+  readonly duplicateSuggestion: DuplicateSuggestion | null;
+}
+
+/**
+ * The deliverable a new upload probably duplicates: the same file first, else a
+ * similar name. Candidates are only those the caller may view and upload to, so
+ * the answer never names anything they could not already see.
+ */
+async function findDuplicate(
+  authz: RequestAuthz,
+  body: Extract<CreateUploadInput, { intent: "new_deliverable" }>,
+): Promise<DuplicateSuggestion | null> {
+  const rows = await authz.repo
+    .select({
+      id: deliverables.id,
+      name: deliverables.name,
+      versionNumber: versions.versionNumber,
+      hash: versions.contentSha256Partial,
+      versionDeletedAt: versions.deletedAt,
+      processingStatus: versions.processingStatus,
+    })
+    .from(deliverables)
+    .leftJoin(versions, eq(versions.deliverableId, deliverables.id))
+    .where(
+      and(
+        eq(deliverables.projectId, body.projectId),
+        isNull(deliverables.deletedAt),
+        eq(deliverables.isArchived, false),
+        isNull(deliverables.deliveredAt),
+      ),
+    );
+  const policy = await authz.load({ projectIds: [body.projectId], deliverableIds: rows.map((row) => row.id) });
+  const allowed = (id: string) =>
+    (["view", "upload"] as const).every((action) => authorize(policy, { kind: "deliverable", id }, action).allow);
+
+  const hash = body.partialHash?.toLowerCase();
+  const candidates = new Map<string, { name: string; last: number; same: number | null }>();
+  for (const row of rows) {
+    const found = candidates.get(row.id) ?? { name: row.name, last: 0, same: null };
+    candidates.set(row.id, found);
+    // Deleted and trashed versions keep their numbers (the next one skips them), but match nothing.
+    found.last = Math.max(found.last, row.versionNumber ?? 0);
+    const live = row.versionDeletedAt === null && row.processingStatus !== "trashed";
+    if (hash && live && row.hash?.toLowerCase() === hash) {
+      found.same = Math.max(found.same ?? 0, row.versionNumber!);
+    }
+  }
+
+  const ranked = [...candidates]
+    .filter(([id]) => allowed(id))
+    .map(([id, c]) => ({ id, ...c, ratio: nameSimilarity(body.newDeliverableName, c.name) }))
+    .filter((c) => c.same !== null || c.ratio >= DUPLICATE_NAME_RATIO)
+    .sort((a, b) => Number(b.same !== null) - Number(a.same !== null) || b.ratio - a.ratio);
+  const best = ranked[0];
+  if (!best) return null;
+  return {
+    deliverableId: best.id,
+    name: best.name,
+    nextVersionNumber: best.last + 1,
+    match: best.same !== null ? "content" : "name",
+    matchedVersionNumber: best.same,
+  };
 }
 
 /**
@@ -132,7 +196,9 @@ export async function prepareUpload(ctx: InitiateContext): Promise<UploadPlan> {
   const isClientVisible =
     body.intent !== "project_file" && body.isClientVisible && authorize(policy, ref, "upload_client_visible").allow;
 
-  return { authz, userId, body, fileName, contentType, targetDeliverableId, taskId, isClientVisible };
+  const duplicateSuggestion = body.intent === "new_deliverable" ? await findDuplicate(authz, body) : null;
+
+  return { authz, userId, body, fileName, contentType, targetDeliverableId, taskId, isClientVisible, duplicateSuggestion };
 }
 
 /** Reserves quota and writes the session; returns the response body. Runs inside `idempotently`. */
@@ -256,6 +322,7 @@ export async function reserveUpload(
       partSizeBytes,
       totalParts: uploadTotalParts(body.size),
       expiresAt: expiresAt.toISOString(),
+      duplicateSuggestion: plan.duplicateSuggestion,
     };
     await complete(tx, response);
     return response;

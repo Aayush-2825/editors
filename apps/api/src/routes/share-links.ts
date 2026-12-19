@@ -33,7 +33,7 @@ import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
-import { createComment } from "../commands/comments.js";
+import { createComment, refuseAnnotation } from "../commands/comments.js";
 import { enterShareLink } from "../commands/guests.js";
 import { shareLinks as shareLinkCommands } from "../commands/index.js";
 import { reviews } from "../commands/reviews.js";
@@ -659,15 +659,14 @@ export function createShareLinkRoutes(
         const { link, repo } = await resolveActiveShareLink(request.params.token);
         const guest = requireGuestSession(request, link.id);
         const version = await sharedVersion(request, link, repo, request.params.versionId, "comment");
+        refuseAnnotation(request.body);
 
         const { comment } = await createComment(repo, {
           version,
           author: { kind: "guest", shareLinkId: link.id, email: guest.email, name: guest.name },
           body: request.body.body,
-          timestampMs: request.body.timestampMs,
-          frameNumber: request.body.frameNumber,
+          frame: request.body.frame,
           parentId: request.body.parentId,
-          annotation: request.body.annotation,
         });
 
         const media = await externalMedia(await shareAuthz(request, link, guest), {

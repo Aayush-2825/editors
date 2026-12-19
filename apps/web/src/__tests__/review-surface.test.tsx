@@ -1,0 +1,345 @@
+import * as React from "react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { ReviewSurface, type ReviewSurfaceProps } from "@/components/review/review-surface";
+import type { ReviewNote } from "@/components/review/notes";
+import { renderWithTooltips } from "./render";
+
+vi.mock("hls.js", () => ({ default: { isSupported: () => false } }));
+
+type FrameCallback = (now: number, metadata: { mediaTime: number }) => void;
+let frameCallbacks: FrameCallback[] = [];
+const present = (mediaTime: number) =>
+  act(() => {
+    const pending = frameCallbacks;
+    frameCallbacks = [];
+    pending.forEach((callback) => callback(0, { mediaTime }));
+  });
+
+let paused = true;
+const play = vi.fn(function (this: HTMLVideoElement) {
+  paused = false;
+  this.dispatchEvent(new Event("play"));
+  return Promise.resolve();
+});
+const pause = vi.fn(function (this: HTMLVideoElement) {
+  if (paused) return;
+  paused = true;
+  this.dispatchEvent(new Event("pause"));
+});
+
+beforeAll(() => {
+  Object.assign(HTMLVideoElement.prototype, {
+    requestVideoFrameCallback: (callback: FrameCallback) => frameCallbacks.push(callback),
+    cancelVideoFrameCallback: () => {},
+  });
+  HTMLMediaElement.prototype.play = play;
+  HTMLMediaElement.prototype.pause = pause;
+  Object.defineProperty(HTMLMediaElement.prototype, "paused", { configurable: true, get: () => paused });
+});
+afterEach(() => {
+  cleanup();
+  frameCallbacks = [];
+  paused = true;
+  play.mockClear();
+  pause.mockClear();
+  vi.useRealTimers();
+});
+
+const note = (over: Partial<ReviewNote>): ReviewNote => ({
+  id: "c1",
+  parentId: null,
+  frame: 25 * 14 + 8,
+  body: "Trim this",
+  author: "Priya",
+  audience: "internal",
+  resolved: false,
+  perm: { actions: ["view"] },
+  ...over,
+});
+
+const NOTES = [
+  note({}),
+  note({ id: "c2", audience: "client", resolved: true, author: "Nadia", frame: 500, body: "Done now" }),
+  note({ id: "c3", frame: null, body: "Overall" }),
+  note({ id: "c4", parentId: "c1", frame: null, body: "A reply" }),
+];
+
+const props = (over: Partial<ReviewSurfaceProps> = {}): ReviewSurfaceProps => ({
+  src: "/master.m3u8",
+  version: { id: "v1", fpsNum: 25, fpsDen: 1, durationFrames: 1000, transcodeStatus: "ready" },
+  deliverableId: "d1",
+  viewer: "staff",
+  canChooseAudience: true,
+  canComment: true,
+  notes: NOTES,
+  onPost: vi.fn().mockResolvedValue(undefined),
+  onResolve: vi.fn().mockResolvedValue(undefined),
+  ...over,
+});
+
+const video = () => document.querySelector("video")!;
+const mount = (over: Partial<ReviewSurfaceProps> = {}) => {
+  renderWithTooltips(<ReviewSurface {...props(over)} />);
+  present(0);
+};
+const key = (value: string, init: KeyboardEventInit = {}, target: Element | Window = window) => {
+  let handled = false;
+  act(() => {
+    handled = !fireEvent.keyDown(target, { key: value, ...init });
+  });
+  return handled;
+};
+/** The frame the clock seeked to, read back from `currentTime`. */
+const seeked = () => Math.floor(video().currentTime * 25);
+
+describe("player keys", () => {
+  it("plays and pauses with Space, steps with , and ., seeks 5s with arrows", () => {
+    mount();
+    expect(key(" ")).toBe(true);
+    expect(play).toHaveBeenCalledTimes(1);
+    key(" ");
+    expect(paused).toBe(true);
+
+    key(".");
+    key(".");
+    expect(seeked()).toBe(2);
+    key(",");
+    expect(seeked()).toBe(1);
+    key("ArrowRight");
+    expect(seeked()).toBe(126);
+    key("ArrowLeft");
+    expect(seeked()).toBe(1);
+  });
+
+  it("shuttles with L, pauses with K and plays backwards with J by seeking", () => {
+    mount();
+    key("l");
+    expect([paused, video().playbackRate]).toEqual([false, 1]);
+    key("l");
+    expect(video().playbackRate).toBe(2);
+    key("l");
+    key("l");
+    expect(video().playbackRate).toBe(4);
+    key("k");
+    expect([paused, video().playbackRate]).toEqual([true, 1]);
+
+    key("ArrowRight");
+    key("ArrowRight");
+    vi.useFakeTimers();
+    key("j");
+    act(() => vi.advanceTimersByTime(1000));
+    expect(seeked()).toBe(225);
+    key("j");
+    act(() => vi.advanceTimersByTime(1000));
+    expect(seeked()).toBe(175);
+    key("k");
+    act(() => vi.advanceTimersByTime(1000));
+    expect(seeked()).toBe(175);
+  });
+
+  it.each(["", "plaintext-only", "true"])("leaves a contenteditable=%j field alone", (value) => {
+    // jsdom has no `isContentEditable`; this is the browser's rule for these three.
+    Object.defineProperty(HTMLElement.prototype, "isContentEditable", {
+      configurable: true,
+      get(this: HTMLElement) {
+        const host = this.closest("[contenteditable]");
+        return host !== null && host.getAttribute("contenteditable") !== "false";
+      },
+    });
+    mount();
+    const field = document.body.appendChild(document.createElement("div"));
+    field.setAttribute("contenteditable", value);
+    const inner = field.appendChild(document.createElement("span"));
+    expect(key("l", {}, inner)).toBe(false);
+    field.remove();
+    delete (HTMLElement.prototype as { isContentEditable?: boolean }).isContentEditable;
+  });
+
+  it("focuses the composer with C without typing it", () => {
+    mount();
+    expect(key("c")).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole("textbox"));
+  });
+
+  it("leaves typing, shortcuts with modifiers, dialogs and focused buttons alone", () => {
+    mount();
+    const box = screen.getByRole("textbox");
+    for (const value of [" ", ",", ".", "ArrowRight", "c", "j", "k", "l"]) {
+      expect(key(value, {}, box), value).toBe(false);
+    }
+    for (const init of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+      expect(key("l", init)).toBe(false);
+    }
+    const dialog = document.body.appendChild(document.createElement("div"));
+    dialog.setAttribute("role", "dialog");
+    const inside = dialog.appendChild(document.createElement("span"));
+    expect(key(" ", {}, inside)).toBe(false);
+    dialog.remove();
+
+    const button = screen.getByRole("button", { name: "Next frame" });
+    expect(key(" ", {}, button)).toBe(false);
+    expect(key("Enter", {}, button)).toBe(false);
+    expect(play).not.toHaveBeenCalled();
+    expect(video().currentTime).toBe(0);
+  });
+});
+
+describe("timeline markers", () => {
+  const marker = (name: string) => screen.getByRole("button", { name });
+
+  it("shows state by colour and audience by shape, never red", () => {
+    mount();
+    const open = marker("Open team comment by Priya at 00:00:14:08");
+    const resolved = marker("Resolved client comment by Nadia at 00:00:20:00");
+    expect([open.dataset.state, open.dataset.shape]).toEqual(["open", "diamond"]);
+    expect([resolved.dataset.state, resolved.dataset.shape]).toEqual(["resolved", "circle"]);
+    const dot = (el: HTMLElement) => el.firstElementChild!.className;
+    expect(dot(open)).toContain("bg-status-attention");
+    expect(dot(open)).toContain("rotate-45");
+    expect(dot(resolved)).toContain("border-fg-muted");
+    expect(dot(resolved)).toContain("rounded-full");
+    expect(dot(open) + dot(resolved)).not.toContain("urgent");
+    // General notes and replies have none.
+    expect(screen.getAllByRole("button", { name: /comment by .* at / })).toHaveLength(2);
+  });
+
+  it("seeks and opens its note", () => {
+    mount();
+    fireEvent.click(marker("Open team comment by Priya at 00:00:14:08"));
+    expect(seeked()).toBe(358);
+    expect(document.querySelector('[data-note="c1"]')!.getAttribute("aria-current")).toBe("true");
+  });
+});
+
+describe("the stage", () => {
+  // jsdom lays nothing out: the heights themselves are on the PR's manual checklist.
+  it("is capped by the review-stage rule, ready or processing", () => {
+    mount();
+    expect(video().classList).toContain("review-stage");
+    expect(video().classList).toContain("object-contain");
+    expect(video().getAttribute("style")).toBeNull();
+
+    cleanup();
+    mount({ version: { id: "v1", fpsNum: null, fpsDen: null, durationFrames: null, transcodeStatus: "processing" } });
+    expect(screen.getByRole("status").classList).toContain("review-stage");
+  });
+
+  it("takes its cap from the chrome variables in theme.css", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/styles/theme.css"), "utf8");
+    const rule = css.slice(css.indexOf("@utility review-stage"));
+    for (const name of ["--topbar-h", "--review-transport-chrome", "--control-h", "--review-action-h", "--review-gutters"]) {
+      expect(css).toContain(`${name}:`);
+      expect(rule).toContain(`var(${name})`);
+    }
+    expect(rule).toContain("min(56.25vw, 45dvh)");
+    expect(rule).toContain("min-height: 240px");
+    expect(rule).toContain("var(--banner-h, 0px)");
+    const panel = css.slice(css.indexOf("@utility review-panel"));
+    expect(panel).toContain("var(--banner-h, 0px)");
+  });
+
+  it("limits the comments panel and scrolls the list, not the composer", () => {
+    mount();
+    const panel = screen.getByRole("complementary", { name: "Comments" });
+    expect(panel.classList).toContain("review-panel");
+    const list = screen.getByText("Trim this").closest("[data-scroll]")!;
+    expect(list.className).toContain("lg:overflow-y-auto");
+    expect(panel.contains(list)).toBe(true);
+    expect(list.contains(screen.getByRole("textbox", { name: "Note" }))).toBe(false);
+  });
+});
+
+describe("the review surface", () => {
+  it.each(["staff", "external"] as const)("offers %s no drawing, no decisions and nothing coming soon", (viewer) => {
+    mount({ viewer, canChooseAudience: viewer === "staff" });
+    expect(screen.queryByRole("button", { name: /draw|sketch|annotate|approve|request changes/i })).toBeNull();
+    expect(screen.queryByText(/coming soon/i)).toBeNull();
+    expect(screen.queryByRole("radio", { name: "Team" }) !== null).toBe(viewer === "staff");
+    expect(screen.queryByRole("radio", { name: "Client can see" }) !== null).toBe(viewer === "staff");
+  });
+
+  it("lists notes with replies under their thread, and filters open ones", () => {
+    mount();
+    expect(screen.getByText("A reply")).toBeDefined();
+    expect(screen.getByText("Done now")).toBeDefined();
+    fireEvent.click(screen.getByRole("radio", { name: "Open" }));
+    expect(screen.queryByText("Done now")).toBeNull();
+    expect(screen.getByText("Trim this")).toBeDefined();
+  });
+
+  it("posts the presented frame and resolves only where allowed", async () => {
+    const onPost = vi.fn().mockResolvedValue(undefined);
+    const onResolve = vi.fn().mockResolvedValue(undefined);
+    mount({ onPost, onResolve, notes: [note({ perm: { actions: ["view", "resolve"] } }), NOTES[1]!] });
+    expect(screen.getAllByRole("button", { name: /^(Resolve|Reopen)$/ })).toHaveLength(1);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+    });
+    expect(onResolve).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), true);
+
+    present(360 / 25);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Here" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Post note" }));
+    });
+    expect(onPost).toHaveBeenCalledWith({ body: "Here", frame: 360, visibility: "internal" });
+  });
+
+  it("shows a processing state, not a player, until the version has a rate", () => {
+    mount({ version: { id: "v1", fpsNum: null, fpsDen: null, durationFrames: null, transcodeStatus: "processing" } });
+    expect(video()).toBeNull();
+    expect(screen.getByText(/Processing/)).toBeDefined();
+  });
+
+  it("has no panel in presentation mode", () => {
+    mount({ presentation: true });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByText("Trim this")).toBeNull();
+  });
+});
+
+describe("the chosen audience", () => {
+  const radio = () => screen.getByRole("radio", { name: "Client can see" });
+  const chosen = () => radio().getAttribute("aria-checked");
+  const remount = (over: Partial<ReviewSurfaceProps>) => {
+    cleanup();
+    mount(over);
+  };
+  const maya = { audienceScope: "maya:w1", deliverableId: "keep" };
+
+  it("survives a version switch and resets for another deliverable", () => {
+    mount(maya);
+    fireEvent.click(radio());
+    remount({ ...maya, version: { ...props().version, id: "v2" } });
+    expect(chosen()).toBe("true");
+    remount({ ...maya, deliverableId: "other" });
+    expect(chosen()).toBe("false");
+    remount(maya);
+    expect(chosen()).toBe("false");
+  });
+
+  it.each([
+    ["another user", "priya:w1"],
+    ["another workspace", "maya:w2"],
+    ["an unknown session", undefined],
+  ])("is never inherited by %s in the same tab", (_name, audienceScope) => {
+    mount(maya);
+    fireEvent.click(radio());
+    remount({ ...maya, audienceScope });
+    expect(chosen()).toBe("false");
+    // Nor handed back afterwards.
+    remount(maya);
+    expect(chosen()).toBe("false");
+  });
+
+  it("is dropped by a mounted composer when the user changes under it", () => {
+    const view = renderWithTooltips(<ReviewSurface {...props(maya)} />);
+    present(0);
+    fireEvent.click(radio());
+    view.rerender(<ReviewSurface {...props({ ...maya, audienceScope: "priya:w1" })} />);
+    expect(chosen()).toBe("false");
+  });
+});

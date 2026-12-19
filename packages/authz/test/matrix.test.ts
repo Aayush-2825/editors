@@ -952,6 +952,36 @@ it("permission-matrix.md matches the rules", async () => {
         },
       })),
     ),
+    stateTable(
+      "Comment: resolve and reopen",
+      "The `resolve` action on a comment. Clients act on their own only; editors on any they can see.",
+      (
+        [
+          ["own, client audience", { audience: "client", own: true }],
+          ["someone else's, client audience", { audience: "client", own: false }],
+          ["someone else's, internal", { audience: "internal", own: false }],
+          ["own, deleted", { audience: "client", own: true, deleted: true }],
+          ["own, read_only", { audience: "client", own: true, workspace: "read_only" }],
+        ] as const
+      ).map(([label, c]) => ({
+        label,
+        ref: { kind: "comment", id: "c-x" } as const,
+        action: "resolve" as const,
+        edit: (actor: Actor) => (w: World) => {
+          if ("workspace" in c) w.workspace.status = c.workspace;
+          w.comments = [
+            {
+              id: "c-x",
+              versionId: "v-1",
+              audience: c.audience,
+              authorUserId: c.own ? (userIdOf(actor) ?? SOMEONE) : SOMEONE,
+              guestIdentityId: null,
+              deleted: "deleted" in c,
+            },
+          ];
+        },
+      })),
+    ),
     stateTable("payout_reject", "Owner only, while pending.", [
       { label: "pending", ref: PAYOUT, action: "payout_reject", edit: payoutWith("pending") },
       { label: "approved", ref: PAYOUT, action: "payout_reject", edit: payoutWith("approved") },

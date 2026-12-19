@@ -3,11 +3,15 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeftIcon } from "lucide-react";
-import { RenderBar, toast } from "@repo/ui";
+import { ArrowLeftIcon, VideoOffIcon } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { PlayerSkeleton } from "@/components/ui/skeleton";
 import { ClientPortalShell } from "@/components/shell/client-portal-shell";
-import { VideoReviewPlayer } from "@/components/video/video-review-player";
-import { toPlayerAnnotations, toPlayerComments, toPlayerVersion } from "@/lib/external-review";
+import { commentAccess, externalNotes } from "@/components/review/notes";
+import { ReviewHeader } from "@/components/review/review-header";
+import { ReviewSurface } from "@/components/review/review-surface";
+import { toPlayerVersion } from "@/lib/external-review";
 import {
   api,
   ApiClientError,
@@ -15,6 +19,7 @@ import {
   type ClientVideoDetailResponse,
   type WorkspacePortalResponse,
 } from "@/lib/api-client";
+import { errorCopy } from "@/lib/reason-copy";
 
 export default function PortalVideoReviewPage() {
   const params = useParams<{ versionId: string }>();
@@ -27,7 +32,8 @@ export default function PortalVideoReviewPage() {
   const [detail, setDetail] =
     React.useState<ClientVideoDetailResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<unknown>(null);
+  const [attempt, setAttempt] = React.useState(0);
 
   const refreshDetail = React.useCallback(async () => {
     const res = await api.getVideoVersionDetail(versionId);
@@ -54,11 +60,7 @@ export default function PortalVideoReviewPage() {
       })
       .catch((err) => {
         if (!active) return;
-        setError(
-          err instanceof ApiClientError
-            ? err.message
-            : "This deliverable is not available in your Client Portal.",
-        );
+        setError(err);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -66,7 +68,7 @@ export default function PortalVideoReviewPage() {
     return () => {
       active = false;
     };
-  }, [router, versionId]);
+  }, [router, versionId, attempt]);
 
   const apiBase = getApiBaseUrl();
 
@@ -84,35 +86,49 @@ export default function PortalVideoReviewPage() {
         </Link>
 
         {loading ? (
-          <RenderBar label="Loading video review" />
+          <PlayerSkeleton />
+        ) : error instanceof ApiClientError && (error.status === 403 || error.status === 404) ? (
+          <EmptyState
+            icon={<VideoOffIcon aria-hidden="true" className="size-5" />}
+            message="This video is not available to you."
+          />
         ) : error || !detail ? (
-          <div className="rounded-md border border-border bg-card p-6 text-sm text-muted-foreground">
-            {error ?? "Video not found."}
-          </div>
-        ) : (
-          <VideoReviewPlayer
-            title={detail.deliverable.name}
-            hlsMasterUrl={`${apiBase}/api/v1/workspace/videos/versions/${encodeURIComponent(detail.version.id)}/hls/master.m3u8`}
-            posterUrl={detail.version.posterUrl}
-            version={toPlayerVersion(detail.version)}
-            versions={detail.versions}
-            comments={toPlayerComments(detail.comments, detail.version)}
-            annotations={toPlayerAnnotations(detail.comments, detail.version)}
-            openRequest={null}
-            canComment={detail.version._perm.actions.includes("comment")}
-            canDownload={detail.version._perm.actions.includes("download")}
-            onDownload={async () => {
-              const res = await api.getVideoDownloadUrl(detail.version.id);
-              window.open(res.downloadUrl, "_blank", "noopener,noreferrer");
-            }}
-            onSelectVersion={(nextVerId) =>
-              router.push(`/portal/videos/${encodeURIComponent(nextVerId)}`)
-            }
-            onPostComment={async (input) => {
-              await api.createVideoComment(detail.version.id, input);
-              await refreshDetail();
+          <ErrorState
+            message={errorCopy(error)}
+            onRetry={() => {
+              setError(null);
+              setLoading(true);
+              setAttempt((n) => n + 1);
             }}
           />
+        ) : (
+          <>
+            <ReviewHeader
+              title={detail.deliverable.name}
+              versions={detail.versions}
+              currentId={detail.version.id}
+              onSelectVersion={(nextVerId) => router.push(`/portal/videos/${encodeURIComponent(nextVerId)}`)}
+              perm={detail.version._perm}
+              downloadUrl={() => api.getVideoDownloadUrl(detail.version.id)}
+            />
+            <ReviewSurface
+              src={`${apiBase}/api/v1/workspace/videos/versions/${encodeURIComponent(detail.version.id)}/hls/master.m3u8`}
+              version={toPlayerVersion(detail.version)}
+              deliverableId={detail.deliverable.id}
+              viewer="external"
+              canChooseAudience={false}
+              {...commentAccess(detail.version._perm)}
+              notes={externalNotes(detail.comments)}
+              onPost={async (draft) => {
+                await api.createVideoComment(detail.version.id, draft);
+                await refreshDetail();
+              }}
+              onResolve={async (note, resolved) => {
+                await api.setCommentResolved(note.id, resolved);
+                await refreshDetail();
+              }}
+            />
+          </>
         )}
       </div>
     </ClientPortalShell>

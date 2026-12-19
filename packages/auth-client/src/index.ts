@@ -18,7 +18,16 @@ export interface AuthClientConfig {
   apiUrl: string;
   rootDomain?: string;
   onTwoFactorRedirect?: () => void;
+  /** Runs when a request that can change who is signed in succeeds, before its caller resumes. */
+  onSessionChange?: () => void;
 }
+
+/**
+ * Requests whose success changes who is signed in. Asking for a magic link or a
+ * social redirect does not: that sign-in ends in a page load.
+ */
+const SESSION_CHANGING_PATH =
+  /\/(sign-in\/(email|email-otp|username|phone-number|anonymous)|sign-up\/email|sign-out|two-factor\/verify-[a-z-]+|verify-email|magic-link\/verify|reset-password|revoke-session|revoke-sessions|delete-user)\/?$/;
 
 export interface ClientSessionContext {
   userId: string;
@@ -39,6 +48,11 @@ export function createWorkspaceAuthClient(config: AuthClientConfig) {
     baseURL: config.apiUrl,
     fetchOptions: {
       credentials: "include",
+      onSuccess: (context) => {
+        if (SESSION_CHANGING_PATH.test(new URL(context.request.url, config.apiUrl).pathname)) {
+          config.onSessionChange?.();
+        }
+      },
     },
     plugins: [
       organizationClient(),

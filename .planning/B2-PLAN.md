@@ -148,21 +148,9 @@ The fallback rounds down (Q3); ARCHITECTURE §9.2 now says so.
 
 **Round trip of a pinned time:** presented frame → `frameFromMediaTime` → stored integer → `seekTimeForFrame` (centre of the frame, half a frame of margin each side) → presented frame → same integer. The server never converts it.
 
-**Start offset (the main technical risk).** Fix it at transcode: the first video frame of the preview must be at time 0.
+**Start offset (the main technical risk).** The encoder settings and the transcode are not changed (decided at B2a build). A preview's first frame is not at time 0, so the player calibrates: it records the `mediaTime` of the first presented frame (`requestVideoFrameCallback`) on every playback and uses it as the offset in `frameFromMediaTime` and `seekTimeForFrame`. No seek is made before it is known. Stored frames never include it. Without `requestVideoFrameCallback` the offset is 0.
 
-Measured on 2026-12-19 with a local ffmpeg 9.0 build (not the worker image), the worker's codec and HLS arguments, a 25 fps test pattern with 48 kHz audio, `ffprobe` on the first segment:
-
-| Encode arguments | video `start_time` (s) | audio `start_time` (s) |
-|---|---|---|
-| today's | 1.480000 | 1.458667 |
-| `-muxdelay 0 -muxpreload 0` | 0.080000 (B-frame delay) | 0.058667 |
-| and `-bf 0` | 0.021333 (AAC priming) | 0.000000 |
-| and `-af asetpts=PTS+1024` | **0.000000** | **0.000000** |
-| `-bf 0`, no audio | 0.000000 | — |
-
-So B2a sets `-muxdelay 0 -muxpreload 0 -bf 0` and, when there is audio, `-af asetpts=PTS+1024`. That plays the audio 21 ms late (1024 samples at 48 kHz); if that is not acceptable, the alternative is a different segment format, and the B2a PR says which it took. Turning B-frames off makes previews somewhat larger. A worker test asserts `start_time` is 0 with and without audio, at 23.976, 25 and 29.97. The B2a PR reports the measured values from CI.
-
-The player offset (`mediaTime` of the first presented frame, applied in both directions) is a **fallback only**, for previews encoded before this change, which are not re-encoded. 1.48 s is the file's timestamp, not necessarily what hls.js shows, so the B2a PR also reports the `mediaTime` of frame 0 in a real browser for one old and one new preview.
+Measured with a local ffmpeg 9.0 build (not the worker image) and the worker's codec and HLS arguments, `ffprobe` on the first segment, with or without audio: video `start_time` 1.483 s at 23.976, 1.480 s at 25, 1.467 s at 29.97. That is the file's timestamp, not necessarily what hls.js shows, so the manual checklist reads the `mediaTime` of frame 0 in a real browser.
 
 ### Fixtures (unit, written first)
 
@@ -182,7 +170,7 @@ For each rate also: frames 0, 1, nominal−1, nominal, the last frame, and one p
 
 ### Browser validation (separate PR)
 
-§9.2 asks for a Playwright test on Chromium in CI. It is its own PR after B2a (§A7), so B2a relies on the unit fixtures, the worker test and the manual checklist.
+§9.2 asks for a Playwright test on Chromium in CI. It is its own PR after B2a (§A7), so B2a relies on the unit fixtures and the manual checklist.
 
 ## A4. Components and state
 
@@ -238,7 +226,6 @@ Layout: player column plus context panel (340 to 420px); overlay below 1280px; *
 - Resolve/reopen: the matrix above with exact statuses; read-only; other workspace 404; repeat call 200 with no second audit row. `permission-matrix.md` already has `resolve` rows: add comment-resource rows (own, others', internal, deleted) and regenerate, do not edit by hand.
 - Concurrency, looped (50): two resolves → one audit row; resolve against reopen → audit rows match the final state.
 - Query count, constant for 1 and 50: version detail (staff and client, comments from several authors and guests), resolve, upload initiate with 1 and 50 deliverables. Assert above zero first.
-- Worker: preview `start_time` is 0, with and without audio.
 - Duplicate suggestion: name and hash matches, hash match reports the version number and wins; "Reel 1" vs "Reel 2"; archived and delivered excluded; task-scoped editor gets no other names; other project never.
 - Route inventory and tenant fuzz: the two new routes.
 
@@ -279,7 +266,7 @@ Also in B2a, from Q16 and Q17: the existing deliverable rows gain `VersionStack`
 8. `web: offer "add as new version" on upload`
 9. `web: status badge and VersionStack on deliverable rows; review queue skips archived`
 
-`worker: preview video starts at time 0` (with its test) is the first layer, before layer 1. The Gate 1 scenario test changes to a comment without a drawing in layer 2 (ROADMAP and ARCHITECTURE §12.1 are amended here).
+The Gate 1 scenario test changes to a comment without a drawing in layer 2 (ROADMAP and ARCHITECTURE §12.1 are amended here).
 
 ## A7. B2a-T: browser timing test (own PR, after B2a)
 
@@ -462,7 +449,7 @@ No timing changes.
 
 **Risks**
 
-- Proxy start offset (A3): the fix delays preview audio by 21 ms, and previews encoded earlier depend on the player fallback.
+- Proxy start offset (A3): every preview depends on the player's calibration, which assumes the first presented frame is the first frame of the file.
 - The player is shared by three surfaces, so B2a changes client and guest screens too.
 - The comment body change breaks tabs left open across a deploy (400). Acceptable before launch.
 - Moving visibility into SQL for pagination is where a leak could appear; `authorize` stays as the second check.

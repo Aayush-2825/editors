@@ -113,8 +113,9 @@ function externalViews(audience: "client" | "guest") {
       if (!row || row.audience !== "client") return null;
       return {
         ...commentContent(data, row),
-        replyCount: [...data.comments.values()].filter((c) => c.parentId === id && c.audience === "client")
-          .length,
+        replyCount: [...data.comments.values()].filter(
+          (c) => c.parentId === id && c.audience === "client" && c.deletedAt === null,
+        ).length,
         _perm: perm(ctx, "comment", id),
       };
     },

@@ -52,7 +52,10 @@ import type {
   WorkspaceRole,
   WorkspaceStatus,
   WorkspaceSummary,
+  DuplicateSuggestion,
+  ReviewStatus,
 } from "@repo/shared";
+import { announceSessionBoundary, onSessionBoundary } from "./session-boundary";
 import { getApiBaseUrl } from "./auth-client";
 export { getApiBaseUrl };
 import { resolveHostContext } from "./tenant";
@@ -66,6 +69,8 @@ export interface UploadSession {
   partSizeBytes: number;
   totalParts: number;
   expiresAt: string;
+  /** An existing cut this looks like, for a new deliverable. */
+  duplicateSuggestion?: DuplicateSuggestion | null;
 }
 
 export class ApiClientError extends Error {
@@ -308,7 +313,12 @@ export interface VideoVersionRow {
   versionNumber: number;
   fileSizeBytes: number;
   durationMs: number | null;
+  /** Rounded, for lists only; the player counts frames with `fpsNum` / `fpsDen`. */
   fps: number | null;
+  fpsNum: number | null;
+  fpsDen: number | null;
+  durationFrames: number | null;
+  reviewStatus?: ReviewStatus;
   width: number | null;
   height: number | null;
   transcodeStatus: VideoTranscodeStatus;
@@ -336,17 +346,27 @@ export interface VideoAssetRow {
   versions: VideoVersionRow[];
 }
 
+/** A comment is pinned to a source frame; `null` is a general note. */
+export interface CreateCommentBody {
+  frame: number | null;
+  body: string;
+  parentId?: string | null;
+  visibility?: CommentVisibility;
+}
+
 export interface VideoCommentRow {
   id: string;
   versionId: string;
   parentId: string | null;
   authorDisplayName: string;
-  timestampMs: number;
-  frameNumber: number;
+  /** Both null for a general note. */
+  timestampMs: number | null;
+  frameNumber: number | null;
   body: string;
   visibility: CommentVisibility;
   resolvedAt: string | null;
   createdAt: string;
+  _perm?: Perm;
 }
 
 export interface VideoAnnotationRow {
@@ -385,7 +405,10 @@ export interface OpenReviewRequest {
 
 export interface VideoVersionDetailResponse {
   asset: VideoAssetRow & { _perm: Perm };
-  version: VideoVersionRow & { _perm: Perm };
+  version: VideoVersionRow & {
+    _perm: Perm;
+    uploadedBy?: { name: string; role: string | null } | null;
+  };
   versions: VideoVersionRow[];
   posterUrl: string | null;
   comments: VideoCommentRow[];
@@ -622,6 +645,19 @@ function getActiveBrowserTenantSlug(): string | null {
   return ctx.mode === "tenant" ? ctx.slug : null;
 }
 
+/**
+ * Paths whose 401 is already announced. Without this, a query that keeps being
+ * refused would clear the cache and ask again for ever. A success on the path,
+ * or a new sign-in, arms it again.
+ */
+const refused = new Set<string>();
+onSessionBoundary((boundary) => {
+  if (boundary === "auth") refused.clear();
+});
+
+/** The workspace the loaded data came from. */
+let requestedSlug: string | null = null;
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit & { workspaceSlug?: string | null } = {},
@@ -637,6 +673,8 @@ export async function apiRequest<T>(
     workspaceSlug !== undefined ? workspaceSlug : getActiveBrowserTenantSlug();
   if (resolvedSlug) {
     headers.set("X-Workspace-Slug", resolvedSlug);
+    if (requestedSlug && requestedSlug !== resolvedSlug) announceSessionBoundary("workspace");
+    requestedSlug = resolvedSlug;
   }
 
   const baseUrl = getApiBaseUrl().replace(/\/+$/, "");
@@ -654,6 +692,13 @@ export async function apiRequest<T>(
     } catch {
       parsed = { message: text };
     }
+  }
+
+  if (response.status === 401 && !refused.has(path)) {
+    refused.add(path);
+    announceSessionBoundary("unauthorized");
+  } else if (response.ok) {
+    refused.delete(path);
   }
 
   if (!response.ok) {
@@ -1153,26 +1198,21 @@ export const api = {
   },
   createVideoComment: (
     versionId: string,
-    input: {
-      timestampMs: number;
-      frameNumber: number;
-      body: string;
-      parentId?: string | null;
-      visibility?: CommentVisibility;
-      annotation?: {
-        aspectRatio: string;
-        elements: NormalizedAnnotationElement[];
-      };
-    },
+    input: CreateCommentBody,
     slug?: string | null,
   ) =>
-    apiRequest<{ comment: VideoCommentRow; annotation: VideoAnnotationRow | null }>(
+    apiRequest<{ comment: VideoCommentRow; annotation: null }>(
       `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/comments`,
       {
         method: "POST",
         body: JSON.stringify(input),
         workspaceSlug: slug,
       },
+    ),
+  setCommentResolved: (commentId: string, resolved: boolean, slug?: string) =>
+    apiRequest<{ comment: unknown }>(
+      `/api/v1/workspace/comments/${encodeURIComponent(commentId)}/${resolved ? "resolve" : "reopen"}`,
+      { method: "POST", workspaceSlug: slug },
     ),
   createShareLink: (
     input: {
@@ -1336,19 +1376,15 @@ export const api = {
         method: "POST",
         body: JSON.stringify(input),
       },
-    ),
+    ).then((session) => {
+      // A guest is someone new in this tab.
+      announceSessionBoundary("auth");
+      return session;
+    }),
   postShareComment: (
     token: string,
     versionId: string,
-    input: {
-      timestampMs: number;
-      frameNumber: number;
-      body: string;
-      annotation?: {
-        aspectRatio: string;
-        elements: NormalizedAnnotationElement[];
-      };
-    },
+    input: CreateCommentBody,
   ) =>
     apiRequest<{ comment: ClientCommentRow; annotation: null }>(
       `/api/v1/share/${encodeURIComponent(token)}/versions/${encodeURIComponent(versionId)}/comments`,

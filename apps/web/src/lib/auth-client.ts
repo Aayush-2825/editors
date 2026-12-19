@@ -1,6 +1,7 @@
 "use client";
 
 import { createWorkspaceAuthClient } from "@repo/auth-client";
+import { announceSessionBoundary } from "./session-boundary";
 
 export function getApiBaseUrl(): string {
   if (typeof window !== "undefined") {
@@ -16,6 +17,7 @@ export function getRootDomain(): string {
 export const authClient = createWorkspaceAuthClient({
   apiUrl: getApiBaseUrl(),
   rootDomain: getRootDomain(),
+  onSessionChange: () => announceSessionBoundary("auth"),
 });
 
 /**

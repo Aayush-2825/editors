@@ -1,3 +1,5 @@
+"use client";
+
 import * as React from "react";
 import Link from "next/link";
 import { LockIcon } from "lucide-react";
@@ -13,8 +15,23 @@ export interface ReadOnlyBannerProps {
 
 /** Below the top bar. Not dismissible: it states why and, for owners, where to fix it. */
 export function ReadOnlyBanner({ reason, billingHref, className }: ReadOnlyBannerProps) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  // The review screen subtracts `--banner-h` from the room it has (theme.css).
+  React.useLayoutEffect(() => {
+    const banner = ref.current!;
+    const root = document.documentElement.style;
+    const publish = () => root.setProperty("--banner-h", `${banner.offsetHeight}px`);
+    publish();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(publish);
+    observer?.observe(banner);
+    return () => {
+      observer?.disconnect();
+      root.removeProperty("--banner-h");
+    };
+  }, []);
   return (
     <div
+      ref={ref}
       role="status"
       className={cn(
         "flex items-center gap-3 border-b border-status-attention bg-status-attention-tint px-gutter py-2",

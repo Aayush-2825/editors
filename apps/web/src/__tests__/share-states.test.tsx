@@ -13,7 +13,6 @@ vi.mock("@/lib/api-client", () => ({
   ApiClientError: class ApiClientError extends Error {},
   getApiBaseUrl: () => "http://api.test",
 }));
-vi.mock("@/components/video/video-review-player", () => ({ VideoReviewPlayer: () => null }));
 
 import PublicShareReviewPage from "@/app/share/[token]/page";
 

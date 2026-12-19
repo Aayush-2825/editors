@@ -236,18 +236,16 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
     expect(actions).not.toContain("request_changes");
   });
 
-  it("§12.1 step 5: PM comments at frame 768 with a drawing and requests changes; the task is changes_requested and the Editor is notified", async () => {
+  it("§12.1 step 5: PM comments at frame 768 and requests changes; the task is changes_requested and the Editor is notified", async () => {
     const comment = await as("pm", "POST", `/videos/versions/${s.v1}/comments`, {
-      timestampMs: 32_000,
-      frameNumber: 768,
+      frame: 768,
       body: "Tighten this beat.",
-      annotation: { aspectRatio: "16:9", elements: [{ id: "e1", type: "freedraw", x: 0.4, y: 0.4, points: [[0, 0], [0.1, 0.05]], strokeColor: "#ff0000" }] },
     }, null);
     expect(comment.statusCode, comment.body).toBe(201);
     expect(json(comment).comment.frameNumber).toBe(768);
-    expect(json(comment).annotation).not.toBeNull();
+    expect(json(comment).annotation).toBeNull();
 
-    const decided = await as("pm", "POST", `/review-requests/${s.internalRequest1}/decisions`, { decision: "request_changes", reason: "See the drawing at frame 768." });
+    const decided = await as("pm", "POST", `/review-requests/${s.internalRequest1}/decisions`, { decision: "request_changes", reason: "See the note at frame 768." });
     expect(decided.statusCode, decided.body).toBe(201);
     expect((await requestRow(s.internalRequest1)).status).toBe("changes_requested");
     expect((await versionRow(s.v1)).reviewStatus).toBe("changes_requested");
@@ -347,7 +345,7 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
       method: "POST",
       url: `/api/v1/share/${s.token}/versions/${s.v2}/comments`,
       headers: { origin: ORIGIN.origin, cookie: s.guestCookie },
-      payload: { timestampMs: 1000, frameNumber: 24, body: "Looks good to me." },
+      payload: { frame: 24, body: "Looks good to me." },
     });
     expect(comment.statusCode, comment.body).toBe(201);
 
