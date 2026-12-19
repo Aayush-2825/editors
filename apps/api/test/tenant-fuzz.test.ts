@@ -149,6 +149,8 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
     body: "Taken",
     frame: 0,
   },
+  [`POST ${WORKSPACE}/comments/:commentId/resolve`]: {},
+  [`POST ${WORKSPACE}/comments/:commentId/reopen`]: {},
   [`DELETE ${WORKSPACE}/videos/assets/:assetId`]: undefined,
   [`DELETE ${WORKSPACE}/videos/versions/:versionId`]: undefined,
   [`PATCH ${WORKSPACE}/workflow-statuses/:statusId`]: { label: "Taken" },

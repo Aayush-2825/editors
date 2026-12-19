@@ -245,6 +245,18 @@ PM, owner or the uploader, unless it has review history or is the current versio
 | own, current version of a delivered deliverable | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | own, superseded version of an approved deliverable | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 
+### Comment: resolve and reopen
+
+The `resolve` action on a comment. Clients act on their own only; editors on any they can see.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| own, client audience | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | role → 403 FORBIDDEN |
+| someone else's, client audience | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| someone else's, internal | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| own, deleted | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| own, read_only | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN |
+
 ### payout_reject
 
 Owner only, while pending.

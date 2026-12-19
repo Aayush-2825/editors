@@ -6,15 +6,18 @@
  */
 import {
   and,
+  auditLogs,
   comments,
   eq,
   generateId,
+  isNotNull,
   isNull,
   type ScopedRepository,
 } from "@repo/db";
 import type { CommentAudience } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import { guestIdentityFor } from "./guests.js";
+import type { AuditSource } from "./support.js";
 
 export type CommentAuthor =
   | { kind: "staff"; userId: string; mayChooseAudience: boolean }
@@ -110,5 +113,42 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       .returning();
 
     return { comment: comment!, guestName: guest?.name ?? null };
+  });
+}
+
+/**
+ * Resolve or reopen. Comments have no row version, so this is one conditional
+ * update: no row means the state is already reached, and nothing is audited.
+ */
+export async function setCommentResolved(
+  repo: ScopedRepository,
+  input: { commentId: string; resolved: boolean; audit: AuditSource },
+): Promise<void> {
+  const { commentId, resolved, audit } = input;
+  await repo.transaction(async (tx) => {
+    const now = new Date();
+    const [changed] = await tx
+      .update(comments)
+      .set({ resolvedAt: resolved ? now : null, updatedAt: now })
+      .where(
+        and(
+          eq(comments.id, commentId),
+          resolved ? isNull(comments.resolvedAt) : isNotNull(comments.resolvedAt),
+          isNull(comments.deletedAt),
+        ),
+      )
+      .returning({ versionId: comments.versionId });
+    if (!changed) return;
+    await tx.insert(auditLogs).values({
+      id: generateId(),
+      workspaceId: tx.workspaceId,
+      actorUserId: audit.actorUserId,
+      ipAddress: audit.ipAddress ?? null,
+      userAgent: audit.userAgent ?? null,
+      action: resolved ? "comment.resolved" : "comment.reopened",
+      targetType: "comment",
+      targetId: commentId,
+      metadata: { versionId: changed.versionId },
+    });
   });
 }

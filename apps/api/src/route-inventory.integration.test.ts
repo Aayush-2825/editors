@@ -96,6 +96,8 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     url: "/videos/versions/version-a/comments",
     payload: { body: "note", frame: 0 },
   },
+  [`POST ${WORKSPACE}/comments/:commentId/resolve`]: { url: "/comments/comment-a-client/resolve", payload: {} },
+  [`POST ${WORKSPACE}/comments/:commentId/reopen`]: { url: "/comments/comment-a-client/reopen", payload: {} },
   [`PATCH ${VERSION}/visibility`]: {
     url: "/videos/versions/version-a/visibility",
     payload: { isClientVisible: false },
