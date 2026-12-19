@@ -51,7 +51,10 @@ import {
   type VideoAssetRow,
 } from "@/lib/api-client";
 import { DuplicateDialog, type PendingDuplicate } from "@/components/video/duplicate-dialog";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { VersionStack } from "@/components/ui/version-stack";
 import { errorCopy } from "@/lib/reason-copy";
+import { REVIEW_STATUS } from "@/lib/review-status";
 import { uploadFile, type DuplicateChoice } from "@/lib/video-upload";
 
 export interface ProjectVideosPanelProps {
@@ -665,6 +668,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
             return (
               <div
                 key={asset.id}
+                data-deliverable={asset.id}
                 className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
               >
                 <Link
@@ -692,6 +696,13 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
                 </Link>
 
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {latest.reviewStatus ? (
+                    <StatusBadge
+                      status={REVIEW_STATUS[latest.reviewStatus].tone}
+                      label={REVIEW_STATUS[latest.reviewStatus].label}
+                    />
+                  ) : null}
+                  <VersionStack versions={asset.versions} />
                   <span className="font-mono text-xs tabular-nums text-muted-foreground">
                     {formatSize(latest.fileSizeBytes)}
                   </span>

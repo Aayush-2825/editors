@@ -53,6 +53,7 @@ import type {
   WorkspaceStatus,
   WorkspaceSummary,
   DuplicateSuggestion,
+  ReviewStatus,
 } from "@repo/shared";
 import { getApiBaseUrl } from "./auth-client";
 export { getApiBaseUrl };
@@ -316,6 +317,7 @@ export interface VideoVersionRow {
   fpsNum: number | null;
   fpsDen: number | null;
   durationFrames: number | null;
+  reviewStatus?: ReviewStatus;
   width: number | null;
   height: number | null;
   transcodeStatus: VideoTranscodeStatus;
@@ -404,7 +406,6 @@ export interface VideoVersionDetailResponse {
   asset: VideoAssetRow & { _perm: Perm };
   version: VideoVersionRow & {
     _perm: Perm;
-    reviewStatus?: string;
     uploadedBy?: { name: string; role: string | null } | null;
   };
   versions: VideoVersionRow[];

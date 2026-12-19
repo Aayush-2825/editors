@@ -1,12 +1,6 @@
 import { formatFrameTimecode } from "@repo/shared";
 import type { VideoVersionDetailResponse } from "@/lib/api-client";
-
-const REVIEW_STATUS: Record<string, string> = {
-  in_preparation: "In preparation",
-  awaiting_review: "Awaiting review",
-  changes_requested: "Changes requested",
-  approved: "Approved",
-};
+import { REVIEW_STATUS } from "@/lib/review-status";
 
 const ROLE: Record<string, string> = {
   agency_owner: "Owner",
@@ -20,7 +14,7 @@ const label = (map: Record<string, string>, key: string) => map[key] ?? key.repl
 export function DetailsTab({ version }: { version: VideoVersionDetailResponse["version"] }) {
   const rate = version.fpsNum && version.fpsDen ? { num: version.fpsNum, den: version.fpsDen } : null;
   const rows: Array<[string, string | null]> = [
-    ["Review status", version.reviewStatus ? label(REVIEW_STATUS, version.reviewStatus) : null],
+    ["Review status", version.reviewStatus ? REVIEW_STATUS[version.reviewStatus].label : null],
     ["Frame rate", rate ? `${Number((rate.num / rate.den).toFixed(3))} fps` : null],
     ["Resolution", version.width && version.height ? `${version.width} × ${version.height}` : null],
     [

@@ -54,6 +54,7 @@ export default function ReviewQueuePage() {
         const queue: ReviewQueueItem[] = [];
         for (const entry of videoResponses) {
           for (const asset of entry.assets) {
+            if (asset.isArchived) continue;
             const ver = [...(asset.versions ?? [])].sort(
               (a, b) => b.versionNumber - a.versionNumber,
             )[0];

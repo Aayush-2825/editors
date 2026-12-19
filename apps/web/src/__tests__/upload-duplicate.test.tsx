@@ -24,6 +24,7 @@ vi.mock("@repo/ui", async (importOriginal) => ({
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
   const { upload, toast, ...api } = mocks;
+  void [upload, toast];
   return { ...actual, api: { ...actual.api, ...api } };
 });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/" }));

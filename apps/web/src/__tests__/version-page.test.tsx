@@ -25,6 +25,7 @@ vi.mock("@repo/ui", async (importOriginal) => ({
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
   const { push, replace, toast, ...api } = mocks;
+  void [push, replace, toast];
   return { ...actual, api: { ...actual.api, ...api } };
 });
 vi.mock("next/navigation", () => ({
@@ -75,7 +76,7 @@ const versionRow = (id: string, versionNumber: number) => ({
   height: 1080,
   transcodeStatus: "ready" as const,
   transcodeError: null,
-  reviewStatus: "in_preparation" as const,
+  reviewStatus: "in_review" as const,
   isClientVisible: false,
   createdById: "u1",
   createdAt: "2026-12-01T00:00:00Z",
@@ -163,7 +164,7 @@ describe("version page tabs", () => {
   it("shows the exact rate and the rest of the file's details", async () => {
     open("?tab=details");
     await ready();
-    for (const text of ["23.976 fps", "1920 × 1080", "00:00:41:16", "50.0 MB", "Priya (Editor)", "In preparation"]) {
+    for (const text of ["23.976 fps", "1920 × 1080", "00:00:41:16", "50.0 MB", "Priya (Editor)", "In review"]) {
       expect(screen.getByText(text), text).toBeDefined();
     }
   });
