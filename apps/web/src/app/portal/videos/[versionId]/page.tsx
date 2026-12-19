@@ -3,8 +3,10 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeftIcon } from "lucide-react";
-import { RenderBar, toast } from "@repo/ui";
+import { ArrowLeftIcon, VideoOffIcon } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { PlayerSkeleton } from "@/components/ui/skeleton";
 import { ClientPortalShell } from "@/components/shell/client-portal-shell";
 import { commentAccess, externalNotes } from "@/components/review/notes";
 import { ReviewHeader } from "@/components/review/review-header";
@@ -12,6 +14,7 @@ import { ReviewSurface } from "@/components/review/review-surface";
 import { toPlayerVersion } from "@/lib/external-review";
 import {
   api,
+  ApiClientError,
   getApiBaseUrl,
   type ClientVideoDetailResponse,
   type WorkspacePortalResponse,
@@ -29,7 +32,8 @@ export default function PortalVideoReviewPage() {
   const [detail, setDetail] =
     React.useState<ClientVideoDetailResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<unknown>(null);
+  const [attempt, setAttempt] = React.useState(0);
 
   const refreshDetail = React.useCallback(async () => {
     const res = await api.getVideoVersionDetail(versionId);
@@ -56,7 +60,7 @@ export default function PortalVideoReviewPage() {
       })
       .catch((err) => {
         if (!active) return;
-        setError(errorCopy(err));
+        setError(err);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -64,7 +68,7 @@ export default function PortalVideoReviewPage() {
     return () => {
       active = false;
     };
-  }, [router, versionId]);
+  }, [router, versionId, attempt]);
 
   const apiBase = getApiBaseUrl();
 
@@ -82,11 +86,21 @@ export default function PortalVideoReviewPage() {
         </Link>
 
         {loading ? (
-          <RenderBar label="Loading video review" />
+          <PlayerSkeleton />
+        ) : error instanceof ApiClientError && (error.status === 403 || error.status === 404) ? (
+          <EmptyState
+            icon={<VideoOffIcon aria-hidden="true" className="size-5" />}
+            message="This video is not available to you."
+          />
         ) : error || !detail ? (
-          <div className="rounded-md border border-border bg-card p-6 text-sm text-muted-foreground">
-            {error ?? "Video not found."}
-          </div>
+          <ErrorState
+            message={errorCopy(error)}
+            onRetry={() => {
+              setError(null);
+              setLoading(true);
+              setAttempt((n) => n + 1);
+            }}
+          />
         ) : (
           <>
             <ReviewHeader
