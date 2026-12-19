@@ -54,6 +54,7 @@ import type {
   WorkspaceSummary,
   DuplicateSuggestion,
   ReviewStatus,
+  ProjectAccessRequestView,
 } from "@repo/shared";
 import { announceSessionBoundary, onSessionBoundary } from "./session-boundary";
 import { getApiBaseUrl } from "./auth-client";
@@ -953,6 +954,34 @@ export const api = {
     apiRequest<{ project: WorkspaceProjectRow; statuses: WorkflowStatusRow[]; _perm?: Perm }>(
       `/api/v1/workspace/projects/${encodeURIComponent(projectId)}`,
       { workspaceSlug: slug },
+    ),
+  requestProjectAccess: (
+    projectId: string,
+    input: { message?: string },
+    idempotencyKey: string,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ status: "received" }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/access-requests`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+        headers: { "Idempotency-Key": idempotencyKey },
+        workspaceSlug: slug,
+      },
+    ),
+  listProjectAccessRequests: (slug?: string | null) =>
+    apiRequest<{ requests: ProjectAccessRequestView[] }>("/api/v1/workspace/access-requests", {
+      workspaceSlug: slug,
+    }),
+  decideProjectAccessRequest: (
+    requestId: string,
+    input: { decision: "approve" | "decline"; expectedRowVersion: number },
+    slug?: string | null,
+  ) =>
+    apiRequest<{ request: ProjectAccessRequestView }>(
+      `/api/v1/workspace/access-requests/${encodeURIComponent(requestId)}/decision`,
+      { method: "POST", body: JSON.stringify(input), workspaceSlug: slug },
     ),
   createProject: (input: CreateProjectInput, slug?: string | null) =>
     apiRequest<{ project: WorkspaceProjectRow }>("/api/v1/workspace/projects", {

@@ -27,13 +27,14 @@ function canonical(value: unknown): string {
   return JSON.stringify(value ?? null);
 }
 
-/** Answers 201 with what `command` stored, running it at most once per key. */
+/** Answers `status` (201) with what `command` stored, running it at most once per key. */
 export async function idempotently(
   repo: ScopedRepository,
   request: FastifyRequest,
   reply: FastifyReply,
   actorId: string,
   command: (complete: Complete) => Promise<object>,
+  status = 201,
 ) {
   const parsed = keySchema.safeParse(request.headers["idempotency-key"]);
   if (!parsed.success) {
@@ -81,10 +82,10 @@ export async function idempotently(
     const body = await command(async (tx, response) => {
       await tx
         .update(idempotencyKeys)
-        .set({ status: "completed", responseStatus: 201, responseBody: response })
+        .set({ status: "completed", responseStatus: status, responseBody: response })
         .where(mine);
     });
-    return reply.status(201).send(body);
+    return reply.status(status).send(body);
   } catch (error) {
     await repo.delete(idempotencyKeys).where(and(mine, eq(idempotencyKeys.status, "in_progress")));
     throw error;

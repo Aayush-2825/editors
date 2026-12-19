@@ -540,6 +540,7 @@ export const WORKSPACE_RULES = {
   view_studio: STAFF,
   manage_projects: MANAGERS,
   claim_project: MANAGERS,
+  request_project_access: ["editor"],
   view_team: MANAGERS,
   manage_team: MANAGERS,
   grant_privileged_role: OWNER_ONLY,

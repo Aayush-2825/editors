@@ -27,6 +27,7 @@ export function disabledCopy(action: string, reason: string): string {
 const BY_CODE: Record<string, string> = {
   STALE_RESOURCE: "Someone else changed this. Showing the latest.",
   INVALID_TRANSITION: "This has already changed. Showing the latest.",
+  MEMBER_CHANGED: "This person's membership changed. Showing the latest.",
   FRAME_OUT_OF_RANGE: "That frame is past the end of the video.",
   WORKSPACE_READ_ONLY: READ_ONLY,
   REPLY_DEPTH: "Reply to the first note of the thread.",

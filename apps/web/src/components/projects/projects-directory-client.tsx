@@ -35,6 +35,7 @@ import {
   toast,
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
+import { AccessRequestsPanel } from "@/components/projects/access-requests-panel";
 import { TaskInspectorPanel } from "@/components/projects/task-inspector-panel";
 import { taskMoveErrorMessage } from "@/components/projects/task-move-errors";
 import {
@@ -540,6 +541,8 @@ export function ProjectsDirectoryClient() {
             </div>
           </div>
         </div>
+
+        {canCreateProject ? <AccessRequestsPanel onApproved={() => void loadDirectory()} /> : null}
 
         {loading ? (
           <div className="py-10">

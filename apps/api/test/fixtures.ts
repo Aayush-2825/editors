@@ -12,6 +12,7 @@ import {
   editorCompensationProfiles,
   editorLedgerEntries,
   payoutRequests,
+  projectAccessRequests,
   projectFiles,
   uploadReservations,
   uploadSessions,
@@ -69,6 +70,8 @@ export const UPLOAD_A = "00000000-0000-4000-8000-0000000000a1";
 export const UPLOAD_B = "00000000-0000-4000-8000-0000000000b1";
 export const FILE_A = "00000000-0000-4000-8000-0000000000f1";
 export const FILE_B = "00000000-0000-4000-8000-0000000000f2";
+export const ACCESS_A = "00000000-0000-4000-8000-0000000000c1";
+export const ACCESS_B = "00000000-0000-4000-8000-0000000000c2";
 export let handle: DbClientHandle;
 export let app: FastifyInstance;
 export let cookie = "";
@@ -150,6 +153,9 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     objectKey: `workspaces/${ws}/uploads/${ws === "a" ? UPLOAD_A : UPLOAD_B}/original`,
     uploadedBy: userId,
   });
+  await db
+    .insert(projectAccessRequests)
+    .values({ id: ws === "a" ? ACCESS_A : ACCESS_B, workspaceId: ws, projectId: `project-${ws}`, userId, message: `${mark} please` });
   await db.insert(comments).values(
     (["client", "internal"] as const).map((audience) => ({
       id: `comment-${ws}-${audience}`,
@@ -267,6 +273,7 @@ export async function snapshot(ws: "a" | "b") {
   return Promise.all(
     [
       projects,
+      projectAccessRequests,
       tasks,
       workflowStatuses,
       projectFolders,

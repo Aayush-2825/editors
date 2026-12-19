@@ -149,6 +149,9 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
       return allowRoles(actor, STAFF);
     case "write_script":
       return allowRoles(actor, SCRIPT_WRITERS);
+    // Asking to be assigned to a project (B2c): owners and PMs already have every one.
+    case "request_project_access":
+      return allowRoles(actor, ["editor"]);
     // `claim_project` assigns yourself to a project: a grant, so managers only.
     case "manage_projects":
     case "claim_project":

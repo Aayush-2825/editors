@@ -53,6 +53,7 @@ import { createPlatformRoutes } from "./routes/platform.js";
 import { createProjectFileRoutes } from "./routes/project-files.js";
 import { createProjectFolderRoutes } from "./routes/project-folders.js";
 import { createProjectRoutes } from "./routes/projects.js";
+import { createProjectAccessRoutes } from "./routes/project-access.js";
 import { createReviewRoutes } from "./routes/reviews.js";
 import { createScriptRoutes } from "./routes/scripts.js";
 import { createSearchRoutes } from "./routes/search.js";
@@ -342,6 +343,14 @@ export async function buildApiServer(
       auth: deps.auth,
       domainConfig: deps.domainConfig,
       redis: deps.redis,
+    }),
+  );
+
+  await app.register(
+    createProjectAccessRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
     }),
   );
 
