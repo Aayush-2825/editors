@@ -41,8 +41,8 @@ Boundaries are enforced by `pnpm turbo boundaries` (tags: `frontend`, `shared`, 
 - Never print, log or commit passwords, tokens or `.env` contents. Seed passwords come from `SEED_PASSWORD` in `.env`.
 
 ## 5. Workflow
-- Work on a branch per milestone, named `phase-4.5/<milestone-id>-<slug>`, from the latest `phase-4.5/setup`.
-- **Before every commit and every push run `git branch --show-current`** and confirm it is your branch. Never commit or push directly to `phase-4.5/setup` or `main`; the pre-push hook blocks it (`ALLOW_SETUP_PUSH=1` is for the user only). Merging happens only through a PR the user merges.
+- Work on a branch per milestone, named `phase-4.5/<milestone-id>-<slug>`, from the latest `origin/main`. `phase-4.5/setup` is retired: do not branch from it or target it.
+- **Before every commit and every push run `git branch --show-current`** and confirm it is your branch. Never commit or push directly to `main`; the pre-push hook blocks it (`ALLOW_SETUP_PUSH=1` is for the user only). Merging happens only through a PR the user merges.
 - Plan first: state the milestone, files, migrations and tests, then wait for approval. Exceptions: mechanical route swaps explicitly released from plan approval by the user, and fully specified small fixes; list every decision you made in the PR description.
 - Commit and push per layer. Keep diffs small and reviewable.
 - Run only the touched test suites plus `pnpm check-types` and `pnpm lint` before reporting. Say exactly what you did not run and why (for example, no local Postgres).

@@ -39,7 +39,7 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 - **A5.3b ships as eight PRs**, each based on the merged one before: PR 0 foundation (actions, loader, route inventory), 1 reviews, comments and share links, 2 videos, deliverables and uploads, 3 projects and tasks, 4 members and clients (3 and 4 may merge if small), 5 notifications, settings, search and the admin shell, 6 billing and payouts, 7 chat, scripts, guides, library and cleanup. (5 and 6 shipped together, on branch `A5.3b-4-notifications-settings`.)
 - **A5.3b decisions** (approved):
   - Missing actions are added to `@repo/authz` and recorded in ARCHITECTURE §5.6. Script and chat access rules move there unchanged in PR 7, with parity tests only.
-  - `POST /api/v1/workspace/videos/assets/:assetId/archive` (with `expectedRowVersion` and an audit row) is added; unarchive is B2.
+  - `POST /api/v1/workspace/videos/assets/:assetId/archive` (with `expectedRowVersion` and an audit row) is added; unarchive is B2c.
   - A client with no project grant sees nothing.
   - A link without a passcode stays viewable before a name is entered, as a view-only guest; expiry, revocation and link permissions still apply.
   - Staff responses keep their shapes and gain `_perm`. Client and guest responses use the projections, which gain folder name and poster URL; poster URLs are signed after authorization (§9.4), never raw storage keys.
@@ -73,7 +73,7 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 
   The web app calls none of the `/api/auth/organization/*` endpoints. The org-endpoints PR (before PR 2) also blocked `create`, `accept-invitation` (it added members to a `read_only` workspace; the web app uses our accept route), `cancel-invitation`, `get-invitation`, `list-invitations`, `list-members`, `get-full-organization`, `get-organization`, `get-active-member` and `get-active-member-role` (a client could read staff emails through the member reads).
 - A6 also: mark reviewer seats `ineligible` when a member or client grant is removed or a role change means the user can no longer decide; ALL-rule requests recompute over eligible reviewers, and the PM is notified when none remain (§4.2, §5.8).
-- **A6 decisions** (approved): shared review code lives in the server-only `@repo/commands` (used by the API and the worker). Seat ineligibility hooks into the commands that bump the epoch (role change, member removal, assignment and grant removal), not into the DB triggers. A6 writes audit rows only; outbox events, consumers and the D6 earning are A8 (`it.todo` tests listed in the A6 PR). `payable_editor_id` is set only to an editor: the task assignee if the task has one, else the uploader; null when that person is not an editor. Deferred: `expiresAt` and the expiry job, comment audience-change and resolve routes (B2/B3), request/decide UI (B3).
+- **A6 decisions** (approved): shared review code lives in the server-only `@repo/commands` (used by the API and the worker). Seat ineligibility hooks into the commands that bump the epoch (role change, member removal, assignment and grant removal), not into the DB triggers. A6 writes audit rows only; outbox events, consumers and the D6 earning are A8 (`it.todo` tests listed in the A6 PR). `payable_editor_id` is set only to an editor: the task assignee if the task has one, else the uploader; null when that person is not an editor. Deferred: `expiresAt` and the expiry job (B3), comment resolve route (B2a), comment audience-change route (B3), request/decide UI (B3).
 - B6 also: `422 EMPTY_SCOPE` when creating a share link whose scope has no client-visible version (F6).
 - B6 also (from the Gate 1 scenario test, PR #47):
   - "Send to client" is one command (today it is three PM calls: `PATCH /visibility`, the client-stage request, `POST /share-links`).
@@ -93,7 +93,7 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
   - worker `startProcessing`: unlocked read; race with a concurrent mark-ready or delete
 - A7a notes carried forward: **done in A8** (A8a: janitor and relay attempt counters, the `dead` state and the `[alert]`; the encode claim is `versions.transcode_claimed_until` and `transcode_attempts`, taken in `startProcessing` under the version lock, not a `transcoding_started_at` column).
   - Deploy checklist: after the production R2 CORS update, run one real upload on staging (R2, not MinIO): a part over 32 MiB, check `ETag` is exposed, `POST`/`DELETE` preflights pass, `HeadObject` content type matches, and the object is deleted by abort. R2 and RustFS differ on multipart edge cases, and CI uses a fake.
-- B-phase hardening: unlocked reads in `deleteDeliverable`, `tasks.transition` and the same-status `PATCH /tasks/:id`; take them under the §6.6 lock order and re-validate after locking.
+- B2c: unlocked reads in `deleteDeliverable`. B5: unlocked reads in `tasks.transition` and the same-status `PATCH /tasks/:id`. Take them under the §6.6 lock order and re-validate after locking.
 - Later (expiry job): a request whose only seats are guests stays open after its share link is revoked or expires; the job must close or flag it, since no member change reconciles guest seats.
 - B6 (found in the A9 review): the guest cookie is one name with `Path=/` instead of `cs_guest_{linkId}` scoped to the link's route (F7), and the share passcode is a salted SHA-256 instead of argon2 (F7). Fix both with the guest OTP.
 - Gate 3: owner 2FA enforcement (A9 Q4). ARCHITECTURE says "2FA if enforced" but defines no setting; enforcing it needs a workspace setting (for example `require2faForOwners`) and a sign-in check, so it waits for the Gate 3 hardening.
@@ -104,11 +104,15 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 - A8 also (done in A8b): realtime sockets are evicted when access moves. The seven access-changing routes write `member.access_changed` in their transaction and publish on `realtime:access` after commit; every realtime node acts on its own sockets (`io.local`): disconnect on member removal or role change, leave the project's chat-channel rooms on grant or assignment removal (there are no project rooms, §5.8). The web chat provider reconnects once after a server disconnect and stops on `FORBIDDEN`.
 - A8b done: Inbox, email and realtime-access consumers; `pnpm events:replay`; the A6/A8a `it.todo` consumer tests; the nightly reconciliation of emails stuck in `sending` (marked `unknown`, never resent).
 - Deferred to B4: the existing direct sends (`task_assigned`, video comments, chat, billing notices) still bypass the outbox and the email consumer, so they ignore `email_deliveries` and the `source_event_id` dedupe. B4 moves them behind events together with the Inbox rebuild. A8 adds no new direct send.
-- B2 also: cursor pagination on list endpoints. A5 proves a constant query count for whole lists (1 vs 50 rows) without pagination.
-- B2 also: unarchive a deliverable (A5.3b adds archive only).
-- B2 also: per-folder project assignment, enforced on reads, if still wanted (A5.3b removed the unenforced `folderName` field).
-- B2 also: a "request access" flow for editors, to ask a PM for a project they are not assigned to (claiming is owner/PM only from A5.3b).
-- B2 also (UX): when a PM adds a project for a client, offer "give this client's contacts access", off by default (A5.3b makes client grants strict).
+- B2a: ARCHITECTURE §12.1 step 5 is now a comment without a drawing; B2a changes the Gate 1 scenario test (`gate1-scenario.integration.test.ts`) to match.
+- B2b: cursor pagination on list endpoints. A5 proves a constant query count for whole lists (1 vs 50 rows) without pagination. Moved out of B2b: `tasks/kanban` (B5); notifications and their unread count (B4); audit logs and activity (B8); platform lists (B7); chat (Phase 5); scripts, guides and library (Phase 6). Exempt: small configuration lists, versions of one deliverable, aggregates, exports and `search`.
+- B2c: unarchive a deliverable (A5.3b adds archive only).
+- After Gate 1: per-folder project assignment, enforced on reads, if still wanted (A5.3b removed the unenforced `folderName` field; ARCHITECTURE §5.6 defers it).
+- B2c: a "request access" flow for editors, to ask a PM for a project they are not assigned to (claiming is owner/PM only from A5.3b).
+- B2c (UX): when a PM adds a project for a client, offer "give this client's contacts access", off by default (A5.3b makes client grants strict).
+- B2c: audit rows, in the same transaction, for `PATCH …/versions/:versionId/visibility` and `…/download-access`. Their `expectedRowVersion` is B6.
+- B6: decide what clients and share links see of an archived deliverable. B2c pins today's behaviour (they still see it) with a test.
+- B6: `expectedRowVersion` on the version visibility and download-access routes.
 
 **Baseline chores** (not tied to a milestone)
 - Flaky parallel test run: one `pnpm test` had 5 `@repo/db` suites fail to load while every test that ran passed (seen 2026-12-14 in A5.3a). A second parallel run, `pnpm --filter @repo/db test` alone and `turbo run test --concurrency=1` were clean. Cause not found; suspect contention creating throwaway test databases.
@@ -128,10 +132,12 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 | B1 | **Design system pass** (§11): AppShell, PageHeader, primitives, tokens, lint rules; ReadOnlyBanner | Lint blocks arbitrary values/hex; one primary action per page |
 | B1.1 | **Migrate `@repo/ui` duplicate primitives** to `components/ui`, Button first, with visual review; after Gate 1 | Legacy `@repo/ui` duplicates migrated to `components/ui`, Button first, with visual review |
 | B1c | **Auth screens**: sign-in, invite accept, password reset, 2FA, workspace signup; includes production Host allow-list (root and tenant domains only) and confirming emailed links use the configured base URL | All listed auth screens shipped; production Host allow-list limited to root and tenant domains; emailed links confirmed to use configured base URL |
-| B2 | **Deliverables & Version page**: VersionStack, Review/Comments/Versions tabs, `ActionButton` from `_perm`, timing per §9.2 | Duplicate-row problem gone; timing fixtures ≤ ±1 frame |
+| B2a | **Version page**: VersionStack, Comments/Details/Versions tabs, comment composer and resolve, `ActionButton` from `_perm`, timing per §9.2, duplicate-row fix; then, as its own PR, the browser timing test | Duplicate-row problem gone; timing fixtures ≤ ±1 frame |
+| B2c | **Lists and access** (built after B2a): unarchive, editor access request, client-contact offer | A PM can approve a request; unarchive is audited |
+| B2b | **Pagination** (built after B2c) | Every list in scope pages; the union of pages matches what the caller may see |
 | B3 | **Request review + Decide UI** (F3, F5): dialogs, reviewer picker, rule selector, due date | Editor sees no decision buttons; PM/clients do when eligible |
 | B4 | **Inbox rebuild** (F10): tabs, grouping, actions, read/unread/archive, email suppression | "Needs my review" works from live data; cross-tab sync |
-| B5 | **Kanban** (F9): `@dnd-kit/core`+`sortable`, transition vs reorder endpoints, system-column locks | Keyboard + mouse drag; snap-back messages; stale move → 409 handled |
+| B5 | **Kanban** (F9): `@dnd-kit/core`+`sortable`, transition vs reorder endpoints, system-column locks; Work tab incl. deliverable rows (11.5) | Keyboard + mouse drag; snap-back messages; stale move → 409 handled |
 | B6 | **Send to client + share registry** (F6, F7, F8): single command, link scope validation, guest OTP, revoke semantics, Shares tab shows scope/status/last opened. Guest verification is bound to the session (signed cookie or `guest_sessions`), never a shared `email_verified` on `guest_identities` (D10). Also: move `ClientPortalShell`, `GuestShell` and `PlatformShell` into real route `layout.tsx` files | Client and guest see only the sent version |
 | B7 | **Do first:** (1) a job that voids a storage invoice still unpaid after 7 days, so abandoned checkouts stop counting against the limit of three (three of them block further purchases today); (2) fix the grace check, which reads only `open` invoices: a failed plan payment marks the invoice `overdue` and the workspace `past_due`, and nothing ever locks it (`it.todo` in `billing-pay.integration.test.ts`). Then: **manual billing console** (F11) + read-only enforcement UI; set each workspace's plan price (`priceCents`); platform endpoint to resend an expired owner invitation; set the storage price (`storagePricePerGbCents`) from the console | Status change locks uploads in <5 s; allowlist actions still work |
 | B8 | **Audit log UI**: actor, action, target link, before→after | No entry without actor and target |
@@ -150,7 +156,7 @@ Review workflow, task/Kanban, uploads, Inbox, sharing, manual billing, audit —
 Read `FUTURE_CHAT_DOCS.md` §Chat then. Builds on Inbox and outbox. TipTap 3 composer (shared pinned versions, ARCHITECTURE §10.1).
 
 ## Phase 5.5 — Review Pro
-Read `FUTURE_REVIEW_PRO.md` then: frame-accurate stepping validation, comparison viewer, QC with spec snapshots, marker export, watermarks, safe zones, waveform.
+Drawings return; existing drawing data is kept. Read `FUTURE_REVIEW_PRO.md` then: frame-accurate stepping validation, comparison viewer, QC with spec snapshots, marker export, watermarks, safe zones, waveform.
 
 ## Phase 6 — Docs & Scripts
 Read `FUTURE_CHAT_DOCS.md` §Docs then (BlockNote ≥ 0.39 on pinned TipTap 3). Gate 2 after this phase.
