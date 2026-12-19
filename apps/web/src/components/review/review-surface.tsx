@@ -8,7 +8,12 @@ import * as React from "react";
 import { PanelRightCloseIcon, PanelRightOpenIcon } from "lucide-react";
 import { formatFrameTimecode } from "@repo/shared";
 import { Button } from "@/components/ui/button";
-import { CommentComposer, type CommentDraft } from "@/components/ui/comment-composer";
+import {
+  CommentComposer,
+  type CommentAudienceChoice,
+  type CommentDraft,
+} from "@/components/ui/comment-composer";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@repo/ui";
 import { errorCopy } from "@/lib/reason-copy";
 import { CommentsPanel, type NoteFilter } from "./comments-panel";
@@ -18,6 +23,18 @@ import { Timeline } from "./timeline";
 import { TransportBar } from "./transport-bar";
 import { useFrameClock } from "./use-frame-clock";
 import { usePlayerKeys } from "./use-player-keys";
+
+/**
+ * The audience last chosen, and for which deliverable. Another version of it is
+ * another page, so the choice is kept here; any other deliverable starts at Team.
+ */
+let remembered: { deliverableId: string; audience: CommentAudienceChoice } | null = null;
+
+export interface ReviewTab {
+  value: string;
+  label: string;
+  content: React.ReactNode;
+}
 
 export interface ReviewSurfaceProps {
   src: string;
@@ -40,6 +57,14 @@ export interface ReviewSurfaceProps {
   onResolve: (note: ReviewNote, resolved: boolean) => Promise<void>;
   /** A share link's presentation mode: the video alone. */
   presentation?: boolean;
+  /** Tabs beside Comments. */
+  tabs?: { value: string; onChange: (value: string) => void; items: ReviewTab[] };
+  /** The frame and note to open on. */
+  initialFrame?: number | null;
+  initialNoteId?: string | null;
+  /** Where the player came to rest, once it has moved. */
+  onPausedFrame?: (frame: number) => void;
+  onSelectNote?: (noteId: string) => void;
 }
 
 export function ReviewSurface({
@@ -54,6 +79,11 @@ export function ReviewSurface({
   onPost,
   onResolve,
   presentation = false,
+  tabs,
+  initialFrame,
+  initialNoteId,
+  onPausedFrame,
+  onSelectNote,
 }: ReviewSurfaceProps) {
   const [video, setVideo] = React.useState<HTMLVideoElement | null>(null);
   const { fpsNum, fpsDen } = version;
@@ -67,17 +97,43 @@ export function ReviewSurface({
   const timecode = (frame: number) => (rate ? formatFrameTimecode(frame, rate) : "--:--:--:--");
   const lastFrame = Math.max(0, (version.durationFrames ?? 1) - 1);
 
-  const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  const [selectedId, setSelectedId] = React.useState<string | null>(initialNoteId ?? null);
   const [filter, setFilter] = React.useState<NoteFilter>("all");
   const [replyTo, setReplyTo] = React.useState<ReviewNote | null>(null);
   const [panelOpen, setPanelOpen] = React.useState(true);
   const composer = React.useRef<HTMLTextAreaElement>(null);
 
+  // Remembering another deliverable forgets the one before it.
+  React.useEffect(() => {
+    if (remembered?.deliverableId !== deliverableId) remembered = { deliverableId, audience: "internal" };
+  }, [deliverableId]);
+
+  const startFrame = React.useRef(initialFrame);
+  const seek = clock.seekToFrame;
+  React.useEffect(() => {
+    if (!ready || startFrame.current === null || startFrame.current === undefined) return;
+    seek(startFrame.current);
+    startFrame.current = null;
+  }, [ready, seek]);
+
+  const reported = React.useRef(0);
+  React.useEffect(() => {
+    if (clock.playing || clock.frame === reported.current) return;
+    reported.current = clock.frame;
+    onPausedFrame?.(clock.frame);
+  }, [clock.playing, clock.frame, onPausedFrame]);
+
+  const showComments = () => {
+    setPanelOpen(true);
+    tabs?.onChange("comments");
+  };
+
   const open = (note: ReviewNote) => {
     if (note.frame !== null) clock.seekToFrame(note.frame);
     setSelectedId(note.id);
     setFilter("all");
-    setPanelOpen(true);
+    showComments();
+    onSelectNote?.(note.id);
   };
 
   const run = async (request: () => Promise<void>) => {
@@ -98,8 +154,10 @@ export function ReviewSurface({
     shuttle: clock.shuttle,
     stop: clock.stop,
     compose: () => {
-      setPanelOpen(true);
-      composer.current?.focus();
+      showComments();
+      // The composer is hidden until the tab has changed.
+      if (composer.current?.closest("[hidden]")) setTimeout(() => composer.current?.focus());
+      else composer.current?.focus();
     },
   });
 
@@ -141,8 +199,21 @@ export function ReviewSurface({
 
       {presentation ? null : panelOpen ? (
         <aside aria-label="Comments" className="flex w-full flex-col gap-3 rounded-bento bg-surface p-3 lg:w-85 xl:w-panel">
-          <div className="flex items-center justify-between">
-            <h2 className="text-h3 text-fg-strong">Comments</h2>
+          <div className="flex items-center justify-between gap-2">
+            {tabs ? (
+              <Tabs value={tabs.value} onValueChange={tabs.onChange}>
+                <TabsList>
+                  <TabsTrigger value="comments">Comments</TabsTrigger>
+                  {tabs.items.map((item) => (
+                    <TabsTrigger key={item.value} value={item.value}>
+                      {item.label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
+            ) : (
+              <h2 className="text-h3 text-fg-strong">Comments</h2>
+            )}
             <Button
               variant="ghost"
               size="icon"
@@ -153,9 +224,16 @@ export function ReviewSurface({
               <PanelRightCloseIcon aria-hidden="true" className="size-4" />
             </Button>
           </div>
+          {tabs?.items.map((item) => (item.value === tabs.value ? <div key={item.value}>{item.content}</div> : null))}
+          {/* Hidden rather than removed, so a half-written note survives a tab change. */}
+          <div className="flex flex-col gap-3" hidden={tabs !== undefined && tabs.value !== "comments"}>
           {composes ? (
             <CommentComposer
               key={deliverableId}
+              initialAudience={remembered?.deliverableId === deliverableId ? remembered.audience : "internal"}
+              onAudienceChange={(audience) => {
+                remembered = { deliverableId, audience };
+              }}
               textareaRef={composer}
               frame={Math.min(clock.frame, lastFrame)}
               timecode={timecode}
@@ -191,6 +269,7 @@ export function ReviewSurface({
               await run(() => onResolve(note, resolved));
             }}
           />
+          </div>
         </aside>
       ) : (
         <Button variant="secondary" size="icon" aria-label="Open Comments" onClick={() => setPanelOpen(true)}>

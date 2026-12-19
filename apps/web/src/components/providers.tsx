@@ -6,6 +6,7 @@ import {
   QueryClientProvider,
   useQuery,
 } from "@tanstack/react-query";
+import { NuqsAdapter } from "nuqs/adapters/next/app";
 import { Toaster } from "@repo/ui";
 import {
   api,
@@ -109,7 +110,8 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <WorkspaceSessionProvider>
-        {children}
+        {/* URL state for the pages that keep it there; its router hook needs a boundary. */}
+        <NuqsAdapter>{children}</NuqsAdapter>
         <Toaster
           position="bottom-right"
           offset={{ bottom: 24, right: 24 }}

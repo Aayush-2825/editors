@@ -399,7 +399,11 @@ export interface OpenReviewRequest {
 
 export interface VideoVersionDetailResponse {
   asset: VideoAssetRow & { _perm: Perm };
-  version: VideoVersionRow & { _perm: Perm };
+  version: VideoVersionRow & {
+    _perm: Perm;
+    reviewStatus?: string;
+    uploadedBy?: { name: string; role: string | null } | null;
+  };
   versions: VideoVersionRow[];
   posterUrl: string | null;
   comments: VideoCommentRow[];

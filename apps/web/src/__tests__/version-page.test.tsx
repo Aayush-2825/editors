@@ -1,0 +1,262 @@
+import * as React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { NuqsTestingAdapter } from "nuqs/adapters/testing";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { VersionPage } from "@/components/review/version-page";
+import { ApiClientError, type VideoVersionDetailResponse } from "@/lib/api-client";
+import { renderWithTooltips } from "./render";
+
+const mocks = vi.hoisted(() => ({
+  getCurrentWorkspace: vi.fn(),
+  getVideoVersionDetail: vi.fn(),
+  archiveVideoAsset: vi.fn(),
+  createVideoComment: vi.fn(),
+  push: vi.fn(),
+  replace: vi.fn(),
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
+
+vi.mock("hls.js", () => ({ default: { isSupported: () => false } }));
+vi.mock("@repo/ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@repo/ui")>()),
+  toast: mocks.toast,
+}));
+vi.mock("@/lib/api-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api-client")>();
+  const { push, replace, toast, ...api } = mocks;
+  return { ...actual, api: { ...actual.api, ...api } };
+});
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
+  usePathname: () => "/",
+}));
+vi.mock("@/components/studio/app-studio-frame", () => ({
+  AppStudioFrame: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}));
+
+type FrameCallback = (now: number, metadata: { mediaTime: number }) => void;
+let frameCallbacks: FrameCallback[] = [];
+const present = (mediaTime: number) =>
+  act(() => {
+    const pending = frameCallbacks;
+    frameCallbacks = [];
+    pending.forEach((callback) => callback(0, { mediaTime }));
+  });
+
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  Object.assign(HTMLVideoElement.prototype, {
+    requestVideoFrameCallback: (callback: FrameCallback) => frameCallbacks.push(callback),
+    cancelVideoFrameCallback: () => {},
+  });
+  HTMLMediaElement.prototype.pause = () => {};
+});
+afterEach(() => {
+  cleanup();
+  frameCallbacks = [];
+});
+
+const versionRow = (id: string, versionNumber: number) => ({
+  id,
+  assetId: "d1",
+  versionNumber,
+  fileSizeBytes: 52_428_800,
+  durationMs: 41_708,
+  fps: 24,
+  fpsNum: 24000,
+  fpsDen: 1001,
+  durationFrames: 1000,
+  width: 1920,
+  height: 1080,
+  transcodeStatus: "ready" as const,
+  transcodeError: null,
+  reviewStatus: "in_preparation" as const,
+  isClientVisible: false,
+  createdById: "u1",
+  createdAt: "2026-12-01T00:00:00Z",
+});
+
+const detail = (archive: { actions: string[]; denied?: Record<string, string> } = { actions: ["view", "archive"] }) =>
+  ({
+    asset: {
+      id: "d1",
+      projectId: "p1",
+      title: "Launch teaser",
+      _perm: { ...archive, rowVersion: 7 },
+    },
+    version: {
+      ...versionRow("v2", 2),
+      uploadedBy: { name: "Priya", role: "editor" },
+      _perm: { actions: ["view", "comment", "comment_client"] },
+    },
+    versions: [versionRow("v2", 2), versionRow("v1", 1)],
+    posterUrl: null,
+    comments: [
+      {
+        id: "c1",
+        versionId: "v2",
+        parentId: null,
+        authorDisplayName: "Priya",
+        timestampMs: null,
+        frameNumber: 240,
+        body: "Trim this",
+        visibility: "internal",
+        resolvedAt: null,
+        createdAt: "2026-12-01T00:00:00Z",
+        _perm: { actions: ["view", "resolve"] },
+      },
+    ],
+    annotations: [],
+    openRequest: null,
+  }) as unknown as VideoVersionDetailResponse;
+
+const urls: URLSearchParams[] = [];
+function open(searchParams = "") {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  renderWithTooltips(
+    <QueryClientProvider client={client}>
+      <NuqsTestingAdapter
+        searchParams={searchParams}
+        hasMemory
+        onUrlUpdate={(event) => urls.push(event.searchParams)}
+      >
+        <VersionPage projectId="p1" versionId="v2" />
+      </NuqsTestingAdapter>
+    </QueryClientProvider>,
+  );
+}
+const ready = () => screen.findByRole("heading", { name: "Launch teaser" });
+const video = () => document.querySelector("video")!;
+const tab = (name: string) => fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0 });
+const press = async (name: string) => {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name }));
+  });
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  urls.length = 0;
+  mocks.getCurrentWorkspace.mockResolvedValue({
+    workspace: { name: "Studio", status: "active" },
+    actor: { userId: "u1", role: "project_manager", name: "Maya", email: "m@x.test" },
+  });
+  mocks.getVideoVersionDetail.mockResolvedValue(detail());
+  mocks.archiveVideoAsset.mockResolvedValue({ asset: {} });
+});
+
+describe("version page tabs", () => {
+  it("has Comments, Details and Versions, with no drawing, deciding or coming soon", async () => {
+    open();
+    await ready();
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Comments", "Details", "Versions"]);
+    expect(screen.getByText("Trim this")).toBeDefined();
+    expect(screen.queryByRole("button", { name: /draw|sketch|annotate|approve|request changes/i })).toBeNull();
+    expect(screen.queryByText(/coming soon/i)).toBeNull();
+  });
+
+  it("shows the exact rate and the rest of the file's details", async () => {
+    open("?tab=details");
+    await ready();
+    for (const text of ["23.976 fps", "1920 × 1080", "00:00:41:16", "50.0 MB", "Priya (Editor)", "In preparation"]) {
+      expect(screen.getByText(text), text).toBeDefined();
+    }
+  });
+
+  it("lists the versions and opens one", async () => {
+    open();
+    await ready();
+    tab("Versions");
+    await press("Open version 1");
+    expect(mocks.push).toHaveBeenCalledWith("/projects/p1/videos/v1");
+    await waitFor(() => expect(urls.at(-1)?.get("tab")).toBe("versions"));
+  });
+});
+
+describe("the address", () => {
+  it("opens on the frame and note it names", async () => {
+    open("?f=100&c=c1");
+    await ready();
+    present(0);
+    expect(Math.floor(video().currentTime * (24000 / 1001))).toBe(100);
+    expect(document.querySelector('[data-note="c1"]')!.getAttribute("aria-current")).toBe("true");
+  });
+
+  it("records the note and frame that were opened", async () => {
+    open();
+    await ready();
+    present(0);
+    fireEvent.click(screen.getByRole("button", { name: "Open team comment by Priya at 00:00:10:00" }));
+    await waitFor(() => expect([urls.at(-1)?.get("f"), urls.at(-1)?.get("c")]).toEqual(["240", "c1"]));
+  });
+});
+
+describe("archive", () => {
+  it("takes two presses and sends the row version", async () => {
+    open();
+    await ready();
+    await press("Archive");
+    expect(mocks.archiveVideoAsset).not.toHaveBeenCalled();
+    await press("Confirm archive");
+    expect(mocks.archiveVideoAsset).toHaveBeenCalledWith("d1", 7);
+    await waitFor(() => expect(mocks.getVideoVersionDetail).toHaveBeenCalledTimes(2));
+  });
+
+  it("is cancelled by Escape and by leaving the button", async () => {
+    open();
+    await ready();
+    for (const cancel of [
+      (b: HTMLElement) => fireEvent.keyDown(b, { key: "Escape" }),
+      (b: HTMLElement) => fireEvent.blur(b),
+    ]) {
+      await press("Archive");
+      cancel(screen.getByRole("button", { name: "Confirm archive" }));
+      expect(screen.getByRole("button", { name: "Archive" })).toBeDefined();
+    }
+    expect(mocks.archiveVideoAsset).not.toHaveBeenCalled();
+  });
+
+  it("refetches and says so when someone else changed it", async () => {
+    mocks.archiveVideoAsset.mockRejectedValue(new ApiClientError(409, "STALE_RESOURCE", "server words"));
+    open();
+    await ready();
+    await press("Archive");
+    await press("Confirm archive");
+    expect(mocks.toast.error).toHaveBeenCalledWith("Someone else changed this. Showing the latest.");
+    await waitFor(() => expect(mocks.getVideoVersionDetail).toHaveBeenCalledTimes(2));
+  });
+
+  it("is not offered to a role that may never archive", async () => {
+    mocks.getVideoVersionDetail.mockResolvedValue(detail({ actions: ["view"] }));
+    open();
+    await ready();
+    expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+  });
+});
+
+describe("loading and refusal", () => {
+  it("sends a client to the portal", async () => {
+    mocks.getVideoVersionDetail.mockResolvedValue({ deliverable: {}, version: {} });
+    open();
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/portal/videos/v2"));
+  });
+
+  it("shows fixed copy, never the server's", async () => {
+    mocks.getVideoVersionDetail.mockRejectedValue(new ApiClientError(500, "INTERNAL", "db exploded"));
+    open();
+    expect(await screen.findByRole("alert")).toBeDefined();
+    expect(screen.queryByText(/db exploded/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
+  });
+
+  it("says a missing or hidden video is not available", async () => {
+    mocks.getVideoVersionDetail.mockRejectedValue(new ApiClientError(404, "VERSION_NOT_FOUND", "nope"));
+    open();
+    expect(await screen.findByText("This video is not available to you.")).toBeDefined();
+  });
+});

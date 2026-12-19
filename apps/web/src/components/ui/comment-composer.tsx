@@ -35,6 +35,8 @@ export interface CommentComposerProps {
   onFocus?: () => void;
   disabledReason?: string;
   textareaRef?: React.Ref<HTMLTextAreaElement>;
+  initialAudience?: CommentAudienceChoice;
+  onAudienceChange?: (audience: CommentAudienceChoice) => void;
 }
 
 const AUDIENCES = [
@@ -52,11 +54,13 @@ export function CommentComposer({
   onFocus,
   disabledReason,
   textareaRef,
+  initialAudience = "internal",
+  onAudienceChange,
 }: CommentComposerProps) {
   const [body, setBody] = React.useState("");
   const [pinned, setPinned] = React.useState(true);
   const [frozen, setFrozen] = React.useState<number | null>(null);
-  const [audience, setAudience] = React.useState<CommentAudienceChoice>("internal");
+  const [audience, setAudience] = React.useState<CommentAudienceChoice>(initialAudience);
   const [busy, setBusy] = React.useState(false);
   const shown = frozen ?? frame;
   const toClient = canChooseAudience && !replyTo && audience === "client";
@@ -101,7 +105,15 @@ export function CommentComposer({
           </Button>
         )}
         {canChooseAudience && !replyTo ? (
-          <SegmentedControl aria-label="Who can see this note" options={AUDIENCES} value={audience} onChange={setAudience} />
+          <SegmentedControl
+            aria-label="Who can see this note"
+            options={AUDIENCES}
+            value={audience}
+            onChange={(next) => {
+              setAudience(next);
+              onAudienceChange?.(next);
+            }}
+          />
         ) : null}
       </div>
       <textarea

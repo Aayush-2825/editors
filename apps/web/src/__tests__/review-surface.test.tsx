@@ -242,3 +242,21 @@ describe("the review surface", () => {
     expect(screen.queryByText("Trim this")).toBeNull();
   });
 });
+
+describe("the chosen audience", () => {
+  const chosen = () => screen.getByRole("radio", { name: "Client can see" }).getAttribute("aria-checked");
+
+  it("survives a version switch and resets for another deliverable", () => {
+    mount({ deliverableId: "keep" });
+    fireEvent.click(screen.getByRole("radio", { name: "Client can see" }));
+    cleanup();
+    mount({ deliverableId: "keep", version: { ...props().version, id: "v2" } });
+    expect(chosen()).toBe("true");
+    cleanup();
+    mount({ deliverableId: "other" });
+    expect(chosen()).toBe("false");
+    cleanup();
+    mount({ deliverableId: "keep" });
+    expect(chosen()).toBe("false");
+  });
+});
