@@ -52,6 +52,7 @@ import type {
   WorkspaceRole,
   WorkspaceStatus,
   WorkspaceSummary,
+  DuplicateSuggestion,
 } from "@repo/shared";
 import { getApiBaseUrl } from "./auth-client";
 export { getApiBaseUrl };
@@ -66,6 +67,8 @@ export interface UploadSession {
   partSizeBytes: number;
   totalParts: number;
   expiresAt: string;
+  /** An existing cut this looks like, for a new deliverable. */
+  duplicateSuggestion?: DuplicateSuggestion | null;
 }
 
 export class ApiClientError extends Error {

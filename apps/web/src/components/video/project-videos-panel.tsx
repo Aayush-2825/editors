@@ -50,7 +50,9 @@ import {
   type ProjectFolderRow,
   type VideoAssetRow,
 } from "@/lib/api-client";
-import { uploadFile } from "@/lib/video-upload";
+import { DuplicateDialog, type PendingDuplicate } from "@/components/video/duplicate-dialog";
+import { errorCopy } from "@/lib/reason-copy";
+import { uploadFile, type DuplicateChoice } from "@/lib/video-upload";
 
 export interface ProjectVideosPanelProps {
   projectId: string;
@@ -337,6 +339,9 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
 
   const [uploadKind, setUploadKind] = React.useState<"edit" | "file">("edit");
 
+  /** The question about the file being uploaded; files wait their turn behind it. */
+  const [duplicate, setDuplicate] = React.useState<PendingDuplicate | null>(null);
+
   const handleFilesUpload = async (incomingFiles: File[]) => {
     const versionTarget = targetAssetForVersion;
     if (uploading || incomingFiles.length === 0) return;
@@ -370,8 +375,18 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
             versionTarget?.folderName ??
             (activeFolder === "all" || activeFolder === "unfiled" ? null : activeFolder);
 
-          await uploadFile({
+          const result = await uploadFile({
             file,
+            onDuplicate: (suggestion) =>
+              new Promise<DuplicateChoice>((resolve) =>
+                setDuplicate({
+                  suggestion,
+                  choose: (choice) => {
+                    setDuplicate(null);
+                    resolve(choice);
+                  },
+                }),
+              ),
             onProgress: setUploadProgress,
             target: versionTarget
               ? { intent: "new_version", projectId, targetDeliverableId: versionTarget.id }
@@ -384,15 +399,9 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
                     folderName,
                   },
           });
-          successCount += 1;
+          if (result) successCount += 1;
         } catch (err) {
-          toast.error(
-            err instanceof ApiClientError
-              ? `${file.name}: ${err.message}`
-              : err instanceof Error
-                ? `${file.name}: ${err.message}`
-                : `${file.name}: Upload failed.`,
-          );
+          toast.error(`${file.name}: ${errorCopy(err)}`);
         }
       }
 
@@ -534,6 +543,8 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
           ) : null}
         </div>
       </div>
+
+      <DuplicateDialog pending={duplicate} />
 
       <input
         ref={fileInputRef}
