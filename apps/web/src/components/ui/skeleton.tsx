@@ -52,3 +52,16 @@ export function SkeletonRows({
     </div>
   );
 }
+
+/** The review page while it loads: stage, transport, then the side panel. */
+export function PlayerSkeleton() {
+  return (
+    <div className="flex flex-col gap-4 lg:flex-row" role="status" aria-label="Loading video">
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <Skeleton className="aspect-video w-full" />
+        <Skeleton className="h-row w-full" />
+      </div>
+      <Skeleton className="h-72 w-full lg:w-88" />
+    </div>
+  );
+}
