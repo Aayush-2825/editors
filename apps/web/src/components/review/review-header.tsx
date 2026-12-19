@@ -28,7 +28,7 @@ export function ReviewHeader({
   children,
 }: ReviewHeaderProps) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex min-h-(--review-action-h) flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-h1 tracking-heading text-fg-strong">{title}</h1>
         <VersionStack versions={versions} currentId={currentId} onSelect={onSelectVersion} />

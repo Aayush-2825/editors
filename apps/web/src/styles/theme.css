@@ -82,6 +82,14 @@
   --panel-w-min: 340px;
   --panel-w-max: 420px;
 
+  /* 6.4 What shares the screen with the player, so the stage can leave room */
+  /* The version and action row. */
+  --review-action-h: 32px;
+  /* The transport well around its row of controls: padding, timeline, gap. */
+  --review-transport-chrome: 62px;
+  /* Back link and the space between rows, above and below the stage. */
+  --review-gutters: 68px;
+
   /* 2.6 Motion */
   --dur-hover: 120ms;
   --dur-panel: 200ms;
@@ -326,6 +334,26 @@
   line-height: 16px;
   font-weight: 500;
   letter-spacing: 0;
+}
+
+/*
+ * The player stage (6.4). Stacked, it stays small enough to watch while writing
+ * a comment. Beside the comments, it is 16:9 until that would push the controls
+ * below the fold; very short windows scroll instead.
+ */
+@utility review-stage {
+  width: 100%;
+  height: min(56.25vw, 45dvh);
+
+  @media (min-width: 1024px) {
+    height: auto;
+    aspect-ratio: 16 / 9;
+    min-height: 240px;
+    max-height: calc(
+      100dvh - var(--topbar-h) - var(--review-transport-chrome) - var(--control-h) - var(--review-action-h) -
+        var(--review-gutters)
+    );
+  }
 }
 
 .text-stat {

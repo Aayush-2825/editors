@@ -182,7 +182,7 @@ export function ReviewSurface({
         ) : (
           <div
             role="status"
-            className="flex aspect-video w-full items-center justify-center rounded-well bg-media-stage text-body text-fg-secondary"
+            className="review-stage flex items-center justify-center rounded-well bg-media-stage text-body text-fg-secondary"
           >
             {version.transcodeStatus === "failed"
               ? "This preview could not be processed."

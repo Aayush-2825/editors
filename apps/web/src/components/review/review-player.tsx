@@ -15,8 +15,8 @@ const setSource = (video: HTMLVideoElement, src: string) => {
 
 /**
  * The stage: the preview, letterboxed on `--media-stage`, short enough that the
- * controls stay on screen (DESIGN_SYSTEM 6.4). No poster: the first presented
- * frame calibrates the clock.
+ * controls stay on screen (`review-stage` in theme.css). No poster: the first
+ * presented frame calibrates the clock.
  */
 export function ReviewPlayer({ src, onVideo, onToggle }: ReviewPlayerProps) {
   const [video, setVideo] = React.useState<HTMLVideoElement | null>(null);
@@ -51,8 +51,7 @@ export function ReviewPlayer({ src, onVideo, onToggle }: ReviewPlayerProps) {
         preload="auto"
         playsInline
         onClick={onToggle}
-        style={{ maxHeight: "calc(100dvh - 204px)" }}
-        className="aspect-video w-full object-contain"
+        className="review-stage object-contain"
       />
     </div>
   );

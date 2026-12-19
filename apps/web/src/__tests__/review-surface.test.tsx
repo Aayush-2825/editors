@@ -1,4 +1,6 @@
 import * as React from "react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ReviewSurface, type ReviewSurfaceProps } from "@/components/review/review-surface";
@@ -209,6 +211,31 @@ describe("timeline markers", () => {
     fireEvent.click(marker("Open team comment by Priya at 00:00:14:08"));
     expect(seeked()).toBe(358);
     expect(document.querySelector('[data-note="c1"]')!.getAttribute("aria-current")).toBe("true");
+  });
+});
+
+describe("the stage", () => {
+  // jsdom lays nothing out: the heights themselves are on the PR's manual checklist.
+  it("is capped by the review-stage rule, ready or processing", () => {
+    mount();
+    expect(video().classList).toContain("review-stage");
+    expect(video().classList).toContain("object-contain");
+    expect(video().getAttribute("style")).toBeNull();
+
+    cleanup();
+    mount({ version: { id: "v1", fpsNum: null, fpsDen: null, durationFrames: null, transcodeStatus: "processing" } });
+    expect(screen.getByRole("status").classList).toContain("review-stage");
+  });
+
+  it("takes its cap from the chrome variables in theme.css", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/styles/theme.css"), "utf8");
+    const rule = css.slice(css.indexOf("@utility review-stage"));
+    for (const name of ["--topbar-h", "--review-transport-chrome", "--control-h", "--review-action-h", "--review-gutters"]) {
+      expect(css).toContain(`${name}:`);
+      expect(rule).toContain(`var(${name})`);
+    }
+    expect(rule).toContain("min(56.25vw, 45dvh)");
+    expect(rule).toContain("min-height: 240px");
   });
 });
 
