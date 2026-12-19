@@ -25,8 +25,9 @@ import {
   toast,
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
-import { api, ApiClientError, type WorkspaceCurrentResponse, type WorkspaceProjectRow, type Perm } from "@/lib/api-client";
+import { api, type WorkspaceCurrentResponse, type WorkspaceProjectRow, type Perm } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
+import { errorCopy } from "@/lib/reason-copy";
 
 type ScriptRow = Awaited<ReturnType<typeof api.listScripts>>["scripts"][number];
 type FilterTab = "all" | "workspace" | "project" | "restricted" | "approved";
@@ -74,7 +75,7 @@ export default function ScriptsPage() {
         setProjects(projRes.projects);
       } catch (err) {
         if (active) {
-          toast.error(err instanceof ApiClientError ? err.message : "Could not load scripts.");
+          toast.error(errorCopy(err, "Could not load scripts."));
         }
       } finally {
         if (active) setLoading(false);
@@ -103,7 +104,7 @@ export default function ScriptsPage() {
       await loadAll();
       toast.success("Script created.");
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Could not create script.");
+      toast.error(errorCopy(err, "Could not create script."));
     } finally {
       setCreating(false);
     }

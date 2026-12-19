@@ -41,6 +41,7 @@ import { authErrorMessage } from "@/lib/auth-errors";
 import { api, DEFAULT_AUTH_METHODS } from "@/lib/api-client";
 import { buildWorkspaceOrigin, resolveHostContext } from "@/lib/tenant";
 import { googleBrand } from "@/lib/design-tokens";
+import { errorCopy } from "@/lib/reason-copy";
 
 type AuthMethodTab = "password" | "email-otp" | "magic-link";
 type SocialProvider = "google" | "github";
@@ -286,7 +287,7 @@ export function SignInForm({
       await navigateAfterAuth();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Network error while signing in.",
+        errorCopy(err, "Network error while signing in."),
       );
     } finally {
       setPending(false);
@@ -319,7 +320,7 @@ export function SignInForm({
       toast.success("6-digit sign-in code sent to your inbox.");
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Unable to send OTP code.",
+        errorCopy(err, "Unable to send OTP code."),
       );
     } finally {
       setPending(false);
@@ -355,7 +356,7 @@ export function SignInForm({
       await navigateAfterAuth();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Unable to verify email code.",
+        errorCopy(err, "Unable to verify email code."),
       );
     } finally {
       setPending(false);
@@ -407,7 +408,7 @@ export function SignInForm({
       toast.success("Sign-in link sent.");
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Unable to send magic link.",
+        errorCopy(err, "Unable to send magic link."),
       );
     } finally {
       setPending(false);
@@ -442,9 +443,7 @@ export function SignInForm({
       }
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : `Unable to continue with ${provider}.`,
+        errorCopy(err, `Unable to continue with ${provider}.`),
       );
       setSocialPending(null);
     }
@@ -480,7 +479,7 @@ export function SignInForm({
       await navigateAfterAuth();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Two-factor verification failed.",
+        errorCopy(err, "Two-factor verification failed."),
       );
     } finally {
       setPending(false);

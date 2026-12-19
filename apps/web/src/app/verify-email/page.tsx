@@ -26,8 +26,9 @@ import {
 } from "@repo/ui";
 import { AuthFrame } from "@/components/auth/auth-frame";
 import { authClient } from "@/lib/auth-client";
-import { formatAuthLinkError } from "@/lib/auth-errors";
+import { formatAuthLinkError, authErrorMessage } from "@/lib/auth-errors";
 import { resolveHostContext } from "@/lib/tenant";
+import { errorCopy } from "@/lib/reason-copy";
 
 type VerifyStatus =
   | "checking"
@@ -125,8 +126,7 @@ function VerifyEmailContent() {
             setErrorMsg(
               code
                 ? formatAuthLinkError(code, "verification")
-                : (res.error.message ??
-                    "This verification link is invalid or expired."),
+                : "This verification link is invalid or expired.",
             );
             return;
           }
@@ -141,7 +141,7 @@ function VerifyEmailContent() {
           if (!active) return;
           setStatus("error");
           setErrorMsg(
-            err instanceof Error ? err.message : "Could not verify email.",
+            errorCopy(err, "Could not verify email."),
           );
         });
 
@@ -192,7 +192,7 @@ function VerifyEmailContent() {
         callbackURL,
       });
       if (res.error) {
-        setErrorMsg(res.error.message ?? "Could not send verification email.");
+        setErrorMsg(authErrorMessage(res.error, "Could not send verification email."));
         return;
       }
       setEmail(normalized);
@@ -201,7 +201,7 @@ function VerifyEmailContent() {
       toast.success("Verification email sent.");
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Failed to send verification email.",
+        errorCopy(err, "Failed to send verification email."),
       );
     } finally {
       setSending(false);

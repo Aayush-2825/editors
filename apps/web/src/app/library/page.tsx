@@ -22,8 +22,9 @@ import {
   toast,
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
-import { api, ApiClientError, type Perm } from "@/lib/api-client";
+import { api, type Perm } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
+import { errorCopy } from "@/lib/reason-copy";
 
 type ResourceRow = Awaited<
   ReturnType<typeof api.listLibraryResources>
@@ -68,7 +69,7 @@ export default function LibraryPage() {
         if (active) setPerm(res._perm);
       } catch (err) {
         if (active) {
-          toast.error(err instanceof ApiClientError ? err.message : "Could not load library.");
+          toast.error(errorCopy(err, "Could not load library."));
         }
       } finally {
         if (active) setLoading(false);
@@ -99,7 +100,7 @@ export default function LibraryPage() {
       await loadResources();
       toast.success("Resource added to library.");
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Failed to add resource.");
+      toast.error(errorCopy(err, "Failed to add resource."));
     }
   };
 
@@ -108,7 +109,7 @@ export default function LibraryPage() {
       await api.deleteLibraryResource(id);
       await loadResources();
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Delete failed.");
+      toast.error(errorCopy(err, "Delete failed."));
     }
   };
 

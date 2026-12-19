@@ -24,7 +24,8 @@ import {
   toast,
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
-import { api, ApiClientError } from "@/lib/api-client";
+import { api } from "@/lib/api-client";
+import { errorCopy } from "@/lib/reason-copy";
 
 type BillingData = Awaited<ReturnType<typeof api.getWorkspaceBilling>>;
 
@@ -49,9 +50,7 @@ export default function BillingPage() {
       } catch (err) {
         if (active) {
           setErrorMsg(
-            err instanceof ApiClientError
-              ? err.message
-              : "Agency owner access required for billing.",
+            errorCopy(err, "Agency owner access required for billing."),
           );
         }
       } finally {
@@ -79,7 +78,7 @@ export default function BillingPage() {
         window.open(res.checkoutUrl, "_blank", "noopener,noreferrer");
       }
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Could not create invoice.");
+      toast.error(errorCopy(err, "Could not create invoice."));
     } finally {
       setBusy(false);
     }
@@ -109,7 +108,7 @@ export default function BillingPage() {
       }
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not purchase storage.",
+        errorCopy(err, "Could not purchase storage."),
       );
     } finally {
       setBusy(false);
@@ -123,7 +122,7 @@ export default function BillingPage() {
       await loadBilling();
       toast.success("Billing status refreshed.");
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Could not refresh billing.");
+      toast.error(errorCopy(err, "Could not refresh billing."));
     } finally {
       setBusy(false);
     }

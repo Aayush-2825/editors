@@ -2,12 +2,11 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Puck, Render, type Config, type Data } from "@puckeditor/core";
+import { Puck, type Config, type Data } from "@puckeditor/core";
 import "@puckeditor/core/puck.css";
 import {
   DownloadIcon,
   FilmIcon,
-  LayoutGridIcon,
   SlidersHorizontalIcon,
   WalletIcon,
 } from "lucide-react";
@@ -33,12 +32,12 @@ import {
 } from "@repo/ui";
 import {
   api,
-  ApiClientError,
   type PayoutSummaryResponse,
   type WorkloadResponse,
   type WorkspaceProjectRow,
   type WorkspaceTaskRow,
 } from "@/lib/api-client";
+import { errorCopy } from "@/lib/reason-copy";
 
 type WidgetProps = { title?: string };
 type DashboardPuckProps = {
@@ -73,6 +72,7 @@ export function StudioPuckDashboard({
   auditLogs = [],
 }: StudioPuckDashboardProps) {
   const [myProjectsOnly, setMyProjectsOnly] = React.useState(false);
+  // Home has no way into the Puck editor since B2.1; B8b deletes it.
   const [customizing, setCustomizing] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [savingLayout, setSavingLayout] = React.useState(false);
@@ -127,9 +127,7 @@ export function StudioPuckDashboard({
       .catch((err) => {
         if (active) {
           toast.error(
-            err instanceof ApiClientError
-              ? err.message
-              : "Could not load studio dashboard.",
+            errorCopy(err, "Could not load studio dashboard."),
           );
         }
       })
@@ -561,9 +559,7 @@ export function StudioPuckDashboard({
       toast.success("Dashboard layout saved.");
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not save dashboard layout.",
+        errorCopy(err, "Could not save dashboard layout."),
       );
     } finally {
       setSavingLayout(false);
@@ -606,17 +602,6 @@ export function StudioPuckDashboard({
           <div />
         )}
 
-        <Button
-          type="button"
-          size="icon-sm"
-          variant={customizing ? "secondary" : "outline"}
-          disabled={savingLayout}
-          title={customizing ? "Exit Editor" : "Customize Dashboard"}
-          aria-label={customizing ? "Exit Editor" : "Customize Dashboard"}
-          onClick={() => setCustomizing((prev) => !prev)}
-        >
-          <LayoutGridIcon className="size-3.5" />
-        </Button>
       </div>
 
       {customizing ? (
@@ -794,17 +779,6 @@ export function StudioPuckDashboard({
             </div>
           </div>
 
-          {/* Row 3: Upload cadence (small) */}
-          <HatchedBarChart
-            title="Upload cadence (14 days)"
-            pillLabel={`${(workload?.uploadCadence ?? []).reduce((a, b) => a + b.count, 0)} uploads`}
-            emptyText="No uploads in the last 14 days."
-            items={(workload?.uploadCadence ?? []).slice(-6).map((d) => ({
-              label: d.date.slice(5),
-              value: d.count,
-              tone: d.count > 0 ? ("amber" as const) : ("muted" as const),
-            }))}
-          />
         </div>
       ) : role === "agency_owner" || role === "project_manager" ? (
         (() => {
@@ -941,8 +915,8 @@ export function StudioPuckDashboard({
                 </div>
               </div>
 
-              {/* Row 3: Storage | Activity | Upload cadence */}
-              <div className="grid gap-4 md:grid-cols-3">
+              {/* Row 3: Storage | Activity */}
+              <div className="grid gap-4 md:grid-cols-2">
                 <section className="flex min-w-0 flex-col justify-between rounded-2xl border border-border bg-surface p-card">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <h3 className="text-sm font-medium text-foreground">
@@ -977,26 +951,11 @@ export function StudioPuckDashboard({
                     ),
                   }))}
                 />
-
-                <HatchedBarChart
-                  title="Upload cadence"
-                  pillLabel={`${(workload?.uploadCadence ?? []).reduce((a, b) => a + b.count, 0)} uploads`}
-                  emptyText="No uploads in the last 14 days."
-                  items={(workload?.uploadCadence ?? []).slice(-6).map((d) => ({
-                    label: d.date.slice(5),
-                    value: d.count,
-                    tone: d.count > 0 ? ("amber" as const) : ("muted" as const),
-                  }))}
-                />
               </div>
             </div>
           );
         })()
-      ) : (
-        <div className="space-y-4">
-          <Render config={config} data={layout as unknown as Data} />
-        </div>
-      )}
+      ) : null}
     </div>
   );
 }

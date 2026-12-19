@@ -150,8 +150,7 @@ export function ChatRealtimeProvider({
     };
     const handleConnectError = (error: Error) => {
       setConnectionState("offline");
-      const code = error.message || "connection failed";
-      if (code === "FORBIDDEN") {
+      if (error.message === "FORBIDDEN") {
         forbidden = true;
         if (disconnectedTimer) {
           clearTimeout(disconnectedTimer);
@@ -160,7 +159,7 @@ export function ChatRealtimeProvider({
         setConnectionError("You no longer have access to live chat in this workspace.");
         return;
       }
-      setConnectionError(`Live chat connection failed (${code}). Check access and reconnect.`);
+      setConnectionError("Live chat connection failed. Check access and reconnect.");
     };
     const handleChatError = (payload?: { code?: string; reason?: string }) => {
       const code = payload?.code ?? "UNKNOWN";

@@ -18,6 +18,8 @@ import {
 } from "@repo/ui";
 import { AuthFrame } from "@/components/auth/auth-frame";
 import { authClient } from "@/lib/auth-client";
+import { errorCopy } from "@/lib/reason-copy";
+import { authErrorMessage } from "@/lib/auth-errors";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = React.useState("");
@@ -38,7 +40,7 @@ export default function ForgotPasswordPage() {
       });
 
       if (res.error) {
-        setErrorMsg(res.error.message ?? "Could not send password reset email.");
+        setErrorMsg(authErrorMessage(res.error, "Could not send password reset email."));
         return;
       }
 
@@ -46,7 +48,7 @@ export default function ForgotPasswordPage() {
       toast.success("Password reset email sent.");
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Failed to request password reset.",
+        errorCopy(err, "Failed to request password reset."),
       );
     } finally {
       setPending(false);

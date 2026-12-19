@@ -18,11 +18,11 @@ import {
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import {
   api,
-  ApiClientError,
   type PayoutSummaryResponse,
   type Perm,
   type WorkspaceCurrentResponse,
 } from "@/lib/api-client";
+import { errorCopy } from "@/lib/reason-copy";
 
 function formatCents(cents: number, currency = "USD"): string {
   return new Intl.NumberFormat("en-US", {
@@ -78,9 +78,7 @@ export function PayoutsWorkspaceClient() {
       }
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not load payouts.",
+        errorCopy(err, "Could not load payouts."),
       );
     } finally {
       setLoading(false);
@@ -102,9 +100,7 @@ export function PayoutsWorkspaceClient() {
       .catch((err) => {
         if (active) {
           toast.error(
-            err instanceof ApiClientError
-              ? err.message
-              : "Could not load payouts.",
+            errorCopy(err, "Could not load payouts."),
           );
         }
       })
@@ -142,9 +138,7 @@ export function PayoutsWorkspaceClient() {
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not update payout settings.",
+        errorCopy(err, "Could not update payout settings."),
       );
     }
   };
@@ -169,9 +163,7 @@ export function PayoutsWorkspaceClient() {
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not submit payout request.",
+        errorCopy(err, "Could not submit payout request."),
       );
     } finally {
       setSubmittingReq(false);
@@ -205,7 +197,7 @@ export function PayoutsWorkspaceClient() {
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not send tip.",
+        errorCopy(err, "Could not send tip."),
       );
     } finally {
       setSendingTip(false);
@@ -230,7 +222,7 @@ export function PayoutsWorkspaceClient() {
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError ? err.message : "Could not update rate.",
+        errorCopy(err, "Could not update rate."),
       );
     } finally {
       setSavingRate(false);
@@ -257,9 +249,7 @@ export function PayoutsWorkspaceClient() {
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not update payout request.",
+        errorCopy(err, "Could not update payout request."),
       );
     }
   };

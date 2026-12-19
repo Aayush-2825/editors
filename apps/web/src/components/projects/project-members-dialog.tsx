@@ -16,9 +16,9 @@ import {
 } from "@repo/ui";
 import {
   api,
-  ApiClientError,
   type ProjectMemberRow,
 } from "@/lib/api-client";
+import { errorCopy } from "@/lib/reason-copy";
 
 export interface ProjectMembersDialogProps {
   projectId: string;
@@ -43,9 +43,7 @@ export function ProjectMembersDialog({
       setMembers(res.members);
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not load project members.",
+        errorCopy(err, "Could not load project members."),
       );
     } finally {
       setLoading(false);
@@ -63,9 +61,7 @@ export function ProjectMembersDialog({
       .catch((err) => {
         if (active) {
           toast.error(
-            err instanceof ApiClientError
-              ? err.message
-              : "Could not load project members.",
+            errorCopy(err, "Could not load project members."),
           );
         }
       })
@@ -92,9 +88,7 @@ export function ProjectMembersDialog({
       await loadMembers();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not update project access.",
+        errorCopy(err, "Could not update project access."),
       );
     }
   };
@@ -113,9 +107,7 @@ export function ProjectMembersDialog({
       await loadMembers();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not update project assignment.",
+        errorCopy(err, "Could not update project assignment."),
       );
     }
   };

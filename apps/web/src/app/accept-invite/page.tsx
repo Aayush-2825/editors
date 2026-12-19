@@ -36,6 +36,7 @@ import { api, ApiClientError, type PublicInvitationDetail } from "@/lib/api-clie
 import { authClient, hasActiveSession } from "@/lib/auth-client";
 import { authErrorMessage, invitationErrorMessage } from "@/lib/auth-errors";
 import { buildWorkspaceOrigin, resolveHostContext } from "@/lib/tenant";
+import { errorCopy, CopyError } from "@/lib/reason-copy";
 
 interface JoinedWorkspace {
   workspaceSlug: string;
@@ -112,9 +113,7 @@ function AcceptInviteContent() {
         setErrorMsg(
           gone
             ? "This invitation link is no longer valid. Ask your studio to resend the invitation."
-            : inviteRes.reason instanceof Error
-              ? inviteRes.reason.message
-              : "Could not load the invitation. Try again.",
+            : errorCopy(inviteRes.reason, "Could not load the invitation. Try again."),
         );
       }
 
@@ -170,7 +169,7 @@ function AcceptInviteContent() {
     } catch (err) {
       if (!(err instanceof ApiClientError)) throw err;
       const already = await findExistingMembership(err);
-      if (!already) throw new Error(invitationErrorMessage(err, err.message));
+      if (!already) throw new CopyError(invitationErrorMessage(err, errorCopy(err, "Could not accept invitation.")));
       toast.success(`You already joined ${already.workspaceName}.`);
       joined = already;
     }
@@ -245,7 +244,7 @@ function AcceptInviteContent() {
       }
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Could not accept invitation.",
+        errorCopy(err, "Could not accept invitation."),
       );
     } finally {
       setSubmitting(false);
@@ -268,7 +267,7 @@ function AcceptInviteContent() {
       toast.success("Verification email sent.");
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Could not send verification email.",
+        errorCopy(err, "Could not send verification email."),
       );
     } finally {
       setSubmitting(false);
@@ -283,9 +282,7 @@ function AcceptInviteContent() {
       await continueAfterAuth(invite.id);
     } catch (err) {
       setErrorMsg(
-        err instanceof ApiClientError || err instanceof Error
-          ? err.message
-          : "Could not accept invitation.",
+        errorCopy(err, "Could not accept invitation."),
       );
     } finally {
       setSubmitting(false);
@@ -334,7 +331,7 @@ function AcceptInviteContent() {
       setAwaitingVerification(true);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Failed to complete invitation.",
+        errorCopy(err, "Failed to complete invitation."),
       );
     } finally {
       setSubmitting(false);
@@ -369,7 +366,7 @@ function AcceptInviteContent() {
       await continueAfterAuth(invite.id);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Sign-in failed.",
+        errorCopy(err, "Sign-in failed."),
       );
     } finally {
       setSubmitting(false);
@@ -610,7 +607,7 @@ function AcceptInviteContent() {
                 setSignedInEmail(null);
               } catch (err) {
                 toast.error(
-                  err instanceof Error ? err.message : "Failed to sign out.",
+                  errorCopy(err, "Failed to sign out."),
                 );
               } finally {
                 setSubmitting(false);

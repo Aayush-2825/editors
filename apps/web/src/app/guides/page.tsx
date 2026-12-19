@@ -14,8 +14,9 @@ import {
   toast,
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
-import { api, ApiClientError, type Perm } from "@/lib/api-client";
+import { api, type Perm } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
+import { errorCopy } from "@/lib/reason-copy";
 
 type GuideRow = Awaited<ReturnType<typeof api.listStudioGuides>>["guides"][number];
 
@@ -58,7 +59,7 @@ export default function GuidesPage() {
         }
       } catch (err) {
         if (active) {
-          toast.error(err instanceof ApiClientError ? err.message : "Could not load guides.");
+          toast.error(errorCopy(err, "Could not load guides."));
         }
       } finally {
         if (active) setLoading(false);
@@ -88,7 +89,7 @@ export default function GuidesPage() {
       setActiveId(res.guide.id);
       toast.success("Guide published.");
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Failed to publish guide.");
+      toast.error(errorCopy(err, "Failed to publish guide."));
     }
   };
 
@@ -98,7 +99,7 @@ export default function GuidesPage() {
       await loadGuides();
       toast.success("Marked as read.");
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Action failed.");
+      toast.error(errorCopy(err, "Action failed."));
     }
   };
 

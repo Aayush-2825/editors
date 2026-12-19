@@ -411,7 +411,9 @@ describe("A9 auth recovery & verification UI", () => {
       render(<WorkspacePicker />);
 
       expect(await screen.findByText("Could not load workspaces")).toBeTruthy();
-      expect(screen.getByText("Service unavailable")).toBeTruthy();
+      // The thrown text is never shown; the page says its own sentence.
+      expect(screen.getByText("Could not load your workspaces. Try again.")).toBeTruthy();
+      expect(screen.queryByText("Service unavailable")).toBeNull();
 
       mocks.getMe.mockResolvedValueOnce({
         user: {

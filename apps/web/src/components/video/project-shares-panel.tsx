@@ -36,11 +36,11 @@ import {
 } from "@repo/ui";
 import {
   api,
-  ApiClientError,
   type ProjectFolderRow,
   type ShareLinkRow,
   type VideoAssetRow,
 } from "@/lib/api-client";
+import { errorCopy } from "@/lib/reason-copy";
 
 export interface ProjectSharesPanelProps {
   projectId: string;
@@ -83,9 +83,7 @@ export function ProjectSharesPanel({ projectId }: ProjectSharesPanelProps) {
       }
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not load share links.",
+        errorCopy(err, "Could not load share links."),
       );
     } finally {
       setLoading(false);
@@ -146,9 +144,7 @@ export function ProjectSharesPanel({ projectId }: ProjectSharesPanelProps) {
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not create share link.",
+        errorCopy(err, "Could not create share link."),
       );
     } finally {
       setCreating(false);
@@ -162,9 +158,7 @@ export function ProjectSharesPanel({ projectId }: ProjectSharesPanelProps) {
       await loadData();
     } catch (err) {
       toast.error(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not revoke share link.",
+        errorCopy(err, "Could not revoke share link."),
       );
     }
   };

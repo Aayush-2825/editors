@@ -37,13 +37,13 @@ import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { useChatRealtime } from "@/components/chat/chat-realtime-provider";
 import {
   api,
-  ApiClientError,
   type Perm,
   type WorkspaceCurrentResponse,
   type WorkspaceMemberRow,
   type WorkspaceProjectRow,
 } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
+import { errorCopy } from "@/lib/reason-copy";
 
 type ChatChannel = Awaited<ReturnType<typeof api.listChannels>>["channels"][number];
 type ChatMessage = Awaited<
@@ -183,7 +183,7 @@ export default function ChatPage() {
         }
       } catch (err) {
         if (active) {
-          toast.error(err instanceof ApiClientError ? err.message : "Could not load chat.");
+          toast.error(errorCopy(err, "Could not load chat."));
         }
       } finally {
         if (active) setLoading(false);
@@ -233,9 +233,7 @@ export default function ChatPage() {
       if (payload.channelId && payload.channelId === activeChannelIdRef.current) {
         void refreshMessagesRef.current(payload.channelId).catch((error: unknown) => {
           setMessageError(
-            error instanceof ApiClientError
-              ? error.message
-              : "Could not refresh this conversation.",
+            errorCopy(error, "Could not refresh this conversation."),
           );
         });
       }
@@ -261,9 +259,7 @@ export default function ChatPage() {
       }
       void refreshMessagesRef.current(event.channelId).catch((error: unknown) => {
         setMessageError(
-          error instanceof ApiClientError
-            ? error.message
-            : "Could not refresh this conversation.",
+          errorCopy(error, "Could not refresh this conversation."),
         );
       });
       markChannelRead(event.channelId);
@@ -272,9 +268,7 @@ export default function ChatPage() {
       if (channelId !== activeChannelIdRef.current) return;
       void refreshMessagesRef.current(channelId).catch((error: unknown) => {
         setMessageError(
-          error instanceof ApiClientError
-            ? error.message
-            : "Could not refresh chat after reconnecting.",
+          errorCopy(error, "Could not refresh chat after reconnecting."),
         );
       });
     });
@@ -324,9 +318,7 @@ export default function ChatPage() {
       .catch((error: unknown) => {
         if (active) {
           setMessageError(
-            error instanceof ApiClientError
-              ? error.message
-              : "Could not load messages for this channel.",
+            errorCopy(error, "Could not load messages for this channel."),
           );
           setLoadedMessageKey(messageKey);
         }
@@ -402,7 +394,7 @@ export default function ChatPage() {
         setMentionQuery(null);
       }
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Could not send.");
+      toast.error(errorCopy(err, "Could not send."));
     } finally {
       setSending(false);
     }
@@ -434,7 +426,7 @@ export default function ChatPage() {
       setThreadParentId(null);
       setShowPinnedOnly(false);
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Failed to create channel.");
+      toast.error(errorCopy(err, "Failed to create channel."));
     }
   };
 
@@ -449,7 +441,7 @@ export default function ChatPage() {
       setThreadParentId(null);
       setShowPinnedOnly(false);
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "DM blocked by policy.");
+      toast.error(errorCopy(err, "DM blocked by policy."));
     }
   };
 
@@ -461,7 +453,7 @@ export default function ChatPage() {
         await refreshMessages(activeChannelId);
       }
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Reaction failed.");
+      toast.error(errorCopy(err, "Reaction failed."));
     }
   };
 
@@ -475,7 +467,7 @@ export default function ChatPage() {
         await refreshMessages(activeChannelId);
       }
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Could not edit message.");
+      toast.error(errorCopy(err, "Could not edit message."));
     }
   };
 
@@ -486,7 +478,7 @@ export default function ChatPage() {
         await refreshMessages(activeChannelId);
       }
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Could not delete message.");
+      toast.error(errorCopy(err, "Could not delete message."));
     }
   };
 
@@ -497,7 +489,7 @@ export default function ChatPage() {
         await refreshMessages(activeChannelId);
       }
     } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Could not update pin.");
+      toast.error(errorCopy(err, "Could not update pin."));
     }
   };
 
@@ -527,9 +519,7 @@ export default function ChatPage() {
       setHasMoreMessages(response.hasMore);
     } catch (error) {
       setMessageError(
-        error instanceof ApiClientError
-          ? error.message
-          : "Could not load older messages.",
+        errorCopy(error, "Could not load older messages."),
       );
     } finally {
       setLoadingOlder(false);

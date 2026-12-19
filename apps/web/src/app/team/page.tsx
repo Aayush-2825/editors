@@ -104,6 +104,7 @@ import {
 import { buildControlPlaneOrigin } from "@/lib/tenant";
 
 import { ICON_STROKE } from "@/lib/icon-stroke";
+import { errorCopy, CopyError } from "@/lib/reason-copy";
 function formatDayHeading(iso: string): string {
   const d = new Date(iso);
   const now = new Date();
@@ -196,11 +197,7 @@ export default function TeamManagementPage() {
   const fetchWorkspaceData = React.useCallback(async () => {
     const signedIn = await hasActiveSession();
     if (!signedIn) {
-      throw new ApiClientError(
-        401,
-        "UNAUTHORIZED",
-        "Sign in on your workspace subdomain to manage team access.",
-      );
+      throw new CopyError("Sign in on your workspace subdomain to manage team access.");
     }
     const wsCurrent = await api.getCurrentWorkspace();
     const [mRes, iRes, cRes, aRes] = await Promise.all([
@@ -225,9 +222,7 @@ export default function TeamManagementPage() {
       setAuditLogs(aRes.auditLogs);
     } catch (err) {
       setErrorMsg(
-        err instanceof ApiClientError || err instanceof Error
-          ? err.message
-          : "Owner or Project Manager access on a workspace subdomain is required.",
+        errorCopy(err, "Owner or Project Manager access on a workspace subdomain is required."),
       );
     } finally {
       setLoading(false);
@@ -249,9 +244,7 @@ export default function TeamManagementPage() {
       .catch((err) => {
         if (!active) return;
         setErrorMsg(
-          err instanceof ApiClientError || err instanceof Error
-            ? err.message
-            : "Owner or Project Manager access on a workspace subdomain is required.",
+          errorCopy(err, "Owner or Project Manager access on a workspace subdomain is required."),
         );
       })
       .finally(() => {
@@ -312,7 +305,7 @@ export default function TeamManagementPage() {
       toast.error(
         invitationErrorMessage(
           err instanceof ApiClientError ? err : null,
-          err instanceof Error ? err.message : "Failed to send invitation.",
+          errorCopy(err, "Failed to send invitation."),
         ),
       );
     } finally {
@@ -338,7 +331,7 @@ export default function TeamManagementPage() {
       await loadWorkspaceData();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Could not create client.",
+        errorCopy(err, "Could not create client."),
       );
     } finally {
       setCreatingClient(false);
@@ -368,7 +361,7 @@ export default function TeamManagementPage() {
       await loadWorkspaceData();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Could not update member role.",
+        errorCopy(err, "Could not update member role."),
       );
     }
   };
@@ -382,7 +375,7 @@ export default function TeamManagementPage() {
       toast.error(
         invitationErrorMessage(
           err instanceof ApiClientError ? err : null,
-          err instanceof Error ? err.message : "Could not revoke invitation.",
+          errorCopy(err, "Could not revoke invitation."),
         ),
       );
     }
@@ -403,7 +396,7 @@ export default function TeamManagementPage() {
       await loadWorkspaceData();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Could not update project allowlist.",
+        errorCopy(err, "Could not update project allowlist."),
       );
     } finally {
       setSavingAccess(false);
@@ -419,7 +412,7 @@ export default function TeamManagementPage() {
       await loadWorkspaceData();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Could not remove member.",
+        errorCopy(err, "Could not remove member."),
       );
     }
   };

@@ -79,13 +79,13 @@ import {
 import { PlatformShell } from "@/components/shell/platform-shell";
 import {
   api,
-  ApiClientError,
   type AccessRequestRow,
   type MeResponse,
   type PlatformWorkspaceRow,
 } from "@/lib/api-client";
 import { hasActiveSession } from "@/lib/auth-client";
 import { buildWorkspaceOrigin } from "@/lib/tenant";
+import { errorCopy, CopyError } from "@/lib/reason-copy";
 
 export default function PlatformAdminPage() {
   const [me, setMe] = React.useState<MeResponse | null>(null);
@@ -125,11 +125,7 @@ export default function PlatformAdminPage() {
   const fetchAll = React.useCallback(async () => {
     const signedIn = await hasActiveSession();
     if (!signedIn) {
-      throw new ApiClientError(
-        401,
-        "UNAUTHORIZED",
-        "Sign in with a Platform Admin account to manage agency workspaces.",
-      );
+      throw new CopyError("Sign in with a Platform Admin account to manage agency workspaces.");
     }
     const [meData, wsData, arData, billingData] = await Promise.all([
       api.getMe(),
@@ -151,9 +147,7 @@ export default function PlatformAdminPage() {
       setBillingRows(billingData.workspaces);
     } catch (err) {
       setErrorMsg(
-        err instanceof ApiClientError || err instanceof Error
-          ? err.message
-          : "Platform administrator access required.",
+        errorCopy(err, "Platform administrator access required."),
       );
     } finally {
       setLoading(false);
@@ -173,9 +167,7 @@ export default function PlatformAdminPage() {
       .catch((err) => {
         if (!active) return;
         setErrorMsg(
-          err instanceof ApiClientError || err instanceof Error
-            ? err.message
-            : "Platform administrator access required.",
+          errorCopy(err, "Platform administrator access required."),
         );
       })
       .finally(() => {
@@ -227,7 +219,7 @@ export default function PlatformAdminPage() {
       await loadAll();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Could not create workspace.",
+        errorCopy(err, "Could not create workspace."),
       );
     } finally {
       setCreating(false);
@@ -257,7 +249,7 @@ export default function PlatformAdminPage() {
       await loadAll();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Could not update status.",
+        errorCopy(err, "Could not update status."),
       );
     } finally {
       setUpdatingId(null);
@@ -279,7 +271,7 @@ export default function PlatformAdminPage() {
       await loadAll();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Could not suspend workspace.",
+        errorCopy(err, "Could not suspend workspace."),
       );
     } finally {
       setUpdatingId(null);
@@ -301,7 +293,7 @@ export default function PlatformAdminPage() {
       await loadAll();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Could not update access request.",
+        errorCopy(err, "Could not update access request."),
       );
     } finally {
       setUpdatingAccessRequestId(null);
@@ -320,7 +312,7 @@ export default function PlatformAdminPage() {
       await loadAll();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Could not update settings.",
+        errorCopy(err, "Could not update settings."),
       );
     } finally {
       setUpdatingId(null);
@@ -342,7 +334,7 @@ export default function PlatformAdminPage() {
       await loadAll();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Could not toggle payouts.",
+        errorCopy(err, "Could not toggle payouts."),
       );
     } finally {
       setUpdatingId(null);
