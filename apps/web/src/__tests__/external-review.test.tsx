@@ -4,7 +4,8 @@ import { render, screen } from "@testing-library/react";
 import ClientPortalPage from "@/app/portal/page";
 import PublicShareReviewPage from "@/app/share/[token]/page";
 import { ProjectSharesPanel } from "@/components/video/project-shares-panel";
-import { toPlayerComments, toPlayerVersion } from "@/lib/external-review";
+import { externalNotes } from "@/components/review/notes";
+import { toPlayerVersion } from "@/lib/external-review";
 import type { ClientCommentRow, ClientDeliverableRow, ClientVersionRow } from "@/lib/api-client";
 
 const api = vi.hoisted(() => ({
@@ -20,6 +21,7 @@ vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
   return { ...actual, api: { ...actual.api, ...api } };
 });
+vi.mock("hls.js", () => ({ default: { isSupported: () => false } }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), back: vi.fn() }),
   useParams: () => ({ token: "t" }),
@@ -87,19 +89,16 @@ describe("player adapter", () => {
   it("passes the exact rate and the stored frame through", () => {
     const ntsc = { ...version([]), fpsNum: 24000, fpsDen: 1001, durationFrames: 2000 };
     expect(toPlayerVersion(ntsc)).toMatchObject({ fpsNum: 24000, fpsDen: 1001, durationFrames: 2000 });
-    expect(toPlayerComments([{ ...comment, frame: 1800 }], ntsc)[0]).toMatchObject({
-      frameNumber: 1800,
-      timestampMs: 75075,
+    expect(externalNotes([{ ...comment, frame: 1800 }])[0]).toMatchObject({
+      frame: 1800,
       body: "Tighten the intro",
-      authorDisplayName: "Gale",
+      author: "Gale",
+      audience: "client",
     });
   });
 
   it("keeps a general note without a frame", () => {
-    expect(toPlayerComments([{ ...comment, frame: null }], version([]))[0]).toMatchObject({
-      frameNumber: null,
-      timestampMs: null,
-    });
+    expect(externalNotes([{ ...comment, frame: null }])[0]!.frame).toBeNull();
   });
 });
 
@@ -135,7 +134,7 @@ describe("share page", () => {
     scope: "video",
     mode: "review",
     deliverables: [deliverable("in_preparation")],
-    versions: [version(actions)],
+    versions: [{ ...version(actions), processingStatus: "ready" as const }],
     comments: [comment],
   });
 

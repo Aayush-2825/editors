@@ -11,6 +11,7 @@ import {
   clampFrame,
   frameFromCurrentTime,
   frameFromMediaTime,
+  proxyRate,
   seekTimeForFrame,
   type FrameRate,
 } from "@repo/shared";
@@ -23,6 +24,16 @@ export interface FrameClockInput {
   /** Changes with the media, so the offset is measured again. */
   readonly sourceKey: string;
 }
+
+const REVERSE_TICK_MS = 100;
+
+// The element is the browser's, not React state, though state is how it arrives.
+const moveMedia = (video: HTMLVideoElement, time: number) => {
+  video.currentTime = time;
+};
+const setSpeed = (video: HTMLVideoElement, speed: number) => {
+  video.playbackRate = speed;
+};
 
 type FrameCallbackVideo = HTMLVideoElement & {
   requestVideoFrameCallback?: HTMLVideoElement["requestVideoFrameCallback"];
@@ -53,7 +64,7 @@ export function useFrameClock({ video, rate, durationFrames, sourceKey }: FrameC
       state.offset = offset;
       const waiting = pending.current;
       pending.current = null;
-      if (waiting?.sourceKey === sourceKey) video.currentTime = seekTimeForFrame(waiting.frame, fps, offset);
+      if (waiting?.sourceKey === sourceKey) moveMedia(video, seekTimeForFrame(waiting.frame, fps, offset));
       return waiting?.sourceKey === sourceKey;
     };
 
@@ -97,16 +108,22 @@ export function useFrameClock({ video, rate, durationFrames, sourceKey }: FrameC
   }, [video, num, den, durationFrames, sourceKey]);
 
   const frame = position.sourceKey === sourceKey ? position.frame : 0;
+  /** The latest frame, readable between two keystrokes of the same render. */
+  const at = React.useRef(frame);
+  React.useEffect(() => {
+    at.current = frame;
+  }, [frame]);
 
-  const seekToFrame = React.useCallback(
+  const moveTo = React.useCallback(
     (target: number) => {
       if (!num || !den) return;
       const next = clampFrame(target, durationFrames);
       setPosition({ sourceKey, frame: next });
+      at.current = next;
       video?.pause();
       const state = media.current;
       if (video && state.video === video && state.sourceKey === sourceKey && state.offset !== null) {
-        video.currentTime = seekTimeForFrame(next, { num, den }, state.offset);
+        moveMedia(video, seekTimeForFrame(next, { num, den }, state.offset));
       } else {
         pending.current = { sourceKey, frame: next };
       }
@@ -114,13 +131,81 @@ export function useFrameClock({ video, rate, durationFrames, sourceKey }: FrameC
     [video, num, den, durationFrames, sourceKey],
   );
 
+  /** J plays backwards by seeking: no browser plays a video in reverse. */
+  const reverse = React.useRef<{ timer: ReturnType<typeof setInterval>; speed: number } | null>(null);
+  const [reversing, setReversing] = React.useState(false);
+
+  const endReverse = React.useCallback(() => {
+    if (!reverse.current) return;
+    clearInterval(reverse.current.timer);
+    reverse.current = null;
+    setReversing(false);
+  }, []);
+  React.useEffect(() => endReverse, [endReverse, video, sourceKey]);
+
+  const stop = React.useCallback(() => {
+    endReverse();
+    if (!video) return;
+    setSpeed(video, 1);
+    video.pause();
+  }, [endReverse, video]);
+
+  const seekToFrame = React.useCallback(
+    (target: number) => {
+      endReverse();
+      moveTo(target);
+    },
+    [endReverse, moveTo],
+  );
+
   const togglePlay = React.useCallback(() => {
     if (!video) return;
-    if (video.paused) void video.play();
-    else video.pause();
-  }, [video]);
+    if (reverse.current || !video.paused) return stop();
+    setSpeed(video, 1);
+    void video.play();
+  }, [video, stop]);
 
-  const pause = React.useCallback(() => video?.pause(), [video]);
+  /** One frame of the preview, which plays at half the rate of a fast source. */
+  const step = React.useCallback(
+    (direction: 1 | -1) => {
+      if (!num || !den) return;
+      const preview = proxyRate({ num, den });
+      seekToFrame(at.current + direction * Math.round((num * preview.den) / (den * preview.num)));
+    },
+    [num, den, seekToFrame],
+  );
 
-  return { frame, playing, seekToFrame, togglePlay, pause };
+  const seekBy = React.useCallback(
+    (seconds: number) => {
+      if (num && den) seekToFrame(at.current + Math.round((seconds * num) / den));
+    },
+    [num, den, seekToFrame],
+  );
+
+  const shuttle = React.useCallback(
+    (direction: 1 | -1) => {
+      if (!video || !num || !den) return;
+      if (direction === 1) {
+        const faster = !reverse.current && !video.paused;
+        endReverse();
+        setSpeed(video, faster ? Math.min(video.playbackRate * 2, 4) : 1);
+        if (!faster) void video.play();
+        return;
+      }
+      const speed = reverse.current ? Math.min(reverse.current.speed * 2, 4) : 1;
+      stop();
+      endReverse();
+      let from = at.current;
+      const timer = setInterval(() => {
+        from -= (num / den) * speed * (REVERSE_TICK_MS / 1000);
+        moveTo(Math.round(from));
+        if (from <= 0) endReverse();
+      }, REVERSE_TICK_MS);
+      reverse.current = { timer, speed };
+      setReversing(true);
+    },
+    [video, num, den, moveTo, stop, endReverse],
+  );
+
+  return { frame, playing: playing || reversing, seekToFrame, togglePlay, step, seekBy, shuttle, stop, pause: stop };
 }

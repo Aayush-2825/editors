@@ -6,14 +6,18 @@ import { useParams, useRouter } from "next/navigation";
 import { ArrowLeftIcon } from "lucide-react";
 import { RenderBar, toast } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
-import { VideoReviewPlayer } from "@/components/video/video-review-player";
+import { commentAccess, staffNotes } from "@/components/review/notes";
+import { ReviewHeader } from "@/components/review/review-header";
+import { ReviewSurface } from "@/components/review/review-surface";
+import { ShareDialog } from "@/components/review/share-dialog";
+import { ActionButton } from "@/components/ui/action-button";
 import {
   api,
-  ApiClientError,
   getApiBaseUrl,
   type VideoVersionDetailResponse,
   type WorkspaceCurrentResponse,
 } from "@/lib/api-client";
+import { errorCopy } from "@/lib/reason-copy";
 
 export default function VideoReviewPage() {
   const params = useParams<{ projectId: string; versionId: string }>();
@@ -53,9 +57,7 @@ export default function VideoReviewPage() {
       })
       .catch((err) => {
         if (!active) return;
-        setError(
-          err instanceof ApiClientError ? err.message : "Could not load video.",
-        );
+        setError(errorCopy(err));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -101,52 +103,69 @@ export default function VideoReviewPage() {
             {error ?? "Video not found."}
           </div>
         ) : (
-          <VideoReviewPlayer
-            title={detail.asset.title}
-            hlsMasterUrl={`${apiBase}/api/v1/workspace/videos/versions/${encodeURIComponent(detail.version.id)}/hls/master.m3u8`}
-            version={detail.version}
-            versions={detail.versions}
-            comments={detail.comments}
-            openRequest={detail.openRequest}
-            canComment={can.includes("comment")}
-            canToggleVisibility={can.includes("set_client_visible")}
-            canChooseVisibility
-            canShareWithClient={can.includes("comment_client")}
-            canDownload={can.includes("download")}
-            onDownload={async () => {
-              const res = await api.getVideoDownloadUrl(detail.version.id);
-              window.open(res.downloadUrl, "_blank", "noopener,noreferrer");
-            }}
-            onSelectVersion={(nextVerId) =>
-              router.push(
-                `/projects/${encodeURIComponent(projectId)}/videos/${encodeURIComponent(nextVerId)}`,
-              )
-            }
-            onToggleClientVisible={async (next) => {
-              await api.toggleVideoVisibility(detail.version.id, next);
-              toast.success(
-                next ? "Shared with client portal." : "Marked internal only.",
-              );
-              await refreshDetail();
-            }}
-            onCreateShareLink={
-              !detail.asset._perm.actions.includes("share_link_create")
-                ? undefined
-                : async (input) => {
-              const res = await api.createShareLink({
-                scope: "video",
-                assetId: detail.asset.id,
-                projectId,
-                ...input,
-              });
-              return `${window.location.origin}/share/${res.token}`;
+          <>
+            <ReviewHeader
+              title={detail.asset.title}
+              versions={detail.versions}
+              currentId={detail.version.id}
+              onSelectVersion={(nextVerId) =>
+                router.push(
+                  `/projects/${encodeURIComponent(projectId)}/videos/${encodeURIComponent(nextVerId)}`,
+                )
+              }
+              perm={detail.version._perm}
+              downloadUrl={() => api.getVideoDownloadUrl(detail.version.id)}
+            >
+              <ActionButton
+                action="set_client_visible"
+                perm={detail.version._perm}
+                variant="secondary"
+                size="sm"
+                onPress={async () => {
+                  const next = !detail.version.isClientVisible;
+                  try {
+                    await api.toggleVideoVisibility(detail.version.id, next);
+                    toast.success(next ? "Shared with client portal." : "Marked internal only.");
+                    await refreshDetail();
+                  } catch (err) {
+                    toast.error(errorCopy(err));
                   }
-            }
-            onPostComment={async (input) => {
-              await api.createVideoComment(detail.version.id, input);
-              await refreshDetail();
-            }}
-          />
+                }}
+              >
+                {detail.version.isClientVisible ? "Client visible" : "Internal only"}
+              </ActionButton>
+              {detail.asset._perm.actions.includes("share_link_create") ? (
+                <ShareDialog
+                  onCreateShareLink={async (input) => {
+                    const res = await api.createShareLink({
+                      scope: "video",
+                      assetId: detail.asset.id,
+                      projectId,
+                      ...input,
+                    });
+                    return `${window.location.origin}/share/${res.token}`;
+                  }}
+                />
+              ) : null}
+            </ReviewHeader>
+            <ReviewSurface
+              src={`${apiBase}/api/v1/workspace/videos/versions/${encodeURIComponent(detail.version.id)}/hls/master.m3u8`}
+              version={detail.version}
+              deliverableId={detail.asset.id}
+              viewer="staff"
+              canChooseAudience={can.includes("comment_client")}
+              {...commentAccess(detail.version._perm)}
+              notes={staffNotes(detail.comments)}
+              onPost={async (draft) => {
+                await api.createVideoComment(detail.version.id, draft);
+                await refreshDetail();
+              }}
+              onResolve={async (note, resolved) => {
+                await api.setCommentResolved(note.id, resolved);
+                await refreshDetail();
+              }}
+            />
+          </>
         )}
       </div>
     </AppStudioFrame>

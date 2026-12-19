@@ -360,6 +360,7 @@ export interface VideoCommentRow {
   visibility: CommentVisibility;
   resolvedAt: string | null;
   createdAt: string;
+  _perm?: Perm;
 }
 
 export interface VideoAnnotationRow {
@@ -1176,6 +1177,11 @@ export const api = {
         body: JSON.stringify(input),
         workspaceSlug: slug,
       },
+    ),
+  setCommentResolved: (commentId: string, resolved: boolean, slug?: string) =>
+    apiRequest<{ comment: unknown }>(
+      `/api/v1/workspace/comments/${encodeURIComponent(commentId)}/${resolved ? "resolve" : "reopen"}`,
+      { method: "POST", workspaceSlug: slug },
     ),
   createShareLink: (
     input: {
