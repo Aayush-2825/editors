@@ -96,8 +96,12 @@ beforeEach(() => Object.assign(server, { user: "maya", hold: false, expired: fal
 afterEach(cleanup);
 
 let client: QueryClient;
+const keep = (value: QueryClient) => {
+  client = value;
+};
 function Probe() {
-  client = useQueryClient();
+  const value = useQueryClient();
+  React.useEffect(() => keep(value), [value]);
   return null;
 }
 const app = (page: boolean) => (
@@ -176,8 +180,12 @@ describe("the query cache at a session boundary", () => {
 describe("other state that names a user", () => {
   it("drops the notification list at sign-out", async () => {
     let count = -1;
+    const note = (length: number) => {
+      count = length;
+    };
     function Bell() {
-      count = useWorkspaceNotifications().notifications.length;
+      const { length } = useWorkspaceNotifications().notifications;
+      React.useEffect(() => note(length), [length]);
       return null;
     }
     render(
