@@ -13,7 +13,7 @@ import {
   workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { handle } from "../test/fixtures.js";
+import { app, handle } from "../test/fixtures.js";
 import { as, ids, json, startReviewsHarness, stopHarness, world, type Who } from "../test/reviews-harness.js";
 
 /** Queries sent by any client of the test pool, inside transactions too. */
@@ -119,6 +119,48 @@ describe("resolve and reopen", () => {
     expect((await act("client", internal, "reopen")).statusCode).toBe(404);
     expect(await audited(staff)).toEqual([]);
     expect(await audited(internal)).toEqual([]);
+  });
+
+  it("refuses a guest session, which has no route to resolve with", async () => {
+    const w = await world();
+    const id = await note(w.versionId, "pm", "client");
+    const link = await as("pm", "POST", "/share-links", {
+      scope: "video",
+      assetId: w.deliverableId,
+      projectId: "project-a",
+      canComment: true,
+    });
+    expect(link.statusCode, link.body).toBe(201);
+    const { token } = json(link);
+    const entry = await app.inject({
+      method: "POST",
+      url: `/api/v1/share/${token}/guest`,
+      payload: { name: "Gale Guest", email: "gale@client.test" },
+    });
+    const cookie = [entry.headers["set-cookie"] ?? []]
+      .flat()
+      .map((value) => value.split(";")[0])
+      .join("; ");
+    expect(cookie, entry.body).toContain("=");
+
+    for (const verb of ["resolve", "reopen"]) {
+      const workspace = await app.inject({
+        method: "POST",
+        url: `/api/v1/workspace/comments/${id}/${verb}`,
+        headers: { cookie, "x-workspace-slug": "studio-a", origin: "http://localhost:3000" },
+        payload: {},
+      });
+      expect(workspace.statusCode, workspace.body).toBe(401);
+      const share = await app.inject({
+        method: "POST",
+        url: `/api/v1/share/${token}/comments/${id}/${verb}`,
+        headers: { cookie },
+        payload: {},
+      });
+      expect(share.statusCode, share.body).toBe(404);
+    }
+    expect(await resolvedAt(id)).toBeNull();
+    expect(await audited(id)).toEqual([]);
   });
 
   it("refuses a deleted comment, another workspace and a read-only workspace", async () => {

@@ -144,7 +144,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   urls.length = 0;
   mocks.getCurrentWorkspace.mockResolvedValue({
-    workspace: { name: "Studio", status: "active" },
+    workspace: { id: "w1", name: "Studio", status: "active" },
     actor: { userId: "u1", role: "project_manager", name: "Maya", email: "m@x.test" },
   });
   mocks.getVideoVersionDetail.mockResolvedValue(detail());
@@ -259,5 +259,30 @@ describe("loading and refusal", () => {
     mocks.getVideoVersionDetail.mockRejectedValue(new ApiClientError(404, "VERSION_NOT_FOUND", "nope"));
     open();
     expect(await screen.findByText("This video is not available to you.")).toBeDefined();
+  });
+});
+
+describe("the chosen audience", () => {
+  const radio = () => screen.getByRole("radio", { name: "Client can see" });
+
+  it("is kept for the signed-in user only", async () => {
+    const as = (userId: string) =>
+      mocks.getCurrentWorkspace.mockResolvedValue({
+        workspace: { id: "w1", name: "Studio", status: "active" },
+        actor: { userId, role: "project_manager", name: userId, email: `${userId}@x.test` },
+      });
+    const reopen = async () => {
+      cleanup();
+      open();
+      await ready();
+      return radio().getAttribute("aria-checked");
+    };
+    as("u1");
+    open();
+    await ready();
+    fireEvent.click(radio());
+    expect(await reopen()).toBe("true");
+    as("u2");
+    expect(await reopen()).toBe("false");
   });
 });

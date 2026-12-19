@@ -131,6 +131,7 @@ beforeAll(async () => {
     "studio-only",
     "comment-a-hidden-reply",
     "comment-a-resolved",
+    "comment-a-internal",
     requestId,
     seatId,
     createHash("sha256").update("token-a").digest("hex"),
@@ -242,6 +243,39 @@ describe("client responses", () => {
     });
     expectClean(response, 201);
     expect(response.body).toContain("Love the opening");
+    expect(response.json()).toMatchObject({ comment: { replyCount: 0 } });
+  });
+
+  it("resolves and reopens their own thread, counting only its live client replies", async () => {
+    const created = await asClient("POST", "/videos/versions/version-a/comments", { body: "Mine", frame: 1 });
+    expectClean(created, 201);
+    expect(created.json()).toMatchObject({ comment: { replyCount: 0 } });
+    const { id } = (created.json() as { comment: { id: string } }).comment;
+
+    const reply = (suffix: string, audience: "client" | "internal", deletedAt: Date | null = null) => ({
+      id: `${suffix}-${id}`,
+      workspaceId: "a",
+      versionId: "version-a",
+      authorUserId: ownerId,
+      parentId: id,
+      body: { type: "doc" },
+      plainText: audience === "client" ? "Shown answer" : "studio-only-answer",
+      audience,
+      deletedAt,
+    });
+    await handle.db
+      .insert(comments)
+      .values([reply("kept", "client"), reply("hidden", "internal"), reply("removed", "client", new Date())]);
+
+    for (const verb of ["resolve", "reopen"]) {
+      const response = await asClient("POST", `/comments/${id}/${verb}`, {});
+      expectClean(response);
+      expect(response.json(), verb).toMatchObject({ comment: { id, replyCount: 1 } });
+    }
+    const page = await asClient("GET", "/videos/versions/version-a");
+    expectClean(page);
+    const shown = (page.json() as { comments: { id: string; replyCount: number }[] }).comments;
+    expect(shown.find((c) => c.id === id)!.replyCount).toBe(1);
   });
 });
 

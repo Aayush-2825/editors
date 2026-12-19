@@ -138,6 +138,24 @@ describe("player keys", () => {
     expect(seeked()).toBe(175);
   });
 
+  it.each(["", "plaintext-only", "true"])("leaves a contenteditable=%j field alone", (value) => {
+    // jsdom has no `isContentEditable`; this is the browser's rule for these three.
+    Object.defineProperty(HTMLElement.prototype, "isContentEditable", {
+      configurable: true,
+      get(this: HTMLElement) {
+        const host = this.closest("[contenteditable]");
+        return host !== null && host.getAttribute("contenteditable") !== "false";
+      },
+    });
+    mount();
+    const field = document.body.appendChild(document.createElement("div"));
+    field.setAttribute("contenteditable", value);
+    const inner = field.appendChild(document.createElement("span"));
+    expect(key("l", {}, inner)).toBe(false);
+    field.remove();
+    delete (HTMLElement.prototype as { isContentEditable?: boolean }).isContentEditable;
+  });
+
   it("focuses the composer with C without typing it", () => {
     mount();
     expect(key("c")).toBe(true);
@@ -244,19 +262,44 @@ describe("the review surface", () => {
 });
 
 describe("the chosen audience", () => {
-  const chosen = () => screen.getByRole("radio", { name: "Client can see" }).getAttribute("aria-checked");
+  const radio = () => screen.getByRole("radio", { name: "Client can see" });
+  const chosen = () => radio().getAttribute("aria-checked");
+  const remount = (over: Partial<ReviewSurfaceProps>) => {
+    cleanup();
+    mount(over);
+  };
+  const maya = { audienceScope: "maya:w1", deliverableId: "keep" };
 
   it("survives a version switch and resets for another deliverable", () => {
-    mount({ deliverableId: "keep" });
-    fireEvent.click(screen.getByRole("radio", { name: "Client can see" }));
-    cleanup();
-    mount({ deliverableId: "keep", version: { ...props().version, id: "v2" } });
+    mount(maya);
+    fireEvent.click(radio());
+    remount({ ...maya, version: { ...props().version, id: "v2" } });
     expect(chosen()).toBe("true");
-    cleanup();
-    mount({ deliverableId: "other" });
+    remount({ ...maya, deliverableId: "other" });
     expect(chosen()).toBe("false");
-    cleanup();
-    mount({ deliverableId: "keep" });
+    remount(maya);
+    expect(chosen()).toBe("false");
+  });
+
+  it.each([
+    ["another user", "priya:w1"],
+    ["another workspace", "maya:w2"],
+    ["an unknown session", undefined],
+  ])("is never inherited by %s in the same tab", (_name, audienceScope) => {
+    mount(maya);
+    fireEvent.click(radio());
+    remount({ ...maya, audienceScope });
+    expect(chosen()).toBe("false");
+    // Nor handed back afterwards.
+    remount(maya);
+    expect(chosen()).toBe("false");
+  });
+
+  it("is dropped by a mounted composer when the user changes under it", () => {
+    const view = renderWithTooltips(<ReviewSurface {...props(maya)} />);
+    present(0);
+    fireEvent.click(radio());
+    view.rerender(<ReviewSurface {...props({ ...maya, audienceScope: "priya:w1" })} />);
     expect(chosen()).toBe("false");
   });
 });

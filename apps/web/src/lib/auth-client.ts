@@ -1,6 +1,7 @@
 "use client";
 
 import { createWorkspaceAuthClient } from "@repo/auth-client";
+import { forgetAudience } from "./review-audience";
 
 export function getApiBaseUrl(): string {
   if (typeof window !== "undefined") {
@@ -17,6 +18,9 @@ export const authClient = createWorkspaceAuthClient({
   apiUrl: getApiBaseUrl(),
   rootDomain: getRootDomain(),
 });
+
+// Fires after a sign-in or sign-out in this tab.
+authClient.$store?.listen("$sessionSignal", forgetAudience);
 
 /**
  * Checks `/api/auth/get-session` (returns HTTP 200 with null when signed out)

@@ -113,6 +113,7 @@ async function findDuplicate(
       versionNumber: versions.versionNumber,
       hash: versions.contentSha256Partial,
       versionDeletedAt: versions.deletedAt,
+      processingStatus: versions.processingStatus,
     })
     .from(deliverables)
     .leftJoin(versions, eq(versions.deliverableId, deliverables.id))
@@ -133,9 +134,10 @@ async function findDuplicate(
   for (const row of rows) {
     const found = candidates.get(row.id) ?? { name: row.name, last: 0, same: null };
     candidates.set(row.id, found);
-    // Deleted versions keep their numbers (the next one skips them), but match nothing.
+    // Deleted and trashed versions keep their numbers (the next one skips them), but match nothing.
     found.last = Math.max(found.last, row.versionNumber ?? 0);
-    if (hash && row.versionDeletedAt === null && row.hash?.toLowerCase() === hash) {
+    const live = row.versionDeletedAt === null && row.processingStatus !== "trashed";
+    if (hash && live && row.hash?.toLowerCase() === hash) {
       found.same = Math.max(found.same ?? 0, row.versionNumber!);
     }
   }

@@ -327,24 +327,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         authz.assert(policy, ref, "view");
         const row = await versionRow(repo, ref.id);
 
-        const versionRows = await repo
-          .select({ version: versions, uploaderName: users.name, uploaderRole: workspaceMembers.role })
+        const allVersions = await repo
+          .select()
           .from(versions)
-          .leftJoin(users, eq(users.id, versions.uploadedBy))
-          .leftJoin(workspaceMembers, eq(workspaceMembers.userId, versions.uploadedBy))
           .where(and(eq(versions.deliverableId, row.asset.id), isNull(versions.deletedAt)))
           .orderBy(desc(versions.versionNumber));
-        const allVersions = versionRows.map((r) => r.version);
-        const uploaders = new Map(
-          versionRows.map((r) => [
-            r.version.id,
-            r.uploaderName === null ? null : { name: r.uploaderName, role: r.uploaderRole },
-          ]),
-        );
-        const staffVersion = (v: typeof versions.$inferSelect) => ({
-          ...toVersionWire(v),
-          uploadedBy: uploaders.get(v.id) ?? null,
-        });
 
         // Clients get the projections: no keys, no uploader ids, no internal review.
         if (actor.kind === "client") {
@@ -364,6 +351,20 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             comments: media.comments.filter((comment) => comment.versionId === ref.id),
           };
         }
+
+        const uploaderRows = await repo
+          .select({ versionId: versions.id, name: users.name, role: workspaceMembers.role })
+          .from(versions)
+          .leftJoin(users, eq(users.id, versions.uploadedBy))
+          .leftJoin(workspaceMembers, eq(workspaceMembers.userId, versions.uploadedBy))
+          .where(and(eq(versions.deliverableId, row.asset.id), isNull(versions.deletedAt)));
+        const uploaders = new Map(
+          uploaderRows.map((r) => [r.versionId, r.name === null ? null : { name: r.name, role: r.role }]),
+        );
+        const staffVersion = (v: typeof versions.$inferSelect) => ({
+          ...toVersionWire(v),
+          uploadedBy: uploaders.get(v.id) ?? null,
+        });
 
         const commentRows = await repo
           .select({ comment: comments, authorName: users.name, guestName: guestIdentities.displayName })

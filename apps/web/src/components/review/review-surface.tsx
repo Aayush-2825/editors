@@ -10,12 +10,12 @@ import { formatFrameTimecode } from "@repo/shared";
 import { Button } from "@/components/ui/button";
 import {
   CommentComposer,
-  type CommentAudienceChoice,
   type CommentDraft,
 } from "@/components/ui/comment-composer";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@repo/ui";
 import { errorCopy } from "@/lib/reason-copy";
+import { keepAudienceOnlyFor, recallAudience, rememberAudience } from "@/lib/review-audience";
 import { CommentsPanel, type NoteFilter } from "./comments-panel";
 import type { ReviewNote } from "./notes";
 import { ReviewPlayer } from "./review-player";
@@ -23,12 +23,6 @@ import { Timeline } from "./timeline";
 import { TransportBar } from "./transport-bar";
 import { useFrameClock } from "./use-frame-clock";
 import { usePlayerKeys } from "./use-player-keys";
-
-/**
- * The audience last chosen, and for which deliverable. Another version of it is
- * another page, so the choice is kept here; any other deliverable starts at Team.
- */
-let remembered: { deliverableId: string; audience: CommentAudienceChoice } | null = null;
 
 export interface ReviewTab {
   value: string;
@@ -47,6 +41,8 @@ export interface ReviewSurfaceProps {
   };
   /** The composer, and so the chosen audience, lasts as long as this does. */
   deliverableId: string;
+  /** Who is signed in, and where. Without it no audience is remembered. */
+  audienceScope?: string;
   viewer: "staff" | "external";
   canChooseAudience: boolean;
   canComment: boolean;
@@ -71,6 +67,7 @@ export function ReviewSurface({
   src,
   version,
   deliverableId,
+  audienceScope,
   viewer,
   canChooseAudience,
   canComment,
@@ -103,10 +100,7 @@ export function ReviewSurface({
   const [panelOpen, setPanelOpen] = React.useState(true);
   const composer = React.useRef<HTMLTextAreaElement>(null);
 
-  // Remembering another deliverable forgets the one before it.
-  React.useEffect(() => {
-    if (remembered?.deliverableId !== deliverableId) remembered = { deliverableId, audience: "internal" };
-  }, [deliverableId]);
+  React.useEffect(() => keepAudienceOnlyFor(audienceScope, deliverableId), [audienceScope, deliverableId]);
 
   const startFrame = React.useRef(initialFrame);
   const seek = clock.seekToFrame;
@@ -229,11 +223,9 @@ export function ReviewSurface({
           <div className="flex flex-col gap-3" hidden={tabs !== undefined && tabs.value !== "comments"}>
           {composes ? (
             <CommentComposer
-              key={deliverableId}
-              initialAudience={remembered?.deliverableId === deliverableId ? remembered.audience : "internal"}
-              onAudienceChange={(audience) => {
-                remembered = { deliverableId, audience };
-              }}
+              key={`${audienceScope}:${deliverableId}`}
+              initialAudience={recallAudience(audienceScope, deliverableId)}
+              onAudienceChange={(audience) => rememberAudience(audienceScope, deliverableId, audience)}
               textareaRef={composer}
               frame={Math.min(clock.frame, lastFrame)}
               timecode={timecode}

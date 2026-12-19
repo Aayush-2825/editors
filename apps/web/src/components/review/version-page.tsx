@@ -66,7 +66,8 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
         message="This video is not available to you."
       />
     );
-  } else if (detail) {
+    // The composer needs to know who is signed in before it recalls an audience.
+  } else if (detail && !workspace.isPending) {
     const perm = detail.version._perm;
     body = (
       <>
@@ -133,6 +134,7 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
           src={`${apiBase}/api/v1/workspace/videos/versions/${encodeURIComponent(detail.version.id)}/hls/master.m3u8`}
           version={detail.version}
           deliverableId={detail.asset.id}
+          audienceScope={me ? `${me.actor.userId}:${me.workspace.id}` : undefined}
           viewer="staff"
           canChooseAudience={perm.actions.includes("comment_client")}
           {...commentAccess(perm)}

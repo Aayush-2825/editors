@@ -56,7 +56,14 @@ beforeEach(async () => {
 /** A deliverable with `numbers.length` ready versions; `hashAt` gives one of them the known hash. */
 async function existing(
   name: string,
-  options: { projectId?: string; numbers?: number[]; hashAt?: number; taskId?: string; set?: object } = {},
+  options: {
+    projectId?: string;
+    numbers?: number[];
+    hashAt?: number;
+    trashedAt?: number;
+    taskId?: string;
+    set?: object;
+  } = {},
 ) {
   const id = generateId();
   await handle.db.insert(deliverables).values({
@@ -76,7 +83,7 @@ async function existing(
       versionNumber,
       originalKey: `a/${id}-${versionNumber}.mp4`,
       uploadedBy: ids.pm,
-      processingStatus: "ready",
+      processingStatus: options.trashedAt === versionNumber ? "trashed" : "ready",
       contentSha256Partial: options.hashAt === versionNumber ? HASH : null,
     });
   }
@@ -121,6 +128,16 @@ describe("duplicate suggestion on initiate", () => {
       nextVersionNumber: 4,
       match: "content",
       matchedVersionNumber: 2,
+    });
+  });
+
+  it("does not match the bytes of a trashed version, and still skips its number", async () => {
+    await existing("Founder interview", { numbers: [1, 2], hashAt: 2, trashedAt: 2 });
+    expect(await suggestion("pm", "Behind the scenes", { partialHash: HASH })).toBeNull();
+    expect(await suggestion("pm", "Founder interview", { partialHash: HASH })).toMatchObject({
+      match: "name",
+      matchedVersionNumber: null,
+      nextVersionNumber: 3,
     });
   });
 

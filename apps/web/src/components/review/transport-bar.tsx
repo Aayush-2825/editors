@@ -8,7 +8,7 @@ export interface TransportBarProps {
   duration: string;
   onToggle: () => void;
   onStep: (direction: 1 | -1) => void;
-  /** Where drawing tools go when they exist (B2b). Empty for now. */
+  /** Where drawing tools go when they exist (Phase 5.5). Empty for now. */
   annotationControls?: React.ReactNode;
 }
 

@@ -44,9 +44,9 @@ function belongsElsewhere(event: KeyboardEvent): boolean {
   if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return true;
   const target = event.target;
   if (!(target instanceof Element)) return false;
-  if (target.closest("textarea, select, [contenteditable='true'], [role='dialog'], input:not([type='range'])")) {
-    return true;
-  }
+  // True inside any editable host, however `contenteditable` is spelled.
+  if (target instanceof HTMLElement && target.isContentEditable) return true;
+  if (target.closest("textarea, select, [role='dialog'], input:not([type='range'])")) return true;
   // The scrubber moves itself with the arrows.
   if (target.matches("input[type='range']")) return event.key.startsWith("Arrow");
   return (event.key === " " || event.key === "Enter") && target.closest("button, a") !== null;
