@@ -10,7 +10,7 @@ B3 ships as separate PRs, each built from the latest `origin/main` (§9):
 4. **B3d** (`phase-4.5/B3d-queue-api`): review queue endpoint.
 5. **B3e** (`phase-4.5/B3e-queue-web`): review queue screen.
 
-**§10 holds open questions with a recommended default each. The plan assumes the defaults. Q1 to Q4 need an answer before B3a or B3d starts** (AGENTS §6: new endpoints, a change to who can see a version).
+**§10 records the decisions (Q1 to Q15).** B3a and B3b start only after PR #71 (B2b-2) is merged; B3d does not wait for it (§9).
 
 Everything in the audits below comes from reading the code at the base SHA. Nothing was run.
 
@@ -42,6 +42,19 @@ The server side of review shipped in A6 and A8. **No web code calls any of it.**
 | `apps/web/src/app/review/page.tsx` | Queue built in the browser from the first 12 projects, filtered by transcode status | Replace |
 | `apps/api/src/reviews*.integration.test.ts`, `reviewer-eligibility…`, `review-query-count…`, `gate1-scenario…`, `packages/commands/src/review.db.test.ts`, `packages/authz/test/permission-matrix.md`, route inventory, tenant fuzz | Commands, roles, locks, outbox, query counts | Keep green; extend (§8) |
 
+### After PR #71 (B2b-2)
+
+#71 was open when this plan was last patched (read at head `b5473adf532caa960ce8245ba70c144a7c277d8f`); everything else in §1 describes `main`. **B3a's first step is to re-check §1, §7.1 and §9 against the merged code.**
+
+| Area | What #71 changes | Effect on B3 |
+|---|---|---|
+| Version GET (`routes/videos.ts`) | `comments` leaves the response, staff and client | B3a adds `decisions` to the new shape |
+| New `GET /workspace/videos/versions/:versionId/comments` | cursor paged, oldest first, default and cap 200; clients get client-audience notes only | Comment leak tests run against this route |
+| `version-page.tsx` | loads every comment page in a second query under `["version", id]` | B3b edits the same file; invalidating `["version"]` still refreshes both |
+| `app/portal/videos/[versionId]/page.tsx` | loads comments the same way | B3b edits the same file |
+| `api-client.ts`, `use-cursor-list.ts`, `packages/shared/src/pagination.ts`, route inventory, tenant fuzz | additive | merge overlap only |
+| `review-surface.tsx`, `comments-panel.tsx`, `review-header.tsx`, `packages/db/src/pagination.ts` | not touched | the layout findings in §7.1 and the `keyset` change in B3d stand |
+
 ### What is missing or wrong
 
 1. **No web UI** for request, decide, cancel or amend. `api-client.ts` has no function for them.
@@ -59,14 +72,24 @@ The server side of review shipped in A6 and A8. **No web code calls any of it.**
 
 ## 2. Schema
 
-One small migration, **`0021_review_text_limits`** (Q11), from `drizzle-kit generate`:
+One small migration, **`review_text_limits`** (Q11), from `drizzle-kit generate`. It takes whatever number is next when it is built (0021 at the base SHA).
 
 | Table | Constraint |
 |---|---|
 | `review_requests` | `review_requests_message_length_check`: `char_length(message) <= 2000` |
 | `review_decisions` | `review_decisions_reason_length_check`: `char_length(reason) <= 2000` |
 
-The API already refuses longer text, so no existing row should fail; no data is changed. The cancel reason (500) lives only in audit metadata and gets no column.
+**Preflight**, on each database before the migration is applied; record both counts in the PR:
+
+```sql
+SELECT 'review_requests.message' AS col, count(*) FROM review_requests WHERE char_length(message) > 2000
+UNION ALL
+SELECT 'review_decisions.reason', count(*) FROM review_decisions WHERE char_length(reason) > 2000;
+```
+
+The API already refuses longer text, so both should be 0. A non-zero count stops the work and is reported; no data is changed or deleted. Keep the `when` timestamp `drizzle-kit` writes in `meta/_journal.json`: never hand-edit it. If the migration is regenerated after a merge, check it is later than the previous entry's, because the migrator skips older ones.
+
+The cancel reason (500) lives only in audit metadata and gets no column.
 
 No new table, column or index. The queue query (§5.4) reads open requests, few per workspace; B3d records its `EXPLAIN` on seeded data and adds an index only if the plan needs one.
 
@@ -157,7 +180,7 @@ All under `/api/v1/workspace`. Every route calls `authorize` first. Writes audit
 
 Staff responses: `{ reviewRequest, version, task }` (decide adds `decision`). Client decide response: `{ version: { id, reviewStatus } }` only.
 
-`makeClientVisible` (Q2): a client-stage request on a version that is not client-visible answers **422 `CLIENT_VISIBILITY_REQUIRED`** unless the flag is true. With it, the command sets the flag in the same transaction and audits `version.client_visibility_changed` with before and after. It is refused (422 `REVIEW_OPTION_NOT_ALLOWED`) on an internal request. Cancelling later does not hide the version again.
+`makeClientVisible` (Q2): a client-stage request on a version that is not client-visible answers **422 `CLIENT_VISIBILITY_REQUIRED`** unless the flag is true. With it, the command sets the flag in the same transaction and audits `version.client_visibility_changed` with before and after. It is refused (422 `REVIEW_OPTION_NOT_ALLOWED`) on an internal request. Cancelling later does not hide the version again, and the request dialog says so (§7.3).
 
 The web sends `expectedRowVersion` for decide from the staff `openRequest.rowVersion`. Clients omit it: their view has no request row version, and the request id in the path is the real guard (§6.6, A6).
 
@@ -212,6 +235,8 @@ GET /review-queue?view=needs_review|revisions|ready_for_client|approved|delivere
 - Visibility is in the query (`visibleDeliverableCondition`), and `authorize` still checks each row. Posters are signed after that check. Constant query count.
 
 ### 5.5 Errors and fixed web copy
+
+Copy for the new `CLIENT_VISIBILITY_REQUIRED` code ships in B3a, with the code. Copy for `REQUEST_CLOSED`, `ALREADY_DECIDED` and both idempotency key codes ships in B3b.
 
 | Status, code | When | Web copy |
 |---|---|---|
@@ -286,7 +311,7 @@ Height budget: `100dvh - 52 - 48 - 56 - 48`, with version stack, actions and com
 - Rule selector: managers on an internal request only. Labels from `@repo/shared` ("Any one reviewer", "Everyone must approve"). A client request is always ANY and final, so no selector.
 - "This approval is final" checkbox: managers, internal stage, unchecked (D3).
 - Due date and message, both optional.
-- Choosing a client reviewer shows "Client can see this version". If the version is not yet visible, a required checkbox "Show this version to the client" sets `makeClientVisible`.
+- Choosing a client reviewer shows "Client can see this version". If the version is not yet visible, a required checkbox "Show this version to the client" sets `makeClientVisible`, with the line under it: "The client can still see this version if you cancel the review."
 - Submit label "Send request". Errors inline, from the copy map. Candidates loading, empty ("Nobody can review this yet. Give a client contact access to the project.") and error states.
 - With a request open: **Cancel request** (`ConfirmButton`) and **Edit reviewers** (same picker; decided seats cannot be removed) from the request's `_perm`.
 - The project-header "Request review" (DESIGN_SYSTEM §6.3) stays with the project header in B5.
@@ -325,14 +350,14 @@ Failing first; exact status codes.
 - Queue: for owner, PM, project editor, task-scoped editor and scriptwriter, the union of all pages of each view equals the unpaged, `authorize`-filtered expectation, no duplicate or gap, including equal due dates, undated rows and microsecond ties. `counts` equals the union sizes.
 
 **API, leak**
-- With an internal request, seats, internal decision reasons and internal comments present: client and guest version GET, share view, portal and decide responses carry no seat, rule, reason, decider or internal status. `decisions` is absent.
+- With an internal request, seats, internal decision reasons and internal comments present: client and guest version GET, the paged comments route, share view, portal and decide responses carry no seat, rule, reason, decider or internal status. `decisions` is absent.
 - Queue and candidates: client 403, unauthenticated 401, another workspace's version id 404 and its ids in queue filters return nothing; a task-scoped editor's queue, counts and facets name nothing outside their tasks; no email anywhere.
 
 **API, behaviour**
 - `makeClientVisible`: 422 without it, flag and audit row with it, refused on internal, 403 for a non-manager, rolled back when seats are refused; the client is then notified and can decide.
 - `CHECK`s: a direct insert of 2001 characters fails.
 - Races in §4, looped 50 where not forced.
-- Query counts above zero and equal for 1 and 50: candidates, queue page, version GET with 1 and 50 decisions.
+- Query counts, each comparing 1 row with 50 rows and asserting the count is above zero first: candidates (1 and 50 eligible people), queue page (1 and 50 deliverables), version GET (1 and 50 decisions).
 - Route inventory, tenant fuzz, matrix regeneration, existing review and Gate 1 suites.
 - Migration: `drizzle-kit check` and from-scratch migrate.
 
@@ -348,7 +373,7 @@ Failing first; exact status codes.
 
 **Web**
 - Decide: hidden for editor and scriptwriter; shown for seated PM and client; disabled for `state` and read-only with mapped copy; Approve needs two presses; `REASON_REQUIRED` keeps the dialog; 409 refetches; same key on retry, new key on edit; no server message rendered.
-- Dialog: stage from `_perm`; selector and final box only for managers on internal; client tags and visibility notice; checkbox required; labels from shared; cancel and edit from the request's `_perm`.
+- Dialog: stage from `_perm`; selector and final box only for managers on internal; client tags and visibility notice; checkbox required, with the stays-visible-after-cancel line; labels from shared; cancel and edit from the request's `_perm`.
 - Queue: columns, views, URL state, facets hidden for editors, `J`/`K`/Enter, load more, each state.
 - Layout: action row order, composer last in the panel, share page has no actions; composer audience tests still pass.
 
@@ -372,22 +397,28 @@ Not covered: guest decisions (B6), Inbox (B4), realtime.
 
 | PR | One concern | Contents (commit layers) | Depends on |
 |---|---|---|---|
-| **B3a** | what the review UI needs from the server | `db: review text limits (0021)`; `api: reviewer candidates`; `api: client visibility on review request`; `api: decisions on version detail`; `test: review races` | this plan, Q1, Q2, Q5 |
-| **B3b** | deciding | `web: review action row and composer position`; `web: approve and request changes (staff, portal)`; `web: decision history and copy` | B3a (decisions) |
+| **B3a** | what the review UI needs from the server | `db: review text limits`; `api: reviewer candidates`; `api, web: client visibility on review request` (with the `CLIENT_VISIBILITY_REQUIRED` copy); `api: decisions on version detail`; `test: review races`; `docs: record B3 deferrals in ROADMAP` (§11) | **#71 merged** |
+| **B3b** | deciding | `web: review action row and composer position`; `web: approve and request changes (staff, portal)`; `web: decision history and reason copy` (`REQUEST_CLOSED`, `ALREADY_DECIDED`, `IDEMPOTENCY_KEY_REUSED`, `IDEMPOTENCY_KEY_REQUIRED`); `docs: amend ARCHITECTURE §11.5 and DESIGN_SYSTEM §6.4` | **#71 merged**, B3a (decisions) |
 | **B3c** | asking | `shared: review option labels`; `web: request review dialog`; `web: cancel and edit reviewers` | B3a, B3b (action row) |
-| **B3d** | the queue's data | `db: keyset over an expression`; `api: review queue` | this plan, Q3, Q4 |
+| **B3d** | the queue's data | `db: keyset over an expression`; `api: review queue` | nothing open; does not wait for #71 |
 | **B3e** | the queue's screen | `web: review queue table and saved views` | B3d |
 
-**Parallel** (separate worktrees): B3a with B3d (only the route inventory and tenant-fuzz maps overlap); then B3e with B3b or B3c (only `api-client.ts` and `reason-copy.ts` overlap). **Serial:** B3b before B3c, because both edit `review-surface.tsx` and `version-page.tsx`.
+**The B3b amendments:** ARCHITECTURE §11.5: the decide controls sit in the action row under the player, not in the header. DESIGN_SYSTEM §6.4: the same, and Request changes asks for a reason that is required only when the server says so (`REASON_REQUIRED`), replacing "prompts for a note, non-blocking".
+
+**Why #71 first:** B3a and B3b change the version GET and the version and portal pages that #71 rewrites.
+
+**Parallel** (separate worktrees): B3d with #71, B3a or B3b (only the route inventory, tenant fuzz and `api-client.ts` overlap); B3e with B3b or B3c (only `api-client.ts` and `reason-copy.ts` overlap). **Serial:** B3a, then B3b, then B3c; B3b and B3c both edit `review-surface.tsx` and `version-page.tsx`.
 
 ---
 
-## 10. Open questions
+## 10. Decisions
 
-| # | Question | Recommended default |
+All fifteen are **decided**, each with the default the plan recommended.
+
+| # | Question | Decided |
 |---|---|---|
 | Q1 | **Reviewer picker needs a new endpoint** (§5.2). It lets an editor see the names and roles of owners and PMs. Add it? | Yes, names and roles only, no email |
-| Q2 | **Client request on a hidden version** reaches nobody. Refuse it, or show the version as part of the request? | Require explicit `makeClientVisible`; atomic and audited; owner and PM only. B6 "Send to client" builds on it |
+| Q2 | **Client request on a hidden version** reaches nobody. Refuse it, or show the version as part of the request? | Require explicit `makeClientVisible`; atomic and audited; owner and PM only. The dialog states that the version stays visible to the client after a cancel. B6 "Send to client" builds on it |
 | Q3 | **New `GET /review-queue`**, instead of the browser reading 12 projects? | Yes |
 | Q4 | ROADMAP says queue "workflow statuses". Task workflow columns, or review states? Who sees the client filter? | Review states (the five views; Stitch shows the same four plus "Ready for client"). Client filter for owner and PM |
 | Q5 | May staff, including the assigned editor, read every decision and reason, including a client's? | Yes; without it "changes requested" has no explanation |
@@ -396,7 +427,7 @@ Not covered: guest decisions (B6), Inbox (B4), realtime.
 | Q8 | Comment audience change was moved to B3. Build now? | Defer to B6: it needs a rule for replies and already-seen client history |
 | Q9 | Offer guest email reviewers? Guests cannot decide or get email until B6 | No; B6 adds them. The API keeps accepting them |
 | Q10 | DESIGN_SYSTEM says the note prompt is non-blocking; ARCHITECTURE F5 and the server require a reason or an own open comment | ARCHITECTURE wins; reason field, required only when the server says so; amend DESIGN_SYSTEM §6.4 wording |
-| Q11 | Add the two length `CHECK`s (one migration)? | Yes |
+| Q11 | Add the two length `CHECK`s (one migration)? | Yes, with the preflight count in §2 |
 | Q12 | ROADMAP names request and decide. Include cancel and edit reviewers? | Yes: the "no reviewers left" notice tells the PM to do exactly these |
 | Q13 | Client decisions on the portal version page in B3; portal home redesign ("Ready for your review" hero)? | Decisions in B3b; home redesign stays with B6 |
 | Q14 | Publish realtime invalidations for review commands? | Not in B3; focus refetch is enough |
@@ -410,13 +441,17 @@ Not covered: guest decisions (B6), Inbox (B4), realtime.
 - The action row changes client and share screens, which use the same component.
 - A request whose reviewers are all removed stays open until someone cancels or edits it; B3c is what makes that possible.
 
-## 11. Deferred items (to record in ROADMAP once confirmed)
+## 11. Deferred items
 
-| Item | Was | Proposed |
-|---|---|---|
-| `expiresAt` and expiry job; closing guest-only requests | B3 | after Gate 1 (Q7) |
-| Comment audience change | B3 | B6 (Q8) |
-| Guest reviewers in the picker | — | B6 (Q9) |
-| Project header "Request review" | DESIGN_SYSTEM §6.3 | B5 |
-| Queue grid lens | B3 optional | later (Q15) |
-| Realtime invalidation for reviews | — | later (Q14) |
+Decided in §10. Compared with ROADMAP at the base SHA, which **does not record all of them yet**; B3a adds the missing lines.
+
+| Item | Goes to | ROADMAP today | Change needed |
+|---|---|---|---|
+| `expiresAt` and the expiry job | after Gate 1 (Q7) | "A6 decisions": deferred to B3 | move |
+| Closing requests whose only seats are guests | with the expiry job | "Later (expiry job)" | none |
+| Comment audience change | B6 (Q8) | "A6 decisions": deferred to B3 | move |
+| Guest reviewers in the picker | B6 (Q9) | not listed | add |
+| Project header "Request review" | B5 | B5 has the project header bar with one primary action by role | none |
+| Queue grid lens | later (Q15) | B3: "grid optional" | add under "Later" |
+| Realtime invalidation for reviews | later (Q14) | not listed | add |
+| Portal home "Ready for your review" hero | B6 (Q13) | B6 has the portal shell and mobile work, not the hero | add |
