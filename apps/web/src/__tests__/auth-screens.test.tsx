@@ -1,4 +1,5 @@
 import * as React from "react";
+import { toast as sonner } from "@repo/ui";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import AcceptInvitePage from "@/app/accept-invite/page";
@@ -137,6 +138,14 @@ describe("two-factor step", () => {
     signInWithPassword();
     return (await screen.findByLabelText("6-digit TOTP code")) as HTMLInputElement;
   };
+
+  it("announces the step with an info toast, not a success one", async () => {
+    const info = vi.spyOn(sonner, "info");
+    const success = vi.spyOn(sonner, "success");
+    await reachTwoFactor();
+    expect(info).toHaveBeenCalledWith("Two-factor verification required.");
+    expect(success).not.toHaveBeenCalled();
+  });
 
   it("takes six digits and verifies them, with trust-device as the server offers it", async () => {
     mocks.verifyTotp.mockResolvedValue({ error: { status: 401, code: "INVALID_CODE", message: RAW } });

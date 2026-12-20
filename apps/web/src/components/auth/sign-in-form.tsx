@@ -278,7 +278,7 @@ export function SignInForm({
       const data = res.data as { twoFactorRedirect?: boolean } | null;
       if (data?.twoFactorRedirect) {
         setStep("two-factor");
-        notify({ message: "Two-factor verification required." });
+        notify({ message: "Two-factor verification required.", tone: "info" });
         return;
       }
 
@@ -347,7 +347,7 @@ export function SignInForm({
       const data = res.data as { twoFactorRedirect?: boolean } | null;
       if (data?.twoFactorRedirect) {
         setStep("two-factor");
-        notify({ message: "Two-factor verification required." });
+        notify({ message: "Two-factor verification required.", tone: "info" });
         return;
       }
 
