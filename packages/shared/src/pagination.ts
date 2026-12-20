@@ -10,6 +10,21 @@ export const pageQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
 });
 
+/** Version comments: the player reads every page for its timeline, so pages are larger. */
+export const COMMENT_PAGE_SIZE = 200;
+
+export const commentPageQuerySchema = pageQuerySchema.extend({
+  limit: z.coerce.number().int().min(1).max(COMMENT_PAGE_SIZE).default(COMMENT_PAGE_SIZE),
+});
+
+/** The payout summary holds two lists, so each has its own cursor; `limit` is for both. */
+export const payoutSummaryQuerySchema = z.object({
+  editorUserId: z.string().trim().min(1).optional(),
+  ledgerCursor: z.string().optional(),
+  requestsCursor: z.string().optional(),
+  limit: pageQuerySchema.shape.limit,
+});
+
 /** Longest cursor accepted; the ones we give are well under it. */
 export const MAX_CURSOR_LENGTH = 512;
 

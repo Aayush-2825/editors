@@ -400,7 +400,13 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
     });
     expect(crossClientRes.statusCode).toBe(404);
     expect(reviewerAllowed.statusCode).toBe(200);
-    const detail = reviewerAllowed.json() as { comments: unknown[] };
+    const listed = await app.inject({
+      method: "GET",
+      url: `/api/v1/workspace/videos/versions/${initBody.versionId}/comments`,
+      headers: { cookie: reviewerCookies, "x-workspace-slug": workspaceSlug },
+    });
+    expect(listed.statusCode).toBe(200);
+    const detail = listed.json() as { comments: unknown[] };
     expect(detail.comments).toHaveLength(0); // internal note stays hidden!
 
     // 4. Share link stores SHA-256 tokenHash, enforces guest cookie, and supports review
@@ -595,14 +601,18 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       headers: reviewerHeaders,
     });
     expect(detailRes.statusCode).toBe(200);
-    const detailBody = detailRes.json() as {
-      versions: Array<{ id: string }>;
-      comments: Array<{ plainText: string; annotations: unknown[] }>;
-    };
+    const detailBody = detailRes.json() as { versions: Array<{ id: string }> };
+    const notesRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/workspace/videos/versions/${v1.versionId}/comments`,
+      headers: reviewerHeaders,
+    });
+    expect(notesRes.statusCode).toBe(200);
+    const notes = notesRes.json() as { comments: Array<{ plainText: string; annotations: unknown[] }> };
     const internal = await dbHandle.db.select().from(comments).where(eq(comments.audience, "internal"));
     expect(internal.length).toBeGreaterThan(0);
-    for (const note of internal) expect(detailRes.body).not.toContain(note.id);
-    expect(detailBody.comments.flatMap((c) => c.annotations)).toEqual([]);
+    for (const note of internal) expect(detailRes.body + notesRes.body).not.toContain(note.id);
+    expect(notes.comments.flatMap((c) => c.annotations)).toEqual([]);
     expect(detailBody.versions.some((ver) => ver.id === v2.versionId)).toBe(
       false,
     );

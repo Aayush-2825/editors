@@ -1,5 +1,6 @@
 import type { AppAuth } from "@repo/auth";
-import { and, desc, eq, isNull, projectFiles, users, type Database } from "@repo/db";
+import { and, eq, isNull, keyset, projectFiles, users, type Database } from "@repo/db";
+import { pageQuerySchema } from "@repo/shared";
 import { isWorkspaceObjectKey, type StorageClient } from "@repo/storage";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -25,14 +26,22 @@ export function createProjectFileRoutes(deps: ProjectFileRoutesDeps): FastifyPlu
   return async (app) => {
     app.get(
       "/api/v1/workspace/projects/:projectId/files",
-      { schema: { params: z.object({ projectId: z.string().min(1) }) } },
+      { schema: { params: z.object({ projectId: z.string().min(1) }), querystring: pageQuerySchema } },
       async (request) => {
         const authz = await requireRequestAuthz(deps, request);
         const { repo } = authz;
         await authz.authorize({ kind: "project", id: request.params.projectId }, "view_project_files");
 
+        const keys = keyset({
+          list: "project-files",
+          filters: { projectId: request.params.projectId },
+          sortBy: projectFiles.createdAt,
+          id: projectFiles.id,
+          direction: "desc",
+          ...request.query,
+        });
         // One query, whatever the number of files (the uploader's name is joined, not looked up).
-        const files = await repo
+        const rows = await repo
           .select({
             id: projectFiles.id,
             name: projectFiles.name,
@@ -43,13 +52,16 @@ export function createProjectFileRoutes(deps: ProjectFileRoutesDeps): FastifyPlu
             uploadedById: projectFiles.uploadedBy,
             uploadedByName: users.name,
             createdAt: projectFiles.createdAt,
+            cursorKey: keys.key,
           })
           .from(projectFiles)
           .leftJoin(users, eq(users.id, projectFiles.uploadedBy))
-          .where(and(eq(projectFiles.projectId, request.params.projectId), isNull(projectFiles.deletedAt)))
-          .orderBy(desc(projectFiles.createdAt), desc(projectFiles.id));
+          .where(and(eq(projectFiles.projectId, request.params.projectId), isNull(projectFiles.deletedAt), keys.after))
+          .orderBy(...keys.orderBy)
+          .limit(keys.fetch);
+        const { items, nextCursor } = keys.page(rows, (row) => row.id);
 
-        return { files };
+        return { files: items, nextCursor };
       },
     );
 

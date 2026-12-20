@@ -10,6 +10,8 @@ import {
   generateId,
   inArray,
   isNull,
+  hasClientVisibleVersion,
+  keyset,
   shareLinks,
   versions,
   workspaces,
@@ -19,6 +21,7 @@ import {
 import { findShareLinkByTokenHash } from "@repo/db/lookups";
 import {
   createShareLinkSchema,
+  pageQuerySchema,
   createVideoCommentSchema,
   decideReviewRequestSchema,
   guestSessionSchema,
@@ -182,9 +185,14 @@ export function createShareLinkRoutes(
   }
 
   /** What a link opens: its scope, limited to versions shared with the client. */
+  /**
+   * One page of the videos of a link a guest may see, most recently updated
+   * first, with their versions. Visibility is in the query, so a page is full.
+   */
   async function resolveShareAssetsAndVersions(
     repo: ScopedRepository,
     link: typeof shareLinks.$inferSelect,
+    page: z.infer<typeof pageQuerySchema>,
   ) {
     // `share_links_scope_check` guarantees the columns each scope type needs.
     const scope =
@@ -197,36 +205,45 @@ export function createShareLinkRoutes(
               : []),
           ];
 
-    const inScope = await repo
-      .select()
+    const keys = keyset({
+      list: "share",
+      filters: { shareLinkId: link.id },
+      sortBy: deliverables.updatedAt,
+      id: deliverables.id,
+      direction: "desc",
+      ...page,
+    });
+    const rows = await repo
+      .select({ asset: deliverables, cursorKey: keys.key })
       .from(deliverables)
       .where(
         and(
           eq(deliverables.workspaceId, link.workspaceId),
           isNull(deliverables.deletedAt),
           ...scope,
+          hasClientVisibleVersion(),
+          keys.after,
         ),
       )
-      .orderBy(desc(deliverables.updatedAt));
+      .orderBy(...keys.orderBy)
+      .limit(keys.fetch);
+    const { items, nextCursor } = keys.page(rows, (row) => row.asset.id);
+    const assets = items.map((row) => row.asset);
 
-    const shared =
-      inScope.length > 0
-        ? await repo
-            .select()
-            .from(versions)
-            .where(
-              and(
-                eq(versions.workspaceId, link.workspaceId),
-                inArray(versions.deliverableId, inScope.map((d) => d.id)),
-                eq(versions.isClientVisible, true),
-                isNull(versions.deletedAt),
-              ),
-            )
-            .orderBy(desc(versions.versionNumber))
-        : [];
+    const shared = await repo
+      .select()
+      .from(versions)
+      .where(
+        and(
+          eq(versions.workspaceId, link.workspaceId),
+          inArray(versions.deliverableId, assets.map((d) => d.id)),
+          eq(versions.isClientVisible, true),
+          isNull(versions.deletedAt),
+        ),
+      )
+      .orderBy(desc(versions.versionNumber));
 
-    const visible = new Set(shared.map((v) => v.deliverableId));
-    return { assets: inScope.filter((d) => visible.has(d.id)), versions: shared };
+    return { assets, versions: shared, nextCursor };
   }
 
   function requireGuestSession(
@@ -295,7 +312,7 @@ export function createShareLinkRoutes(
       "/api/v1/workspace/share-links",
       {
         schema: {
-          querystring: z.object({ projectId: z.string().optional() }),
+          querystring: pageQuerySchema.extend({ projectId: z.string().optional() }),
         },
       },
       async (request) => {
@@ -304,11 +321,23 @@ export function createShareLinkRoutes(
         await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "view_share_links");
         const { projectId } = request.query;
 
-        const links = await repo
-          .select()
+        const keys = keyset({
+          list: "share-links",
+          filters: { projectId },
+          sortBy: shareLinks.createdAt,
+          id: shareLinks.id,
+          direction: "desc",
+          limit: request.query.limit,
+          cursor: request.query.cursor,
+        });
+        const rows = await repo
+          .select({ link: shareLinks, cursorKey: keys.key })
           .from(shareLinks)
-          .where(projectId ? eq(shareLinks.projectId, projectId) : undefined)
-          .orderBy(desc(shareLinks.createdAt));
+          .where(and(projectId ? eq(shareLinks.projectId, projectId) : undefined, keys.after))
+          .orderBy(...keys.orderBy)
+          .limit(keys.fetch);
+        const { items, nextCursor } = keys.page(rows, (row) => row.link.id);
+        const links = items.map((row) => row.link);
         const policy = await authz.load({
           shareLinkIds: links.map((l) => l.id),
           projectIds: projectId ? [projectId] : [],
@@ -319,6 +348,7 @@ export function createShareLinkRoutes(
           ...(projectId
             ? { _perm: toPerm(authz.allowedActions(policy, { kind: "project", id: projectId })) }
             : {}),
+          nextCursor,
           shareLinks: links.map((l) => ({
             id: l.id,
             scope: shareScopeWire(l.scopeType),
@@ -458,6 +488,7 @@ export function createShareLinkRoutes(
       {
         schema: {
           params: z.object({ token: z.string().min(1) }),
+          querystring: pageQuerySchema,
         },
       },
       async (request) => {
@@ -483,10 +514,11 @@ export function createShareLinkRoutes(
             deliverables: [],
             versions: [],
             comments: [],
+            nextCursor: null,
           };
         }
 
-        const { assets, versions: shared } = await resolveShareAssetsAndVersions(repo, link);
+        const { assets, versions: shared, nextCursor } = await resolveShareAssetsAndVersions(repo, link, request.query);
         const authz = await shareAuthz(request, link, guest);
         const media = await externalMedia(
           authz,
@@ -506,6 +538,7 @@ export function createShareLinkRoutes(
           deliverables: media.deliverables,
           versions: media.versions,
           comments: media.comments,
+          nextCursor,
         };
       },
     );

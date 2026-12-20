@@ -146,6 +146,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`POST ${WORKSPACE}/uploads/:id/abort`]: undefined,
   [`PATCH ${WORKSPACE}/videos/versions/:versionId/visibility`]: { isClientVisible: false },
   [`GET ${WORKSPACE}/videos/versions/:versionId`]: undefined,
+  [`GET ${WORKSPACE}/videos/versions/:versionId/comments`]: undefined,
   [`GET ${WORKSPACE}/videos/versions/:versionId/download`]: undefined,
   [`PATCH ${WORKSPACE}/videos/versions/:versionId/download-access`]: {
     clientDownloadEnabled: true,
