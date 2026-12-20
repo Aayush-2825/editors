@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   getCurrentWorkspace: vi.fn(),
   listProjects: vi.fn(),
   getVideoVersionDetail: vi.fn(),
+  listVideoComments: vi.fn(),
   archiveVideoAsset: vi.fn(),
   unarchiveVideoAsset: vi.fn(),
   createVideoComment: vi.fn(),
@@ -99,27 +100,30 @@ const detail = (archive: { actions: string[]; denied?: Record<string, string> } 
     },
     versions: [versionRow("v2", 2), versionRow("v1", 1)],
     posterUrl: null,
-    comments: [
-      {
-        id: "c1",
-        versionId: "v2",
-        parentId: null,
-        authorDisplayName: "Priya",
-        timestampMs: null,
-        frameNumber: 240,
-        body: "Trim this",
-        visibility: "internal",
-        resolvedAt: null,
-        createdAt: "2026-12-01T00:00:00Z",
-        _perm: { actions: ["view", "resolve"] },
-      },
-    ],
     annotations: [],
     openRequest: null,
   }) as unknown as VideoVersionDetailResponse;
 
+/** The comments route, read apart from the version. */
+const COMMENTS = [
+  {
+    id: "c1",
+    versionId: "v2",
+    parentId: null,
+    authorDisplayName: "Priya",
+    timestampMs: null,
+    frameNumber: 240,
+    body: "Trim this",
+    visibility: "internal",
+    resolvedAt: null,
+    createdAt: "2026-12-01T00:00:00Z",
+    _perm: { actions: ["view", "resolve"] },
+  },
+];
+
 const urls: URLSearchParams[] = [];
 function open(searchParams = "") {
+  mocks.listVideoComments.mockResolvedValue({ comments: COMMENTS, nextCursor: null });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   renderWithTooltips(
     <QueryClientProvider client={client}>

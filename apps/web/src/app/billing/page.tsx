@@ -24,10 +24,14 @@ import {
   toast,
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
-import { api } from "@/lib/api-client";
+import { LoadMore } from "@/components/ui/data-table";
+import { api, type BillingInvoiceRow } from "@/lib/api-client";
+import { useCursorList } from "@/lib/use-cursor-list";
 import { errorCopy } from "@/lib/reason-copy";
 
 type BillingData = Awaited<ReturnType<typeof api.getWorkspaceBilling>>;
+
+const invoicesOf = (page: { invoices: BillingInvoiceRow[] }) => page.invoices;
 
 export default function BillingPage() {
   const [data, setData] = React.useState<BillingData | null>(null);
@@ -36,10 +40,17 @@ export default function BillingPage() {
   const [storageGb, setStorageGb] = React.useState("100");
   const [busy, setBusy] = React.useState(false);
 
+  const invoices = useCursorList({
+    queryKey: ["billing-invoices"],
+    fetchPage: (cursor: string | undefined, signal: AbortSignal) => api.listBillingInvoices(undefined, { cursor }, signal),
+    itemsOf: invoicesOf,
+  });
+  const { reload: reloadInvoices } = invoices;
+
   const loadBilling = React.useCallback(async () => {
-    const res = await api.getWorkspaceBilling();
+    const [res] = await Promise.all([api.getWorkspaceBilling(), reloadInvoices()]);
     setData(res);
-  }, []);
+  }, [reloadInvoices]);
 
   React.useEffect(() => {
     let active = true;
@@ -291,13 +302,17 @@ export default function BillingPage() {
 
           <div className="rounded-2xl border border-border bg-surface p-card">
             <h3 className="mb-3 text-sm font-medium text-foreground">
-              Invoices ({data.invoices.length})
+              Invoices ({invoices.items.length}{invoices.hasMore ? "+" : ""})
             </h3>
-            {data.invoices.length === 0 ? (
+            {invoices.error ? (
+              <p className="text-xs text-muted-foreground">{errorCopy(invoices.error, "Could not load invoices.")}</p>
+            ) : invoices.loading ? (
+              <Skeleton className="h-10 w-full rounded-xl" />
+            ) : invoices.items.length === 0 ? (
               <p className="text-xs text-muted-foreground">No invoices recorded yet.</p>
             ) : (
               <div className="space-y-2">
-                {data.invoices.map((inv) => (
+                {invoices.items.map((inv) => (
                   <div
                     key={inv.id}
                     className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/40 px-4 py-2.5 text-xs"
@@ -317,6 +332,7 @@ export default function BillingPage() {
                 ))}
               </div>
             )}
+            {invoices.hasMore ? <LoadMore loading={invoices.loadingMore} onClick={invoices.loadMore} /> : null}
           </div>
         </div>
       ) : null}

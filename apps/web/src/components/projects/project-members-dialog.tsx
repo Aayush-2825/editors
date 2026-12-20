@@ -18,6 +18,8 @@ import {
   api,
   type ProjectMemberRow,
 } from "@/lib/api-client";
+import { LoadMore } from "@/components/ui/data-table";
+import { useCursorList } from "@/lib/use-cursor-list";
 import { errorCopy } from "@/lib/reason-copy";
 
 export interface ProjectMembersDialogProps {
@@ -28,50 +30,36 @@ export interface ProjectMembersDialogProps {
   canManage: boolean;
 }
 
-export function ProjectMembersDialog({
-  projectId,
-  open,
-  onOpenChange,
-  canManage,
-}: ProjectMembersDialogProps) {
-  const [members, setMembers] = React.useState<ProjectMemberRow[]>([]);
-  const [loading, setLoading] = React.useState(false);
+export function ProjectMembersDialog({ open, onOpenChange, ...rest }: ProjectMembersDialogProps) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Project members &amp; access</DialogTitle>
+          <DialogDescription>
+            Assign editors and internal collaborators to this project, or toggle portal visibility for client reviewers.
+          </DialogDescription>
+        </DialogHeader>
+        {/* Mounted only while open, so the list is asked for then. */}
+        <ProjectMemberList {...rest} />
+      </DialogContent>
+    </Dialog>
+  );
+}
 
-  const loadMembers = React.useCallback(async () => {
-    try {
-      const res = await api.listProjectMembers(projectId);
-      setMembers(res.members);
-    } catch (err) {
-      toast.error(
-        errorCopy(err, "Could not load project members."),
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [projectId]);
+const membersOf = (page: { members: ProjectMemberRow[] }) => page.members;
+
+function ProjectMemberList({ projectId, canManage }: Pick<ProjectMembersDialogProps, "projectId" | "canManage">) {
+  const list = useCursorList({
+    queryKey: ["project-members", projectId],
+    fetchPage: (cursor: string | undefined, signal: AbortSignal) => api.listProjectMembers(projectId, undefined, { cursor }, signal),
+    itemsOf: membersOf,
+  });
+  const { items: members, loading, error, reload: loadMembers } = list;
 
   React.useEffect(() => {
-    if (!open) return;
-    let active = true;
-    api
-      .listProjectMembers(projectId)
-      .then((res) => {
-        if (active) setMembers(res.members);
-      })
-      .catch((err) => {
-        if (active) {
-          toast.error(
-            errorCopy(err, "Could not load project members."),
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [open, projectId]);
+    if (error) toast.error(errorCopy(error, "Could not load project members."));
+  }, [error]);
 
   const handleToggleClientAccess = async (member: ProjectMemberRow) => {
     try {
@@ -113,15 +101,7 @@ export function ProjectMembersDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Project members &amp; access</DialogTitle>
-          <DialogDescription>
-            Assign editors and internal collaborators to this project, or toggle portal visibility for client reviewers.
-          </DialogDescription>
-        </DialogHeader>
-
+    <>
         {loading ? (
           <RenderBar label="Loading members" />
         ) : (
@@ -186,7 +166,7 @@ export function ProjectMembersDialog({
             })}
           </div>
         )}
-      </DialogContent>
-    </Dialog>
+      {list.hasMore ? <LoadMore loading={list.loadingMore} onClick={list.loadMore} /> : null}
+    </>
   );
 }

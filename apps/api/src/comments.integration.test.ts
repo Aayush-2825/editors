@@ -44,8 +44,8 @@ describe("comment create carries the frame", () => {
     const response = await as("pm", "POST", url(w.versionId), { body: "Overall: great", frame: null });
     expect(response.statusCode, response.body).toBe(201);
     expect(json(response).comment).toMatchObject({ frameNumber: null, timestampMs: null });
-    const detail = await as("pm", "GET", `/videos/versions/${w.versionId}`);
-    expect(json(detail).comments[0]).toMatchObject({ frameNumber: null, timestampMs: null });
+    const listed = await as("pm", "GET", `/videos/versions/${w.versionId}/comments`);
+    expect(json(listed).comments[0]).toMatchObject({ frameNumber: null, timestampMs: null });
   });
 
   it("accepts the frame equal to the duration and refuses one more", async () => {

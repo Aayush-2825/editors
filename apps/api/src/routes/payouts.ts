@@ -4,13 +4,13 @@ import {
   and,
   asc,
   auditLogs,
-  desc,
   editorCompensationProfiles,
   editorLedgerEntries,
   eq,
   generateId,
   inArray,
   payoutRequests,
+  keyset,
   users,
   workspaceMembers,
   workspaces,
@@ -24,6 +24,7 @@ import {
   createPayoutRequestSchema,
   reviewPayoutRequestSchema,
   upsertCompensationProfileSchema,
+  payoutSummaryQuerySchema,
 } from "@repo/shared";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
@@ -127,9 +128,7 @@ export function createPayoutRoutes(
       "/api/v1/workspace/payouts/summary",
       {
         schema: {
-          querystring: z.object({
-            editorUserId: z.string().trim().min(1).optional(),
-          }),
+          querystring: payoutSummaryQuerySchema,
         },
       },
       async (request) => {
@@ -144,6 +143,23 @@ export function createPayoutRoutes(
         const seesAll = permitted.actions.includes("view_all_payouts");
 
         const targetEditorId = seesAll ? request.query.editorUserId : userId;
+        // Both lists are newest first; each has its own cursor.
+        const listKeys = <T extends typeof editorLedgerEntries | typeof payoutRequests>(
+          list: string,
+          table: T,
+          cursor: string | undefined,
+        ) =>
+          keyset({
+            list,
+            filters: { editorUserId: targetEditorId },
+            sortBy: table.createdAt,
+            id: table.id,
+            direction: "desc",
+            limit: request.query.limit,
+            cursor,
+          });
+        const ledgerKeys = listKeys("payout-ledger", editorLedgerEntries, request.query.ledgerCursor);
+        const requestKeys = listKeys("payout-requests", payoutRequests, request.query.requestsCursor);
 
         const editorMembers = await repo
           .select({
@@ -197,7 +213,7 @@ export function createPayoutRoutes(
           );
         }
 
-        const ledgerEntries = await repo
+        const ledgerRows = await repo
           .select({
             id: editorLedgerEntries.id,
             editorUserId: editorLedgerEntries.editorUserId,
@@ -209,12 +225,14 @@ export function createPayoutRoutes(
             currency: editorLedgerEntries.currency,
             note: editorLedgerEntries.note,
             createdAt: editorLedgerEntries.createdAt,
+            cursorKey: ledgerKeys.key,
           })
           .from(editorLedgerEntries)
           .innerJoin(users, eq(editorLedgerEntries.editorUserId, users.id))
-          .where(and(...ledgerConditions))
-          .orderBy(desc(editorLedgerEntries.createdAt))
-          .limit(50);
+          .where(and(...ledgerConditions, ledgerKeys.after))
+          .orderBy(...ledgerKeys.orderBy)
+          .limit(ledgerKeys.fetch);
+        const ledger = ledgerKeys.page(ledgerRows, (row) => row.id);
 
         const requestConditions = [
           eq(payoutRequests.workspaceId, workspaceId),
@@ -225,7 +243,7 @@ export function createPayoutRoutes(
           );
         }
 
-        const requests = await repo
+        const requestRows = await repo
           .select({
             id: payoutRequests.id,
             editorUserId: payoutRequests.editorUserId,
@@ -241,12 +259,14 @@ export function createPayoutRoutes(
             selfSettled: payoutRequests.selfSettled,
             rowVersion: payoutRequests.rowVersion,
             createdAt: payoutRequests.createdAt,
+            cursorKey: requestKeys.key,
           })
           .from(payoutRequests)
           .innerJoin(users, eq(payoutRequests.editorUserId, users.id))
-          .where(and(...requestConditions))
-          .orderBy(desc(payoutRequests.createdAt))
-          .limit(50);
+          .where(and(...requestConditions, requestKeys.after))
+          .orderBy(...requestKeys.orderBy)
+          .limit(requestKeys.fetch);
+        const { items: requests, nextCursor: requestsNextCursor } = requestKeys.page(requestRows, (row) => row.id);
 
         // One load for the page: each row says who may settle or reject it.
         const rowPolicy = await authz.load({ payoutRequestIds: requests.map((r) => r.id) });
@@ -254,7 +274,9 @@ export function createPayoutRoutes(
         return {
           payoutsEnabled: ws?.payoutsEnabled ?? false,
           editors,
-          ledgerEntries,
+          ledgerEntries: ledger.items,
+          ledgerNextCursor: ledger.nextCursor,
+          requestsNextCursor,
           requests: requests.map((row) => ({
             ...row,
             _perm: toPerm(

@@ -6,6 +6,7 @@ import PublicShareReviewPage from "@/app/share/[token]/page";
 import { ProjectSharesPanel } from "@/components/video/project-shares-panel";
 import { externalNotes } from "@/components/review/notes";
 import { toPlayerVersion } from "@/lib/external-review";
+import { renderWithTooltips } from "./render";
 import type { ClientCommentRow, ClientDeliverableRow, ClientVersionRow } from "@/lib/api-client";
 
 const api = vi.hoisted(() => ({
@@ -185,7 +186,7 @@ describe("shares panel", () => {
       _perm: { actions: ["view"], denied: { share_link_create: "read_only" } },
       shareLinks: [link(["share_link_revoke"])],
     });
-    render(<ProjectSharesPanel projectId="p1" />);
+    renderWithTooltips(<ProjectSharesPanel projectId="p1" />);
     expect(await screen.findByRole("button", { name: /Revoke/ })).toBeDefined();
     expect(screen.queryByRole("button", { name: /New share link/ })).toBeNull();
   });

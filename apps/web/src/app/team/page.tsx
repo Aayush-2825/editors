@@ -90,6 +90,9 @@ import {
   getInitials,
   toast,
 } from "@repo/ui";
+import { useQuery } from "@tanstack/react-query";
+import { LoadMore } from "@/components/ui/data-table";
+import { CLIENTS_CUT, fetchAllClients, useCursorList } from "@/lib/use-cursor-list";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { hasActiveSession } from "@/lib/auth-client";
 import { invitationErrorMessage } from "@/lib/auth-errors";
@@ -137,17 +140,30 @@ function formatRelativeTime(iso: string): string {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
+const membersOf = (page: { members: WorkspaceMemberRow[] }) => page.members;
+const invitationsOf = (page: { invitations: WorkspaceInvitationRow[] }) => page.invitations;
+
 export default function TeamManagementPage() {
   const [current, setCurrent] = React.useState<WorkspaceCurrentResponse | null>(
     null,
   );
-  const [members, setMembers] = React.useState<WorkspaceMemberRow[]>([]);
-  const [invitations, setInvitations] = React.useState<
-    WorkspaceInvitationRow[]
-  >([]);
+  const memberList = useCursorList({
+    queryKey: ["team", "members"],
+    fetchPage: (cursor: string | undefined, signal: AbortSignal) => api.listMembers(undefined, { cursor }, signal),
+    itemsOf: membersOf,
+  });
+  const invitationList = useCursorList({
+    queryKey: ["team", "invitations"],
+    fetchPage: (cursor: string | undefined, signal: AbortSignal) => api.listInvitations(undefined, { cursor }, signal),
+    itemsOf: invitationsOf,
+  });
+  // All of them: they name members' clients and fill the invite picker.
+  const clientQuery = useQuery({ queryKey: ["team", "clients"], queryFn: fetchAllClients, staleTime: 0 });
+  const members = memberList.items;
+  const invitations = invitationList.items;
+  const clients: WorkspaceClientRow[] = clientQuery.data?.items ?? [];
   /** What the server says may be done with the team (Invariant 11). */
-  const [teamActions, setTeamActions] = React.useState<string[]>([]);
-  const [clients, setClients] = React.useState<WorkspaceClientRow[]>([]);
+  const teamActions: string[] = invitationList.first?._perm?.actions ?? [];
   const [auditLogs, setAuditLogs] = React.useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
@@ -200,25 +216,25 @@ export default function TeamManagementPage() {
       throw new CopyError("Sign in on your workspace subdomain to manage team access.");
     }
     const wsCurrent = await api.getCurrentWorkspace();
-    const [mRes, iRes, cRes, aRes] = await Promise.all([
-      api.listMembers(),
-      api.listInvitations(),
-      api.listClients(),
-      api.listAuditLogs(50, 0),
-    ]);
-    return { wsCurrent, mRes, iRes, cRes, aRes };
+    const aRes = await api.listAuditLogs(50, 0);
+    return { wsCurrent, aRes };
   }, []);
+
+  const { reload: reloadMembers } = memberList;
+  const { reload: reloadInvitations } = invitationList;
+  const { refetch: reloadClients } = clientQuery;
 
   const loadWorkspaceData = React.useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const { wsCurrent, mRes, iRes, cRes, aRes } = await fetchWorkspaceData();
+      const [{ wsCurrent, aRes }] = await Promise.all([
+        fetchWorkspaceData(),
+        reloadMembers(),
+        reloadInvitations(),
+        reloadClients(),
+      ]);
       setCurrent(wsCurrent);
-      setMembers(mRes.members);
-      setInvitations(iRes.invitations);
-      setTeamActions(iRes._perm?.actions ?? []);
-      setClients(cRes.clients);
       setAuditLogs(aRes.auditLogs);
     } catch (err) {
       setErrorMsg(
@@ -227,18 +243,14 @@ export default function TeamManagementPage() {
     } finally {
       setLoading(false);
     }
-  }, [fetchWorkspaceData]);
+  }, [fetchWorkspaceData, reloadMembers, reloadInvitations, reloadClients]);
 
   React.useEffect(() => {
     let active = true;
     fetchWorkspaceData()
-      .then(({ wsCurrent, mRes, iRes, cRes, aRes }) => {
+      .then(({ wsCurrent, aRes }) => {
         if (!active) return;
         setCurrent(wsCurrent);
-        setMembers(mRes.members);
-        setInvitations(iRes.invitations);
-        setTeamActions(iRes._perm?.actions ?? []);
-        setClients(cRes.clients);
         setAuditLogs(aRes.auditLogs);
       })
       .catch((err) => {
@@ -255,6 +267,7 @@ export default function TeamManagementPage() {
     };
   }, [fetchWorkspaceData]);
 
+  const listError = memberList.error ?? invitationList.error ?? clientQuery.error;
   const actor = current?.actor;
   const isReadOnly = current?.workspace.status === "read_only";
   const clientNameMap = new Map(clients.map((c) => [c.id, c.name]));
@@ -606,16 +619,19 @@ export default function TeamManagementPage() {
         </Button>
       }
     >
-      {loading ? (
+      {loading || memberList.loading || invitationList.loading || clientQuery.isPending ? (
         <div className="flex flex-col gap-5">
           <Skeleton className="h-16 w-full rounded-xl" />
           <Skeleton className="h-72 w-full rounded-xl" />
         </div>
-      ) : errorMsg || !current ? (
+      ) : errorMsg || listError || !current ? (
         <Card className="max-w-lg">
           <CardHeader>
             <CardTitle>Team management unavailable</CardTitle>
-            <CardDescription>{errorMsg}</CardDescription>
+            <CardDescription>
+              {errorMsg ??
+                errorCopy(listError, "Owner or Project Manager access on a workspace subdomain is required.")}
+            </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-3">
             <Button variant="outline" asChild>
@@ -625,6 +641,7 @@ export default function TeamManagementPage() {
         </Card>
       ) : (
         <div className="flex flex-col gap-6">
+          {clientQuery.data?.truncated ? <p className="text-xs text-muted-foreground">{CLIENTS_CUT}</p> : null}
           <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div className="flex flex-col gap-1.5">
               <h1 className="text-display tracking-heading text-foreground">
@@ -632,14 +649,16 @@ export default function TeamManagementPage() {
               </h1>
               <p className="flex items-center gap-2 text-caption text-muted-foreground">
                 <span>
-                  <CountNumeral value={members.length} className="text-foreground" />{" "}
+                  <CountNumeral value={members.length} className="text-foreground" />
+                  {memberList.hasMore ? "+" : ""}{" "}
                   {members.length === 1 ? "member" : "members"}
                 </span>
                 <span aria-hidden="true" className="text-border">
                   ·
                 </span>
                 <span>
-                  <CountNumeral value={invitations.length} className="text-foreground" />{" "}
+                  <CountNumeral value={invitations.length} className="text-foreground" />
+                  {invitationList.hasMore ? "+" : ""}{" "}
                   {invitations.length === 1 ? "invitation" : "invitations"}
                 </span>
               </p>
@@ -889,10 +908,12 @@ export default function TeamManagementPage() {
               <TabsTrigger value="members" variant="playhead">
                 <span>Members</span>
                 <CountNumeral value={members.length} className="text-caption text-muted-foreground" />
+                {memberList.hasMore ? "+" : null}
               </TabsTrigger>
               <TabsTrigger value="invitations" variant="playhead">
                 <span>Invitations</span>
                 <CountNumeral value={invitations.length} className="text-caption text-muted-foreground" />
+                {invitationList.hasMore ? "+" : null}
               </TabsTrigger>
               <TabsTrigger value="audit" variant="playhead">
                 <span>Audit log</span>
@@ -1088,6 +1109,7 @@ export default function TeamManagementPage() {
                   </div>
                 </div>
               )}
+              {memberList.hasMore ? <LoadMore loading={memberList.loadingMore} onClick={memberList.loadMore} /> : null}
             </TabsContent>
 
             {/* INVITATIONS */}
@@ -1173,6 +1195,7 @@ export default function TeamManagementPage() {
                   })}
                 </div>
               )}
+              {invitationList.hasMore ? <LoadMore loading={invitationList.loadingMore} onClick={invitationList.loadMore} /> : null}
             </TabsContent>
 
             {/* AUDIT LOG */}

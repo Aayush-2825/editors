@@ -54,7 +54,7 @@ import {
   type WorkspaceTaskRow,
 } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
-import { useCursorList } from "@/lib/use-cursor-list";
+import { CLIENTS_CUT, fetchAllClients, fetchAllMembers, MEMBERS_CUT, useCursorList } from "@/lib/use-cursor-list";
 import { LoadMore } from "@/components/ui/data-table";
 
 const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
@@ -90,6 +90,7 @@ export function ProjectsDirectoryClient() {
   const more = projectList.hasMore ? "+" : "";
   const [clients, setClients] = React.useState<WorkspaceClientRow[]>([]);
   const [members, setMembers] = React.useState<WorkspaceMemberRow[]>([]);
+  const [cutPickers, setCutPickers] = React.useState<string[]>([]);
   const [statuses, setStatuses] = React.useState<WorkflowStatusRow[]>([]);
   const [board, setBoard] = React.useState<KanbanBoardResponse | null>(null);
   const [listTasks, setListTasks] = React.useState<WorkspaceTaskRow[]>([]);
@@ -191,11 +192,15 @@ export function ProjectsDirectoryClient() {
   React.useEffect(() => {
     if (!canViewTeam) return;
     let active = true;
-    Promise.all([api.listClients(), api.listMembers()])
+    Promise.all([fetchAllClients(), fetchAllMembers()])
       .then(([clientRes, membersRes]) => {
         if (!active) return;
-        setClients(clientRes.clients);
-        setMembers(membersRes.members);
+        setClients(clientRes.items);
+        setMembers(membersRes.items);
+        setCutPickers([
+          ...(clientRes.truncated ? [CLIENTS_CUT] : []),
+          ...(membersRes.truncated ? [MEMBERS_CUT] : []),
+        ]);
       })
       .catch((err) => active && setError(errorCopy(err, "Could not load studio projects.")));
     return () => {
@@ -453,6 +458,11 @@ export function ProjectsDirectoryClient() {
       }
     >
       <div className="space-y-4">
+        {cutPickers.map((note) => (
+          <p key={note} className="text-xs text-muted-foreground">
+            {note}
+          </p>
+        ))}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="text-display tracking-heading text-foreground">

@@ -30,12 +30,36 @@ import {
 } from "@/lib/api-client";
 import { hasActiveSession } from "@/lib/auth-client";
 import { errorCopy, CopyError } from "@/lib/reason-copy";
+import { fetchAll, PICKER_CAP } from "@/lib/use-cursor-list";
+
+/**
+ * Every page of the portal: what is waiting and the per-project progress are
+ * worked out from all the videos, so none may be left on a later page.
+ */
+async function readPortal() {
+  const { items, truncated, first } = await fetchAll(
+    (page) => api.getPortalContext(undefined, page),
+    (page) =>
+      page.deliverables.map((deliverable) => ({
+        id: deliverable.id,
+        deliverable,
+        version: page.versions.find((v) => v.id === deliverable.currentVersion?.id),
+      })),
+  );
+  const portalData: WorkspacePortalResponse = {
+    ...first,
+    deliverables: items.map((item) => item.deliverable),
+    versions: items.flatMap((item) => item.version ?? []),
+  };
+  return { portalData, truncated };
+}
 
 export default function ClientPortalPage() {
   const [portal, setPortal] = React.useState<WorkspacePortalResponse | null>(
     null,
   );
   const [me, setMe] = React.useState<MeResponse | null>(null);
+  const [cut, setCut] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -46,11 +70,12 @@ export default function ClientPortalPage() {
         if (!signedIn) {
           throw new CopyError("Sign in on your workspace subdomain to open the Client Portal.");
         }
-        return Promise.all([api.getPortalContext(), api.getMe()]);
+        return Promise.all([readPortal(), api.getMe()]);
       })
-      .then(([portalData, meData]) => {
+      .then(([{ portalData, truncated }, meData]) => {
         if (!active) return;
         setPortal(portalData);
+        setCut(truncated);
         setMe(meData);
       })
       .catch((err) => {
@@ -116,6 +141,12 @@ export default function ClientPortalPage() {
             You can continue watching delivered previews and reviewing project status updates.
           </AlertDescription>
         </Alert>
+      ) : null}
+
+      {cut ? (
+        <p className="text-xs text-muted-foreground">
+          Only the {PICKER_CAP} most recently updated videos are shown, and progress counts only those.
+        </p>
       ) : null}
 
       <div className="space-y-6">

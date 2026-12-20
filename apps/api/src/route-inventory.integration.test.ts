@@ -88,6 +88,7 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   // Reviews, comments and share links.
   [`GET ${WORKSPACE}/portal`]: { url: "/portal" },
   [`GET ${VERSION}`]: { url: "/videos/versions/version-a" },
+  [`GET ${VERSION}/comments`]: { url: "/videos/versions/version-a/comments" },
   [`GET ${VERSION}/download`]: { url: "/videos/versions/version-a/download" },
   [`GET ${VERSION}/hls/master.m3u8`]: { url: "/videos/versions/version-a/hls/master.m3u8" },
   [`GET ${VERSION}/hls/:variantName`]: { url: "/videos/versions/version-a/hls/720p.m3u8" },
