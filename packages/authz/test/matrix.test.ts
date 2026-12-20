@@ -663,6 +663,29 @@ function taskScopeTable(): string {
   return `### Task-scoped access (Q5)\n\nNo project assignment. "task A only": the actor is assigned t-1 and acts on t-2's resources; "task B": the actor is assigned t-2.\n\n${header}\n${rows.join("\n")}\n`;
 }
 
+/** An editor or scriptwriter with no project assignment, holding the deliverable's task (t-1), on its open request. */
+function taskScopedRequestTable(): string {
+  const ref = { kind: "review_request", id: "r-1" } as const;
+  const scoped =
+    (requester: boolean) =>
+    (actor: Actor) =>
+    (w: World): void => {
+      scenario({ requester })(actor)(w);
+      const uid = userIdOf(actor);
+      if (actor.kind !== "member" || (actor.role !== "editor" && actor.role !== "scriptwriter")) return;
+      w.memberProjectIds = [];
+      w.tasks[0]!.assigneeId = uid!;
+    };
+  return stateTable(
+    "Review request: task-scoped editor or scriptwriter (Q5)",
+    "Editors and scriptwriters have no project assignment and hold the deliverable's task. \"Own request\": they asked for it (a scriptwriter never does).",
+    (["cancel_request", "amend_reviewers"] as const).flatMap((action) => [
+      { label: `${action}, own request`, ref, action, edit: scoped(true) },
+      { label: `${action}, someone else's`, ref, action, edit: scoped(false) },
+    ]),
+  );
+}
+
 const WORKSPACE: ResourceRef = { kind: "workspace", id: WS };
 const DELIVERABLE: ResourceRef = { kind: "deliverable", id: "d-1" };
 const TASK: ResourceRef = { kind: "task", id: "t-1" };
@@ -858,6 +881,20 @@ it("permission-matrix.md matches the rules", async () => {
       scenario({ request: "client" }),
     ),
     table(
+      "Version: client review open, version not client-visible (Invariant 13)",
+      "The actor holds a pending seat on the open client-stage request, on a version the client may not see.",
+      ["approve", "request_changes"],
+      { kind: "version", id: "v-1" },
+      scenario({ request: "client", clientVisible: false }),
+    ),
+    table(
+      "Version: seat already decided, request still open (ALL)",
+      "The actor has decided on the open client-stage request, which still waits for others.",
+      ["approve", "request_changes"],
+      { kind: "version", id: "v-1" },
+      scenario({ request: "client", seat: "approved" }),
+    ),
+    table(
       "Version: uploader, internal review open",
       "Staff uploaded the version (owners, PMs and editors also requested the review) and hold a pending seat.",
       ["approve", "request_review_internal", "cancel_request", "amend_reviewers"],
@@ -886,6 +923,7 @@ it("permission-matrix.md matches the rules", async () => {
       scenario({}),
     ),
     taskScopeTable(),
+    taskScopedRequestTable(),
     downloadTable(),
     table(
       "Workspace: actions no single row decides (A5.3b)",

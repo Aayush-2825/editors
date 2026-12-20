@@ -2,7 +2,7 @@
  * B3a (Q5): the staff version page carries every decision of the version, with
  * its reason. Clients never do.
  */
-import { eq, generateId, guestIdentities, reviewDecisions, reviewRequestReviewers, shareLinks, workspaceMembers } from "@repo/db/testing";
+import { eq, generateId, guestIdentities, reviewDecisions, reviewRequestReviewers, shareLinks, tasks, versions, workspaceMembers } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { handle } from "../test/fixtures.js";
 import {
@@ -104,6 +104,45 @@ describe("decisions on the staff version page", () => {
       expect(body).not.toContain("decisions");
       expect(body).not.toContain("Trim the opening");
       expect(body).not.toContain("pm2");
+    }
+  });
+});
+
+/** The matrix rows B3a lists (§3), as HTTP answers. */
+describe("review actions over HTTP", () => {
+  it("a client seat on a version that is not client-visible is 404", async () => {
+    const w = await world();
+    await handle.db.update(versions).set({ reviewStatus: "internal_approved" }).where(eq(versions.id, w.versionId));
+    const requestId = await open(w, "pm", { stage: "client", reviewers: [{ userId: ids.client }] });
+    await handle.db.update(versions).set({ isClientVisible: false }).where(eq(versions.id, w.versionId));
+    for (const decision of ["approve", "request_changes"]) {
+      const response = await decide("client", requestId, { decision, reason: "No" });
+      expect([response.statusCode, json(response).code]).toEqual([404, "NOT_FOUND"]);
+    }
+  });
+
+  it("a decided seat on an open ALL request is 409 ALREADY_DECIDED", async () => {
+    const w = await world();
+    const requestId = await open(w, "pm", { rule: "all", reviewers: [{ userId: ids.pm2 }, { userId: ids.owner2 }] });
+    expect((await decide("pm2", requestId)).statusCode).toBe(201);
+    const again = await decide("pm2", requestId);
+    expect([again.statusCode, json(again).code]).toEqual([409, "ALREADY_DECIDED"]);
+  });
+
+  it("a task-scoped editor amends and cancels their own request, not another's", async () => {
+    for (const [requester, amended, cancelled] of [["editor2", 200, 200], ["pm", 403, 403]] as const) {
+      const w = await world();
+      await handle.db.update(tasks).set({ assigneeId: ids.editor2 }).where(eq(tasks.id, w.taskId));
+      const requestId = await open(w, requester, { reviewers: [{ userId: ids.pm }] });
+      const amend = await as("editor2", "PATCH", `/review-requests/${requestId}/reviewers`, {
+        add: [{ userId: ids.pm2 }],
+        expectedRowVersion: (await requestRow(requestId)).rowVersion,
+      }, null);
+      expect(amend.statusCode, amend.body).toBe(amended);
+      const cancel = await as("editor2", "POST", `/review-requests/${requestId}/cancel`, {
+        expectedRowVersion: (await requestRow(requestId)).rowVersion,
+      });
+      expect(cancel.statusCode, cancel.body).toBe(cancelled);
     }
   });
 });
