@@ -124,7 +124,8 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
       };
   const list = useCursorList({
     queryKey: ["project-videos", projectId, filter],
-    fetchPage: (cursor: string | undefined) => api.listProjectVideos(projectId, undefined, { ...filter, cursor }),
+    fetchPage: (cursor: string | undefined, signal: AbortSignal) =>
+      api.listProjectVideos(projectId, undefined, { ...filter, cursor }, signal),
     itemsOf: assetsOf,
   });
   const { items: assets, loading, reload } = list;
@@ -443,6 +444,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
     }
   };
 
+  /** Every folder a video can be moved to, empty and archived-only ones included. */
   const folderNames = React.useMemo(() => {
     const names = new Set(folders.map((f) => f.name));
     for (const folder of counts?.folders ?? []) names.add(folder.folderName);
@@ -473,9 +475,9 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
             All cuts
             <CountNumeral value={counts?.all ?? 0} className="text-xs" />
           </Button>
-          {folderNames.map((name) => {
+          {/* Only folders with live videos, which is what a folder button opens. */}
+          {(counts?.folders ?? []).map(({ folderName: name, count }) => {
             const folderRow = folders.find((f) => f.name === name);
-            const count = counts?.folders.find((f) => f.folderName === name)?.count ?? 0;
             return (
               <div key={name} className="inline-flex items-center">
                 <Button

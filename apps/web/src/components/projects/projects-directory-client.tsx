@@ -79,7 +79,7 @@ export function ProjectsDirectoryClient() {
   );
   const projectList = useCursorList({
     queryKey: ["projects"],
-    fetchPage: (cursor: string | undefined) => api.listProjects(undefined, { cursor }),
+    fetchPage: (cursor: string | undefined, signal: AbortSignal) => api.listProjects(undefined, { cursor }, signal),
     itemsOf: projectsOf,
   });
   const { items: projects, reload: reloadProjects } = projectList;

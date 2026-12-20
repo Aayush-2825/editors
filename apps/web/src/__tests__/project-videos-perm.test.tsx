@@ -38,7 +38,11 @@ const asset = (actions: string[], versionActions: string[]) => ({
 });
 
 async function panel(project: string[], actions: string[], versionActions: string[]) {
-  mocks.listProjectVideos.mockResolvedValue({ assets: [asset(actions, versionActions)], _perm: { actions: project } });
+  mocks.listProjectVideos.mockResolvedValue({
+    assets: [asset(actions, versionActions)],
+    _perm: { actions: project },
+    folderCounts: { all: 1, unfiled: 0, archived: 0, folders: [{ folderName: "Selects", count: 1 }] },
+  });
   renderWithTooltips(<ProjectVideosPanel projectId="p" />);
   await screen.findByText("Teaser");
 }

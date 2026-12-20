@@ -1,10 +1,11 @@
 /** B2b-1: paged lists ask for more on request, and a cut picker says it was cut. */
 import * as React from "react";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccessRequestsPanel } from "@/components/projects/access-requests-panel";
 import { ProjectVideosPanel } from "@/components/video/project-videos-panel";
-import { fetchAll, PICKER_CAP } from "@/lib/use-cursor-list";
+import { fetchAll, PICKER_CAP, useCursorList } from "@/lib/use-cursor-list";
 import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
@@ -44,6 +45,43 @@ describe("fetchAll", () => {
   });
 });
 
+describe("useCursorList", () => {
+  interface Page {
+    rows: { id: string }[];
+    nextCursor: string | null;
+  }
+  const itemsOf = (page: Page) => page.rows;
+
+  function list(fetchPage: (cursor: string | undefined, signal: AbortSignal) => Promise<Page>) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return renderHook(() => useCursorList({ queryKey: ["t"], fetchPage, itemsOf }), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+  }
+
+  it("keeps a row that comes again on the next page once", async () => {
+    const hook = list(async (cursor) =>
+      cursor ? { rows: [{ id: "b" }, { id: "c" }], nextCursor: null } : { rows: [{ id: "a" }, { id: "b" }], nextCursor: "n" },
+    );
+    await waitFor(() => expect(hook.result.current.items).toHaveLength(2));
+    act(() => hook.result.current.loadMore());
+    await waitFor(() => expect(hook.result.current.hasMore).toBe(false));
+    expect(hook.result.current.items.map((row) => row.id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("hands the request's AbortSignal to fetchPage, aborted when the list is left", async () => {
+    let seen: AbortSignal | undefined;
+    const hook = list((_cursor, signal) => {
+      seen = signal;
+      return new Promise<Page>(() => {});
+    });
+    await waitFor(() => expect(seen).toBeInstanceOf(AbortSignal));
+    expect(seen!.aborted).toBe(false);
+    hook.unmount();
+    expect(seen!.aborted).toBe(true);
+  });
+});
+
 const video = (id: string, title: string) => ({
   id,
   title,
@@ -80,16 +118,37 @@ describe("videos panel", () => {
     expect(screen.queryByRole("button", LOAD_MORE)).toBeNull();
   });
 
+  it("lists in the strip only folders with something in them, and every folder in the move menu", async () => {
+    mocks.listProjectFolders.mockResolvedValue({
+      folders: [{ id: "f1", name: "Selects" }, { id: "f2", name: "Empty" }],
+    });
+    mocks.listProjectVideos.mockResolvedValue({
+      _perm: { actions: ["view"] },
+      folderCounts: { all: 1, unfiled: 0, archived: 1, folders: [{ folderName: "Selects", count: 1 }] },
+      assets: [{ ...video("d1", "First"), _perm: { actions: ["view", "update"] } }],
+      nextCursor: null,
+    });
+    // jsdom has no layout; the open menu scrolls to its selection.
+    Element.prototype.scrollIntoView = () => {};
+    renderWithTooltips(<ProjectVideosPanel projectId="p1" />);
+    await screen.findByText("First");
+    expect(screen.getByRole("button", { name: /^Selects/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Empty/ })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "" }), { key: "ArrowDown" });
+    expect(await screen.findByRole("option", { name: "Empty" })).toBeTruthy();
+  });
+
   it("asks the server for the folder instead of filtering what it has", async () => {
     renderWithTooltips(<ProjectVideosPanel projectId="p1" />);
     await screen.findByText("First");
     fireEvent.click(screen.getByRole("button", { name: /^Selects/ }));
     await waitFor(() =>
-      expect(mocks.listProjectVideos).toHaveBeenLastCalledWith("p1", undefined, {
-        archived: "false",
-        folderName: "Selects",
-        cursor: undefined,
-      }),
+      expect(mocks.listProjectVideos).toHaveBeenLastCalledWith(
+        "p1",
+        undefined,
+        { archived: "false", folderName: "Selects", cursor: undefined },
+        expect.any(AbortSignal),
+      ),
     );
   });
 });

@@ -9,7 +9,8 @@ import { api } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
 import { useCursorList } from "@/lib/use-cursor-list";
 
-const fetchPage = (cursor: string | undefined) => api.listProjectAccessRequests(undefined, { cursor });
+const fetchPage = (cursor: string | undefined, signal: AbortSignal) =>
+  api.listProjectAccessRequests(undefined, { cursor }, signal);
 const itemsOf = (page: { requests: ProjectAccessRequestView[] }) => page.requests;
 
 /** Editors waiting for a project. The page shows it to those who manage projects. */

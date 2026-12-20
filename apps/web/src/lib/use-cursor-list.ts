@@ -54,12 +54,13 @@ export function useCursorList<P extends Page, T extends { id: string }>({
   itemsOf,
 }: {
   queryKey: readonly unknown[];
-  fetchPage: (cursor: string | undefined) => Promise<P>;
+  /** Pass `signal` to the request, so a list left behind stops asking. */
+  fetchPage: (cursor: string | undefined, signal: AbortSignal) => Promise<P>;
   itemsOf: (page: P) => T[];
 }) {
   const query = useInfiniteQuery({
     queryKey,
-    queryFn: ({ pageParam }) => fetchPage(pageParam),
+    queryFn: ({ pageParam, signal }) => fetchPage(pageParam, signal),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     // Another filter keeps what came with the last one (counts, actions) on screen.

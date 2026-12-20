@@ -967,10 +967,10 @@ export const api = {
     ),
 
   // Phase 2: Projects, Workflow Statuses & Flat Tasks
-  listProjects: (slug?: string | null, page: PageParams = {}) =>
+  listProjects: (slug?: string | null, page: PageParams = {}, signal?: AbortSignal) =>
     apiRequest<{ projects: WorkspaceProjectRow[]; nextCursor: string | null; _perm?: Perm }>(
       `/api/v1/workspace/projects${queryString(page)}`,
-      { workspaceSlug: slug },
+      { workspaceSlug: slug, signal },
     ),
   getProject: (projectId: string, slug?: string | null) =>
     apiRequest<{ project: WorkspaceProjectRow; statuses: WorkflowStatusRow[]; _perm?: Perm }>(
@@ -992,10 +992,10 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
-  listProjectAccessRequests: (slug?: string | null, page: PageParams = {}) =>
+  listProjectAccessRequests: (slug?: string | null, page: PageParams = {}, signal?: AbortSignal) =>
     apiRequest<{ requests: ProjectAccessRequestView[]; nextCursor: string | null }>(
       `/api/v1/workspace/access-requests${queryString(page)}`,
-      { workspaceSlug: slug },
+      { workspaceSlug: slug, signal },
     ),
   decideProjectAccessRequest: (
     requestId: string,
@@ -1154,10 +1154,15 @@ export const api = {
     ),
 
   // Phase 3: Videos, HLS, Excalidraw Annotations & Share Links
-  listProjectVideos: (projectId: string, slug?: string | null, query: VideoListParams = {}) =>
+  listProjectVideos: (
+    projectId: string,
+    slug?: string | null,
+    query: VideoListParams = {},
+    signal?: AbortSignal,
+  ) =>
     apiRequest<{ assets: VideoAssetRow[]; nextCursor: string | null; folderCounts: FolderCounts; _perm?: Perm }>(
       `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/videos${queryString(query)}`,
-      { workspaceSlug: slug },
+      { workspaceSlug: slug, signal },
     ),
   // Upload sessions (A7a): initiate reserves, Uppy signs and uploads, complete verifies.
   createUpload: (input: CreateUploadInput, idempotencyKey: string, slug?: string | null) =>
