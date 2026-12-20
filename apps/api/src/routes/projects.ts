@@ -21,7 +21,7 @@ import {
   not,
   or,
 } from "@repo/db";
-import { actorUserId, toPerm, visibleProjectIds, visibleTaskCondition } from "@repo/authz";
+import { actorUserId, loadPolicyContext, toPerm, visibleProjectIds, visibleTaskCondition } from "@repo/authz";
 import { createProjectSchema, updateProjectSchema } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import type { Redis } from "ioredis";
@@ -217,6 +217,11 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         const workspaceId = repo.workspaceId;
         await authz.authorize({ kind: "workspace", id: workspaceId }, "manage_projects");
 
+        const grantContacts = request.body.grantClientContacts === true;
+        if (grantContacts && !request.body.clientId) {
+          throw new ApiHttpError(400, "CLIENT_REQUIRED", "Choose a client to give its contacts access.");
+        }
+
         if (request.body.clientId) {
           const [clientRow] = await repo
             .select({ id: clients.id })
@@ -241,40 +246,82 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         const now = new Date();
         const projectId = generateId();
 
-        const [created] = await repo
-          .insert(projects)
-          .values({
-            id: projectId,
-            workspaceId: workspaceId,
-            clientId: request.body.clientId ?? null,
-            name: request.body.name,
-            description: request.body.description ?? null,
-            status: request.body.status,
-            dueAt: request.body.dueAt ? new Date(request.body.dueAt) : null,
-            createdById: actorUserId(authz.actor),
-            createdAt: now,
-            updatedAt: now,
-          })
-          .returning();
-
         await ensureWorkspaceWorkflowStatuses(repo);
 
-        await repo.insert(auditLogs).values({
-          id: generateId(),
+        const clientId = request.body.clientId ?? null;
+        const audit = {
           workspaceId: workspaceId,
           actorUserId: actorUserId(authz.actor),
-          action: "project.created",
           targetType: "project",
           targetId: projectId,
           ipAddress: getClientIp(request),
           userAgent: getUserAgent(request),
-          metadata: {
-            name: request.body.name,
-            clientId: request.body.clientId ?? null,
-          },
+        };
+        const { created, grantedContacts } = await repo.transaction(async (tx) => {
+          // Lock order (§6.6): the contacts' member rows before the project and its grants,
+          // so one removed or moved to another client meanwhile is not given access.
+          let contactIds: string[] = [];
+          if (grantContacts) {
+            const isContact = and(
+              eq(workspaceMembers.workspaceId, workspaceId),
+              eq(workspaceMembers.role, "client_reviewer"),
+              eq(workspaceMembers.clientId, clientId!),
+            );
+            const found = await tx.select({ id: workspaceMembers.id }).from(workspaceMembers).where(isContact);
+            const locked = await lockMemberRows(tx, found.map((row) => row.id));
+            contactIds = locked
+              .filter((row) => row.role === "client_reviewer" && row.clientId === clientId)
+              .map((row) => row.id);
+          }
+
+          const [created] = await tx
+            .insert(projects)
+            .values({
+              id: projectId,
+              workspaceId: workspaceId,
+              clientId,
+              name: request.body.name,
+              description: request.body.description ?? null,
+              status: request.body.status,
+              dueAt: request.body.dueAt ? new Date(request.body.dueAt) : null,
+              createdById: actorUserId(authz.actor),
+              createdAt: now,
+              updatedAt: now,
+            })
+            .returning();
+
+          await tx.insert(auditLogs).values({
+            ...audit,
+            id: generateId(),
+            action: "project.created",
+            metadata: { name: request.body.name, clientId },
+          });
+
+          if (grantContacts) {
+            // Asked of the new project itself, which only this transaction can see.
+            const policy = await loadPolicyContext(tx, authz.actor, { projectIds: [projectId] });
+            authz.assert(policy, { kind: "project", id: projectId }, "manage_access");
+          }
+          for (const memberId of contactIds) {
+            await tx.insert(clientProjectAccess).values({
+              id: generateId(),
+              workspaceId: workspaceId,
+              clientId: clientId!,
+              memberId,
+              projectId,
+            });
+            await tx.insert(auditLogs).values({
+              ...audit,
+              id: generateId(),
+              action: "project.client_access_updated",
+              metadata: { memberId, granted: true },
+            });
+          }
+
+          return { created, grantedContacts: contactIds.length };
         });
 
-        return reply.status(201).send({ project: created });
+        return reply.status(201).send({ project: created, grantedContacts });
       },
     );
 

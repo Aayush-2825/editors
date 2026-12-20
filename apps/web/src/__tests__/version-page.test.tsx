@@ -9,8 +9,10 @@ import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
   getCurrentWorkspace: vi.fn(),
+  listProjects: vi.fn(),
   getVideoVersionDetail: vi.fn(),
   archiveVideoAsset: vi.fn(),
+  unarchiveVideoAsset: vi.fn(),
   createVideoComment: vi.fn(),
   push: vi.fn(),
   replace: vi.fn(),
@@ -256,6 +258,8 @@ describe("loading and refusal", () => {
   });
 
   it("says a missing or hidden video is not available", async () => {
+    // The refusal asks who may request access; nothing here may reach the network.
+    mocks.listProjects.mockResolvedValue({ projects: [], _perm: { actions: [] } });
     mocks.getVideoVersionDetail.mockRejectedValue(new ApiClientError(404, "VERSION_NOT_FOUND", "nope"));
     open();
     expect(await screen.findByText("This video is not available to you.")).toBeDefined();
@@ -284,5 +288,30 @@ describe("the chosen audience", () => {
     expect(await reopen()).toBe("true");
     as("u2");
     expect(await reopen()).toBe("false");
+  });
+});
+
+describe("unarchive", () => {
+  const archived = () => {
+    const data = detail({ actions: ["view", "unarchive"] }) as unknown as { asset: { isArchived: boolean } };
+    data.asset.isArchived = true;
+    return data as unknown as VideoVersionDetailResponse;
+  };
+
+  it("replaces Archive on an archived video and sends its row version", async () => {
+    mocks.getVideoVersionDetail.mockResolvedValue(archived());
+    mocks.unarchiveVideoAsset.mockResolvedValue({ asset: {} });
+    open();
+    await ready();
+    expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+    await press("Unarchive");
+    expect(mocks.unarchiveVideoAsset).toHaveBeenCalledWith("d1", 7);
+  });
+
+  it("is not offered on a video that is not archived", async () => {
+    mocks.getVideoVersionDetail.mockResolvedValue(detail({ actions: ["view", "archive"], denied: { unarchive: "state" } }));
+    open();
+    await ready();
+    expect(screen.queryByRole("button", { name: "Unarchive" })).toBeNull();
   });
 });

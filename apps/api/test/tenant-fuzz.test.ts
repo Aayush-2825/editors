@@ -18,8 +18,12 @@ import {
   handle,
   routes,
   snapshotB,
+  inviteUser,
+  PASSWORD,
   startHarness,
   stopHarness,
+  ACCESS_A,
+  ACCESS_B,
   FILE_A,
   FILE_B,
   UPLOAD_A,
@@ -61,6 +65,8 @@ const ROUTE_IDS: Record<string, Record<string, { a: string; b: string }>> = {
   [`${WORKSPACE}/payouts/profiles/:userId`]: { userId: { a: "", b: "" } },
 };
 
+ROUTE_IDS[`${WORKSPACE}/access-requests/:requestId/decision`] = { requestId: { a: ACCESS_A, b: ACCESS_B } };
+
 /** Not ids of anything: any value will do. */
 const PLAIN_PARAMS: Record<string, string> = { variantName: "720p.m3u8" };
 
@@ -90,6 +96,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`DELETE ${WORKSPACE}/projects/:projectId/folders/:folderId`]: undefined,
   [`PATCH ${WORKSPACE}/videos/assets/:assetId`]: { title: "Taken" },
   [`POST ${WORKSPACE}/videos/assets/:assetId/archive`]: { expectedRowVersion: 0 },
+  [`POST ${WORKSPACE}/videos/assets/:assetId/unarchive`]: { expectedRowVersion: 0 },
   [`PUT ${WORKSPACE}/deliverables/:deliverableId/payable-editor`]: { userId: null, expectedRowVersion: 0 },
   [`GET ${WORKSPACE}/projects/:projectId/files`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/files/:fileId/download`]: undefined,
@@ -121,6 +128,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
     expectedRowVersion: 0,
   },
   [`POST ${WORKSPACE}/review-requests/:requestId/decisions`]: { decision: "approve" },
+  [`POST ${WORKSPACE}/access-requests/:requestId/decision`]: { decision: "approve", expectedRowVersion: 0 },
   [`POST ${WORKSPACE}/review-requests/:requestId/cancel`]: { expectedRowVersion: 0 },
   [`PATCH ${WORKSPACE}/review-requests/:requestId/reviewers`]: {
     remove: ["seat-a"],
@@ -201,6 +209,12 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
       "POST /api/v1/platform/workspaces/:workspaceId/billing/invoices",
       "POST /api/v1/platform/workspaces/:workspaceId/billing/run-grace-check",
     ],
+  },
+  {
+    reason:
+      "Asking for access answers 202 for every project id, so nothing is disclosed (B2c). " +
+      "Tested below: another workspace's project stores nothing.",
+    routes: [`POST ${WORKSPACE}/projects/:projectId/access-requests`],
   },
   {
     reason: "Public webhook; `:provider` is a provider name, not an id.",
@@ -311,6 +325,28 @@ describe("allowlisted routes", () => {
       expect(response.statusCode, `${method} ${url} → ${response.body}`).toBe(404);
       expect(response.body).not.toContain(B_MARK);
     }
+    expect(await snapshotB()).toEqual(before);
+  });
+
+  it("answers an access request for another workspace's project like any other, and stores nothing", async () => {
+    const headers = { origin: "http://localhost:3000", "x-workspace-slug": "studio-a" };
+    const { userId } = await inviteUser({ email: "cutter@starship.test", name: "Cutter", headers });
+    await handle.db.insert(workspaceMembers).values({ id: "member-editor", workspaceId: "a", userId, role: "editor" });
+    const signIn = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-in/email",
+      headers,
+      payload: { email: "cutter@starship.test", password: PASSWORD },
+    });
+    const editorCookie = [signIn.headers["set-cookie"] ?? []].flat().map((c) => c.split(";")[0]).join("; ");
+    const before = await snapshotB();
+    const response = await app.inject({
+      method: "POST",
+      url: `${WORKSPACE}/projects/project-b/access-requests`,
+      headers: { ...headers, cookie: editorCookie, "idempotency-key": "00000000-0000-4000-8000-00000000f0f0" },
+      payload: {},
+    });
+    expect([response.statusCode, response.json()]).toEqual([202, { status: "received" }]);
     expect(await snapshotB()).toEqual(before);
   });
 

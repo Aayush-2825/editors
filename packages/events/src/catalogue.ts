@@ -164,6 +164,14 @@ export const EVENT_CATALOGUE = {
       earning: earningOutcomeSchema,
     }),
   },
+  "project.access_requested": {
+    aggregateType: "project_access_request",
+    payload: z.strictObject({ requestId: id, projectId: id, userId: id }),
+  },
+  "project.access_decided": {
+    aggregateType: "project_access_request",
+    payload: z.strictObject({ requestId: id, projectId: id, userId: id, decision: z.enum(["approve", "decline"]) }),
+  },
   "member.access_changed": {
     aggregateType: "workspace_member",
     payload: z.strictObject({

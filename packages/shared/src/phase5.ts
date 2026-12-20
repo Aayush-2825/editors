@@ -28,6 +28,9 @@ export const NOTIFICATION_TYPES = [
   "no_eligible_reviewers",
   "version_ready",
   "version_failed",
+  // B2c: asking for, and deciding, access to a project.
+  "project_access_requested",
+  "project_access_decided",
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 

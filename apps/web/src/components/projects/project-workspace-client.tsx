@@ -34,6 +34,7 @@ import {
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { ProjectMembersDialog } from "@/components/projects/project-members-dialog";
+import { RequestAccessState } from "@/components/projects/request-access-state";
 import { TaskInspectorPanel } from "@/components/projects/task-inspector-panel";
 import {
   formatTaskDate,
@@ -84,6 +85,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
   );
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [noAccess, setNoAccess] = React.useState(false);
 
   const [createOpen, setCreateOpen] = React.useState(false);
   const [newTitle, setNewTitle] = React.useState("");
@@ -181,6 +183,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
       })
       .catch((err) => {
         if (!active) return;
+        setNoAccess(err instanceof ApiClientError && (err.status === 403 || err.status === 404));
         setError(
           errorCopy(err, "Could not load project."),
         );
@@ -382,6 +385,14 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
     () => members.filter((m) => m.role !== "client_reviewer"),
     [members],
   );
+
+  if (noAccess) {
+    return (
+      <AppStudioFrame mode="tenant" workspaceName="Codec Studio" breadcrumbs={[]} pageTitle="Project">
+        <RequestAccessState projectId={projectId} fallback="This project is not available to you." />
+      </AppStudioFrame>
+    );
+  }
 
   return (
     <AppStudioFrame

@@ -2,6 +2,7 @@ import { getTableName } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import type { Database as RawDatabase } from "../client.js";
 import { rawDatabase, type Database } from "../handle.js";
+import { storeProjectAccessRequest, type StoreProjectAccessRequest } from "./project-access.js";
 import { createQueries, type Executor, type Queries, type ScopePolicy } from "./queries.js";
 import { tenancyOf, tenantPredicate, TenantScopeError } from "./tenancy.js";
 import { createUpdateVersioned, type UpdateVersioned } from "./versioned.js";
@@ -18,6 +19,8 @@ export interface ScopedRepository extends Queries {
    * `expectedRowVersion` in this workspace.
    */
   updateVersioned: UpdateVersioned;
+  /** See `storeProjectAccessRequest`; scoped to this workspace. */
+  storeProjectAccessRequest: (input: StoreProjectAccessRequest) => Promise<boolean>;
   /** Runs `work` in one transaction with the same workspace scope. */
   transaction: <T>(work: (tx: ScopedRepository) => Promise<T>) => Promise<T>;
 }
@@ -61,7 +64,7 @@ function scopePolicy(workspaceId: string): ScopePolicy {
 }
 
 function buildScope(
-  executor: Executor & Pick<RawDatabase, "transaction">,
+  executor: Executor & Pick<RawDatabase, "transaction" | "execute">,
   workspaceId: string,
 ): ScopedRepository {
   const queries = createQueries(executor, scopePolicy(workspaceId));
@@ -69,6 +72,7 @@ function buildScope(
     workspaceId,
     ...queries,
     updateVersioned: createUpdateVersioned(queries),
+    storeProjectAccessRequest: (input) => storeProjectAccessRequest(executor, workspaceId, input),
     transaction: (work) => executor.transaction((tx) => work(buildScope(tx, workspaceId))),
   };
 }

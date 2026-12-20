@@ -39,6 +39,7 @@ vi.mock("@/components/notifications/notification-provider", () => ({
 vi.mock("@/lib/api-client", () => ({
   ApiClientError: class ApiClientError extends Error {},
   api: {
+    listProjectAccessRequests: vi.fn().mockResolvedValue({ requests: [] }),
     getCurrentWorkspace: vi.fn().mockResolvedValue({
       workspace: { id: "w", name: "W", status: "active" },
       actor: { name: "A", email: "a@x.test", role: "agency_owner", isPlatformAdmin: false },

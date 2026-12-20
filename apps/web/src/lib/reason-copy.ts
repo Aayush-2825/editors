@@ -11,6 +11,7 @@ const READ_ONLY = "This workspace is read-only until billing is settled.";
 
 const DISABLED_BY_ACTION: Record<string, string> = {
   "archive:state": "This video is already archived.",
+  "unarchive:state": "This video is not archived.",
   "resolve:state": "This note was deleted.",
   "comment:state": "Notes can no longer be added here.",
 };
@@ -27,6 +28,7 @@ export function disabledCopy(action: string, reason: string): string {
 
 const BY_CODE: Record<string, string> = {
   STALE_RESOURCE: "Someone else changed this. Showing the latest.",
+  MEMBER_CHANGED: "This person's membership changed. Showing the latest.",
   FRAME_OUT_OF_RANGE: "That frame is past the end of the video.",
   WORKSPACE_READ_ONLY: READ_ONLY,
   REPLY_DEPTH: "Reply to the first note of the thread.",

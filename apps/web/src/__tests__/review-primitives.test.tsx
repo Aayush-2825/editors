@@ -20,6 +20,7 @@ describe("reason copy", () => {
 
   it("has copy for a disabled action, with a fallback by reason", () => {
     expect(disabledCopy("archive", "state")).toMatch(/archived/i);
+    expect(disabledCopy("unarchive", "state")).toBe("This video is not archived.");
     expect(disabledCopy("something_new", "read_only")).toMatch(/read-only/i);
     expect(disabledCopy("something_new", "state")).toBeTruthy();
   });

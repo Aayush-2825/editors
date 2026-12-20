@@ -59,6 +59,7 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "payout_requests.editor_user_id": GLOBAL_USER,
   "payout_requests.reviewed_by_id": GLOBAL_USER,
   "project_folders.created_by_id": GLOBAL_USER,
+  "project_access_requests.user_id": GLOBAL_USER,
   "project_member_assignments.assigned_by_id": GLOBAL_USER,
   "projects.created_by_id": GLOBAL_USER,
   "review_decisions.decided_by_id": "user or guest identity id, depending on decided_by_kind",
@@ -104,6 +105,7 @@ const SET_NULL_COLUMN_FKS: Record<string, string> = {
 
 /** Tables created from A4 on: text ids must hold a UUID string (D18). */
 const D18_TABLES = [
+  "project_access_requests",
   "email_deliveries",
   "guest_identities",
   "project_files",

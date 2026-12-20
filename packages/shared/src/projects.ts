@@ -116,6 +116,8 @@ export const createProjectSchema = z.object({
   clientId: z.string().trim().min(1).nullable().optional(),
   status: projectStatusSchema.default("active"),
   dueAt: isoDatetimeNullableSchema,
+  /** Give the client's current contacts access to the new project (needs `clientId`). */
+  grantClientContacts: z.boolean().optional(),
 });
 
 export type CreateProjectInput = z.infer<typeof createProjectSchema>;

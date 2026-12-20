@@ -15,6 +15,7 @@ import {
   eq,
   inArray,
   projectMemberAssignments,
+  projects,
   reviewRequestReviewers,
   reviewRequests,
   tasks,
@@ -35,8 +36,9 @@ export interface Delivery {
   /** Also sent by email (subject to preferences). */
   readonly email: boolean;
   readonly projectId: string;
-  readonly versionId: string;
-  readonly targetType: "review_request" | "version";
+  /** Null for an item about a project rather than a version. */
+  readonly versionId: string | null;
+  readonly targetType: "review_request" | "version" | "project_access_request";
   readonly targetId: string;
   readonly groupKey: string;
   readonly text: (audience: Audience) => { title: string; body: string };
@@ -50,7 +52,7 @@ export interface ResolvedDelivery extends Delivery {
   readonly linkUrl: string;
 }
 
-const linkFor = (audience: Audience, d: Pick<Delivery, "projectId" | "versionId">) =>
+const linkFor = (audience: Audience, d: { projectId: string; versionId: string }) =>
   audience === "client"
     ? `/portal/videos/${encodeURIComponent(d.versionId)}`
     : `/projects/${encodeURIComponent(d.projectId)}/videos/${encodeURIComponent(d.versionId)}`;
@@ -159,7 +161,7 @@ type Intent = Pick<Delivery, "userId" | "type" | "email" | "text">;
 async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<{
   readonly list: Intent[];
   readonly resource: ResourceRef;
-  readonly refs: Pick<Delivery, "projectId" | "versionId" | "targetType" | "targetId" | "groupKey">;
+  readonly refs: Pick<Delivery, "projectId" | "targetType" | "targetId" | "groupKey"> & { readonly versionId: string };
 } | null> {
   if (isEvent(event, "version.ready") || isEvent(event, "version.failed")) {
     const p = event.payload;
@@ -317,7 +319,59 @@ async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<{
   return { list, resource, refs };
 }
 
+type AccessEvent = ConsumerEvent<"project.access_requested"> | ConsumerEvent<"project.access_decided">;
+
+/**
+ * Project access (B2c). The request goes to the project's PMs, else the owners.
+ * The answer goes back to the editor, who after a refusal may not see the
+ * project, so that one is checked by role alone and names nothing.
+ */
+async function accessDeliveries(repo: ScopedRepository, event: AccessEvent): Promise<ResolvedDelivery[]> {
+  const { requestId, projectId, userId } = event.payload;
+  const [project] = await repo.select({ name: projects.name }).from(projects).where(eq(projects.id, projectId)).limit(1);
+  if (!project) return [];
+  const base = {
+    email: false,
+    projectId,
+    versionId: null,
+    targetType: "project_access_request" as const,
+    targetId: requestId,
+    groupKey: `access:${requestId}`,
+    audience: "staff" as const,
+  };
+  const delivery = (to: string, type: NotificationType, text: { title: string; body: string }, linkUrl: string) => ({
+    ...base,
+    userId: to,
+    type,
+    ...text,
+    text: () => text,
+    linkUrl,
+  });
+
+  if (isEvent(event, "project.access_requested")) {
+    const requester = await userName(repo, userId);
+    const out: ResolvedDelivery[] = [];
+    for (const to of await pmRecipients(repo, { projectId, requestedBy: null })) {
+      if (!(await audienceOf(repo, to, { kind: "project", id: projectId }))) continue;
+      const text = { title: `Access requested: ${project.name}`, body: `${requester} asked to be added to this project.` };
+      out.push(delivery(to, "project_access_requested", text, "/projects"));
+    }
+    return out;
+  }
+
+  const actor = await loadActor(repo, { userId });
+  if (!actor || actor.kind !== "member") return [];
+  if (event.payload.decision === "decline") {
+    const text = { title: "Access request declined", body: "Ask your project manager if you still need it." };
+    return [delivery(userId, "project_access_decided", text, "/projects")];
+  }
+  if (!(await audienceOf(repo, userId, { kind: "project", id: projectId }))) return [];
+  const text = { title: `Access granted: ${project.name}`, body: "You can open the project now." };
+  return [delivery(userId, "project_access_decided", text, `/projects/${encodeURIComponent(projectId)}`)];
+}
+
 function refsFor(resource: ResourceRef) {
+  if (resource.kind === "project") return { projectIds: [resource.id] };
   return resource.kind === "version" ? { versionIds: [resource.id] } : { requestIds: [resource.id] };
 }
 
@@ -335,6 +389,9 @@ async function audienceOf(repo: ScopedRepository, userId: string, resource: Reso
  * the target, one per recipient and type, with text and link for their audience.
  */
 export async function resolveDeliveries(repo: ScopedRepository, event: ConsumerEvent): Promise<ResolvedDelivery[]> {
+  if (isEvent(event, "project.access_requested") || isEvent(event, "project.access_decided")) {
+    return accessDeliveries(repo, event);
+  }
   const planned = await intents(repo, event);
   if (!planned) return [];
   const actorUserId = event.actor && (event.actor.kind === "member" || event.actor.kind === "client") ? event.actor.id : null;
@@ -350,7 +407,7 @@ export async function resolveDeliveries(repo: ScopedRepository, event: ConsumerE
     const audience = audiences.get(intent.userId);
     if (!audience) continue;
     const delivery: Delivery = { ...intent, ...planned.refs };
-    out.push({ ...delivery, audience, ...intent.text(audience), linkUrl: linkFor(audience, delivery) });
+    out.push({ ...delivery, audience, ...intent.text(audience), linkUrl: linkFor(audience, planned.refs) });
   }
   return out;
 }

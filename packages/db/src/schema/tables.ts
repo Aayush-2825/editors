@@ -43,6 +43,7 @@ import {
   type ShareLinkStoredStatus,
   type UploadSessionIntent,
   type UploadSessionStatus,
+  type ProjectAccessRequestStatus,
   type AccessRequestStatus,
   type ConsentType,
   type CustomFieldType,
@@ -696,6 +697,47 @@ export const projectMemberAssignments = pgTable(
       name: "project_member_assignments_ws_member_fk",
       columns: [table.workspaceId, table.memberId],
       foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+/**
+ * An editor asking to be assigned to a project (B2c). Not `access_requests`,
+ * which is the platform's sign-up queue. `event_seq` orders its outbox events.
+ */
+export const projectAccessRequests = pgTable(
+  "project_access_requests",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: text("project_id").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    message: text("message"),
+    status: text("status").$type<ProjectAccessRequestStatus>().notNull().default("pending"),
+    decidedBy: text("decided_by").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    rowVersion: integer("row_version").notNull().default(0),
+    eventSeq: integer("event_seq").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uuidCheck("project_access_requests_id_uuid_check", table.id),
+    check("project_access_requests_message_length_check", sql`char_length(${table.message}) <= 500`),
+    check("project_access_requests_status_check", sql`${table.status} IN ('pending', 'approved', 'declined')`),
+    uniqueIndex("project_access_requests_pending_uidx")
+      .on(table.workspaceId, table.projectId, table.userId)
+      .where(sql`${table.status} = 'pending'`),
+    index("project_access_requests_status_idx").on(table.workspaceId, table.status, table.createdAt),
+    index("project_access_requests_user_idx").on(table.workspaceId, table.userId, table.status),
+    foreignKey({
+      name: "project_access_requests_ws_project_fk",
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
     }).onDelete("cascade"),
   ],
 );

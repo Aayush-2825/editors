@@ -3,7 +3,7 @@
  * transition → `updateVersioned` → audit, in one transaction. Routes never
  * write a status column themselves.
  */
-export { archiveDeliverable, deleteDeliverable, deleteVersion } from "./deliverables.js";
+export { deleteDeliverable, deleteVersion, setDeliverableArchived } from "./deliverables.js";
 export { payouts } from "./payouts.js";
 export { reviews, reviewSeats } from "./reviews.js";
 export { shareLinks, shareLinkStatus, toShareLinkView } from "./share-links.js";
