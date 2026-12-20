@@ -6,6 +6,7 @@ export * from "./schema/index.js";
 export * from "./chat-access.js";
 export * from "./expressions.js";
 export * from "./helpers.js";
+export * from "./pagination.js";
 export * from "./plan-config.js";
 export { createDb, type Database, type DbClientHandle } from "./handle.js";
 export * from "./repository/scoped.js";
