@@ -78,3 +78,44 @@ Report any script that differs from this list in your first summary.
 - Commit messages: imperative and scoped (`authz: add reviewer eligibility check`).
 - Never commit secrets, `.env` files or real customer media.
 - Each agent works in its own clone and its own branch. Another agent's open branch is off limits.
+
+## Pre-PR checklist (every agent, every PR)
+
+Do this self-review before opening the PR, fix every miss, then paste the list into the PR description with one status per line: `pass`, `N/A (reason)`, `fixed (commit)` or `deferred (where it is recorded)`. A reviewer finding that is on this list is reported as a "checklist miss".
+
+### Branch and merge hygiene
+1. Branch from `main`; state the base SHA; run `git branch --show-current` before every commit and push. Never commit to `main`. Parallel branches use separate worktrees.
+2. No auto-fix, no auto-merge, do not poll CI. Stop after opening the PR (or after the stated milestone).
+3. Before a fix batch, `git merge origin/main` (no rebase) and rerun lint, types and the affected tests. Merge `main` again if it moved before merge.
+4. No edits outside the requested scope. Anything else goes in the PR description as a follow-up.
+
+### Schema and API
+5. Every Zod limit (length, enum, range) has a matching database `CHECK` or enum. Migrations come from `drizzle-kit generate` (never `push`, never a hand-edited snapshot). Run `drizzle-kit check` and a from-scratch migration whenever the schema changes.
+6. Each new or changed route: `authorize` first; the lock order of ARCHITECTURE section 6.6 is stated in the PR (or "no locks"); `row_version` and 409 behaviour stated; the audit row is written in the same transaction; route-inventory and tenant-fuzz entries exist; the permission matrix is regenerated (never hand-edited) and agrees with the HTTP statuses (a `state` denial that falls through to the command is documented as 409).
+7. Client and guest responses go through the projections. A leak test with internal data present covers every response that can carry it (detail, create, update, counts, replies).
+8. New lists and details assert a constant query count (above zero, equal for 1 and 50 rows).
+
+### Tests
+9. Failing first: each new test was run against the old code and failed (or the PR says why that is impossible).
+10. Race tests force each ordering deterministically (hold a lock) or loop until both orderings were seen. Never assert only that the outcome is in a set.
+11. Security-relevant new tests get a mutation check: remove the guard in a scratch copy and the test must fail. Report it.
+12. Run record in the PR: new tests looped; affected suites; the full API suite twice at PR open and once after fix batches. Report every crash with its exit code and the file, and rerun that file alone. CI on Linux is the arbiter.
+
+### Web
+13. New or changed web code imports primitives and toast from `@/components/ui`. No new legacy `@repo/ui` imports unless documented as deferred in the PR (for example the share dialog until B6). No raw `.message` from a caught error in toasts or JSX: error text comes from the reason-copy map keyed by code, and every new denial or error code has an entry.
+14. Semantic tokens only; design lint clean with no new warnings; one primary action per page; no dead controls and no "Coming soon".
+15. No module-level, `localStorage` or `sessionStorage` state holding user or workspace data unless it is cleared at the session boundary. Audience rules of the comment composer are unchanged.
+16. Anything that needs a real browser is listed as a manual checklist for the user. No automated screenshots unless asked.
+
+### Reporting
+17. The PR description has: what shipped per layer, deviations and why, deferred items with where each is recorded, the manual checklist, and, for each reviewer finding, fixed, deferred or declined.
+
+## Review script (Antigravity and any read-only reviewer)
+
+Read-only: do not edit, commit or push. `git fetch` first and state the head SHA reviewed; say if `origin/main` has moved. Do not run browser checks unless asked.
+
+1. Verify the PR's checklist, line by line, with evidence (file and line, or a command and its output). Report any line marked `pass` that is wrong as a "checklist miss".
+2. For security-relevant behaviour (authz, audience, locks, auth, billing), try to break it in a scratch copy, not in the repo: mutate the guard and confirm the test fails; look for a response field, count or id that the leak test does not cover.
+3. Re-check the lock order against ARCHITECTURE section 6.6 for every write path, and that race tests force both orderings.
+4. Check CI status for the head SHA (`gh pr checks`) and say what you could not verify (tests you could not run, migration, build, browser).
+5. Report findings by severity (high, medium, low) with the exact failing scenario for each. State plainly when there are no high or medium findings.
