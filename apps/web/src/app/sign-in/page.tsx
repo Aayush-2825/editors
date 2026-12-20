@@ -2,7 +2,8 @@ import { Suspense } from "react";
 import { headers } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { AuthFrame } from "@/components/auth/auth-frame";
+import { AuthCard } from "@/components/auth/auth-card";
+import { authLink } from "@/components/auth/auth-parts";
 import { SignInForm } from "@/components/auth/sign-in-form";
 import { formatSignInError, isLinkErrorCode } from "@/lib/auth-errors";
 import { resolveHostContext } from "@/lib/tenant";
@@ -28,24 +29,14 @@ export default async function SignInPage({
   const initialError = formatSignInError(params.error);
 
   return (
-    <AuthFrame
+    <AuthCard
       title="Sign in"
-      workspaceSlug={hostCtx.slug}
       footer={
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <Link
-            href="/accept-invite"
-            className="text-foreground underline-offset-4 hover:underline"
-          >
+        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+          <Link href="/accept-invite" className={authLink}>
             Accept invitation
           </Link>
-          <span aria-hidden="true" className="text-tertiary-foreground">
-            ·
-          </span>
-          <Link
-            href="/verify-email"
-            className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-          >
+          <Link href="/verify-email" className={authLink}>
             Verify email
           </Link>
         </div>
@@ -59,6 +50,6 @@ export default async function SignInPage({
           initialError={initialError}
         />
       </Suspense>
-    </AuthFrame>
+    </AuthCard>
   );
 }

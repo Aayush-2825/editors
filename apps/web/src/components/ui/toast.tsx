@@ -27,6 +27,7 @@ const FALLBACK: ToastContextValue = {
   push: ({ message, tone }) => {
     // No provider (tests, isolated renders): keep the message reachable.
     if (tone === "urgent") sonner.error(message);
+    else if (tone === "info") sonner.info(message);
     else sonner.success(message);
   },
 };
