@@ -93,13 +93,14 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
   - worker `startProcessing`: unlocked read; race with a concurrent mark-ready or delete
 - A7a notes carried forward: **done in A8** (A8a: janitor and relay attempt counters, the `dead` state and the `[alert]`; the encode claim is `versions.transcode_claimed_until` and `transcode_attempts`, taken in `startProcessing` under the version lock, not a `transcoding_started_at` column).
   - Deploy checklist: after the production R2 CORS update, run one real upload on staging (R2, not MinIO): a part over 32 MiB, check `ETag` is exposed, `POST`/`DELETE` preflights pass, `HeadObject` content type matches, and the object is deleted by abort. R2 and RustFS differ on multipart edge cases, and CI uses a fake.
-- B2c: unlocked reads in `deleteDeliverable`. B5: unlocked reads in `tasks.transition` and the same-status `PATCH /tasks/:id`. Take them under the §6.6 lock order and re-validate after locking.
+- B2c: unlocked reads in `deleteDeliverable`. B5: unlocked reads in `tasks.transition` and the same-status `PATCH /tasks/:id`. Take them under the §6.6 lock order and re-validate after locking. Deferred from the PR #64 review: archive and unarchive still read `shared` (`isClientVisible`) before the transaction, and the `deleteDuring` test does not race `delivered_at`.
 - Later (expiry job): a request whose only seats are guests stays open after its share link is revoked or expires; the job must close or flag it, since no member change reconciles guest seats.
 - B6 (found in the A9 review): the guest cookie is one name with `Path=/` instead of `cs_guest_{linkId}` scoped to the link's route (F7), and the share passcode is a salted SHA-256 instead of argon2 (F7). Fix both with the guest OTP.
 - Gate 3: owner 2FA enforcement (A9 Q4). ARCHITECTURE says "2FA if enforced" but defines no setting; enforcing it needs a workspace setting (for example `require2faForOwners`) and a sign-in check, so it waits for the Gate 3 hardening.
 - Gate 3: accept checks workspace status before its transaction; a suspension landing mid-accept can add a member to a suspended workspace. Harmless (access is still gated); closing it needs `workspaces` locked first.
 - B6: re-check the share link (status, expiry, `can_approve`) inside the decide transaction, not only before it; today a link revoked between `authorize` and the commit still lets a guest decision through once guests can decide.
 - Note only: the idempotency claim expires after 60s, so a command slower than that can run twice under one key; and two worker retries of one transcode can overwrite the same S3 preview objects (identical bytes, so harmless today).
+- Note only (PR #64 review): `toggleVersion` still bumps `updatedAt` on a no-op visibility or download-access change, though no audit row is written.
 - Later: deactivate and anonymise users who hold review decisions instead of hard-deleting them (`review_request_reviewers.user_id` is NO ACTION).
 - A8 also (done in A8b): realtime sockets are evicted when access moves. The seven access-changing routes write `member.access_changed` in their transaction and publish on `realtime:access` after commit; every realtime node acts on its own sockets (`io.local`): disconnect on member removal or role change, leave the project's chat-channel rooms on grant or assignment removal (there are no project rooms, §5.8). The web chat provider reconnects once after a server disconnect and stops on `FORBIDDEN`.
 - A8b done: Inbox, email and realtime-access consumers; `pnpm events:replay`; the A6/A8a `it.todo` consumer tests; the nightly reconciliation of emails stuck in `sending` (marked `unknown`, never resent).
@@ -170,6 +171,7 @@ Read `FUTURE_CHAT_DOCS.md` §Docs then (BlockNote ≥ 0.39 on pinned TipTap 3). 
 Stripe/Razorpay webhooks (idempotency per §6.7), metering, **Postgres RLS (defense in depth)**, support-grant tooling, load tests. Gate 3.
 
 - authz loader plan stability (query 3, nested IN chain): re-check with `EXPLAIN` on realistic data before Gate 3.
+- Per-user rate limit on `POST /access-requests` (deferred from the PR #64 review), alongside the global limiter, the uniform 202s, the 10-pending cap and the 500-character DB check.
 
 ---
 
