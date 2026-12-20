@@ -22,6 +22,8 @@ import {
   type Perm,
   type WorkspaceCurrentResponse,
 } from "@/lib/api-client";
+import { LoadMore } from "@/components/ui/data-table";
+import { useCursorList } from "@/lib/use-cursor-list";
 import { errorCopy } from "@/lib/reason-copy";
 
 function formatCents(cents: number, currency = "USD"): string {
@@ -36,13 +38,38 @@ const offers = (perm: Perm, action: string) =>
   perm.actions.includes(action) || perm.denied?.[action] === "read_only";
 const locked = (perm: Perm, action: string) => perm.denied?.[action] === "read_only";
 
+const requestsOf = (page: PayoutSummaryResponse) => page.requests;
+const ledgerOf = (page: PayoutSummaryResponse) => page.ledgerEntries;
+
 export function PayoutsWorkspaceClient() {
   const [workspace, setWorkspace] =
     React.useState<WorkspaceCurrentResponse | null>(null);
-  const [summary, setSummary] = React.useState<PayoutSummaryResponse | null>(
-    null,
-  );
-  const [loading, setLoading] = React.useState(true);
+  const [workspaceLoading, setWorkspaceLoading] = React.useState(true);
+  // One endpoint, two lists, each with its own cursor.
+  const requestList = useCursorList({
+    queryKey: ["payouts", "requests"],
+    fetchPage: (cursor: string | undefined, signal: AbortSignal) =>
+      api
+        .getPayoutSummary(undefined, undefined, { requestsCursor: cursor }, signal)
+        .then((page) => ({ ...page, nextCursor: page.requestsNextCursor })),
+    itemsOf: requestsOf,
+  });
+  const ledgerList = useCursorList({
+    queryKey: ["payouts", "ledger"],
+    fetchPage: (cursor: string | undefined, signal: AbortSignal) =>
+      api
+        .getPayoutSummary(undefined, undefined, { ledgerCursor: cursor }, signal)
+        .then((page) => ({ ...page, nextCursor: page.ledgerNextCursor })),
+    itemsOf: ledgerOf,
+  });
+  const summary: PayoutSummaryResponse | null = requestList.first
+    ? { ...requestList.first, requests: requestList.items, ledgerEntries: ledgerList.items }
+    : null;
+  const loading = workspaceLoading || requestList.loading || ledgerList.loading;
+  const listError = requestList.error ?? ledgerList.error;
+  React.useEffect(() => {
+    if (listError) toast.error(errorCopy(listError, "Could not load payouts."));
+  }, [listError]);
 
   // Request payout form (for editors)
   const [reqAmountDollars, setReqAmountDollars] = React.useState("");
@@ -64,67 +91,44 @@ export function PayoutsWorkspaceClient() {
   const [rateDollars, setRateDollars] = React.useState("");
   const [savingRate, setSavingRate] = React.useState(false);
 
+  const { reload: reloadRequests } = requestList;
+  const { reload: reloadLedger } = ledgerList;
   const loadData = React.useCallback(async () => {
-    try {
-      const [ws, sum] = await Promise.all([
-        api.getCurrentWorkspace(),
-        api.getPayoutSummary(),
-      ]);
-      setWorkspace(ws);
-      setSummary(sum);
-      if (sum.editors[0]?.userId) {
-        setTipEditorId((prev) => prev || sum.editors[0]!.userId);
-        setRateEditorId((prev) => prev || sum.editors[0]!.userId);
-      }
-    } catch (err) {
-      toast.error(
-        errorCopy(err, "Could not load payouts."),
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    await Promise.all([reloadRequests(), reloadLedger()]);
+  }, [reloadRequests, reloadLedger]);
 
   React.useEffect(() => {
     let active = true;
-    Promise.all([api.getCurrentWorkspace(), api.getPayoutSummary()])
-      .then(([ws, sum]) => {
-        if (!active) return;
-        setWorkspace(ws);
-        setSummary(sum);
-        if (sum.editors[0]?.userId) {
-          setTipEditorId((prev) => prev || sum.editors[0]!.userId);
-          setRateEditorId((prev) => prev || sum.editors[0]!.userId);
-        }
+    api
+      .getCurrentWorkspace()
+      .then((ws) => {
+        if (active) setWorkspace(ws);
       })
       .catch((err) => {
-        if (active) {
-          toast.error(
-            errorCopy(err, "Could not load payouts."),
-          );
-        }
+        if (active) toast.error(errorCopy(err, "Could not load payouts."));
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active) setWorkspaceLoading(false);
       });
     return () => {
       active = false;
     };
   }, []);
 
+  // Until the person picks one, the forms point at the first editor listed.
+  const firstEditorId = summary?.editors[0]?.userId ?? "";
+  const tipTargetId = tipEditorId || firstEditorId;
+  const rateTargetId = rateEditorId || firstEditorId;
+
   const perm: Perm = summary?._perm ?? { actions: [] };
   const canManage = offers(perm, "manage_payouts");
   const manageLocked = locked(perm, "manage_payouts");
   const canRequest = offers(perm, "request_payout");
 
-  const myRow = React.useMemo(() => {
-    if (!summary || !workspace) return null;
-    return (
-      summary.editors.find((e) => e.userId === workspace.actor.userId) ??
-      summary.editors[0] ??
-      null
-    );
-  }, [summary, workspace]);
+  const myRow =
+    summary && workspace
+      ? (summary.editors.find((e) => e.userId === workspace.actor.userId) ?? summary.editors[0] ?? null)
+      : null;
 
   const handleToggleEnabled = async () => {
     if (!summary) return;
@@ -174,7 +178,7 @@ export function PayoutsWorkspaceClient() {
     e.preventDefault();
     const amountCents = Math.round(Number(tipAmountDollars) * 100);
     if (
-      !tipEditorId ||
+      !tipTargetId ||
       !Number.isFinite(amountCents) ||
       amountCents <= 0 ||
       !tipNote.trim() ||
@@ -185,7 +189,7 @@ export function PayoutsWorkspaceClient() {
     setSendingTip(true);
     try {
       await api.createLedgerAdjustment({
-        editorUserId: tipEditorId,
+        editorUserId: tipTargetId,
         entryType: "tip",
         amountCents,
         currency: "USD",
@@ -207,12 +211,12 @@ export function PayoutsWorkspaceClient() {
   const handleSaveRate = async (e: React.FormEvent) => {
     e.preventDefault();
     const rateCents = Math.round(Number(rateDollars) * 100);
-    if (!rateEditorId || !Number.isFinite(rateCents) || rateCents < 0 || savingRate) {
+    if (!rateTargetId || !Number.isFinite(rateCents) || rateCents < 0 || savingRate) {
       return;
     }
     setSavingRate(true);
     try {
-      await api.upsertCompensationProfile(rateEditorId, {
+      await api.upsertCompensationProfile(rateTargetId, {
         rateMode,
         rateCents,
         currency: "USD",
@@ -408,7 +412,7 @@ export function PayoutsWorkspaceClient() {
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1">
                     <Label htmlFor="tip-editor">Editor</Label>
-                    <Select value={tipEditorId} onValueChange={setTipEditorId}>
+                    <Select value={tipTargetId} onValueChange={setTipEditorId}>
                       <SelectTrigger id="tip-editor">
                         <SelectValue placeholder="Select editor" />
                       </SelectTrigger>
@@ -460,7 +464,7 @@ export function PayoutsWorkspaceClient() {
             >
               <div className="w-48 space-y-1">
                 <Label htmlFor="rate-editor">Configure Editor Rate</Label>
-                <Select value={rateEditorId} onValueChange={setRateEditorId}>
+                <Select value={rateTargetId} onValueChange={setRateEditorId}>
                   <SelectTrigger id="rate-editor">
                     <SelectValue placeholder="Select editor" />
                   </SelectTrigger>
@@ -587,6 +591,7 @@ export function PayoutsWorkspaceClient() {
                 ))}
               </div>
             )}
+            {requestList.hasMore ? <LoadMore loading={requestList.loadingMore} onClick={requestList.loadMore} /> : null}
           </div>
 
           {/* Ledger Entries */}
@@ -621,6 +626,7 @@ export function PayoutsWorkspaceClient() {
                 ))}
               </div>
             )}
+            {ledgerList.hasMore ? <LoadMore loading={ledgerList.loadingMore} onClick={ledgerList.loadMore} /> : null}
           </div>
         </div>
       )}

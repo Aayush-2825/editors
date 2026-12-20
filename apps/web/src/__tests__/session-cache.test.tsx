@@ -40,12 +40,8 @@ const server = vi.hoisted(() => {
     if (url.pathname.endsWith("/guest")) return json({ authenticated: true, guest: {} });
     if (!state.user || state.expired) return json({ code: "UNAUTHORIZED" }, 401);
     if (state.hold) return new Promise<Response>(() => {});
-    if (url.pathname.endsWith("/videos/versions/v2")) {
+    if (url.pathname.endsWith("/videos/versions/v2/comments")) {
       return json({
-        asset: { id: "d1", projectId: "p1", title: "Launch teaser", _perm: { actions: ["view"] } },
-        version: { ...version, _perm: { actions: ["view"] } },
-        versions: [version],
-        posterUrl: null,
         comments: [
           {
             id: "c1", versionId: "v2", parentId: null, authorDisplayName: "Maya", timestampMs: 0,
@@ -53,6 +49,15 @@ const server = vi.hoisted(() => {
             createdAt: "2026-12-01T00:00:00Z", _perm: { actions: ["view"] },
           },
         ],
+        nextCursor: null,
+      });
+    }
+    if (url.pathname.endsWith("/videos/versions/v2")) {
+      return json({
+        asset: { id: "d1", projectId: "p1", title: "Launch teaser", _perm: { actions: ["view"] } },
+        version: { ...version, _perm: { actions: ["view"] } },
+        versions: [version],
+        posterUrl: null,
         annotations: [],
         openRequest: null,
       });
@@ -129,7 +134,8 @@ async function visited() {
   const view = render(app(true));
   await screen.findByText("Team secret");
   view.rerender(app(false));
-  expect(cached()).toHaveLength(1);
+  // The version and its comments.
+  expect(cached()).toHaveLength(2);
   return view;
 }
 
@@ -168,7 +174,7 @@ describe("the query cache at a session boundary", () => {
   it("is emptied by a request for another workspace", async () => {
     const view = await visited();
     await act(async () => void (await api.getCurrentWorkspace("studio-a")));
-    expect(cached()).toHaveLength(1);
+    expect(cached()).toHaveLength(2);
     server.hold = true;
     act(() => void api.getCurrentWorkspace("studio-b"));
     expect(cached()).toHaveLength(0);

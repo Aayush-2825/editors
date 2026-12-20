@@ -41,19 +41,30 @@ import {
   type VideoAssetRow,
 } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
-import { fetchAll, PICKER_CAP } from "@/lib/use-cursor-list";
+import { fetchAll, PICKER_CAP, useCursorList } from "@/lib/use-cursor-list";
+import { LoadMore } from "@/components/ui/data-table";
 
 /** Every video of the project for the picker, up to its cap. */
 const allVideos = (projectId: string) =>
   fetchAll((page) => api.listProjectVideos(projectId, undefined, page), (page) => page.assets);
+
+const linksOf = (page: { shareLinks: ShareLinkRow[] }) => page.shareLinks;
 
 export interface ProjectSharesPanelProps {
   projectId: string;
 }
 
 export function ProjectSharesPanel({ projectId }: ProjectSharesPanelProps) {
-  const [links, setLinks] = React.useState<ShareLinkRow[]>([]);
-  const [canCreate, setCanCreate] = React.useState(false);
+  const list = useCursorList({
+    queryKey: ["share-links", projectId],
+    fetchPage: (cursor: string | undefined, signal: AbortSignal) => api.listShareLinks(projectId, undefined, { cursor }, signal),
+    itemsOf: linksOf,
+  });
+  const { items: links, reload: reloadLinks, error: linksError } = list;
+  const canCreate = Boolean(list.first?._perm?.actions.includes("share_link_create"));
+  React.useEffect(() => {
+    if (linksError) toast.error(errorCopy(linksError, "Could not load share links."));
+  }, [linksError]);
   const [assets, setAssets] = React.useState<VideoAssetRow[]>([]);
   const [assetsCut, setAssetsCut] = React.useState(false);
   const [folders, setFolders] = React.useState<ProjectFolderRow[]>([]);
@@ -75,13 +86,10 @@ export function ProjectSharesPanel({ projectId }: ProjectSharesPanelProps) {
 
   const loadData = React.useCallback(async () => {
     try {
-      const [linksRes, videosRes, foldersRes] = await Promise.all([
-        api.listShareLinks(projectId),
+      const [videosRes, foldersRes] = await Promise.all([
         allVideos(projectId),
         api.listProjectFolders(projectId),
       ]);
-      setLinks(linksRes.shareLinks);
-      setCanCreate(Boolean(linksRes._perm?.actions.includes("share_link_create")));
       setAssets(videosRes.items);
       setAssetsCut(videosRes.truncated);
       setFolders(foldersRes.folders);
@@ -95,19 +103,17 @@ export function ProjectSharesPanel({ projectId }: ProjectSharesPanelProps) {
     } finally {
       setLoading(false);
     }
-  }, [projectId]);
+    await reloadLinks();
+  }, [projectId, reloadLinks]);
 
   React.useEffect(() => {
     let active = true;
     Promise.all([
-      api.listShareLinks(projectId),
       allVideos(projectId),
       api.listProjectFolders(projectId),
     ])
-      .then(([linksRes, videosRes, foldersRes]) => {
+      .then(([videosRes, foldersRes]) => {
         if (!active) return;
-        setLinks(linksRes.shareLinks);
-        setCanCreate(Boolean(linksRes._perm?.actions.includes("share_link_create")));
         setAssets(videosRes.items);
         setAssetsCut(videosRes.truncated);
         setFolders(foldersRes.folders);
@@ -192,7 +198,7 @@ export function ProjectSharesPanel({ projectId }: ProjectSharesPanelProps) {
         ) : null}
       </div>
 
-      {loading ? (
+      {loading || list.loading ? (
         <RenderBar label="Loading share links" />
       ) : links.length === 0 ? (
         <Empty>
@@ -260,6 +266,8 @@ export function ProjectSharesPanel({ projectId }: ProjectSharesPanelProps) {
           })}
         </div>
       )}
+
+      {list.hasMore ? <LoadMore loading={list.loadingMore} onClick={list.loadMore} /> : null}
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent>

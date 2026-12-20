@@ -189,7 +189,7 @@ export function StudioPuckDashboard({
               urgent = attentionCount > 0;
               label = title || "Studio Action Queue";
               metric = attentionCount;
-              deltaLabel = `${pendingRequests} payouts · ${inactiveCount} inactive · ${overdueCount} overdue`;
+              deltaLabel = `${pendingRequests}${payouts?.requestsNextCursor ? "+" : ""} payouts · ${inactiveCount} inactive · ${overdueCount} overdue`;
               subtitle = urgent
                 ? "Pending payouts, 48h inactivity, or overdue tasks need owner review."
                 : "No pending payouts, inactivity alerts, or overdue deliverables.";
@@ -819,7 +819,7 @@ export function StudioPuckDashboard({
                     metric={urgentCount}
                     deltaLabel={
                       isOwner
-                        ? `${pendingRequests.length} payouts · ${overdueCount} overdue · ${inactiveEditors.length} inactive`
+                        ? `${pendingRequests.length}${payouts?.requestsNextCursor ? "+" : ""} payouts · ${overdueCount} overdue · ${inactiveEditors.length} inactive`
                         : `${overdueCount} overdue · ${inactiveEditors.length} inactive · ${inReviewCount} in review`
                     }
                     subtitle={

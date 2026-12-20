@@ -55,6 +55,7 @@ import {
   type WorkspaceTaskRow,
 } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
+import { fetchAllMembers, MEMBERS_CUT } from "@/lib/use-cursor-list";
 
 export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
   const [workspace, setWorkspace] = React.useState<WorkspaceCurrentResponse | null>(
@@ -63,6 +64,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
   const [project, setProject] = React.useState<WorkspaceProjectRow | null>(null);
   const [statuses, setStatuses] = React.useState<WorkflowStatusRow[]>([]);
   const [members, setMembers] = React.useState<WorkspaceMemberRow[]>([]);
+  const [membersCut, setMembersCut] = React.useState(false);
   /** What the server says may be done in this workspace (Invariant 11). */
   const [workspaceActions, setWorkspaceActions] = React.useState<string[]>([]);
   const [board, setBoard] = React.useState<KanbanBoardResponse | null>(null);
@@ -115,8 +117,9 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
       }
 
       if (projRes._perm?.actions.includes("view_team")) {
-        const membersRes = await api.listMembers();
-        setMembers(membersRes.members);
+        const membersRes = await fetchAllMembers();
+        setMembers(membersRes.items);
+        setMembersCut(membersRes.truncated);
       }
 
       const filterParams = {
@@ -177,8 +180,11 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
         }
 
         if (projRes._perm?.actions.includes("view_team")) {
-          const membersRes = await api.listMembers();
-          if (active) setMembers(membersRes.members);
+          const membersRes = await fetchAllMembers();
+          if (active) {
+            setMembers(membersRes.items);
+            setMembersCut(membersRes.truncated);
+          }
         }
       })
       .catch((err) => {
@@ -444,6 +450,7 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
       }
     >
       <div className="space-y-3">
+        {membersCut ? <p className="text-xs text-muted-foreground">{MEMBERS_CUT}</p> : null}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <Link

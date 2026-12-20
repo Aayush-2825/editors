@@ -13,7 +13,8 @@ import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { ActionButton } from "@/components/ui/action-button";
 import { ErrorState } from "@/components/ui/error-state";
 import { PlayerSkeleton } from "@/components/ui/skeleton";
-import { api, ApiClientError, getApiBaseUrl } from "@/lib/api-client";
+import { api, ApiClientError, getApiBaseUrl, type VideoCommentRow } from "@/lib/api-client";
+import { fetchAllComments } from "@/lib/use-cursor-list";
 import { errorCopy } from "@/lib/reason-copy";
 import { onSessionBoundary } from "@/lib/session-boundary";
 import { DetailsTab } from "./details-tab";
@@ -39,6 +40,12 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
   const version = useQuery({
     queryKey: ["version", versionId],
     queryFn: () => api.getVideoVersionDetail(versionId),
+    refetchOnWindowFocus: "always",
+  });
+  // Every page of them: the timeline places them all. Under "version", so `refresh` reads them again.
+  const comments = useQuery({
+    queryKey: ["version", versionId, "comments"],
+    queryFn: ({ signal }) => fetchAllComments<VideoCommentRow>(versionId, signal),
     refetchOnWindowFocus: "always",
   });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["version"] });
@@ -70,7 +77,7 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
   if (refused) {
     body = <RequestAccessState projectId={projectId} fallback="This video is not available to you." />;
     // The composer needs to know who is signed in before it recalls an audience.
-  } else if (detail && !workspace.isPending) {
+  } else if (detail && comments.data && !workspace.isPending) {
     const perm = detail.version._perm;
     body = (
       <>
@@ -162,7 +169,7 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
           viewer="staff"
           canChooseAudience={perm.actions.includes("comment_client")}
           {...commentAccess(perm)}
-          notes={staffNotes(detail.comments)}
+          notes={staffNotes(comments.data)}
           onPost={async (draft) => {
             await api.createVideoComment(detail.version.id, draft);
             await refresh();
@@ -192,8 +199,13 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
         />
       </>
     );
-  } else if (version.error) {
-    body = <ErrorState message={errorCopy(version.error)} onRetry={() => void version.refetch()} />;
+  } else if (version.error ?? comments.error) {
+    body = (
+      <ErrorState
+        message={errorCopy(version.error ?? comments.error)}
+        onRetry={() => void Promise.all([version.refetch(), comments.refetch()])}
+      />
+    );
   } else {
     body = <PlayerSkeleton />;
   }

@@ -233,7 +233,6 @@ export interface ClientVideoDetailResponse {
   deliverable: ClientDeliverableRow;
   version: ClientVersionRow;
   versions: ClientVersionRow[];
-  comments: ClientCommentRow[];
 }
 
 export interface WorkspacePortalResponse {
@@ -252,6 +251,8 @@ export interface WorkspacePortalResponse {
   deliverables: ClientDeliverableRow[];
   /** The current version of each deliverable above. */
   versions: ClientVersionRow[];
+  /** Videos are paged; projects are whole on every page. */
+  nextCursor: string | null;
 }
 
 export interface WorkspaceProjectRow {
@@ -329,6 +330,16 @@ export interface VideoVersionRow {
   clientDownloadEnabled?: boolean;
   createdById: string | null;
   createdAt: string;
+}
+
+export interface BillingInvoiceRow {
+  id: string;
+  provider: string;
+  amountCents: number;
+  currency: string;
+  status: string;
+  dueAt: string;
+  paidAt: string | null;
 }
 
 export interface PageParams {
@@ -431,7 +442,6 @@ export interface VideoVersionDetailResponse {
   };
   versions: VideoVersionRow[];
   posterUrl: string | null;
-  comments: VideoCommentRow[];
   annotations: VideoAnnotationRow[];
   /** `null` when no review is open on this version. */
   openRequest: OpenReviewRequest | null;
@@ -568,6 +578,8 @@ export interface PayoutSummaryResponse {
   editors: PayoutEditorSummaryRow[];
   ledgerEntries: PayoutLedgerEntryRow[];
   requests: PayoutRequestRow[];
+  ledgerNextCursor: string | null;
+  requestsNextCursor: string | null;
 }
 
 export interface ShareViewResponse {
@@ -580,6 +592,7 @@ export interface ShareViewResponse {
   deliverables: ClientDeliverableRow[];
   versions: ClientVersionRow[];
   comments: ClientCommentRow[];
+  nextCursor: string | null;
 }
 
 export interface KanbanBoardResponse {
@@ -886,18 +899,20 @@ export const api = {
     apiRequest<WorkspaceCurrentResponse>("/api/v1/workspace/current", {
       workspaceSlug: slug,
     }),
-  getPortalContext: (slug?: string | null) =>
-    apiRequest<WorkspacePortalResponse>("/api/v1/workspace/portal", {
+  getPortalContext: (slug?: string | null, page: PageParams = {}, signal?: AbortSignal) =>
+    apiRequest<WorkspacePortalResponse>(`/api/v1/workspace/portal${queryString(page)}`, {
       workspaceSlug: slug,
+      signal,
     }),
-  listMembers: (slug?: string | null) =>
-    apiRequest<{ members: WorkspaceMemberRow[] }>("/api/v1/workspace/members", {
-      workspaceSlug: slug,
-    }),
-  listInvitations: (slug?: string | null) =>
-    apiRequest<{ invitations: WorkspaceInvitationRow[]; _perm?: Perm }>(
-      "/api/v1/workspace/invitations",
-      { workspaceSlug: slug },
+  listMembers: (slug?: string | null, page: PageParams = {}, signal?: AbortSignal) =>
+    apiRequest<{ members: WorkspaceMemberRow[]; nextCursor: string | null }>(
+      `/api/v1/workspace/members${queryString(page)}`,
+      { workspaceSlug: slug, signal },
+    ),
+  listInvitations: (slug?: string | null, page: PageParams = {}, signal?: AbortSignal) =>
+    apiRequest<{ invitations: WorkspaceInvitationRow[]; nextCursor: string | null; _perm?: Perm }>(
+      `/api/v1/workspace/invitations${queryString(page)}`,
+      { workspaceSlug: slug, signal },
     ),
   createInvitation: (input: InvitationInput, slug?: string | null) =>
     apiRequest<{ invitation: WorkspaceInvitationRow }>(
@@ -937,10 +952,11 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
-  listClients: (slug?: string | null) =>
-    apiRequest<{ clients: WorkspaceClientRow[] }>("/api/v1/workspace/clients", {
-      workspaceSlug: slug,
-    }),
+  listClients: (slug?: string | null, page: PageParams = {}, signal?: AbortSignal) =>
+    apiRequest<{ clients: WorkspaceClientRow[]; nextCursor: string | null }>(
+      `/api/v1/workspace/clients${queryString(page)}`,
+      { workspaceSlug: slug, signal },
+    ),
   createClient: (input: CreateClientInput, slug?: string | null) =>
     apiRequest<{ client: WorkspaceClientRow }>("/api/v1/workspace/clients", {
       method: "POST",
@@ -1253,6 +1269,16 @@ export const api = {
       { workspaceSlug: slug },
     );
   },
+  listVideoComments: <T = VideoCommentRow | ClientCommentRow>(
+    versionId: string,
+    page: PageParams = {},
+    signal?: AbortSignal,
+    slug?: string | null,
+  ) =>
+    apiRequest<{ comments: T[]; nextCursor: string | null }>(
+      `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/comments${queryString(page)}`,
+      { workspaceSlug: slug, signal },
+    ),
   createVideoComment: (
     versionId: string,
     input: CreateCommentBody,
@@ -1294,10 +1320,10 @@ export const api = {
       body: JSON.stringify(input),
       workspaceSlug: slug,
     }),
-  listShareLinks: (projectId?: string, slug?: string | null) =>
-    apiRequest<{ shareLinks: ShareLinkRow[]; _perm?: Perm }>(
-      `/api/v1/workspace/share-links${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`,
-      { workspaceSlug: slug },
+  listShareLinks: (projectId?: string, slug?: string | null, page: PageParams = {}, signal?: AbortSignal) =>
+    apiRequest<{ shareLinks: ShareLinkRow[]; nextCursor: string | null; _perm?: Perm }>(
+      `/api/v1/workspace/share-links${queryString({ projectId, ...page })}`,
+      { workspaceSlug: slug, signal },
     ),
   revokeShareLink: (shareLinkId: string, expectedRowVersion: number, slug?: string | null) =>
     apiRequest<{ revoked: boolean; shareLinkId: string }>(
@@ -1389,10 +1415,10 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
-  listProjectMembers: (projectId: string, slug?: string | null) =>
-    apiRequest<{ members: ProjectMemberRow[] }>(
-      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/members`,
-      { workspaceSlug: slug },
+  listProjectMembers: (projectId: string, slug?: string | null, page: PageParams = {}, signal?: AbortSignal) =>
+    apiRequest<{ members: ProjectMemberRow[]; nextCursor: string | null }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/members${queryString(page)}`,
+      { workspaceSlug: slug, signal },
     ),
   updateProjectClientAccess: (
     projectId: string,
@@ -1484,11 +1510,16 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
-  getPayoutSummary: (editorUserId?: string, slug?: string | null) =>
-    apiRequest<PayoutSummaryResponse>(
-      `/api/v1/workspace/payouts/summary${editorUserId ? `?editorUserId=${encodeURIComponent(editorUserId)}` : ""}`,
-      { workspaceSlug: slug },
-    ),
+  getPayoutSummary: (
+    editorUserId?: string,
+    slug?: string | null,
+    query: { ledgerCursor?: string; requestsCursor?: string; limit?: number } = {},
+    signal?: AbortSignal,
+  ) =>
+    apiRequest<PayoutSummaryResponse>(`/api/v1/workspace/payouts/summary${queryString({ editorUserId, ...query })}`, {
+      workspaceSlug: slug,
+      signal,
+    }),
   updatePayoutSettings: (payoutsEnabled: boolean, slug?: string | null) =>
     apiRequest<{ payoutsEnabled: boolean }>("/api/v1/workspace/payouts/settings", {
       method: "PATCH",
@@ -1932,6 +1963,11 @@ export const api = {
       { method: "POST", body: "{}", workspaceSlug: slug },
     ),
   // Phase 7: Billing, Library, Guides
+  listBillingInvoices: (slug?: string | null, page: PageParams = {}, signal?: AbortSignal) =>
+    apiRequest<{ invoices: BillingInvoiceRow[]; nextCursor: string | null }>(
+      `/api/v1/workspace/billing/invoices${queryString(page)}`,
+      { workspaceSlug: slug, signal },
+    ),
   getWorkspaceBilling: (slug?: string | null) =>
     apiRequest<{
       _perm: Perm;
@@ -1957,15 +1993,7 @@ export const api = {
         previewBytes: number;
         snapshotDate: string;
       }>;
-      invoices: Array<{
-        id: string;
-        provider: string;
-        amountCents: number;
-        currency: string;
-        status: string;
-        dueAt: string;
-        paidAt: string | null;
-      }>;
+      invoices: BillingInvoiceRow[];
     }>("/api/v1/workspace/billing", { workspaceSlug: slug }),
   createBillingInvoice: (
     input: { provider: "stripe" | "razorpay" | "manual" },
