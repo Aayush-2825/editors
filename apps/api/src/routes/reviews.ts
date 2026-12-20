@@ -124,6 +124,11 @@ export function createReviewRoutes(deps: ReviewRoutesDeps): FastifyPluginAsyncZo
         // A version in the wrong state goes on to the command, which checks the
         // caller's copy first and answers with the current row (§6.6).
         if (!decision.allow && decision.reason !== "state") assertAllowed(decision);
+        // Showing the version to the client is its own right, whoever may ask for the review (Q2).
+        if (request.body.makeClientVisible) {
+          const reveal = authorize(policy, ref, "set_client_visible");
+          if (!reveal.allow && reveal.reason !== "state") assertAllowed(reveal);
+        }
 
         return idempotently(repo, request, reply, actorUserId(actor)!, (complete) =>
           reviews.requestReview(repo, {

@@ -322,6 +322,9 @@ export async function requestReview(repo: ScopedRepository, input: RequestReview
   if (!optionsAllowed) {
     throw new ApiHttpError(422, "REVIEW_OPTION_NOT_ALLOWED", "That approval rule or final flag is not allowed here.");
   }
+  if (body.stage === "internal" && body.makeClientVisible) {
+    throw new ApiHttpError(422, "REVIEW_OPTION_NOT_ALLOWED", "An internal review cannot show the version to the client.");
+  }
   const rule = body.stage === "client" ? "any" : (body.rule ?? "any");
   const isFinal = body.stage === "client" ? true : (body.isFinal ?? false);
 
@@ -347,6 +350,15 @@ export async function requestReview(repo: ScopedRepository, input: RequestReview
         actor: SYSTEM_ACTOR,
         context: { processingStatus: version.processingStatus, requireInternalReview: true },
       });
+      // A client seat on a hidden version answers 404 to its holder: refuse, or show it here.
+      const reveal = body.stage === "client" && !version.isClientVisible;
+      if (reveal && !body.makeClientVisible) {
+        throw new ApiHttpError(
+          422,
+          "CLIENT_VISIBILITY_REQUIRED",
+          "The client cannot see this version. Allow it to send it for review.",
+        );
+      }
       const seats = await resolveSeats(tx, {
         stage: body.stage,
         projectId: deliverable.projectId,
@@ -375,8 +387,16 @@ export async function requestReview(repo: ScopedRepository, input: RequestReview
       const updated = await tx.updateVersioned(versions, {
         id: version.id,
         expectedRowVersion: version.rowVersion,
-        set: { reviewStatus: move.to, updatedAt: new Date() },
+        set: { reviewStatus: move.to, ...(reveal ? { isClientVisible: true } : {}), updatedAt: new Date() },
       });
+      if (reveal) {
+        await writeReviewAudit(tx, input.audit, {
+          action: "version.client_visibility_changed",
+          targetType: "version",
+          targetId: version.id,
+          metadata: { before: false, after: true },
+        });
+      }
       await syncDeliverableStatus(tx, deliverable.id);
       const source = { ...input.audit, cause: "review_requested" };
       if (deliverable.taskId) await recomputeTask(tx, deliverable.taskId, source);

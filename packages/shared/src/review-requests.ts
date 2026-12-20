@@ -19,6 +19,8 @@ export const createReviewRequestSchema = z.object({
   dueAt: z.string().datetime({ offset: true }).optional(),
   /** The version's `row_version` the caller saw. */
   expectedRowVersion: expectedRowVersionSchema,
+  /** Client stage only: also show a hidden version to the client (Q2). Needs `set_client_visible`. */
+  makeClientVisible: z.boolean().optional(),
 });
 
 /** `GET /videos/versions/:versionId/reviewer-candidates`. */
