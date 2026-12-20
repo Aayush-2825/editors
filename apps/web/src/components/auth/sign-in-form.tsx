@@ -3,39 +3,15 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  AlertCircleIcon,
-  ArrowRightIcon,
-  CheckCircle2Icon,
-  KeyRoundIcon,
-  Link2Icon,
-  MailIcon,
-  RotateCwIcon,
-  ShieldCheckIcon,
-  SparklesIcon,
-} from "lucide-react";
 import { isInternalTenantRole, type AuthMethodsSummary } from "@repo/shared";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-  Button,
-  Checkbox,
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-  Input,
-  InputOTP,
-  RenderBar,
-  Separator,
-  Spinner,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-  toast,
-} from "@repo/ui";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useToast } from "@/components/ui/toast";
+import { AuthError, AuthNotice, authAction, authLink } from "@/components/auth/auth-parts";
 import { authClient } from "@/lib/auth-client";
 import { authErrorMessage } from "@/lib/auth-errors";
 import { api, DEFAULT_AUTH_METHODS } from "@/lib/api-client";
@@ -100,12 +76,47 @@ function GitHubMark() {
 }
 
 function LastUsedChip() {
+  return <span className="text-caption text-fg-muted">Last used</span>;
+}
+
+/** Digits only, six of them: what the emailed and authenticator codes are. */
+function toCode(value: string): string {
+  return value.replace(/\D/g, "").slice(0, 6);
+}
+
+function CodeInput({
+  id,
+  value,
+  onChange,
+  disabled,
+  invalid,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+  invalid: boolean;
+}) {
   return (
-    <span className="text-xs font-normal text-tertiary-foreground">
-      Last used
-    </span>
+    <Input
+      id={id}
+      inputMode="numeric"
+      autoComplete="one-time-code"
+      autoFocus
+      value={value}
+      onChange={(e) => onChange(toCode(e.target.value))}
+      disabled={disabled}
+      aria-invalid={invalid || undefined}
+      aria-describedby={`${id}-hint`}
+      className="text-center font-mono tracking-widest"
+    />
   );
 }
+
+const hint = "text-caption text-fg-muted";
+const field = "flex flex-col gap-1.5";
+const form = "flex flex-col gap-4";
+const tab = "h-auto min-h-10 flex-1 flex-col justify-center gap-0 rounded-tile px-2 py-1 pointer-coarse:min-h-11";
 
 function emptySubscribe() {
   return () => {};
@@ -133,6 +144,7 @@ export function SignInForm({
   initialError = null,
 }: SignInFormProps) {
   const router = useRouter();
+  const { push: notify } = useToast();
   const [step, setStep] = React.useState<"credentials" | "two-factor">(
     "credentials",
   );
@@ -189,9 +201,6 @@ export function SignInForm({
   }, []);
 
   const navigateAfterAuth = React.useCallback(async () => {
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new Event("codec:auth-success"));
-    }
     if (redirectTo) {
       router.push(sanitizeRedirectPath(redirectTo));
       router.refresh();
@@ -242,19 +251,9 @@ export function SignInForm({
     }
   }, [redirectTo, router]);
 
-  const pulseWaveform = () => {
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new Event("codec:auth-typing"));
-    }
-  };
-
   const handleMethodChange = (value: string) => {
-    const next = value as AuthMethodTab;
-    setSelectedTab(next);
+    setSelectedTab(value as AuthMethodTab);
     setErrorMsg(null);
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("codec:auth-grade", { detail: next }));
-    }
   };
 
   const handleCredentialsSubmit = async (e: React.FormEvent) => {
@@ -279,11 +278,11 @@ export function SignInForm({
       const data = res.data as { twoFactorRedirect?: boolean } | null;
       if (data?.twoFactorRedirect) {
         setStep("two-factor");
-        toast("Two-factor verification required.");
+        notify({ message: "Two-factor verification required." });
         return;
       }
 
-      toast.success(workspaceSlug ? "Signed in." : "Signed in to Codec Studio.");
+      notify({ message: workspaceSlug ? "Signed in." : "Signed in to Codec Studio.", tone: "success" });
       await navigateAfterAuth();
     } catch (err) {
       setErrorMsg(
@@ -317,7 +316,7 @@ export function SignInForm({
 
       setOtpSent(true);
       setOtpCode("");
-      toast.success("6-digit sign-in code sent to your inbox.");
+      notify({ message: "6-digit sign-in code sent to your inbox.", tone: "success" });
     } catch (err) {
       setErrorMsg(
         errorCopy(err, "Unable to send OTP code."),
@@ -348,11 +347,11 @@ export function SignInForm({
       const data = res.data as { twoFactorRedirect?: boolean } | null;
       if (data?.twoFactorRedirect) {
         setStep("two-factor");
-        toast("Two-factor verification required.");
+        notify({ message: "Two-factor verification required." });
         return;
       }
 
-      toast.success(workspaceSlug ? "Signed in." : "Signed in to Codec Studio.");
+      notify({ message: workspaceSlug ? "Signed in." : "Signed in to Codec Studio.", tone: "success" });
       await navigateAfterAuth();
     } catch (err) {
       setErrorMsg(
@@ -405,7 +404,7 @@ export function SignInForm({
       }
 
       setMagicLinkSent(true);
-      toast.success("Sign-in link sent.");
+      notify({ message: "Sign-in link sent.", tone: "success" });
     } catch (err) {
       setErrorMsg(
         errorCopy(err, "Unable to send magic link."),
@@ -475,7 +474,7 @@ export function SignInForm({
         }
       }
 
-      toast.success("Two-factor verification complete.");
+      notify({ message: "Two-factor verification complete.", tone: "success" });
       await navigateAfterAuth();
     } catch (err) {
       setErrorMsg(
@@ -488,106 +487,87 @@ export function SignInForm({
 
   if (step === "two-factor") {
     return (
-      <form onSubmit={handleVerifyTwoFactor} className="flex flex-col gap-5">
-        <div className="flex items-center gap-2.5 text-sm font-medium text-foreground">
-          <ShieldCheckIcon className="size-4 text-fg-secondary" />
-          <span>Two-factor challenge for {email}</span>
-        </div>
+      <form onSubmit={handleVerifyTwoFactor} className={form}>
+        <p className="font-semibold break-words">Two-factor challenge for {email}</p>
 
-        {errorMsg ? (
-          <Alert variant="destructive">
-            <AlertCircleIcon />
-            <AlertTitle>Verification failed</AlertTitle>
-            <AlertDescription>{errorMsg}</AlertDescription>
-          </Alert>
-        ) : null}
+        <AuthError title="Verification failed" message={errorMsg} />
 
         <Tabs
           value={twoFactorTab}
-          onValueChange={(v) => setTwoFactorTab(v as "totp" | "backup")}
+          onValueChange={(v) => {
+            setTwoFactorTab(v as "totp" | "backup");
+            setErrorMsg(null);
+          }}
         >
-          <TabsList className="w-full">
-            <TabsTrigger value="totp" className="flex-1">
+          <TabsList aria-label="Verification method" className="flex w-full">
+            <TabsTrigger value="totp" className="flex-1 px-2 pointer-coarse:h-11">
               Authenticator code
             </TabsTrigger>
-            <TabsTrigger value="backup" className="flex-1">
+            <TabsTrigger value="backup" className="flex-1 px-2 pointer-coarse:h-11">
               Backup code
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="totp" className="pt-2">
-            <FieldGroup>
-              <Field>
-                <FieldLabel htmlFor="totp-code">6-digit TOTP code</FieldLabel>
-                <InputOTP
-                  id="totp-code"
-                  value={totpCode}
-                  onChange={setTotpCode}
-                  autoFocus
-                  disabled={pending}
-                  aria-invalid={Boolean(errorMsg)}
-                />
-                <FieldDescription>
-                  Enter the time-based code from your authenticator app.
-                </FieldDescription>
-              </Field>
-            </FieldGroup>
+          <TabsContent value="totp" className={field}>
+            <Label htmlFor="totp-code">6-digit TOTP code</Label>
+            <CodeInput
+              id="totp-code"
+              value={totpCode}
+              onChange={setTotpCode}
+              disabled={pending}
+              invalid={Boolean(errorMsg)}
+            />
+            <p id="totp-code-hint" className={hint}>
+              Enter the time-based code from your authenticator app.
+            </p>
           </TabsContent>
 
-          <TabsContent value="backup" className="pt-2">
-            <FieldGroup>
-              <Field>
-                <FieldLabel htmlFor="backup-code">Recovery backup code</FieldLabel>
-                <Input
-                  id="backup-code"
-                  type="text"
-                  placeholder="xxxx-xxxx"
-                  value={backupCode}
-                  onChange={(e) => setBackupCode(e.target.value)}
-                  disabled={pending}
-                  className="font-mono"
-                />
-                <FieldDescription>
-                  Use one of your single-use backup codes generated during 2FA setup.
-                </FieldDescription>
-              </Field>
-            </FieldGroup>
+          <TabsContent value="backup" className={field}>
+            <Label htmlFor="backup-code">Recovery backup code</Label>
+            <Input
+              id="backup-code"
+              autoComplete="one-time-code"
+              placeholder="xxxx-xxxx"
+              value={backupCode}
+              onChange={(e) => setBackupCode(e.target.value)}
+              disabled={pending}
+              aria-invalid={Boolean(errorMsg) || undefined}
+              aria-describedby="backup-code-hint"
+              className="font-mono"
+            />
+            <p id="backup-code-hint" className={hint}>
+              Use one of your single-use backup codes generated during 2FA setup.
+            </p>
           </TabsContent>
         </Tabs>
 
-        <Field orientation="horizontal">
+        <div className="flex items-center gap-2 pointer-coarse:min-h-11">
           <Checkbox
             id="trust-device"
             checked={trustDevice}
             onCheckedChange={(checked) => setTrustDevice(Boolean(checked))}
           />
-          <FieldLabel htmlFor="trust-device" className="font-normal">
+          <Label htmlFor="trust-device" className="font-normal">
             Trust this browser for 30 days
-          </FieldLabel>
-        </Field>
+          </Label>
+        </div>
 
         <div className="flex flex-col gap-2">
           <Button
             type="submit"
-            variant="brand"
-            disabled={
+            variant="primary"
+            inert={
               pending ||
-              (twoFactorTab === "totp"
-                ? totpCode.trim().length < 6
-                : backupCode.trim().length < 4)
+              (twoFactorTab === "totp" ? totpCode.length < 6 : backupCode.trim().length < 4)
             }
+            className={authAction}
           >
-            {pending ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <KeyRoundIcon data-icon="inline-start" />
-            )}
+            {pending ? <Spinner /> : null}
             Verify &amp; continue
           </Button>
           <Button
-            type="button"
             variant="ghost"
-            size="sm"
+            className={authAction}
             onClick={() => {
               setStep("credentials");
               setErrorMsg(null);
@@ -603,221 +583,177 @@ export function SignInForm({
   const showGoogle = methods.social.google;
   const showGitHub = methods.social.github;
   const hasSocial = showGoogle || showGitHub;
+  const normalizedEmail = email.trim().toLowerCase();
+
+  const emailField = (id: string, describedBy?: string) => (
+    <div className={field}>
+      <Label htmlFor={id}>Work email</Label>
+      <Input
+        id={id}
+        type="email"
+        autoComplete="email"
+        required
+        placeholder="editor@agency.studio"
+        value={email}
+        onChange={(e) => setEmail(e.target.value)}
+        disabled={pending}
+        aria-describedby={describedBy}
+      />
+    </div>
+  );
 
   return (
-    <div className="flex flex-col gap-5">
-      {errorMsg ? (
-        <Alert variant="destructive">
-          <AlertCircleIcon />
-          <AlertTitle>Sign-in error</AlertTitle>
-          <AlertDescription>{errorMsg}</AlertDescription>
-        </Alert>
-      ) : null}
+    <div className="flex flex-col gap-4">
+      <AuthError title="Sign-in error" message={errorMsg} />
 
       <Tabs value={authMethod} onValueChange={handleMethodChange}>
-        <TabsList
-          variant="playhead"
-          aria-label="Sign-in method"
-          className="gap-5"
-        >
-          <TabsTrigger variant="playhead" value="password">
-            <KeyRoundIcon />
+        <TabsList aria-label="Sign-in method" className="flex w-full items-stretch rounded-well">
+          <TabsTrigger value="password" className={tab}>
             <span>Password</span>
             {lastUsedMethod === "email" ? <LastUsedChip /> : null}
           </TabsTrigger>
-          <TabsTrigger variant="playhead" value="email-otp">
-            <MailIcon />
+          <TabsTrigger value="email-otp" className={tab}>
             <span>Email OTP</span>
             {lastUsedMethod === "email-otp" ? <LastUsedChip /> : null}
           </TabsTrigger>
-          <TabsTrigger variant="playhead" value="magic-link">
-            <Link2Icon />
+          <TabsTrigger value="magic-link" className={tab}>
             <span>Magic Link</span>
             {lastUsedMethod === "magic-link" ? <LastUsedChip /> : null}
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="password" className="pt-4">
-          <form onSubmit={handleCredentialsSubmit} className="flex flex-col gap-5">
-            <FieldGroup>
-              <Field>
-                <FieldLabel htmlFor="signin-email">Work email</FieldLabel>
-                <Input
-                  id="signin-email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  placeholder="editor@agency.studio"
-                  value={email}
-                  onChange={(e) => {
-                    setEmail(e.target.value);
-                    pulseWaveform();
-                  }}
-                  disabled={pending}
-                />
-              </Field>
+        <TabsContent value="password">
+          <form onSubmit={handleCredentialsSubmit} className={form}>
+            {emailField("signin-email")}
 
-              <Field>
-                <div className="flex items-center justify-between gap-2">
-                  <FieldLabel htmlFor="signin-password">Password</FieldLabel>
-                  <Link
-                    href="/forgot-password"
-                    className="text-caption text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                  >
-                    Forgot password?
-                  </Link>
-                </div>
-                <Input
-                  id="signin-password"
-                  type="password"
-                  autoComplete="current-password"
-                  required
-                  placeholder="Minimum 12 characters"
-                  value={password}
-                  onChange={(e) => {
-                    setPassword(e.target.value);
-                    pulseWaveform();
-                  }}
-                  disabled={pending}
-                />
-              </Field>
+            <div className={field}>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="signin-password">Password</Label>
+                <Link href="/forgot-password" className={`${authLink} text-caption`}>
+                  Forgot password?
+                </Link>
+              </div>
+              <Input
+                id="signin-password"
+                type="password"
+                autoComplete="current-password"
+                required
+                placeholder="Minimum 12 characters"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                disabled={pending}
+              />
+            </div>
 
-              <Field orientation="horizontal">
-                <Checkbox
-                  id="remember-me"
-                  checked={rememberMe}
-                  disabled={pending}
-                  onCheckedChange={(checked) => setRememberMe(Boolean(checked))}
-                />
-                <FieldLabel htmlFor="remember-me" className="font-normal">
-                  Remember me on this device
-                </FieldLabel>
-              </Field>
-            </FieldGroup>
+            <div className="flex items-center gap-2 pointer-coarse:min-h-11">
+              <Checkbox
+                id="remember-me"
+                checked={rememberMe}
+                disabled={pending}
+                onCheckedChange={(checked) => setRememberMe(Boolean(checked))}
+              />
+              <Label htmlFor="remember-me" className="font-normal">
+                Remember me on this device
+              </Label>
+            </div>
 
             <Button
               type="submit"
-              variant="brand"
-              size="lg"
-              disabled={pending || !email.trim() || !password}
+              variant="primary"
+              inert={pending || !email.trim() || !password}
+              className={authAction}
             >
               {pending ? (
-                <RenderBar indeterminate label="Signing in" />
-              ) : (
                 <>
-                  Sign in
-                  <ArrowRightIcon data-icon="inline-end" />
+                  <Spinner />
+                  Signing in
                 </>
+              ) : (
+                "Sign in"
               )}
             </Button>
           </form>
         </TabsContent>
 
-        <TabsContent value="email-otp" className="pt-4">
+        <TabsContent value="email-otp">
           {!otpSent ? (
-            <form onSubmit={handleSendEmailOtp} className="flex flex-col gap-5">
-              <FieldGroup>
-                <Field>
-                  <FieldLabel htmlFor="otp-email">Work email</FieldLabel>
-                  <Input
-                    id="otp-email"
-                    type="email"
-                    autoComplete="email"
-                    required
-                    placeholder="editor@agency.studio"
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value);
-                      pulseWaveform();
-                    }}
-                    disabled={pending}
-                  />
-                  <FieldDescription>
-                    We will email a 6-digit code to your account.
-                  </FieldDescription>
-                </Field>
-              </FieldGroup>
-
+            <form onSubmit={handleSendEmailOtp} className={form}>
+              {emailField("otp-email", "otp-email-hint")}
+              <p id="otp-email-hint" className={hint}>
+                We will email a 6-digit code to your account.
+              </p>
               <Button
                 type="submit"
-                variant="brand"
-                size="lg"
-                disabled={pending || !email.trim()}
+                variant="primary"
+                inert={pending || !email.trim()}
+                className={authAction}
               >
                 {pending ? (
-                  <RenderBar indeterminate label="Sending code" />
-                ) : (
                   <>
-                    <MailIcon data-icon="inline-start" />
-                    Send 6-digit code
+                    <Spinner />
+                    Sending code
                   </>
+                ) : (
+                  "Send 6-digit code"
                 )}
               </Button>
             </form>
           ) : (
-            <form onSubmit={handleVerifyEmailOtp} className="flex flex-col gap-5">
-              <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-card px-3.5 py-2.5 text-xs">
-                <span className="min-w-0 truncate text-muted-foreground">
-                  Code sent to{" "}
-                  <span className="font-mono text-foreground">{email.trim()}</span>
+            <form onSubmit={handleVerifyEmailOtp} className={form}>
+              <div className="flex items-center justify-between gap-2 rounded-tile bg-raised px-3 py-2 text-body-sm">
+                <span className="min-w-0 truncate text-fg-secondary">
+                  Code sent to <span className="text-fg-primary">{email.trim()}</span>
                 </span>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="pointer-coarse:min-h-11"
                   onClick={() => {
                     setOtpSent(false);
                     setOtpCode("");
                     setErrorMsg(null);
                   }}
-                  className="shrink-0 cursor-pointer font-medium text-foreground underline-offset-4 hover:underline"
                 >
                   Change
-                </button>
+                </Button>
               </div>
 
-              <FieldGroup>
-                <Field>
-                  <FieldLabel htmlFor="email-otp-code">6-digit code</FieldLabel>
-                  <InputOTP
-                    id="email-otp-code"
-                    value={otpCode}
-                    onChange={setOtpCode}
-                    autoFocus
-                    disabled={pending}
-                    aria-invalid={Boolean(errorMsg)}
-                  />
-                  <FieldDescription>
-                    Enter the 6-digit code from your email.
-                  </FieldDescription>
-                </Field>
-              </FieldGroup>
+              <div className={field}>
+                <Label htmlFor="email-otp-code">6-digit code</Label>
+                <CodeInput
+                  id="email-otp-code"
+                  value={otpCode}
+                  onChange={setOtpCode}
+                  disabled={pending}
+                  invalid={Boolean(errorMsg)}
+                />
+                <p id="email-otp-code-hint" className={hint}>
+                  Enter the 6-digit code from your email.
+                </p>
+              </div>
 
               <div className="flex flex-col gap-2">
                 <Button
                   type="submit"
-                  variant="brand"
-                  size="lg"
-                  disabled={pending || otpCode.trim().length < 6}
+                  variant="primary"
+                  inert={pending || otpCode.length < 6}
+                  className={authAction}
                 >
                   {pending ? (
                     <>
-                      <Spinner data-icon="inline-start" />
+                      <Spinner />
                       Verifying code...
                     </>
                   ) : (
-                    <>
-                      Verify &amp; sign in
-                      <ArrowRightIcon data-icon="inline-end" />
-                    </>
+                    "Verify & sign in"
                   )}
                 </Button>
                 <Button
-                  type="button"
                   variant="ghost"
-                  size="sm"
-                  disabled={pending}
+                  inert={pending}
+                  className={authAction}
                   onClick={() => void handleSendEmailOtp()}
                 >
-                  <RotateCwIcon data-icon="inline-start" />
                   Resend code
                 </Button>
               </div>
@@ -825,30 +761,14 @@ export function SignInForm({
           )}
         </TabsContent>
 
-        <TabsContent value="magic-link" className="pt-4">
+        <TabsContent value="magic-link">
           {magicLinkSent ? (
-            <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4">
-              <div className="flex items-start gap-3">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-studio-success/15 text-studio-success">
-                  <CheckCircle2Icon className="size-4" />
-                </span>
-                <div className="flex min-w-0 flex-col gap-1">
-                  <p className="text-sm font-medium text-foreground">
-                    Check your inbox
-                  </p>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    If an account exists for{" "}
-                    <span className="font-mono text-foreground">
-                      {email.trim().toLowerCase()}
-                    </span>
-                    , a sign-in link has been sent.
-                  </p>
-                </div>
-              </div>
+            <div className={form}>
+              <AuthNotice tone="success" title="Check your inbox">
+                If an account exists for {normalizedEmail}, a sign-in link has been sent.
+              </AuthNotice>
               <Button
-                type="button"
-                variant="outline"
-                size="sm"
+                className={authAction}
                 onClick={() => {
                   setMagicLinkSent(false);
                   setErrorMsg(null);
@@ -858,42 +778,24 @@ export function SignInForm({
               </Button>
             </div>
           ) : (
-            <form onSubmit={handleSendMagicLink} className="flex flex-col gap-5">
-              <FieldGroup>
-                <Field>
-                  <FieldLabel htmlFor="magic-email">Work email</FieldLabel>
-                  <Input
-                    id="magic-email"
-                    type="email"
-                    autoComplete="email"
-                    required
-                    placeholder="editor@agency.studio"
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value);
-                      pulseWaveform();
-                    }}
-                    disabled={pending}
-                  />
-                  <FieldDescription>
-                    We will email a sign-in link to your account.
-                  </FieldDescription>
-                </Field>
-              </FieldGroup>
-
+            <form onSubmit={handleSendMagicLink} className={form}>
+              {emailField("magic-email", "magic-email-hint")}
+              <p id="magic-email-hint" className={hint}>
+                We will email a sign-in link to your account.
+              </p>
               <Button
                 type="submit"
-                variant="brand"
-                size="lg"
-                disabled={pending || !email.trim()}
+                variant="primary"
+                inert={pending || !email.trim()}
+                className={authAction}
               >
                 {pending ? (
-                  <RenderBar indeterminate label="Sending link" />
-                ) : (
                   <>
-                    <SparklesIcon data-icon="inline-start" />
-                    Send magic link
+                    <Spinner />
+                    Sending link
                   </>
+                ) : (
+                  "Send magic link"
                 )}
               </Button>
             </form>
@@ -902,54 +804,36 @@ export function SignInForm({
       </Tabs>
 
       {hasSocial ? (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-2">
           <div className="flex items-center gap-3">
-            <Separator className="flex-1" />
-            <span className="text-xs text-tertiary-foreground">
-              Or continue with
-            </span>
-            <Separator className="flex-1" />
+            <span aria-hidden="true" className="h-px flex-1 bg-subtle" />
+            <span className="text-caption text-fg-muted">Or continue with</span>
+            <span aria-hidden="true" className="h-px flex-1 bg-subtle" />
           </div>
 
-          <div className="flex flex-col gap-2">
-            {showGoogle ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="lg"
-                disabled={pending || socialPending !== null}
-                onClick={() => void handleSocialSignIn("google")}
-                className="justify-center gap-2"
-              >
-                {socialPending === "google" ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <GoogleMark />
-                )}
-                <span>Continue with Google</span>
-                {lastUsedMethod === "google" ? <LastUsedChip /> : null}
-              </Button>
-            ) : null}
+          {showGoogle ? (
+            <Button
+              inert={pending || socialPending !== null}
+              className={authAction}
+              onClick={() => void handleSocialSignIn("google")}
+            >
+              {socialPending === "google" ? <Spinner /> : <GoogleMark />}
+              <span>Continue with Google</span>
+              {lastUsedMethod === "google" ? <LastUsedChip /> : null}
+            </Button>
+          ) : null}
 
-            {showGitHub ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="lg"
-                disabled={pending || socialPending !== null}
-                onClick={() => void handleSocialSignIn("github")}
-                className="justify-center gap-2"
-              >
-                {socialPending === "github" ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <GitHubMark />
-                )}
-                <span>Continue with GitHub</span>
-                {lastUsedMethod === "github" ? <LastUsedChip /> : null}
-              </Button>
-            ) : null}
-          </div>
+          {showGitHub ? (
+            <Button
+              inert={pending || socialPending !== null}
+              className={authAction}
+              onClick={() => void handleSocialSignIn("github")}
+            >
+              {socialPending === "github" ? <Spinner /> : <GitHubMark />}
+              <span>Continue with GitHub</span>
+              {lastUsedMethod === "github" ? <LastUsedChip /> : null}
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </div>

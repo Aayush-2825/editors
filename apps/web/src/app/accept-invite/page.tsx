@@ -4,34 +4,19 @@ import * as React from "react";
 import { Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import {
-  AlertCircleIcon,
-  ArrowRightIcon,
-  CheckCircle2Icon,
-  MailCheckIcon,
-  MailOpenIcon,
-} from "lucide-react";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-  Button,
-  Checkbox,
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-  Input,
-  RoleBadge,
-  Spinner,
-  StatusBadge,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-  toast,
-} from "@repo/ui";
-import { AuthFrame } from "@/components/auth/auth-frame";
+import { LockIcon } from "lucide-react";
+import { AuthCard } from "@/components/auth/auth-card";
+import { AuthError, AuthNotice, authAction, authLink } from "@/components/auth/auth-parts";
+import { PasswordStrengthBar } from "@/components/auth/password-strength";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
+import type { StatusName } from "@/components/ui/status";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useToast } from "@/components/ui/toast";
 import { api, ApiClientError, type PublicInvitationDetail } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
 import { authErrorMessage, invitationErrorMessage } from "@/lib/auth-errors";
@@ -43,6 +28,23 @@ interface JoinedWorkspace {
   workspaceName: string;
   role: PublicInvitationDetail["role"];
 }
+
+const ROLE_LABEL: Record<PublicInvitationDetail["role"], string> = {
+  agency_owner: "Agency Owner",
+  project_manager: "Project Manager",
+  editor: "Editor",
+  scriptwriter: "Scriptwriter",
+  client_reviewer: "Client Reviewer",
+};
+
+function invitationState(invite: PublicInvitationDetail): { status: StatusName; label: string } {
+  if (invite.isExpired) return { status: "urgent", label: "Expired" };
+  if (invite.status === "canceled") return { status: "neutral", label: "Revoked" };
+  if (invite.status === "accepted") return { status: "success", label: "Accepted" };
+  return { status: "attention", label: "Pending" };
+}
+
+const field = "flex flex-col gap-1.5";
 
 function AcceptInviteContent() {
   const searchParams = useSearchParams();
@@ -65,6 +67,7 @@ function AcceptInviteContent() {
   const [name, setName] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [consentAccepted, setConsentAccepted] = React.useState(true);
+  const { push: notify } = useToast();
 
   const fetchInviteAndSession = React.useCallback(async (targetId: string) => {
     const [inviteRes, signedIn] = await Promise.all([
@@ -164,13 +167,13 @@ function AcceptInviteContent() {
     let joined: JoinedWorkspace;
     try {
       const accepted = await api.acceptInvitation(invitationId);
-      toast.success(`Joined ${accepted.workspaceName}.`);
+      notify({ message: `Joined ${accepted.workspaceName}.`, tone: "success" });
       joined = accepted;
     } catch (err) {
       if (!(err instanceof ApiClientError)) throw err;
       const already = await findExistingMembership(err);
       if (!already) throw new CopyError(invitationErrorMessage(err, errorCopy(err, "Could not accept invitation.")));
-      toast.success(`You already joined ${already.workspaceName}.`);
+      notify({ message: `You already joined ${already.workspaceName}.`, tone: "success" });
       joined = already;
     }
     enterWorkspace(joined);
@@ -264,7 +267,7 @@ function AcceptInviteContent() {
         setErrorMsg(authErrorMessage(res.error, "Could not send the verification email. Try again."));
         return;
       }
-      toast.success("Verification email sent.");
+      notify({ message: "Verification email sent.", tone: "success" });
     } catch (err) {
       setErrorMsg(
         errorCopy(err, "Could not send verification email."),
@@ -375,7 +378,7 @@ function AcceptInviteContent() {
 
   if (loading) {
     return (
-      <div className="flex items-center gap-3 py-6 text-sm text-muted-foreground">
+      <div className="flex items-center gap-3 py-4 text-fg-secondary" role="status">
         <Spinner />
         <span>Loading invitation details...</span>
       </div>
@@ -389,39 +392,27 @@ function AcceptInviteContent() {
           e.preventDefault();
           void loadInviteAndSession(inviteIdInput);
         }}
-        className="flex flex-col gap-5"
+        className="flex flex-col gap-4"
       >
-        {errorMsg ? (
-          <Alert variant="destructive">
-            <AlertCircleIcon />
-            <AlertTitle>Invitation unavailable</AlertTitle>
-            <AlertDescription>{errorMsg}</AlertDescription>
-          </Alert>
-        ) : null}
+        <AuthError title="Invitation unavailable" message={errorMsg} />
 
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="invite-id">Invitation ID</FieldLabel>
-            <Input
-              id="invite-id"
-              placeholder="Paste your invitation ID"
-              value={inviteIdInput}
-              onChange={(e) => setInviteIdInput(e.target.value)}
-              className="font-mono"
-            />
-            <FieldDescription>
-              Enter the invitation ID from your email.
-            </FieldDescription>
-          </Field>
-        </FieldGroup>
+        <div className={field}>
+          <Label htmlFor="invite-id">Invitation ID</Label>
+          <Input
+            id="invite-id"
+            autoComplete="off"
+            placeholder="Paste your invitation ID"
+            value={inviteIdInput}
+            onChange={(e) => setInviteIdInput(e.target.value)}
+            aria-describedby="invite-id-hint"
+            className="font-mono"
+          />
+          <p id="invite-id-hint" className="text-caption text-fg-muted">
+            Enter the invitation ID from your email.
+          </p>
+        </div>
 
-        <Button
-          type="submit"
-          variant="brand"
-          size="lg"
-          disabled={!inviteIdInput.trim()}
-        >
-          <MailOpenIcon data-icon="inline-start" />
+        <Button type="submit" variant="primary" inert={!inviteIdInput.trim()} className={authAction}>
           Look up invitation
         </Button>
       </form>
@@ -432,183 +423,142 @@ function AcceptInviteContent() {
   const emailMatches =
     signedInEmail &&
     signedInEmail.trim().toLowerCase() === invite.email.trim().toLowerCase();
+  const state = invitationState(invite);
+  const forgotLink = (
+    <Link href="/forgot-password" className={authLink}>
+      Forgot password
+    </Link>
+  );
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-col gap-3 rounded-lg border border-border bg-background p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-sm font-medium text-foreground">
-            {invite.workspaceName}
-          </p>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <RoleBadge role={invite.role} />
-            <StatusBadge
-              status={
-                invite.isExpired
-                  ? "expired"
-                  : invite.status === "canceled"
-                    ? "revoked"
-                    : invite.status === "accepted"
-                      ? "accepted"
-                      : "pending"
-              }
-            />
-          </div>
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-3 rounded-well bg-raised p-4">
+        <p className="text-h3 break-words text-fg-strong">{invite.workspaceName}</p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <StatusBadge status="neutral" label={ROLE_LABEL[invite.role]} />
+          <StatusBadge status={state.status} label={state.label} />
         </div>
-        <p className="text-xs text-muted-foreground">
-          Invited email: <span className="font-mono text-foreground">{invite.email}</span>
+      </div>
+
+      <div className={field}>
+        <Label htmlFor="invite-email">Invited email</Label>
+        <div className="relative">
+          <Input
+            id="invite-email"
+            type="email"
+            autoComplete="email"
+            readOnly
+            value={invite.email}
+            aria-describedby="invite-email-hint"
+            className="pr-9"
+          />
+          <LockIcon
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-fg-muted"
+          />
+        </div>
+        <p id="invite-email-hint" className="text-caption text-fg-muted">
+          Locked: this invitation is for this address only.
         </p>
       </div>
 
-      {errorMsg ? (
-        <Alert variant="destructive">
-          <AlertCircleIcon />
-          <AlertTitle>Action failed</AlertTitle>
-          <AlertDescription>{errorMsg}</AlertDescription>
-        </Alert>
-      ) : null}
+      <AuthError id="invite-error" title="Action failed" message={errorMsg} />
 
       {linkError && !(emailMatches && !needsVerification) ? (
-        <Alert variant="warning">
-          <AlertCircleIcon />
-          <AlertTitle>Verification link not accepted</AlertTitle>
-          <AlertDescription>
-            The link is invalid or has expired. Sign in and request a new one.
-          </AlertDescription>
-        </Alert>
+        <AuthNotice tone="attention" title="Verification link not accepted">
+          The link is invalid or has expired. Sign in and request a new one.
+        </AuthNotice>
       ) : null}
 
       {!isClaimable ? (
-        <Alert variant="warning">
-          <AlertCircleIcon />
-          <AlertTitle>Invitation cannot be claimed</AlertTitle>
-          <AlertDescription>
-            This invitation is {invite.isExpired ? "expired" : invite.status}. Ask your agency owner or project manager to send a fresh invite.
-          </AlertDescription>
-        </Alert>
+        <AuthNotice tone="attention" title="Invitation cannot be claimed">
+          This invitation is {invite.isExpired ? "expired" : invite.status}. Ask your agency owner or project manager to send a fresh invite.
+        </AuthNotice>
       ) : awaitingVerification && !signedInEmail ? (
-        <div className="flex flex-col gap-4">
-          <Alert variant="success">
-            <MailCheckIcon />
-            <AlertTitle>Check your inbox</AlertTitle>
-            <AlertDescription>
-              We sent a link to <span className="font-mono">{invite.email}</span>. Open it in this
-              browser within an hour to verify your email and join {invite.workspaceName}. If you
-              open it in another browser or device, the password you set here is removed as a
-              precaution; you can still join from there, then set a new password with{" "}
-              <Link href="/forgot-password" className="underline underline-offset-4">
-                Forgot password
-              </Link>
-              . If you already have an account, no email is sent: use Existing account instead.
-            </AlertDescription>
-          </Alert>
-          <Button
-            variant="outline"
-            size="lg"
-            onClick={handleResendVerification}
-            disabled={submitting}
-          >
+        <div className="flex flex-col gap-3">
+          <div aria-live="polite">
+            <AuthNotice tone="success" title="Check your inbox">
+              We sent a link to {invite.email}. Open it in this browser within an hour to verify your
+              email and join {invite.workspaceName}. If you open it in another browser or device, the
+              password you set here is removed as a precaution; you can still join from there, then
+              set a new password with {forgotLink}. If you already have an account, no email is sent:
+              use Existing account instead.
+            </AuthNotice>
+          </div>
+          <Button className={authAction} onClick={handleResendVerification} inert={submitting}>
             Resend verification email
           </Button>
           <Button
             variant="ghost"
-            size="sm"
+            className={authAction}
             onClick={() => {
               setAwaitingVerification(false);
               setModeTab("sign-in");
             }}
-            disabled={submitting}
+            inert={submitting}
           >
             Use an existing account
           </Button>
         </div>
       ) : emailMatches && needsVerification ? (
-        <div className="flex flex-col gap-4">
-          <Alert variant="warning">
-            <MailCheckIcon />
-            <AlertTitle>Verify your email to join</AlertTitle>
-            <AlertDescription>
-              Open the link we emailed to <span className="font-mono">{invite.email}</span>.
-              If you open it on another device or browser, the password you set here is
-              removed as a precaution; use{" "}
-              <Link href="/forgot-password" className="underline underline-offset-4">
-                Forgot password
-              </Link>{" "}
-              to set a new one.
-            </AlertDescription>
-          </Alert>
+        <div className="flex flex-col gap-3">
+          <AuthNotice tone="attention" title="Verify your email to join">
+            Open the link we emailed to {invite.email}. If you open it on another device or browser,
+            the password you set here is removed as a precaution; use {forgotLink} to set a new one.
+          </AuthNotice>
           <Button
-            variant="brand"
-            size="lg"
+            variant="primary"
+            className={authAction}
             onClick={handleCheckVerification}
-            disabled={submitting}
+            inert={submitting}
           >
-            {submitting ? <Spinner data-icon="inline-start" /> : null}
+            {submitting ? <Spinner /> : null}
             I&apos;ve verified my email
           </Button>
-          <Button
-            variant="outline"
-            size="lg"
-            onClick={handleResendVerification}
-            disabled={submitting}
-          >
+          <Button className={authAction} onClick={handleResendVerification} inert={submitting}>
             Resend verification email
           </Button>
         </div>
       ) : emailMatches ? (
-        <div className="flex flex-col gap-4">
-          <Alert variant="success">
-            <CheckCircle2Icon />
-            <AlertTitle>Signed in as {signedInEmail}</AlertTitle>
-            <AlertDescription>
-              {invite.role === "client_reviewer"
-                ? "Accepting activates your scoped Client Review Portal access."
-                : "Accepting grants access to the studio workspace."}
-            </AlertDescription>
-          </Alert>
+        <div className="flex flex-col gap-3">
+          <AuthNotice tone="success" title={`Signed in as ${signedInEmail}`}>
+            {invite.role === "client_reviewer"
+              ? "Accepting activates your scoped Client Review Portal access."
+              : "Accepting grants access to the studio workspace."}
+          </AuthNotice>
           <Button
-            variant="brand"
-            size="lg"
+            variant="primary"
+            className={authAction}
             onClick={handleAcceptAuthenticated}
-            disabled={submitting}
+            inert={submitting}
           >
             {submitting ? (
               <>
-                <Spinner data-icon="inline-start" />
+                <Spinner />
                 Joining workspace...
               </>
             ) : (
-              <>
-                Accept invitation &amp; enter studio
-                <ArrowRightIcon data-icon="inline-end" />
-              </>
+              "Accept invitation & enter studio"
             )}
           </Button>
         </div>
       ) : signedInEmail ? (
         <div className="flex flex-col gap-3">
-          <Alert variant="warning">
-            <AlertCircleIcon />
-            <AlertTitle>Different account active ({signedInEmail})</AlertTitle>
-            <AlertDescription>
-              This invitation is for <span className="font-mono">{invite.email}</span>. Sign out of{" "}
-              <span className="font-mono">{signedInEmail}</span> first so the invited account can accept it.
-            </AlertDescription>
-          </Alert>
+          <AuthNotice tone="attention" title={`Different account active (${signedInEmail})`}>
+            This invitation is for {invite.email}. Sign out of {signedInEmail} first so the invited
+            account can accept it.
+          </AuthNotice>
           <Button
-            type="button"
-            variant="brand"
-            size="lg"
-            disabled={submitting}
+            variant="primary"
+            className={`${authAction} h-auto py-2 whitespace-normal`}
+            inert={submitting}
             onClick={async () => {
               setSubmitting(true);
               try {
                 await authClient.signOut();
                 setSignedInEmail(null);
               } catch (err) {
-                toast.error(
-                  errorCopy(err, "Failed to sign out."),
-                );
+                notify({ message: errorCopy(err, "Failed to sign out."), tone: "urgent" });
               } finally {
                 setSubmitting(false);
               }
@@ -616,142 +566,123 @@ function AcceptInviteContent() {
           >
             {submitting ? (
               <>
-                <Spinner data-icon="inline-start" />
+                <Spinner />
                 Signing out...
               </>
             ) : (
-              <>
-                Sign out ({signedInEmail}) to continue
-                <ArrowRightIcon data-icon="inline-end" />
-              </>
+              `Sign out (${signedInEmail}) to continue`
             )}
           </Button>
         </div>
       ) : (
-        <>
-          <Tabs
-            value={modeTab}
-            onValueChange={(v) => setModeTab(v as "register" | "sign-in")}
-          >
-            <TabsList variant="underline" className="gap-6">
-              <TabsTrigger variant="underline" value="register">
-                Create account
-              </TabsTrigger>
-              <TabsTrigger variant="underline" value="sign-in">
-                Existing account
-              </TabsTrigger>
-            </TabsList>
+        <Tabs value={modeTab} onValueChange={(v) => setModeTab(v as "register" | "sign-in")}>
+          <TabsList aria-label="How to join" className="flex w-full">
+            <TabsTrigger value="register" className="flex-1 px-2 pointer-coarse:h-11">
+              Create account
+            </TabsTrigger>
+            <TabsTrigger value="sign-in" className="flex-1 px-2 pointer-coarse:h-11">
+              Existing account
+            </TabsTrigger>
+          </TabsList>
 
-            <TabsContent value="register" className="pt-4">
-              <form onSubmit={handleRegisterAndAccept} className="flex flex-col gap-4">
-                <FieldGroup>
-                  <Field>
-                    <FieldLabel htmlFor="invite-name">Full name</FieldLabel>
-                    <Input
-                      id="invite-name"
-                      required
-                      placeholder="Alex Rivera"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      disabled={submitting}
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="invite-password">Create password</FieldLabel>
-                    <Input
-                      id="invite-password"
-                      type="password"
-                      required
-                      minLength={12}
-                      placeholder="Minimum 12 characters"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      disabled={submitting}
-                    />
-                    <FieldDescription>
-                      Password policy requires at least 12 characters.
-                    </FieldDescription>
-                  </Field>
-                  <Field orientation="horizontal">
-                    <Checkbox
-                      id="dpdp-consent"
-                      checked={consentAccepted}
-                      onCheckedChange={(checked) =>
-                        setConsentAccepted(Boolean(checked))
-                      }
-                    />
-                    <FieldLabel htmlFor="dpdp-consent" className="text-xs font-normal">
-                      I consent to workspace account processing under GDPR &amp; DPDP terms.
-                    </FieldLabel>
-                  </Field>
-                </FieldGroup>
+          <TabsContent value="register">
+            <form onSubmit={handleRegisterAndAccept} className="flex flex-col gap-4">
+              <div className={field}>
+                <Label htmlFor="invite-name">Full name</Label>
+                <Input
+                  id="invite-name"
+                  autoComplete="name"
+                  required
+                  placeholder="Alex Rivera"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  disabled={submitting}
+                />
+              </div>
+              <div className={field}>
+                <Label htmlFor="invite-password">Create password</Label>
+                <Input
+                  id="invite-password"
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  minLength={12}
+                  placeholder="Minimum 12 characters"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  disabled={submitting}
+                  aria-describedby="invite-password-strength"
+                />
+                <PasswordStrengthBar id="invite-password-strength" password={password} />
+              </div>
+              <div className="flex items-start gap-2 pointer-coarse:min-h-11">
+                <Checkbox
+                  id="dpdp-consent"
+                  className="mt-0.5"
+                  checked={consentAccepted}
+                  onCheckedChange={(checked) => setConsentAccepted(Boolean(checked))}
+                />
+                <Label htmlFor="dpdp-consent" className="text-caption font-normal">
+                  I consent to workspace account processing under GDPR &amp; DPDP terms.
+                </Label>
+              </div>
 
-                <Button
-                  type="submit"
-                  variant="brand"
-                  size="lg"
-                  disabled={submitting || !name.trim() || password.length < 12}
-                >
-                  {submitting ? (
-                    <>
-                      <Spinner data-icon="inline-start" />
-                      Creating account...
-                    </>
-                  ) : (
-                    <>
-                      Create account &amp; join
-                      <ArrowRightIcon data-icon="inline-end" />
-                    </>
-                  )}
-                </Button>
-              </form>
-            </TabsContent>
+              <Button
+                type="submit"
+                variant="primary"
+                inert={submitting || !name.trim() || password.length < 12}
+                className={authAction}
+              >
+                {submitting ? (
+                  <>
+                    <Spinner />
+                    Creating account...
+                  </>
+                ) : (
+                  "Create account & join"
+                )}
+              </Button>
+            </form>
+          </TabsContent>
 
-            <TabsContent value="sign-in" className="pt-2">
-              <form onSubmit={handleSignInAndAccept} className="flex flex-col gap-4">
-                <FieldGroup>
-                  <Field>
-                    <FieldLabel htmlFor="existing-password">Password</FieldLabel>
-                    <Input
-                      id="existing-password"
-                      type="password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      disabled={submitting}
-                    />
-                  </Field>
-                </FieldGroup>
+          <TabsContent value="sign-in">
+            <form onSubmit={handleSignInAndAccept} className="flex flex-col gap-4">
+              <div className={field}>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="existing-password">Password</Label>
+                  <Link href="/forgot-password" className={`${authLink} text-caption`}>
+                    Forgot password?
+                  </Link>
+                </div>
+                <Input
+                  id="existing-password"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  disabled={submitting}
+                />
+              </div>
 
-                <Link
-                  href="/forgot-password"
-                  className="self-start text-xs text-muted-foreground underline-offset-4 hover:underline"
-                >
-                  Forgot password?
-                </Link>
-
-                <Button
-                  type="submit"
-                  variant="brand"
-                  size="lg"
-                  disabled={submitting || !password}
-                >
-                  {submitting ? (
-                    <>
-                      <Spinner data-icon="inline-start" />
-                      Signing in...
-                    </>
-                  ) : (
-                    <>
-                      Sign in &amp; accept invitation
-                      <ArrowRightIcon data-icon="inline-end" />
-                    </>
-                  )}
-                </Button>
-              </form>
-            </TabsContent>
-          </Tabs>
-        </>
+              <Button
+                type="submit"
+                variant="primary"
+                inert={submitting || !password}
+                className={authAction}
+              >
+                {submitting ? (
+                  <>
+                    <Spinner />
+                    Signing in...
+                  </>
+                ) : (
+                  "Sign in & accept invitation"
+                )}
+              </Button>
+            </form>
+          </TabsContent>
+        </Tabs>
       )}
     </div>
   );
@@ -759,14 +690,11 @@ function AcceptInviteContent() {
 
 export default function AcceptInvitePage() {
   return (
-    <AuthFrame
+    <AuthCard
       title="Accept invitation"
       subtitle="Join this studio with your invitation."
       footer={
-        <Link
-          href="/sign-in"
-          className="text-foreground underline-offset-4 hover:underline"
-        >
+        <Link href="/sign-in" className={authLink}>
           Already accepted? Sign in
         </Link>
       }
@@ -774,6 +702,6 @@ export default function AcceptInvitePage() {
       <Suspense fallback={<Spinner />}>
         <AcceptInviteContent />
       </Suspense>
-    </AuthFrame>
+    </AuthCard>
   );
 }

@@ -3,25 +3,12 @@
 import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import {
-  AlertCircleIcon,
-  CheckCircle2Icon,
-  ClockAlertIcon,
-  MailIcon,
-} from "lucide-react";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-  Button,
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-  Input,
-  Spinner,
-  toast,
-} from "@repo/ui";
+import { AuthError, AuthNotice, authAction, authLink } from "@/components/auth/auth-parts";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
 import { authClient } from "@/lib/auth-client";
 import {
   authErrorMessage,
@@ -42,6 +29,7 @@ export function LinkExpiredView() {
   const [sending, setSending] = React.useState(false);
   const [sent, setSent] = React.useState(false);
   const [requestError, setRequestError] = React.useState<string | null>(null);
+  const { push: notify } = useToast();
 
   const recoveryMessage = formatAuthLinkError(errorCode, kind);
   const isVerification = kind === "verification";
@@ -91,7 +79,7 @@ export function LinkExpiredView() {
       }
 
       setSent(true);
-      toast.success("New link sent.");
+      notify({ message: "New link sent.", tone: "success" });
     } catch {
       setRequestError("Could not send a new link. Try again.");
     } finally {
@@ -101,24 +89,17 @@ export function LinkExpiredView() {
 
   if (sent) {
     return (
-      <div className="flex flex-col gap-5">
-        <Alert variant="success">
-          <CheckCircle2Icon />
-          <AlertTitle>Check your inbox</AlertTitle>
-          <AlertDescription>
-            If an active account exists for{" "}
-            <span className="font-mono text-foreground">
-              {email.trim().toLowerCase()}
-            </span>
-            , a new {isVerification ? "verification" : "sign-in"} link has been sent.
-          </AlertDescription>
-        </Alert>
+      <div className="flex flex-col gap-4">
+        <div aria-live="polite">
+          <AuthNotice tone="success" title="Check your inbox">
+            If an active account exists for {email.trim().toLowerCase()}, a new{" "}
+            {isVerification ? "verification" : "sign-in"} link has been sent.
+          </AuthNotice>
+        </div>
 
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col items-center gap-2">
           <Button
-            type="button"
-            variant="outline"
-            size="lg"
+            className={authAction}
             onClick={() => {
               setSent(false);
               setRequestError(null);
@@ -126,69 +107,50 @@ export function LinkExpiredView() {
           >
             Send another link
           </Button>
-          <Button type="button" variant="ghost" size="sm" asChild>
-            <Link href="/sign-in">Back to sign in</Link>
-          </Button>
+          <Link href="/sign-in" className={`${authLink} text-caption`}>
+            Back to sign in
+          </Link>
         </div>
       </div>
     );
   }
 
   return (
-    <form onSubmit={handleSendNewLink} className="flex flex-col gap-5">
-      <Alert variant="warning">
-        <ClockAlertIcon />
-        <AlertTitle>
-          {isVerification ? "Verification link expired" : "Sign-in link expired"}
-        </AlertTitle>
-        <AlertDescription>{recoveryMessage}</AlertDescription>
-      </Alert>
+    <form onSubmit={handleSendNewLink} className="flex flex-col gap-4">
+      <AuthNotice tone="attention" title={isVerification ? "Verification link expired" : "Sign-in link expired"}>
+        {recoveryMessage}
+      </AuthNotice>
 
-      {requestError ? (
-        <Alert variant="destructive">
-          <AlertCircleIcon />
-          <AlertTitle>Could not send link</AlertTitle>
-          <AlertDescription>{requestError}</AlertDescription>
-        </Alert>
-      ) : null}
+      <AuthError title="Could not send link" message={requestError} />
 
-      <FieldGroup>
-        <Field>
-          <FieldLabel htmlFor="recovery-email">Work email</FieldLabel>
-          <Input
-            id="recovery-email"
-            type="email"
-            autoComplete="email"
-            required
-            placeholder="editor@agency.studio"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            disabled={sending}
-          />
-          <FieldDescription>
-            {isVerification
-              ? "We will email a fresh link to verify your address."
-              : "Links are single-use and expire after 15 minutes."}
-          </FieldDescription>
-        </Field>
-      </FieldGroup>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="recovery-email">Work email</Label>
+        <Input
+          id="recovery-email"
+          type="email"
+          autoComplete="email"
+          required
+          placeholder="editor@agency.studio"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          disabled={sending}
+          aria-describedby="recovery-email-hint"
+        />
+        <p id="recovery-email-hint" className="text-caption text-fg-muted">
+          {isVerification
+            ? "We will email a fresh link to verify your address."
+            : "Links are single-use and expire after 15 minutes."}
+        </p>
+      </div>
 
-      <Button
-        type="submit"
-        variant="brand"
-        size="lg"
-        disabled={sending || !email.trim()}
-      >
+      <Button type="submit" variant="primary" inert={sending || !email.trim()} className={authAction}>
         {sending ? (
           <>
-            <Spinner data-icon="inline-start" />
+            <Spinner />
             Sending a new link...
           </>
         ) : (
-          <>
-            <MailIcon data-icon="inline-start" />
-            Send a new link
-          </>
+          "Send a new link"
         )}
       </Button>
     </form>
