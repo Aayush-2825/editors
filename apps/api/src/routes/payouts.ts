@@ -4,7 +4,6 @@ import {
   and,
   asc,
   auditLogs,
-  desc,
   editorCompensationProfiles,
   editorLedgerEntries,
   eq,
