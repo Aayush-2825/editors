@@ -11,6 +11,7 @@ import {
   cancelReviewRequestSchema,
   createReviewRequestSchema,
   decideReviewRequestSchema,
+  reviewerCandidatesQuerySchema,
   type ReviewDecisionValue,
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
@@ -75,6 +76,33 @@ export function externalStatus(requestStatus: string, versionStatus: string): Cl
 
 export function createReviewRoutes(deps: ReviewRoutesDeps): FastifyPluginAsyncZod {
   return async (app) => {
+    // Who the picker may offer (B3a). Allowed to whoever could open a request of
+    // this stage, or amend the open one of the same stage.
+    app.get(
+      "/api/v1/workspace/videos/versions/:versionId/reviewer-candidates",
+      {
+        schema: {
+          params: z.object({ versionId: z.string().min(1) }),
+          querystring: reviewerCandidatesQuerySchema,
+        },
+      },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { stage } = request.query;
+        const ref = { kind: "version", id: request.params.versionId } as const;
+        const policy = await authz.load({ versionIds: [ref.id] });
+        authz.assert(policy, ref, "view");
+        const mayRequest = authorize(policy, ref, stage === "internal" ? "request_review_internal" : "request_review_client");
+        if (!mayRequest.allow) {
+          const open = policy.openRequestByVersion.get(ref.id);
+          // The stages must match: an internal requester never reads the client's people.
+          if (open?.stage !== stage) assertAllowed(mayRequest);
+          else authz.assert(policy, { kind: "review_request", id: open.id }, "amend_reviewers");
+        }
+        return { candidates: await reviews.reviewerCandidates(authz.repo, ref.id, stage) };
+      },
+    );
+
     app.post(
       "/api/v1/workspace/videos/versions/:versionId/review-requests",
       {

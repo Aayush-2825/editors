@@ -21,6 +21,17 @@ export const createReviewRequestSchema = z.object({
   expectedRowVersion: expectedRowVersionSchema,
 });
 
+/** `GET /videos/versions/:versionId/reviewer-candidates`. */
+export const reviewerCandidatesQuerySchema = z.object({ stage: z.enum(REVIEW_STAGES) });
+
+/** Someone a request of that stage would accept. Staff only; never an email (D1). */
+export interface ReviewerCandidate {
+  userId: string;
+  name: string;
+  role: string;
+  kind: "team" | "client";
+}
+
 /**
  * `POST /review-requests/:requestId/decisions` (F5). `expectedRowVersion` is
  * optional here and checked only when sent (ARCHITECTURE §6.6, A6).

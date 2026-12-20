@@ -16,12 +16,16 @@
  */
 import { randomUUID } from "node:crypto";
 import {
+  clientProjectAccess,
+  clients,
   deliverables,
   eq,
   generateId,
+  projects,
   reviewRequestReviewers,
   reviewRequests,
   tasks,
+  users,
   versions,
   workflowStatuses,
   workspaceMembers,
@@ -150,6 +154,40 @@ describe("review query counts", () => {
     await get(`/videos/versions/${small.versionId}`); // warm
     const one = await cost(() => get(`/videos/versions/${small.versionId}`), 200);
     const fifty = await cost(() => get(`/videos/versions/${large.versionId}`), 200);
+    expect(one).toBeGreaterThan(0);
+    expect(fifty).toBe(one);
+  });
+
+  it("reviewer candidates with 1 and with 50 eligible people", async () => {
+    await handle.db.insert(clients).values({ id: "client-count", workspaceId: "a", name: "Counted Co" });
+    await handle.db.insert(projects).values({ id: "project-count", workspaceId: "a", name: "Counted", clientId: "client-count" });
+    const deliverableId = generateId();
+    const versionId = generateId();
+    await handle.db.insert(deliverables).values({ id: deliverableId, workspaceId: "a", projectId: "project-count", name: "Cut", createdById: editorId });
+    await handle.db.insert(versions).values({
+      id: versionId, workspaceId: "a", deliverableId, versionNumber: 1, originalKey: "a/count.mp4",
+      uploadedBy: editorId, processingStatus: "ready", reviewStatus: "internal_approved",
+    });
+    const addContacts = async (from: number, to: number) => {
+      const people = Array.from({ length: to - from }, (_, n) => `contact-${from + n}`);
+      await handle.db.insert(users).values(people.map((id) => ({ id, name: id, email: `${id}@starship.test` })));
+      await handle.db.insert(workspaceMembers).values(
+        people.map((id) => ({ id: `m-${id}`, workspaceId: "a", userId: id, role: "client_reviewer" as const, clientId: "client-count" })),
+      );
+      await handle.db.insert(clientProjectAccess).values(
+        people.map((id) => ({ id: generateId(), workspaceId: "a", clientId: "client-count", memberId: `m-${id}`, projectId: "project-count" })),
+      );
+      await analyzeTestDatabase();
+    };
+    const url = `/videos/versions/${versionId}/reviewer-candidates?stage=client`;
+    const listed = async () => ((await get(url)).json() as { candidates: unknown[] }).candidates.length;
+
+    await addContacts(0, 1);
+    expect(await listed()).toBe(1);
+    const one = await cost(() => get(url), 200);
+    await addContacts(1, 50);
+    expect(await listed()).toBe(50);
+    const fifty = await cost(() => get(url), 200);
     expect(one).toBeGreaterThan(0);
     expect(fifty).toBe(one);
   });

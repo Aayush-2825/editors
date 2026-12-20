@@ -6,7 +6,7 @@
  * runs the `@repo/domain` machines, writes through `updateVersioned` and
  * audits, all in one transaction. The shared engine lives in `@repo/commands`.
  */
-import { cachedGrants, deny, domainActorFor, loadActor, seatEligible, type Actor } from "@repo/authz";
+import { cachedGrants, deny, domainActorFor, loadActor, loadSeatCandidates, seatEligible, type Actor } from "@repo/authz";
 import {
   appendEvent,
   closeRequestUndecided,
@@ -139,6 +139,24 @@ export async function loadOpenRequestView(tx: ScopedRepository, versionId: strin
     .where(and(eq(reviewRequests.versionId, versionId), eq(reviewRequests.status, "open")))
     .limit(1);
   return open ? loadRequestView(tx, open.id) : null;
+}
+
+/** The people a new request of `stage` on this version would accept (B3a). Authorize first. */
+export async function reviewerCandidates(repo: ScopedRepository, versionId: string, stage: ReviewStageValue) {
+  const [row] = await repo
+    .select({ uploadedBy: versions.uploadedBy, projectId: deliverables.projectId, clientId: projects.clientId })
+    .from(versions)
+    .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
+    .innerJoin(projects, eq(projects.id, deliverables.projectId))
+    .where(and(eq(versions.id, versionId), isNull(versions.deletedAt), isNull(deliverables.deletedAt)))
+    .limit(1);
+  if (!row) throw notFound("Version");
+  return loadSeatCandidates(repo, {
+    stage,
+    projectId: row.projectId,
+    projectClientId: row.clientId,
+    uploadedBy: row.uploadedBy,
+  });
 }
 
 interface SeatInput {
@@ -873,7 +891,7 @@ export async function reconcile(
   }
 }
 
-export const reviews = { requestReview, decide, cancel, amendReviewers, loadRequestView, loadOpenRequestView };
+export const reviews = { reviewerCandidates, requestReview, decide, cancel, amendReviewers, loadRequestView, loadOpenRequestView };
 /** After a project changes client: everyone seated on its open requests is judged again. */
 export async function reconcileProject(
   tx: ScopedRepository,

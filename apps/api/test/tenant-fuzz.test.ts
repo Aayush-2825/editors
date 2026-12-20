@@ -147,6 +147,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`PATCH ${WORKSPACE}/videos/versions/:versionId/visibility`]: { isClientVisible: false },
   [`GET ${WORKSPACE}/videos/versions/:versionId`]: undefined,
   [`GET ${WORKSPACE}/videos/versions/:versionId/comments`]: undefined,
+  [`GET ${WORKSPACE}/videos/versions/:versionId/reviewer-candidates`]: undefined,
   [`GET ${WORKSPACE}/videos/versions/:versionId/download`]: undefined,
   [`PATCH ${WORKSPACE}/videos/versions/:versionId/download-access`]: {
     clientDownloadEnabled: true,
@@ -167,6 +168,11 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`PATCH ${WORKSPACE}/members/:memberId/role`]: { role: "editor" },
   [`DELETE ${WORKSPACE}/members/:memberId`]: undefined,
   [`PUT ${WORKSPACE}/members/:memberId/client-access`]: { projectIds: [] },
+};
+
+/** Required query strings, so that the request reaches the lookup too. */
+const QUERIES: Record<string, string> = {
+  [`GET ${WORKSPACE}/videos/versions/:versionId/reviewer-candidates`]: "?stage=internal",
 };
 
 /** Routes that do not answer 404 to another workspace's id, and why. */
@@ -255,7 +261,7 @@ async function fill(url: string, owner: (name: string, index: number) => "a" | "
 async function expectNotFound(route: string, url: string) {
   const method = route.split(" ")[0] as InjectOptions["method"];
   const before = await snapshotB();
-  const response = await asOwnerA(method, url.slice(WORKSPACE.length), TENANT_ROUTES[route]);
+  const response = await asOwnerA(method, url.slice(WORKSPACE.length) + (QUERIES[route] ?? ""), TENANT_ROUTES[route]);
   expect(response.statusCode, `${method} ${url} → ${response.body}`).toBe(404);
   expect(response.body).not.toContain(B_MARK);
   expect(await snapshotB()).toEqual(before);
