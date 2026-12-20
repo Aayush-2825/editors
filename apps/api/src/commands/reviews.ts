@@ -31,6 +31,7 @@ import {
   deliverables,
   eq,
   generateId,
+  guestIdentities,
   inArray,
   isNotNull,
   isNull,
@@ -50,6 +51,7 @@ import type {
   ReviewDecisionValue,
   ReviewerInput,
   ReviewStageValue,
+  StaffReviewDecisionView,
   StaffReviewRequestView,
   StaffReviewerView,
   WorkspaceStatus,
@@ -129,6 +131,38 @@ export async function loadRequestView(tx: ScopedRepository, requestId: string): 
     reviewers,
     rowVersion: request.rowVersion,
   };
+}
+
+/** Every decision of every request of a version, oldest first, as staff see it. One query. */
+export async function loadDecisions(tx: ScopedRepository, versionId: string): Promise<StaffReviewDecisionView[]> {
+  // Members and clients decide as users, guests as their link identity.
+  const signedIn = inArray(reviewDecisions.decidedByKind, ["member", "client"]);
+  const rows = await tx
+    .select({
+      decision: reviewDecisions,
+      stage: reviewRequests.stage,
+      userName: users.name,
+      role: workspaceMembers.role,
+      guestName: guestIdentities.displayName,
+    })
+    .from(reviewDecisions)
+    .innerJoin(reviewRequests, eq(reviewRequests.id, reviewDecisions.requestId))
+    .leftJoin(users, and(eq(users.id, reviewDecisions.decidedById), signedIn))
+    .leftJoin(workspaceMembers, and(eq(workspaceMembers.userId, reviewDecisions.decidedById), signedIn))
+    .leftJoin(
+      guestIdentities,
+      and(eq(guestIdentities.id, reviewDecisions.decidedById), eq(reviewDecisions.decidedByKind, "guest")),
+    )
+    .where(eq(reviewRequests.versionId, versionId))
+    .orderBy(reviewDecisions.createdAt, reviewDecisions.id);
+  return rows.map(({ decision, stage, userName, role, guestName }) => ({
+    requestId: decision.requestId,
+    stage,
+    decision: decision.decision,
+    reason: decision.reason,
+    by: { name: userName ?? guestName ?? "Reviewer", role: role ?? null, kind: decision.decidedByKind },
+    createdAt: decision.createdAt.toISOString(),
+  }));
 }
 
 /** The open request of a version as staff see it, or null. */
@@ -911,7 +945,7 @@ export async function reconcile(
   }
 }
 
-export const reviews = { reviewerCandidates, requestReview, decide, cancel, amendReviewers, loadRequestView, loadOpenRequestView };
+export const reviews = { reviewerCandidates, requestReview, decide, cancel, amendReviewers, loadRequestView, loadOpenRequestView, loadDecisions };
 /** After a project changes client: everyone seated on its open requests is judged again. */
 export async function reconcileProject(
   tx: ScopedRepository,

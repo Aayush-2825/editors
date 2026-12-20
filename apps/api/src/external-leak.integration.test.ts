@@ -10,6 +10,7 @@ import {
   eq,
   generateId,
   projects,
+  reviewDecisions,
   reviewRequestReviewers,
   reviewRequests,
   users,
@@ -19,7 +20,7 @@ import {
 import type { StorageClient } from "@repo/storage";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { app, handle, inviteUser, startHarnessWith, stopHarness } from "../test/fixtures.js";
+import { app, asOwnerA, handle, inviteUser, startHarnessWith, stopHarness } from "../test/fixtures.js";
 
 const HIDDEN_FOLDER = "studio-only-folder";
 let signed = 0;
@@ -37,6 +38,8 @@ const KEYS = {
 let ownerId = "";
 const requestId = generateId();
 const seatId = generateId();
+const decisionId = generateId();
+const deciderId = generateId();
 const secrets: string[] = [];
 let clientCookie = "";
 
@@ -134,6 +137,18 @@ beforeAll(async () => {
   await db
     .insert(reviewRequestReviewers)
     .values({ id: seatId, workspaceId: "a", requestId, userId: editor.id });
+  // B3a: a decision with its reason, by someone who appears nowhere else.
+  await db.insert(users).values({ id: deciderId, name: "Dana Decider", email: "dana@starship.test" });
+  await db.insert(reviewDecisions).values({
+    id: decisionId,
+    workspaceId: "a",
+    requestId,
+    reviewerId: seatId,
+    decision: "request_changes",
+    reason: "studio-only-reason",
+    decidedByKind: "member",
+    decidedById: deciderId,
+  });
 
   ownerId = owner!.id;
   secrets.push(
@@ -154,6 +169,10 @@ beforeAll(async () => {
     "comment-a-internal",
     requestId,
     seatId,
+    decisionId,
+    deciderId,
+    "Dana Decider",
+    "decisions",
     createHash("sha256").update("token-a").digest("hex"),
   );
 });
@@ -241,6 +260,17 @@ describe("client responses", () => {
     const notes = await asClient("GET", "/videos/versions/version-a/comments");
     expectClean(notes);
     expect(notes.body).toContain("Aurora note");
+  });
+
+  it("carries its seeded decision for staff, so the checks above have something to leak", async () => {
+    const response = await asOwnerA("GET", "/videos/versions/version-a");
+    expect(response.json()).toMatchObject({ decisions: [{ reason: "studio-only-reason", by: { name: "Dana Decider" } }] });
+  });
+
+  it("the paged comments route", async () => {
+    const response = await asClient("GET", "/videos/versions/version-a/comments");
+    expectClean(response);
+    expect((response.json() as { comments: unknown[] }).comments.length).toBeGreaterThan(0);
   });
 
   it("counts client replies only", async () => {

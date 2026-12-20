@@ -22,6 +22,7 @@ import {
   eq,
   generateId,
   projects,
+  reviewDecisions,
   reviewRequestReviewers,
   reviewRequests,
   tasks,
@@ -188,6 +189,29 @@ describe("review query counts", () => {
     await addContacts(1, 50);
     expect(await listed()).toBe(50);
     const fifty = await cost(() => get(url), 200);
+    expect(one).toBeGreaterThan(0);
+    expect(fifty).toBe(one);
+  });
+
+  it("version GET with 1 and with 50 decisions", async () => {
+    const decided = async (count: number) => {
+      const made = await reviewed({ guests: count - 1, rule: "all" });
+      const seats = await handle.db.select().from(reviewRequestReviewers).where(eq(reviewRequestReviewers.requestId, made.requestId));
+      await handle.db.insert(reviewDecisions).values(
+        seats.map((seat) => ({
+          id: generateId(), workspaceId: "a", requestId: made.requestId, reviewerId: seat.id,
+          decision: "approve" as const, decidedByKind: "member" as const, decidedById: pmId,
+        })),
+      );
+      return made;
+    };
+    const small = await decided(1);
+    const large = await decided(50);
+    await analyzeTestDatabase();
+    const listed = async (versionId: string) => ((await get(`/videos/versions/${versionId}`)).json() as { decisions: unknown[] }).decisions.length;
+    expect([await listed(small.versionId), await listed(large.versionId)]).toEqual([1, 50]);
+    const one = await cost(() => get(`/videos/versions/${small.versionId}`), 200);
+    const fifty = await cost(() => get(`/videos/versions/${large.versionId}`), 200);
     expect(one).toBeGreaterThan(0);
     expect(fifty).toBe(one);
   });

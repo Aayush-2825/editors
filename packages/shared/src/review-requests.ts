@@ -78,6 +78,17 @@ export interface StaffReviewerView {
   state: "pending" | "approved" | "changes_requested" | "ineligible";
 }
 
+/** `decisions` on the staff version response (B3a, Q5). Never sent to clients or guests. */
+export interface StaffReviewDecisionView {
+  requestId: string;
+  stage: "internal" | "client";
+  decision: "approve" | "request_changes";
+  reason: string | null;
+  /** `role` is null for guests and for people no longer in the workspace. */
+  by: { name: string; role: string | null; kind: "member" | "client" | "guest" };
+  createdAt: string;
+}
+
 /** `openRequest` on the staff version response and the command responses (§5.10). */
 export interface StaffReviewRequestView {
   id: string;

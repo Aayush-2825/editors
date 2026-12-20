@@ -537,6 +537,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           posterUrl,
           annotations,
           openRequest,
+          decisions: await reviews.loadDecisions(repo, row.version.id),
         };
       },
     );
