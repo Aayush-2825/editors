@@ -455,6 +455,11 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
     return Array.from(names).sort();
   }, [assets, counts, folders]);
 
+  /** Folders without a filter button, so deleting them is offered apart. Unknown until counted. */
+  const emptyFolders = counts
+    ? folders.filter((folder) => !counts.folders.some((f) => f.folderName === folder.name))
+    : [];
+
   const archivedCount = counts?.archived ?? 0;
 
   return (
@@ -522,6 +527,26 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
               Archived
               <CountNumeral value={archivedCount} className="text-xs" />
             </Button>
+          ) : null}
+          {canDeleteFolder && emptyFolders.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span>No live videos:</span>
+              {emptyFolders.map((folder) => (
+                <span key={folder.id} className="inline-flex items-center">
+                  {folder.name}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleDeleteFolder(folder);
+                    }}
+                    aria-label={`Delete folder ${folder.name}`}
+                    className="ml-0.5 inline-flex size-6 items-center justify-center rounded text-muted-foreground hover:text-destructive"
+                  >
+                    <Trash2Icon className="size-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
           ) : null}
         </div>
 

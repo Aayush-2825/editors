@@ -11,6 +11,7 @@ import { renderWithTooltips } from "./render";
 const mocks = vi.hoisted(() => ({
   listProjectVideos: vi.fn(),
   listProjectFolders: vi.fn(),
+  deleteProjectFolder: vi.fn(),
   listProjectAccessRequests: vi.fn(),
 }));
 
@@ -136,6 +137,39 @@ describe("videos panel", () => {
     expect(screen.queryByRole("button", { name: /^Empty/ })).toBeNull();
     fireEvent.keyDown(screen.getByRole("combobox", { name: "" }), { key: "ArrowDown" });
     expect(await screen.findByRole("option", { name: "Empty" })).toBeTruthy();
+  });
+
+  describe.each([
+    ["with no videos", "Empty", 0],
+    ["with only archived videos", "Old cuts", 1],
+  ])("a folder %s", (_case, name, archived) => {
+    async function show(actions: string[]) {
+      mocks.listProjectFolders.mockResolvedValue({
+        folders: [{ id: "f1", name: "Selects" }, { id: "f9", name }],
+      });
+      mocks.listProjectVideos.mockResolvedValue({
+        _perm: { actions },
+        folderCounts: { all: 1, unfiled: 0, archived, folders: [{ folderName: "Selects", count: 1 }] },
+        assets: [video("d1", "First")],
+        nextCursor: null,
+      });
+      mocks.deleteProjectFolder.mockResolvedValue({ deleted: true });
+      renderWithTooltips(<ProjectVideosPanel projectId="p1" />);
+      await screen.findByText("First");
+    }
+
+    it("can be deleted by someone who may delete folders, and still has no filter button", async () => {
+      await show(["view", "delete_folder"]);
+      expect(screen.queryByRole("button", { name: new RegExp(`^${name}`) })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: `Delete folder ${name}` }));
+      await waitFor(() => expect(mocks.deleteProjectFolder).toHaveBeenCalledWith("p1", "f9"));
+    });
+
+    it("offers nothing to someone who may not", async () => {
+      await show(["view"]);
+      expect(screen.queryByRole("button", { name: `Delete folder ${name}` })).toBeNull();
+      expect(screen.queryByText(name)).toBeNull();
+    });
   });
 
   it("asks the server for the folder instead of filtering what it has", async () => {
