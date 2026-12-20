@@ -4,24 +4,17 @@ import * as React from "react";
 import { Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircleIcon, CheckCircle2Icon, KeyRoundIcon } from "lucide-react";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-  Button,
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-  Input,
-  Spinner,
-  toast,
-} from "@repo/ui";
-import { AuthFrame } from "@/components/auth/auth-frame";
+import { AuthCard } from "@/components/auth/auth-card";
+import { AuthError, AuthNotice, authAction, authLink } from "@/components/auth/auth-parts";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
 import { authClient } from "@/lib/auth-client";
 import { errorCopy } from "@/lib/reason-copy";
 import { authErrorMessage } from "@/lib/auth-errors";
+import { cn } from "@/lib/cn";
 
 function ResetPasswordContent() {
   const searchParams = useSearchParams();
@@ -36,17 +29,27 @@ function ResetPasswordContent() {
   );
   const [done, setDone] = React.useState(false);
   const [pending, setPending] = React.useState(false);
+  // The field the last check refused; it takes focus instead of the message.
+  const [refused, setRefused] = React.useState<"new" | "confirm" | null>(null);
+  const newRef = React.useRef<HTMLInputElement>(null);
+  const confirmRef = React.useRef<HTMLInputElement>(null);
+  const { push: notify } = useToast();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setRefused(null);
 
     if (newPassword.length < 12) {
       setErrorMsg("Password must be at least 12 characters long.");
+      setRefused("new");
+      newRef.current?.focus();
       return;
     }
     if (newPassword !== confirmPassword) {
       setErrorMsg("Passwords do not match.");
+      setRefused("confirm");
+      confirmRef.current?.focus();
       return;
     }
     if (!token) {
@@ -67,7 +70,7 @@ function ResetPasswordContent() {
       }
 
       setDone(true);
-      toast.success("Password updated. Your previous sessions were signed out.");
+      notify({ message: "Password updated. Your previous sessions were signed out.", tone: "success" });
       setTimeout(() => {
         router.push("/sign-in");
       }, 1500);
@@ -82,77 +85,74 @@ function ResetPasswordContent() {
 
   if (done) {
     return (
-      <div className="flex flex-col gap-4">
-        <Alert variant="success">
-          <CheckCircle2Icon />
-          <AlertTitle>Password updated</AlertTitle>
-          <AlertDescription>
-            Password updated. Your previous sessions were signed out.
-          </AlertDescription>
-        </Alert>
-        <Button variant="brand" size="lg" asChild>
-          <Link href="/sign-in">Continue to sign in</Link>
-        </Button>
+      <div className="flex flex-col gap-4" aria-live="polite">
+        <AuthNotice tone="success" title="Password updated">
+          Password updated. Your previous sessions were signed out.
+        </AuthNotice>
+        <Link href="/sign-in" className={cn(buttonVariants({ variant: "primary" }), authAction)}>
+          Continue to sign in
+        </Link>
       </div>
     );
   }
 
+  const tooShort = newPassword.length > 0 && newPassword.length < 12;
+  const mismatch = confirmPassword.length > 0 && confirmPassword !== newPassword;
+
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-5">
-      {errorMsg ? (
-        <Alert variant="destructive">
-          <AlertCircleIcon />
-          <AlertTitle>Unable to reset password</AlertTitle>
-          <AlertDescription>{errorMsg}</AlertDescription>
-        </Alert>
-      ) : null}
+    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <AuthError id="reset-error" title="Unable to reset password" message={errorMsg} autoFocus={!refused} />
 
-      <FieldGroup>
-        <Field data-invalid={newPassword.length > 0 && newPassword.length < 12}>
-          <FieldLabel htmlFor="new-password">New password</FieldLabel>
-          <Input
-            id="new-password"
-            type="password"
-            autoComplete="new-password"
-            required
-            minLength={12}
-            placeholder="Minimum 12 characters"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            aria-invalid={newPassword.length > 0 && newPassword.length < 12}
-            disabled={pending}
-          />
-          <FieldDescription>
-            Studio security policy requires at least 12 characters.
-          </FieldDescription>
-        </Field>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="new-password">New password</Label>
+        <Input
+          ref={newRef}
+          id="new-password"
+          type="password"
+          autoComplete="new-password"
+          required
+          minLength={12}
+          placeholder="Minimum 12 characters"
+          value={newPassword}
+          onChange={(e) => setNewPassword(e.target.value)}
+          aria-invalid={tooShort || refused === "new"}
+          aria-describedby={refused === "new" ? "new-password-hint reset-error" : "new-password-hint"}
+          disabled={pending}
+        />
+        <p id="new-password-hint" className="text-caption text-fg-muted">
+          Studio security policy requires at least 12 characters.
+        </p>
+      </div>
 
-        <Field data-invalid={confirmPassword.length > 0 && confirmPassword !== newPassword}>
-          <FieldLabel htmlFor="confirm-password">Confirm password</FieldLabel>
-          <Input
-            id="confirm-password"
-            type="password"
-            autoComplete="new-password"
-            required
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            aria-invalid={confirmPassword.length > 0 && confirmPassword !== newPassword}
-            disabled={pending}
-          />
-        </Field>
-      </FieldGroup>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="confirm-password">Confirm password</Label>
+        <Input
+          ref={confirmRef}
+          id="confirm-password"
+          type="password"
+          autoComplete="new-password"
+          required
+          value={confirmPassword}
+          onChange={(e) => setConfirmPassword(e.target.value)}
+          aria-invalid={mismatch || refused === "confirm"}
+          aria-describedby={refused === "confirm" ? "reset-error" : undefined}
+          disabled={pending}
+        />
+      </div>
 
-      <Button type="submit" disabled={pending || !token || newPassword.length < 12}>
+      <Button
+        type="submit"
+        variant="primary"
+        inert={pending || !token || newPassword.length < 12}
+        className={authAction}
+      >
         {pending ? (
           <>
-            <Spinner data-icon="inline-start" />
+            <Spinner />
             Updating password...
           </>
         ) : (
-          <>
-            <KeyRoundIcon data-icon="inline-start" />
-            Set new password
-          </>
+          "Set new password"
         )}
       </Button>
     </form>
@@ -161,14 +161,11 @@ function ResetPasswordContent() {
 
 export default function ResetPasswordPage() {
   return (
-    <AuthFrame
+    <AuthCard
       title="Set a new password"
       subtitle="Choose a strong password of at least 12 characters for your account."
       footer={
-        <Link
-          href="/sign-in"
-          className="text-primary underline-offset-4 hover:underline"
-        >
+        <Link href="/sign-in" className={authLink}>
           Return to sign in
         </Link>
       }
@@ -176,6 +173,6 @@ export default function ResetPasswordPage() {
       <Suspense fallback={<Spinner />}>
         <ResetPasswordContent />
       </Suspense>
-    </AuthFrame>
+    </AuthCard>
   );
 }

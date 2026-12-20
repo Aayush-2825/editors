@@ -2,21 +2,13 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { AlertCircleIcon, CheckCircle2Icon, MailIcon } from "lucide-react";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-  Button,
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-  Input,
-  Spinner,
-  toast,
-} from "@repo/ui";
-import { AuthFrame } from "@/components/auth/auth-frame";
+import { AuthCard } from "@/components/auth/auth-card";
+import { AuthError, AuthNotice, authAction, authLink } from "@/components/auth/auth-parts";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
 import { authClient } from "@/lib/auth-client";
 import { errorCopy } from "@/lib/reason-copy";
 import { authErrorMessage } from "@/lib/auth-errors";
@@ -26,6 +18,7 @@ export default function ForgotPasswordPage() {
   const [submitted, setSubmitted] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [pending, setPending] = React.useState(false);
+  const { push: notify } = useToast();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,7 +38,7 @@ export default function ForgotPasswordPage() {
       }
 
       setSubmitted(true);
-      toast.success("Password reset email sent.");
+      notify({ message: "Password reset email sent.", tone: "success" });
     } catch (err) {
       setErrorMsg(
         errorCopy(err, "Failed to request password reset."),
@@ -56,70 +49,55 @@ export default function ForgotPasswordPage() {
   };
 
   return (
-    <AuthFrame
+    <AuthCard
       title="Reset password"
       subtitle="Enter your email and we will send a reset link."
       footer={
-        <Link
-          href="/sign-in"
-          className="text-foreground underline-offset-4 hover:underline"
-        >
+        <Link href="/sign-in" className={authLink}>
           Back to sign in
         </Link>
       }
     >
       {submitted ? (
-        <Alert variant="success">
-          <CheckCircle2Icon />
-          <AlertTitle>Check your inbox</AlertTitle>
-          <AlertDescription>
-            If an active account exists for <span className="font-mono">{email}</span>, a password reset link has been sent.
-          </AlertDescription>
-        </Alert>
+        <div aria-live="polite">
+          <AuthNotice tone="success" title="Check your inbox">
+            If an active account exists for {email}, a password reset link has been sent.
+          </AuthNotice>
+        </div>
       ) : (
-        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
-          {errorMsg ? (
-            <Alert variant="destructive">
-              <AlertCircleIcon />
-              <AlertTitle>Request failed</AlertTitle>
-              <AlertDescription>{errorMsg}</AlertDescription>
-            </Alert>
-          ) : null}
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <AuthError title="Request failed" message={errorMsg} />
 
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="reset-email">Account email</FieldLabel>
-              <Input
-                id="reset-email"
-                type="email"
-                autoComplete="email"
-                required
-                placeholder="you@agency.studio"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                disabled={pending}
-              />
-              <FieldDescription>
-                Resetting your password automatically revokes existing active sessions.
-              </FieldDescription>
-            </Field>
-          </FieldGroup>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="reset-email">Account email</Label>
+            <Input
+              id="reset-email"
+              type="email"
+              autoComplete="email"
+              required
+              placeholder="you@agency.studio"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              disabled={pending}
+              aria-describedby="reset-email-hint"
+            />
+            <p id="reset-email-hint" className="text-caption text-fg-muted">
+              Resetting your password automatically revokes existing active sessions.
+            </p>
+          </div>
 
-          <Button type="submit" disabled={pending || !email.trim()}>
+          <Button type="submit" variant="primary" inert={pending || !email.trim()} className={authAction}>
             {pending ? (
               <>
-                <Spinner data-icon="inline-start" />
+                <Spinner />
                 Sending reset link...
               </>
             ) : (
-              <>
-                <MailIcon data-icon="inline-start" />
-                Send reset link
-              </>
+              "Send reset link"
             )}
           </Button>
         </form>
       )}
-    </AuthFrame>
+    </AuthCard>
   );
 }
