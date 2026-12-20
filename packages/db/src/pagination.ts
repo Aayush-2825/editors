@@ -20,7 +20,16 @@ export class InvalidCursorError extends Error {
 /** What narrows a list. Unset values are left out, so write defaults in. */
 export type ListFilters = Readonly<Record<string, string | undefined>>;
 
-function scopeOf(list: string, sortBy: AnyColumn, direction: string, filters: ListFilters): string {
+/**
+ * A sort key that is not one column: a `timestamptz` expression that is never
+ * null, with the name that binds its cursors in place of a column's.
+ */
+export interface NamedSortKey {
+  readonly name: string;
+  readonly expression: SQL;
+}
+
+function scopeOf(list: string, sortBy: AnyColumn | NamedSortKey, direction: string, filters: ListFilters): string {
   const canonical = Object.entries(filters)
     .filter(([, value]) => value !== undefined && value !== "")
     .sort(([a], [b]) => (a < b ? -1 : 1));
@@ -53,8 +62,8 @@ export interface PageRequest {
   readonly list: string;
   /** Everything else that decides which rows are listed. */
   readonly filters?: ListFilters;
-  /** A `timestamptz` column that is never null. */
-  readonly sortBy: AnyColumn;
+  /** A `timestamptz` column that is never null, or a named expression. */
+  readonly sortBy: AnyColumn | NamedSortKey;
   /** Unique within the list; breaks ties of `sortBy`. */
   readonly id: AnyColumn;
   readonly direction: "asc" | "desc";
@@ -71,10 +80,11 @@ export function keyset({ list, filters = {}, sortBy, id, direction, limit, curso
   const last = cursor === undefined ? null : decodeCursor(cursor, scope);
   const compare = direction === "asc" ? sql.raw(">") : sql.raw("<");
   const order = direction === "asc" ? asc : desc;
+  const sortKey = "expression" in sortBy ? sortBy.expression : sortBy;
   return {
-    key: sql<string>`to_char(${sortBy} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
-    after: last ? sql`(${sortBy}, ${id}) ${compare} (${last.k}::timestamptz, ${last.id})` : undefined,
-    orderBy: [order(sortBy), order(id)] as [SQL, SQL],
+    key: sql<string>`to_char(${sortKey} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+    after: last ? sql`(${sortKey}, ${id}) ${compare} (${last.k}::timestamptz, ${last.id})` : undefined,
+    orderBy: [order(sortKey), order(id)] as [SQL, SQL],
     fetch: limit + 1,
     /** The rows of this page without their key, and the cursor of the next page if there is one. */
     page<T extends { cursorKey: string }>(rows: T[], idOf: (row: Omit<T, "cursorKey">) => string) {
