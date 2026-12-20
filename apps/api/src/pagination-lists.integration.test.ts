@@ -247,6 +247,15 @@ beforeAll(async () => {
     memberId: "m-client",
     projectId: P,
   });
+  // p03: another client's, but the client user holds a grant on it. Its work is still not theirs.
+  await db.insert(projects).values({ id: "p03", workspaceId: "a", name: "Granted rival project", clientId: "client-x" });
+  await db.insert(clientProjectAccess).values({
+    id: randomUUID(),
+    workspaceId: "a",
+    clientId: "client-a",
+    memberId: "m-client",
+    projectId: "p03",
+  });
   await db.insert(projectMemberAssignments).values(
     ["m00", "m01", "m02"].map((memberId) => ({ id: randomUUID(), workspaceId: "a", projectId: P, memberId })),
   );
@@ -283,10 +292,10 @@ beforeAll(async () => {
   );
   // Shared work the client has no grant for.
   await db.insert(deliverables).values(
-    ["p01", "p02"].map((projectId) => ({ id: `d-${projectId}`, workspaceId: "a", projectId, name: `${SECRET_NAME} ${projectId}` })),
+    ["p01", "p02", "p03"].map((projectId) => ({ id: `d-${projectId}`, workspaceId: "a", projectId, name: `${SECRET_NAME} ${projectId}` })),
   );
   await db.insert(versions).values(
-    ["p01", "p02"].map((projectId) => ({
+    ["p01", "p02", "p03"].map((projectId) => ({
       id: `v-${projectId}`,
       workspaceId: "a",
       deliverableId: `d-${projectId}`,
@@ -393,6 +402,8 @@ beforeAll(async () => {
   await handle.pool.query("update comments set created_at = timestamptz '2026-04-01 10:00:00+00' where id = 'cm00'");
   // The first deliverable listed is one everybody sees, so one row costs what many do.
   await handle.pool.query("update deliverables set updated_at = timestamptz '2026-05-02 10:00:00+00' where id = 'd00'");
+  // Newest of all, so a page that picks it up and then drops it comes back short.
+  await handle.pool.query("update deliverables set updated_at = timestamptz '2026-05-03 10:00:00+00' where id = 'd-p03'");
   installCounter();
   await analyzeTestDatabase();
 }, 120_000);
@@ -435,7 +446,7 @@ describe("team lists: the union of all pages is the whole list", () => {
 
   it("each row keeps what came with it", async () => {
     const members = (await walk("pm", MEMBERS, 3)).rows;
-    expect(members.find((row) => row.id === "m-client")!.projectIds).toEqual([P]);
+    expect([...(members.find((row) => row.id === "m-client")!.projectIds as string[])].sort()).toEqual([P, "p03"]);
     const assigned = (await walk("pm", PROJECT_MEMBERS, 3)).rows.filter((row) => row.isAssignedToProject);
     expect(assigned.map((row) => row.id).sort()).toEqual(["m00", "m01", "m02"]);
     const clientRows = (await walk("pm", CLIENTS, 3)).rows;
@@ -467,6 +478,16 @@ describe("portal: the union of all pages is what the client may see", () => {
     const expected = await oracle("client", "deliverable", DELIVERABLES_SQL);
     await same("client", PORTAL, expected, 8);
   }, 60_000);
+
+  it("never lists a video of another client's project, grant or not, and leaves no hole for it", async () => {
+    const { bodies, ids } = await walk("client", PORTAL, 1);
+    expect(ids).not.toContain("d-p03");
+    for (const body of bodies) {
+      expect(body).not.toContain("d-p03");
+      expect(body).not.toContain("Granted rival project");
+      expect((JSON.parse(body) as { deliverables: Row[] }).deliverables).toHaveLength(1);
+    }
+  });
 
   it("never names hidden work, and lists the granted projects whole on every page", async () => {
     const { bodies } = await walk("client", PORTAL, 2);
@@ -597,6 +618,7 @@ describe("parameters", () => {
     ["pm", FILES, "/projects/p01/files"],
     ["pm", COMMENTS, "/videos/versions/v03/comments"],
     ["guest", SHARE, "/share/share-folder"],
+    ["pm", PROJECT_MEMBERS, "/projects/p01/members"],
   ] as const)("%s: a cursor of %o is refused by %s", async (who, list, other) => {
     const { next } = await page(who, list, 1);
     const response = await get(who, withQuery(other, { cursor: next! }));
@@ -616,6 +638,106 @@ describe("parameters", () => {
 });
 
 describe("query count", () => {
+  // Added here so that the walks above stay small: enough of every list for a page of 50.
+  beforeAll(async () => {
+    const { db } = handle;
+    const many = range(60);
+    const uid = (n: number) => `qu${pad(n)}`;
+    await db.insert(clients).values(many.map((n) => ({ id: `qc${pad(n)}`, workspaceId: "a", name: `Q client ${n}` })));
+    await db.insert(users).values(many.map((n) => ({ id: uid(n), name: `Q user ${n}`, email: `q${n}@x.test` })));
+    await db
+      .insert(workspaceMembers)
+      .values(many.map((n) => ({ id: `qm${pad(n)}`, workspaceId: "a", userId: uid(n), role: "editor" as const })));
+    await db
+      .insert(projectMemberAssignments)
+      .values(many.map((n) => ({ id: randomUUID(), workspaceId: "a", projectId: P, memberId: `qm${pad(n)}` })));
+    await db.insert(invitations).values(
+      many.map((n) => ({
+        id: `qi${pad(n)}`,
+        workspaceId: "a",
+        email: `qi${n}@x.test`,
+        role: "editor" as const,
+        inviterId: userIds.pm,
+        expiresAt: new Date(Date.now() + 86_400_000),
+      })),
+    );
+    await db
+      .insert(deliverables)
+      .values(many.map((n) => ({ id: `qd${pad(n)}`, workspaceId: "a", projectId: P, name: `Q cut ${n}` })));
+    await db.insert(versions).values(
+      many.map((n) => ({
+        id: `qv${pad(n)}`,
+        workspaceId: "a",
+        deliverableId: `qd${pad(n)}`,
+        versionNumber: 1,
+        uploadedBy: userIds.pm,
+        originalKey: `q-key-${n}`,
+        sizeBytes: 1,
+        isClientVisible: true,
+        processingStatus: "ready" as const,
+      })),
+    );
+    await db.insert(projectFiles).values(
+      many.map((n) => ({
+        id: randomUUID(),
+        workspaceId: "a",
+        projectId: P,
+        name: `q-${n}.pdf`,
+        kind: "doc" as const,
+        mimeType: "application/pdf",
+        sizeBytes: 0,
+        objectKey: `workspaces/a/uploads/${randomUUID()}/original`,
+        uploadedBy: userIds.pm,
+      })),
+    );
+    await db.insert(shareLinks).values(
+      many.map((n) => ({
+        id: `ql${pad(n)}`,
+        workspaceId: "a",
+        tokenHash: createHash("sha256").update(`q-token-${n}`).digest("hex"),
+        scopeType: "project" as const,
+        mode: "review" as const,
+        projectId: P,
+        canComment: true,
+      })),
+    );
+    await db.insert(workspaceInvoices).values(
+      many.map((n) => ({ id: `qn${pad(n)}`, workspaceId: "a", amountCents: 1, status: "paid" as const, dueAt: new Date() })),
+    );
+    await db.insert(editorLedgerEntries).values(
+      many.map((n) => ({
+        id: `qe${pad(n)}`,
+        workspaceId: "a",
+        editorUserId: uid(n),
+        entryType: "tip" as const,
+        amountCents: 1,
+        note: "tip",
+      })),
+    );
+    await db.insert(payoutRequests).values(
+      many.map((n) => ({
+        id: `qr${pad(n)}`,
+        workspaceId: "a",
+        editorUserId: uid(n),
+        amountCents: 1,
+        payoutMethod: "wise",
+        payoutDetails: "account",
+        status: "rejected" as const,
+      })),
+    );
+    await db.insert(comments).values(
+      many.map((n) => ({
+        id: `qk${pad(n)}`,
+        workspaceId: "a",
+        versionId: VERSION,
+        authorUserId: userIds.pm,
+        body: { type: "doc" },
+        plainText: "q",
+        audience: "client" as const,
+      })),
+    );
+  }, 60_000);
+
   async function cost(who: Who, list: List, limit: number) {
     const before = queries;
     const got = await page(who, list, limit);
@@ -624,23 +746,23 @@ describe("query count", () => {
   }
 
   it.each([
-    ["pm", MEMBERS, 15],
-    ["pm", INVITATIONS, 12],
-    ["pm", CLIENTS, 12],
-    ["pm", PROJECT_MEMBERS, 15],
-    ["pm", FILES, 10],
-    ["pm", LINKS, 10],
-    ["owner", INVOICES, 20],
-    ["pm", LEDGER, 25],
-    ["pm", REQUESTS, 20],
-    ["client", PORTAL, 8],
-    ["guest", SHARE, 8],
-    ["pm", COMMENTS, 30],
-    ["client", COMMENTS, 25],
-  ] as const)("%s %o costs the same for one row and many", async (who, list, many) => {
+    ["pm", MEMBERS],
+    ["pm", INVITATIONS],
+    ["pm", CLIENTS],
+    ["pm", PROJECT_MEMBERS],
+    ["pm", FILES],
+    ["pm", LINKS],
+    ["owner", INVOICES],
+    ["pm", LEDGER],
+    ["pm", REQUESTS],
+    ["client", PORTAL],
+    ["guest", SHARE],
+    ["pm", COMMENTS],
+    ["client", COMMENTS],
+  ] as const)("%s %o costs the same for 1 row and 50", async (who, list) => {
     const one = await cost(who, list, 1);
     expect(one).toBeGreaterThan(0);
-    expect(await cost(who, list, many)).toBe(one);
+    expect(await cost(who, list, 50)).toBe(one);
   });
 });
 

@@ -11,6 +11,7 @@ import {
   WalletIcon,
 } from "lucide-react";
 import type { AuditLogEntry } from "@repo/shared";
+import { DEFAULT_PAGE_SIZE } from "@repo/shared";
 import {
   BYTES_PER_GB,
   canViewPayouts,
@@ -184,17 +185,21 @@ export function StudioPuckDashboard({
             let ctaLabel = "Open Projects";
 
             if (role === "agency_owner") {
+              // More requests than one page: how many are pending is not known.
+              const partial = Boolean(payouts?.requestsNextCursor);
               const attentionCount =
-                pendingRequests + inactiveCount + overdueCount;
+                (partial ? 0 : pendingRequests) + inactiveCount + overdueCount;
               urgent = attentionCount > 0;
               label = title || "Studio Action Queue";
-              metric = attentionCount;
-              deltaLabel = `${pendingRequests}${payouts?.requestsNextCursor ? "+" : ""} payouts · ${inactiveCount} inactive · ${overdueCount} overdue`;
+              metric = partial ? `${DEFAULT_PAGE_SIZE}+` : attentionCount;
+              deltaLabel = `${partial ? `${DEFAULT_PAGE_SIZE}+` : pendingRequests} payouts · ${inactiveCount} inactive · ${overdueCount} overdue`;
               subtitle = urgent
                 ? "Pending payouts, 48h inactivity, or overdue tasks need owner review."
-                : "No pending payouts, inactivity alerts, or overdue deliverables.";
-              ctaHref = pendingRequests > 0 ? "/payouts" : "/projects";
-              ctaLabel = pendingRequests > 0 ? "Review Payouts" : "Open Projects";
+                : partial
+                  ? "Open Payouts to check for pending requests."
+                  : "No pending payouts, inactivity alerts, or overdue deliverables.";
+              ctaHref = partial || pendingRequests > 0 ? "/payouts" : "/projects";
+              ctaLabel = partial || pendingRequests > 0 ? "Review Payouts" : "Open Projects";
             } else if (role === "project_manager") {
               const attentionCount = overdueCount + inactiveCount;
               urgent = attentionCount > 0;
@@ -795,8 +800,10 @@ export function StudioPuckDashboard({
           );
           const inReviewCount = workload?.summary.inReview ?? 0;
           const isOwner = role === "agency_owner";
+          // More requests than one page: how many are pending is not known.
+          const partial = isOwner && Boolean(payouts?.requestsNextCursor);
           const urgentCount = isOwner
-            ? pendingRequests.length + overdueCount + inactiveEditors.length
+            ? (partial ? 0 : pendingRequests.length) + overdueCount + inactiveEditors.length
             : overdueCount + inactiveEditors.length;
 
           const usedGb = (workload?.storage.usedBytes ?? 0) / BYTES_PER_GB;
@@ -816,10 +823,10 @@ export function StudioPuckDashboard({
                       isOwner ? "Studio action queue" : "Delivery & review queue"
                     }
                     urgent={urgentCount > 0}
-                    metric={urgentCount}
+                    metric={partial ? `${DEFAULT_PAGE_SIZE}+` : urgentCount}
                     deltaLabel={
                       isOwner
-                        ? `${pendingRequests.length}${payouts?.requestsNextCursor ? "+" : ""} payouts · ${overdueCount} overdue · ${inactiveEditors.length} inactive`
+                        ? `${partial ? `${DEFAULT_PAGE_SIZE}+` : pendingRequests.length} payouts · ${overdueCount} overdue · ${inactiveEditors.length} inactive`
                         : `${overdueCount} overdue · ${inactiveEditors.length} inactive · ${inReviewCount} in review`
                     }
                     subtitle={
@@ -827,18 +834,20 @@ export function StudioPuckDashboard({
                         ? isOwner
                           ? "Pending payout requests, overdue tasks, or 48h inactive editors need review."
                           : "Overdue tasks or 48h inactive editors need PM follow-up."
-                        : "All studio queues are clear and on schedule."
+                        : partial
+                          ? "Open Payouts to check for pending requests."
+                          : "All studio queues are clear and on schedule."
                     }
                     ctaSlot={
                       <Link
                         href={
-                          isOwner && pendingRequests.length > 0
+                          partial || (isOwner && pendingRequests.length > 0)
                             ? "/payouts"
                             : "/projects"
                         }
                         className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-accent-bg px-4 py-2 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90"
                       >
-                        {isOwner && pendingRequests.length > 0
+                        {partial || (isOwner && pendingRequests.length > 0)
                           ? "Review payouts"
                           : "Open projects"}
                       </Link>

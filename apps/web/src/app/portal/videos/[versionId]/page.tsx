@@ -50,7 +50,8 @@ export default function PortalVideoReviewPage() {
   React.useEffect(() => {
     let active = true;
     Promise.all([
-      api.getPortalContext(),
+      // Only the workspace name is shown, so ask for no more than one video.
+      api.getPortalContext(undefined, { limit: 1 }),
       api.getVideoVersionDetail(versionId),
       fetchAllComments<ClientCommentRow>(versionId),
     ])

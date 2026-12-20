@@ -96,6 +96,7 @@ export function ProjectSharesPanel({ projectId }: ProjectSharesPanelProps) {
       if (videosRes.items[0]?.id) {
         setSelectedAssetId((prev) => prev || videosRes.items[0]!.id);
       }
+      await reloadLinks();
     } catch (err) {
       toast.error(
         errorCopy(err, "Could not load share links."),
@@ -103,7 +104,6 @@ export function ProjectSharesPanel({ projectId }: ProjectSharesPanelProps) {
     } finally {
       setLoading(false);
     }
-    await reloadLinks();
   }, [projectId, reloadLinks]);
 
   React.useEffect(() => {

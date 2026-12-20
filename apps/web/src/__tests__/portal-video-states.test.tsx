@@ -6,7 +6,11 @@ import PortalVideoReviewPage from "@/app/portal/videos/[versionId]/page";
 import { ApiClientError } from "@/lib/api-client";
 import { renderWithTooltips } from "./render";
 
-const mocks = vi.hoisted(() => ({ getPortalContext: vi.fn(), getVideoVersionDetail: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  getPortalContext: vi.fn(),
+  getVideoVersionDetail: vi.fn(),
+  listVideoComments: vi.fn(),
+}));
 
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
@@ -22,6 +26,7 @@ vi.mock("@/components/shell/client-portal-shell", () => ({
 
 beforeEach(() => {
   mocks.getPortalContext.mockResolvedValue({ workspace: { name: "Studio" } });
+  mocks.listVideoComments.mockResolvedValue({ comments: [], nextCursor: null });
 });
 afterEach(cleanup);
 
@@ -30,6 +35,12 @@ describe("portal video page", () => {
     mocks.getVideoVersionDetail.mockReturnValue(new Promise(() => {}));
     renderWithTooltips(<PortalVideoReviewPage />);
     expect(screen.getByRole("status", { name: "Loading video" })).toBeDefined();
+  });
+
+  it("asks the portal for one video, since it only shows the workspace name", () => {
+    mocks.getVideoVersionDetail.mockReturnValue(new Promise(() => {}));
+    renderWithTooltips(<PortalVideoReviewPage />);
+    expect(mocks.getPortalContext).toHaveBeenCalledWith(undefined, { limit: 1 });
   });
 
   it("says a missing or hidden video is not available", async () => {
