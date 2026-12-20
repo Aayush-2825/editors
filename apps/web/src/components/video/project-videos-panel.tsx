@@ -446,8 +446,12 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
   const folderNames = React.useMemo(() => {
     const names = new Set(folders.map((f) => f.name));
     for (const folder of counts?.folders ?? []) names.add(folder.folderName);
+    // A folder holding only archived videos is not counted, but its rows need it.
+    for (const asset of assets) {
+      if (asset.folderName) names.add(asset.folderName);
+    }
     return Array.from(names).sort();
-  }, [counts, folders]);
+  }, [assets, counts, folders]);
 
   const archivedCount = counts?.archived ?? 0;
 
