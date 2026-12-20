@@ -10,18 +10,30 @@ export const pageQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
 });
 
-/** What a cursor carries: the sort key, to the microsecond, and the id of the last row. */
-export const cursorPayloadSchema = z.object({
-  k: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/),
+/** Longest cursor accepted; the ones we give are well under it. */
+export const MAX_CURSOR_LENGTH = 512;
+
+/**
+ * What a cursor carries: the sort key, to the microsecond, and the id of the
+ * last row, and the list it was given for. Postgres has no year 0000.
+ */
+export const cursorPayloadSchema = z.strictObject({
+  k: z.string().regex(/^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/),
   id: z.string().min(1).max(200).refine((id) => !id.includes("\0")),
+  s: z.string().min(1),
 });
 
-export const videoListQuerySchema = pageQuerySchema.extend({
-  folderName: z.string().min(1).optional(),
-  unfiled: z.enum(["true", "false"]).optional(),
-  /** Left out, archived and live deliverables are both listed. */
-  archived: z.enum(["true", "false"]).optional(),
-});
+export const videoListQuerySchema = pageQuerySchema
+  .extend({
+    folderName: z.string().min(1).optional(),
+    unfiled: z.literal("true").optional(),
+    /** Left out, archived and live deliverables are both listed. */
+    archived: z.enum(["true", "false"]).optional(),
+  })
+  .refine((query) => !(query.folderName && query.unfiled), {
+    message: "Give folderName or unfiled, not both.",
+    path: ["unfiled"],
+  });
 
 /** Deliverables of one project the caller may see, whatever the list is filtered to. */
 export interface FolderCounts {

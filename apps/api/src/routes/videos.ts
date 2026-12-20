@@ -225,7 +225,16 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
       isNull(deliverables.deletedAt),
       actor.kind === "client" ? clientDeliverableCondition(scope) : visibleDeliverableCondition(scope),
     );
-    const keys = keyset({ sortBy: deliverables.updatedAt, id: deliverables.id, direction: "desc", ...query });
+    const { cursor, limit, ...filters } = query;
+    const keys = keyset({
+      list: "videos",
+      filters: { projectId, ...filters },
+      sortBy: deliverables.updatedAt,
+      id: deliverables.id,
+      direction: "desc",
+      limit,
+      cursor,
+    });
     const rows = await repo
       .select({ asset: deliverables, cursorKey: keys.key })
       .from(deliverables)
@@ -234,7 +243,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           visible,
           query.folderName
             ? eq(deliverables.folderName, query.folderName)
-            : query.unfiled === "true"
+            : query.unfiled
               ? isNull(deliverables.folderName)
               : undefined,
           query.archived === undefined ? undefined : eq(deliverables.isArchived, query.archived === "true"),

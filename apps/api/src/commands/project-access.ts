@@ -84,6 +84,8 @@ export async function listProjectAccessRequests(
   filter: Filter,
 ): Promise<{ requests: ProjectAccessRequestView[]; nextCursor: string | null }> {
   const keys = keyset({
+    list: "access-requests",
+    filters: "id" in filter ? { id: filter.id } : { status: filter.status },
     sortBy: projectAccessRequests.createdAt,
     id: projectAccessRequests.id,
     direction: "asc",

@@ -29,7 +29,7 @@ beforeAll(async () => {
 afterAll(() => database?.drop());
 
 async function page(direction: "asc" | "desc", limit: number, cursor?: string) {
-  const keys = keyset({ sortBy: projects.updatedAt, id: projects.id, direction, limit, cursor });
+  const keys = keyset({ list: "projects", sortBy: projects.updatedAt, id: projects.id, direction, limit, cursor });
   const rows = await repo
     .select({ id: projects.id, cursorKey: keys.key })
     .from(projects)
@@ -63,6 +63,7 @@ describe("keyset", () => {
     expect(JSON.parse(Buffer.from(nextCursor!, "base64url").toString())).toEqual({
       k: "2026-05-01T10:00:00.000501Z",
       id: "p3",
+      s: expect.stringMatching(/^projects:updated_at:asc:[A-Za-z0-9_-]{43}$/),
     });
   });
 
@@ -72,20 +73,55 @@ describe("keyset", () => {
 
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const k = "2026-05-01T10:00:00.000500Z";
+  const request = (over: object) => ({
+    list: "projects",
+    sortBy: projects.updatedAt,
+    id: projects.id,
+    direction: "asc" as const,
+    limit: 1,
+    ...over,
+  });
+  /** What a real cursor of this list carries, to forge from. */
+  const real = async () => {
+    const { nextCursor } = await page("asc", 1);
+    return JSON.parse(Buffer.from(nextCursor!, "base64url").toString()) as { k: string; id: string; s: string };
+  };
+  const refuses = (cursor: string, over: object = {}) =>
+    expect(() => keyset(request({ cursor, ...over }))).toThrow(InvalidCursorError);
+
+  it.each(["", "nonsense", encode(null), encode({ id: "p1" })])("refuses %j", (cursor) => refuses(cursor));
 
   it.each([
-    "",
-    "nonsense",
-    encode(null),
-    encode({ id: "p1" }),
-    encode({ k: "2026-05-01T10:00:00.000Z", id: "p1" }),
-    encode({ k: "2026-02-30T10:00:00.000000Z", id: "p1" }),
-    encode({ k: "2026-13-01T10:00:00.000000Z", id: "p1" }),
-    encode({ k, id: "" }),
-    encode({ k, id: "a\0b" }),
-  ])("refuses %j", (cursor) => {
+    ["no milliseconds past three", { k: "2026-05-01T10:00:00.000Z" }],
+    ["a day that does not exist", { k: "2026-02-30T10:00:00.000000Z" }],
+    ["month 13", { k: "2026-13-01T10:00:00.000000Z" }],
+    ["year 0000, which Postgres refuses", { k: "0000-05-01T10:00:00.000500Z" }],
+    ["year 10000", { k: "10000-05-01T10:00:00.000500Z" }],
+    ["an empty id", { id: "" }],
+    ["a NUL in the id", { id: "a\0b" }],
+    ["a key too many", { extra: 1 }],
+    ["another scope", { s: "tasks:updated_at:asc:x" }],
+  ])("refuses a payload with %s", async (_why, patch) => refuses(encode({ ...(await real()), k, ...patch })));
+
+  it("accepts the payload it gave, and only as unpadded base64url within 512 characters", async () => {
+    const payload = await real();
+    const good = encode(payload);
+    expect(() => keyset(request({ cursor: good }))).not.toThrow();
+    for (const cursor of [`${good}=`, `${good}==`, `${good}!`, `${good} `, `${good}.x`]) refuses(cursor);
+    refuses(Buffer.from(JSON.stringify(payload) + " ".repeat(400)).toString("base64url"));
+  });
+
+  it("is bound to the list, the sort key, the direction and the filters", async () => {
+    const cursor = encode(await real());
+    refuses(cursor, { list: "tasks" });
+    refuses(cursor, { sortBy: projects.createdAt });
+    refuses(cursor, { direction: "desc" });
+    refuses(cursor, { filters: { status: "active" } });
+    // Order and unset values do not make another list.
+    const filtered = keyset(request({ filters: { a: "1", b: "2" } }));
+    const { nextCursor } = filtered.page([{ cursorKey: k, id: "p1" }, { cursorKey: k, id: "p2" }], (row) => row.id);
     expect(() =>
-      keyset({ sortBy: projects.updatedAt, id: projects.id, direction: "asc", limit: 1, cursor }),
-    ).toThrow(InvalidCursorError);
+      keyset(request({ cursor: nextCursor, filters: { b: "2", c: undefined, a: "1" } })),
+    ).not.toThrow();
   });
 });

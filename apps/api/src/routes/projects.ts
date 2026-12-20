@@ -53,7 +53,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
       const workspaceRef = { kind: "workspace", id: workspaceId } as const;
       const policy = await authz.authorize(workspaceRef, "view_studio");
       const visible = visibleProjectIds(policy);
-      const keys = keyset({ sortBy: projects.updatedAt, id: projects.id, direction: "desc", ...request.query });
+      const keys = keyset({ list: "projects", sortBy: projects.updatedAt, id: projects.id, direction: "desc", ...request.query });
 
       const rows = await repo
         .select({
@@ -121,6 +121,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         .where(
           and(
             eq(projectMemberAssignments.workspaceId, workspaceId),
+            inArray(projectMemberAssignments.projectId, pageIds),
             eq(workspaceMembers.userId, userId),
           ),
         );
@@ -128,7 +129,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
       const taskAssignedRows = await repo
         .selectDistinct({ projectId: tasks.projectId })
         .from(tasks)
-        .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.assigneeId, userId)));
+        .where(and(eq(tasks.workspaceId, workspaceId), inArray(tasks.projectId, pageIds), eq(tasks.assigneeId, userId)));
 
       const assignedProjectIds = new Set<string>([
         ...assignmentRows.map((a) => a.projectId),

@@ -28,6 +28,7 @@ const userIds = {} as Record<Exclude<Who, "guest">, string>;
 const pad = (n: number) => String(n).padStart(2, "0");
 /** The project that holds the deliverables; the client and the editor's task are in it. */
 const P = "p00";
+const SECRET_FOLDER = "Quokka internal cuts";
 
 async function signIn(email: string) {
   const response = await app.inject({
@@ -104,6 +105,8 @@ async function crowd(table: string, column: "updated_at" | "created_at") {
 
 /** Queries sent by any client of the test pool. */
 let queries = 0;
+/** Their SQL text, for checking what a query is scoped to. */
+const statements: string[] = [];
 let restoreCounter = () => {};
 function installCounter() {
   const proto = (handle.pool as unknown as { Client: { prototype: { query: (...args: unknown[]) => unknown } } }).Client
@@ -111,6 +114,8 @@ function installCounter() {
   const original = proto.query;
   proto.query = function (this: unknown, ...args: unknown[]) {
     queries += 1;
+    const [first] = args as [string | { text?: string }];
+    statements.push(typeof first === "string" ? first : (first.text ?? ""));
     return original.apply(this, args);
   };
   restoreCounter = () => {
@@ -186,6 +191,31 @@ beforeAll(async () => {
       isClientVisible: n % 3 !== 1,
       processingStatus: n % 3 === 2 && n % 2 === 0 ? ("trashed" as const) : ("ready" as const),
       deletedAt: n % 3 === 2 && n % 2 === 1 ? new Date() : null,
+    })),
+  );
+
+  // A folder holding only internal work, live and archived: a client must never learn its name.
+  await db.insert(deliverables).values(
+    [false, true].map((isArchived, n) => ({
+      id: `d-secret-${n}`,
+      workspaceId: "a",
+      projectId: P,
+      name: `Secret ${n}`,
+      folderName: SECRET_FOLDER,
+      isArchived,
+    })),
+  );
+  await db.insert(versions).values(
+    [0, 1].map((n) => ({
+      id: randomUUID(),
+      workspaceId: "a",
+      deliverableId: `d-secret-${n}`,
+      versionNumber: 1,
+      uploadedBy: userIds.pm,
+      originalKey: "secret-key-folder",
+      sizeBytes: 1,
+      isClientVisible: false,
+      processingStatus: "ready" as const,
     })),
   );
 
@@ -278,17 +308,23 @@ describe("deliverables: folders and the archived filter", () => {
     }
 
     const count = async (where: string) => (await oracle(who, "deliverable", deliverablesSql(where))).length;
-    const response = await get(who, withQuery(videos, { limit: 1, folderName: "Selects" }));
-    expect(response.json().folderCounts).toEqual({
+    const folders = [];
+    for (const folderName of ["Finals", SECRET_FOLDER, "Selects"]) {
+      // A folder with nothing the caller may see is not named.
+      const found = await count(`not is_archived and folder_name = '${folderName}'`);
+      if (found > 0) folders.push({ folderName, count: found });
+    }
+    const expected = {
       all: await count("not is_archived"),
       unfiled: await count("not is_archived and folder_name is null"),
       archived: await count("is_archived"),
-      // A folder with nothing the caller may see is not named.
-      folders: [
-        { folderName: "Finals", count: await count("not is_archived and folder_name = 'Finals'") },
-        { folderName: "Selects", count: await count("not is_archived and folder_name = 'Selects'") },
-      ].filter((folder) => folder.count > 0),
-    });
+      folders,
+    };
+    for (const query of [{ folderName: "Selects" }, { archived: "true" }, { archived: "false" }]) {
+      const response = await get(who, withQuery(videos, { limit: 1, ...query }));
+      expect(response.json().folderCounts).toEqual(expected);
+      if (who === "client") expect(response.body).not.toContain(SECRET_FOLDER);
+    }
   });
 });
 
@@ -331,6 +367,68 @@ describe("parameters", () => {
     expect([...first.projects, ...second.projects].map((row: ListRow) => row.id)).toEqual(before);
     expect(rest.ids).toContain("p-new");
     await handle.db.delete(projects).where(eq(projects.id, "p-new"));
+  });
+});
+
+const nextCursor = async (path: string) => {
+  const response = await get("pm", withQuery(path, { limit: 1 }));
+  const { nextCursor: cursor } = response.json() as { nextCursor: string };
+  expect(cursor, response.body).toEqual(expect.any(String));
+  return cursor;
+};
+
+const refused = async (path: string, cursor: string) => {
+  const response = await get("pm", withQuery(path, { cursor }));
+  return [path, response.statusCode, response.json().code];
+};
+
+describe("a cursor belongs to the list and filters that gave it", () => {
+  it.each(["/tasks", videos, "/access-requests"])("a projects cursor is refused by %s", async (path) => {
+    expect(await refused(path, await nextCursor("/projects"))).toEqual([path, 400, "INVALID_CURSOR"]);
+  });
+
+  it.each([
+    [`${videos}?archived=false`, [`${videos}?archived=true`, videos, `${videos}?archived=false&folderName=Selects`]],
+    [`${videos}?folderName=Selects`, [`${videos}?folderName=Finals`, `${videos}?unfiled=true`, videos]],
+    [videos, ["/projects/p05/videos"]],
+    ["/tasks?priority=medium", ["/tasks", "/tasks?priority=high", `/tasks?priority=medium&projectId=${P}`]],
+    ["/access-requests", ["/access-requests?status=declined"]],
+  ])("from %s it is refused when the filters change", async (from, others) => {
+    const cursor = await nextCursor(from);
+    expect((await get("pm", withQuery(from, { cursor }))).statusCode).toBe(200);
+    for (const path of others) expect(await refused(path, cursor)).toEqual([path, 400, "INVALID_CURSOR"]);
+  });
+
+  it("a default written out is the same list", async () => {
+    const cursor = await nextCursor("/access-requests");
+    expect((await get("pm", withQuery("/access-requests?status=pending", { cursor }))).statusCode).toBe(200);
+  });
+
+  it.each(["0000", "10000"])("year %s is 400, never 500", async (year) => {
+    const real = JSON.parse(Buffer.from(await nextCursor("/projects"), "base64url").toString()) as { k: string };
+    const forged = Buffer.from(JSON.stringify({ ...real, k: `${year}${real.k.slice(4)}` })).toString("base64url");
+    expect(await refused("/projects", forged)).toEqual(["/projects", 400, "INVALID_CURSOR"]);
+  });
+});
+
+describe("unfiled", () => {
+  it.each(["unfiled=false", "unfiled=1", "unfiled=true&folderName=Selects"])("%s is 400", async (query) => {
+    const response = await get("pm", `${videos}?${query}`);
+    expect([response.statusCode, response.json().code]).toEqual([400, "VALIDATION_ERROR"]);
+  });
+});
+
+describe("projects list queries", () => {
+  it("reads assignments of the projects on the page only", async () => {
+    statements.length = 0;
+    expect((await get("editor", "/projects?limit=2")).statusCode).toBe(200);
+    const assignments = statements.filter((text) =>
+      /^select "project_member_assignments"\."project_id" from "project_member_assignments"/.test(text),
+    );
+    const assignedTasks = statements.filter((text) => /^select distinct "project_id" from "tasks"/.test(text));
+    expect([assignments.length, assignedTasks.length]).toEqual([1, 1]);
+    expect(assignments[0]).toContain('"project_member_assignments"."project_id" in (');
+    expect(assignedTasks[0]).toContain('"tasks"."project_id" in (');
   });
 });
 

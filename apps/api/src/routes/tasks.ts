@@ -142,7 +142,8 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         const conditions = buildTaskFilters(workspaceId, q);
         if (visible) conditions.push(visible);
 
-        const keys = keyset({ sortBy: tasks.updatedAt, id: tasks.id, direction: "desc", limit: q.limit, cursor: q.cursor });
+        const { cursor, limit, ...filters } = q;
+        const keys = keyset({ list: "tasks", filters, sortBy: tasks.updatedAt, id: tasks.id, direction: "desc", limit, cursor });
         if (keys.after) conditions.push(keys.after);
 
         const rows = await repo

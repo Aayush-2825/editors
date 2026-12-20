@@ -65,6 +65,11 @@ export function createProjectAccessRoutes(deps: ProjectAccessRoutesDeps): Fastif
         await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "manage_projects");
         const { requests, nextCursor } = await listProjectAccessRequests(repo, request.query);
         // A second check behind the workspace one: each row's project must be viewable.
+        // `nextCursor` was taken from the page before this filter, so a dropped row
+        // would leave a short page but never stall or repeat the walk. Safe today:
+        // only owners and PMs get here, and they may view every project of the
+        // workspace, so nothing is dropped and the cursor names no hidden row. A
+        // narrower caller of this list must filter in the query instead.
         const policy = await authz.load({ projectIds: requests.map((row) => row.project.id) });
         return {
           requests: requests.filter((row) => authorize(policy, { kind: "project", id: row.project.id }, "view").allow),
