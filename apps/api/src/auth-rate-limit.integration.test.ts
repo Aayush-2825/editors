@@ -113,6 +113,7 @@ describe("per-email verify bucket", () => {
 
   it("30 per hour per address across IPs; an unknown address is counted the same", async () => {
     // owner@borealis.test has an account; ceiling@nobody.test does not.
+    // 60 sequential sign-ins each run scrypt (~8s idle, >15s default under load).
     for (const email of ["owner@borealis.test", "ceiling@nobody.test"]) {
       for (let ipIndex = 0; ipIndex < 3; ipIndex++) {
         const ip = nextIp();
@@ -120,7 +121,7 @@ describe("per-email verify bucket", () => {
       }
       expectLimited(await signIn(email, nextIp()));
     }
-  });
+  }, 60_000);
 });
 
 describe("client address", () => {
