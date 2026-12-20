@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pageQuerySchema } from "./pagination.js";
 import { expectedRowVersionSchema } from "./statuses.js";
 
 export const WORKFLOW_SYSTEM_CATEGORIES = [
@@ -222,8 +223,7 @@ export const taskListQuerySchema = z.object({
   assigneeId: z.string().trim().min(1).optional(),
   priority: taskPrioritySchema.optional(),
   search: z.string().trim().max(120).optional(),
-  cursor: z.string().trim().min(1).optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(50),
+  ...pageQuerySchema.shape,
 });
 
 export type TaskListQuery = z.infer<typeof taskListQuerySchema>;

@@ -1,5 +1,5 @@
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, deny } from "@repo/authz";
+import { actorUserId, authorize, deny } from "@repo/authz";
 import { eq, projectAccessRequests, type Database } from "@repo/db";
 import {
   createProjectAccessRequestSchema,
@@ -63,7 +63,13 @@ export function createProjectAccessRoutes(deps: ProjectAccessRoutesDeps): Fastif
         const authz = await requireRequestAuthz(deps, request);
         const { repo } = authz;
         await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "manage_projects");
-        return { requests: await listProjectAccessRequests(repo, { status: request.query.status }) };
+        const { requests, nextCursor } = await listProjectAccessRequests(repo, request.query);
+        // A second check behind the workspace one: each row's project must be viewable.
+        const policy = await authz.load({ projectIds: requests.map((row) => row.project.id) });
+        return {
+          requests: requests.filter((row) => authorize(policy, { kind: "project", id: row.project.id }, "view").allow),
+          nextCursor,
+        };
       },
     );
 

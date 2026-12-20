@@ -6,10 +6,10 @@ import { deny } from "@repo/authz";
 import { appendEvent } from "@repo/commands";
 import {
   and,
-  asc,
   auditLogs,
   eq,
   generateId,
+  keyset,
   projectAccessRequests,
   projects,
   users,
@@ -30,8 +30,6 @@ import { setProjectAssignment } from "./assignments.js";
 import { assertFresh, versioned, type AuditSource } from "./support.js";
 
 type Row = typeof projectAccessRequests.$inferSelect;
-
-const LIST_LIMIT = 100;
 
 /** The same answer for every project: nothing about it is disclosed. */
 export const RECEIVED = { status: "received" } as const;
@@ -78,28 +76,41 @@ export async function requestProjectAccess(
   });
 }
 
-/** Requests with their project and requester, oldest first. */
+type Filter = { status: ProjectAccessRequestStatus; limit: number; cursor?: string } | { id: string };
+
+/** A page of requests with their project and requester, oldest first. */
 export async function listProjectAccessRequests(
   repo: ScopedRepository,
-  filter: { status: ProjectAccessRequestStatus } | { id: string },
-): Promise<ProjectAccessRequestView[]> {
+  filter: Filter,
+): Promise<{ requests: ProjectAccessRequestView[]; nextCursor: string | null }> {
+  const keys = keyset({
+    sortBy: projectAccessRequests.createdAt,
+    id: projectAccessRequests.id,
+    direction: "asc",
+    limit: "id" in filter ? 1 : filter.limit,
+    cursor: "id" in filter ? undefined : filter.cursor,
+  });
   const rows = await repo
     .select({
       request: projectAccessRequests,
       projectName: projects.name,
       userName: users.name,
       role: workspaceMembers.role,
+      cursorKey: keys.key,
     })
     .from(projectAccessRequests)
     .innerJoin(projects, eq(projects.id, projectAccessRequests.projectId))
     .innerJoin(users, eq(users.id, projectAccessRequests.userId))
     .leftJoin(workspaceMembers, eq(workspaceMembers.userId, projectAccessRequests.userId))
     .where(
-      "id" in filter ? eq(projectAccessRequests.id, filter.id) : and(eq(projectAccessRequests.status, filter.status)),
+      "id" in filter
+        ? eq(projectAccessRequests.id, filter.id)
+        : and(eq(projectAccessRequests.status, filter.status), keys.after),
     )
-    .orderBy(asc(projectAccessRequests.createdAt), asc(projectAccessRequests.id))
-    .limit(LIST_LIMIT);
-  return rows.map(({ request, projectName, userName, role }) => ({
+    .orderBy(...keys.orderBy)
+    .limit(keys.fetch);
+  const { items, nextCursor } = keys.page(rows, (row) => row.request.id);
+  const requests = items.map(({ request, projectName, userName, role }) => ({
     id: request.id,
     project: { id: request.projectId, name: projectName },
     user: { name: userName, role },
@@ -108,6 +119,7 @@ export async function listProjectAccessRequests(
     rowVersion: request.rowVersion,
     createdAt: request.createdAt.toISOString(),
   }));
+  return { requests, nextCursor };
 }
 
 export async function decideProjectAccess(
@@ -120,7 +132,7 @@ export async function decideProjectAccess(
   },
 ): Promise<ProjectAccessRequestView> {
   const { request, decision, expectedRowVersion, audit } = input;
-  const [seen] = await listProjectAccessRequests(repo, { id: request.id });
+  const [seen] = (await listProjectAccessRequests(repo, { id: request.id })).requests;
   const notFound = () => new AuthzDeniedError(deny("not_found"));
   if (!seen) throw notFound();
   const view = (row: Row): ProjectAccessRequestView => ({

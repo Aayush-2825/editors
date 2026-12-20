@@ -9,7 +9,7 @@ import {
   type AppAuth,
   type SendAuthEmailFn,
 } from "@repo/auth";
-import { pingDatabase, type Database } from "@repo/db";
+import { InvalidCursorError, pingDatabase, type Database } from "@repo/db";
 import { isInvitationOpenForEmail } from "@repo/db/lookups";
 import type { AuthMethodsSummary } from "@repo/shared";
 import { CHAT_EVENTS_CHANNEL } from "@repo/shared";
@@ -196,6 +196,10 @@ export async function buildApiServer(
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof DomainError) {
       return reply.status(error.httpStatus).send(domainErrorBody(error));
+    }
+
+    if (error instanceof InvalidCursorError) {
+      return reply.status(400).send({ code: "INVALID_CURSOR", message: error.message });
     }
 
     if (error instanceof AuthzDeniedError) {

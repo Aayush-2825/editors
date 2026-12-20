@@ -55,14 +55,16 @@ export function keyset({ sortBy, id, direction, limit, cursor }: PageRequest) {
     after: last ? sql`(${sortBy}, ${id}) ${compare} (${last.k}::timestamptz, ${last.id})` : undefined,
     orderBy: [order(sortBy), order(id)] as [SQL, SQL],
     fetch: limit + 1,
-    /** The rows of this page, and the cursor of the next one if there is one. */
-    page<T extends { cursorKey: string }>(rows: T[], idOf: (row: T) => string) {
-      const items = rows.slice(0, limit);
+    /** The rows of this page without their key, and the cursor of the next page if there is one. */
+    page<T extends { cursorKey: string }>(rows: T[], idOf: (row: Omit<T, "cursorKey">) => string) {
+      let lastKey = "";
+      const items = rows.slice(0, limit).map((row): Omit<T, "cursorKey"> => {
+        const { cursorKey, ...rest } = row;
+        lastKey = cursorKey;
+        return rest;
+      });
       const tail = items.at(-1);
-      return {
-        items,
-        nextCursor: rows.length > limit && tail ? encodeCursor(tail.cursorKey, idOf(tail)) : null,
-      };
+      return { items, nextCursor: rows.length > limit && tail ? encodeCursor(lastKey, idOf(tail)) : null };
     },
   };
 }

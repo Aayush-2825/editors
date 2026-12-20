@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pageQuerySchema } from "./pagination.js";
 
 /** An editor's request to be assigned to a project (B2c). */
 export const PROJECT_ACCESS_REQUEST_STATUSES = ["pending", "approved", "declined"] as const;
@@ -12,7 +13,7 @@ export const createProjectAccessRequestSchema = z.object({
   message: z.string().trim().max(PROJECT_ACCESS_MESSAGE_MAX).optional(),
 });
 
-export const listProjectAccessRequestsSchema = z.object({
+export const listProjectAccessRequestsSchema = pageQuerySchema.extend({
   status: z.enum(PROJECT_ACCESS_REQUEST_STATUSES).default("pending"),
 });
 
