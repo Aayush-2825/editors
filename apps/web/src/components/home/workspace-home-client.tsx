@@ -43,6 +43,7 @@ import {
   type WorkspaceCurrentResponse,
   type WorkspaceProjectRow,
 } from "@/lib/api-client";
+import { fetchAllProjects } from "@/lib/use-cursor-list";
 import { hasActiveSession } from "@/lib/auth-client";
 import { buildWorkspaceOrigin } from "@/lib/tenant";
 
@@ -83,6 +84,7 @@ export function WorkspaceHomeClient({
   const [assignedProjects, setAssignedProjects] = React.useState<
     WorkspaceProjectRow[]
   >([]);
+  const [projectsCut, setProjectsCut] = React.useState(false);
   const [auditLogs, setAuditLogs] = React.useState<AuditLogEntry[]>([]);
 
   React.useEffect(() => {
@@ -122,13 +124,10 @@ export function WorkspaceHomeClient({
               setAuditLogs(auditRes.auditLogs);
             }
           } else {
-            const projRes = await api
-              .listProjects(tenantSlug)
-              .catch(() => null);
+            const projRes = await fetchAllProjects(tenantSlug).catch(() => null);
             if (active && projRes) {
-              setAssignedProjects(
-                projRes.projects.filter((p) => p.isAssignedToMe),
-              );
+              setAssignedProjects(projRes.items.filter((p) => p.isAssignedToMe));
+              setProjectsCut(projRes.truncated);
             }
           }
         } else {
@@ -311,6 +310,7 @@ export function WorkspaceHomeClient({
               role={actor.role}
               actorUserId={actor.userId}
               assignedProjects={assignedProjects}
+              projectsCut={projectsCut}
               auditLogs={auditLogs}
             />
           ) : null}

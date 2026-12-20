@@ -55,6 +55,7 @@ import type {
   DuplicateSuggestion,
   ReviewStatus,
   ProjectAccessRequestView,
+  FolderCounts,
 } from "@repo/shared";
 import { announceSessionBoundary, onSessionBoundary } from "./session-boundary";
 import { getApiBaseUrl } from "./auth-client";
@@ -328,6 +329,24 @@ export interface VideoVersionRow {
   clientDownloadEnabled?: boolean;
   createdById: string | null;
   createdAt: string;
+}
+
+export interface PageParams {
+  cursor?: string;
+  limit?: number;
+}
+
+export interface VideoListParams extends PageParams {
+  folderName?: string;
+  unfiled?: "true";
+  archived?: "true" | "false";
+}
+
+function queryString(params: object): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value !== undefined) search.set(key, String(value));
+  const text = search.toString();
+  return text ? `?${text}` : "";
 }
 
 export interface VideoAssetRow {
@@ -948,10 +967,11 @@ export const api = {
     ),
 
   // Phase 2: Projects, Workflow Statuses & Flat Tasks
-  listProjects: (slug?: string | null) =>
-    apiRequest<{ projects: WorkspaceProjectRow[]; _perm?: Perm }>("/api/v1/workspace/projects", {
-      workspaceSlug: slug,
-    }),
+  listProjects: (slug?: string | null, page: PageParams = {}) =>
+    apiRequest<{ projects: WorkspaceProjectRow[]; nextCursor: string | null; _perm?: Perm }>(
+      `/api/v1/workspace/projects${queryString(page)}`,
+      { workspaceSlug: slug },
+    ),
   getProject: (projectId: string, slug?: string | null) =>
     apiRequest<{ project: WorkspaceProjectRow; statuses: WorkflowStatusRow[]; _perm?: Perm }>(
       `/api/v1/workspace/projects/${encodeURIComponent(projectId)}`,
@@ -972,10 +992,11 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
-  listProjectAccessRequests: (slug?: string | null) =>
-    apiRequest<{ requests: ProjectAccessRequestView[] }>("/api/v1/workspace/access-requests", {
-      workspaceSlug: slug,
-    }),
+  listProjectAccessRequests: (slug?: string | null, page: PageParams = {}) =>
+    apiRequest<{ requests: ProjectAccessRequestView[]; nextCursor: string | null }>(
+      `/api/v1/workspace/access-requests${queryString(page)}`,
+      { workspaceSlug: slug },
+    ),
   decideProjectAccessRequest: (
     requestId: string,
     input: { decision: "approve" | "decline"; expectedRowVersion: number },
@@ -1133,9 +1154,9 @@ export const api = {
     ),
 
   // Phase 3: Videos, HLS, Excalidraw Annotations & Share Links
-  listProjectVideos: (projectId: string, slug?: string | null) =>
-    apiRequest<{ assets: VideoAssetRow[]; _perm?: Perm }>(
-      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/videos`,
+  listProjectVideos: (projectId: string, slug?: string | null, query: VideoListParams = {}) =>
+    apiRequest<{ assets: VideoAssetRow[]; nextCursor: string | null; folderCounts: FolderCounts; _perm?: Perm }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/videos${queryString(query)}`,
       { workspaceSlug: slug },
     ),
   // Upload sessions (A7a): initiate reserves, Uppy signs and uploads, complete verifies.

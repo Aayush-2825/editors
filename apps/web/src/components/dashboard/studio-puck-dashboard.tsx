@@ -37,6 +37,7 @@ import {
   type WorkspaceProjectRow,
   type WorkspaceTaskRow,
 } from "@/lib/api-client";
+import { PROJECTS_CUT } from "@/lib/use-cursor-list";
 import { errorCopy } from "@/lib/reason-copy";
 
 type WidgetProps = { title?: string };
@@ -55,6 +56,8 @@ interface StudioPuckDashboardProps {
   role: WorkspaceRole | null;
   actorUserId: string;
   assignedProjects?: WorkspaceProjectRow[];
+  /** The project list was cut at its cap, so some assigned ones may be missing. */
+  projectsCut?: boolean;
   auditLogs?: AuditLogEntry[];
 }
 
@@ -69,6 +72,7 @@ export function StudioPuckDashboard({
   role,
   actorUserId,
   assignedProjects = [],
+  projectsCut = false,
   auditLogs = [],
 }: StudioPuckDashboardProps) {
   const [myProjectsOnly, setMyProjectsOnly] = React.useState(false);
@@ -776,6 +780,7 @@ export function StudioPuckDashboard({
                   ),
                 }))}
               />
+              {projectsCut ? <p className="mt-2 text-xs text-muted-foreground">{PROJECTS_CUT}</p> : null}
             </div>
           </div>
 

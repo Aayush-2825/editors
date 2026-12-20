@@ -1,5 +1,5 @@
 import * as React from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** A tiny stand-in for the URL: replace() and the rail's "+ New" link both change it. */
@@ -56,6 +56,7 @@ vi.mock("@/lib/api-client", () => ({
 }));
 
 import { ProjectsDirectoryClient } from "@/components/projects/projects-directory-client";
+import { renderWithTooltips } from "./render";
 
 beforeEach(() => {
   url.search = "new=1";
@@ -67,7 +68,7 @@ const dialog = () => screen.queryByRole("dialog", { name: "New project" });
 
 describe("+ New > New project", () => {
   it("opens from ?new=1, clears the param when it closes, and opens again on the next + New", async () => {
-    render(<ProjectsDirectoryClient />);
+    renderWithTooltips(<ProjectsDirectoryClient />);
     await waitFor(() => expect(dialog()).not.toBeNull());
 
     screen.getByRole("button", { name: "Cancel" }).click();

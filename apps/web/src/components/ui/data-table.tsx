@@ -40,6 +40,17 @@ export interface DataTableProps<Row> {
   className?: string;
 }
 
+/** The one control of cursor pagination, under a table or a list. */
+export function LoadMore({ loading, onClick }: { loading?: boolean; onClick?: () => void }) {
+  return (
+    <div className="flex justify-center">
+      <Button variant="secondary" size="sm" loading={loading} onClick={onClick}>
+        Load more
+      </Button>
+    </div>
+  );
+}
+
 /** Row focus moves with the arrow keys, Home and End; Enter activates. */
 export function DataTable<Row>({
   columns,
@@ -154,13 +165,7 @@ export function DataTable<Row>({
           </tbody>
         </table>
       </div>
-      {hasMore ? (
-        <div className="flex justify-center">
-          <Button variant="secondary" size="sm" loading={loadingMore} onClick={onLoadMore}>
-            Load more
-          </Button>
-        </div>
-      ) : null}
+      {hasMore ? <LoadMore loading={loadingMore} onClick={onLoadMore} /> : null}
     </div>
   );
 }

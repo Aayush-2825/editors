@@ -8,6 +8,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
+import { fetchAllProjects } from "@/lib/use-cursor-list";
 
 /**
  * The no-access state of a project or version link. It names nothing: the
@@ -24,12 +25,13 @@ export function RequestAccessState({ projectId, fallback }: { projectId: string;
 
   React.useEffect(() => {
     let active = true;
-    api
-      .listProjects()
-      .then(({ projects, _perm }) => {
+    // A list cut at the cap can only offer to ask for a project they already
+    // have, and this state shows only after that project refused to load.
+    fetchAllProjects()
+      .then(({ items, first }) => {
         if (!active) return;
-        const has = projects.some((project) => project.id === projectId);
-        setCanAsk(!has && (_perm?.actions.includes("request_project_access") ?? false));
+        const has = items.some((project) => project.id === projectId);
+        setCanAsk(!has && (first._perm?.actions.includes("request_project_access") ?? false));
       })
       .catch(() => active && setCanAsk(false));
     return () => {

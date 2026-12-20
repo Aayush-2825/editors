@@ -1,8 +1,9 @@
 /** The videos panel offers only what `_perm.actions` lists (Invariant 11). */
 import * as React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { ProjectVideosPanel } from "@/components/video/project-videos-panel";
+import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({ listProjectVideos: vi.fn(), listProjectFolders: vi.fn() }));
 
@@ -38,7 +39,7 @@ const asset = (actions: string[], versionActions: string[]) => ({
 
 async function panel(project: string[], actions: string[], versionActions: string[]) {
   mocks.listProjectVideos.mockResolvedValue({ assets: [asset(actions, versionActions)], _perm: { actions: project } });
-  render(<ProjectVideosPanel projectId="p" />);
+  renderWithTooltips(<ProjectVideosPanel projectId="p" />);
   await screen.findByText("Teaser");
 }
 
