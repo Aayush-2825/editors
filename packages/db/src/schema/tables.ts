@@ -1858,6 +1858,7 @@ export const reviewRequests = pgTable(
   },
   (table) => [
     uuidCheck("review_requests_id_uuid_check", table.id),
+    check("review_requests_message_length_check", sql`char_length(${table.message}) <= 2000`),
     unique("rr_ws_id").on(table.workspaceId, table.id),
     // The version belongs to the deliverable, and the deliverable to the project.
     foreignKey({
@@ -1942,6 +1943,7 @@ export const reviewDecisions = pgTable(
   },
   (table) => [
     uuidCheck("review_decisions_id_uuid_check", table.id),
+    check("review_decisions_reason_length_check", sql`char_length(${table.reason}) <= 2000`),
     foreignKey({
       name: "rd_request_fk",
       columns: [table.workspaceId, table.requestId],
