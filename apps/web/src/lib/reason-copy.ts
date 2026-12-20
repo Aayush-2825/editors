@@ -48,6 +48,7 @@ const BY_CODE: Record<string, string> = {
   INVITE_ONLY: "Sign-up needs a valid invitation.",
   INVALID_NAME: "Use a name of 1 to 100 characters without links or special characters.",
   VALIDATION_ERROR: "Check the details and try again.",
+  INVALID_CURSOR: "This list changed. Reload and try again.",
   WORKSPACE_SUSPENDED: "This workspace is suspended.",
   SYSTEM_TRANSITION: "This status is set by the review flow.",
   INVALID_TRANSITION: "Not available in its current state.",

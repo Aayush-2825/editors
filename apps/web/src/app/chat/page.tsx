@@ -44,6 +44,7 @@ import {
 } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
 import { errorCopy } from "@/lib/reason-copy";
+import { fetchAllProjects, PROJECTS_CUT } from "@/lib/use-cursor-list";
 
 type ChatChannel = Awaited<ReturnType<typeof api.listChannels>>["channels"][number];
 type ChatMessage = Awaited<
@@ -68,6 +69,7 @@ export default function ChatPage() {
   const [channels, setChannels] = React.useState<ChatChannel[]>([]);
   const [members, setMembers] = React.useState<WorkspaceMemberRow[]>([]);
   const [projects, setProjects] = React.useState<WorkspaceProjectRow[]>([]);
+  const [projectsCut, setProjectsCut] = React.useState(false);
   const [activeChannelId, setActiveChannelId] = React.useState<string>("");
   const [messages, setMessages] = React.useState<ChatMessage[]>([]);
   const [onlineUserIds, setOnlineUserIds] = React.useState<string[]>([]);
@@ -161,14 +163,15 @@ export default function ChatPage() {
           api.getCurrentWorkspace(),
           api.listChannels(),
           api.listMembers().catch(() => ({ members: [] })),
-          api.listProjects().catch(() => ({ projects: [] })),
+          fetchAllProjects().catch(() => ({ items: [], truncated: false })),
         ]);
         if (!active) return;
         setCurrent(ws);
         setChannels(chRes.channels);
         setPerm(chRes._perm);
         setMembers(memRes.members);
-        setProjects(projRes.projects);
+        setProjects(projRes.items);
+        setProjectsCut(projRes.truncated);
         const requestedChannelId =
           typeof window === "undefined"
             ? null
@@ -1160,6 +1163,7 @@ export default function ChatPage() {
                       {p.name}
                     </option>
                   ))}
+                  {projectsCut ? <option disabled>{PROJECTS_CUT}</option> : null}
                 </select>
               ) : null}
               <Input
@@ -1274,6 +1278,7 @@ export default function ChatPage() {
                     </option>
                   ))}
                 </select>
+                {projectsCut ? <p className="text-xs text-muted-foreground">{PROJECTS_CUT}</p> : null}
               </div>
             ) : null}
             <div className="space-y-1.5">

@@ -28,6 +28,7 @@ import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { api, type WorkspaceCurrentResponse, type WorkspaceProjectRow, type Perm } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
 import { errorCopy } from "@/lib/reason-copy";
+import { fetchAllProjects, PROJECTS_CUT } from "@/lib/use-cursor-list";
 
 type ScriptRow = Awaited<ReturnType<typeof api.listScripts>>["scripts"][number];
 type FilterTab = "all" | "workspace" | "project" | "restricted" | "approved";
@@ -36,6 +37,7 @@ export default function ScriptsPage() {
   const [current, setCurrent] = React.useState<WorkspaceCurrentResponse | null>(null);
   const [scripts, setScripts] = React.useState<ScriptRow[]>([]);
   const [projects, setProjects] = React.useState<WorkspaceProjectRow[]>([]);
+  const [projectsCut, setProjectsCut] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [perm, setPerm] = React.useState<Perm>();
   const [filter, setFilter] = React.useState<FilterTab>("all");
@@ -51,12 +53,13 @@ export default function ScriptsPage() {
     const [ws, scrRes, projRes] = await Promise.all([
       api.getCurrentWorkspace(),
       api.listScripts(),
-      api.listProjects().catch(() => ({ projects: [] })),
+      fetchAllProjects().catch(() => ({ items: [], truncated: false })),
     ]);
     setCurrent(ws);
     setScripts(scrRes.scripts);
     setPerm(scrRes._perm);
-    setProjects(projRes.projects);
+    setProjects(projRes.items);
+    setProjectsCut(projRes.truncated);
   }, []);
 
   React.useEffect(() => {
@@ -66,13 +69,14 @@ export default function ScriptsPage() {
         const [ws, scrRes, projRes] = await Promise.all([
           api.getCurrentWorkspace(),
           api.listScripts(),
-          api.listProjects().catch(() => ({ projects: [] })),
+          fetchAllProjects().catch(() => ({ items: [], truncated: false })),
         ]);
         if (!active) return;
         setCurrent(ws);
         setScripts(scrRes.scripts);
         setPerm(scrRes._perm);
-        setProjects(projRes.projects);
+        setProjects(projRes.items);
+        setProjectsCut(projRes.truncated);
       } catch (err) {
         if (active) {
           toast.error(errorCopy(err, "Could not load scripts."));
@@ -349,6 +353,7 @@ export default function ScriptsPage() {
                     </option>
                   ))}
                 </select>
+                {projectsCut ? <p className="text-xs text-muted-foreground">{PROJECTS_CUT}</p> : null}
               </div>
             ) : null}
             <div className="flex justify-end gap-2">

@@ -11,6 +11,9 @@ import {
   type WorkspaceProjectRow,
 } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
+import { fetchAll, PICKER_CAP } from "@/lib/use-cursor-list";
+
+const QUEUE_PROJECTS = 12;
 
 interface ReviewQueueItem {
   versionId: string;
@@ -29,6 +32,8 @@ export default function ReviewQueuePage() {
   const [items, setItems] = React.useState<ReviewQueueItem[]>([]);
   const [statusFilter, setStatusFilter] = React.useState<string>("all");
   const [loading, setLoading] = React.useState(true);
+  /** What the queue leaves out, so that it never looks complete when it is not. */
+  const [cut, setCut] = React.useState({ projects: false, assets: false });
 
   React.useEffect(() => {
     let active = true;
@@ -36,20 +41,26 @@ export default function ReviewQueuePage() {
       try {
         const [ws, projRes] = await Promise.all([
           api.getCurrentWorkspace(),
-          api.listProjects(),
+          api.listProjects(undefined, { limit: QUEUE_PROJECTS }),
         ]);
         if (!active) return;
         setCurrent(ws);
 
         const videoResponses = await Promise.all(
-          projRes.projects.slice(0, 12).map((p: WorkspaceProjectRow) =>
-            api
-              .listProjectVideos(p.id)
-              .then((res) => ({ project: p, assets: res.assets }))
-              .catch(() => ({ project: p, assets: [] })),
+          projRes.projects.map((p: WorkspaceProjectRow) =>
+            fetchAll(
+              (page) => api.listProjectVideos(p.id, undefined, { ...page, archived: "false" }),
+              (page) => page.assets,
+            )
+              .then((res) => ({ project: p, assets: res.items, truncated: res.truncated }))
+              .catch(() => ({ project: p, assets: [], truncated: false })),
           ),
         );
         if (!active) return;
+        setCut({
+          projects: Boolean(projRes.nextCursor),
+          assets: videoResponses.some((entry) => entry.truncated),
+        });
 
         const queue: ReviewQueueItem[] = [];
         for (const entry of videoResponses) {
@@ -147,6 +158,17 @@ export default function ReviewQueuePage() {
               </h2>
             </div>
           </div>
+
+          {cut.projects ? (
+            <p className="text-xs text-muted-foreground">
+              Cuts from the {QUEUE_PROJECTS} most recently updated projects.
+            </p>
+          ) : null}
+          {cut.assets ? (
+            <p className="text-xs text-muted-foreground">
+              Only the first {PICKER_CAP} videos of a project are included.
+            </p>
+          ) : null}
 
           {loading ? (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

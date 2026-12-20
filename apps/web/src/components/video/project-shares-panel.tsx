@@ -41,6 +41,11 @@ import {
   type VideoAssetRow,
 } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
+import { fetchAll, PICKER_CAP } from "@/lib/use-cursor-list";
+
+/** Every video of the project for the picker, up to its cap. */
+const allVideos = (projectId: string) =>
+  fetchAll((page) => api.listProjectVideos(projectId, undefined, page), (page) => page.assets);
 
 export interface ProjectSharesPanelProps {
   projectId: string;
@@ -50,6 +55,7 @@ export function ProjectSharesPanel({ projectId }: ProjectSharesPanelProps) {
   const [links, setLinks] = React.useState<ShareLinkRow[]>([]);
   const [canCreate, setCanCreate] = React.useState(false);
   const [assets, setAssets] = React.useState<VideoAssetRow[]>([]);
+  const [assetsCut, setAssetsCut] = React.useState(false);
   const [folders, setFolders] = React.useState<ProjectFolderRow[]>([]);
   const [loading, setLoading] = React.useState(true);
 
@@ -71,15 +77,16 @@ export function ProjectSharesPanel({ projectId }: ProjectSharesPanelProps) {
     try {
       const [linksRes, videosRes, foldersRes] = await Promise.all([
         api.listShareLinks(projectId),
-        api.listProjectVideos(projectId),
+        allVideos(projectId),
         api.listProjectFolders(projectId),
       ]);
       setLinks(linksRes.shareLinks);
       setCanCreate(Boolean(linksRes._perm?.actions.includes("share_link_create")));
-      setAssets(videosRes.assets);
+      setAssets(videosRes.items);
+      setAssetsCut(videosRes.truncated);
       setFolders(foldersRes.folders);
-      if (videosRes.assets[0]?.id) {
-        setSelectedAssetId((prev) => prev || videosRes.assets[0]!.id);
+      if (videosRes.items[0]?.id) {
+        setSelectedAssetId((prev) => prev || videosRes.items[0]!.id);
       }
     } catch (err) {
       toast.error(
@@ -94,17 +101,18 @@ export function ProjectSharesPanel({ projectId }: ProjectSharesPanelProps) {
     let active = true;
     Promise.all([
       api.listShareLinks(projectId),
-      api.listProjectVideos(projectId),
+      allVideos(projectId),
       api.listProjectFolders(projectId),
     ])
       .then(([linksRes, videosRes, foldersRes]) => {
         if (!active) return;
         setLinks(linksRes.shareLinks);
         setCanCreate(Boolean(linksRes._perm?.actions.includes("share_link_create")));
-        setAssets(videosRes.assets);
+        setAssets(videosRes.items);
+        setAssetsCut(videosRes.truncated);
         setFolders(foldersRes.folders);
-        if (videosRes.assets[0]?.id) {
-          setSelectedAssetId(videosRes.assets[0].id);
+        if (videosRes.items[0]?.id) {
+          setSelectedAssetId(videosRes.items[0].id);
         }
       })
       .catch(() => undefined)
@@ -346,6 +354,9 @@ export function ProjectSharesPanel({ projectId }: ProjectSharesPanelProps) {
                       ))}
                     </SelectContent>
                   </Select>
+                  {assetsCut ? (
+                    <p className="text-xs text-muted-foreground">Only the first {PICKER_CAP} videos are listed.</p>
+                  ) : null}
                 </div>
               ) : (
                 <div className="space-y-1.5">

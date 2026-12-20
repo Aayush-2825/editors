@@ -4,6 +4,7 @@
  * Values are always bound as parameters.
  */
 import { ilike, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { deliverables, projects, versions } from "./schema/tables.js";
 
 /** `count(*)` of the rows that match `condition`. */
 export function countWhere(condition: SQL): SQL<number> {
@@ -46,4 +47,21 @@ export function matchesText(input: {
     sql`to_tsvector('english', ${document}) @@ plainto_tsquery('english', ${input.query})`,
     ilike(input.title, input.likePattern),
   )!;
+}
+
+/**
+ * The outer `deliverables` row has a version clients and guests may see: live,
+ * client-visible and not trashed (the loader's `hasClientVisibleVersion`).
+ */
+export function hasClientVisibleVersion(): SQL {
+  return sql`exists (select 1 from ${versions} where ${versions.workspaceId} = ${deliverables.workspaceId}
+    and ${versions.deliverableId} = ${deliverables.id} and ${versions.isClientVisible}
+    and ${versions.deletedAt} is null and ${versions.processingStatus} <> 'trashed')`;
+}
+
+/** The project of the outer `deliverables` row has no client, or is this client's. */
+export function deliverableProjectOpenToClient(clientId: string): SQL {
+  return sql`exists (select 1 from ${projects} where ${projects.workspaceId} = ${deliverables.workspaceId}
+    and ${projects.id} = ${deliverables.projectId}
+    and (${projects.clientId} is null or ${projects.clientId} = ${clientId}))`;
 }

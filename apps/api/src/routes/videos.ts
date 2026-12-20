@@ -2,10 +2,12 @@ import type { AppAuth } from "@repo/auth";
 import {
   actorUserId,
   authorize,
+  clientDeliverableCondition,
   loadViewData,
   toClientView,
   toPerm,
   toStaffView,
+  visibleDeliverableCondition,
   type PolicyContext,
   type ResourceAction,
   type ResourceKind,
@@ -16,6 +18,7 @@ import {
   asc,
   auditLogs,
   comments,
+  count,
   deliverables,
   desc,
   eq,
@@ -23,6 +26,7 @@ import {
   guestIdentities,
   inArray,
   isNull,
+  keyset,
   users,
   versions,
   videoAnnotations,
@@ -34,6 +38,8 @@ import {
   createVideoCommentSchema,
   setPayableEditorSchema,
   updateVideoVisibilitySchema,
+  videoListQuerySchema,
+  type FolderCounts,
 } from "@repo/shared";
 import {
   getQuantizedPresignTtl,
@@ -205,6 +211,88 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
     };
   }
 
+  /**
+   * One page of the deliverables of a project the caller may see, most recently
+   * updated first, with their versions, and the folder counts of everything they
+   * may see. Visibility is in the query, so a page is full however many rows are
+   * hidden; `authorize` still decides each row returned.
+   */
+  async function deliverablePage(authz: RequestAuthz, projectId: string, query: z.infer<typeof videoListQuerySchema>) {
+    const { repo, actor } = authz;
+    const scope = await authz.authorize({ kind: "project", id: projectId }, "view");
+    const visible = and(
+      eq(deliverables.projectId, projectId),
+      isNull(deliverables.deletedAt),
+      actor.kind === "client" ? clientDeliverableCondition(scope) : visibleDeliverableCondition(scope),
+    );
+    const { cursor, limit, ...filters } = query;
+    const keys = keyset({
+      list: "videos",
+      filters: { projectId, ...filters },
+      sortBy: deliverables.updatedAt,
+      id: deliverables.id,
+      direction: "desc",
+      limit,
+      cursor,
+    });
+    const rows = await repo
+      .select({ asset: deliverables, cursorKey: keys.key })
+      .from(deliverables)
+      .where(
+        and(
+          visible,
+          query.folderName
+            ? eq(deliverables.folderName, query.folderName)
+            : query.unfiled
+              ? isNull(deliverables.folderName)
+              : undefined,
+          query.archived === undefined ? undefined : eq(deliverables.isArchived, query.archived === "true"),
+          keys.after,
+        ),
+      )
+      .orderBy(...keys.orderBy)
+      .limit(keys.fetch);
+    const { items, nextCursor } = keys.page(rows, (row) => row.asset.id);
+    const assets = items.map((row) => row.asset);
+    const assetIds = assets.map((asset) => asset.id);
+    const versionRows = await repo
+      .select()
+      .from(versions)
+      .where(and(inArray(versions.deliverableId, assetIds), isNull(versions.deletedAt)))
+      .orderBy(desc(versions.versionNumber));
+    const policy = await authz.load({
+      projectIds: [projectId],
+      deliverableIds: assetIds,
+      versionIds: versionRows.map((v) => v.id),
+    });
+
+    const groups = await repo
+      .select({ folderName: deliverables.folderName, isArchived: deliverables.isArchived, total: count() })
+      .from(deliverables)
+      .where(visible)
+      .groupBy(deliverables.folderName, deliverables.isArchived)
+      .orderBy(asc(deliverables.folderName));
+    const folderCounts: FolderCounts = { all: 0, unfiled: 0, archived: 0, folders: [] };
+    for (const group of groups) {
+      if (group.isArchived) {
+        folderCounts.archived += group.total;
+        continue;
+      }
+      folderCounts.all += group.total;
+      if (group.folderName === null) folderCounts.unfiled += group.total;
+      else folderCounts.folders.push({ folderName: group.folderName, count: group.total });
+    }
+
+    const may = (kind: "deliverable" | "version", id: string) => authorize(policy, { kind, id }, "view").allow;
+    return {
+      policy,
+      assets: assets.filter((asset) => may("deliverable", asset.id)),
+      versions: versionRows.filter((v) => may("version", v.id)),
+      folderCounts,
+      nextCursor,
+    };
+  }
+
   async function deleteStoredFiles(rows: (typeof versions.$inferSelect)[]) {
     const keys = rows
       .flatMap((v) => [
@@ -227,12 +315,14 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
       {
         schema: {
           params: z.object({ projectId: z.string().min(1) }),
+          querystring: videoListQuerySchema,
         },
       },
       async (request) => {
         const authz = await requireRequestAuthz(deps, request);
         const { projectId } = request.params;
-        const media = await projectMedia(authz, projectId);
+        const media = await deliverablePage(authz, projectId, request.query);
+        const { folderCounts, nextCursor } = media;
 
         // Clients get the projections: no keys, no uploader ids, no internal review.
         if (authz.actor.kind === "client") {
@@ -250,6 +340,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
               ...deliverable,
               versions: external.versions.filter((v) => v.deliverableId === deliverable.id),
             })),
+            nextCursor,
+            folderCounts,
           };
         }
 
@@ -273,6 +365,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
               })),
             };
           }),
+          nextCursor,
+          folderCounts,
           _perm: permOf(authz, media.policy, { kind: "project", id: projectId }),
         };
       },

@@ -1,5 +1,5 @@
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, domainActorFor, toPerm, visibleTaskCondition } from "@repo/authz";
+import { actorUserId, authorize, domainActorFor, toPerm, visibleTaskCondition } from "@repo/authz";
 import {
   and,
   asc,
@@ -8,8 +8,7 @@ import {
   eq,
   generateId,
   ilike,
-  lt,
-  or,
+  keyset,
   projects,
   tasks,
   users,
@@ -46,24 +45,6 @@ export interface TaskRoutesDeps {
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
   notificationService?: NotificationService;
-}
-
-function parseTaskCursor(cursor: string): { updatedAt: Date; id: string } {
-  const sep = cursor.indexOf("|");
-  if (sep <= 0 || sep === cursor.length - 1) {
-    throw new ApiHttpError(400, "INVALID_CURSOR", "Invalid pagination cursor.");
-  }
-  const iso = cursor.slice(0, sep);
-  const id = cursor.slice(sep + 1);
-  const updatedAt = new Date(iso);
-  if (Number.isNaN(updatedAt.getTime())) {
-    throw new ApiHttpError(400, "INVALID_CURSOR", "Invalid pagination cursor.");
-  }
-  return { updatedAt, id };
-}
-
-function formatTaskCursor(row: { updatedAt: Date; id: string }): string {
-  return `${row.updatedAt.toISOString()}|${row.id}`;
 }
 
 export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
@@ -133,10 +114,15 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
     return { authz, repo: authz.repo, workspaceId: authz.repo.workspaceId, visible: visibleTaskCondition(policy) };
   }
 
-  /** `_perm` for a page of tasks, from one load. */
-  async function withPerm<T extends { id: string; rowVersion: number }>(authz: RequestAuthz, rows: T[]) {
+  /**
+   * `_perm` for a page of tasks, from one load. With `only`, rows that
+   * `authorize` refuses that action are left out, a second check behind the
+   * query's own condition.
+   */
+  async function withPerm<T extends { id: string; rowVersion: number }>(authz: RequestAuthz, rows: T[], only?: "view") {
     const policy = await authz.load({ taskIds: rows.map((row) => row.id) });
-    return rows.map((row) => ({
+    const shown = only ? rows.filter((row) => authorize(policy, { kind: "task", id: row.id }, only).allow) : rows;
+    return shown.map((row) => ({
       ...row,
       _perm: toPerm(authz.allowedActions(policy, { kind: "task", id: row.id }), row.rowVersion),
     }));
@@ -156,14 +142,9 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         const conditions = buildTaskFilters(workspaceId, q);
         if (visible) conditions.push(visible);
 
-        if (q.cursor) {
-          const parsed = parseTaskCursor(q.cursor);
-          const cursorCond = or(
-            lt(tasks.updatedAt, parsed.updatedAt),
-            and(eq(tasks.updatedAt, parsed.updatedAt), lt(tasks.id, parsed.id)),
-          );
-          if (cursorCond) conditions.push(cursorCond);
-        }
+        const { cursor, limit, ...filters } = q;
+        const keys = keyset({ list: "tasks", filters, sortBy: tasks.updatedAt, id: tasks.id, direction: "desc", limit, cursor });
+        if (keys.after) conditions.push(keys.after);
 
         const rows = await repo
           .select({
@@ -186,24 +167,18 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
             rowVersion: tasks.rowVersion,
             createdAt: tasks.createdAt,
             updatedAt: tasks.updatedAt,
+            cursorKey: keys.key,
           })
           .from(tasks)
           .innerJoin(projects, eq(tasks.projectId, projects.id))
           .innerJoin(workflowStatuses, eq(tasks.statusId, workflowStatuses.id))
           .leftJoin(users, eq(tasks.assigneeId, users.id))
           .where(and(...conditions))
-          .orderBy(desc(tasks.updatedAt), desc(tasks.id))
-          .limit(q.limit + 1);
+          .orderBy(...keys.orderBy)
+          .limit(keys.fetch);
 
-        const hasMore = rows.length > q.limit;
-        const items = hasMore ? rows.slice(0, q.limit) : rows;
-        const lastItem = items[items.length - 1];
-
-        return {
-          tasks: await withPerm(authz, items),
-          hasMore,
-          nextCursor: hasMore && lastItem ? formatTaskCursor(lastItem) : null,
-        };
+        const { items, nextCursor } = keys.page(rows, (row) => row.id);
+        return { tasks: await withPerm(authz, items, "view"), hasMore: nextCursor !== null, nextCursor };
       },
     );
 

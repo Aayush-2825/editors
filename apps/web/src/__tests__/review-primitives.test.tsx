@@ -18,6 +18,12 @@ describe("reason copy", () => {
     expect(errorCopy(new ApiClientError(403, "FORBIDDEN", secret, "read_only"))).toMatch(/read-only/i);
   });
 
+  it("tells the person to reload when a list's cursor is refused", () => {
+    expect(errorCopy(new ApiClientError(400, "INVALID_CURSOR", "Invalid pagination cursor."))).toBe(
+      "This list changed. Reload and try again.",
+    );
+  });
+
   it("has copy for a disabled action, with a fallback by reason", () => {
     expect(disabledCopy("archive", "state")).toMatch(/archived/i);
     expect(disabledCopy("unarchive", "state")).toBe("This video is not archived.");

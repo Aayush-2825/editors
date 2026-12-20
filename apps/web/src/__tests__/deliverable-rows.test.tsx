@@ -51,10 +51,15 @@ beforeEach(() => {
   });
   mocks.listProjects.mockResolvedValue({ projects: [{ id: "p1", name: "Film" }] });
   mocks.listProjectFolders.mockResolvedValue({ folders: [] });
-  mocks.listProjectVideos.mockResolvedValue({
+  // The server does the archived filtering and the counting.
+  mocks.listProjectVideos.mockImplementation(async (_projectId, _slug, query: { archived?: string }) => ({
     _perm: { actions: ["view"] },
-    assets: [asset("d1", "Live cut", false), asset("d2", "Old cut", true)],
-  });
+    nextCursor: null,
+    folderCounts: { all: 1, unfiled: 1, archived: 1, folders: [] },
+    assets: [asset("d1", "Live cut", false), asset("d2", "Old cut", true)].filter(
+      (row) => query?.archived === undefined || row.isArchived === (query.archived === "true"),
+    ),
+  }));
 });
 afterEach(cleanup);
 
@@ -76,7 +81,7 @@ describe("archived filter", () => {
     expect(screen.queryByText("Old cut")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /^Archived/ }));
-    const row = screen.getByText("Old cut").closest("[data-deliverable]") as HTMLElement;
+    const row = (await screen.findByText("Old cut")).closest("[data-deliverable]") as HTMLElement;
     expect(screen.queryByText("Live cut")).toBeNull();
     await act(async () => {
       fireEvent.click(within(row).getByRole("button", { name: "Unarchive" }));

@@ -3,12 +3,12 @@ import {
   and,
   auditLogs,
   clients,
-  desc,
   editorLedgerEntries,
   eq,
   generateId,
   clientProjectAccess,
   inArray,
+  keyset,
   projectMemberAssignments,
   projects,
   tasks,
@@ -21,8 +21,8 @@ import {
   not,
   or,
 } from "@repo/db";
-import { actorUserId, loadPolicyContext, toPerm, visibleProjectIds, visibleTaskCondition } from "@repo/authz";
-import { createProjectSchema, updateProjectSchema } from "@repo/shared";
+import { actorUserId, authorize, loadPolicyContext, toPerm, visibleProjectIds, visibleTaskCondition } from "@repo/authz";
+import { createProjectSchema, pageQuerySchema, updateProjectSchema } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import type { Redis } from "ioredis";
 import { z } from "zod";
@@ -45,7 +45,7 @@ export interface ProjectRoutesDeps {
 
 export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsyncZod {
   return async (app) => {
-    app.get("/api/v1/workspace/projects", async (request) => {
+    app.get("/api/v1/workspace/projects", { schema: { querystring: pageQuerySchema } }, async (request) => {
       const authz = await requireRequestAuthz(deps, request);
       const { repo } = authz;
       const workspaceId = repo.workspaceId;
@@ -53,8 +53,9 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
       const workspaceRef = { kind: "workspace", id: workspaceId } as const;
       const policy = await authz.authorize(workspaceRef, "view_studio");
       const visible = visibleProjectIds(policy);
+      const keys = keyset({ list: "projects", sortBy: projects.updatedAt, id: projects.id, direction: "desc", ...request.query });
 
-      const projectRows = await repo
+      const rows = await repo
         .select({
           id: projects.id,
           workspaceId: projects.workspaceId,
@@ -68,6 +69,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           createdById: projects.createdById,
           createdAt: projects.createdAt,
           updatedAt: projects.updatedAt,
+          cursorKey: keys.key,
         })
         .from(projects)
         .leftJoin(
@@ -78,9 +80,13 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           and(
             eq(projects.workspaceId, workspaceId),
             visible === null ? undefined : inArray(projects.id, visible),
+            keys.after,
           ),
         )
-        .orderBy(desc(projects.updatedAt));
+        .orderBy(...keys.orderBy)
+        .limit(keys.fetch);
+      const { items, nextCursor } = keys.page(rows, (row) => row.id);
+      const pageIds = items.map((row) => row.id);
 
       const countsRows = await repo
         .select({
@@ -93,7 +99,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         .from(tasks)
         .innerJoin(workflowStatuses, eq(tasks.statusId, workflowStatuses.id))
         // Someone assigned only a task counts only what they can open.
-        .where(and(eq(tasks.workspaceId, workspaceId), visibleTaskCondition(policy)))
+        .where(and(eq(tasks.workspaceId, workspaceId), inArray(tasks.projectId, pageIds), visibleTaskCondition(policy)))
         .groupBy(tasks.projectId);
 
       const countsMap = new Map(
@@ -115,6 +121,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         .where(
           and(
             eq(projectMemberAssignments.workspaceId, workspaceId),
+            inArray(projectMemberAssignments.projectId, pageIds),
             eq(workspaceMembers.userId, userId),
           ),
         );
@@ -122,22 +129,25 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
       const taskAssignedRows = await repo
         .selectDistinct({ projectId: tasks.projectId })
         .from(tasks)
-        .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.assigneeId, userId)));
+        .where(and(eq(tasks.workspaceId, workspaceId), inArray(tasks.projectId, pageIds), eq(tasks.assigneeId, userId)));
 
       const assignedProjectIds = new Set<string>([
         ...assignmentRows.map((a) => a.projectId),
         ...taskAssignedRows.map((t) => t.projectId),
       ]);
-      const perms = await authz.load({ projectIds: projectRows.map((row) => row.id) });
+      const perms = await authz.load({ projectIds: pageIds });
 
       return {
-        projects: projectRows.map((row) => ({
-          ...row,
-          totalTasks: countsMap.get(row.id)?.totalTasks ?? 0,
-          openTasks: countsMap.get(row.id)?.openTasks ?? 0,
-          isAssignedToMe: assignedProjectIds.has(row.id),
-          _perm: toPerm(authz.allowedActions(perms, { kind: "project", id: row.id })),
-        })),
+        projects: items
+          .filter((row) => authorize(perms, { kind: "project", id: row.id }, "view").allow)
+          .map((row) => ({
+            ...row,
+            totalTasks: countsMap.get(row.id)?.totalTasks ?? 0,
+            openTasks: countsMap.get(row.id)?.openTasks ?? 0,
+            isAssignedToMe: assignedProjectIds.has(row.id),
+            _perm: toPerm(authz.allowedActions(perms, { kind: "project", id: row.id })),
+          })),
+        nextCursor,
         _perm: toPerm(authz.allowedActions(policy, workspaceRef)),
       };
     });

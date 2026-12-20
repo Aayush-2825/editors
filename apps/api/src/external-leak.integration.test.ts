@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import {
   clientProjectAccess,
   comments,
+  deliverables,
   eq,
   generateId,
   projects,
@@ -20,6 +21,7 @@ import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { app, handle, inviteUser, startHarnessWith, stopHarness } from "../test/fixtures.js";
 
+const HIDDEN_FOLDER = "studio-only-folder";
 let signed = 0;
 /** Signed URLs that say nothing about the key they were signed for. */
 const storage = {
@@ -98,6 +100,24 @@ beforeAll(async () => {
     note("comment-a-client-reply", "client", "Shown reply", "comment-a-client"),
   ]);
 
+  // Internal work in a folder of its own: its name and its existence stay inside the studio.
+  await db.insert(deliverables).values({
+    id: "asset-a-hidden",
+    workspaceId: "a",
+    projectId: "project-a",
+    name: "studio-only-cut",
+    folderName: HIDDEN_FOLDER,
+  });
+  await db.insert(versions).values({
+    id: "version-a-hidden",
+    workspaceId: "a",
+    deliverableId: "asset-a-hidden",
+    versionNumber: 1,
+    originalKey: KEYS.originalKey,
+    uploadedBy: editor.id,
+    processingStatus: "ready",
+  });
+
   // An open internal review with a reviewer seat.
   const [owner] = await db.select({ id: users.id }).from(users).where(eq(users.email, "maya@starship.test"));
   await db.insert(reviewRequests).values({
@@ -174,7 +194,6 @@ describe("client responses", () => {
       return { calls, shown: (response.json() as { versions: unknown[] }).versions.length };
     };
     const one = await count();
-    const { deliverables } = await import("@repo/db/testing");
     const ids = ["b", "c", "d", "e"].map((n) => `asset-a-${n}`);
     await handle.db
       .insert(deliverables)
@@ -205,6 +224,14 @@ describe("client responses", () => {
         expect.objectContaining({ id: "asset-a", versions: [expect.objectContaining({ id: "version-a" })] }),
       ]),
     });
+  });
+
+  it.each(["", "?archived=true", "?archived=false"])("folder counts of project videos%s", async (query) => {
+    const response = await asClient("GET", `/projects/project-a/videos${query}`);
+    expectClean(response);
+    expect(response.body).not.toContain(HIDDEN_FOLDER);
+    // The five videos the client sees are all unfiled; the internal one counts nowhere.
+    expect(response.json().folderCounts).toEqual({ all: 5, unfiled: 5, archived: 0, folders: [] });
   });
 
   it("version page", async () => {

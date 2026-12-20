@@ -1,11 +1,12 @@
 /** B2c: an editor asks for a project from the link they were given; a PM decides. */
 import * as React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccessRequestsPanel } from "@/components/projects/access-requests-panel";
 import { ProjectWorkspaceClient } from "@/components/projects/project-workspace-client";
 import { RequestAccessState } from "@/components/projects/request-access-state";
 import { ApiClientError } from "@/lib/api-client";
+import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
   listProjects: vi.fn(),
@@ -41,7 +42,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const state = () => render(<RequestAccessState projectId="p9" fallback="This video is not available to you." />);
+const state = () => renderWithTooltips(<RequestAccessState projectId="p9" fallback="This video is not available to you." />);
 
 describe("request access state", () => {
   it("sends the message and then shows that the request went", async () => {
@@ -89,7 +90,7 @@ describe("request access state", () => {
     mocks.getProject.mockRejectedValue(missing);
     mocks.getKanbanBoard.mockRejectedValue(missing);
     mocks.listTasks.mockRejectedValue(missing);
-    render(<ProjectWorkspaceClient projectId="p9" />);
+    renderWithTooltips(<ProjectWorkspaceClient projectId="p9" />);
     expect(await screen.findByRole("button", ASK)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Members" })).toBeNull();
   });
@@ -116,7 +117,7 @@ describe("access requests panel", () => {
     ["Decline", "decline"],
   ])("%s sends the version it was shown and reloads", async (name, decision) => {
     const onApproved = vi.fn();
-    render(<AccessRequestsPanel onApproved={onApproved} />);
+    renderWithTooltips(<AccessRequestsPanel onApproved={onApproved} />);
     expect(await screen.findByText("Launch film")).toBeTruthy();
     expect(screen.getByText("Priya")).toBeTruthy();
     expect(screen.getByText("Cutting the teaser")).toBeTruthy();
@@ -130,7 +131,7 @@ describe("access requests panel", () => {
 
   it("says when the person changed and shows the latest", async () => {
     mocks.decideProjectAccessRequest.mockRejectedValue(new ApiClientError(409, "MEMBER_CHANGED", "raw"));
-    render(<AccessRequestsPanel />);
+    renderWithTooltips(<AccessRequestsPanel />);
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
     await waitFor(() =>
       expect(mocks.push).toHaveBeenCalledWith({ message: "This person's membership changed. Showing the latest.", tone: "urgent" }),
@@ -140,7 +141,7 @@ describe("access requests panel", () => {
 
   it("is absent when nothing is waiting", async () => {
     mocks.listProjectAccessRequests.mockResolvedValue({ requests: [] });
-    const { container } = render(<AccessRequestsPanel />);
+    const { container } = renderWithTooltips(<AccessRequestsPanel />);
     await waitFor(() => expect(mocks.listProjectAccessRequests).toHaveBeenCalled());
     expect(container.textContent).toBe("");
   });

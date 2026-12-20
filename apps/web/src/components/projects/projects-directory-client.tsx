@@ -54,6 +54,8 @@ import {
   type WorkspaceTaskRow,
 } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
+import { useCursorList } from "@/lib/use-cursor-list";
+import { LoadMore } from "@/components/ui/data-table";
 
 const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
   active: "Active",
@@ -69,13 +71,23 @@ function formatDateShort(iso: string | null): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+const projectsOf = (page: { projects: WorkspaceProjectRow[] }) => page.projects;
+
 export function ProjectsDirectoryClient() {
   const [workspace, setWorkspace] = React.useState<WorkspaceCurrentResponse | null>(
     null,
   );
-  const [projects, setProjects] = React.useState<WorkspaceProjectRow[]>([]);
+  const projectList = useCursorList({
+    queryKey: ["projects"],
+    fetchPage: (cursor: string | undefined, signal: AbortSignal) => api.listProjects(undefined, { cursor }, signal),
+    itemsOf: projectsOf,
+  });
+  const { items: projects, reload: reloadProjects } = projectList;
   /** What the server says may be done in this workspace (Invariant 11). */
-  const [workspaceActions, setWorkspaceActions] = React.useState<string[]>([]);
+  const workspaceActions = React.useMemo(() => projectList.first?._perm?.actions ?? [], [projectList.first]);
+  const canViewTeam = workspaceActions.includes("view_team");
+  /** Counts cover what is loaded; the plus says there is more. */
+  const more = projectList.hasMore ? "+" : "";
   const [clients, setClients] = React.useState<WorkspaceClientRow[]>([]);
   const [members, setMembers] = React.useState<WorkspaceMemberRow[]>([]);
   const [statuses, setStatuses] = React.useState<WorkflowStatusRow[]>([]);
@@ -125,29 +137,18 @@ export function ProjectsDirectoryClient() {
   const loadDirectory = React.useCallback(async () => {
     setError(null);
     try {
-      const [ws, projRes, kanbanRes, listRes] = await Promise.all([
+      const [ws, kanbanRes, listRes] = await Promise.all([
         api.getCurrentWorkspace(),
-        api.listProjects(),
         api.getKanbanBoard({}),
         api.listTasks({ limit: 50 }),
+        reloadProjects(),
       ]);
       setWorkspace(ws);
-      setProjects(projRes.projects);
       setBoard(kanbanRes);
       setStatuses(kanbanRes.statuses);
       setListTasks(listRes.tasks);
       setListCursor(listRes.nextCursor);
       setListHasMore(listRes.hasMore);
-      setWorkspaceActions(projRes._perm?.actions ?? []);
-
-      if (projRes._perm?.actions.includes("view_team")) {
-        const [clientRes, membersRes] = await Promise.all([
-          api.listClients(),
-          api.listMembers(),
-        ]);
-        setClients(clientRes.clients);
-        setMembers(membersRes.members);
-      }
     } catch (err) {
       const message =
         errorCopy(err, "Could not load studio projects.");
@@ -155,37 +156,23 @@ export function ProjectsDirectoryClient() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [reloadProjects]);
 
   React.useEffect(() => {
     let active = true;
     Promise.all([
       api.getCurrentWorkspace(),
-      api.listProjects(),
       api.getKanbanBoard({}),
       api.listTasks({ limit: 50 }),
     ])
-      .then(async ([ws, projRes, kanbanRes, listRes]) => {
+      .then(([ws, kanbanRes, listRes]) => {
         if (!active) return;
         setWorkspace(ws);
-        setProjects(projRes.projects);
         setBoard(kanbanRes);
         setStatuses(kanbanRes.statuses);
         setListTasks(listRes.tasks);
         setListCursor(listRes.nextCursor);
         setListHasMore(listRes.hasMore);
-        setWorkspaceActions(projRes._perm?.actions ?? []);
-
-        if (projRes._perm?.actions.includes("view_team")) {
-          const [clientRes, membersRes] = await Promise.all([
-            api.listClients(),
-            api.listMembers(),
-          ]);
-          if (active) {
-            setClients(clientRes.clients);
-            setMembers(membersRes.members);
-          }
-        }
       })
       .catch((err) => {
         if (!active) return;
@@ -200,6 +187,24 @@ export function ProjectsDirectoryClient() {
       active = false;
     };
   }, []);
+
+  React.useEffect(() => {
+    if (!canViewTeam) return;
+    let active = true;
+    Promise.all([api.listClients(), api.listMembers()])
+      .then(([clientRes, membersRes]) => {
+        if (!active) return;
+        setClients(clientRes.clients);
+        setMembers(membersRes.members);
+      })
+      .catch((err) => active && setError(errorCopy(err, "Could not load studio projects.")));
+    return () => {
+      active = false;
+    };
+  }, [canViewTeam]);
+
+  const listError =
+    error ?? (projectList.error ? errorCopy(projectList.error, "Could not load studio projects.") : null);
 
   const canCreateProject = workspaceActions.includes("manage_projects");
   const createOpen = createChoice ?? (wantsNew && canCreateProject);
@@ -461,6 +466,7 @@ export function ProjectsDirectoryClient() {
             <div>
               <span className="block text-xs text-muted-foreground">Projects</span>
               <CountNumeral value={projects.length} className="text-2xl" />
+              {more}
             </div>
             <div>
               <span className="block text-xs text-muted-foreground">Active</span>
@@ -468,6 +474,7 @@ export function ProjectsDirectoryClient() {
                 value={projects.filter((p) => p.status === "active").length}
                 className="text-2xl"
               />
+              {more}
             </div>
           </div>
         </div>
@@ -543,13 +550,13 @@ export function ProjectsDirectoryClient() {
 
         {canCreateProject ? <AccessRequestsPanel onApproved={() => void loadDirectory()} /> : null}
 
-        {loading ? (
+        {loading || (activeTab === "projects" && projectList.loading) ? (
           <div className="py-10">
             <RenderBar label="Loading studio workspace" />
           </div>
-        ) : error ? (
+        ) : listError ? (
           <div className="rounded-md border border-border bg-card p-6 text-sm text-muted-foreground">
-            {error}
+            {listError}
           </div>
         ) : activeTab === "kanban" && board ? (
           <TaskKanbanBoard
@@ -601,7 +608,8 @@ export function ProjectsDirectoryClient() {
                       projects.filter(
                         (p) => p.status === "active" && !p.isAssignedToMe,
                       ).length
-                    }{" "}
+                    }
+                    {more}{" "}
                     open
                   </span>
                 </div>
@@ -698,6 +706,15 @@ export function ProjectsDirectoryClient() {
           </div>
           </div>
         )}
+
+        {activeTab === "projects" && projectList.hasMore ? (
+          <div className="space-y-2">
+            <p className="text-center text-xs text-muted-foreground">
+              Search and filters cover the projects loaded so far.
+            </p>
+            <LoadMore loading={projectList.loadingMore} onClick={projectList.loadMore} />
+          </div>
+        ) : null}
       </div>
 
       <Dialog open={createOpen} onOpenChange={setCreate}>

@@ -48,14 +48,19 @@ import {
   api,
   type ProjectFolderRow,
   type VideoAssetRow,
+  type VideoListParams,
 } from "@/lib/api-client";
 import { DuplicateDialog, type PendingDuplicate } from "@/components/video/duplicate-dialog";
 import { ActionButton } from "@/components/ui/action-button";
+import { LoadMore } from "@/components/ui/data-table";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { VersionStack } from "@/components/ui/version-stack";
 import { errorCopy } from "@/lib/reason-copy";
+import { useCursorList } from "@/lib/use-cursor-list";
 import { REVIEW_STATUS } from "@/lib/review-status";
 import { uploadFile, type DuplicateChoice } from "@/lib/video-upload";
+
+const assetsOf = (page: { assets: VideoAssetRow[] }) => page.assets;
 
 export interface ProjectVideosPanelProps {
   projectId: string;
@@ -69,15 +74,11 @@ function formatSize(bytes: number): string {
 }
 
 export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
-  const [assets, setAssets] = React.useState<VideoAssetRow[]>([]);
-  /** What the server says may be done in this project (Invariant 11). */
-  const [projectActions, setProjectActions] = React.useState<string[]>([]);
   const [folders, setFolders] = React.useState<ProjectFolderRow[]>([]);
   const [activeFolder, setActiveFolder] = React.useState<string>("all");
   const [newFolderName, setNewFolderName] = React.useState("");
   const [creatingFolder, setCreatingFolder] = React.useState(false);
 
-  const [loading, setLoading] = React.useState(true);
   const [uploading, setUploading] = React.useState(false);
   const [uploadProgress, setUploadProgress] = React.useState(0);
   const [uploadQueueStatus, setUploadQueueStatus] = React.useState<{
@@ -110,49 +111,60 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
   /** The "Archived" filter; off, archived videos are left out of every view. */
   const [showArchived, setShowArchived] = React.useState(false);
 
+  /** The server filters and counts; the list here is only what is loaded of it. */
+  const filter: VideoListParams = showArchived
+    ? { archived: "true" }
+    : {
+        archived: "false",
+        ...(activeFolder === "unfiled"
+          ? { unfiled: "true" as const }
+          : activeFolder === "all"
+            ? {}
+            : { folderName: activeFolder }),
+      };
+  const list = useCursorList({
+    queryKey: ["project-videos", projectId, filter],
+    fetchPage: (cursor: string | undefined, signal: AbortSignal) =>
+      api.listProjectVideos(projectId, undefined, { ...filter, cursor }, signal),
+    itemsOf: assetsOf,
+  });
+  const { items: assets, loading, reload } = list;
+  const counts = list.first?.folderCounts;
+  /** What the server says may be done in this project (Invariant 11). */
+  const projectActions = list.first?._perm?.actions ?? [];
+
+  React.useEffect(() => {
+    if (list.error) toast.error(errorCopy(list.error, "Could not load videos."));
+  }, [list.error]);
+
   const canUploadEdit = projectActions.includes("upload");
   const canCreateFolder = projectActions.includes("create_folder");
   const canDeleteFolder = projectActions.includes("delete_folder");
   const canShareFolder = projectActions.includes("share_link_create");
 
-  const loadData = React.useCallback(async () => {
-    try {
-      const [videosRes, foldersRes] = await Promise.all([
-        api.listProjectVideos(projectId),
-        api.listProjectFolders(projectId),
-      ]);
-      setAssets(videosRes.assets);
-      setProjectActions(videosRes._perm?.actions ?? []);
-      setFolders(foldersRes.folders);
-    } catch (err) {
-      toast.error(
-        errorCopy(err, "Could not load videos."),
-      );
-    } finally {
-      setLoading(false);
-    }
+  const loadFolders = React.useCallback(async () => {
+    const { folders: rows } = await api.listProjectFolders(projectId);
+    setFolders(rows);
   }, [projectId]);
 
   React.useEffect(() => {
     let active = true;
-    Promise.all([
-      api.listProjectVideos(projectId),
-      api.listProjectFolders(projectId),
-    ])
-      .then(([videosRes, foldersRes]) => {
-        if (!active) return;
-        setAssets(videosRes.assets);
-        setProjectActions(videosRes._perm?.actions ?? []);
-        setFolders(foldersRes.folders);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    api
+      .listProjectFolders(projectId)
+      .then((res) => active && setFolders(res.folders))
+      .catch(() => undefined);
     return () => {
       active = false;
     };
   }, [projectId]);
+
+  const loadData = React.useCallback(async () => {
+    try {
+      await Promise.all([reload(), loadFolders()]);
+    } catch (err) {
+      toast.error(errorCopy(err, "Could not load videos."));
+    }
+  }, [loadFolders, reload]);
 
   const handleCreateFolder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -432,24 +444,23 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
     }
   };
 
+  /** Every folder a video can be moved to, empty and archived-only ones included. */
   const folderNames = React.useMemo(() => {
     const names = new Set(folders.map((f) => f.name));
+    for (const folder of counts?.folders ?? []) names.add(folder.folderName);
+    // A folder holding only archived videos is not counted, but its rows need it.
     for (const asset of assets) {
       if (asset.folderName) names.add(asset.folderName);
     }
     return Array.from(names).sort();
-  }, [assets, folders]);
+  }, [assets, counts, folders]);
 
-  const liveAssets = React.useMemo(() => assets.filter((a) => !a.isArchived), [assets]);
-  const archivedCount = assets.length - liveAssets.length;
-  const filteredAssets = React.useMemo(() => {
-    if (showArchived) return assets.filter((a) => a.isArchived);
-    if (activeFolder === "all") return liveAssets;
-    if (activeFolder === "unfiled") {
-      return liveAssets.filter((a) => !a.folderName);
-    }
-    return liveAssets.filter((a) => a.folderName === activeFolder);
-  }, [activeFolder, assets, liveAssets, showArchived]);
+  /** Folders without a filter button, so deleting them is offered apart. Unknown until counted. */
+  const emptyFolders = counts
+    ? folders.filter((folder) => !counts.folders.some((f) => f.folderName === folder.name))
+    : [];
+
+  const archivedCount = counts?.archived ?? 0;
 
   return (
     <div className="space-y-5">
@@ -467,11 +478,11 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
             className="gap-1.5"
           >
             All cuts
-            <CountNumeral value={liveAssets.length} className="text-xs" />
+            <CountNumeral value={counts?.all ?? 0} className="text-xs" />
           </Button>
-          {folderNames.map((name) => {
+          {/* Only folders with live videos, which is what a folder button opens. */}
+          {(counts?.folders ?? []).map(({ folderName: name, count }) => {
             const folderRow = folders.find((f) => f.name === name);
-            const count = liveAssets.filter((a) => a.folderName === name).length;
             return (
               <div key={name} className="inline-flex items-center">
                 <Button
@@ -517,10 +528,30 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
               <CountNumeral value={archivedCount} className="text-xs" />
             </Button>
           ) : null}
+          {canDeleteFolder && emptyFolders.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span>No live videos:</span>
+              {emptyFolders.map((folder) => (
+                <span key={folder.id} className="inline-flex items-center">
+                  {folder.name}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleDeleteFolder(folder);
+                    }}
+                    aria-label={`Delete folder ${folder.name}`}
+                    className="ml-0.5 inline-flex size-6 items-center justify-center rounded text-muted-foreground hover:text-destructive"
+                  >
+                    <Trash2Icon className="size-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {!showArchived && filteredAssets.some((a) => a.versions[0]?._perm?.actions.includes("download")) ? (
+          {!showArchived && assets.some((a) => a.versions[0]?._perm?.actions.includes("download")) ? (
             <Button
               type="button"
               size="sm"
@@ -672,7 +703,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
 
       {loading ? (
         <RenderBar label="Loading video cuts" />
-      ) : filteredAssets.length === 0 ? (
+      ) : assets.length === 0 ? (
         <Empty>
           <EmptyHeader>
             <EmptyMedia>
@@ -686,7 +717,7 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
         </Empty>
       ) : (
         <div className="divide-y divide-border rounded-md border border-border bg-card">
-          {filteredAssets.map((asset) => {
+          {assets.map((asset) => {
             const latest = asset.versions[0];
             if (!latest) return null;
             const actions = asset._perm?.actions ?? [];
@@ -900,6 +931,8 @@ export function ProjectVideosPanel({ projectId }: ProjectVideosPanelProps) {
           })}
         </div>
       )}
+
+      {!loading && list.hasMore ? <LoadMore loading={list.loadingMore} onClick={list.loadMore} /> : null}
 
       <Dialog open={shareFolderOpen} onOpenChange={setShareFolderOpen}>
         <DialogContent className="max-w-md">

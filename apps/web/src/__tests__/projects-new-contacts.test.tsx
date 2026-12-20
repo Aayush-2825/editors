@@ -1,8 +1,9 @@
 /** B2c: the new-project dialog offers to give a client's contacts access, off unless ticked. */
 import * as React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectsDirectoryClient } from "@/components/projects/projects-directory-client";
+import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
   getCurrentWorkspace: vi.fn(),
@@ -61,7 +62,7 @@ beforeEach(() => {
 const BOX = { name: /Give this client's contacts access/ };
 
 async function open() {
-  render(<ProjectsDirectoryClient />);
+  renderWithTooltips(<ProjectsDirectoryClient />);
   fireEvent.change(await screen.findByLabelText("Project name"), { target: { value: "Spring" } });
 }
 async function choose(client: string) {
