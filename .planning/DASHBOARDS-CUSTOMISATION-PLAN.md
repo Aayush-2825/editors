@@ -126,7 +126,7 @@ The line is in `STORYBOARDS-PLAN.md` §4. `workflow_statuses` stands **after** `
 |---|---|
 | first seeding of statuses | `workspaces` FOR NO KEY UPDATE, read again, insert |
 | make default, reorder, archive a status | `workspaces` FOR NO KEY UPDATE → `workflow_statuses`, ascending id |
-| archive with replacement | the same → `tasks` of that status in batches of 500, ascending id |
+| archive with replacement | `workspaces` FOR NO KEY UPDATE → `workflow_statuses` (ascending id), mark `archived_at` and commit first; then `tasks` of that status move in separate transactions (batches of 500, ascending id, locking no status) |
 | create a project from a template | `projects` insert → tasks, folders, script, board inserts |
 | task create or transition | `tasks` FOR UPDATE, then its status FOR SHARE, so a status cannot be archived under it |
 | set a field value | the task or project row as today, then the value |
