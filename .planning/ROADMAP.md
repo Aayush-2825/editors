@@ -155,6 +155,8 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
 ## Gate 1 (end of 4.5B)
 Review workflow, task/Kanban, uploads, Inbox, sharing, manual billing, audit — verified by §12. **Chat and Docs are not part of Gate 1** (D15).
 
+- **Client scope:** see `.planning/CLIENT-SCOPE.md` for launch tiers, delivery chunks and deferred sales framing.
+
 ## Separate track — Marketing site
 - **Marketing site** (`/`, `/pricing`, mobile landing): after Gate 1, before public launch; needs its own short design rules; pricing numbers are placeholders and must not ship.
 - `components/marketing` is exempt from the design lint rule until it gets its own rules.
@@ -162,8 +164,11 @@ Review workflow, task/Kanban, uploads, Inbox, sharing, manual billing, audit —
 ## Phase 5 — Chat & Communication
 Read `FUTURE_CHAT_DOCS.md` §Chat then. Builds on Inbox and outbox. TipTap 3 composer (shared pinned versions, ARCHITECTURE §10.1).
 
+## Phase 5.5 subset (launch)
+Comparison viewer (L-Must) and drawings (L-Should; existing drawing data is kept).
+
 ## Phase 5.5 — Review Pro
-Drawings return; existing drawing data is kept. Read `FUTURE_REVIEW_PRO.md` then: frame-accurate stepping validation, comparison viewer, QC with spec snapshots, marker export, watermarks, safe zones, waveform.
+Read `FUTURE_REVIEW_PRO.md` then: frame-accurate stepping validation, QC with spec snapshots, marker export, watermarks, safe zones, waveform.
 
 ## Phase 6 — Docs & Scripts
 Read `FUTURE_CHAT_DOCS.md` §Docs then (BlockNote ≥ 0.39 on pinned TipTap 3). Gate 2 after this phase.
@@ -179,4 +184,4 @@ Stripe/Razorpay webhooks (idempotency per §6.7), metering, **Postgres RLS (defe
 ---
 
 ## Parked until needed (do not build now)
-Comparison viewer, marker export, FFmpeg QC, watermarks, drop-frame/VFR exactness, WebCodecs stepping, task threads, auto-created chat channels, doc skeleton templates, AI features, analytics beyond the existing dashboards, Payouts page redesign (live page stays; wrong data gets fixed), staff mobile screens beyond the four, Home customization (Puck; if revived it must use theme tokens), Team Last Active and 2FA columns until data exists.
+Marker export, FFmpeg QC, watermarks, drop-frame/VFR exactness, WebCodecs stepping, task threads, auto-created chat channels, doc skeleton templates, AI features, analytics beyond the existing dashboards, Payouts page redesign (live page stays; wrong data gets fixed), staff mobile screens beyond the four, Home customization (Puck; if revived it must use theme tokens), Team Last Active and 2FA columns until data exists, restricted folders, custom metadata engine, Play Queue and autoplay, DRM and forensic watermarking, SSO, S3 Storage Connect, Upload Links, voice and huddles.
