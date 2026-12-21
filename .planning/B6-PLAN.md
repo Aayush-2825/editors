@@ -136,6 +136,7 @@ B6 adds one insertion to ARCHITECTURE §6.6, between assignments and deliverable
 | request a code, verify a code | `share_links` FOR SHARE → `guest_sessions` FOR UPDATE |
 | guest decide | `share_links` FOR SHARE, re-check status, expiry and `can_approve` → `guest_sessions` FOR SHARE, re-check `verified_at`, `revoked_at` → then today's chain |
 | revoke a link | `share_links` FOR UPDATE → its `guest_sessions` (ascending id) |
+| delete a link | `share_links` FOR UPDATE → its `guest_sessions` (ascending id) |
 | send to client | seat users' members → grants → users → project (FOR SHARE, as `request` today) → the reusable link, if any, FOR UPDATE → `deliverables` → open `review_requests` → `versions` → `tasks`. A **new** link row is inserted after the deliverable is locked: inserting it earlier takes a key-share lock on the deliverable that two senders could not both upgrade |
 | deliver | `deliverables` → `versions` → `tasks` |
 | change audience | `versions` FOR SHARE → the `comments` row and its replies, ascending id |

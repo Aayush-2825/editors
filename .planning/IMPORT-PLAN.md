@@ -128,13 +128,13 @@ Nothing new. Each imported object is one short transaction that calls the normal
 
 | Step | Locks, in order |
 |---|---|
-| start a job | `workspaces` FOR NO KEY UPDATE (quota, like `reserveUpload`) → insert reservation → `import_jobs` |
+| start a job | `workspaces` FOR NO KEY UPDATE (quota, like `reserveUpload`) → insert reservation, commit; then `import_jobs` FOR UPDATE in a separate transaction (release the reservation on failure) |
 | claim an item | `import_items` FOR UPDATE SKIP LOCKED, alone, then commit |
 | finish a file | the upload command's own locks (`projects` FOR SHARE → `deliverables` → `versions` insert); the item row is updated afterwards in a separate transaction |
 | write a comment thread | `versions` FOR SHARE → insert; the item row afterwards in a separate transaction |
 | cancel | `import_jobs` FOR UPDATE; running copies notice at their next check |
 
-Import tables are outside the §6.6 order: no transaction holds an import row and a business row together. The item is claimed and committed, then the normal command runs in its own transaction, then the item is updated in a third.
+Import tables are outside the §6.6 order: no transaction holds an import row and a business row together. Start a job keeps quota reservation and the `import_jobs` update in separate short transactions (releasing the reservation on failure). For each item, the item is claimed and committed, then the normal command runs in its own transaction, then the item is updated in a third.
 
 | Race | Must hold |
 |---|---|

@@ -183,5 +183,16 @@ Stripe/Razorpay webhooks (idempotency per §6.7), metering, **Postgres RLS (defe
 
 ---
 
+## Deferred items
+
+- **#75:** trim or reject a blank name in `mentionsPerson`; add a reply (`threadParentId`) mention-denial test and a constant query-count test; re-check `canAccessWorkspaceChat` on DM peer notifications (goes to CH2).
+- **#76:** the two lock-wait polling loops (`billing-grace.integration.test.ts`, worker `grace.integration.test.ts`) must throw on timeout; overdue plan invoices still inside grace send no owner reminders: decide in B7b.
+- **#77:** eviction rechecks run only on access-change events, so an event in the window between `authorizeScript` and connection registration waits for the next access change or a reconnect: add a periodic recheck in SV2; `connection.readOnly` is not cleared on promotion until reconnect (fail-closed).
+- **#73:** `CLIENT_VISIBILITY_REQUIRED` web copy goes to B3b; `toggleVersion` does not check `deliverables.isArchived` (B6h decides).
+- **RG1:** verify reconcile takes tasks in ascending id when several deliverables belong to different tasks (add a deadlock test).
+- **#72:** none.
+
+---
+
 ## Parked until needed (do not build now)
 Marker export, FFmpeg QC, watermarks, drop-frame/VFR exactness, WebCodecs stepping, task threads, auto-created chat channels, doc skeleton templates, AI features, analytics beyond the existing dashboards, Payouts page redesign (live page stays; wrong data gets fixed), staff mobile screens beyond the four, Home customization (Puck; if revived it must use theme tokens), Team Last Active and 2FA columns until data exists, restricted folders, custom metadata engine, Play Queue and autoplay, DRM and forensic watermarking, SSO, S3 Storage Connect, Upload Links, voice and huddles.
