@@ -25,6 +25,8 @@ export interface ExternalRefs {
   readonly versionIds: readonly string[];
   /** Also load the comments of these versions. */
   readonly withComments?: boolean;
+  /** One page of comments, in this order; their replies are counted wherever they are. */
+  readonly commentIds?: readonly string[];
 }
 
 const present = <T>(value: T | null): value is T => value !== null;
@@ -51,6 +53,7 @@ export async function externalMedia(
     deliverableIds: refs.deliverableIds,
     versionIds: refs.versionIds,
     ...(refs.withComments ? { commentVersionIds: refs.versionIds } : {}),
+    ...(refs.commentIds ? { commentIds: refs.commentIds } : {}),
   } satisfies PolicyRefs;
   const [policy, data] = await Promise.all([authz.load(page), loadViewData(authz.repo, page)]);
   const view = actor.kind === "client" ? toClientView : toGuestView;
@@ -69,10 +72,13 @@ export async function externalMedia(
     );
   }
 
-  const comments = [...data.comments.values()]
-    .sort((a, b) => (a.frame ?? 0) - (b.frame ?? 0) || a.createdAt.getTime() - b.createdAt.getTime())
-    .map((row) => view.comment(policy, data, row.id))
-    .filter(present);
+  // A page keeps its own order (the loaded rows include its replies, which are not of the page).
+  const commentIds =
+    refs.commentIds ??
+    [...data.comments.values()]
+      .sort((a, b) => (a.frame ?? 0) - (b.frame ?? 0) || a.createdAt.getTime() - b.createdAt.getTime())
+      .map((row) => row.id);
+  const comments = commentIds.map((id) => view.comment(policy, data, id)).filter(present);
 
   return {
     policy,

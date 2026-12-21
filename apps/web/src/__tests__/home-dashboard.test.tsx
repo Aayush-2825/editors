@@ -49,3 +49,16 @@ describe("Home dashboard", () => {
     },
   );
 });
+
+describe("owner hero with more payout requests than one page", () => {
+  it.each(["paid", "pending"])("page 1 holds only a %s request: 50+, not urgent, to /payouts", async (status) => {
+    mocks.getWorkload.mockResolvedValue(workload);
+    mocks.getDashboardLayout.mockResolvedValue({ layout: { root: {}, content: [] }, isCustom: false });
+    mocks.getPayoutSummary.mockResolvedValue({ editors: [], requests: [{ id: "r", status }], requestsNextCursor: "more" });
+    render(<StudioPuckDashboard role="agency_owner" actorUserId="u" />);
+    expect(await screen.findByText("50+")).toBeDefined();
+    expect(screen.getByText("50+ payouts · 0 overdue · 0 inactive")).toBeDefined();
+    expect(screen.getByText("Open Payouts to check for pending requests.")).toBeDefined();
+    expect(screen.getByRole("link", { name: "Review payouts" }).getAttribute("href")).toBe("/payouts");
+  });
+});

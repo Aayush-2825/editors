@@ -2,7 +2,7 @@ import {
   type AppAuth,
   type SendAuthEmailFn,
 } from "@repo/auth";
-import { actorUserId, toClientView, toPerm } from "@repo/authz";
+import { actorUserId, clientDeliverableCondition, toClientView, toPerm } from "@repo/authz";
 import {
   and,
   count,
@@ -15,6 +15,7 @@ import {
   inArray,
   invitations,
   isNull,
+  keyset,
   or,
   projects,
   users,
@@ -28,6 +29,7 @@ import {
 import {
   createClientSchema,
   defaultEmploymentTypeForRole,
+  pageQuerySchema,
   invitationInputSchema,
   roleUpdateSchema,
 } from "@repo/shared";
@@ -106,10 +108,10 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
       };
     });
 
-    app.get("/api/v1/workspace/portal", async (request) => {
+    app.get("/api/v1/workspace/portal", { schema: { querystring: pageQuerySchema } }, async (request) => {
       const authz = await requireRequestAuthz(deps, request);
       const { repo, actor } = authz;
-      await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "view");
+      const scope = await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "view");
 
       const [workspace] = await repo
         .select({
@@ -124,7 +126,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
 
       // The portal is the client's view; staff have their own pages.
       if (actor.kind !== "client") {
-        return { workspace, client: null, projects: [], deliverables: [], versions: [] };
+        return { workspace, client: null, projects: [], deliverables: [], versions: [], nextCursor: null };
       }
 
       const [client] = await repo
@@ -140,28 +142,40 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         .where(or(eq(projects.clientId, actor.clientId), isNull(projects.clientId)))
         .orderBy(desc(projects.updatedAt));
       const projectIds = candidates.map((p) => p.id);
-      const shared =
-        projectIds.length > 0
-          ? await repo
-              .select({ versionId: versionsTable.id, deliverableId: deliverablesTable.id })
-              .from(versionsTable)
-              .innerJoin(deliverablesTable, eq(versionsTable.deliverableId, deliverablesTable.id))
-              .where(
-                and(
-                  inArray(deliverablesTable.projectId, projectIds),
-                  eq(versionsTable.isClientVisible, true),
-                  isNull(deliverablesTable.deletedAt),
-                  isNull(versionsTable.deletedAt),
-                ),
-              )
-              .orderBy(desc(versionsTable.updatedAt))
-          : [];
+
+      // Projects are whole (B2 Q10); their videos are paged, most recently updated first.
+      const keys = keyset({
+        list: "portal",
+        sortBy: deliverablesTable.updatedAt,
+        id: deliverablesTable.id,
+        direction: "desc",
+        ...request.query,
+      });
+      const rows = await repo
+        .select({ id: deliverablesTable.id, cursorKey: keys.key })
+        .from(deliverablesTable)
+        .where(and(isNull(deliverablesTable.deletedAt), clientDeliverableCondition(scope), keys.after))
+        .orderBy(...keys.orderBy)
+        .limit(keys.fetch);
+      const { items, nextCursor } = keys.page(rows, (row) => row.id);
+      const deliverableIds = items.map((row) => row.id);
+      const shared = await repo
+        .select({ versionId: versionsTable.id })
+        .from(versionsTable)
+        .where(
+          and(
+            inArray(versionsTable.deliverableId, deliverableIds),
+            eq(versionsTable.isClientVisible, true),
+            isNull(versionsTable.deletedAt),
+          ),
+        )
+        .orderBy(desc(versionsTable.updatedAt));
 
       const media = await externalMedia(
         authz,
         {
           projectIds,
-          deliverableIds: [...new Set(shared.map((row) => row.deliverableId))],
+          deliverableIds,
           versionIds: shared.map((row) => row.versionId),
         },
         deps.storage,
@@ -176,15 +190,23 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           .filter((project) => project !== null),
         deliverables: media.deliverables,
         versions: media.versions.filter((v) => current.has(v.id)),
+        nextCursor,
       };
     });
 
-    app.get("/api/v1/workspace/members", async (request) => {
+    app.get("/api/v1/workspace/members", { schema: { querystring: pageQuerySchema } }, async (request) => {
       const authz = await requireRequestAuthz(deps, request);
       const { repo } = authz;
       const workspaceId = repo.workspaceId;
       await authz.authorize({ kind: "workspace", id: workspaceId }, "view_team");
 
+      const keys = keyset({
+        list: "members",
+        sortBy: workspaceMembers.createdAt,
+        id: workspaceMembers.id,
+        direction: "asc",
+        ...request.query,
+      });
       const rows = await repo
         .select({
           id: workspaceMembers.id,
@@ -197,10 +219,14 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           name: users.name,
           email: users.email,
           twoFactorEnabled: users.twoFactorEnabled,
+          cursorKey: keys.key,
         })
         .from(workspaceMembers)
         .innerJoin(users, eq(workspaceMembers.userId, users.id))
-        .where(eq(workspaceMembers.workspaceId, workspaceId));
+        .where(and(eq(workspaceMembers.workspaceId, workspaceId), keys.after))
+        .orderBy(...keys.orderBy)
+        .limit(keys.fetch);
+      const { items, nextCursor } = keys.page(rows, (row) => row.id);
 
       const accessRows = await repo
         .select({
@@ -208,7 +234,12 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           projectId: clientProjectAccess.projectId,
         })
         .from(clientProjectAccess)
-        .where(eq(clientProjectAccess.workspaceId, workspaceId));
+        .where(
+          and(
+            eq(clientProjectAccess.workspaceId, workspaceId),
+            inArray(clientProjectAccess.memberId, items.map((row) => row.id)),
+          ),
+        );
 
       const accessMap = new Map<string, string[]>();
       for (const access of accessRows) {
@@ -218,10 +249,11 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
       }
 
       return {
-        members: rows.map((row) => ({
+        members: items.map((row) => ({
           ...row,
           projectIds: accessMap.get(row.id) ?? [],
         })),
+        nextCursor,
       };
     });
 
@@ -402,19 +434,32 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
       },
     );
 
-    app.get("/api/v1/workspace/invitations", async (request) => {
+    app.get("/api/v1/workspace/invitations", { schema: { querystring: pageQuerySchema } }, async (request) => {
       const authz = await requireRequestAuthz(deps, request);
       const { repo } = authz;
       const ref = { kind: "workspace", id: repo.workspaceId } as const;
       const policy = await authz.authorize(ref, "view_team");
 
+      const keys = keyset({
+        list: "invitations",
+        sortBy: invitations.createdAt,
+        id: invitations.id,
+        direction: "desc",
+        ...request.query,
+      });
       const rows = await repo
-        .select()
+        .select({ invitation: invitations, cursorKey: keys.key })
         .from(invitations)
-        .where(eq(invitations.workspaceId, repo.workspaceId))
-        .orderBy(desc(invitations.createdAt));
+        .where(and(eq(invitations.workspaceId, repo.workspaceId), keys.after))
+        .orderBy(...keys.orderBy)
+        .limit(keys.fetch);
+      const { items, nextCursor } = keys.page(rows, (row) => row.invitation.id);
 
-      return { invitations: rows, _perm: toPerm(authz.allowedActions(policy, ref)) };
+      return {
+        invitations: items.map((row) => row.invitation),
+        nextCursor,
+        _perm: toPerm(authz.allowedActions(policy, ref)),
+      };
     });
 
     app.delete(
@@ -750,25 +795,43 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
       },
     );
 
-    app.get("/api/v1/workspace/clients", async (request) => {
+    app.get("/api/v1/workspace/clients", { schema: { querystring: pageQuerySchema } }, async (request) => {
       const authz = await requireRequestAuthz(deps, request);
       const { repo } = authz;
       const workspaceId = repo.workspaceId;
       await authz.authorize({ kind: "workspace", id: workspaceId }, "view_team");
 
+      const keys = keyset({
+        list: "clients",
+        sortBy: clients.createdAt,
+        id: clients.id,
+        direction: "desc",
+        ...request.query,
+      });
       const rows = await repo
-        .select()
+        .select({ client: clients, cursorKey: keys.key })
         .from(clients)
-        .where(eq(clients.workspaceId, workspaceId))
-        .orderBy(desc(clients.createdAt));
+        .where(and(eq(clients.workspaceId, workspaceId), keys.after))
+        .orderBy(...keys.orderBy)
+        .limit(keys.fetch);
+      const { items, nextCursor } = keys.page(rows, (row) => row.client.id);
       const contacts = await repo
         .select({ clientId: workspaceMembers.clientId, total: count() })
         .from(workspaceMembers)
-        .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.role, "client_reviewer")))
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, workspaceId),
+            eq(workspaceMembers.role, "client_reviewer"),
+            inArray(workspaceMembers.clientId, items.map((row) => row.client.id)),
+          ),
+        )
         .groupBy(workspaceMembers.clientId);
       const contactCounts = new Map(contacts.map((row) => [row.clientId, row.total]));
 
-      return { clients: rows.map((row) => ({ ...row, contactCount: contactCounts.get(row.id) ?? 0 })) };
+      return {
+        clients: items.map(({ client }) => ({ ...client, contactCount: contactCounts.get(client.id) ?? 0 })),
+        nextCursor,
+      };
     });
 
     app.post(

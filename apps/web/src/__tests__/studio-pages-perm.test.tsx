@@ -5,11 +5,13 @@ import { render, screen } from "@testing-library/react";
 import BillingPage from "@/app/billing/page";
 import { PayoutsWorkspaceClient } from "@/components/payouts/payouts-workspace-client";
 import { NotificationSettingsClient } from "@/components/settings/notification-settings-client";
+import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
   getCurrentWorkspace: vi.fn(),
   getPayoutSummary: vi.fn(),
   getWorkspaceBilling: vi.fn(),
+  listBillingInvoices: vi.fn(),
   getMe: vi.fn(),
   getNotificationPreferences: vi.fn(),
 }));
@@ -59,7 +61,7 @@ function payouts(page: Perm, row: Perm, status = "pending") {
     ],
     _perm: page,
   });
-  render(<PayoutsWorkspaceClient />);
+  renderWithTooltips(<PayoutsWorkspaceClient />);
   return screen.findByText(/Priya/);
 }
 
@@ -96,6 +98,7 @@ describe("billing page", () => {
   beforeEach(() => vi.clearAllMocks());
 
   const billing = (actions: string[]) => {
+    mocks.listBillingInvoices.mockResolvedValue({ invoices: [], nextCursor: null });
     mocks.getWorkspaceBilling.mockResolvedValue({
       planConfig: { tierName: "standard", storageQuotaBytes: 1e9, burstPercent: 10, overageEnabled: false, storagePricePerGbCents: 10 },
       workspaceStatus: "active",
@@ -106,7 +109,7 @@ describe("billing page", () => {
       invoices: [],
       _perm: { actions },
     });
-    render(<BillingPage />);
+    renderWithTooltips(<BillingPage />);
     return screen.findByText(/Invoices/);
   };
 

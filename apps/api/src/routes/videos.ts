@@ -39,6 +39,7 @@ import {
   setPayableEditorSchema,
   updateVideoVisibilitySchema,
   videoListQuerySchema,
+  commentPageQuerySchema,
   type FolderCounts,
 } from "@repo/shared";
 import {
@@ -457,7 +458,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const authz = await requireRequestAuthz(deps, request);
         const { repo, actor } = authz;
         const ref = { kind: "version", id: request.params.versionId } as const;
-        const policy = await authz.load({ versionIds: [ref.id], commentVersionIds: [ref.id] });
+        const policy = await authz.load({ versionIds: [ref.id] });
         authz.assert(policy, ref, "view");
         const row = await versionRow(repo, ref.id);
 
@@ -474,7 +475,6 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             {
               deliverableIds: [row.asset.id],
               versionIds: allVersions.map((v) => v.id),
-              withComments: true,
             },
             deps.storage,
           );
@@ -482,7 +482,6 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             deliverable: media.deliverables[0]!,
             version: media.versions.find((v) => v.id === ref.id)!,
             versions: media.versions,
-            comments: media.comments.filter((comment) => comment.versionId === ref.id),
           };
         }
 
@@ -500,15 +499,6 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           uploadedBy: uploaders.get(v.id) ?? null,
         });
 
-        const commentRows = await repo
-          .select({ comment: comments, authorName: users.name, guestName: guestIdentities.displayName })
-          .from(comments)
-          .leftJoin(users, eq(comments.authorUserId, users.id))
-          // Joined, so a guest note costs no extra query.
-          .leftJoin(guestIdentities, eq(guestIdentities.id, comments.guestIdentityId))
-          .where(and(eq(comments.versionId, row.version.id), isNull(comments.deletedAt)))
-          .orderBy(asc(comments.frame), asc(comments.createdAt));
-
         const annotations = await repo
           .select()
           .from(videoAnnotations)
@@ -523,7 +513,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
               )
             : null;
 
-        const perm = (kind: "version" | "deliverable" | "comment" | "review_request", id: string, rowVersion?: number) =>
+        const perm = (kind: "version" | "deliverable" | "review_request", id: string, rowVersion?: number) =>
           toPerm(authz.allowedActions(policy, { kind, id }), rowVersion);
 
         const open = await reviews.loadOpenRequestView(repo, row.version.id);
@@ -545,16 +535,72 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           },
           versions: allVersions.map(staffVersion),
           posterUrl,
-          comments: commentRows.map(({ comment, authorName, guestName }) => {
-            return {
+          annotations,
+          openRequest,
+        };
+      },
+    );
+
+    // The comments of one version, oldest first; the player reads every page and places them by frame.
+    app.get(
+      "/api/v1/workspace/videos/versions/:versionId/comments",
+      {
+        schema: {
+          params: z.object({ versionId: z.string().min(1) }),
+          querystring: commentPageQuerySchema,
+        },
+      },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo, actor } = authz;
+        const ref = { kind: "version", id: request.params.versionId } as const;
+        await authz.authorize(ref, "view");
+
+        const keys = keyset({
+          list: "comments",
+          filters: { versionId: ref.id },
+          sortBy: comments.createdAt,
+          id: comments.id,
+          direction: "asc",
+          ...request.query,
+        });
+        const rows = await repo
+          .select({ comment: comments, authorName: users.name, guestName: guestIdentities.displayName, cursorKey: keys.key })
+          .from(comments)
+          .leftJoin(users, eq(comments.authorUserId, users.id))
+          // Joined, so a guest note costs no extra query.
+          .leftJoin(guestIdentities, eq(guestIdentities.id, comments.guestIdentityId))
+          .where(
+            and(
+              eq(comments.versionId, ref.id),
+              // Clients read client notes only (a deleted one stays, emptied); staff see no deleted ones.
+              actor.kind === "client" ? eq(comments.audience, "client") : isNull(comments.deletedAt),
+              keys.after,
+            ),
+          )
+          .orderBy(...keys.orderBy)
+          .limit(keys.fetch);
+        const { items, nextCursor } = keys.page(rows, (row) => row.comment.id);
+        const commentIds = items.map((row) => row.comment.id);
+
+        if (actor.kind === "client") {
+          const media = await externalMedia(authz, { deliverableIds: [], versionIds: [], commentIds });
+          return { comments: media.comments, nextCursor };
+        }
+
+        const row = await versionRow(repo, ref.id);
+        const policy = await authz.load({ commentIds });
+        const may = (id: string) => authorize(policy, { kind: "comment", id }, "view").allow;
+        return {
+          comments: items
+            .filter(({ comment }) => may(comment.id))
+            .map(({ comment, authorName, guestName }) => ({
               ...toCommentWire(comment, row.version, guestName),
               authorName,
               authorDisplayName: authorName ?? guestName ?? "Reviewer",
-              _perm: perm("comment", comment.id),
-            };
-          }),
-          annotations,
-          openRequest,
+              _perm: toPerm(authz.allowedActions(policy, { kind: "comment", id: comment.id })),
+            })),
+          nextCursor,
         };
       },
     );

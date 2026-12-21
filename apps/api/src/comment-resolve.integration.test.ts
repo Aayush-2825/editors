@@ -263,8 +263,8 @@ describe("query counts", () => {
     const small = await crowded(1);
     const large = await crowded(50);
     for (const who of ["pm", "client"] as const) {
-      const one = await cost(who, "GET", `/videos/versions/${small.versionId}`);
-      const many = await cost(who, "GET", `/videos/versions/${large.versionId}`);
+      const one = await cost(who, "GET", `/videos/versions/${small.versionId}/comments`);
+      const many = await cost(who, "GET", `/videos/versions/${large.versionId}/comments`);
       expect([one.body.comments.length, many.body.comments.length]).toEqual([1, 50]);
       expect(one.count).toBeGreaterThan(0);
       expect(many.count, who).toBe(one.count);

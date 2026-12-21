@@ -237,12 +237,14 @@ describe("client responses", () => {
   it("version page", async () => {
     const response = await asClient("GET", "/videos/versions/version-a");
     expectClean(response);
-    expect(response.body).toContain("Aurora note");
     expect(response.json()).not.toHaveProperty("asset");
+    const notes = await asClient("GET", "/videos/versions/version-a/comments");
+    expectClean(notes);
+    expect(notes.body).toContain("Aurora note");
   });
 
   it("counts client replies only", async () => {
-    const response = await asClient("GET", "/videos/versions/version-a");
+    const response = await asClient("GET", "/videos/versions/version-a/comments");
     expectClean(response);
     const seen = (response.json() as { comments: { id: string; replyCount: number }[] }).comments;
     expect(seen.find((c) => c.id === "comment-a-client")!.replyCount).toBe(1);
@@ -299,7 +301,7 @@ describe("client responses", () => {
       expectClean(response);
       expect(response.json(), verb).toMatchObject({ comment: { id, replyCount: 1 } });
     }
-    const page = await asClient("GET", "/videos/versions/version-a");
+    const page = await asClient("GET", "/videos/versions/version-a/comments");
     expectClean(page);
     const shown = (page.json() as { comments: { id: string; replyCount: number }[] }).comments;
     expect(shown.find((c) => c.id === id)!.replyCount).toBe(1);

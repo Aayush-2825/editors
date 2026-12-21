@@ -16,10 +16,12 @@ import {
   api,
   ApiClientError,
   getApiBaseUrl,
+  type ClientCommentRow,
   type ClientVideoDetailResponse,
   type WorkspacePortalResponse,
 } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
+import { fetchAllComments } from "@/lib/use-cursor-list";
 
 export default function PortalVideoReviewPage() {
   const params = useParams<{ versionId: string }>();
@@ -31,22 +33,29 @@ export default function PortalVideoReviewPage() {
   );
   const [detail, setDetail] =
     React.useState<ClientVideoDetailResponse | null>(null);
+  const [comments, setComments] = React.useState<ClientCommentRow[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<unknown>(null);
   const [attempt, setAttempt] = React.useState(0);
 
   const refreshDetail = React.useCallback(async () => {
-    const res = await api.getVideoVersionDetail(versionId);
+    const [res, notes] = await Promise.all([
+      api.getVideoVersionDetail(versionId),
+      fetchAllComments<ClientCommentRow>(versionId),
+    ]);
     if ("deliverable" in res) setDetail(res);
+    setComments(notes);
   }, [versionId]);
 
   React.useEffect(() => {
     let active = true;
     Promise.all([
-      api.getPortalContext(),
+      // Only the workspace name is shown, so ask for no more than one video.
+      api.getPortalContext(undefined, { limit: 1 }),
       api.getVideoVersionDetail(versionId),
+      fetchAllComments<ClientCommentRow>(versionId),
     ])
-      .then(([portalData, detailData]) => {
+      .then(([portalData, detailData, notes]) => {
         if (!active) return;
         // Staff who followed a portal link get the studio view instead.
         if (!("deliverable" in detailData)) {
@@ -57,6 +66,7 @@ export default function PortalVideoReviewPage() {
         }
         setPortal(portalData);
         setDetail(detailData);
+        setComments(notes);
       })
       .catch((err) => {
         if (!active) return;
@@ -118,7 +128,7 @@ export default function PortalVideoReviewPage() {
               viewer="external"
               canChooseAudience={false}
               {...commentAccess(detail.version._perm)}
-              notes={externalNotes(detail.comments)}
+              notes={externalNotes(comments)}
               onPost={async (draft) => {
                 await api.createVideoComment(detail.version.id, draft);
                 await refreshDetail();

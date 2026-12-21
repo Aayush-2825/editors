@@ -44,7 +44,7 @@ import {
 } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
 import { errorCopy } from "@/lib/reason-copy";
-import { fetchAllProjects, PROJECTS_CUT } from "@/lib/use-cursor-list";
+import { fetchAllMembers, fetchAllProjects, MEMBERS_CUT, PROJECTS_CUT } from "@/lib/use-cursor-list";
 
 type ChatChannel = Awaited<ReturnType<typeof api.listChannels>>["channels"][number];
 type ChatMessage = Awaited<
@@ -68,6 +68,7 @@ export default function ChatPage() {
   const [current, setCurrent] = React.useState<WorkspaceCurrentResponse | null>(null);
   const [channels, setChannels] = React.useState<ChatChannel[]>([]);
   const [members, setMembers] = React.useState<WorkspaceMemberRow[]>([]);
+  const [membersCut, setMembersCut] = React.useState(false);
   const [projects, setProjects] = React.useState<WorkspaceProjectRow[]>([]);
   const [projectsCut, setProjectsCut] = React.useState(false);
   const [activeChannelId, setActiveChannelId] = React.useState<string>("");
@@ -162,14 +163,15 @@ export default function ChatPage() {
         const [ws, chRes, memRes, projRes] = await Promise.all([
           api.getCurrentWorkspace(),
           api.listChannels(),
-          api.listMembers().catch(() => ({ members: [] })),
+          fetchAllMembers().catch(() => ({ items: [], truncated: false })),
           fetchAllProjects().catch(() => ({ items: [], truncated: false })),
         ]);
         if (!active) return;
         setCurrent(ws);
         setChannels(chRes.channels);
         setPerm(chRes._perm);
-        setMembers(memRes.members);
+        setMembers(memRes.items);
+        setMembersCut(memRes.truncated);
         setProjects(projRes.items);
         setProjectsCut(projRes.truncated);
         const requestedChannelId =
@@ -766,6 +768,7 @@ export default function ChatPage() {
                 DM
               </Button>
             </div>
+            {membersCut ? <p className="text-xs text-muted-foreground">{MEMBERS_CUT}</p> : null}
           </div>
         </aside>
 

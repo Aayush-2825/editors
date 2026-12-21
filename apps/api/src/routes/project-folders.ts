@@ -8,6 +8,7 @@ import {
   generateId,
   inArray,
   isNull,
+  keyset,
   projectFolders,
   projectMemberAssignments,
   projects,
@@ -21,6 +22,7 @@ import { actorUserId, toPerm } from "@repo/authz";
 import {
   assignProjectMemberSchema,
   createProjectFolderSchema,
+  pageQuerySchema,
   updateProjectClientAccessSchema,
   updateVideoAssetSchema,
 } from "@repo/shared";
@@ -246,6 +248,7 @@ export function createProjectFolderRoutes(
       {
         schema: {
           params: z.object({ projectId: z.string().min(1) }),
+          querystring: pageQuerySchema,
         },
       },
       async (request) => {
@@ -269,7 +272,15 @@ export function createProjectFolderRoutes(
           throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
         }
 
-        const members = await repo
+        const keys = keyset({
+          list: "project-members",
+          filters: { projectId: project.id },
+          sortBy: workspaceMembers.createdAt,
+          id: workspaceMembers.id,
+          direction: "asc",
+          ...request.query,
+        });
+        const rows = await repo
           .select({
             id: workspaceMembers.id,
             userId: workspaceMembers.userId,
@@ -278,11 +289,15 @@ export function createProjectFolderRoutes(
             clientId: workspaceMembers.clientId,
             name: users.name,
             email: users.email,
+            cursorKey: keys.key,
           })
           .from(workspaceMembers)
           .innerJoin(users, eq(workspaceMembers.userId, users.id))
-          .where(eq(workspaceMembers.workspaceId, workspaceId))
-          .orderBy(asc(users.name));
+          .where(and(eq(workspaceMembers.workspaceId, workspaceId), keys.after))
+          .orderBy(...keys.orderBy)
+          .limit(keys.fetch);
+        const { items: members, nextCursor } = keys.page(rows, (row) => row.id);
+        const memberIds = members.map((member) => member.id);
 
         const accessRows = await repo
           .select({ memberId: clientProjectAccess.memberId })
@@ -291,6 +306,7 @@ export function createProjectFolderRoutes(
             and(
               eq(clientProjectAccess.workspaceId, workspaceId),
               eq(clientProjectAccess.projectId, project.id),
+              inArray(clientProjectAccess.memberId, memberIds),
             ),
           );
 
@@ -303,6 +319,7 @@ export function createProjectFolderRoutes(
             and(
               eq(projectMemberAssignments.workspaceId, workspaceId),
               eq(projectMemberAssignments.projectId, project.id),
+              inArray(projectMemberAssignments.memberId, memberIds),
             ),
           );
         // Any row grants the whole project, folder-era ones included.
@@ -315,6 +332,7 @@ export function createProjectFolderRoutes(
               m.role !== "client_reviewer" ? true : accessSet.has(m.id),
             isAssignedToProject: assignedProjectSet.has(m.id),
           })),
+          nextCursor,
         };
       },
     );

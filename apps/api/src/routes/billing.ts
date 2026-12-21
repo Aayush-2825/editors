@@ -9,6 +9,7 @@ import {
   generateId,
   gt,
   inArray,
+  keyset,
   mergePlanConfig,
   not,
   storageUsageSnapshots,
@@ -24,6 +25,7 @@ import {
   BILLING_PROVIDERS,
   billingWebhookSchema,
   computeStorageQuotaState,
+  pageQuerySchema,
   isDerivedPreviewKey,
   planCheckoutSchema,
   purchaseStorageSchema,
@@ -82,9 +84,23 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
       .limit(20);
 
   return async (app) => {
-    app.get("/api/v1/workspace/billing/invoices", async (request) => {
+    app.get("/api/v1/workspace/billing/invoices", { schema: { querystring: pageQuerySchema } }, async (request) => {
       const { repo, workspaceId, _perm } = await billingReader(request);
-      return { invoices: await recentInvoices(repo, workspaceId), _perm };
+      const keys = keyset({
+        list: "invoices",
+        sortBy: workspaceInvoices.createdAt,
+        id: workspaceInvoices.id,
+        direction: "desc",
+        ...request.query,
+      });
+      const rows = await repo
+        .select({ invoice: workspaceInvoices, cursorKey: keys.key })
+        .from(workspaceInvoices)
+        .where(and(eq(workspaceInvoices.workspaceId, workspaceId), keys.after))
+        .orderBy(...keys.orderBy)
+        .limit(keys.fetch);
+      const { items, nextCursor } = keys.page(rows, (row) => row.invoice.id);
+      return { invoices: items.map((row) => row.invoice), nextCursor, _perm };
     });
 
     app.get("/api/v1/workspace/billing", async (request) => {
