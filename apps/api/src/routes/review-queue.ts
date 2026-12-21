@@ -67,6 +67,8 @@ export function createReviewQueueRoutes(deps: ReviewQueueRoutesDeps): FastifyPlu
         const listable = and(
           isNull(deliverables.deletedAt),
           eq(deliverables.isArchived, false),
+          // An archived project leaves every view, count and facet.
+          not(eq(projects.status, "archived")),
           isNull(versions.deletedAt),
           not(eq(versions.processingStatus, "trashed")),
           visibleDeliverableCondition(scope),
@@ -77,6 +79,8 @@ export function createReviewQueueRoutes(deps: ReviewQueueRoutesDeps): FastifyPlu
             : assigneeId === "none"
               ? isNull(tasks.assigneeId)
               : eq(tasks.assigneeId, assigneeId),
+          // Intentional: `clientId` filters the rows of any staff member in the projects they
+          // can see; only the clients facet is manager-only.
           clientId === undefined ? undefined : eq(projects.clientId, clientId),
           reviewer === undefined
             ? undefined
@@ -249,6 +253,8 @@ export function createReviewQueueRoutes(deps: ReviewQueueRoutesDeps): FastifyPlu
                 posterUrl: posterUrls.get(row.versionId) ?? null,
               },
               status: row.status,
+              // Intentional: a version waiting to be sent to the client (ready_for_client) waits on
+              // the team, so "team" there is right.
               waitingOn: open ? (row.requestStage === "client" ? "client" : "team") : waits ? "team" : null,
               waitingSince: since?.toISOString() ?? null,
               dueAt: dueAt?.toISOString() ?? null,

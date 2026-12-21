@@ -50,6 +50,8 @@ const DUES = [
   null,
 ];
 
+const ARCHIVED_PROJECT = "project-z";
+
 const signed: string[] = [];
 const storage = {
   presignGetObject: async (key: string) => {
@@ -186,10 +188,16 @@ const ASSIGNEES: Record<string, (Who | null)[]> = {
 beforeAll(async () => {
   await startReviewsHarnessWith(storage);
   const { db } = handle;
-  await db.insert(clients).values({ id: "client-c", workspaceId: "a", name: "Cedar Co" });
+  await db.insert(clients).values([
+    { id: "client-c", workspaceId: "a", name: "Cedar Co" },
+    { id: "client-z", workspaceId: "a", name: "Zephyr Archive" },
+  ]);
   await db.insert(projects).values([
     { id: "project-c", workspaceId: "a", name: "Cedar film", clientId: "client-c" },
     { id: "project-d", workspaceId: "a", name: "Delta film" },
+    // Archived: its deliverables are in no view, count and facet. Its client and
+    // assignee (owner2) appear nowhere else.
+    { id: ARCHIVED_PROJECT, workspaceId: "a", name: "Zephyr film", clientId: "client-z", status: "archived" },
   ]);
   expect(
     (await as("pm", "PUT", "/projects/project-c/member-assignments", { memberId: "m-writer", assigned: true })).statusCode,
@@ -216,6 +224,7 @@ beforeAll(async () => {
     await item({ project: "project-a", kind: view, trashed: true, assignee: "editor" });
   }
   await item({ project: "project-a", kind: "draft", assignee: "editor" });
+  for (const view of VIEWS) await item({ project: ARCHIVED_PROJECT, kind: view, due: DUES[0], assignee: "owner2" });
   await analyzeTestDatabase();
 }, 180_000);
 afterAll(stopHarness);
@@ -246,7 +255,7 @@ async function expected(who: Who) {
     join projects p on p.id = d.project_id
     left join tasks t on t.id = d.task_id
     left join review_requests rr on rr.version_id = v.id and rr.status = 'open'
-    where d.workspace_id = 'a' and d.deleted_at is null and not d.is_archived`);
+    where d.workspace_id = 'a' and d.deleted_at is null and not d.is_archived and p.status <> 'archived'`);
   const repo = createRepository(handle.db).scoped({ workspaceId: "a" });
   const actor = (await loadActor(repo, { userId: ids[who] }))!;
   const policy = await loadPolicyContext(repo, actor, {
@@ -424,6 +433,25 @@ describe("review queue rows", () => {
 
 describe("review queue facets and leaks", () => {
   const names = (list: { name: string }[]) => list.map((entry) => entry.name);
+
+  it.each(["owner", "pm"] as const)("%s: an archived project's deliverables are in no view, count or facet", async (who) => {
+    const archived = made.filter((row) => row.name.endsWith(`-${ARCHIVED_PROJECT}`));
+    expect(archived).toHaveLength(VIEWS.length);
+    for (const view of VIEWS) {
+      const body = await get(who, `view=${view}&limit=100`);
+      for (const row of archived) expect(body.items.map((r: { deliverableId: string }) => r.deliverableId)).not.toContain(row.id);
+      expect(body.items.map((r: { projectId: string }) => r.projectId)).not.toContain(ARCHIVED_PROJECT);
+      expect(body.counts).toEqual(sizes(await expected(who)));
+      expect(body.facets.clients.map((c: { id: string }) => c.id)).not.toContain("client-z");
+      expect(body.facets.assignees.map((a: { id: string }) => a.id)).not.toContain(ids.owner2);
+    }
+    // Filtering to the archived project's client or assignee finds nothing, and counts nothing.
+    for (const filter of ["&clientId=client-z", `&assigneeId=${ids.owner2}`]) {
+      const body = await get(who, `view=approved&limit=100${filter}`);
+      expect([filter, body.items]).toEqual([filter, []]);
+      expect(body.counts).toEqual({ needs_review: 0, revisions: 0, ready_for_client: 0, approved: 0, delivered: 0 });
+    }
+  });
 
   it("facets name the assignees and clients of what the caller may see", async () => {
     for (const who of CALLERS) {

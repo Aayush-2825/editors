@@ -14,7 +14,7 @@ import { deliverables, projects, reviewRequests, tasks, versions } from "./schem
  */
 export const reviewDueAt: NamedSortKey = {
   name: "review_due",
-  expression: sql`coalesce(${reviewRequests.dueAt}, ${tasks.dueAt}, '9999-12-31T00:00:00Z'::timestamptz)`,
+  expression: sql`coalesce(${reviewRequests.dueAt}, ${tasks.dueAt}, '9999-12-31T23:59:59.999999Z'::timestamptz)`,
 };
 
 /** `count(*)` of the rows that match `condition`. */

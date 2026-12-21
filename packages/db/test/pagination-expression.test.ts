@@ -82,7 +82,7 @@ describe("keyset over a named expression", () => {
       k: "2026-05-01T10:00:00.000501Z",
       s: expect.stringMatching(/^due:review_due:asc:/),
     });
-    expect(decode((await page("asc", 7)).nextCursor!).k).toBe("9999-12-31T00:00:00.000000Z");
+    expect(decode((await page("asc", 7)).nextCursor!).k).toBe("9999-12-31T23:59:59.999999Z");
   });
 
   it("is bound to the expression's name, the direction and the filters", async () => {
