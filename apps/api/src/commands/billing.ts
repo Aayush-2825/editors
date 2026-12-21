@@ -3,7 +3,7 @@
  * they share with the provider webhook.
  */
 import { getBillingProvider } from "@repo/billing";
-import { overdueLockPath } from "@repo/domain";
+import { runGraceCheck as graceCheck } from "@repo/commands";
 import {
   addStorageQuota,
   and,
@@ -100,7 +100,7 @@ export async function createInvoice(repo: ScopedRepository, input: NewInvoice, c
         .select({ id: workspaces.id })
         .from(workspaces)
         .where(eq(workspaces.id, repo.workspaceId))
-        .for("update");
+        .for("no key update");
       const unpaid = await tx
         .select({ id: workspaceInvoices.id })
         .from(workspaceInvoices)
@@ -200,13 +200,8 @@ export async function runGraceCheck(
   audit: AuditSource,
 ) {
   const { workspaceId } = repo;
-  const cutoff = new Date(Date.now() - GRACE_PERIOD_DAYS * 86_400_000);
   // Storage is optional: an unpaid storage invoice is never chased or locks anyone.
   const dunned = and(eq(workspaceInvoices.status, "open"), isNull(workspaceInvoices.storageGb));
-  const overdue = await repo
-    .select({ id: workspaceInvoices.id })
-    .from(workspaceInvoices)
-    .where(and(dunned, lt(workspaceInvoices.dueAt, cutoff)));
   const open = await repo
     .select({ id: workspaceInvoices.id, dueAt: workspaceInvoices.dueAt })
     .from(workspaceInvoices)
@@ -228,28 +223,19 @@ export async function runGraceCheck(
     });
   }
 
-  if (overdue.length > 0) {
-    await repo.transaction(async (tx) => {
-      for (const invoice of overdue) {
-        await tx.update(workspaceInvoices).set({ status: "overdue" }).where(eq(workspaceInvoices.id, invoice.id));
-      }
-      // Stepped lock: active → past_due → read_only, each a versioned, audited system move.
-      await workspaceCommands.runSystemBillingCommands(tx, (row) => overdueLockPath(row.status), {
-        ...audit,
-        action: "workspace.grace_read_only",
-        metadata: { overdueCount: overdue.length },
-      });
-    });
+  // The one grace check, shared with the worker: workspace lock first, overdue invoices included.
+  const result = await graceCheck(repo, audit);
+  if (result.transitionedToReadOnly) {
     await notify(workspaceId, {
       type: "payment_overdue",
       title: "Workspace is now read-only",
-      body: `The grace period of ${GRACE_PERIOD_DAYS} days ended with ${overdue.length} unpaid invoice${overdue.length === 1 ? "" : "s"}. Uploads, edits and comments are paused until the payment is confirmed. Existing files and playback stay available.`,
+      body: `The grace period of ${GRACE_PERIOD_DAYS} days ended with ${result.overdueCount} unpaid invoice${result.overdueCount === 1 ? "" : "s"}. Uploads, edits and comments are paused until the payment is confirmed. Existing files and playback stay available.`,
       linkUrl: "/billing",
-      dedupeKey: `billing-read-only:${overdue.map((i) => i.id).join("-")}`,
+      dedupeKey: `billing-read-only:${result.invoiceIds.join("-")}`,
     });
   }
 
-  return { transitionedToReadOnly: overdue.length > 0, overdueCount: overdue.length };
+  return { transitionedToReadOnly: result.transitionedToReadOnly, overdueCount: result.overdueCount };
 }
 
 export interface PaymentEvent {
@@ -312,7 +298,12 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
       .returning();
     if (!paid) return { outcome: "already_paid" };
     if (paid.storageGb) await addStorageQuota(tx, paid.storageGb * BYTES_PER_GB_DECIMAL);
-    await audit("billing.invoice_paid", { amountCents: paid.amountCents, storageGb: paid.storageGb });
+    // Real money for an order the stale-invoice job voided is honoured (B7 Q3); the one audit row says so.
+    await audit("billing.invoice_paid", {
+      amountCents: paid.amountCents,
+      storageGb: paid.storageGb,
+      ...(invoice.status === "void" ? { paidAfterVoid: true } : {}),
+    });
 
     const cutoff = new Date(Date.now() - GRACE_PERIOD_DAYS * 86_400_000);
     const stillOwed = await tx
