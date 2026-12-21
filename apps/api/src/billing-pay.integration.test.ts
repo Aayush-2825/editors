@@ -5,12 +5,13 @@ import {
   auditLogs,
   DEFAULT_PLAN_CONFIG,
   eq,
+  users,
   workspaceInvoices,
   workspaceMembers,
   workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { app, cookie, handle, startHarness, stopHarness } from "../test/fixtures.js";
+import { app, cookie, handle, signedWebhook, startHarness, stopHarness } from "../test/fixtures.js";
 import { validateApiEnv } from "./env.js";
 
 beforeAll(startHarness, 60_000);
@@ -101,8 +102,48 @@ describe("owner plan payment", () => {
 });
 
 describe("after a failed plan payment", () => {
-  // B7: the grace check reads only `open` invoices, and a failed payment leaves this one `overdue`.
-  it.todo("the grace check locks the past_due workspace once the grace period ends");
+  it("the grace check locks the past_due workspace once the grace period ends", async () => {
+    const platformAdmin = (isPlatformAdmin: boolean) =>
+      handle.db.update(users).set({ isPlatformAdmin }).where(eq(users.email, "maya@starship.test"));
+    await handle.db.insert(workspaceInvoices).values({
+      id: "failed-plan",
+      workspaceId: "a",
+      amountCents: 9900,
+      status: "open",
+      dueAt: new Date(Date.now() - 8 * 86_400_000),
+    });
+    try {
+      // The provider reports the failure: the invoice is `overdue` and the workspace `past_due`, still writable.
+      const failed = await signedWebhook("manual", {
+        eventId: "evt-failed-plan",
+        eventType: "invoice.payment_failed",
+        workspaceId: "a",
+        invoiceId: "failed-plan",
+      });
+      expect(failed.statusCode, failed.body).toBe(200);
+      expect((await invoicesOfA()).find((i) => i.id === "failed-plan")).toMatchObject({ status: "overdue" });
+      expect((await handle.db.select().from(workspaces).where(eq(workspaces.id, "a")))[0]).toMatchObject({
+        status: "past_due",
+      });
+
+      await platformAdmin(true);
+      const grace = await app.inject({
+        method: "POST",
+        url: "/api/v1/platform/workspaces/a/billing/run-grace-check",
+        headers: { cookie },
+      });
+      expect(grace.statusCode, grace.body).toBe(200);
+      expect(grace.json()).toEqual({ transitionedToReadOnly: true, overdueCount: 1 });
+      expect((await handle.db.select().from(workspaces).where(eq(workspaces.id, "a")))[0]).toMatchObject({
+        status: "read_only",
+        lockSource: "overdue",
+      });
+    } finally {
+      await platformAdmin(false);
+      await handle.db.delete(workspaceInvoices).where(eq(workspaceInvoices.id, "failed-plan"));
+      await setWorkspace({ status: "active", lockSource: null });
+    }
+  });
 });
 
 describe("checkout return link", () => {

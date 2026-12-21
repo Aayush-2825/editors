@@ -1,0 +1,383 @@
+# Scripts v2 plan
+
+Planning only. Base: `origin/main` at `a76eb1cd7d2711a23c0a327cfedd5b907eab15be`. The plan PR is `docs/plan-pack-1`.
+
+Scripts v2 ships as separate PRs, each built from the latest `origin/main` (§9):
+
+1. **SV1**: live sync works, and is safe.
+2. **SV2**: version history that cannot lie, lists, server rules.
+3. **SV3**: blocks store ids, never copies.
+4. **SV4**: statuses, templates, ideas board, idea to project.
+5. **RG1**, **RG2** (STORYBOARDS-PLAN), then **SV5**: approval through reviews, comments in the shared table.
+6. **SV6**: scene and shot blocks, links to storyboard frames and tasks.
+7. **SV7**: script share and client review.
+
+Sources: `.planning/CLIENT-SCOPE.md` M5, `FUTURE_CHAT_DOCS.md` (Docs and Scripts), CONTEXT decisions on the four blocks, ARCHITECTURE Invariants 4 and 16. The client has moved scripts ahead of the old Phase 6 (scope §7, C7); ARCHITECTURE D15 and the FUTURE file's "do not build before Gate 1" still hold for the start date.
+
+Everything in the audits below comes from reading the code at the base SHA. Nothing was run.
+
+---
+
+## 1. Current state
+
+### What exists
+
+| File | What it does | Verdict |
+|---|---|---|
+| `apps/api/src/routes/scripts.ts` (639 lines) | List, create, read, patch, delete, versions, restore, comments, approve, convert to project | commands move to `commands/scripts.ts`; contracts change (§5) |
+| `packages/db/src/schema/tables.ts:1465` `scripts` | `visibility`, `approval_status`, `yjs_state` (base64 text), `plain_text`, `allowed_user_ids` jsonb, `converted_project_id` | extended |
+| `:1501` `script_versions` | `version_number` with an index only; `yjs_state`, `plain_text`, `reason` | extended |
+| `:1532` `script_comments` | Flat, per block, team only | moves into `comments` (SV5) |
+| `:1563` `script_approvals` | Decision rows; `version_id` is never written | read-only after SV5 |
+| `apps/realtime/src/index.ts` (390–530) | Hocuspocus on `/yjs`, documents `script:<id>` | broken, see below |
+| `apps/web/src/components/scripts/script-blocknote-editor.tsx` | BlockNote 0.57 with `scriptSection`, `videoEmbed`, `taskReference`, `assetCard` | blocks rewritten in SV3 |
+| `apps/web/src/app/scripts/*` | List, editor page, inspector with Comments and Versions tabs | one scrolling panel |
+| `packages/shared` | Visibility `workspace`, `project`, `restricted`; approval `draft`, `in_review`, `approved` | replaced by the six review statuses plus a production status |
+| `packages/authz` | Workspace actions `write_script`, `comment_script`, `approve_script` | become per-script actions |
+
+### What is missing or wrong
+
+1. **Live sync does not work.** The `/yjs` upgrade handler calls `hocuspocus.handleConnection(ws, request)` and drops what it returns. In Hocuspocus 4 (4.10.0 is installed) that call only creates the connection: the caller must forward each message to `handleMessage` and the close to `handleClose`. No message ever reaches the server, so two editors never see each other. The fix is a few lines; proving it needs a two-client test, which does not exist.
+2. **The connection is not safe once it works.** No `Origin` check; an upgrade to an unknown path is left hanging; a person removed from a project keeps their open document; read-only (a locked workspace) is read only when connecting.
+3. **Two writers for one document.** `PATCH /scripts/:id` accepts `yjsState` from the browser while Hocuspocus stores its own. The last one wins and drops the other's edits.
+4. **Restore does not hold.** It writes the old state to the row; a live document then overwrites it at its next store.
+5. **The editor loads the document twice**: from the API's `yjsState` and from the provider.
+6. **Version numbers race**: `max + 1` without a lock, and no unique constraint. Two saves can both be v4.
+7. **Approval is one click** by a manager, on whatever text is live, without naming a version. An edit after approval leaves "Approved" on text nobody approved.
+8. **Blocks copy text, titles and URLs** (`title`, `status`, `url`, `kind`). This breaks Invariant 16: a pasted block keeps a task's name and a file's address for people who cannot see them.
+9. Visibility is filtered in JavaScript after loading every script. The list has no cursor.
+10. `allowed_user_ids` is JSON without foreign keys: someone removed from the workspace stays on the list.
+11. Convert to project creates tasks from `sectionTitles` **sent by the browser**, and its idempotency key in the web is the time.
+12. Creating, editing, deleting and commenting write no audit rows, and nobody is notified about a script.
+
+---
+
+## 2. Schema
+
+Migrations from `drizzle-kit generate`, next free numbers; composite `ON DELETE SET NULL (column)` as raw SQL, as 0008 does.
+
+### 2.1 SV2
+
+| Table | Change |
+|---|---|
+| `scripts` | version columns (`row_version`, `event_seq`); `yjs_state_bin bytea` beside the base64 text (read new, fall back to old; the old column is dropped in a later migration with an explicit yes); `deleted_at`, `archived_at`; unique `(workspace_id, project_id, id)` |
+| `script_versions` | unique `(script_id, version_number)`; unique `(workspace_id, script_id, id)`; `content jsonb` (the document as blocks, for diffs, export and read-only views); `review_status`, default `draft`; `is_client_visible`, `client_download_enabled`, default false; version columns |
+| `script_members` **new** | `(workspace_id, script_id, user_id)` primary key with composite FKs; replaces `allowed_user_ids` |
+
+Preflight (0 expected for the second; a non-zero first count is repaired by renumbering in creation order, which is not destructive and is listed in the PR):
+
+```sql
+SELECT count(*) FROM (SELECT 1 FROM script_versions GROUP BY script_id, version_number HAVING count(*) > 1) d;
+SELECT count(*) FROM scripts s, jsonb_array_elements_text(s.allowed_user_ids) u
+ WHERE NOT EXISTS (SELECT 1 FROM users WHERE id = u);
+```
+
+### 2.2 SV4
+
+| Table | Change |
+|---|---|
+| `scripts` | `production_status text` `CHECK IN ('idea','drafted','approved','shot','edited')`, default `idea`; `idea_position text`; `target_platform`, `hook` (short text fields for the ideas board) |
+| `script_templates` **new** | `id`, `workspace_id`, `name`, `description`, `content jsonb`, `is_default`, `created_by_id`, version columns; unique `(workspace_id, lower(name))`; seeded with Hook, Body, CTA |
+
+`approved` in `production_status` is written by the review outcome only (§5.4).
+
+### 2.3 SV5 (with RG2)
+
+- `review_requests` and `comments` take the script columns described once in `STORYBOARDS-PLAN.md` §2.1 and §2.3 (the generalised `comments` base, CMT1, lands earlier and independently).
+- `script_comments` rows move to `comments` (audience `internal`, block id kept, script version null) in the same migration. The old table stays, unwritten, until a later migration with an explicit yes. Counts per script before and after must match, or the migration stops.
+- `script_approvals` stays as history and gets no new rows. `scripts.approval_status` is kept in step by the mirror until its readers are gone.
+
+### 2.4 SV6 and SV7
+
+- SV6: `script_block_tasks` **new**: `(script_id, block_id, task_id)` unique, composite FKs, cascade. Storyboard frames hold their own link (`storyboard_frames.script_block_id`).
+- SV7: `share_links.script_id`, scope type `script`, changed scope `CHECK`.
+
+**New schema objects, complete list:** tables `script_members`, `script_templates`, `script_block_tasks`; on `scripts`: `row_version`, `event_seq`, `yjs_state_bin`, `deleted_at`, `archived_at`, `production_status`, `idea_position`, `target_platform`, `hook`, one unique; on `script_versions`: `content`, `review_status`, `is_client_visible`, `client_download_enabled`, `row_version`, `event_seq`, two uniques; `share_links.script_id` with its FK and changed `CHECK`s; and the RG2 objects listed in STORYBOARDS-PLAN.
+
+---
+
+## 3. Authz
+
+### New kinds and actions
+
+| Kind | Actions |
+|---|---|
+| `script` | `view`, `update`, `publish_version`, `comment_internal`, `convert`, `manage_access`, `export`, `share_link_create`, `archive`, `unarchive`, `delete` |
+| `script_version` | the same list as `storyboard_version` in STORYBOARDS-PLAN §3 |
+| `workspace` | `create_script`, `manage_templates` |
+
+**New action names: `create_script`, `convert`, `manage_templates`**, plus `publish_version` and `export`, shared with boards; whichever plan ships first adds them (SV2 and SV7 here). `write_script`, `comment_script` and `approve_script` disappear when their last caller does.
+
+| Action | Owner / PM | Editor | Scriptwriter | Client | Guest |
+|---|---|---|---|---|---|
+| `view` | every script | per visibility | per visibility | never the draft | never the draft |
+| `create_script` | yes | no | yes | no | no |
+| `update`, `publish_version` | yes | no | scripts they may view | no | no |
+| `comment_internal` | yes | yes | yes | no | no |
+| `convert` | yes | no | no (Q6) | no | no |
+| `request_review_internal` | yes | no | own published version | no | no |
+| `approve`, `request_changes` | seated, not the publisher | never | never | seated, client stage, visible version | as STORYBOARDS-PLAN |
+| `manage_access` | yes | no | the creator | no | no |
+| `delete` | yes | no | the creator, without review history | no | no |
+| `manage_templates` | yes | no | no | no | no |
+
+### Who may view a script (staff)
+
+| `visibility` | Seen by |
+|---|---|
+| `workspace` | every staff member |
+| `project` | owners, PMs, the creator, and staff with a project assignment. A task alone does not open it |
+| `restricted` | owners, PMs, the creator, and `script_members` |
+
+The rule lives in SQL (`scriptViewCondition`), used by the list, every read, the Hocuspocus connection and search.
+
+### Audience rules
+
+- Clients and guests see a **published, client-visible version** as a read-only document, with client-audience comments. Never the live draft, its name if the published title differs, ideas, team comments, other versions, production status, or who is editing.
+- In an external version, reference blocks (task, asset, video) appear only when the viewer may open the target; else the block is **removed from the response**, not shown as "restricted".
+- Presence (names, cursors) is visible to people with the document open, so staff only.
+- Staff who cannot see a referenced object get `{ available: false }` for it: no title, no status, no type.
+- Titles and headings of a converted script become task titles; project staff can then read those words. The convert dialog says so.
+
+### Matrix rows
+
+The two tables above for each role and visibility, with the pairs: publisher decides (403), editor requests review (403), scriptwriter on a restricted script they are not on (404), client on a draft (404), client on a hidden version (404). All routes tenant class, with tenant-fuzz entries; `/yjs` gets its own inventory line.
+
+---
+
+## 4. Lock order
+
+`scripts` sits before `storyboards` and `deliverables`, `script_versions` after `review_requests` (STORYBOARDS-PLAN §4 has the whole line).
+
+| Route | Locks, in order |
+|---|---|
+| publish a version | `scripts` FOR UPDATE → open requests of its versions → `script_versions` |
+| restore | `scripts` FOR UPDATE → insert a version of the current text; then the live document is replaced (§5.2) |
+| request, decide, cancel, amend | the shared chain |
+| convert | `projects` (insert, or FOR SHARE of an existing one) → `scripts` FOR UPDATE → insert tasks. Today it locks the script and then inserts the project; a new project row cannot be waited for, so this stays safe, but an existing project is locked first |
+| Hocuspocus store | `scripts` row only, one UPDATE, no other lock |
+| link a block to a task | `scripts` FOR SHARE → `tasks` FOR SHARE → insert |
+
+### Race tests
+
+| Race | Must hold |
+|---|---|
+| two publishes | v4 and v5; never two v4 |
+| publish × a live edit | the version holds one consistent document state |
+| restore × live edits by another person | everyone converges on the restored text plus later edits; a refresh shows the same |
+| removed from the project × typing | the connection closes within 5 seconds, and nothing typed after that is stored |
+| workspace locked × typing | the same, and reopening is read-only |
+| two converts | one project; the second answers the first one's project |
+| decide × publish | as for boards |
+
+---
+
+## 5. API contracts
+
+### 5.1 Live sync (SV1)
+
+- The upgrade handler keeps the returned connection, forwards messages and closes, and answers unknown paths and foreign origins by ending the socket with 400 or 403. The allowed origins are the ones the API already uses.
+- `onAuthenticate` runs the same `authorize` as the API: `view` to open, `update` to write, otherwise read-only. Document names are parsed by a closed schema: `script:<uuid>`.
+- **Eviction**: the existing membership and permission signal (§5.8), and B7's `workspace.status_changed`, make the server re-check each open connection of that user or workspace, and close or downgrade it.
+- Limits: 2 MB per document, 1 MB per message, 50 connections per document. Beyond them the socket closes with a reason the editor can show.
+- The store is debounced (2 s, 10 s at most) and writes state and `plain_text` together. If the write fails, the document stays in memory and is tried again; the editor shows "Not saved".
+- `PATCH /scripts/:id` stops accepting `yjsState` and `plainText` (422). `GET` stops sending `yjsState`; the provider is the only source.
+- **Several realtime processes** would each hold their own copy. Until the Redis extension is added, one realtime process is a documented limit in DEPLOY-CHECKLIST (Q8).
+
+### 5.2 Routes (under `/api/v1/workspace`)
+
+| Method, path | Authorize | Notes |
+|---|---|---|
+| `GET /scripts` | `view` in SQL | cursor; filters `projectId`, `status`, `search`; sort `updated_at`, `id` |
+| `POST /scripts` | `create_script` | `{ title, projectId?, templateId?, visibility }` |
+| `GET`, `PATCH`, `DELETE /scripts/:id` | `view`, `update`, `delete` | `expectedRowVersion`; delete is soft |
+| `PUT /scripts/:id/access` | `manage_access` | visibility and members; evicts at once |
+| `GET`, `POST /scripts/:id/versions` | `view`, `publish_version` | cursor |
+| `GET /script-versions/:id`, `GET …/:id/diff?against=` | `view` | from `content` |
+| `POST /scripts/:id/restore` | `update` | through the live document: the server applies the old content as an edit, so every client follows |
+| `GET`, `POST /scripts/:id/comments`, `/script-versions/:id/comments` | comment actions | the shared comment commands |
+| `POST /script-versions/:id/review-requests`, `GET …/reviewer-candidates`, `PATCH …/visibility` | as for boards | |
+| `POST /scripts/:id/convert` | `convert` | idempotency key |
+| `GET`, `POST`, `PATCH`, `DELETE /script-templates` | staff read; `manage_templates` | |
+| `PATCH /scripts/:id/production-status`, `POST /scripts/:id/idea-order` | `update` | `STATUS_SET_BY_REVIEW` 409 for `approved` |
+| `POST /script-references/resolve` (SV3) | `view` per id | `{ refs: { type, id }[] }`, at most 100 |
+| `POST /scripts/:id/approve` | removed in SV5 | |
+
+### 5.3 Blocks (SV3)
+
+| Block | Stores | Shown from |
+|---|---|---|
+| `scriptSection` | `title`, `durationSeconds` | itself: this is script text |
+| `taskReference` | `taskId` | `resolve` |
+| `assetCard` | `kind`, `assetId` (library item, project file) | `resolve` |
+| `videoEmbed` | `deliverableId`, `versionId`, `frame` null | `resolve`; plays from a signed URL at that frame |
+
+Old blocks keep their copied text until converted. A one-off job replaces a block when its stored URL names an object of this workspace; every other old block becomes a plain paragraph with its text and loses its URL. The job runs on the document through the server, writes a version first (`reason: 'migration'`), and reports counts.
+
+`notes` on a section is a team field: it is cut from every client-visible version.
+
+### 5.4 Statuses
+
+| Kind | Values | Set by |
+|---|---|---|
+| Review status of a version | the six of the shared machine | requests and decisions only |
+| Production status of a script | Idea, Drafted, Approved, Shot, Edited | people with `update`, except Approved |
+
+A final approval moves the production status to Approved when it is Idea or Drafted. Publishing a new version after approval puts it back to Drafted. Shot and Edited are set by hand, or offered when all linked tasks are done.
+
+### 5.5 Idea to project (SV4)
+
+`POST …/convert { projectName, clientId?, dueAt?, createTasks: boolean, expectedRowVersion }`. The **server** reads the sections from the current document and makes one task per section, in order, capped at 100. The script joins the new project with visibility `project`. It answers the same project on a repeat. With project templates (DASHBOARDS-CUSTOMISATION-PLAN), `templateId` is accepted too.
+
+### 5.6 Errors and fixed web copy
+
+| Code | Copy |
+|---|---|
+| `SCRIPT_NEEDS_PROJECT` 422 | Add this script to a project before asking for a review. |
+| `STATUS_SET_BY_REVIEW` 409 | Approved is set when a review is approved. |
+| `ALREADY_CONVERTED` (200 with the project) | This idea already has a project. |
+| `HAS_REVIEW_HISTORY` 409 | This has been reviewed, so it stays in its project. Archive it instead. |
+| socket closed, access lost | You no longer have access to this script. |
+| socket closed, locked | This workspace is read-only. |
+
+---
+
+## 6. Events, audit, notifications
+
+- New events, ids only: `script.version_published`, `script.converted`. Review events carry `subject.kind = 'script_version'`.
+- Inbox: review kinds as for video, with the script's name; `comment_mention` from CONVERSATIONS-PLAN part A. Comments on a block notify the creator and thread participants, grouped.
+- Audit: `script.created`, `.deleted`, `.access_changed`, `.version_published`, `.restored`, `.converted`, `.archived`, `script_template.*`. Typing is not audited.
+
+---
+
+## 7. Web
+
+- **Scripts page** (`/scripts`): List and Ideas in a SegmentedControl. Ideas is a board by production status with drag and keyboard; a card shows title, hook and platform. One primary: New script (blank or from a template).
+- **Hub section** `/projects/[id]/scripts`: the same list for one project.
+- **Editor**: the document, and one scrolling right panel: status and review, comments, versions (last five, then all). The tabs go. The connection state is a quiet word in the header: Saved, Saving, Offline, Not saved.
+- Header primary: `Publish version`, then `Request review`; `Convert to project` in the menu for an idea.
+- **Versions**: select two to compare; added and removed words are marked by more than colour.
+- **SV6 blocks**: `sceneBlock { heading, location, timeOfDay }` and `shotBlock { shotNumber, size, movement, description, durationSeconds }`. Their menu: Create storyboard frame, Create task. The block shows its linked frame and task from ids.
+
+| State | What shows |
+|---|---|
+| Offline | editing continues; "Offline. Changes are kept in this tab." Closing warns |
+| Read-only, or comment only | no caret, the reason in the header |
+| Reference not available | "Not available" without type or name |
+| Approved, then edited | "Approved: v3. This draft has changes." |
+| Document too large | editing stops with the limit named |
+
+---
+
+## 8. Test plan
+
+Failing first; exact status codes.
+
+**Live sync (SV1)**: a real server and two provider clients. Both see each other's edits; a third joins later and gets the whole text; the stored state, loaded fresh, equals both. This test fails on today's code, and that is its proof. Also: foreign origin, unknown path, a malformed document name, another workspace's script id, oversized message.
+
+**Oracle**
+- The set of scripts in the list, unpaged, equals the rule table in §3 for every role × visibility × membership, and equals the set the socket accepts.
+- `resolve` answers `available` exactly when `authorize view` allows it.
+- Restore: the document everyone ends with equals the version's `content`.
+- Convert: tasks equal the sections of the server's document, not of the request.
+
+**Leak**
+- No stored block contains a title, status or URL of another object (a scan over the JSON of every fixture after SV3).
+- Client and guest: a version response with task, asset and video blocks, section notes, internal comments, a newer draft and a different live title: none of it.
+- A restricted script's title does not appear in lists, search, notifications, project counts or the Hub for someone not on it.
+- A removed member: nothing typed after removal reaches the database or another client.
+
+**Behaviour**
+- Approval, ledger and tasks: the shared table in STORYBOARDS-PLAN §8 with `script_version`; no ledger row, no task move.
+- Edit after approval leaves v3 approved and the draft marked.
+- Comment migration: counts, authors, times, block ids and resolved state are equal.
+- Query counts constant for 1 and 50 scripts, 1 and 100 references.
+- Templates, production status, ideas order, idempotent convert with a stable key.
+- Route inventory, tenant fuzz, matrix, migrations from scratch and from seeded old rows.
+
+**Race tests:** §4.
+
+**Mutation checks** (scratch copy; each must turn a test red)
+1. Drop the message forwarding.
+2. Skip the origin check.
+3. Skip re-checking open connections after a permission change.
+4. Accept `yjsState` in PATCH.
+5. Let restore write only the row.
+6. Remove the unique version number.
+7. Filter visibility in JavaScript after the page limit (the oracle must fail on a short page).
+8. Store a title in `taskReference`.
+9. Take section titles from the request in convert.
+10. Copy section `notes` into a client-visible version.
+
+**Web**: one provider per open editor (no double load), state words, comparison, panel order, ideas board by keyboard, primary action by role and state.
+
+**Manual checklist (needs a browser)**
+1. Two people in one script, one offline for a minute, then back.
+2. Restore while the other types.
+3. Remove one from the project; watch their tab.
+4. Turn an idea into a project with tasks.
+5. Send a script to a client, approve on a phone.
+6. Paste a script from Google Docs and from Word.
+
+---
+
+## 9. PR split
+
+| PR | One concern | Contents | Depends on |
+|---|---|---|---|
+| **SV1** | sync that works and is safe | `realtime: forward messages to Hocuspocus`; `realtime: origin, path, name and size checks`; `realtime: evict on access change`; `api, web: one source for the document` | nothing. Can ship early |
+| **SV2** | versions and rules on the server | `db: script versions unique, row versions, members`; `authz: script actions`; `api: list in SQL, publish, restore through the document`; `web: versions and compare` | SV1 |
+| **SV3** | references by id | `api: resolve references`; `web: blocks by id`; `worker: convert old blocks` | SV2 |
+| **SV4** | ideas | `db: production status and templates`; `api: templates, convert from the document`; `web: ideas board` | SV2 |
+| **RG1**, **RG2** | the shared engine | STORYBOARDS-PLAN §9 | B3, B6b, B6c; CMT1 and LO0 first; RG2 after SV2 |
+| **SV5** | approval and comments | `db: move script comments`; `api: script reviews, remove approve`; `web: review panel` | RG2 |
+| **SV6** | scenes and shots | `docs: amend the block list`; `web: scene and shot blocks`; `api: block tasks` | SV3 |
+| **SV7** | outside readers | `db: script share scope`; `api: portal and share branch`; `web: client view` | SV5, B6e |
+
+**Contracts touched**
+
+| Contract | Change |
+|---|---|
+| #67 | none. The script list adopts its cursor form; today's unpaged `{ scripts }` gains `nextCursor`, and the web changes with it |
+| #71 | comments: script comments join the table; video comment pages and cursors stay identical. Share view gains a branch in SV7 |
+| #72 | none |
+| #73 | candidates and decisions reused through the subject, as in STORYBOARDS-PLAN |
+
+**Parallel:** SV1 with any web work; SV3 with SV4. **Serial:** SV1, SV2; RG1, RG2, SV5, SV7.
+
+Libraries: versions stay pinned (BlockNote 0.57, Yjs 13.6, Hocuspocus 4.10), MPL packages only, no `@blocknote/xl-*`. SV1 follows the version 4 documentation for external WebSocket servers.
+
+---
+
+## 10. Open questions
+
+| # | Question | Recommended default |
+|---|---|---|
+| Q1 | More than four custom blocks? CONTEXT fixes the list at four and the scope asks for scene and shot blocks | Amend CONTEXT: the four stay, plus `sceneBlock` and `shotBlock`. No block that copies another object's data, ever |
+| Q2 | Is the client's "Approved" the review status? | Yes. The production status follows it and cannot be set to Approved by hand |
+| Q3 | May a script without a project be reviewed? | No: seats and client access come from the project. The dialog offers to add one |
+| Q4 | Does a script need internal review before the client? | No, same as boards |
+| Q5 | May editors edit scripts? | No, as today: view and comment |
+| Q6 | May a scriptwriter convert an idea to a project? | No: creating projects is a manager's action. They can mark it ready |
+| Q7 | What to do with old approvals? | Keep them as history. Scripts approved before SV5 show "Approved before versions" and need a new review to send to a client |
+| Q8 | More than one realtime process? | Not yet; add the Hocuspocus Redis extension when a second one is needed |
+| Q9 | Automatic versions? | One on publish, before restore, and before the migration. No timer |
+| Q10 | Screenplay formatting and Fountain export | After launch |
+
+**Risks**
+
+- SV1 turns on a feature nobody has used. Before it is released: the size limit, eviction and the stored state are tested with real documents.
+- Old base64 states may hold documents written by both writers (§1, item 3). SV1 loads them as they are; SV2 writes a version before anything else touches them.
+- The block conversion changes customer text. It versions first, never deletes text, and has a dry-run count in the PR.
+- `restricted` relied on JSON user ids. Moving to rows drops ids of people who no longer exist; the preflight shows how many.
+
+## 11. Deferred items
+
+| Item | Goes to |
+|---|---|
+| Suggesting mode (tracked changes) | after launch |
+| Workspace documents and wiki | the Docs part of FUTURE_CHAT_DOCS |
+| Teleprompter view, read-time | later |
+| Script PDF export | with the PDF writer of STORYBOARDS-PLAN S6 |
+| AI drafting | needs its own decision |
+| Dropping `script_comments`, `script_approvals`, `allowed_user_ids`, the base64 column | a later migration with an explicit yes |

@@ -17,14 +17,19 @@ async function waiting(count: number) {
 }
 
 export async function inOrder<A, B>(
-  held: { table: "deliverables" | "workspace_members" | "project_access_requests"; id: string },
+  held: {
+    table: "deliverables" | "workspace_members" | "project_access_requests" | "workspaces";
+    id: string;
+    /** Defaults to `FOR UPDATE`. A workspace is held `FOR NO KEY UPDATE`, as the billing commands hold it (§6.6). */
+    lock?: "FOR UPDATE" | "FOR NO KEY UPDATE";
+  },
   first: () => PromiseLike<A>,
   second: () => PromiseLike<B>,
 ): Promise<[A, B]> {
   const client = await handle.pool.connect();
   try {
     await client.query("BEGIN");
-    await client.query(`SELECT id FROM ${held.table} WHERE id = $1 FOR UPDATE`, [held.id]);
+    await client.query(`SELECT id FROM ${held.table} WHERE id = $1 ${held.lock ?? "FOR UPDATE"}`, [held.id]);
     const a = Promise.resolve(first());
     await waiting(1);
     const b = Promise.resolve(second());

@@ -1,0 +1,172 @@
+/**
+ * B7a: one grace check. The workspace is locked before any invoice (the order
+ * a payment takes), overdue plan invoices count, and a payment racing the
+ * check ends the same whichever comes first.
+ */
+import {
+  and,
+  auditLogs,
+  DEFAULT_PLAN_CONFIG,
+  eq,
+  users,
+  workspaceInvoices,
+  workspaces,
+} from "@repo/db/testing";
+import { voidStaleStorageInvoices } from "@repo/commands";
+import { createRepository } from "@repo/db";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { app, cookie, handle, signedWebhook, startHarness, stopHarness } from "../test/fixtures.js";
+import { inOrder } from "../test/in-order.js";
+
+beforeAll(startHarness, 60_000);
+afterAll(stopHarness);
+
+const DAY = 86_400_000;
+/** Held the way the billing commands hold a workspace (§6.6), so key-share inserts do not queue behind it. */
+const WORKSPACE_A = { table: "workspaces", id: "a", lock: "FOR NO KEY UPDATE" } as const;
+let events = 0;
+
+const workspaceA = async () => (await handle.db.select().from(workspaces).where(eq(workspaces.id, "a")))[0]!;
+const invoice = async (id: string) =>
+  (await handle.db.select().from(workspaceInvoices).where(eq(workspaceInvoices.id, id)))[0]!;
+const auditsOf = (action: string, targetId: string) =>
+  handle.db
+    .select({ metadata: auditLogs.metadata })
+    .from(auditLogs)
+    .where(and(eq(auditLogs.action, action), eq(auditLogs.targetId, targetId)));
+
+const runGrace = () =>
+  app.inject({
+    method: "POST",
+    url: "/api/v1/platform/workspaces/a/billing/run-grace-check",
+    headers: { cookie },
+  });
+const pay = (invoiceId: string, amountCents = 9900) =>
+  signedWebhook("manual", {
+    eventId: `evt-grace-${++events}`,
+    eventType: "invoice.paid",
+    workspaceId: "a",
+    invoiceId,
+    amountCents,
+    currency: "USD",
+  });
+
+const planInvoice = (id: string, status: "open" | "overdue", daysPastDue: number) =>
+  handle.db.insert(workspaceInvoices).values({
+    id,
+    workspaceId: "a",
+    amountCents: 9900,
+    status,
+    dueAt: new Date(Date.now() - daysPastDue * DAY),
+  });
+
+beforeEach(async () => {
+  await handle.db.delete(workspaceInvoices).where(eq(workspaceInvoices.workspaceId, "a"));
+  await handle.db
+    .update(workspaces)
+    .set({ status: "active", lockSource: null, planConfig: { ...DEFAULT_PLAN_CONFIG, priceCents: 9900 } })
+    .where(eq(workspaces.id, "a"));
+  await handle.db.update(users).set({ isPlatformAdmin: true }).where(eq(users.email, "maya@starship.test"));
+});
+
+describe("the grace check takes the workspace lock first", () => {
+  it("has touched no invoice row while it waits for the workspace", async () => {
+    await planInvoice("lock-order", "open", 8);
+    const holder = await handle.pool.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT id FROM workspaces WHERE id = 'a' FOR NO KEY UPDATE");
+      const grace = Promise.resolve(runGrace());
+      for (let tries = 0; tries < 200; tries++) {
+        const { rows } = await handle.pool.query(
+          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        );
+        if (rows[0].n >= 1) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      // A payment locks the workspace and then this invoice. If the check already holds the invoice, the two deadlock.
+      const probe = await handle.pool.connect();
+      try {
+        await probe.query("BEGIN");
+        await expect(probe.query("SELECT id FROM workspace_invoices WHERE id = 'lock-order' FOR UPDATE NOWAIT")).resolves.toBeTruthy();
+      } finally {
+        await probe.query("ROLLBACK");
+        probe.release();
+      }
+      await holder.query("COMMIT");
+      const response = await grace;
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toEqual({ transitionedToReadOnly: true, overdueCount: 1 });
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
+  });
+});
+
+describe("a payment racing the grace check, both orders forced", () => {
+  it("payment first: the invoice is paid, the check finds nothing and the workspace stays active", async () => {
+    await planInvoice("race-pay-first", "open", 8);
+    const locksBefore = (await auditsOf("workspace.grace_read_only", "a")).length;
+    const [paid, grace] = await inOrder(WORKSPACE_A, () => pay("race-pay-first"), runGrace);
+    expect(paid.statusCode, paid.body).toBe(200);
+    expect(grace.statusCode, grace.body).toBe(200);
+    expect(grace.json()).toEqual({ transitionedToReadOnly: false, overdueCount: 0 });
+    expect(await invoice("race-pay-first")).toMatchObject({ status: "paid" });
+    expect(await workspaceA()).toMatchObject({ status: "active", lockSource: null });
+    expect(await auditsOf("workspace.grace_read_only", "a")).toHaveLength(locksBefore);
+  });
+
+  it("check first: the workspace locks, then the payment lifts the overdue lock", async () => {
+    await planInvoice("race-grace-first", "open", 8);
+    const [grace, paid] = await inOrder(WORKSPACE_A, runGrace, () => pay("race-grace-first"));
+    expect(grace.statusCode, grace.body).toBe(200);
+    expect(grace.json()).toEqual({ transitionedToReadOnly: true, overdueCount: 1 });
+    expect(paid.statusCode, paid.body).toBe(200);
+    expect(paid.json()).toMatchObject({ applied: true });
+    expect(await invoice("race-grace-first")).toMatchObject({ status: "paid" });
+    expect(await workspaceA()).toMatchObject({ status: "active", lockSource: null });
+    const steps = (await auditsOf("workspace.grace_read_only", "a"))
+      .filter((a) => (a.metadata as { invoiceIds?: string[] }).invoiceIds?.includes("race-grace-first"))
+      .map((a) => (a.metadata as { command: string }).command);
+    expect(steps.sort()).toEqual(["lock", "mark_past_due"]);
+  });
+});
+
+describe("a stale storage order racing a payment, both orders forced", () => {
+  const stale = (id: string) =>
+    handle.db.insert(workspaceInvoices).values({
+      id,
+      workspaceId: "a",
+      amountCents: 500,
+      storageGb: 1,
+      status: "open",
+      dueAt: new Date(Date.now() + DAY),
+      createdAt: new Date(Date.now() - 8 * DAY),
+    });
+  const quotaBytes = async () => (await workspaceA()).planConfig.storageQuotaBytes;
+  const voidJob = () => voidStaleStorageInvoices(createRepository(handle.db).systemScope("a", "void stale storage invoices"));
+
+  it("payment first: the invoice is paid and the job voids nothing", async () => {
+    await stale("storage-pay-first");
+    const before = await quotaBytes();
+    const [paid, voided] = await inOrder(WORKSPACE_A, () => pay("storage-pay-first", 500), voidJob);
+    expect(paid.statusCode, paid.body).toBe(200);
+    expect(voided).toEqual([]);
+    expect(await invoice("storage-pay-first")).toMatchObject({ status: "paid" });
+    expect(await quotaBytes()).toBe(before + 1_000_000_000);
+  });
+
+  it("void first: the payment is still honoured, the space added once and one audit row says so", async () => {
+    await stale("storage-void-first");
+    const before = await quotaBytes();
+    const [voided, paid] = await inOrder(WORKSPACE_A, voidJob, () => pay("storage-void-first", 500));
+    expect(voided).toEqual(["storage-void-first"]);
+    expect(paid.statusCode, paid.body).toBe(200);
+    expect(await invoice("storage-void-first")).toMatchObject({ status: "paid" });
+    expect(await quotaBytes()).toBe(before + 1_000_000_000);
+    const audits = await auditsOf("billing.invoice_paid", "storage-void-first");
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.metadata).toMatchObject({ paidAfterVoid: true });
+  });
+});
