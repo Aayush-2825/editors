@@ -154,6 +154,10 @@ export function createScriptSync(options: ScriptSyncOptions) {
       // Held across the checks below, so connections that arrive together are all counted.
       pendingByDocument.set(ctx.documentName, (pendingByDocument.get(ctx.documentName) ?? 0) + 1);
       try {
+        // There is a window between this check and the connection being registered
+        // (when `onAuthenticate` returns). An access-changed event handled in it finds
+        // no connection to evict and is not replayed: the person is re-checked on the
+        // next access change for them (`recheck`).
         const access = await authorizeScript(session.user.id, scriptId);
         if (!access.ok) throw new Error(access.reason);
 

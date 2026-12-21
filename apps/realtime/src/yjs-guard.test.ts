@@ -8,9 +8,8 @@ describe("parseScriptDocumentName", () => {
   const id = "0b0e6a8e-8d2f-4f6e-9a55-7a3c1f1d2b11";
   it("takes exactly script:<uuid>", () => {
     expect(parseScriptDocumentName(`script:${id}`)).toBe(id);
-    expect(parseScriptDocumentName(`script:${id.toUpperCase()}`)).toBe(id);
   });
-  it.each([`script:${id}/../x`, `script:${id} `, `Script:${id}`, `script:`, `script:not-a-uuid`, `workspace:${id}`, id, "", `script:${id}\nscript:${id}`, undefined, 7])(
+  it.each([`script:${id.toUpperCase()}`, `script:${id.slice(0, 8).toUpperCase()}${id.slice(8)}`, `script:${id}/../x`, `script:${id} `, `Script:${id}`, `script:`, `script:not-a-uuid`, `workspace:${id}`, id, "", `script:${id}\nscript:${id}`, undefined, 7])(
     "refuses %j",
     (name) => expect(parseScriptDocumentName(name)).toBeNull(),
   );

@@ -23,13 +23,14 @@ export const DEFAULT_YJS_LIMITS: YjsLimits = {
 export const CLOSE_FORBIDDEN = 4403;
 export const CLOSE_DOCUMENT_TOO_LARGE = 4413;
 
-const SCRIPT_DOCUMENT = /^script:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/;
+/** Lowercase only: connections and documents are keyed by the raw name, so one script has one name. */
+const SCRIPT_DOCUMENT = /^script:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
 /** The script id of a document name, or null for any name that is not exactly `script:<uuid>`. */
 export function parseScriptDocumentName(documentName: unknown): string | null {
   if (typeof documentName !== "string") return null;
   const match = SCRIPT_DOCUMENT.exec(documentName);
-  return match ? match[1]!.toLowerCase() : null;
+  return match ? match[1]! : null;
 }
 
 export type UpgradeRoute = "yjs" | "socket.io" | "unknown";

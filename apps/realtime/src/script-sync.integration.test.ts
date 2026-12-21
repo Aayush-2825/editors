@@ -276,6 +276,19 @@ describe("who may connect", () => {
   });
 });
 
+describe("document names", () => {
+  it("refuses an uppercase id, and two names that differ only in case never make two documents", async () => {
+    const lower = connect(people.owner, ids.script);
+    await lower.synced;
+    const upper = connect(people.owner, ids.script, { name: `script:${ids.script.toUpperCase()}` });
+    // The same answer as for a malformed name.
+    const malformed = connect(people.owner, ids.script, { name: "script:not-a-uuid" });
+    const answer = (client: Client) => Promise.race([client.failed, client.synced.then(() => "connected")]);
+    expect([await answer(upper), await answer(malformed)]).toEqual(["permission-denied", "permission-denied"]);
+    expect([...server.hocuspocus.documents.keys()]).toEqual([`script:${ids.script}`]);
+  });
+});
+
 describe("limits", () => {
   it("closes a connection that sends a message over the limit with 1009", async () => {
     const opened = await rawUpgrade({ cookie: people.owner.cookie, origin: ORIGIN });

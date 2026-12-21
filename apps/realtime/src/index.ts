@@ -69,6 +69,7 @@ export function createRealtimeServer(options?: {
     API_URL: options?.baseUrl ?? process.env.API_URL,
     APP_URL: options?.appUrl ?? process.env.APP_URL,
     ROOT_DOMAIN: options?.rootDomain ?? process.env.ROOT_DOMAIN,
+    REALTIME_DOMAIN: process.env.REALTIME_DOMAIN,
   };
   validateRealtimeEnv(effectiveEnv);
   const databaseUrl = effectiveEnv.DATABASE_URL!;
@@ -99,7 +100,7 @@ export function createRealtimeServer(options?: {
       rootDomain: effectiveEnv.ROOT_DOMAIN!,
       appUrl: effectiveEnv.APP_URL!,
       apiUrl: effectiveEnv.API_URL!,
-      ...(process.env.REALTIME_DOMAIN ? { realtimeDomain: process.env.REALTIME_DOMAIN.toLowerCase() } : {}),
+      ...(effectiveEnv.REALTIME_DOMAIN ? { realtimeDomain: effectiveEnv.REALTIME_DOMAIN.toLowerCase() } : {}),
     },
     ...(options?.yjsLimits ? { limits: options.yjsLimits } : {}),
   });
