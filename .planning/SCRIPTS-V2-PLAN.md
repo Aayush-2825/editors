@@ -1,5 +1,21 @@
 # Scripts v2 plan
 
+## Reconciliation addendum (21 Dec 2026)
+
+`MASTER-EXECUTION-PLAN.md` now decides order, branches, migration numbers and the lock order; `FOLDERS-V2-AND-HIERARCHY-PLAN.md` decides both trees; `CANVAS-MODE-PLAN.md` the canvas. **Where the text below disagrees with them, they win.** This plan is built in **Phase 4**: P4-A (server, migration 0026) and P4-B (web, with mentions, 0027). SV1 shipped as #77.
+
+| Below | Now |
+|---|---|
+| §7 hub section `/projects/[id]/scripts` as the place to write | **section 3 of the `Normal` tab**, inline, one script by default with a picker. `/scripts` stays for the ideas board and scripts without a project |
+| §5.2 `POST /script-references/resolve` | `POST /references/resolve`, the one resolver for scripts, canvas and chat (CANVAS-MODE-PLAN §6) |
+| §4 pointer to STORYBOARDS §4 for the lock line | MASTER §5. `convert` locks the client first when it files the new project in a folder |
+| §9 PR split, "RG1 is its own PR" | the first commit of P4-A, no behaviour change, reviewed alone |
+| project page before Phase 4 | the present editor is already mounted in `Normal` by P1-B |
+
+**Still valid:** schema, authorization, visibility, blocks by id, statuses, comments by subject, races, tests, and the answers in §10. Script blocks can be placed on the canvas by script and block id.
+
+---
+
 Planning only. Base: `origin/main` at `a76eb1cd7d2711a23c0a327cfedd5b907eab15be`. The plan PR is `docs/plan-pack-1`.
 
 Scripts v2 ships as separate PRs, each built from the latest `origin/main` (§9):

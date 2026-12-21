@@ -1,5 +1,24 @@
 # Hub plan: Project Hub, Kanban, project header (B5)
 
+## Reconciliation addendum (21 Dec 2026)
+
+`MASTER-EXECUTION-PLAN.md` now decides order, branches, migration numbers and the lock order; `FOLDERS-V2-AND-HIERARCHY-PLAN.md` decides both trees; `CANVAS-MODE-PLAN.md` the canvas. **Where the text below disagrees with them, they win.** This plan described a hub with a section panel over flat projects. That hub is not built.
+
+| Below | Now |
+|---|---|
+| §7.1 project panel, section routes, "No tabs anywhere in the Hub" | clients and folder pages, a tree at the left, and a project page with `Normal` and `Canvas` (FOLDERS-V2-AND-HIERARCHY-PLAN §13) |
+| §5.1 `GET …/projects/:projectId/hub` and its `sections` | `GET …/projects/:projectId/workspace` with `tabs` and `sections` |
+| §5.2 sort and search added to `GET …/videos` | on the new `GET …/projects/:projectId/edited`; the videos route stays as #67 shipped it. The text sort key is built as described here, in P1-A |
+| Tasks, Shares, Members as hub sections | Tasks: the page `/tasks`; Shares and Members: side panels from the project header |
+| §2.1 preference scopes | the list in MASTER, P3-A |
+| §2.4 and `FOLDERS-V2-PLAN.md`, a file that never landed | `FOLDERS-V2-AND-HIERARCHY-PLAN.md`; the deliverables' `folderName` stays a flat group |
+| §7.3 limits of a folder drop (6 levels) | 8 levels; files go into the raw tree |
+| §9 PR split | P1 (HUB1, HUB2a, HUB2c), P3 (HUB2b, HUB3, K1, K2) |
+
+**Still valid:** Kanban contracts and races (§4, §5.3), soft delete, restore and purge (§2.2) with "B7d before HUB3a", task comments, §2.3a position keys, the rules for bulk actions, and the leak and mutation tests of §8. Soft delete now also covers projects and folders.
+
+---
+
 Planning only. Base: `origin/main` at `a76eb1cd7d2711a23c0a327cfedd5b907eab15be`. The plan PR is `docs/plan-pack-1`.
 
 The Hub ships as separate PRs, each built from the latest `origin/main` (§9):

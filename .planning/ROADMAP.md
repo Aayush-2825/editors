@@ -1,5 +1,21 @@
 # Codec Studio — Roadmap v1.1
 
+## Reconciliation addendum (21 Dec 2026)
+
+`MASTER-EXECUTION-PLAN.md` now decides order, branches, migration numbers and the lock order; `FOLDERS-V2-AND-HIERARCHY-PLAN.md` decides both trees; `CANVAS-MODE-PLAN.md` the canvas. **Where the text below disagrees with them, they win.** Read it right after ARCHITECTURE; this file keeps the history and the deferred items.
+
+| Below | Now |
+|---|---|
+| Milestones B3 to B9 as single PRs | P2 and P3; Gate 1 is at the end of P3 |
+| "Phase 5 Chat", "Phase 5.5", "Phase 6 Docs & Scripts", "Phase 7" | P6 chat, P7 comparison and drawings, P4 scripts, P7 billing and hardening. **Order: scripts, then storyboards and canvas, then chat** |
+| Phases without a canvas, or a canvas after Gate 2 | the canvas is in P5, before Gate 2 |
+| B5 "tabs from the registry" on the project page | `Normal` and `Canvas` only |
+| "First item" of Phase 6 (script sync) | done in #77 |
+
+**Still valid:** the A-series decisions, every "Later", "B6 also" and "Gate 3" note, and "Deferred items" at the end (MASTER §8 says which PR takes each). A phase number **in this file** ("Phase 5") is not a phase of the master plan ("P5").
+
+---
+
 **Read order for the agent:** CONTEXT.md → ARCHITECTURE.md → this file. Section numbers (§) refer to ARCHITECTURE.md.
 
 Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**: no new feature work until Gate 1 passes (§12).
