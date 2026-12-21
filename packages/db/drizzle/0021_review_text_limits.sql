@@ -1,0 +1,2 @@
+ALTER TABLE "review_decisions" ADD CONSTRAINT "review_decisions_reason_length_check" CHECK (char_length("review_decisions"."reason") <= 2000);--> statement-breakpoint
+ALTER TABLE "review_requests" ADD CONSTRAINT "review_requests_message_length_check" CHECK (char_length("review_requests"."message") <= 2000);

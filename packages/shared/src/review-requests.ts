@@ -9,6 +9,11 @@ export const reviewerInputSchema = z.union([
 ]);
 export type ReviewerInput = z.infer<typeof reviewerInputSchema>;
 
+/** 409 on hiding a version from the client while a client-stage request is open on it (B3a). */
+export const REVIEW_OPEN_CODE = "REVIEW_OPEN";
+/** The fixed words for it, shown as they are by the API and the web. */
+export const REVIEW_OPEN_REASON = "This version is in a client review. Cancel or finish the request before hiding it.";
+
 /** `POST /videos/versions/:versionId/review-requests` (F3). */
 export const createReviewRequestSchema = z.object({
   stage: z.enum(REVIEW_STAGES),
@@ -19,7 +24,20 @@ export const createReviewRequestSchema = z.object({
   dueAt: z.string().datetime({ offset: true }).optional(),
   /** The version's `row_version` the caller saw. */
   expectedRowVersion: expectedRowVersionSchema,
+  /** Client stage only: also show a hidden version to the client (Q2). Needs `set_client_visible`. */
+  makeClientVisible: z.boolean().optional(),
 });
+
+/** `GET /videos/versions/:versionId/reviewer-candidates`. */
+export const reviewerCandidatesQuerySchema = z.object({ stage: z.enum(REVIEW_STAGES) });
+
+/** Someone a request of that stage would accept. Staff only; never an email (D1). */
+export interface ReviewerCandidate {
+  userId: string;
+  name: string;
+  role: string;
+  kind: "team" | "client";
+}
 
 /**
  * `POST /review-requests/:requestId/decisions` (F5). `expectedRowVersion` is
@@ -63,6 +81,17 @@ export interface StaffReviewerView {
   name: string;
   role: string | null;
   state: "pending" | "approved" | "changes_requested" | "ineligible";
+}
+
+/** `decisions` on the staff version response (B3a, Q5). Never sent to clients or guests. */
+export interface StaffReviewDecisionView {
+  requestId: string;
+  stage: "internal" | "client";
+  decision: "approve" | "request_changes";
+  reason: string | null;
+  /** `role` is null for guests and for people no longer in the workspace. */
+  by: { name: string; role: string | null; kind: "member" | "client" | "guest" };
+  createdAt: string;
 }
 
 /** `openRequest` on the staff version response and the command responses (§5.10). */

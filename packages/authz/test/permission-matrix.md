@@ -38,6 +38,24 @@ The actor holds a pending seat on the open client-stage request.
 | request_changes | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | ✅ |
 | download | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | link_permission → 403 FORBIDDEN |
 
+### Version: client review open, version not client-visible (Invariant 13)
+
+The actor holds a pending seat on the open client-stage request, on a version the client may not see.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| approve | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| request_changes | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+
+### Version: seat already decided, request still open (ALL)
+
+The actor has decided on the open client-stage request, which still waits for others.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| approve | state → 409 ALREADY_DECIDED | state → 409 ALREADY_DECIDED | role → 403 FORBIDDEN | role → 403 FORBIDDEN | state → 409 ALREADY_DECIDED | state → 409 ALREADY_DECIDED |
+| request_changes | state → 409 ALREADY_DECIDED | state → 409 ALREADY_DECIDED | role → 403 FORBIDDEN | role → 403 FORBIDDEN | state → 409 ALREADY_DECIDED | state → 409 ALREADY_DECIDED |
+
 ### Version: uploader, internal review open
 
 Staff uploaded the version (owners, PMs and editors also requested the review) and hold a pending seat.
@@ -94,6 +112,17 @@ No project assignment. "task A only": the actor is assigned t-1 and acts on t-2'
 | version v-3 · view | not_member → 404 NOT_FOUND | ✅ | not_member → 404 NOT_FOUND | ✅ |
 | version v-3 · comment | not_member → 404 NOT_FOUND | ✅ | not_member → 404 NOT_FOUND | ✅ |
 | version v-3 · request_review_internal | not_member → 404 NOT_FOUND | ✅ | not_member → 404 NOT_FOUND | role → 403 FORBIDDEN |
+
+### Review request: task-scoped editor or scriptwriter (Q5)
+
+Editors and scriptwriters have no project assignment and hold the deliverable's task. "Own request": they asked for it (a scriptwriter never does).
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| cancel_request, own request | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| cancel_request, someone else's | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| amend_reviewers, own request | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| amend_reviewers, someone else's | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
 
 ### Download: version flag and link permission
 

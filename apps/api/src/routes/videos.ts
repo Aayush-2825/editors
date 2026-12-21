@@ -27,6 +27,7 @@ import {
   inArray,
   isNull,
   keyset,
+  reviewRequests,
   users,
   versions,
   videoAnnotations,
@@ -40,6 +41,8 @@ import {
   updateVideoVisibilitySchema,
   videoListQuerySchema,
   commentPageQuerySchema,
+  REVIEW_OPEN_CODE,
+  REVIEW_OPEN_REASON,
   type FolderCounts,
 } from "@repo/shared";
 import {
@@ -131,6 +134,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
   /**
    * One client-facing switch of a version. The row is locked so that `before` is
    * what this change replaced, and the audit row commits with it or not at all.
+   * Hiding a version also takes the locks of a review command, in the order of
+   * ARCHITECTURE §6.6 (deliverable, open requests, version), and is refused while
+   * a client-stage request is open on it: that request names people who could no
+   * longer open it. An internal request does not block it: no client can see one.
    */
   async function toggleVersion(
     request: FastifyRequest,
@@ -144,6 +151,32 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
   ) {
     return authz.repo.transaction(async (tx) => {
       const live = and(eq(versions.id, versionId), isNull(versions.deletedAt));
+      if (change.column === "isClientVisible" && !change.value) {
+        const [found] = await tx
+          .select({ deliverableId: versions.deliverableId })
+          .from(versions)
+          .where(live)
+          .limit(1);
+        if (!found) throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
+        const [deliverable] = await tx
+          .select({ deletedAt: deliverables.deletedAt })
+          .from(deliverables)
+          .where(eq(deliverables.id, found.deliverableId))
+          .limit(1)
+          .for("update");
+        if (!deliverable || deliverable.deletedAt !== null) {
+          throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
+        }
+        const open = await tx
+          .select({ stage: reviewRequests.stage })
+          .from(reviewRequests)
+          .where(and(eq(reviewRequests.versionId, versionId), eq(reviewRequests.status, "open")))
+          .orderBy(reviewRequests.id)
+          .for("update");
+        if (open.some((row) => row.stage === "client")) {
+          throw new ApiHttpError(409, REVIEW_OPEN_CODE, REVIEW_OPEN_REASON);
+        }
+      }
       const [current] = await tx.select().from(versions).where(live).for("update");
       if (!current) throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
       const before = current[change.column];
@@ -537,6 +570,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           posterUrl,
           annotations,
           openRequest,
+          decisions: await reviews.loadDecisions(repo, row.version.id),
         };
       },
     );

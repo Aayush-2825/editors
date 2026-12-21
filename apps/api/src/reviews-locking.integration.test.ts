@@ -465,7 +465,7 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
     await handle.db.insert(deliverables).values({ id: deliverableId, workspaceId: "a", projectId, name: "Race", createdById: ids.editor });
     await handle.db.insert(versions).values({
       id: versionId, workspaceId: "a", deliverableId, versionNumber: 1, originalKey: "a/race.mp4",
-      uploadedBy: ids.editor, processingStatus: "ready", reviewStatus: options.approvedVersion === false ? "draft" : "internal_approved",
+      uploadedBy: ids.editor, processingStatus: "ready", reviewStatus: options.approvedVersion === false ? "draft" : "internal_approved", isClientVisible: true,
     });
     await handle.db.update(deliverables).set({ currentVersionId: versionId }).where(eq(deliverables.id, deliverableId));
     return { projectId, versionId };

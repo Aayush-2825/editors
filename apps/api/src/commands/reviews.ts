@@ -6,7 +6,7 @@
  * runs the `@repo/domain` machines, writes through `updateVersioned` and
  * audits, all in one transaction. The shared engine lives in `@repo/commands`.
  */
-import { cachedGrants, deny, domainActorFor, loadActor, seatEligible, type Actor } from "@repo/authz";
+import { cachedGrants, deny, domainActorFor, loadActor, loadSeatCandidates, seatEligible, type Actor } from "@repo/authz";
 import {
   appendEvent,
   closeRequestUndecided,
@@ -31,9 +31,11 @@ import {
   deliverables,
   eq,
   generateId,
+  guestIdentities,
   inArray,
   isNotNull,
   isNull,
+  not,
   projects,
   reviewDecisions,
   reviewRequestReviewers,
@@ -50,6 +52,7 @@ import type {
   ReviewDecisionValue,
   ReviewerInput,
   ReviewStageValue,
+  StaffReviewDecisionView,
   StaffReviewRequestView,
   StaffReviewerView,
   WorkspaceStatus,
@@ -131,6 +134,38 @@ export async function loadRequestView(tx: ScopedRepository, requestId: string): 
   };
 }
 
+/** Every decision of every request of a version, oldest first, as staff see it. One query. */
+export async function loadDecisions(tx: ScopedRepository, versionId: string): Promise<StaffReviewDecisionView[]> {
+  // Members and clients decide as users, guests as their link identity.
+  const signedIn = inArray(reviewDecisions.decidedByKind, ["member", "client"]);
+  const rows = await tx
+    .select({
+      decision: reviewDecisions,
+      stage: reviewRequests.stage,
+      userName: users.name,
+      role: workspaceMembers.role,
+      guestName: guestIdentities.displayName,
+    })
+    .from(reviewDecisions)
+    .innerJoin(reviewRequests, eq(reviewRequests.id, reviewDecisions.requestId))
+    .leftJoin(users, and(eq(users.id, reviewDecisions.decidedById), signedIn))
+    .leftJoin(workspaceMembers, and(eq(workspaceMembers.userId, reviewDecisions.decidedById), signedIn))
+    .leftJoin(
+      guestIdentities,
+      and(eq(guestIdentities.id, reviewDecisions.decidedById), eq(reviewDecisions.decidedByKind, "guest")),
+    )
+    .where(eq(reviewRequests.versionId, versionId))
+    .orderBy(reviewDecisions.createdAt, reviewDecisions.id);
+  return rows.map(({ decision, stage, userName, role, guestName }) => ({
+    requestId: decision.requestId,
+    stage,
+    decision: decision.decision,
+    reason: decision.reason,
+    by: { name: userName ?? guestName ?? "Reviewer", role: role ?? null, kind: decision.decidedByKind },
+    createdAt: decision.createdAt.toISOString(),
+  }));
+}
+
 /** The open request of a version as staff see it, or null. */
 export async function loadOpenRequestView(tx: ScopedRepository, versionId: string) {
   const [open] = await tx
@@ -139,6 +174,33 @@ export async function loadOpenRequestView(tx: ScopedRepository, versionId: strin
     .where(and(eq(reviewRequests.versionId, versionId), eq(reviewRequests.status, "open")))
     .limit(1);
   return open ? loadRequestView(tx, open.id) : null;
+}
+
+/** The people a new request of `stage` on this version would accept (B3a). Authorize first. */
+export async function reviewerCandidates(repo: ScopedRepository, versionId: string, stage: ReviewStageValue) {
+  const [row] = await repo
+    .select({ uploadedBy: versions.uploadedBy, projectId: deliverables.projectId, clientId: projects.clientId })
+    .from(versions)
+    .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
+    .innerJoin(projects, eq(projects.id, deliverables.projectId))
+    .where(
+      and(
+        eq(versions.id, versionId),
+        isNull(versions.deletedAt),
+        isNull(deliverables.deletedAt),
+        // Nothing can be asked of an archived video or in an archived project.
+        eq(deliverables.isArchived, false),
+        not(eq(projects.status, "archived")),
+      ),
+    )
+    .limit(1);
+  if (!row) throw notFound("Version");
+  return loadSeatCandidates(repo, {
+    stage,
+    projectId: row.projectId,
+    projectClientId: row.clientId,
+    uploadedBy: row.uploadedBy,
+  });
 }
 
 interface SeatInput {
@@ -304,6 +366,9 @@ export async function requestReview(repo: ScopedRepository, input: RequestReview
   if (!optionsAllowed) {
     throw new ApiHttpError(422, "REVIEW_OPTION_NOT_ALLOWED", "That approval rule or final flag is not allowed here.");
   }
+  if (body.stage === "internal" && body.makeClientVisible) {
+    throw new ApiHttpError(422, "REVIEW_OPTION_NOT_ALLOWED", "An internal review cannot show the version to the client.");
+  }
   const rule = body.stage === "client" ? "any" : (body.rule ?? "any");
   const isFinal = body.stage === "client" ? true : (body.isFinal ?? false);
 
@@ -329,6 +394,15 @@ export async function requestReview(repo: ScopedRepository, input: RequestReview
         actor: SYSTEM_ACTOR,
         context: { processingStatus: version.processingStatus, requireInternalReview: true },
       });
+      // A client seat on a hidden version answers 404 to its holder: refuse, or show it here.
+      const reveal = body.stage === "client" && !version.isClientVisible;
+      if (reveal && !body.makeClientVisible) {
+        throw new ApiHttpError(
+          422,
+          "CLIENT_VISIBILITY_REQUIRED",
+          "The client cannot see this version. Allow it to send it for review.",
+        );
+      }
       const seats = await resolveSeats(tx, {
         stage: body.stage,
         projectId: deliverable.projectId,
@@ -357,8 +431,16 @@ export async function requestReview(repo: ScopedRepository, input: RequestReview
       const updated = await tx.updateVersioned(versions, {
         id: version.id,
         expectedRowVersion: version.rowVersion,
-        set: { reviewStatus: move.to, updatedAt: new Date() },
+        set: { reviewStatus: move.to, ...(reveal ? { isClientVisible: true } : {}), updatedAt: new Date() },
       });
+      if (reveal) {
+        await writeReviewAudit(tx, input.audit, {
+          action: "version.client_visibility_changed",
+          targetType: "version",
+          targetId: version.id,
+          metadata: { before: false, after: true },
+        });
+      }
       await syncDeliverableStatus(tx, deliverable.id);
       const source = { ...input.audit, cause: "review_requested" };
       if (deliverable.taskId) await recomputeTask(tx, deliverable.taskId, source);
@@ -873,7 +955,7 @@ export async function reconcile(
   }
 }
 
-export const reviews = { requestReview, decide, cancel, amendReviewers, loadRequestView, loadOpenRequestView };
+export const reviews = { reviewerCandidates, requestReview, decide, cancel, amendReviewers, loadRequestView, loadOpenRequestView, loadDecisions };
 /** After a project changes client: everyone seated on its open requests is judged again. */
 export async function reconcileProject(
   tx: ScopedRepository,

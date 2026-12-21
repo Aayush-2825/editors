@@ -50,6 +50,8 @@ describe("cross-tenant access", () => {
     ["GET", "/projects/project-b/videos"],
     ["GET", "/videos/versions/version-b"],
     ["GET", "/videos/versions/version-b/comments"],
+    ["GET", "/videos/versions/version-b/reviewer-candidates?stage=internal"],
+    ["GET", "/videos/versions/version-b/reviewer-candidates?stage=client"],
     ["POST", "/videos/versions/version-b/comments", { body: "Taken", frame: 0 }],
     ["PATCH", "/videos/versions/version-b/visibility", { isClientVisible: false }],
     ["POST", "/comments/comment-b-client/resolve", {}],
