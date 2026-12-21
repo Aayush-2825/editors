@@ -20,6 +20,7 @@ import {
   workspaceMembers,
   canUserAccessChatChannel,
   filterAccessibleChatChannels,
+  filterUsersWhoCanAccessChatChannel,
   type ChatChannelAccessTarget,
   type Database,
   type ScopedRepository,
@@ -55,6 +56,20 @@ export interface ChatRoutesDeps {
 }
 
 type ChatViewer = { userId: string; role: WorkspaceRole };
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Whether `body` mentions a person by "@Full Name" or "@First", as whole words:
+ * "@Samantha" does not mention Sam, and "mail@sam" is not a mention.
+ */
+export const mentionsPerson = (body: string, name: string): boolean => {
+  const first = name.split(" ")[0] ?? name;
+  const options = [name, ...(first.length >= 2 && first !== name ? [first] : [])];
+  return options.some((option) =>
+    new RegExp(`(?<![\\p{L}\\p{N}_])@${escapeRegExp(option)}(?![\\p{L}\\p{N}_])`, "iu").test(body),
+  );
+};
 
 const requireChatChannelAccess = async (
   repo: ScopedRepository,
@@ -656,26 +671,23 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
             .innerJoin(users, eq(workspaceMembers.userId, users.id))
             .where(eq(workspaceMembers.workspaceId, workspaceId));
 
-          const lowerBody = request.body.body.toLowerCase();
-          for (const mem of members) {
-            if (mem.userId === userId) continue;
-            if (!canAccessWorkspaceChat(mem.role)) continue;
-            const first = (mem.name.split(" ")[0] ?? mem.name).toLowerCase();
-            if (
-              lowerBody.includes(`@${mem.name.toLowerCase()}`) ||
-              (first.length >= 2 && lowerBody.includes(`@${first}`))
-            ) {
-              await deps.notificationService?.notify({
-                workspaceId,
-                userId: mem.userId,
-                type: "mention",
-                title: `${name} mentioned you in #${chan.name}`,
-                body: request.body.body.slice(0, 140),
-                linkUrl: `/chat?channelId=${encodeURIComponent(chan.id)}`,
-                recipientEmail: mem.email,
-                recipientName: mem.name,
-              });
-            }
+          // Only people who can open this channel are notified (CV0), and a
+          // name matches whole: "@Samantha" is not a mention of Sam.
+          const named = members.filter(
+            (mem) => mem.userId !== userId && canAccessWorkspaceChat(mem.role) && mentionsPerson(request.body.body, mem.name),
+          );
+          const readers = await filterUsersWhoCanAccessChatChannel(repo, chan, named);
+          for (const mem of readers) {
+            await deps.notificationService?.notify({
+              workspaceId,
+              userId: mem.userId,
+              type: "mention",
+              title: `${name} mentioned you in #${chan.name}`,
+              body: request.body.body.slice(0, 140),
+              linkUrl: `/chat?channelId=${encodeURIComponent(chan.id)}`,
+              recipientEmail: mem.email,
+              recipientName: mem.name,
+            });
           }
         }
 
