@@ -229,6 +229,32 @@ describe("review query counts", () => {
     expect(after).toBe(before);
   });
 
+  /** An approved or sent-back deliverable, each with its own task, assignee and client. */
+  async function queued(view: "approved" | "revisions") {
+    const made = await reviewed({ guests: 0 });
+    const status = view === "approved" ? "approved" : "changes_requested";
+    await handle.db.update(versions).set({ reviewStatus: status }).where(eq(versions.id, made.versionId));
+    await handle.db
+      .update(reviewRequests)
+      .set({ status, closedAt: new Date() })
+      .where(eq(reviewRequests.id, made.requestId));
+  }
+
+  it.each(["approved", "revisions"] as const)("review queue, %s, with 1 and with 50 rows", async (view) => {
+    const url = `/review-queue?view=${view}&limit=100`;
+    const rows = async () => (await get(url)).json().items.length as number;
+    await queued(view);
+    await analyzeTestDatabase();
+    expect(await rows()).toBe(1);
+    const one = await cost(() => get(url), 200);
+    for (let batch = 0; batch < 7; batch++) await Promise.all(Array.from({ length: 7 }, () => queued(view)));
+    await analyzeTestDatabase();
+    expect(await rows()).toBe(50);
+    const fifty = await cost(() => get(url), 200);
+    expect(one).toBeGreaterThan(0);
+    expect(fifty).toBe(one);
+  }, 60_000);
+
   it("deciding an ALL request with 1 and with 50 seats", async () => {
     const small = await reviewed({ guests: 1, rule: "all" });
     const large = await reviewed({ guests: 49, rule: "all" });

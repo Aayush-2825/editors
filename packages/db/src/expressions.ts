@@ -4,7 +4,18 @@
  * Values are always bound as parameters.
  */
 import { ilike, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
-import { deliverables, projects, versions } from "./schema/tables.js";
+import type { NamedSortKey } from "./pagination.js";
+import { deliverables, projects, reviewRequests, tasks, versions } from "./schema/tables.js";
+
+/**
+ * When a deliverable in the review queue is due: its open request's date, else
+ * its task's, else the end of time, so that undated rows sort last. The query
+ * joins both tables.
+ */
+export const reviewDueAt: NamedSortKey = {
+  name: "review_due",
+  expression: sql`coalesce(${reviewRequests.dueAt}, ${tasks.dueAt}, '9999-12-31T23:59:59.999999Z'::timestamptz)`,
+};
 
 /** `count(*)` of the rows that match `condition`. */
 export function countWhere(condition: SQL): SQL<number> {

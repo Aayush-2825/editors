@@ -16,7 +16,8 @@ import {
   workspaceMembers,
 } from "@repo/db/testing";
 import { expect } from "vitest";
-import { analyzeTestDatabase, app, handle, inviteUser, PASSWORD, startHarness, stopHarness } from "./fixtures.js";
+import type { StorageClient } from "@repo/storage";
+import { analyzeTestDatabase, app, handle, inviteUser, PASSWORD, startHarnessWith, stopHarness } from "./fixtures.js";
 
 export { stopHarness };
 
@@ -66,8 +67,13 @@ async function signIn(email: string) {
     .join("; ");
 }
 
+/** Vitest reads a hook's parameters as fixtures, so this one takes none. */
 export async function startReviewsHarness() {
-  await startHarness();
+  await startReviewsHarnessWith();
+}
+
+export async function startReviewsHarnessWith(storage?: StorageClient) {
+  await startHarnessWith(undefined, storage);
   const { db } = handle;
   for (const who of Object.keys(PEOPLE) as (keyof typeof PEOPLE)[]) {
     const email = `${who}@starship.test`;

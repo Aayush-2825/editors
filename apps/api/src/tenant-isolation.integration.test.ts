@@ -1,8 +1,10 @@
 import {
   clientProjectAccess,
+  deliverables,
   eq,
   invitations,
   projects,
+  reviewRequests,
   users,
   workspaceMembers,
   workspaces,
@@ -151,6 +153,32 @@ describe("cross-tenant access", () => {
     const response = await asOwnerA("GET", `${url}?projectId=project-b`);
     expect(response.statusCode, response.body).toBe(404);
     expect(response.body).not.toContain(B_MARK);
+  });
+
+  it("GET /review-queue lists nothing of workspace B, by view or by B's ids in the filters", async () => {
+    const [owner] = await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.id, "member-b"));
+    // B has a video in review, so there is something to leak.
+    await handle.db.update(deliverables).set({ currentVersionId: "version-b" }).where(eq(deliverables.id, "asset-b"));
+    await handle.db.insert(reviewRequests).values({
+      id: "00000000-0000-4000-8000-0000000000d2",
+      workspaceId: "b",
+      projectId: "project-b",
+      deliverableId: "asset-b",
+      versionId: "version-b",
+      stage: "internal",
+      statusBefore: "draft",
+      requestedBy: owner!.userId,
+    });
+    for (const filter of ["", `&assigneeId=${owner!.userId}`, "&clientId=client-b"]) {
+      const response = await asOwnerA("GET", `/review-queue?view=needs_review${filter}`);
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toEqual({
+        items: [],
+        nextCursor: null,
+        counts: { needs_review: 0, revisions: 0, ready_for_client: 0, approved: 0, delivered: 0 },
+        facets: { assignees: [], clients: [] },
+      });
+    }
   });
 
   it("still serves the owner their own workspace", async () => {
