@@ -27,6 +27,8 @@ export interface AccessEvictionOptions {
   /** The chat channels of these projects, for leaving their rooms. */
   readonly channelIdsForProjects: (workspaceId: string, projectIds: readonly string[]) => Promise<readonly string[]>;
   readonly log?: (message: string) => void;
+  /** Also told of every change, for state that is not a Socket.IO socket (open script documents). */
+  readonly afterChange?: (event: AccessChangedEvent) => Promise<void> | void;
 }
 
 /** Applies one change to this node's sockets. Returns how many sockets it touched. */
@@ -62,9 +64,10 @@ export async function startAccessEviction(options: AccessEvictionOptions): Promi
     }
     const parsed = accessChangedEventSchema.safeParse(json);
     if (!parsed.success) return;
-    applyAccessChange(options, parsed.data).catch((error: unknown) => {
+    const failed = (error: unknown) =>
       log(`[realtime] Could not apply access change for ${parsed.data.userId}: ${error instanceof Error ? error.message : String(error)}`);
-    });
+    applyAccessChange(options, parsed.data).catch(failed);
+    Promise.resolve(options.afterChange?.(parsed.data)).catch(failed);
   };
   options.subscriber.on("message", onMessage);
   await options.subscriber.subscribe(REALTIME_ACCESS_CHANNEL);

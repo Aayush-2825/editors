@@ -26,6 +26,7 @@
     "yjs": "^13.6.33"
   },
   "devDependencies": {
+    "@hocuspocus/provider": "^4.10.0",
     "@repo/eslint-config": "workspace:*",
     "@repo/typescript-config": "workspace:*",
     "@types/node": "^22.0.0",

@@ -188,6 +188,19 @@ jobs:
     timeout-minutes: 10
 
     services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: agency_workspace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d agency_workspace"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
       redis:
         image: redis:7-alpine
         ports:
@@ -199,6 +212,8 @@ jobs:
           --health-retries 10
 
     env:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ci_only_password
       REDIS_URL: redis://127.0.0.1:6379
 
     steps:
@@ -223,8 +238,28 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # Random per run, so no role password lives in the repository.
+      - name: Choose database role passwords
+        run: |
+          migrator="$(openssl rand -hex 24)"
+          runtime="$(openssl rand -hex 24)"
+          echo "::add-mask::$migrator"
+          echo "::add-mask::$runtime"
+          {
+            echo "APP_MIGRATOR_PASSWORD=$migrator"
+            echo "APP_RUNTIME_PASSWORD=$runtime"
+            echo "MIGRATOR_DATABASE_URL=postgresql://app_migrator:$migrator@localhost:5432/agency_workspace"
+            echo "DATABASE_URL=postgresql://app_runtime:$runtime@localhost:5432/agency_workspace"
+          } >> "$GITHUB_ENV"
+
       - name: Build realtime service
         run: pnpm turbo run build --filter=@repo/realtime...
+
+      - name: Create the database roles
+        run: pnpm --filter @repo/db db:roles
+
+      - name: Migrate the test database
+        run: pnpm --filter @repo/db db:migrate:run
 
       - name: Realtime tests
         run: pnpm --filter @repo/realtime test
