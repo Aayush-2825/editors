@@ -8,16 +8,12 @@ import {
   createDb,
   eq,
   inArray,
-  projectMemberAssignments,
-  scripts,
   workspaceMembers,
   workspaces,
 } from "@repo/db";
-import { findScriptWorkspace, findWorkspaceBySlug } from "@repo/db/lookups";
+import { findWorkspaceBySlug } from "@repo/db/lookups";
 import {
   canConnectToWorkspaceRealtime,
-  canEditScript,
-  canViewScriptByVisibility,
   CHAT_EVENTS_CHANNEL,
   NOTIFICATIONS_CHANNEL,
   chatChannelEventSchema,
@@ -26,15 +22,14 @@ import {
   notificationServerEventSchema,
   type WorkspaceRole,
 } from "@repo/shared";
-import { Hocuspocus } from "@hocuspocus/server";
 import { createAdapter } from "@socket.io/redis-adapter";
 import { Server, type Socket } from "socket.io";
-import { WebSocketServer } from "ws";
-import * as Y from "yjs";
 
 import { startAccessEviction } from "./access-eviction.js";
 import { canWriteWorkspaceRealtime } from "./realtime-policy.js";
 import { validateRealtimeEnv } from "./env.js";
+import { createScriptSync } from "./script-sync.js";
+import type { YjsLimits } from "./yjs-guard.js";
 
 const port = Number(process.env.REALTIME_PORT ?? process.env.PORT ?? 4001);
 const host = process.env.HOST ?? "0.0.0.0";
@@ -63,6 +58,8 @@ export function createRealtimeServer(options?: {
   appUrl?: string;
   baseUrl?: string;
   rootDomain?: string;
+  /** Overrides the `/yjs` size and connection limits (tests use small ones). */
+  yjsLimits?: Partial<YjsLimits>;
 }) {
   const effectiveEnv = {
     ...process.env,
@@ -92,6 +89,19 @@ export function createRealtimeServer(options?: {
     appURL: options?.appUrl ?? process.env.APP_URL!,
     rootDomain: options?.rootDomain ?? process.env.ROOT_DOMAIN!,
     sendEmail: async () => undefined,
+  });
+
+  const scriptSync = createScriptSync({
+    db: dbHandle.db,
+    repository,
+    auth,
+    origins: {
+      rootDomain: effectiveEnv.ROOT_DOMAIN!,
+      appUrl: effectiveEnv.APP_URL!,
+      apiUrl: effectiveEnv.API_URL!,
+      ...(process.env.REALTIME_DOMAIN ? { realtimeDomain: process.env.REALTIME_DOMAIN.toLowerCase() } : {}),
+    },
+    ...(options?.yjsLimits ? { limits: options.yjsLimits } : {}),
   });
 
   const httpServer = createServer((req, res) => {
@@ -138,6 +148,8 @@ export function createRealtimeServer(options?: {
   void startAccessEviction({
     io,
     subscriber: accessEventsClient,
+    // Open script documents are not Socket.IO sockets: ask them again too.
+    afterChange: (event) => scriptSync.recheck(event),
     channelIdsForProjects: async (workspaceId, projectIds) => {
       if (projectIds.length === 0) return [];
       const rows = await repository
@@ -387,151 +399,13 @@ export function createRealtimeServer(options?: {
     });
   });
 
-  // Phase 6: Hocuspocus /yjs collaborative scripting server
-  // A document is named by script alone, so its workspace is looked up first.
-  const scriptScope = async (scriptId: string) => {
-    const found = await findScriptWorkspace(dbHandle.db, scriptId);
-    return found ? repository.systemScope(found.workspaceId, "script collaboration") : null;
-  };
-
-  const hocuspocus = new Hocuspocus({
-    quiet: true,
-    async onAuthenticate(ctx) {
-      const cookieHeader = ctx.requestHeaders.get("cookie") ?? "";
-      const sessionResult = await auth.api.getSession({
-        headers: new Headers({ cookie: cookieHeader }),
-      });
-      if (!sessionResult?.user) {
-        throw new Error("UNAUTHORIZED");
-      }
-
-      const scriptId = ctx.documentName.replace(/^script:/, "");
-      const repo = await scriptScope(scriptId);
-      const [script] = repo
-        ? await repo.select().from(scripts).where(eq(scripts.id, scriptId)).limit(1)
-        : [];
-      if (!repo || !script) {
-        throw new Error("SCRIPT_NOT_FOUND");
-      }
-
-      const [ws] = await repo
-        .select({ status: workspaces.status })
-        .from(workspaces)
-        .where(eq(workspaces.id, script.workspaceId))
-        .limit(1);
-      if (!ws || ws.status === "suspended") {
-        throw new Error("WORKSPACE_UNAVAILABLE");
-      }
-
-      const [member] = await repo
-        .select({ id: workspaceMembers.id, role: workspaceMembers.role })
-        .from(workspaceMembers)
-        .where(
-          and(
-            eq(workspaceMembers.workspaceId, script.workspaceId),
-            eq(workspaceMembers.userId, sessionResult.user.id),
-          ),
-        )
-        .limit(1);
-      if (!member) {
-        throw new Error("FORBIDDEN");
-      }
-
-      let isAssignedToProject = false;
-      if (script.projectId) {
-        const [assign] = await repo
-          .select({ id: projectMemberAssignments.id })
-          .from(projectMemberAssignments)
-          .where(
-            and(
-              eq(projectMemberAssignments.projectId, script.projectId),
-              eq(projectMemberAssignments.memberId, member.id),
-            ),
-          )
-          .limit(1);
-        isAssignedToProject = Boolean(assign);
-      }
-
-      if (
-        !canViewScriptByVisibility({
-          role: member.role,
-          userId: sessionResult.user.id,
-          visibility: script.visibility,
-          createdByUserId: script.createdByUserId,
-          allowedUserIds: script.allowedUserIds ?? [],
-          isAssignedToProject,
-        })
-      ) {
-        throw new Error("FORBIDDEN");
-      }
-
-      if (
-        ws.status === "read_only" ||
-        !canEditScript(member.role)
-      ) {
-        ctx.connectionConfig.readOnly = true;
-      }
-
-      return {
-        userId: sessionResult.user.id,
-        role: member.role,
-        scriptId: script.id,
-      };
-    },
-    async onLoadDocument(ctx) {
-      const scriptId = ctx.documentName.replace(/^script:/, "");
-      const repo = await scriptScope(scriptId);
-      if (!repo) return;
-      const [script] = await repo
-        .select({ yjsState: scripts.yjsState })
-        .from(scripts)
-        .where(eq(scripts.id, scriptId))
-        .limit(1);
-      if (script?.yjsState) {
-        const update = Buffer.from(script.yjsState, "base64");
-        Y.applyUpdate(ctx.document, new Uint8Array(update));
-      }
-    },
-    async onStoreDocument(ctx) {
-      const scriptId = ctx.documentName.replace(/^script:/, "");
-      const encoded = Buffer.from(Y.encodeStateAsUpdate(ctx.document)).toString(
-        "base64",
-      );
-      const repo = await scriptScope(scriptId);
-      if (!repo) return;
-      await repo
-        .update(scripts)
-        .set({ yjsState: encoded, updatedAt: new Date() })
-        .where(eq(scripts.id, scriptId));
-    },
-  });
-
-  const yjsWss = new WebSocketServer({ noServer: true });
-  yjsWss.on("connection", (ws, req) => {
-    const webHeaders = new Headers();
-    for (const [k, v] of Object.entries(req.headers)) {
-      if (typeof v === "string") webHeaders.set(k, v);
-      else if (Array.isArray(v)) webHeaders.set(k, v.join(", "));
-    }
-    const webReq = new Request(
-      `http://${req.headers.host ?? "localhost"}${req.url ?? "/yjs"}`,
-      { headers: webHeaders },
-    );
-    hocuspocus.handleConnection(ws, webReq);
-  });
-
+  // `/yjs`: collaborative scripts. Socket.IO serves its own path.
   httpServer.on("upgrade", (req, socket, head) => {
-    const pathname = (req.url ?? "").split("?")[0] ?? "";
-    if (pathname === "/yjs" || pathname.startsWith("/yjs/")) {
-      yjsWss.handleUpgrade(req, socket, head, (ws) => {
-        yjsWss.emit("connection", ws, req);
-      });
-    }
+    scriptSync.handleUpgrade(req, socket, head);
   });
 
   async function close() {
-    yjsWss.close();
-    hocuspocus.closeConnections();
+    scriptSync.close();
     await io.close();
     await pubClient.quit().catch(() => undefined);
     await subClient.quit().catch(() => undefined);
@@ -541,7 +415,7 @@ export function createRealtimeServer(options?: {
     await dbHandle.close().catch(() => undefined);
   }
 
-  return { httpServer, io, close };
+  return { httpServer, io, hocuspocus: scriptSync.hocuspocus, close };
 }
 
 const isEntrypoint =
