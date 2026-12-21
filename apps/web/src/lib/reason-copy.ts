@@ -3,6 +3,7 @@
  * never rendered: an unknown code gets the caller's fixed sentence, or one
  * generic one. `codec/no-raw-error-message` enforces it.
  */
+import { REVIEW_OPEN_REASON } from "@repo/shared";
 import { ApiClientError } from "@/lib/api-client";
 
 export const GENERIC_ERROR = "Something went wrong. Try again.";
@@ -63,6 +64,7 @@ const BY_CODE: Record<string, string> = {
   PLAN_PRICE_NOT_SET: "Your plan has no price yet. Contact support to arrange payment.",
   STORAGE_PRICE_NOT_SET: "Extra storage has no price yet. Contact support to add it.",
   REVIEWER_NOT_ELIGIBLE: "Those reviewers cannot be assigned to this review.",
+  REVIEW_OPEN: REVIEW_OPEN_REASON,
   REVIEW_OPTION_NOT_ALLOWED: "That approval rule is not allowed here.",
   REASON_REQUIRED: "Say why, or leave a note on this version, before requesting changes.",
   SEAT_DECIDED: "A reviewer who has decided cannot be removed.",

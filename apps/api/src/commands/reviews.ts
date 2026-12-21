@@ -35,6 +35,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  not,
   projects,
   reviewDecisions,
   reviewRequestReviewers,
@@ -182,7 +183,16 @@ export async function reviewerCandidates(repo: ScopedRepository, versionId: stri
     .from(versions)
     .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
     .innerJoin(projects, eq(projects.id, deliverables.projectId))
-    .where(and(eq(versions.id, versionId), isNull(versions.deletedAt), isNull(deliverables.deletedAt)))
+    .where(
+      and(
+        eq(versions.id, versionId),
+        isNull(versions.deletedAt),
+        isNull(deliverables.deletedAt),
+        // Nothing can be asked of an archived video or in an archived project.
+        eq(deliverables.isArchived, false),
+        not(eq(projects.status, "archived")),
+      ),
+    )
     .limit(1);
   if (!row) throw notFound("Version");
   return loadSeatCandidates(repo, {

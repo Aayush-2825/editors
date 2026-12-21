@@ -60,7 +60,6 @@ async function inOrder<A, B>(lockSql: string, id: string, first: () => PromiseLi
 }
 
 const DELIVERABLE = "select id from deliverables where id = $1 for update";
-const VERSION = "select id from versions where id = $1 for update";
 
 type Answer = { statusCode: number; json: () => unknown };
 const outcome = (response: Answer) => [response.statusCode, json(response).code];
@@ -212,28 +211,31 @@ describe("a client request showing the version × the visibility switch turning 
       .filter((row) => row.action === "version.client_visibility_changed")
       .map((row) => row.metadata as { before: boolean; after: boolean });
 
-  it("the request first: shown, then hidden", async () => {
+  it("the request first: shown, then the hide is refused", async () => {
     const { w, asking, hiding } = await setUp(false);
-    const [asked, hidden] = await inOrder(VERSION, w.versionId, asking("client"), hiding);
-    expect([asked.statusCode, hidden.statusCode]).toEqual([201, 200]);
-    expect(await flagChanges(w.versionId)).toEqual([{ before: false, after: true }, { before: true, after: false }]);
-    expect((await versionRow(w.versionId)).isClientVisible).toBe(false);
+    const [asked, hidden] = await inOrder(DELIVERABLE, w.deliverableId, asking("client"), hiding);
+    expect([asked.statusCode, outcome(hidden)]).toEqual([201, [409, "REVIEW_OPEN"]]);
+    expect(await flagChanges(w.versionId)).toEqual([{ before: false, after: true }]);
+    expect((await versionRow(w.versionId)).isClientVisible).toBe(true);
+    const open = await openRequestsOf(w.versionId);
+    expect(open.map((row) => [row.stage, row.id])).toEqual([["client", json(asked).reviewRequest.id]]);
   });
 
   it("the switch first: hidden, then shown by the request", async () => {
     const { w, asking, hiding } = await setUp(true);
-    const [hidden, asked] = await inOrder(VERSION, w.versionId, hiding, asking("client"));
+    const [hidden, asked] = await inOrder(DELIVERABLE, w.deliverableId, hiding, asking("client"));
     expect([hidden.statusCode, asked.statusCode]).toEqual([200, 201]);
     expect(await flagChanges(w.versionId)).toEqual([{ before: true, after: false }, { before: false, after: true }]);
     expect((await versionRow(w.versionId)).isClientVisible).toBe(true);
+    expect((await openRequestsOf(w.versionId)).map((row) => row.stage)).toEqual(["client"]);
   });
 
   it.each(ORDERS)("a refused request leaves the flag to the switch (request first: %s)", async (requestFirst) => {
     const { w, asking, hiding } = await setUp(true);
     // client2 holds no grant on the project.
     const [a, b] = requestFirst
-      ? await inOrder(VERSION, w.versionId, asking("client2"), hiding)
-      : await inOrder(VERSION, w.versionId, hiding, asking("client2"));
+      ? await inOrder(DELIVERABLE, w.deliverableId, asking("client2"), hiding)
+      : await inOrder(DELIVERABLE, w.deliverableId, hiding, asking("client2"));
     const [asked, hidden] = requestFirst ? [a, b] : [b, a];
     expect([outcome(asked), hidden.statusCode]).toEqual([[422, "REVIEWER_NOT_ELIGIBLE"], 200]);
     expect(await flagChanges(w.versionId)).toEqual([{ before: true, after: false }]);

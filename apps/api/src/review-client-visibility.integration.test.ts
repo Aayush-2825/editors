@@ -145,3 +145,69 @@ describe("who and where the flag is allowed", () => {
     await expectUntouched(w, "draft");
   });
 });
+
+describe("hiding a version that is in a review", () => {
+  const COPY = "This version is in a client review. Cancel or finish the request before hiding it.";
+  const hide = (versionId: string, who: Who = "owner") =>
+    as(who, "PATCH", `/videos/versions/${versionId}/visibility`, { isClientVisible: false });
+
+  it("is refused with 409 REVIEW_OPEN while a client-stage request is open, and changes nothing", async () => {
+    const w = await approved(true);
+    const asked = await ask(w);
+    expect(asked.statusCode, asked.body).toBe(201);
+    const requestId = json(asked).reviewRequest.id as string;
+    const [versionBefore, requestBefore] = [await versionRow(w.versionId), (await requestsOf(w.versionId))[0]!];
+
+    const refused = await hide(w.versionId);
+    expect(outcome(refused)).toEqual([409, "REVIEW_OPEN"]);
+    expect(json(refused).message).toBe(COPY);
+
+    expect(await versionRow(w.versionId)).toEqual(versionBefore);
+    const requestAfter = (await requestsOf(w.versionId))[0]!;
+    expect(requestAfter).toEqual(requestBefore);
+    expect([requestAfter.id, requestAfter.status]).toEqual([requestId, "open"]);
+    expect(await visibilityAudits(w.versionId)).toHaveLength(0);
+  });
+
+  it("is refused for a PM as well", async () => {
+    const w = await approved(true);
+    expect((await ask(w)).statusCode).toBe(201);
+    expect(outcome(await hide(w.versionId, "pm"))).toEqual([409, "REVIEW_OPEN"]);
+  });
+
+  it("is allowed with an internal-stage request open: no client can see it", async () => {
+    const w = await world();
+    const { rowVersion } = await versionRow(w.versionId);
+    const asked = await as("pm", "POST", `/videos/versions/${w.versionId}/review-requests`, {
+      stage: "internal",
+      reviewers: [{ userId: ids.pm2 }],
+      expectedRowVersion: rowVersion,
+    });
+    expect(asked.statusCode, asked.body).toBe(201);
+    const hidden = await hide(w.versionId);
+    expect(hidden.statusCode, hidden.body).toBe(200);
+    expect((await versionRow(w.versionId)).isClientVisible).toBe(false);
+    expect((await requestsOf(w.versionId)).map((row) => row.status)).toEqual(["open"]);
+    expect((await visibilityAudits(w.versionId)).map((row) => row.metadata)).toEqual([{ before: true, after: false }]);
+  });
+
+  it("is allowed once the client request is cancelled or decided", async () => {
+    const w = await approved(true);
+    const asked = await ask(w);
+    const requestId = json(asked).reviewRequest.id as string;
+    expect(outcome(await hide(w.versionId))).toEqual([409, "REVIEW_OPEN"]);
+    expect((await decide("client", requestId)).statusCode).toBe(201);
+    const hidden = await hide(w.versionId);
+    expect(hidden.statusCode, hidden.body).toBe(200);
+    expect((await versionRow(w.versionId)).isClientVisible).toBe(false);
+  });
+
+  it("does not stop showing the version or the download switch", async () => {
+    const w = await approved(true);
+    expect((await ask(w)).statusCode).toBe(201);
+    const shown = await as("owner", "PATCH", `/videos/versions/${w.versionId}/visibility`, { isClientVisible: true });
+    expect(shown.statusCode, shown.body).toBe(200);
+    const download = await as("owner", "PATCH", `/videos/versions/${w.versionId}/download-access`, { clientDownloadEnabled: true });
+    expect(download.statusCode, download.body).toBe(200);
+  });
+});

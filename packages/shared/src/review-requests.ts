@@ -9,6 +9,11 @@ export const reviewerInputSchema = z.union([
 ]);
 export type ReviewerInput = z.infer<typeof reviewerInputSchema>;
 
+/** 409 on hiding a version from the client while a client-stage request is open on it (B3a). */
+export const REVIEW_OPEN_CODE = "REVIEW_OPEN";
+/** The fixed words for it, shown as they are by the API and the web. */
+export const REVIEW_OPEN_REASON = "This version is in a client review. Cancel or finish the request before hiding it.";
+
 /** `POST /videos/versions/:versionId/review-requests` (F3). */
 export const createReviewRequestSchema = z.object({
   stage: z.enum(REVIEW_STAGES),

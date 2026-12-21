@@ -5,6 +5,7 @@
 import {
   clientProjectAccess,
   clients,
+  deliverables,
   eq,
   generateId,
   projects,
@@ -178,6 +179,24 @@ describe("who may ask", () => {
         headers: { ...HEADERS, cookie: cookies.owner },
       });
       expect(response.statusCode, response.body).toBe(400);
+    }
+  });
+
+  it.each(["internal", "client"] as const)("%s stage: an archived deliverable or project has no candidates", async (stage) => {
+    const w = await ready(stage);
+    expect((await candidates("owner", w.versionId, stage)).statusCode).toBe(200);
+    await handle.db.update(deliverables).set({ isArchived: true }).where(eq(deliverables.id, w.deliverableId));
+    try {
+      expect(await code("owner", w.versionId, stage)).toEqual([404, "NOT_FOUND"]);
+    } finally {
+      await handle.db.update(deliverables).set({ isArchived: false }).where(eq(deliverables.id, w.deliverableId));
+    }
+    expect((await candidates("owner", w.versionId, stage)).statusCode).toBe(200);
+    await handle.db.update(projects).set({ status: "archived" }).where(eq(projects.id, "project-a"));
+    try {
+      expect(await code("owner", w.versionId, stage)).toEqual([404, "NOT_FOUND"]);
+    } finally {
+      await handle.db.update(projects).set({ status: "active" }).where(eq(projects.id, "project-a"));
     }
   });
 
