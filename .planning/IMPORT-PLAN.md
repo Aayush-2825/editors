@@ -130,11 +130,11 @@ Nothing new. Each imported object is one short transaction that calls the normal
 |---|---|
 | start a job | `workspaces` FOR NO KEY UPDATE (quota, like `reserveUpload`) → insert reservation → `import_jobs` |
 | claim an item | `import_items` FOR UPDATE SKIP LOCKED, alone, then commit |
-| finish a file | `projects` FOR SHARE → `deliverables` → `versions` insert → then the item row |
-| write a comment thread | `versions` FOR SHARE → insert → item row |
+| finish a file | the upload command's own locks (`projects` FOR SHARE → `deliverables` → `versions` insert); the item row is updated afterwards in a separate transaction |
+| write a comment thread | `versions` FOR SHARE → insert; the item row afterwards in a separate transaction |
 | cancel | `import_jobs` FOR UPDATE; running copies notice at their next check |
 
-Import tables stand after `tasks` in the order: no business command ever takes them.
+Import tables are outside the §6.6 order: no transaction holds an import row and a business row together. The item is claimed and committed, then the normal command runs in its own transaction, then the item is updated in a third.
 
 | Race | Must hold |
 |---|---|

@@ -120,7 +120,7 @@ The table above, plus each widget type × role (server drops it or not), and pla
 
 ## 4. Lock order
 
-Nothing new in §6.6. Configuration rows are leaves: they are locked alone, or after `workspaces`.
+The line is in `STORYBOARDS-PLAN.md` §4. `workflow_statuses` stands **after** `tasks` there (D5): a transition locks the task, then its status. Other configuration rows are leaves, locked alone or after `workspaces`.
 
 | Route | Locks, in order |
 |---|---|

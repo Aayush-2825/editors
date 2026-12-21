@@ -200,7 +200,7 @@ New resource kinds. **New actions, complete list:**
 
 ## 4B. Lock order
 
-`channels` is the **last** position in §6.6, then `messages`. No command holds a channel lock and then takes a business row.
+`channels` and `messages` are **outside** the §6.6 order (the line is in `STORYBOARDS-PLAN.md` §4). No transaction holds a channel lock together with a business row: sends read membership and references first without locks, then lock the channel alone.
 
 | Route | Locks, in order |
 |---|---|

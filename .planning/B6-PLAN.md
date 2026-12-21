@@ -128,9 +128,7 @@ The key is a new secret in its own variable, not the cookie secret, and `token_k
 
 ## 4. Lock order
 
-One insertion into ARCHITECTURE §6.6, between assignments and deliverables:
-
-`… → project_member_assignments → `**`share_links → guest_identities → guest_sessions`**` → deliverables → upload_sessions → review_requests → versions → tasks`
+B6 adds one insertion to ARCHITECTURE §6.6, between assignments and deliverables: `share_links → guest_identities → guest_sessions`. The whole line is written once, in `STORYBOARDS-PLAN.md` §4, and amended by PR **LO0** there; no B6 PR edits §6.6.
 
 | Route | Locks, in order |
 |---|---|
@@ -329,7 +327,7 @@ Failing first; exact status codes.
 | PR | One concern | Contents | Depends on |
 |---|---|---|---|
 | **B6a** | who the guest is | `db: guest sessions`; `api: per-link guest session cookie`; `api: argon2 passcodes` | nothing open |
-| **B6b** | guests deciding | `api: guest verification code`; `api: link re-check in decide`; `api: revoke ends sessions`; `web: guest decide flow`; `docs: lock order` | B6a, **B3b** (decide controls) |
+| **B6b** | guests deciding | `api: guest verification code`; `api: link re-check in decide`; `api: revoke ends sessions`; `web: guest decide flow` | B6a, **B3b** (decide controls) |
 | **B6c** | sending | `db: derived share tokens`; `api: send to client`; `events: sent_to_client mail`; `api: empty scope`; `events: action-required keeps the actor` | B6a, **#73** |
 | **B6d** | its dialog | `web: send to client dialog`; `web: one share dialog` | B6c, B3c |
 | **B6e** | the registry | `api: share link detail, edit, url`; `web: shares section` | B6c, HUB1 |

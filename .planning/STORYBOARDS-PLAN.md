@@ -96,14 +96,16 @@ At most 300 live frames per board, checked under the board lock.
 
 **`storyboard_version_frames`** (S4): primary key `(storyboard_version_id, frame_id)`; `workspace_id`, `storyboard_id`, `ordinal` unique per version, `shot_number`, `caption`, `duration_ms`, `image_id`, and the links as they were. `notes` are **not** copied, so no projection can leak them. The database role gets no UPDATE on this table.
 
-### 2.3 `comments` (RG2; the board branch in S4)
+### 2.3 `comments` (CMT1 first; script branch in RG2; board branch in S4)
+
+**CMT1** is a small PR of its own, independent of the review engine and of Scripts v2: it makes `version_id` nullable, adds `task_id`, `comments_subject_check` over `version_id` and `task_id`, `comments_client_subject_check`, and the parent key per subject. HUB-PLAN K2 depends on it and on nothing else here. RG2 and S4 then add their columns to the same checks.
 
 | Column or rule | Change |
 |---|---|
-| `version_id` | `DROP NOT NULL` |
+| `version_id` | `DROP NOT NULL` (CMT1) |
+| `task_id` | new in CMT1 (used by HUB-PLAN K2) |
 | `script_id`, `script_version_id`, `script_block_id` | new in RG2 |
 | `storyboard_id`, `storyboard_version_id`, `storyboard_frame_id` | new in S4 |
-| `task_id` | new in HUB-PLAN K2 |
 | `comments_subject_check` | exactly one of `version_id`, `script_id`, `storyboard_id`, `task_id` is set; `frame` and `frame_end` only with `version_id`; block and frame columns only with their parent |
 | `comments_client_subject_check` | `audience = 'client'` requires `version_id`, `script_version_id` or `storyboard_version_id` |
 | `comments_parent_same_subject` | the parent key `(workspace_id, version_id, parent_id)` skips rows without a version; one more composite key per subject, so a reply can never cross subjects |
@@ -115,7 +117,8 @@ A team comment may hang on the live draft (no version). A client-audience commen
 `scope_type` gains `storyboard`, with `storyboard_id` and its composite FK; `share_links_scope_check` is replaced by one with the new branch. Scripts add `script` in the same way in their plan.
 
 **New schema objects, complete list**
-- RG2: columns `review_requests.{subject_kind, script_id, script_version_id}`; constraints `rr_subject_check`, `rr_script_version_consistent`, `rr_script_project_consistent`; index `rr_one_open_per_script_version`; columns `comments.{script_id, script_version_id, script_block_id}`; constraints `comments_subject_check`, `comments_client_subject_check` and the script parent key.
+- CMT1: `comments.task_id` with its composite FK; `comments.version_id` nullable; constraints `comments_subject_check`, `comments_client_subject_check`; the per-subject parent key.
+- RG2: columns `review_requests.{subject_kind, script_id, script_version_id}`; constraints `rr_subject_check`, `rr_script_version_consistent`, `rr_script_project_consistent`; index `rr_one_open_per_script_version`; columns `comments.{script_id, script_version_id, script_block_id}`; the script branch of the two comment `CHECK`s and one more parent key.
 - S1: tables `storyboards`, `storyboard_frames`, `storyboard_images`.
 - S4: tables `storyboard_versions`, `storyboard_version_frames`; columns `comments.{storyboard_id, storyboard_version_id, storyboard_frame_id}`; the changed `comments` checks and one parent key.
 - S5: columns `review_requests.{storyboard_id, storyboard_version_id}` with two FKs, one partial unique index and a changed `CHECK`; column `share_links.storyboard_id` with one FK and two changed `CHECK`s.
@@ -182,11 +185,13 @@ Every cell of the two tables above, plus: publisher approves own version (403 `s
 
 ## 4. Lock order
 
-ARCHITECTURE §6.6 gains containers before `deliverables`, and their versions beside `versions`. The full order after B6, C7 and C8:
+**This is the one full lock-order line of the plan pack.** Every other plan points here and states only its own routes. ARCHITECTURE §6.6 is amended **once**, by the docs-only PR **LO0** (§9), to this line:
 
-`workspaces → workspace_members → invitations → client_project_access → projects → project_access_requests → project_member_assignments → share_links → guest_identities → guest_sessions → `**`scripts → storyboards`**` → deliverables → upload_sessions → review_requests → `**`script_versions → storyboard_versions`**` → versions → `**`storyboard_frames`**` → tasks`
+`workspaces → workspace_members → invitations → client_project_access → projects → project_access_requests → project_member_assignments → share_links → guest_identities → guest_sessions → scripts → storyboards → deliverables → upload_sessions → review_requests → script_versions → storyboard_versions → versions → storyboard_frames → tasks → workflow_statuses`
 
-`folders` is placed by FOLDERS-V2-PLAN. Rule for every chain: container, then request, then version, then what hangs below. Several rows of one table: ascending id.
+Added to today's §6.6 (`… → project_member_assignments → deliverables → upload_sessions → review_requests → versions → tasks`): `share_links → guest_identities → guest_sessions` (B6), `scripts → storyboards` before `deliverables`, `script_versions → storyboard_versions` beside `versions`, `storyboard_frames` before `tasks`, and `workflow_statuses` after `tasks` (DASHBOARDS-CUSTOMISATION D5: a transition locks the task, then its status).
+
+Outside the order: `channels`, `messages` and the `import_*` tables are never held together with a business row above. Chat reads membership and references without locks, then locks the channel alone; the importer claims an item row alone, commits, and calls the normal commands in a separate transaction. `folders` is placed by FOLDERS-V2-PLAN. Rule for every chain: container, then request, then version, then what hangs below. Several rows of one table: ascending id.
 
 | Route | Locks, in order |
 |---|---|
@@ -381,8 +386,10 @@ Failing first; exact status codes.
 
 | PR | One concern | Contents | Depends on |
 |---|---|---|---|
+| **LO0** | the one lock-order amendment | `docs: amend ARCHITECTURE 6.6 to the line in §4` (docs only) | nothing. Lands before B6a's implementation merges, so B6a's tests cite it |
+| **CMT1** | comments for more than videos | `db: comments subject (task), nullable version, client-subject check`; `api: comment commands take a subject` (video behaviour unchanged) | nothing; touches neither `reviews.ts` nor #72/#73 files |
 | **RG1** | the engine without video in it | `commands: subject adapter, video only` | **#72, #73 and B3 merged** (they edit `reviews.ts`); B6b and B6c should be in or wait |
-| **RG2** | a second subject | `db: review subject and comment subject`; `authz: script subjects`; `events: subject, readers first`; `docs: amend Invariant 4 and 6.6` | RG1; SCRIPTS-V2 SV2 (script versions with their unique keys) |
+| **RG2** | a second subject | `db: review subject, script comment branch`; `authz: script subjects`; `events: subject, readers first`; `docs: amend Invariant 4` | RG1, CMT1; SCRIPTS-V2 SV2 (script versions with their unique keys) |
 | **S1** | boards | `db: storyboards, frames, images`; `authz: storyboard actions`; `api: boards and frames`; `worker: frame images` | RG2, B7d (storage sum) |
 | **S2** | the editor | `web: storyboard section and editor` | S1, HUB1 |
 | **S3** | links | `api: frame links, task from frame`; `web: links and clip beside frame` | S2, SCRIPTS-V2 SV6 |
@@ -400,11 +407,11 @@ Failing first; exact status codes.
 | #72 | none (§5.2) |
 | #73 | `reviewer-candidates` gets sibling routes over the same `loadSeatCandidates`; `makeClientVisible`, `decisions` and the 0021 text checks apply to every subject |
 
-**Parallel:** S6 with S5; S7 with anything after S4. **Serial:** RG1, RG2, S1, S2, S4, S5.
+**Parallel:** CMT1 and LO0 with anything; S6 with S5; S7 with anything after S4. **Serial:** RG1, RG2, S1, S2, S4, S5.
 
 Libraries: an image processor and a PDF writer are new in the worker. S1 and S6 choose and pin them after reading current documentation and licences; none is named here.
 
-**Doc amendments** (in RG2): Invariant 4 becomes "Only an immutable version can be reviewed: a deliverable version, a published script version or a published storyboard version. Decisions, seats and completion follow one path."; §6.6 as in §4; Invariant 6 and D6 gain one line each (publisher; only deliverables earn).
+**Doc amendments** (in RG2; §6.6 is LO0's): Invariant 4 becomes "Only an immutable version can be reviewed: a deliverable version, a published script version or a published storyboard version. Decisions, seats and completion follow one path."; Invariant 6 and D6 gain one line each (publisher; only deliverables earn).
 
 ---
 

@@ -288,7 +288,7 @@ Failing first; exact status codes.
 | **B7a** | money states that resolve | `commands: one grace check, overdue included`; `worker: void stale storage invoices` | nothing. Ships alone, first |
 | **B7b** | console commands | `db: invoice grace, void and payment fields`; `api: record payment, void, extend grace, setup fee`; `api: page platform lists`; `api: resend owner invitation` | B7a |
 | **B7c** | console screen | `web: platform billing console` | B7b; after B6g if that lands first (PlatformShell) |
-| **B7d** | one storage number | `db: storage usage in SQL`; `api, worker: every reader uses it`; `worker: alerts from snapshots` | nothing open; before HUB3a counts deleted files |
+| **B7d** | one storage number | `db: storage usage in SQL`; `api, worker: every reader uses it`; `worker: alerts from snapshots` | nothing open. **Lands before HUB3a**, so deleted files are counted from the first day |
 | **B7e** | settings | `web: settings shell`; `web: billing and storage pane` | B7d |
 | **B7f** | read-only everywhere | `events: workspace status changed`; `realtime: downgrade on lock`; `web: banner and reasons` | B7a |
 

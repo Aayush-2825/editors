@@ -83,7 +83,7 @@ SELECT count(*) FROM scripts s, jsonb_array_elements_text(s.allowed_user_ids) u
 
 ### 2.3 SV5 (with RG2)
 
-- `review_requests` and `comments` take the script columns described once in `STORYBOARDS-PLAN.md` §2.1 and §2.3.
+- `review_requests` and `comments` take the script columns described once in `STORYBOARDS-PLAN.md` §2.1 and §2.3 (the generalised `comments` base, CMT1, lands earlier and independently).
 - `script_comments` rows move to `comments` (audience `internal`, block id kept, script version null) in the same migration. The old table stays, unwritten, until a later migration with an explicit yes. Counts per script before and after must match, or the migration stops.
 - `script_approvals` stays as history and gets no new rows. `scripts.approval_status` is kept in step by the mirror until its readers are gone.
 
@@ -329,7 +329,7 @@ Failing first; exact status codes.
 | **SV2** | versions and rules on the server | `db: script versions unique, row versions, members`; `authz: script actions`; `api: list in SQL, publish, restore through the document`; `web: versions and compare` | SV1 |
 | **SV3** | references by id | `api: resolve references`; `web: blocks by id`; `worker: convert old blocks` | SV2 |
 | **SV4** | ideas | `db: production status and templates`; `api: templates, convert from the document`; `web: ideas board` | SV2 |
-| **RG1**, **RG2** | the shared engine | STORYBOARDS-PLAN §9 | B3, B6b, B6c; RG2 after SV2 |
+| **RG1**, **RG2** | the shared engine | STORYBOARDS-PLAN §9 | B3, B6b, B6c; CMT1 and LO0 first; RG2 after SV2 |
 | **SV5** | approval and comments | `db: move script comments`; `api: script reviews, remove approve`; `web: review panel` | RG2 |
 | **SV6** | scenes and shots | `docs: amend the block list`; `web: scene and shot blocks`; `api: block tasks` | SV3 |
 | **SV7** | outside readers | `db: script share scope`; `api: portal and share branch`; `web: client view` | SV5, B6e |

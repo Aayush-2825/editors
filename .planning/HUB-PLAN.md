@@ -107,7 +107,11 @@ UNION ALL SELECT 'project_files', count(*) FROM project_files WHERE deleted_at I
 
 ### 2.3 Lists (HUB2a, K1a)
 
-Indexes only, added if `EXPLAIN` on seeded data needs them: `deliverables (workspace_id, project_id, lower(name), id)`; `tasks (workspace_id, status_id, position, id)`.
+Indexes only, added if `EXPLAIN` on seeded data needs them: `deliverables (workspace_id, project_id, (left(lower(name), 200)) COLLATE "C", id)` (the HUB2a key, §5.2); `tasks (workspace_id, status_id, position, id)`.
+
+### 2.3a Position column type
+
+`tasks.position` is `text COLLATE "C"` (the `orderKey` type in `tables.ts`, migration 0011): a fractional-indexing key, default `'a0'`, compared by byte. It is **never a number**. Requests carry neighbour ids, not positions (`{ beforeId, afterId }`, §5.3); the server computes the key. The web's `position: 0` (`project-workspace-client.tsx:325`) and the old `/move` body field disappear with K1b. `storyboard_frames.position` and any later ordered list use the same type, and cursor keys over it are text keys (§5.2).
 
 ### 2.4 Needed from Folders v2
 
@@ -117,9 +121,9 @@ Indexes only, added if `EXPLAIN` on seeded data needs them: `deliverables (works
 
 ### 2.5 Task comments (K2)
 
-`comments` gains a task subject. The table change (nullable `version_id`, a subject `CHECK`) is defined once in `STORYBOARDS-PLAN.md` §2.3; K2 adds only `task_id` and its branch of that `CHECK`. Attachments need no table: `project_files.task_id` exists.
+`comments` gains a task subject through **CMT1**, a small PR of its own (nullable `version_id`, `task_id`, the subject `CHECK`; defined in `STORYBOARDS-PLAN.md` §2.3), so K2 does not wait for Scripts v2. Attachments need no table: `project_files.task_id` exists.
 
-**New schema objects, complete list:** table `user_view_preferences`; columns `deleted_by_id` and `purge_after` on three tables; three consistency `CHECK`s; three partial indexes; up to two list indexes; column `comments.task_id` with its composite FK.
+**New schema objects, complete list:** table `user_view_preferences`; columns `deleted_by_id` and `purge_after` on three tables; three consistency `CHECK`s; three partial indexes; up to two list indexes; (column `comments.task_id` and its FK arrive in CMT1).
 
 ---
 
@@ -226,7 +230,7 @@ ARCHITECTURE §6.6 stays as it is. No new position. Files and preferences are lo
 - `sort`: `created_desc` (default, today's order), `created_asc`, `updated_desc`, `name_asc`, `name_desc`. `search`: 1 to 120 characters on the deliverable name. `status`: the review statuses of #72.
 - **#67 and #71 stay byte-identical.** Without the new parameters the query, order, response and cursors are today's: filters that are unset are left out of the cursor scope (`packages/db/src/pagination.ts`, `scopeOf`), so old cursors stay valid.
 - `folderCounts` still ignores `search`, `status` and `sort`, as its type comment promises.
-- **Text keys.** `NamedSortKey` (#72) gains `kind: "timestamp" | "text"`. A text key has its own cursor payload branch (`t`, at most 200 characters, no NUL) and sorts by `lower(name) COLLATE "C"`. The existing payload is unchanged. This is the only touch on the shared helper; its existing tests must pass unmodified.
+- **Text keys.** `NamedSortKey` (#72) gains `kind: "timestamp" | "text"`. A text key has its own cursor payload branch (`t`, at most 200 characters, no NUL). **The key is truncated deterministically inside the expression, not only in the cursor:** the sort key is `(left(lower(deliverables.name), 200)) COLLATE "C"`, then `id`. Order, comparison and cursor value use that one expression, so the keyset stays exact and the cursor is bounded. The index uses the same expression: `(workspace_id, project_id, (left(lower(name), 200)) COLLATE "C", id)`. Names that share their first 200 characters tie on the key and are ordered by `id`; the PR reports how many such names exist (expected 0). The cursor value is bound with `COLLATE "C"` on both sides of every comparison, as `tasks.position` already is. The existing payload is unchanged. This is the only touch on the shared helper; its existing tests must pass unmodified.
 - Grid and List read the same endpoint.
 
 ### 5.3 Kanban
@@ -282,7 +286,7 @@ Select with the checkbox, Shift-click, or `X`; `Esc` clears. The bar shows the c
 
 ### 7.3 Uploads
 
-Dropping anywhere in Assets uploads to the open folder. The tray sits in the app shell, so it survives section changes: one row per file with progress, pause, retry and cancel, and a total. Three files at once. The duplicate question is asked once per batch ("Add as new versions", "Add as new videos", "Ask each time"). The server contract (`commands/uploads.ts`) does not change.
+Dropping anywhere in Assets uploads to the open folder. The tray sits in the app shell, so it survives section changes: one row per file with progress, pause, retry and cancel, and a total. Three files at once. **Dropping a folder from disk builds the folder tree** (Frame.io parity, and the fallback if the import of IMPORT-PLAN is a no-go): the web walks the dropped directory, creates the folders top-down through the Folders v2 API (reusing a folder of the same name in the same parent), then uploads each file into its folder. Limits per drop: 6 levels, 500 folders, 2,000 files; deeper levels are joined into the last one as "A / B" and listed in the tray. Needs `create_folder` and `upload`; without them the drop is refused with the reason before anything is created. Until Folders v2 is merged, a folder drop offers "Upload N files without folders". The duplicate question is asked once per batch ("Add as new versions", "Add as new videos", "Ask each time"). The server contract (`commands/uploads.ts`) does not change.
 
 ### 7.4 States
 
@@ -359,12 +363,12 @@ Failing first; exact status codes.
 | **HUB1** | the shell | `api: project hub read`; `web: project panel and header`; `web: move sections off tabs`; `api, web: member emails for managers only`; `docs: amend DESIGN_SYSTEM 6.3 and ARCHITECTURE 11.5` | B3b merged (both edit project entry points); Folders v2 API for the tree, or the flat list until then |
 | **HUB2a** | finding things | `db: text sort keys`; `api: sort, search and status on the videos list` | **#72 merged** (`NamedSortKey`) |
 | **HUB2b** | looking at things | `db, api: view preferences`; `web: grid and list`; `web: selection bar` | HUB1, HUB2a |
-| **HUB2c** | batch upload | `web: upload tray and drop anywhere` | HUB1 |
+| **HUB2c** | batch upload | `web: upload tray and drop anywhere`; `web: folder drop builds the tree` | HUB1; Folders v2 for the tree part |
 | **K1a** | board data | `api: transition and reorder under locks`; `api: lane paging`; `api: deliverable summary on cards` | HUB2a (text keys) |
 | **K1b** | board screen | `web: dnd-kit board`; `web: request review from a refused drop`; `api: remove tasks move` | HUB1, K1a, B3c |
-| **HUB3a** | deletion that can be undone | `db: purge columns`; `api: soft delete, restore, project file delete`; `worker: purge` | nothing open; best before real customer data |
+| **HUB3a** | deletion that can be undone | `db: purge columns`; `api: soft delete, restore, project file delete`; `worker: purge` | **B7d merged first**, so deleted files are counted from the first day (B7-PLAN §5.4); best before real customer data |
 | **HUB3b** | its screen | `web: recently deleted` | HUB1, HUB3a |
-| **K2** | work on a task | `db: task subject on comments`; `api: task comments and attachments`; `web: inspector` | the comment generalisation (STORYBOARDS-PLAN RG2) |
+| **K2** | work on a task | `api: task comments and attachments`; `web: inspector` | **CMT1** (STORYBOARDS-PLAN §9), not Scripts v2 |
 
 **Contracts touched**
 
@@ -375,7 +379,7 @@ Failing first; exact status codes.
 | #72 (`NamedSortKey`, queue) | `NamedSortKey` gains `kind`, default `timestamp`; queue cursors unchanged. Soft-deleted rows must drop out of the queue (tested) |
 | #73 (candidates, `decisions`, `makeClientVisible`) | none |
 
-**Parallel:** HUB3a with anything; HUB2a with HUB1; HUB2c with K1a. **Serial:** HUB1 before every other web PR.
+**Order note:** B7d lands before HUB3a. **Parallel:** HUB3a with anything except B7d; HUB2a with HUB1; HUB2c with K1a. **Serial:** HUB1 before every other web PR.
 
 Libraries: `@dnd-kit/core` 6 and `@dnd-kit/sortable` 10 are the ROADMAP pins and are not installed at the base SHA. K1b reads the current documentation before wiring them.
 
@@ -395,7 +399,7 @@ Libraries: `@dnd-kit/core` 6 and `@dnd-kit/sortable` 10 are the ROADMAP pins and
 | Q8 | Does moving a card to Archived archive its videos? | No, as today |
 | Q9 | Where does workspace-wide Tasks (`/projects` directory board) go? | Unchanged in this plan; it reuses K1b's board |
 | Q10 | Build HUB3a early? | Yes: until it lands, every delete is final |
-| Q11 | Task comments are a Must in M1, but K2 waits for the comment generalisation, which ships with Scripts v2 (C7). Bring it forward? | Keep the order. If the client wants task comments for Demo A, take only the `comments` half of RG2 (nullable `version_id`, subject `CHECK`) into K2; scripts and boards then add their branch to it. Attachments do not wait |
+| Q11 | Task comments are a Must in M1. Do they wait for Scripts v2? | No (decided): the comments half of RG2 is split out as CMT1, so K2 depends only on CMT1 |
 
 **Risks**
 
