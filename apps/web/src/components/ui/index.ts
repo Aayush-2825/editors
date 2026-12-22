@@ -25,6 +25,8 @@ export * from "./media-grid";
 export * from "./menu";
 export * from "./owner-stack";
 export * from "./page-header";
+export * from "./page-panel";
+export * from "./perm-menu";
 export * from "./read-only-banner";
 export * from "./row-list";
 export * from "./section";

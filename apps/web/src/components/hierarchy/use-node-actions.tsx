@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { HierarchyCrumb } from "@repo/shared";
-import { MenuItem, MenuLabel, useToast } from "@/components/ui";
+import { permMenu, useToast } from "@/components/ui";
 import {
   api,
   ApiClientError,
@@ -11,8 +11,7 @@ import {
   type HierarchyProjectRow,
 } from "@/lib/api-client";
 import { canMoveTo, HIERARCHY_KEY } from "@/lib/hierarchy";
-import { locked, offers } from "@/lib/perm";
-import { disabledCopy, errorCopy } from "@/lib/reason-copy";
+import { errorCopy } from "@/lib/reason-copy";
 import { useDragMove, type DragProps } from "@/lib/use-drag-move";
 import { DeleteDialog } from "./delete-dialog";
 import { MoveDialog } from "./move-dialog";
@@ -77,31 +76,12 @@ export function useNodeActions(): NodeActions & { dialog: React.ReactNode } {
     },
   );
 
-  const menuFor = (node: TreeRow, path: Path): React.ReactNode => {
-    const items = [
-      { action: "rename", needs: "update", label: "Rename" },
-      { action: "move", needs: "update", label: "Move to…" },
-      { action: "delete", needs: "delete", label: "Delete" },
-    ] as const;
-    const offered = items.filter((item) => offers(node._perm, item.needs));
-    if (offered.length === 0) return undefined;
-    const isLocked = offered.some((item) => locked(node._perm, item.needs));
-    return (
-      <>
-        {isLocked ? <MenuLabel>{disabledCopy("update", "read_only")}</MenuLabel> : null}
-        {offered.map(({ action, needs, label }) => (
-          <MenuItem
-            key={action}
-            disabled={locked(node._perm, needs)}
-            destructive={action === "delete" && !isLocked}
-            onSelect={() => setOpen({ action, node, path })}
-          >
-            {label}
-          </MenuItem>
-        ))}
-      </>
-    );
-  };
+  const menuFor = (node: TreeRow, path: Path) =>
+    permMenu(node._perm, [
+      { label: "Rename", needs: "update", onSelect: () => setOpen({ action: "rename", node, path }) },
+      { label: "Move to…", needs: "update", onSelect: () => setOpen({ action: "move", node, path }) },
+      { label: "Delete", needs: "delete", destructive: true, onSelect: () => setOpen({ action: "delete", node, path }) },
+    ]);
 
   let dialog: React.ReactNode = null;
   if (open) {

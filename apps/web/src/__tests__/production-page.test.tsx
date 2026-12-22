@@ -1,0 +1,345 @@
+/** A project: its header, and Edited (FOLDERS-V2-AND-HIERARCHY-PLAN §13). */
+import * as React from "react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { NuqsTestingAdapter } from "nuqs/adapters/testing";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ProjectsShell } from "@/components/hierarchy/projects-shell";
+import { ProjectPage } from "@/components/production/project-page";
+import { ApiClientError } from "@/lib/api-client";
+import { renderWithTooltips } from "./render";
+
+const mocks = vi.hoisted(() => ({
+  api: {
+    getCurrentWorkspace: vi.fn(),
+    listHierarchyClients: vi.fn(),
+    listHierarchyNodes: vi.fn(),
+    listProjects: vi.fn(),
+    getProject: vi.fn(),
+    getProjectWorkspace: vi.fn(),
+    updateProject: vi.fn(),
+    listEdited: vi.fn(),
+    planVideo: vi.fn(),
+    listProjectVideos: vi.fn(),
+    listProjectFolders: vi.fn(),
+    createProjectFolder: vi.fn(),
+    deleteProjectFolder: vi.fn(),
+    listProjectMembers: vi.fn(),
+    listShareLinks: vi.fn(),
+    listMembers: vi.fn(),
+    updateVideoAsset: vi.fn(),
+    archiveVideoAsset: vi.fn(),
+    unarchiveVideoAsset: vi.fn(),
+    deleteVideoAsset: vi.fn(),
+    deleteVideoVersion: vi.fn(),
+    getVideoVersionDetail: vi.fn(),
+  },
+  router: { push: vi.fn(), replace: vi.fn() },
+  toast: vi.fn(),
+}));
+
+vi.mock("@/lib/api-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api-client")>();
+  return { ...actual, api: { ...actual.api, ...mocks.api } };
+});
+vi.mock("next/navigation", () => ({ useRouter: () => mocks.router, usePathname: () => "/projects/p1" }));
+vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ push: mocks.toast }) }));
+vi.mock("@/components/studio/app-studio-frame", () => ({
+  AppStudioFrame: ({ children, breadcrumbs, sidebar }: { children: React.ReactNode; breadcrumbs?: { label: string }[]; sidebar?: { content: React.ReactNode } }) => (
+    <div>
+      <nav aria-label="Breadcrumb">{breadcrumbs?.map((crumb) => crumb.label).join(" / ")}</nav>
+      {sidebar?.content}
+      {children}
+    </div>
+  ),
+}));
+
+const PROJECT_ACTIONS = ["view", "upload", "update", "view_members", "manage_access", "create_folder", "delete_folder", "create_task", "assign", "share_link_create"];
+const header = (extra = {}) => ({
+  project: {
+    id: "p1",
+    name: "Brand film",
+    status: "active",
+    dueAt: "2027-01-04T23:59:59Z",
+    client: { id: "acme", name: "Acme" },
+    _perm: { actions: PROJECT_ACTIONS },
+  },
+  path: [
+    { nodeType: "client", id: "acme", name: "Acme" },
+    { nodeType: "container", id: "spring", name: "Spring launch" },
+  ],
+  people: [{ name: "Priya", role: "editor" }],
+  peopleCount: 3,
+  tabs: ["normal"],
+  sections: ["edited"],
+  canManageShares: true,
+  ...extra,
+});
+const video = (id: string, name: string, extra = {}) => ({
+  deliverableId: id,
+  name,
+  description: "Fast cuts",
+  group: null,
+  posterUrl: null,
+  durationMs: 61_000,
+  versionId: `v-${id}`,
+  versionNumber: 3,
+  status: { source: "task", key: "in_review", label: "With the client" },
+  editor: { name: "Priya" },
+  client: { name: "Acme" },
+  dueAt: null,
+  taskId: `t-${id}`,
+  _perm: { actions: ["view", "update", "upload", "archive", "delete_deliverable"], rowVersion: 7 },
+  ...extra,
+});
+const planned = video("d2", "Teaser", { versionId: null, versionNumber: null, durationMs: null, status: { source: "task", key: "backlog", label: "Backlog" } });
+const studio = (actions: string[]) => ({
+  workspace: { id: "w", name: "Starship", status: "active" },
+  actor: { name: "A", email: "a@x.test", role: "x" },
+  _perm: { actions },
+});
+
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  Object.assign(Element.prototype, { hasPointerCapture: () => false, scrollIntoView: () => {} });
+});
+afterEach(cleanup);
+beforeEach(() => {
+  vi.resetAllMocks();
+  const { api } = mocks;
+  api.getCurrentWorkspace.mockResolvedValue(studio(["view_studio", "manage_projects", "view_team"]));
+  api.listHierarchyClients.mockResolvedValue({ clients: [], unassigned: null, nextCursor: null });
+  api.listHierarchyNodes.mockResolvedValue({ path: [], containers: [], projects: [], nextCursor: null });
+  api.getProject.mockResolvedValue({ project: { description: "Two minutes, warm." }, statuses: [] });
+  api.getProjectWorkspace.mockResolvedValue(header());
+  api.listEdited.mockResolvedValue({ items: [video("d1", "Hero"), planned], nextCursor: null });
+  api.listProjectVideos.mockResolvedValue({
+    assets: [],
+    nextCursor: null,
+    folderCounts: { all: 2, unfiled: 1, archived: 1, folders: [{ folderName: "Reels", count: 1 }] },
+  });
+  api.listProjectFolders.mockResolvedValue({ folders: [{ id: "g1", name: "Reels" }] });
+  api.listProjectMembers.mockResolvedValue({ members: [], nextCursor: null });
+  api.listShareLinks.mockResolvedValue({ shareLinks: [], nextCursor: null, _perm: { actions: [] } });
+  api.listMembers.mockResolvedValue({
+    members: [
+      { id: "m1", userId: "u1", name: "Priya", role: "editor" },
+      { id: "m2", userId: "u2", name: "Sofia", role: "client_reviewer" },
+    ],
+    nextCursor: null,
+  });
+});
+
+const view = (search = "") => {
+  const onUrlUpdate = vi.fn();
+  renderWithTooltips(
+    <NuqsTestingAdapter searchParams={search} onUrlUpdate={onUrlUpdate} hasMemory>
+      <ProjectsShell>
+        <ProjectPage projectId="p1" />
+      </ProjectsShell>
+    </NuqsTestingAdapter>,
+  );
+  return onUrlUpdate;
+};
+const crumbs = () => screen.getByRole("navigation", { name: "Breadcrumb" }).textContent;
+async function choose(title: string, action: string | RegExp) {
+  fireEvent.keyDown(await screen.findByRole("button", { name: `Actions for ${title}` }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: action }));
+}
+
+describe("the header", () => {
+  it("says what the project is, where it is and who is in it", async () => {
+    view();
+    expect(await screen.findByRole("heading", { level: 1, name: "Brand film" })).toBeTruthy();
+    expect(crumbs()).toBe("Clients / Acme / Spring launch / Brand film");
+    expect(screen.getByRole("link", { name: "Acme" }).getAttribute("href")).toBe("/projects/clients/acme");
+    expect(screen.getByText(/^Due 4 Jan/)).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Priya, Editor; 2 others" })).toBeTruthy();
+    expect(await screen.findByText("Two minutes, warm.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Tasks" }).getAttribute("href")).toBe("/tasks?project=p1");
+  });
+
+  it("has one primary button and no strip of tabs, and no word of a canvas", async () => {
+    view();
+    expect(await screen.findAllByRole("button", { name: "New video" })).toHaveLength(1);
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/canvas/i);
+  });
+
+  it("changes the status in place", async () => {
+    mocks.api.updateProject.mockResolvedValue({});
+    view();
+    fireEvent.change(await screen.findByRole("combobox", { name: "Project status" }), { target: { value: "on_hold" } });
+    await waitFor(() => expect(mocks.api.updateProject).toHaveBeenCalledWith("p1", { status: "on_hold" }));
+  });
+
+  it("opens Members and Shares beside the page, one at a time", async () => {
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: "Members" }));
+    expect(await screen.findByRole("complementary", { name: "Members" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Shares" }));
+    expect(await screen.findByRole("complementary", { name: "Shares" })).toBeTruthy();
+    expect(screen.queryByRole("complementary", { name: "Members" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Edited" })).toBeTruthy();
+  });
+});
+
+describe("someone here only through a task", () => {
+  beforeEach(() => {
+    mocks.api.getCurrentWorkspace.mockResolvedValue(studio(["view_studio"]));
+    mocks.api.getProjectWorkspace.mockResolvedValue(
+      header({ path: [], people: [], peopleCount: 0, canManageShares: false, project: { ...header().project, _perm: { actions: ["view", "upload"] } } }),
+    );
+    mocks.api.listEdited.mockResolvedValue({ items: [video("d1", "Hero", { _perm: { actions: ["view", "upload"], rowVersion: 1 } })], nextCursor: null });
+  });
+
+  it("sees the project by its name alone: no tree, no place, no people, no Members or Shares", async () => {
+    view();
+    expect(await screen.findByRole("link", { name: /Hero/ })).toBeTruthy();
+    expect(crumbs()).toBe("Brand film");
+    expect(screen.queryByRole("tree")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Acme" })).toBeNull();
+    for (const name of ["Members", "Shares", "New video"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(document.body.textContent).not.toContain("Spring launch");
+    expect(mocks.api.listMembers).not.toHaveBeenCalled();
+  });
+});
+
+it("a project one does not have offers to ask for it, and names nothing", async () => {
+  mocks.api.getProjectWorkspace.mockRejectedValue(new ApiClientError(404, "NOT_FOUND", "raw"));
+  mocks.api.listProjects.mockResolvedValue({ projects: [], nextCursor: null, _perm: { actions: ["request_project_access"] } });
+  view();
+  expect(await screen.findByRole("button", { name: "Request access" })).toBeTruthy();
+  expect(crumbs()).toBe("Not available");
+  expect(mocks.api.listEdited).not.toHaveBeenCalled();
+});
+
+describe("Edited", () => {
+  it("opens the review page of a cut, and the task of a planned one", async () => {
+    view();
+    expect((await screen.findByRole("link", { name: /Hero/ })).getAttribute("href")).toBe("/projects/p1/videos/v-d1");
+    expect(screen.getByRole("link", { name: /Teaser/ }).getAttribute("href")).toBe("/tasks?project=p1&task=t-d2");
+    expect(screen.getByText("With the client")).toBeTruthy();
+    expect(screen.getByText("Planned")).toBeTruthy();
+  });
+
+  it("does not say the client again, which the header does", async () => {
+    view();
+    const grid = await screen.findByRole("list", { name: "Edited videos" });
+    expect(within(grid).queryByText("Acme")).toBeNull();
+  });
+
+  it("asks the server for a filter, keeps it in the address and has none for archived ones", async () => {
+    const onUrlUpdate = view();
+    const status = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Status" });
+    expect([...status.options].map((option) => option.value)).not.toContain("archived");
+    fireEvent.change(status, { target: { value: "in_review" } });
+    await waitFor(() => expect(mocks.api.listEdited.mock.lastCall![1]).toMatchObject({ status: "in_review" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Editor" }), { target: { value: "me" } });
+    await waitFor(() => expect(mocks.api.listEdited.mock.lastCall![1]).toMatchObject({ status: "in_review", assigneeId: "me" }));
+    expect(onUrlUpdate.mock.lastCall![0].queryString).toBe("?status=in_review&editor=me");
+    for (const [, query] of mocks.api.listEdited.mock.calls) expect(query).not.toHaveProperty("archived");
+  });
+
+  it("plans a video with its editor, and leaves the clients out of the choice", async () => {
+    mocks.api.planVideo.mockResolvedValue({});
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: "New video" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Reel 4" } });
+    const editor = screen.getByLabelText<HTMLSelectElement>("Editor", { selector: "[role=dialog] select" });
+    await waitFor(() => expect([...editor.options].map((option) => option.textContent)).toEqual(["Nobody yet", "Priya"]));
+    fireEvent.change(editor, { target: { value: "u1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create video" }));
+    await waitFor(() =>
+      expect(mocks.api.planVideo).toHaveBeenCalledWith("p1", expect.objectContaining({ name: "Reel 4", assigneeId: "u1" }), expect.any(String)),
+    );
+  });
+
+  it("renames, regroups, archives and deletes with the version it was shown", async () => {
+    for (const call of ["updateVideoAsset", "archiveVideoAsset", "deleteVideoAsset"] as const) mocks.api[call].mockResolvedValue({});
+    view();
+    await choose("Hero", "Rename");
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Hero 2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await waitFor(() => expect(mocks.api.updateVideoAsset).toHaveBeenCalledWith("d1", { title: "Hero 2" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await choose("Hero", "Change group…");
+    fireEvent.change(screen.getByLabelText("Group", { selector: "[role=dialog] select" }), { target: { value: "Reels" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mocks.api.updateVideoAsset).toHaveBeenCalledWith("d1", { folderName: "Reels" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await choose("Hero", "Archive");
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(mocks.api.archiveVideoAsset).toHaveBeenCalledWith("d1", 7));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await choose("Hero", "Delete");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(mocks.api.deleteVideoAsset).toHaveBeenCalledWith("d1"));
+  });
+
+  it("downloads and deletes single versions", async () => {
+    mocks.api.deleteVideoVersion.mockResolvedValue({});
+    const version = (n: number) => ({
+      id: `v${n}`,
+      versionNumber: n,
+      fileSizeBytes: 5 * 1024 * 1024,
+      transcodeStatus: "ready",
+      isClientVisible: n === 1,
+      createdAt: "2026-12-01T00:00:00Z",
+      _perm: { actions: ["download", "delete_version"] },
+    });
+    mocks.api.getVideoVersionDetail.mockResolvedValue({ asset: { id: "d1" }, version: version(2), versions: [version(2), version(1)] });
+    view();
+    await choose("Hero", "Versions…");
+    expect(await screen.findByRole("button", { name: "Download version 1" })).toBeTruthy();
+    expect(screen.getAllByText("5.0 MB")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Delete version 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete version 2" }));
+    await waitFor(() => expect(mocks.api.deleteVideoVersion).toHaveBeenCalledWith("v2"));
+  });
+
+  it("keeps groups: makes one, and removes the one that is chosen", async () => {
+    mocks.api.createProjectFolder.mockResolvedValue({ folder: { id: "g2", name: "Cutdowns" } });
+    mocks.api.deleteProjectFolder.mockResolvedValue({});
+    view("?group=Reels");
+    await waitFor(() => expect(mocks.api.listEdited.mock.lastCall![1]).toMatchObject({ group: "Reels" }));
+    await choose("Edited", "New group…");
+    fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Cutdowns" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create group" }));
+    await waitFor(() => expect(mocks.api.createProjectFolder).toHaveBeenCalledWith("p1", "Cutdowns"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.change(screen.getByRole("combobox", { name: "Group" }), { target: { value: "Reels" } });
+    await choose("Edited", "Remove group Reels");
+    await waitFor(() => expect(mocks.api.deleteProjectFolder).toHaveBeenCalledWith("p1", "g1"));
+  });
+
+  it("brings an archived video back from a panel of its own", async () => {
+    mocks.api.unarchiveVideoAsset.mockResolvedValue({});
+    view();
+    await screen.findByRole("link", { name: /Hero/ });
+    mocks.api.listProjectVideos.mockResolvedValue({
+      assets: [{ id: "d9", title: "Old cut", versions: [{ id: "v9" }], _perm: { actions: ["unarchive"], rowVersion: 2 } }],
+      nextCursor: null,
+      folderCounts: { all: 2, unfiled: 1, archived: 1, folders: [] },
+    });
+    await choose("Edited", "Archived videos");
+    const panel = await screen.findByRole("complementary", { name: "Archived videos" });
+    fireEvent.click(await within(panel).findByRole("button", { name: "Unarchive Old cut" }));
+    await waitFor(() => expect(mocks.api.unarchiveVideoAsset).toHaveBeenCalledWith("d9", 2));
+  });
+
+  it("says when there is nothing, and when nothing matches", async () => {
+    mocks.api.listEdited.mockResolvedValue({ items: [], nextCursor: null });
+    view();
+    expect(await screen.findByText("No videos yet.")).toBeTruthy();
+    cleanup();
+    view("?status=approved");
+    expect(await screen.findByText("No videos match.")).toBeTruthy();
+  });
+});

@@ -56,7 +56,9 @@ import type {
   ReviewStatus,
   ProjectAccessRequestView,
   FolderCounts,
+  EditedItem,
   HierarchyCrumb,
+  PlanVideoInput,
   ProjectSection,
   ProjectTab,
 } from "@repo/shared";
@@ -380,6 +382,17 @@ export interface HierarchyNodesResponse {
   containers: HierarchyContainerRow[];
   projects: HierarchyProjectRow[];
   nextCursor: string | null;
+}
+
+/** `EditedItem` as it comes over the wire. */
+export type EditedVideo = Omit<EditedItem<Perm>, "dueAt"> & { dueAt: string | null };
+
+export interface EditedListParams extends PageParams {
+  status?: WorkflowSystemCategory;
+  /** `me`, a user id, or `none`. */
+  assigneeId?: string;
+  group?: string;
+  sort?: "updated_desc" | "name_asc";
 }
 
 /** The header of a project. Someone here only through a task gets no `path` and no people. */
@@ -1079,6 +1092,17 @@ export const api = {
     }),
   getProjectWorkspace: (projectId: string, signal?: AbortSignal) =>
     apiRequest<ProjectWorkspaceResponse>(`/api/v1/workspace/projects/${encodeURIComponent(projectId)}/workspace`, { signal }),
+
+  listEdited: (projectId: string, query: EditedListParams = {}, signal?: AbortSignal) =>
+    apiRequest<{ items: EditedVideo[]; nextCursor: string | null }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/edited${queryString(query)}`,
+      { signal },
+    ),
+  planVideo: (projectId: string, input: PlanVideoInput, idempotencyKey: string) =>
+    apiRequest<{ deliverableId: string; taskId: string }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/videos/plan`,
+      { method: "POST", body: JSON.stringify(input), headers: { "Idempotency-Key": idempotencyKey } },
+    ),
 
   // Phase 2: Projects, Workflow Statuses & Flat Tasks
   listProjects: (slug?: string | null, page: PageParams = {}, signal?: AbortSignal) =>
