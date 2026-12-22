@@ -45,7 +45,7 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "resolve":
       return resolve(actor, target);
     case "change_audience":
-      if (!isManager(actor)) return deny("role");
+      if (!isManager(actor) || target.comment?.versionId === null) return deny("role");
       return target.comment?.deleted ? deny("state") : ALLOW;
     case "set_client_visible":
       if (!isManager(actor)) return deny("role");

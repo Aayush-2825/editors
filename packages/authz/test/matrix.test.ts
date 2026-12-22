@@ -50,7 +50,9 @@ import {
   expectedTask,
   expectedVersion,
   expectedRequest,
+  expectedTaskComment,
   expectedTaskScoped,
+  TASK_COMMENT_RULES,
   TASK_SCOPE_CASES,
   type CommentState,
   type DeliverableState,
@@ -98,6 +100,19 @@ const rawWorld =
     if (actor.kind !== "member" || w.memberProjectIds === null) return;
     w.memberProjectIds = item.project === "assigned" ? ["p-1"] : [];
     w.tasks.forEach((task, n) => (task.assigneeId = item.project === "task" && n === 0 ? actor.userId : SOMEONE));
+  };
+/** A comment `c-x` on the task `t-1`, reached as the case says. */
+const taskCommentWorld =
+  (s: { deleted?: boolean; access?: "project" | "task" | "none"; workspace?: VersionState["workspace"] }) =>
+  (actor: Actor) =>
+  (w: World): void => {
+    base(w, s.workspace ?? "active");
+    w.comments = [
+      { id: "c-x", versionId: null, taskId: "t-1", audience: "internal", authorUserId: SOMEONE, guestIdentityId: null, deleted: s.deleted ?? false },
+    ];
+    if (actor.kind !== "member" || w.memberProjectIds === null) return;
+    w.memberProjectIds = (s.access ?? "project") === "project" ? ["p-1"] : [];
+    w.tasks[0]!.assigneeId = s.access === "task" ? actor.userId : SOMEONE;
   };
 const rawActions = (Object.keys(RAW_RULES) as (keyof typeof RAW_RULES)[]).flatMap((kind) =>
   (Object.keys(RAW_RULES[kind]) as Action[]).map((action) => ({
@@ -278,6 +293,26 @@ describe("generated permission matrix", () => {
                   );
                 }
               }
+    report(mismatches, checked, 500);
+  });
+
+  it("comments on a task: every profile", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const deleted of BOOLS)
+        for (const access of ["project", "task", "none"] as const)
+          for (const workspace of WORKSPACES) {
+            const actor = actorFor(profile);
+            for (const action of Object.keys(TASK_COMMENT_RULES) as (keyof typeof TASK_COMMENT_RULES)[]) {
+              const ref = action === "comment_internal" ? ({ kind: "task", id: "t-1" } as const) : ({ kind: "comment", id: "c-x" } as const);
+              const s = { deleted, access, workspace };
+              checked++;
+              check(mismatches, actor, taskCommentWorld(s)(actor), ref, action, expectedTaskComment(profile, action, s), () =>
+                JSON.stringify(s),
+              );
+            }
+          }
     report(mismatches, checked, 500);
   });
 
@@ -1149,6 +1184,28 @@ it("permission-matrix.md matches the rules", async () => {
             },
           ];
         },
+      })),
+    ),
+    stateTable(
+      "Comment on a task (P2-A)",
+      "The team only, and always internal. `comment_internal` is asked on the task, the rest on the comment.",
+      (
+        [
+          ["write one", "comment_internal", {}],
+          ["write one, with only the task", "comment_internal", { access: "task" }],
+          ["write one, no way to the task", "comment_internal", { access: "none" }],
+          ["write one, read_only", "comment_internal", { workspace: "read_only" }],
+          ["read", "view", {}],
+          ["reply", "comment", {}],
+          ["reply, deleted", "comment", { deleted: true }],
+          ["resolve", "resolve", {}],
+          ["change its audience", "change_audience", {}],
+        ] as const
+      ).map(([label, action, s]) => ({
+        label,
+        ref: action === "comment_internal" ? ({ kind: "task", id: "t-1" } as const) : ({ kind: "comment", id: "c-x" } as const),
+        action,
+        edit: taskCommentWorld(s),
       })),
     ),
     stateTable("payout_reject", "Owner only, while pending.", [

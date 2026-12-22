@@ -88,6 +88,32 @@ const linkColumns = {
   linkExpiresAt: shareLinks.expiresAt,
 };
 
+const commentColumns = {
+  commentId: comments.id,
+  commentTaskId: comments.taskId,
+  audience: comments.audience,
+  authorUserId: comments.authorUserId,
+  guestIdentityId: comments.guestIdentityId,
+  commentDeletedAt: comments.deletedAt,
+};
+
+type CommentRow = {
+  [K in keyof typeof commentColumns]: (typeof commentColumns)[K]["_"]["data"] | null;
+};
+
+function addComment(into: Map<string, CommentFacts>, row: CommentRow, versionId: string | null): void {
+  if (row.commentId === null) return;
+  into.set(row.commentId, {
+    id: row.commentId,
+    versionId,
+    taskId: row.commentTaskId,
+    audience: row.audience!,
+    authorUserId: row.authorUserId,
+    guestIdentityId: row.guestIdentityId,
+    deleted: row.commentDeletedAt !== null,
+  });
+}
+
 type LinkRow = {
   [K in keyof typeof linkColumns]: (typeof linkColumns)[K]["_"]["data"] | null;
 };
@@ -239,17 +265,25 @@ export async function loadPolicyContext(
         : undefined,
     );
 
+  // Tasks asked for, directly or through a comment on one.
+  const requestedTask = anyOf(
+    among(tasks.id, taskIds),
+    commentIds.length > 0
+      ? inArray(tasks.id, repo.select({ id: comments.taskId }).from(comments).where(inArray(comments.id, commentIds)))
+      : undefined,
+  );
+
   const deliverableFilter = neededDeliverable(deliverables.id);
   const taskFilter = anyOf(
-    among(tasks.id, taskIds),
+    requestedTask,
     deliverableFilter
       ? inArray(tasks.id, repo.select({ id: deliverables.taskId }).from(deliverables).where(deliverableFilter))
       : undefined,
   );
   const projectFilter = anyOf(
     among(projects.id, projectIds),
-    taskIds.length > 0
-      ? inArray(projects.id, repo.select({ id: tasks.projectId }).from(tasks).where(inArray(tasks.id, taskIds)))
+    requestedTask
+      ? inArray(projects.id, repo.select({ id: tasks.projectId }).from(tasks).where(requestedTask))
       : undefined,
     deliverableFilter
       ? inArray(projects.id, repo.select({ id: deliverables.projectId }).from(deliverables).where(deliverableFilter))
@@ -287,7 +321,8 @@ export async function loadPolicyContext(
         .where(and(deliverableFilter, isNull(deliverables.deletedAt)))
     : [];
 
-  // 3. Projects, with their needed tasks and the project- and folder-scoped links.
+  // 3. Projects, with their needed tasks, the asked-for comments on those and the
+  //    project- and folder-scoped links.
   const projectRows = projectFilter
     ? await repo
         .select({
@@ -296,11 +331,13 @@ export async function loadPolicyContext(
           taskId: tasks.id,
           assigneeId: tasks.assigneeId,
           category: workflowStatuses.systemCategory,
+          ...commentColumns,
           ...linkColumns,
         })
         .from(projects)
         .leftJoin(tasks, and(eq(tasks.projectId, projects.id), taskFilter ?? inArray(tasks.id, [])))
         .leftJoin(workflowStatuses, eq(workflowStatuses.id, tasks.statusId))
+        .leftJoin(comments, and(eq(comments.taskId, tasks.id), inArray(comments.id, commentIds)))
         .leftJoin(
           shareLinks,
           and(
@@ -327,11 +364,7 @@ export async function loadPolicyContext(
           reviewStatus: versions.reviewStatus,
           isClientVisible: versions.isClientVisible,
           clientDownloadEnabled: versions.clientDownloadEnabled,
-          commentId: comments.id,
-          audience: comments.audience,
-          authorUserId: comments.authorUserId,
-          guestIdentityId: comments.guestIdentityId,
-          commentDeletedAt: comments.deletedAt,
+          ...commentColumns,
         })
         .from(versions)
         .leftJoin(
@@ -401,6 +434,7 @@ export async function loadPolicyContext(
 
   const projectFacts = new Map<string, ProjectFacts>();
   const taskFacts = new Map<string, TaskFacts>();
+  const commentFacts = new Map<string, CommentFacts>();
   for (const row of projectRows) {
     projectFacts.set(row.id, { id: row.id, clientId: row.clientId });
     if (row.taskId !== null) {
@@ -411,6 +445,7 @@ export async function loadPolicyContext(
         category: row.category!,
       });
     }
+    addComment(commentFacts, row, null);
     addLink(linkFacts, row, now);
   }
 
@@ -443,18 +478,10 @@ export async function loadPolicyContext(
     ...commentVersionIds,
     ...[...reviewRequestFacts.values()].filter((r) => requestIds.includes(r.id)).map((r) => r.versionId),
   ]);
-  const commentFacts = new Map<string, CommentFacts>();
   for (const row of versionRows) {
     if (row.commentId === null) continue;
     asked.add(row.id);
-    commentFacts.set(row.commentId, {
-      id: row.commentId,
-      versionId: row.id,
-      audience: row.audience!,
-      authorUserId: row.authorUserId,
-      guestIdentityId: row.guestIdentityId,
-      deleted: row.commentDeletedAt !== null,
-    });
+    addComment(commentFacts, row, row.id);
   }
 
   // Every request of each loaded deliverable is in `deliverableRows`.

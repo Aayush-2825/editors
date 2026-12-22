@@ -16,7 +16,7 @@ import type {
 } from "../policy-context.js";
 
 /**
- * A resource with the rows above it (comment → version → deliverable → project).
+ * A resource with the rows above it (comment → version → deliverable → project, or comment → task → project).
  * `request` is the open request of a version, or the request itself.
  */
 export interface Target {
@@ -42,19 +42,18 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
       const project = ctx.projects.get(ref.id);
       return project ? { ref, project } : null;
     }
-    case "task": {
-      const task = ctx.tasks.get(ref.id);
-      const project = task && ctx.projects.get(task.projectId);
-      return task && project ? { ref, task, project } : null;
-    }
+    case "task":
+      return taskChain(ctx, ref, ref.id);
     case "deliverable":
       return deliverableChain(ctx, ref, ref.id);
     case "version":
       return versionChain(ctx, ref, ref.id);
     case "comment": {
       const comment = ctx.comments.get(ref.id);
-      const chain = comment && versionChain(ctx, ref, comment.versionId);
-      return comment && chain ? { ...chain, comment } : null;
+      if (!comment) return null;
+      const chain =
+        comment.versionId !== null ? versionChain(ctx, ref, comment.versionId) : taskChain(ctx, ref, comment.taskId ?? "");
+      return chain ? { ...chain, comment } : null;
     }
     case "review_request": {
       const request = ctx.reviewRequests.get(ref.id);
@@ -91,6 +90,12 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
       return payout ? { ref, payout } : null;
     }
   }
+}
+
+function taskChain(ctx: PolicyContext, ref: ResourceRef, taskId: string): Target | null {
+  const task = ctx.tasks.get(taskId);
+  const project = task && ctx.projects.get(task.projectId);
+  return task && project ? { ref, task, project } : null;
 }
 
 function deliverableChain(ctx: PolicyContext, ref: ResourceRef, deliverableId: string): Target | null {

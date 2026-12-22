@@ -143,7 +143,9 @@ export interface ReviewRequestFacts {
 
 export interface CommentFacts {
   readonly id: string;
-  readonly versionId: string;
+  /** What it is about: a version, or else a task (the team's own, always internal). */
+  readonly versionId: string | null;
+  readonly taskId?: string | null;
   readonly audience: CommentAudience;
   readonly authorUserId: string | null;
   readonly guestIdentityId: string | null;

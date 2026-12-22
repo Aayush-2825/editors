@@ -394,6 +394,41 @@ export interface RequestState {
   readonly workspace: VersionState["workspace"];
 }
 
+/* ------------------------------------------------------------------ */
+/* Comments on a task (HUB-PLAN §2.5, MASTER P2-A): the team only       */
+/* ------------------------------------------------------------------ */
+
+export interface TaskCommentState {
+  readonly deleted: boolean;
+  readonly workspace: VersionState["workspace"];
+  /** How an editor or scriptwriter reaches the task; the others are not asked. */
+  readonly access: "project" | "task" | "none";
+}
+
+/** On the task: `comment_internal` writes one. On the comment: the rest. Nobody changes its audience. */
+export const TASK_COMMENT_RULES = {
+  comment_internal: { who: STAFF },
+  view: { who: STAFF },
+  comment: { who: STAFF, live: true },
+  resolve: { who: ["owner", "pm", "editor"], live: true },
+  change_audience: { who: [] },
+} as const;
+
+export function expectedTaskComment(
+  profile: Profile,
+  action: keyof typeof TASK_COMMENT_RULES,
+  s: TaskCommentState,
+): Expected {
+  if (profile === "client" || profile === "guest") return "visibility";
+  if (!MANAGERS.includes(profile) && s.access === "none") return "not_member";
+  if (s.workspace === "suspended") return "read_only";
+  const rule: { who: readonly Profile[]; live?: boolean } = TASK_COMMENT_RULES[action];
+  let verdict: Expected = true;
+  if (!rule.who.includes(profile)) verdict = "role";
+  else if (rule.live && s.deleted) verdict = "state";
+  return readOnly(action, s.workspace, verdict);
+}
+
 export function expectedRequest(
   profile: Profile,
   action: "view" | "cancel_request" | "amend_reviewers",

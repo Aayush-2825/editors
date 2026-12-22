@@ -787,7 +787,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const row = await versionRow(repo, ref.id);
         const userId = actorUserId(actor)!;
         const { comment } = await createComment(repo, {
-          version: row.version,
+          subject: { kind: "version", id: ref.id, durationFrames: row.version.durationFrames },
           author:
             actor.kind === "client"
               ? { kind: "client", userId }

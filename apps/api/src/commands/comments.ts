@@ -2,7 +2,8 @@
  * F4 comment/annotate. The audience is decided here and nowhere else (D9):
  * staff top level is internal unless a PM or owner picks otherwise, clients and
  * guests write to the client audience, and replies inherit their parent's.
- * Replies are one level deep.
+ * Replies are one level deep. A comment is about a subject: a version, or a task,
+ * whose comments are the team's own and always internal (0024).
  */
 import {
   and,
@@ -24,20 +25,42 @@ export type CommentAuthor =
   | { kind: "client"; userId: string }
   | { kind: "guest"; shareLinkId: string; email: string; name: string };
 
-export interface CreateCommentInput {
-  readonly version: {
-    id: string;
-    workspaceId: string;
+interface CommentText {
+  readonly body: string;
+  readonly parentId?: string | null;
+}
+
+export interface VersionComment extends CommentText {
+  readonly subject: {
+    readonly kind: "version";
+    readonly id: string;
     /** Known once the file is probed; a frame past it is refused (F4). */
-    durationFrames?: number | null;
+    readonly durationFrames?: number | null;
   };
   readonly author: CommentAuthor;
-  readonly body: string;
   /** Stored as sent: the source frame the client saw, or `null` for a general note. */
   readonly frame: number | null;
-  readonly parentId?: string | null;
   /** Honoured only for a top-level comment by a PM or owner. */
   readonly requestedAudience?: CommentAudience;
+}
+
+export interface TaskComment extends CommentText {
+  readonly subject: { readonly kind: "task"; readonly id: string };
+  readonly author: Extract<CommentAuthor, { kind: "staff" }>;
+}
+
+export type CreateCommentInput = VersionComment | TaskComment;
+
+/** What only a comment on a version has: a frame, and an audience to choose. */
+function placeOf(input: CreateCommentInput): { frame: number | null; audience: CommentAudience } {
+  if (input.subject.kind === "task") return { frame: null, audience: "internal" };
+  const { subject, author, frame, requestedAudience } = input as VersionComment;
+  const last = subject.durationFrames;
+  if (frame !== null && last !== undefined && last !== null && frame > last) {
+    throw new ApiHttpError(422, "FRAME_OUT_OF_RANGE", `Frame ${frame} is past the end of the video.`);
+  }
+  if (author.kind !== "staff") return { frame, audience: "client" };
+  return { frame, audience: (author.mayChooseAudience ? requestedAudience : undefined) ?? "internal" };
 }
 
 /** Gate 1 creates no drawings (§6.4); a request carrying one is refused whole. */
@@ -54,12 +77,9 @@ const toRichText = (text: string) => ({
 });
 
 export async function createComment(repo: ScopedRepository, input: CreateCommentInput) {
-  const { version, author, frame } = input;
+  const { subject, author } = input;
   const authorUserId = author.kind === "guest" ? null : author.userId;
-  const lastFrame = version.durationFrames;
-  if (frame !== null && lastFrame !== undefined && lastFrame !== null && frame > lastFrame) {
-    throw new ApiHttpError(422, "FRAME_OUT_OF_RANGE", `Frame ${frame} is past the end of the video.`);
-  }
+  const place = placeOf(input);
 
   return repo.transaction(async (tx) => {
     let inherited: CommentAudience | undefined;
@@ -70,7 +90,7 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         .where(
           and(
             eq(comments.id, input.parentId),
-            eq(comments.versionId, version.id),
+            eq(subject.kind === "version" ? comments.versionId : comments.taskId, subject.id),
             isNull(comments.deletedAt),
           ),
         )
@@ -85,31 +105,23 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       inherited = parent.audience;
     }
 
-    const audience: CommentAudience =
-      inherited ??
-      (author.kind !== "staff"
-        ? "client"
-        : author.mayChooseAudience
-          ? (input.requestedAudience ?? "internal")
-          : "internal");
-
-    const guest =
-      author.kind === "guest" ? await guestIdentityFor(tx, version.workspaceId, author) : null;
+    const guest = author.kind === "guest" ? await guestIdentityFor(tx, tx.workspaceId, author) : null;
 
     const [comment] = await tx
       .insert(comments)
       .values({
         id: generateId(),
-        workspaceId: version.workspaceId,
-        versionId: version.id,
+        workspaceId: tx.workspaceId,
+        versionId: subject.kind === "version" ? subject.id : null,
+        taskId: subject.kind === "task" ? subject.id : null,
         parentId: input.parentId ?? null,
         authorUserId,
         guestIdentityId: guest?.id ?? null,
         guestName: author.kind === "guest" ? author.name : null,
-        frame,
+        frame: place.frame,
         body: toRichText(input.body),
         plainText: input.body,
-        audience,
+        audience: inherited ?? place.audience,
       })
       .returning();
 
@@ -138,7 +150,7 @@ export async function setCommentResolved(
           isNull(comments.deletedAt),
         ),
       )
-      .returning({ versionId: comments.versionId });
+      .returning({ versionId: comments.versionId, taskId: comments.taskId });
     if (!changed) return;
     await tx.insert(auditLogs).values({
       id: generateId(),
@@ -149,7 +161,7 @@ export async function setCommentResolved(
       action: resolved ? "comment.resolved" : "comment.reopened",
       targetType: "comment",
       targetId: commentId,
-      metadata: { versionId: changed.versionId },
+      metadata: changed.versionId !== null ? { versionId: changed.versionId } : { taskId: changed.taskId },
     });
   });
 }

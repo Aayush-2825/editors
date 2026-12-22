@@ -216,6 +216,25 @@ describe("changes are picked up", () => {
       .where(eq(shareLinks.id, "l-1"));
   });
 
+  it("a comment on a task loads the task and its project, and no version", async () => {
+    await seed.insert(comments).values({ id: "c-task", taskId: "t-1", audience: "internal", authorUserId: IDS.pm, body: {}, plainText: "Team only" });
+    try {
+      const ref = { kind: "comment", id: "c-task" } as const;
+      const ctx = await loadPolicyContext(repo, await actorOf(IDS.pm), { commentIds: ["c-task", "c-client"] });
+      expect(ctx.comments.get("c-task")).toEqual({
+        id: "c-task", versionId: null, taskId: "t-1", audience: "internal", authorUserId: IDS.pm, guestIdentityId: null, deleted: false,
+      });
+      expect(ctx.comments.get("c-client")).toMatchObject({ versionId: "v-1", taskId: null });
+      expect([...ctx.versions.keys()]).toEqual(["v-1"]);
+      const refs = { commentIds: ["c-task"] };
+      for (const userId of [IDS.owner, IDS.pm, IDS.editor]) expect(await decide(await actorOf(userId), ref, refs), userId).toEqual({ allow: true });
+      expect(await decide(await actorOf(IDS.client), ref, refs)).toMatchObject({ status: 404 });
+      expect(await decide(await guestActor(), ref, refs)).toMatchObject({ status: 404 });
+    } finally {
+      await seed.delete(comments).where(eq(comments.id, "c-task"));
+    }
+  });
+
   it("soft-deleted rows are missing; a deleted comment is a tombstone", async () => {
     const actor = await actorOf(IDS.pm);
     await seed.update(comments).set({ deletedAt: new Date() }).where(eq(comments.id, "c-client"));

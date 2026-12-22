@@ -71,8 +71,8 @@ function memberVisibility(ctx: PolicyContext, actor: MemberActor, target: Target
 /**
  * An editor or scriptwriter assigned a task, without project membership,
  * sees that task's project (the project itself, not its other content), the
- * task, and the deliverables under it with their versions, requests and
- * comments. Share links are visible when they share one of those deliverables.
+ * task and its comments, and the deliverables under it with their versions,
+ * requests and comments. Share links are visible when they share one of those deliverables.
  */
 function taskScoped(ctx: PolicyContext, target: Target): boolean {
   switch (target.ref.kind) {
@@ -81,7 +81,7 @@ function taskScoped(ctx: PolicyContext, target: Target): boolean {
     case "task":
       return target.task !== undefined && ctx.assignedTaskIds.has(target.task.id);
     default: {
-      const taskId = target.deliverable?.taskId ?? null;
+      const taskId = target.deliverable?.taskId ?? target.comment?.taskId ?? null;
       return taskId !== null && ctx.assignedTaskIds.has(taskId);
     }
   }
@@ -126,7 +126,10 @@ function clientContentVisibility(target: Target): Decision {
   if (target.ref.kind === "review_request" && target.request?.stage !== "client") {
     return deny("visibility");
   }
-  if (target.comment && target.comment.audience !== "client") return deny("visibility");
+  // A comment on a task is the team's, whatever its row says.
+  if (target.comment && (target.comment.audience !== "client" || target.comment.versionId === null)) {
+    return deny("visibility");
+  }
   return ALLOW;
 }
 

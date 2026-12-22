@@ -621,7 +621,7 @@ export function createShareLinkRoutes(
         refuseAnnotation(request.body);
 
         const { comment } = await createComment(repo, {
-          version,
+          subject: { kind: "version", id: version.id, durationFrames: version.durationFrames },
           author: { kind: "guest", shareLinkId: link.id, email: guest.email, name: guest.name },
           body: request.body.body,
           frame: request.body.frame,

@@ -501,6 +501,22 @@ The `resolve` action on a comment. Clients act on their own only; editors on any
 | own, deleted | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | own, read_only | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN |
 
+### Comment on a task (P2-A)
+
+The team only, and always internal. `comment_internal` is asked on the task, the rest on the comment.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| write one | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| write one, with only the task | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| write one, no way to the task | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| write one, read_only | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| read | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| reply | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| reply, deleted | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| resolve | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| change its audience | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+
 ### payout_reject
 
 Owner only, while pending.
