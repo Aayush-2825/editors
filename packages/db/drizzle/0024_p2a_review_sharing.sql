@@ -21,6 +21,7 @@ ALTER TABLE "guest_sessions" ADD CONSTRAINT "guest_sessions_ws_link_identity_fk"
 ALTER TABLE "notifications" ADD CONSTRAINT "notifications_grouped_into_fk" FOREIGN KEY ("workspace_id","user_id","grouped_into_id") REFERENCES "public"."notifications"("workspace_id","user_id","id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "comments_workspace_task_created_idx" ON "comments" USING btree ("workspace_id","task_id","created_at") WHERE "comments"."task_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "email_deliveries_share_link_idx" ON "email_deliveries" USING btree ("workspace_id","share_link_id") WHERE "email_deliveries"."share_link_id" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX "guest_sessions_link_identity_idx" ON "guest_sessions" USING btree ("workspace_id","share_link_id","guest_identity_id");--> statement-breakpoint
 CREATE INDEX "notifications_inbox_idx" ON "notifications" USING btree ("workspace_id","user_id","created_at","id") WHERE "notifications"."archived_at" IS NULL AND "notifications"."grouped_into_id" IS NULL;--> statement-breakpoint
 CREATE INDEX "notifications_grouped_into_idx" ON "notifications" USING btree ("workspace_id","grouped_into_id") WHERE "notifications"."grouped_into_id" IS NOT NULL;--> statement-breakpoint
 -- What a guest wrote keeps the name shown today. Fills the new columns only. Nothing bounded an

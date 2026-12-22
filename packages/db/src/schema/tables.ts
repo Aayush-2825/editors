@@ -2205,6 +2205,8 @@ export const guestSessions = pgTable(
     check("guest_sessions_otp_sends_check", sql`${table.otpSends} >= 0`),
     check("guest_sessions_otp_pair_check", sql`(${table.otpHash} IS NULL) = (${table.otpExpiresAt} IS NULL)`),
     check("guest_sessions_expiry_check", sql`${table.expiresAt} <= ${table.createdAt} + interval '7 days'`),
+    // The registry's guests with their names, and the cascade from an identity.
+    index("guest_sessions_link_identity_idx").on(table.workspaceId, table.shareLinkId, table.guestIdentityId),
     index("guest_sessions_link_active_idx")
       .on(table.workspaceId, table.shareLinkId)
       .where(sql`${table.revokedAt} IS NULL`),

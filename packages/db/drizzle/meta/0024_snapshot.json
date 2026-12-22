@@ -1,5 +1,5 @@
 {
-  "id": "4a0091c5-a2ea-4c55-ac9f-a5bfb5f50a1c",
+  "id": "50b6e1e2-501b-4973-90f1-13fb0dd60e0b",
   "prevId": "1afd4451-9461-492a-a2e0-d86bcec1f2f3",
   "version": "7",
   "dialect": "postgresql",
@@ -3175,6 +3175,33 @@
         }
       },
       "indexes": {
+        "guest_sessions_link_identity_idx": {
+          "name": "guest_sessions_link_identity_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "share_link_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "guest_identity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "guest_sessions_link_active_idx": {
           "name": "guest_sessions_link_active_idx",
           "columns": [
