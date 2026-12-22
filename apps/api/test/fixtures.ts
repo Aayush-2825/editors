@@ -25,6 +25,9 @@ import {
   messageReactions,
   messages,
   notifications,
+  projectFileMedia,
+  rawAssignments,
+  rawFolders,
   scriptComments,
   scripts,
   shareLinks,
@@ -79,6 +82,9 @@ export const ACCESS_B = "00000000-0000-4000-8000-0000000000c2";
 /** An empty container under "No client", in each workspace. */
 export const CONTAINER_A = "00000000-0000-4000-8000-0000000000d1";
 export const CONTAINER_B = "00000000-0000-4000-8000-0000000000d2";
+/** An empty folder at the raw root of `project-a` and of `project-b`. */
+export const RAW_FOLDER_A = "00000000-0000-4000-8000-0000000000e1";
+export const RAW_FOLDER_B = "00000000-0000-4000-8000-0000000000e2";
 export let handle: DbClientHandle;
 export let app: FastifyInstance;
 export let cookie = "";
@@ -125,6 +131,9 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
   await db
     .insert(projectFolders)
     .values({ id: `folder-${ws}`, workspaceId: ws, projectId: `project-${ws}`, name: `${mark} raw` });
+  await db
+    .insert(rawFolders)
+    .values({ id: ws === "a" ? RAW_FOLDER_A : RAW_FOLDER_B, workspaceId: ws, projectId: `project-${ws}`, depth: 1, name: `${mark} footage` });
   await db.insert(deliverables).values({
     id: `asset-${ws}`,
     workspaceId: ws,
@@ -318,6 +327,9 @@ export async function snapshot(ws: "a" | "b") {
       editorLedgerEntries,
       payoutRequests,
       workspaceInvoices,
+      projectFileMedia,
+      rawAssignments,
+      rawFolders,
     ].map(async (table) => inOneOrder(await db.select().from(table).where(eq(table.workspaceId, ws)))),
   );
 }

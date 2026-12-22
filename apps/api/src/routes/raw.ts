@@ -1,0 +1,275 @@
+/**
+ * Tree B: the raw footage and assets of a project (FOLDERS-V2-AND-HIERARCHY-PLAN
+ * §7–§11). Staff only. Rows come through `visibleRawCondition`, so a hidden folder
+ * is neither named nor counted, and answers as an unknown id does. No response
+ * has an email, and someone with only a task here is named no other owner.
+ */
+import type { AppAuth } from "@repo/auth";
+import {
+  actorUserId,
+  authorize,
+  hasPlaceInTree,
+  toPerm,
+  visibleRawCondition,
+  type PolicyContext,
+  type ResourceAction,
+} from "@repo/authz";
+import {
+  and,
+  eq,
+  ilike,
+  isNull,
+  keyset,
+  projectFileMedia,
+  projectFileName,
+  projectFiles,
+  type Database,
+  type RawOwnerFilter,
+  type ScopedRepository,
+} from "@repo/db";
+import {
+  createRawFolderSchema,
+  deleteRawQuerySchema,
+  moveRawFolderSchema,
+  RAW_FOLDERS_SHOWN,
+  rawListQuerySchema,
+  renameRawFolderSchema,
+  type RawFileItem,
+  type RawFolderItem,
+  type RawOwner,
+} from "@repo/shared";
+import { isWorkspaceObjectKey, type StorageClient } from "@repo/storage";
+import type { FastifyRequest } from "fastify";
+import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import { z } from "zod";
+import { raw as commands } from "../commands/raw.js";
+import type { AuditSource } from "../commands/support.js";
+import type { DomainConfig } from "../lib/domain.js";
+import { idempotently } from "../lib/idempotency.js";
+import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
+import { AuthzDeniedError, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
+
+export interface RawRoutesDeps {
+  db: Database;
+  auth: Pick<AppAuth, "api">;
+  domainConfig: DomainConfig;
+  storage?: StorageClient | undefined;
+}
+
+const RAW_URL_TTL_SECONDS = 900;
+const projectParams = z.object({ projectId: z.string().min(1) });
+const folderParams = projectParams.extend({ folderId: z.string().min(1) });
+
+/** An unknown id, a hidden item and one of another project get this one answer. */
+const notFound = () => new AuthzDeniedError({ allow: false, status: 404, reason: "not_found" });
+
+const auditOf = (authz: RequestAuthz, request: FastifyRequest): AuditSource => ({
+  actorUserId: actorUserId(authz.actor),
+  ipAddress: getClientIp(request),
+  userAgent: getUserAgent(request),
+});
+
+/** Allows `action` on a folder of this project, or throws. */
+function assertFolder(
+  authz: RequestAuthz,
+  policy: PolicyContext,
+  projectId: string,
+  folderId: string,
+  action: ResourceAction<"raw_folder">,
+): void {
+  authz.assert(policy, { kind: "raw_folder", id: folderId }, action);
+  if (policy.rawFolders.get(folderId)!.projectId !== projectId) throw notFound();
+}
+
+type Owners = Pick<RawFolderItem, "owners" | "othersCount" | "ownersFrom">;
+
+/** Who each item belongs to, as this caller may know it (§9 "Audience rules"). */
+export async function ownersOf(
+  repo: ScopedRepository,
+  policy: PolicyContext,
+  projectId: string,
+  items: { folderIds: readonly string[]; fileIds: readonly string[] },
+): Promise<(kind: "folder" | "file", id: string) => Owners> {
+  const { actor } = policy;
+  const limited = !hasPlaceInTree(policy, projectId);
+  const rows = await repo.raw.owners({
+    ...items,
+    visible: visibleRawCondition(policy, projectId),
+    onlyUserId: limited && actor.kind === "member" ? actor.userId : undefined,
+  });
+  const byItem = new Map<string, { owners: RawOwner[]; othersCount: number; ownersFrom: Owners["ownersFrom"] }>();
+  for (const { kind, id, person, from } of rows) {
+    const key = `${kind}:${id}`;
+    const entry = byItem.get(key) ?? { owners: [], othersCount: 0, ownersFrom: from };
+    if (person) entry.owners.push(person);
+    else entry.othersCount += 1;
+    byItem.set(key, entry);
+  }
+  return (kind, id) => byItem.get(`${kind}:${id}`) ?? { owners: [], othersCount: 0, ownersFrom: null };
+}
+
+export function createRawRoutes(deps: RawRoutesDeps): FastifyPluginAsyncZod {
+  return async (app) => {
+    app.get(
+      "/api/v1/workspace/projects/:projectId/raw",
+      { schema: { params: projectParams, querystring: rawListQuerySchema } },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo, actor } = authz;
+        const { projectId } = request.params;
+        const { folderId = null, owner: askedOwner, kind, sort, search, cursor, limit } = request.query;
+        const policy = await authz.load({ projectIds: [projectId], rawFolderIds: folderId === null ? [] : [folderId] });
+        authz.assert(policy, { kind: "workspace", id: repo.workspaceId }, "view_studio");
+        authz.assert(policy, { kind: "project", id: projectId }, "view");
+        // Otherwise the filter would tell someone with only a task who is here and what they own.
+        if (askedOwner !== undefined && askedOwner !== "me" && !hasPlaceInTree(policy, projectId)) {
+          throw new AuthzDeniedError({ allow: false, status: 403, reason: "role" });
+        }
+        if (folderId !== null) assertFolder(authz, policy, projectId, folderId, "view");
+
+        const owner: RawOwnerFilter | undefined =
+          askedOwner === "me" && actor.kind === "member"
+            ? { userId: actor.userId }
+            : askedOwner === undefined || askedOwner === "none"
+              ? askedOwner
+              : { memberId: askedOwner };
+        const visible = visibleRawCondition(policy, projectId);
+        const namePattern = search === undefined ? undefined : `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+        const place = { projectId, folderId, visible, owner, namePattern };
+
+        const path = folderId === null ? [] : await repo.raw.path(folderId, visible);
+        const folders = cursor === undefined ? await repo.raw.folders(place, RAW_FOLDERS_SHOWN) : [];
+        const keys = keyset({
+          list: "raw-files",
+          filters: { projectId, folderId: folderId ?? undefined, owner: askedOwner, kind, search },
+          sortBy: sort === "name_asc" ? projectFileName : projectFiles.createdAt,
+          id: projectFiles.id,
+          direction: sort === "name_asc" ? "asc" : "desc",
+          limit,
+          cursor,
+        });
+        const rows = await repo
+          .select({
+            id: projectFiles.id,
+            name: projectFiles.name,
+            kind: projectFiles.kind,
+            mimeType: projectFiles.mimeType,
+            sizeBytes: projectFiles.sizeBytes,
+            createdAt: projectFiles.createdAt,
+            taskId: projectFiles.taskId,
+            rowVersion: projectFiles.rowVersion,
+            mediaStatus: projectFileMedia.status,
+            posterKey: projectFileMedia.posterKey,
+            durationMs: projectFileMedia.durationMs,
+            cursorKey: keys.key,
+          })
+          .from(projectFiles)
+          .leftJoin(projectFileMedia, eq(projectFileMedia.projectFileId, projectFiles.id))
+          .where(
+            and(
+              eq(projectFiles.projectId, projectId),
+              isNull(projectFiles.deletedAt),
+              repo.raw.files(place),
+              kind && eq(projectFiles.kind, kind),
+              namePattern === undefined ? undefined : ilike(projectFiles.name, namePattern),
+              keys.after,
+            ),
+          )
+          .orderBy(...keys.orderBy)
+          .limit(keys.fetch);
+        const { items: files, nextCursor } = keys.page(rows, (row) => row.id);
+
+        const folderIds = folders.map((row) => row.id);
+        const fileIds = files.map((row) => row.id);
+        const perms = await authz.load({ rawFolderIds: folderIds, projectFileIds: fileIds });
+        const owners = await ownersOf(repo, policy, projectId, { folderIds, fileIds });
+        const posterUrl = async (key: string | null) =>
+          deps.storage && isWorkspaceObjectKey(key, repo.workspaceId) ? deps.storage.presignGetObject(key, RAW_URL_TTL_SECONDS) : null;
+
+        return {
+          path,
+          folders: folders
+            .filter(({ id }) => authorize(perms, { kind: "raw_folder", id }, "view").allow)
+            .map(
+              ({ id, name, rowVersion, ...counts }): RawFolderItem => ({
+                id,
+                name,
+                counts,
+                ...owners("folder", id),
+                rowVersion,
+                _perm: toPerm(authz.allowedActions(perms, { kind: "raw_folder", id }), rowVersion),
+              }),
+            ),
+          files: await Promise.all(
+            files
+              .filter(({ id }) => authorize(perms, { kind: "project_file", id }, "view").allow)
+              .map(
+                async ({ id, taskId, mediaStatus, posterKey, durationMs, rowVersion, ...file }): Promise<RawFileItem> => ({
+                  id,
+                  ...file,
+                  isTaskFile: taskId !== null,
+                  media: { status: mediaStatus ?? "none", posterUrl: await posterUrl(posterKey), durationMs },
+                  ...owners("file", id),
+                  rowVersion,
+                  _perm: toPerm(authz.allowedActions(perms, { kind: "project_file", id }), rowVersion),
+                }),
+              ),
+          ),
+          nextCursor,
+        };
+      },
+    );
+
+    app.post(
+      "/api/v1/workspace/projects/:projectId/raw/folders",
+      { schema: { params: projectParams, body: createRawFolderSchema } },
+      async (request, reply) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { projectId } = request.params;
+        const { parentId = null, name } = request.body;
+        if (parentId === null) await authz.authorize({ kind: "project", id: projectId }, "create_folder");
+        else assertFolder(authz, await authz.load({ rawFolderIds: [parentId] }), projectId, parentId, "create_folder");
+        const input = { projectId, parentId, name, audit: auditOf(authz, request) };
+        return idempotently(authz.repo, request, reply, actorUserId(authz.actor)!, (complete) =>
+          commands.createFolder(authz.repo, input, complete),
+        );
+      },
+    );
+
+    app.patch(
+      "/api/v1/workspace/projects/:projectId/raw/folders/:folderId",
+      { schema: { params: folderParams, body: renameRawFolderSchema } },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { projectId, folderId } = request.params;
+        assertFolder(authz, await authz.load({ rawFolderIds: [folderId] }), projectId, folderId, "update");
+        return commands.renameFolder(authz.repo, { ...request.params, ...request.body, audit: auditOf(authz, request) });
+      },
+    );
+
+    app.post(
+      "/api/v1/workspace/projects/:projectId/raw/folders/:folderId/move",
+      { schema: { params: folderParams, body: moveRawFolderSchema } },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { projectId, folderId } = request.params;
+        const { parentId } = request.body;
+        const policy = await authz.load({ rawFolderIds: parentId === null ? [folderId] : [folderId, parentId] });
+        assertFolder(authz, policy, projectId, folderId, "update");
+        if (parentId !== null) assertFolder(authz, policy, projectId, parentId, "view");
+        return commands.moveFolder(authz.repo, { ...request.params, ...request.body, audit: auditOf(authz, request) });
+      },
+    );
+
+    app.delete(
+      "/api/v1/workspace/projects/:projectId/raw/folders/:folderId",
+      { schema: { params: folderParams, querystring: deleteRawQuerySchema } },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { projectId, folderId } = request.params;
+        assertFolder(authz, await authz.load({ rawFolderIds: [folderId] }), projectId, folderId, "delete");
+        return commands.removeFolder(authz.repo, { ...request.params, ...request.query, audit: auditOf(authz, request) });
+      },
+    );
+  };
+}

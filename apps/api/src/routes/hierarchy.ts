@@ -13,6 +13,7 @@ import {
   placedProjectCondition,
   toPerm,
   visibleDeliverableCondition,
+  visibleRawCondition,
   type PolicyContext,
 } from "@repo/authz";
 import {
@@ -293,7 +294,8 @@ export function createHierarchyRoutes(deps: HierarchyRoutesDeps): FastifyPluginA
         const { containerId, clientId, clientName: nameOfClient, ...project } = row;
 
         // Someone here only through a task sees the project and its client's name: no place in
-        // the tree, no people, and no section beyond their own videos (FH §3, §13).
+        // the tree, no people, and no section beyond their own videos and the raw items
+        // assigned to them, if there are any (FH §3, §13).
         const placed = hasPlaceInTree(policy, projectId);
         const path = !placed
           ? []
@@ -302,7 +304,11 @@ export function createHierarchyRoutes(deps: HierarchyRoutesDeps): FastifyPluginA
             : await containerPath(repo, containerId);
         const people = placed ? await peopleOf(repo, projectId) : [];
         const tabs: ProjectTab[] = ["normal"];
-        const sections: ProjectSection[] = placed ? ["edited", "raw", "script"] : ["edited"];
+        const sections: ProjectSection[] = placed
+          ? ["edited", "raw", "script"]
+          : (await repo.raw.any(projectId, visibleRawCondition(policy, projectId)))
+            ? ["edited", "raw"]
+            : ["edited"];
 
         return {
           project: {

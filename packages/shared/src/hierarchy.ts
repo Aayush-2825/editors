@@ -1,14 +1,11 @@
 /** Tree A: client → containers → Production Project (FOLDERS-V2-AND-HIERARCHY-PLAN §5). */
 import { z } from "zod";
+import { id, text } from "./input.js";
 import { pageQuerySchema } from "./pagination.js";
 import { expectedRowVersionSchema } from "./statuses.js";
 
 /** In place of a client id: the staff-only "No client" root. */
 export const NO_CLIENT_ROOT = "none";
-
-/** Postgres stores no NUL. */
-const text = (max: number) => z.string().trim().min(1).max(max).refine((value) => !value.includes("\0"));
-const id = text(200);
 
 export const hierarchyClientsQuerySchema = pageQuerySchema.extend({ search: text(120).optional() });
 

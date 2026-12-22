@@ -29,6 +29,8 @@ import {
   CONTAINER_B,
   FILE_A,
   FILE_B,
+  RAW_FOLDER_A,
+  RAW_FOLDER_B,
   UPLOAD_A,
   UPLOAD_B,
 } from "./fixtures.js";
@@ -69,6 +71,9 @@ const ROUTE_IDS: Record<string, Record<string, { a: string; b: string }>> = {
   [`${WORKSPACE}/payouts/profiles/:userId`]: { userId: { a: "", b: "" } },
 };
 
+for (const url of ["", "/move"]) {
+  ROUTE_IDS[`${WORKSPACE}/projects/:projectId/raw/folders/:folderId${url}`] = { folderId: { a: RAW_FOLDER_A, b: RAW_FOLDER_B } };
+}
 ROUTE_IDS[`${WORKSPACE}/access-requests/:requestId/decision`] = { requestId: { a: ACCESS_A, b: ACCESS_B } };
 
 /** Not ids of anything: any value will do. */
@@ -104,6 +109,11 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`PUT ${WORKSPACE}/deliverables/:deliverableId/payable-editor`]: { userId: null, expectedRowVersion: 0 },
   [`GET ${WORKSPACE}/projects/:projectId/files`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/files/:fileId/download`]: undefined,
+  [`GET ${WORKSPACE}/projects/:projectId/raw`]: undefined,
+  [`POST ${WORKSPACE}/projects/:projectId/raw/folders`]: { name: "Taken" },
+  [`PATCH ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: { name: "Taken", expectedRowVersion: 0 },
+  [`POST ${WORKSPACE}/projects/:projectId/raw/folders/:folderId/move`]: { parentId: null, expectedRowVersion: 0 },
+  [`DELETE ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/members`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/workspace`]: undefined,
   [`PUT ${WORKSPACE}/projects/:projectId/placement`]: { containerId: null, expectedContainerId: null },
@@ -182,6 +192,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
 /** Required query strings, so that the request reaches the lookup too. */
 const QUERIES: Record<string, string> = {
   [`DELETE ${WORKSPACE}/hierarchy/containers/:containerId`]: "?expectedRowVersion=0",
+  [`DELETE ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: "?expectedRowVersion=0",
   [`GET ${WORKSPACE}/videos/versions/:versionId/reviewer-candidates`]: "?stage=internal",
 };
 
@@ -314,6 +325,9 @@ describe("ids of workspace B in a query or a body", () => {
       ["POST", `/hierarchy/containers/${CONTAINER_A}/move`, { parentId: CONTAINER_B, expectedRowVersion: 0 }],
       ["PUT", "/projects/project-a/placement", { containerId: CONTAINER_B, expectedContainerId: null }],
       ["POST", "/projects", { name: "Taken", containerId: CONTAINER_B }],
+      ["GET", `/projects/project-a/raw?folderId=${RAW_FOLDER_B}`],
+      ["POST", "/projects/project-a/raw/folders", { parentId: RAW_FOLDER_B, name: "Taken" }],
+      ["POST", `/projects/project-a/raw/folders/${RAW_FOLDER_A}/move`, { parentId: RAW_FOLDER_B, expectedRowVersion: 0 }],
     ];
     for (const [method, url, payload] of attempts) {
       const response = await app.inject({

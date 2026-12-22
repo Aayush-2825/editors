@@ -11,7 +11,7 @@ export * from "./plan-config.js";
 export { createDb, type Database, type DbClientHandle } from "./handle.js";
 export * from "./repository/scoped.js";
 export type { ContainerCrumb, PlacedTree } from "./repository/containers.js";
-export { assignedRaw, type RawCondition } from "./repository/raw.js";
+export { assignedRaw, type RawCondition, type RawOwnerFilter, type RawPlace } from "./repository/raw.js";
 export type { StorageUsage } from "./repository/storage-usage.js";
 export { TenantScopeError } from "./repository/tenancy.js";
 export {

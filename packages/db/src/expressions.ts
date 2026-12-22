@@ -6,7 +6,7 @@
 import { ilike, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { TEXT_SORT_KEY_LENGTH } from "@repo/shared";
 import type { NamedSortKey } from "./pagination.js";
-import { clients, deliverables, projects, reviewRequests, tasks, versions } from "./schema/tables.js";
+import { clients, deliverables, projectFiles, projects, reviewRequests, tasks, versions } from "./schema/tables.js";
 
 /**
  * When a deliverable in the review queue is due: its open request's date, else
@@ -26,6 +26,7 @@ const byName = (name: string, column: AnyColumn): NamedSortKey => ({
 });
 export const projectName = byName("project_name", projects.name);
 export const clientName = byName("client_name", clients.name);
+export const projectFileName = byName("project_file_name", projectFiles.name);
 
 /** `count(*)` of the rows that match `condition`. */
 export function countWhere(condition: SQL): SQL<number> {

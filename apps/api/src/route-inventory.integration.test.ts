@@ -7,7 +7,7 @@
 import { createAuth } from "@repo/auth";
 import type { InjectOptions } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ACCESS_A, asOwnerA, CONTAINER_A, FILE_A, handle, routes, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
+import { ACCESS_A, asOwnerA, CONTAINER_A, FILE_A, RAW_FOLDER_A, handle, routes, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { requireRequestAuthz } from "./middleware/authz.js";
 
@@ -235,6 +235,19 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`GET ${WORKSPACE}/projects/:projectId/files`]: { url: "/projects/project-a/files" },
   [`GET ${WORKSPACE}/projects/:projectId/files/:fileId/download`]: {
     url: `/projects/project-a/files/${FILE_A}/download`,
+  },
+  [`GET ${WORKSPACE}/projects/:projectId/raw`]: { url: "/projects/project-a/raw" },
+  [`POST ${WORKSPACE}/projects/:projectId/raw/folders`]: { url: "/projects/project-a/raw/folders", payload: { name: "New" } },
+  [`PATCH ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: {
+    url: `/projects/project-a/raw/folders/${RAW_FOLDER_A}`,
+    payload: { name: "Renamed", expectedRowVersion: 0 },
+  },
+  [`POST ${WORKSPACE}/projects/:projectId/raw/folders/:folderId/move`]: {
+    url: `/projects/project-a/raw/folders/${RAW_FOLDER_A}/move`,
+    payload: { parentId: null, expectedRowVersion: 0 },
+  },
+  [`DELETE ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: {
+    url: `/projects/project-a/raw/folders/${RAW_FOLDER_A}?expectedRowVersion=0`,
   },
   [`GET ${WORKSPACE}/projects/:projectId/members`]: { url: "/projects/project-a/members" },
   [`GET ${WORKSPACE}/tasks`]: { url: "/tasks" },

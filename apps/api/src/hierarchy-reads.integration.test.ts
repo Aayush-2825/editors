@@ -18,6 +18,7 @@ import {
   WORK,
   type Who,
 } from "../test/hierarchy-harness.js";
+import { queriesOf } from "../test/queries.js";
 
 /** In every container name, so that one that leaks is easy to spot. */
 const MARK = "Zirconium";
@@ -372,20 +373,3 @@ describe("cost", () => {
     await handle.db.delete(projectContainers).where(eq(projectContainers.clientId, clientId));
   }, 30_000);
 });
-
-/** Every query of every pooled connection while `work` runs. */
-async function queriesOf(work: () => Promise<unknown>): Promise<number> {
-  const proto = (handle.pool as unknown as { Client: { prototype: { query: (...args: unknown[]) => unknown } } }).Client.prototype;
-  const original = proto.query;
-  let queries = 0;
-  proto.query = function (this: unknown, ...args: unknown[]) {
-    queries += 1;
-    return original.apply(this, args);
-  };
-  try {
-    await work();
-  } finally {
-    proto.query = original;
-  }
-  return queries;
-}

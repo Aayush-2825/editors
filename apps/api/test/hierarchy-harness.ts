@@ -1,5 +1,5 @@
 /**
- * People and builders for the Tree A suites (FOLDERS-V2-AND-HIERARCHY-PLAN §14).
+ * People and builders for the suites of both trees (FOLDERS-V2-AND-HIERARCHY-PLAN §14).
  * Every answer passes through `as`, which refuses an `email` or `contactEmail`
  * key at any depth, for every role.
  */
@@ -10,12 +10,16 @@ import {
   deliverables,
   eq,
   projectContainers,
+  projectFiles,
   projectMemberAssignments,
   projects,
+  rawAssignments,
+  rawFolders,
   tasks,
   versions,
   workspaceMembers,
 } from "@repo/db/testing";
+import type { StorageClient } from "@repo/storage";
 import type { InjectOptions, LightMyRequestResponse } from "fastify";
 import { app, handle, inviteUser, PASSWORD, startHarnessWith } from "./fixtures.js";
 
@@ -42,8 +46,9 @@ async function signIn(email: string) {
 }
 
 /** The harness of `fixtures.ts` with one signed-in person of each kind in workspace "a". */
-export async function startHierarchyHarness() {
-  await startHarnessWith(undefined, undefined, undefined, { rateLimitMax: 100_000 });
+export const startHierarchyHarness = () => startHierarchyHarnessWith(undefined);
+export async function startHierarchyHarnessWith(storage: StorageClient | undefined) {
+  await startHarnessWith(undefined, storage, undefined, { rateLimitMax: 100_000 });
   for (const who of Object.keys(PEOPLE) as (keyof typeof PEOPLE)[]) {
     const email = `${who}@starship.test`;
     userIds[who] = (await inviteUser({ email, name: `Person ${who}`, headers: HEADERS })).userId;
@@ -84,7 +89,7 @@ export async function as(
     headers: { ...HEADERS, ...headers, cookie: cookies[who] },
     ...(payload ? { payload } : {}),
   });
-  if (/^\/(hierarchy|portal\/hierarchy|projects\/[^/]+\/(workspace|placement))/.test(url)) {
+  if (/^\/(hierarchy|portal\/hierarchy|projects\/[^/]+\/(workspace|placement|raw))/.test(url)) {
     const found = emailKeys(response.json());
     if (found.length > 0) throw new Error(`${method} ${url} as ${who} answers with ${found.join(", ")}`);
   }
@@ -123,6 +128,51 @@ export async function makeProject(input: { clientId: string | null; containerId?
   });
   return id;
 }
+
+/** `depth` of the new folder, so that it can be a parent itself. */
+export async function makeRawFolder(input: { projectId: string; parent?: { id: string; depth: number } | undefined; name?: string; by?: Who }) {
+  const id = randomUUID();
+  const depth = (input.parent?.depth ?? 0) + 1;
+  await handle.db.insert(rawFolders).values({
+    id,
+    workspaceId: "a",
+    projectId: input.projectId,
+    parentId: input.parent?.id ?? null,
+    depth,
+    name: input.name ?? `Raw ${id.slice(0, 8)}`,
+    createdById: userIds[input.by ?? "pm"],
+  });
+  return { id, depth };
+}
+
+export async function makeRawFile(
+  input: { projectId: string; folderId?: string | null; by?: Who } & Partial<Pick<typeof projectFiles.$inferInsert, "name" | "kind" | "mimeType" | "taskId" | "createdAt">>,
+) {
+  const id = randomUUID();
+  const { folderId = null, by = "pm", ...rest } = input;
+  await handle.db.insert(projectFiles).values({
+    name: `${id.slice(0, 8)}.mov`,
+    kind: "raw",
+    mimeType: "video/quicktime",
+    ...rest,
+    id,
+    workspaceId: "a",
+    rawFolderId: folderId,
+    sizeBytes: 7,
+    objectKey: `workspaces/a/uploads/${id}/original`,
+    uploadedBy: userIds[by],
+  });
+  return id;
+}
+
+export const giveRaw = (who: Who, projectId: string, target: { folder: string } | { file: string }) =>
+  handle.db.insert(rawAssignments).values({
+    id: randomUUID(),
+    workspaceId: "a",
+    projectId,
+    memberId: memberOf(who),
+    ...("folder" in target ? { rawFolderId: target.folder } : { projectFileId: target.file }),
+  });
 
 export const assign = (who: Who, projectId: string) =>
   handle.db.insert(projectMemberAssignments).values({ id: randomUUID(), workspaceId: "a", projectId, memberId: memberOf(who) });
