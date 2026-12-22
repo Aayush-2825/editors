@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { AppAuth } from "@repo/auth";
 import { actorUserId, authorize, domainActorFor, toPerm, type ResourceAction } from "@repo/authz";
 import {
@@ -37,7 +37,7 @@ import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { createComment, refuseAnnotation } from "../commands/comments.js";
-import { enterShareLink } from "../commands/guests.js";
+import { enterShareLink, findGuestSession, type GuestSession } from "../commands/guests.js";
 import { shareLinks as shareLinkCommands } from "../commands/index.js";
 import { reviews } from "../commands/reviews.js";
 import { idempotently } from "../lib/idempotency.js";
@@ -45,7 +45,9 @@ import { assertDecidable, authorizeDecisionAccess, externalStatus } from "./revi
 import { requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
+import { guestCookie, readGuestToken } from "../lib/guest-cookie.js";
 import { shareScopeWire } from "../lib/media-wire.js";
+import { checkPasscode, hashPasscode } from "../lib/passcode.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { assertAllowed, requireGuestAuthz, requireRequestAuthz } from "../middleware/authz.js";
 import {
@@ -58,78 +60,10 @@ export interface ShareLinkRoutesDeps {
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
   storage?: StorageClient;
-  cookieSecret: string;
-}
-
-const GUEST_COOKIE_NAME = "codec_guest_review";
-
-interface GuestSessionClaims {
-  shareLinkId: string;
-  guestId: string;
-  name: string;
-  email: string;
-  exp: number;
 }
 
 export function hashShareToken(rawToken: string): string {
   return createHash("sha256").update(rawToken).digest("hex");
-}
-
-function hashPasscode(passcode: string, salt: string): string {
-  return createHash("sha256").update(`${salt}:${passcode}`).digest("hex");
-}
-
-function signGuestClaims(claims: GuestSessionClaims, secret: string): string {
-  const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
-  const sig = createHmac("sha256", secret).update(payload).digest("base64url");
-  return `${payload}.${sig}`;
-}
-
-function verifyGuestClaims(
-  cookieHeader: string | undefined,
-  shareLinkId: string,
-  secret: string,
-): GuestSessionClaims | null {
-  if (!cookieHeader) return null;
-  const pairs = cookieHeader.split(";").map((p) => p.trim());
-  const match = pairs.find((p) => p.startsWith(`${GUEST_COOKIE_NAME}=`));
-  if (!match) return null;
-
-  const raw = decodeURIComponent(match.slice(GUEST_COOKIE_NAME.length + 1));
-  const dotIdx = raw.indexOf(".");
-  if (dotIdx <= 0) return null;
-
-  const payload = raw.slice(0, dotIdx);
-  const sig = raw.slice(dotIdx + 1);
-  const expectedSig = createHmac("sha256", secret)
-    .update(payload)
-    .digest("base64url");
-
-  const sigBuf = Buffer.from(sig);
-  const expectedBuf = Buffer.from(expectedSig);
-  if (
-    sigBuf.length !== expectedBuf.length ||
-    !timingSafeEqual(sigBuf, expectedBuf)
-  ) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(
-      Buffer.from(payload, "base64url").toString("utf-8"),
-    ) as GuestSessionClaims;
-    if (
-      parsed.shareLinkId !== shareLinkId ||
-      typeof parsed.guestId !== "string" ||
-      typeof parsed.exp !== "number" ||
-      parsed.exp < Date.now()
-    ) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
 }
 
 export function createShareLinkRoutes(
@@ -246,35 +180,43 @@ export function createShareLinkRoutes(
     return { assets, versions: shared, nextCursor };
   }
 
-  function requireGuestSession(
+  const guests = new WeakMap<FastifyRequest, Promise<GuestSession | null>>();
+
+  /** The live session of this link's cookie, read once per request. */
+  function guestOf(request: FastifyRequest, link: typeof shareLinks.$inferSelect, repo: ScopedRepository) {
+    const token = readGuestToken(request.headers.cookie, link.id);
+    const found = guests.get(request) ?? (token ? findGuestSession(repo, link.id, token) : Promise.resolve(null));
+    guests.set(request, found);
+    return found;
+  }
+
+  async function requireGuestSession(
     request: FastifyRequest,
-    shareLinkId: string,
-  ): GuestSessionClaims {
-    const claims = verifyGuestClaims(
-      request.headers.cookie,
-      shareLinkId,
-      deps.cookieSecret,
-    );
-    if (!claims) {
+    link: typeof shareLinks.$inferSelect,
+    repo: ScopedRepository,
+  ): Promise<GuestSession> {
+    const guest = await guestOf(request, link, repo);
+    if (!guest) {
       throw new ApiHttpError(
         401,
         "GUEST_SESSION_REQUIRED",
         "Enter your name and email to review or comment on this share link.",
       );
     }
-    return claims;
+    return guest;
   }
 
   /** The guest of this request: named when a valid session says so, else view-only. */
-  function shareAuthz(
+  async function shareAuthz(
     request: FastifyRequest,
     link: typeof shareLinks.$inferSelect,
-    claims = verifyGuestClaims(request.headers.cookie, link.id, deps.cookieSecret),
+    repo: ScopedRepository,
   ) {
+    const guest = await guestOf(request, link, repo);
     return requireGuestAuthz(deps.db, request, {
       workspaceId: link.workspaceId,
       shareLinkId: link.id,
-      guestId: claims?.guestId ?? null,
+      guestId: guest?.guestId ?? null,
     });
   }
 
@@ -286,7 +228,7 @@ export function createShareLinkRoutes(
     versionId: string,
     action: ResourceAction<"version">,
   ) {
-    const authz = await shareAuthz(request, link);
+    const authz = await shareAuthz(request, link, repo);
     await authz.authorize({ kind: "version", id: versionId }, action);
     const [version] = await repo
       .select()
@@ -408,9 +350,9 @@ export function createShareLinkRoutes(
         const rawToken = randomBytes(24).toString("base64url");
         const tokenHash = hashShareToken(rawToken);
         const id = generateId();
-        const passcodeHash = body.passcode
-          ? hashPasscode(body.passcode, id)
-          : null;
+        const passcode = body.passcode
+          ? await hashPasscode(body.passcode)
+          : { passcodeHash: null, passcodeAlgo: null };
 
         const created = await shareLinkCommands.create(repo, {
           values: {
@@ -422,7 +364,7 @@ export function createShareLinkRoutes(
             deliverableId: scopeType === "deliverable" ? body.assetId! : null,
             projectId,
             folderName: scopeType === "folder" ? body.folderName! : null,
-            passcodeHash,
+            ...passcode,
             expiresAt: body.expiresAt ? new Date(body.expiresAt) : null,
             canComment: body.canComment,
             canApprove: body.canApprove,
@@ -495,11 +437,7 @@ export function createShareLinkRoutes(
         const { link, workspace, repo } = await resolveActiveShareLink(
           request.params.token,
         );
-        const guest = verifyGuestClaims(
-          request.headers.cookie,
-          link.id,
-          deps.cookieSecret,
-        );
+        const guest = await guestOf(request, link, repo);
 
         const base = {
           workspaceName: workspace.name,
@@ -519,7 +457,7 @@ export function createShareLinkRoutes(
         }
 
         const { assets, versions: shared, nextCursor } = await resolveShareAssetsAndVersions(repo, link, request.query);
-        const authz = await shareAuthz(request, link, guest);
+        const authz = await shareAuthz(request, link, repo);
         const media = await externalMedia(
           authz,
           {
@@ -562,42 +500,30 @@ export function createShareLinkRoutes(
           });
         }
 
-        if (link.passcodeHash) {
-          const provided = request.body.passcode ?? "";
-          if (hashPasscode(provided, link.id) !== link.passcodeHash) {
-            throw new ApiHttpError(
-              403,
-              "INVALID_PASSCODE",
-              "Invalid share link passcode.",
-            );
-          }
+        const checked = link.passcodeHash
+          ? await checkPasscode(request.body.passcode ?? "", { ...link, passcodeHash: link.passcodeHash })
+          : { ok: true };
+        if (!checked.ok) {
+          throw new ApiHttpError(403, "INVALID_PASSCODE", "Invalid share link passcode.");
         }
 
-        const identity = await enterShareLink(repo, {
-          shareLinkId: link.id,
-          email: request.body.email,
-          name: request.body.name,
-        });
-
-        const claims: GuestSessionClaims = {
-          shareLinkId: link.id,
-          guestId: identity.id,
-          name: request.body.name,
-          email: request.body.email,
-          exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
-        };
-        const tokenValue = signGuestClaims(claims, deps.cookieSecret);
-        const isProd = deps.domainConfig.nodeEnv === "production";
+        const { name, email } = request.body;
+        const { token } = await enterShareLink(
+          repo,
+          { shareLinkId: link.id, email, name },
+          checked.rehash && { checkedHash: link.passcodeHash!, replacement: checked.rehash },
+        );
 
         reply.header(
           "Set-Cookie",
-          `${GUEST_COOKIE_NAME}=${encodeURIComponent(tokenValue)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${7 * 24 * 60 * 60}${isProd ? "; Secure" : ""}`,
+          guestCookie({
+            shareLinkId: link.id,
+            shareToken: request.params.token,
+            token,
+            secure: deps.domainConfig.nodeEnv === "production",
+          }),
         );
-
-        return {
-          authenticated: true,
-          guest: { name: claims.name, email: claims.email },
-        };
+        return { authenticated: true, guest: { name, email } };
       },
     );
 
@@ -614,7 +540,7 @@ export function createShareLinkRoutes(
       async (request, reply) => {
         const { link, repo } = await resolveActiveShareLink(request.params.token);
         if (link.passcodeHash) {
-          requireGuestSession(request, link.id);
+          await requireGuestSession(request, link, repo);
         }
         if (!deps.storage) {
           throw new ApiHttpError(503, "STORAGE_UNAVAILABLE", "Storage not configured.");
@@ -653,7 +579,7 @@ export function createShareLinkRoutes(
       async (request, reply) => {
         const { link, repo } = await resolveActiveShareLink(request.params.token);
         if (link.passcodeHash) {
-          requireGuestSession(request, link.id);
+          await requireGuestSession(request, link, repo);
         }
         const storage = deps.storage;
         if (!storage) {
@@ -690,7 +616,7 @@ export function createShareLinkRoutes(
       },
       async (request, reply) => {
         const { link, repo } = await resolveActiveShareLink(request.params.token);
-        const guest = requireGuestSession(request, link.id);
+        const guest = await requireGuestSession(request, link, repo);
         const version = await sharedVersion(request, link, repo, request.params.versionId, "comment");
         refuseAnnotation(request.body);
 
@@ -702,7 +628,7 @@ export function createShareLinkRoutes(
           parentId: request.body.parentId,
         });
 
-        const media = await externalMedia(await shareAuthz(request, link, guest), {
+        const media = await externalMedia(await shareAuthz(request, link, repo), {
           deliverableIds: [version.deliverableId],
           versionIds: [version.id],
           withComments: true,
@@ -725,13 +651,13 @@ export function createShareLinkRoutes(
       },
       async (request, reply) => {
         const { link, repo } = await resolveActiveShareLink(request.params.token);
-        const claims = requireGuestSession(request, link.id);
-        const authz = await shareAuthz(request, link, claims);
+        const guest = await requireGuestSession(request, link, repo);
+        const authz = await shareAuthz(request, link, repo);
         const policy = await authorizeDecisionAccess(authz, request.params.requestId);
         const project = (full: Awaited<ReturnType<typeof reviews.decide>>): object => ({
           version: { id: full.version.id, reviewStatus: externalStatus(full.reviewRequest.status, full.version.reviewStatus) },
         });
-        return idempotently(repo, request, reply, claims.guestId, async (complete) => {
+        return idempotently(repo, request, reply, guest.guestId, async (complete) => {
           assertDecidable(authz, policy, request.params.requestId, request.body.decision);
           const full = await reviews.decide(repo, {
             requestId: request.params.requestId,
@@ -761,7 +687,7 @@ export function createShareLinkRoutes(
       async (request) => {
         const { link, repo } = await resolveActiveShareLink(request.params.token);
         if (link.passcodeHash) {
-          requireGuestSession(request, link.id);
+          await requireGuestSession(request, link, repo);
         }
         const version = await sharedVersion(request, link, repo, request.params.versionId, "download");
         if (!deps.storage) {
