@@ -165,7 +165,7 @@ New resource kind `project_container`. **No new action name**: it reuses `view`,
 ### Audience rules
 
 - **Visibility is computed upwards, in SQL.** One recursive query starts from the projects that give a place in the tree and climbs to the client. For staff these are `memberProjectIds` (all, for an owner or PM), **not** `visibleProjectIds`, which also holds the projects of their tasks. Names of hidden branches never leave the database, so there is nothing to forget in a projection.
-- **Clients.** A branch appears only when a granted project below it holds something the client can open: today a client-visible version (`hasClientVisibleVersion`), later a visible script, board or canvas publication. A granted but empty project stays in the flat `GET /portal` list, as #71 ships it, and is absent from the tree.
+- **Clients.** A branch appears only when a granted project below it holds something the client can open: today a client-visible version (`hasClientVisibleVersion`), later a visible script, board or canvas publication. A granted but empty project stays in the flat `GET /portal` list, as #71 ships it, and is absent from the tree. The upward SQL of `GET /portal/hierarchy` requires `deleted_at IS NULL` on the deliverable **and** on the version, and leaves out archived work once B6h has landed.
 - **Counts count only what the caller may view.** A client or an editor never sees "4 projects" where one opens.
 - **No hint.** A hidden container and an unknown id both answer 404. A path ends at the caller's highest visible ancestor, which is their client. For a task-scoped project the path is empty.
 - **Task-scoped staff get no container name anywhere**: not in the tree, `nodes`, `path`, breadcrumb, search or an error. The **client's name** is not a container name here: the project lists shipped in #67 and the Edited list already send it, and it stays.
@@ -231,7 +231,7 @@ All under `/api/v1/workspace`. Lists use the shared cursor. `GET /projects` does
 | `DELETE /hierarchy/containers/:containerId` **new** | `delete` | `CONTAINER_NOT_EMPTY` 409 |
 | `PUT /projects/:projectId/placement` **new** | `update` on the project, `view` on the target | `PROJECT_MOVED` 409, `CONTAINER_MOVE_INVALID` 422 |
 | `POST /projects` | unchanged | optional `containerId` |
-| `GET /projects/:projectId/workspace` **new** | project `view` | the header of the two-tab workspace; replaces the `/hub` route planned in HUB-PLAN §5.1 |
+| `GET /projects/:projectId/workspace` **new** | `view_studio` (staff only), then the project must be visible to that person (404) | the header of the two-tab workspace; replaces the `/hub` route planned in HUB-PLAN §5.1. Project `view` alone is never the gate: a client holds it, and must not reach the staff roster, `sections` or a Tree A path |
 | `GET /portal/hierarchy` **new** | client only, client projection | |
 
 ```ts
@@ -310,6 +310,8 @@ Index `(workspace_id, project_id, raw_folder_id, created_at) WHERE deleted_at IS
 
 Existing files land at the raw root. Files attached to a task (`task_id` set) are shown there too, with a "Task file" note, so nothing disappears from view.
 
+`task_id` grants a task-scoped person **nothing** in Tree B: a file of their own task stays invisible unless it, or a folder above it, is assigned to them.
+
 Preflight, expected 0 because no code sets it: `SELECT count(*) FROM project_files WHERE deleted_at IS NOT NULL;`
 
 ### 7.3 `raw_assignments` (new): one table for files and folders
@@ -340,7 +342,8 @@ A separate worker queue at lower priority than `video-transcode` makes a poster 
 
 No new column. A **planned video** is a `deliverables` row without a version, created together with its task by one command. `deliverables.current_version_id` is already nullable. Its first upload is an ordinary `new_version` session.
 
-- `payable_editor_id` stays null until the first version is committed, then follows the rule of D6 at that moment: the task's assignee if that person is an editor, else the uploader. So reassigning a planned video before work starts moves the earning with it. D6 says "at deliverable creation"; the amendment is in MASTER §9.
+- `payableEditorFor` runs on an `intent === "new_version"` commit only when **both** hold: it is the first version ever (`max(version_number)` is 0 before the insert; **not** `current_version_id IS NULL`, which is also true after a version is soft-deleted), and `payable_editor_id IS NULL`. A choice a manager made before v1 with `PUT /deliverables/:deliverableId/payable-editor` is kept.
+- So `payable_editor_id` stays null until the first version is committed, unless a manager sets it, and then follows the rule of D6 at that moment: the task's assignee if that person is an editor, else the uploader. So reassigning a planned video before work starts moves the earning with it. D6 says "at deliverable creation"; the amendment is in MASTER §9.
 - A client cannot see a planned video: `clientDeliverableCondition` needs a client-visible version. The leak test pins it.
 
 **New schema objects of P1-A, complete list:** tables `project_containers`, `raw_folders`, `raw_assignments`, `project_file_media`; `projects.{container_id, root_key}`; `project_files.{raw_folder_id, row_version, event_seq, deleted_by_id, purge_after, deletion_id, deleted_from_id}` and one unique; `upload_sessions.raw_folder_id`; the keys, checks and indexes above; and the unique key `(workspace_id, root_key, id)` that `projects` points at.
@@ -414,9 +417,9 @@ The project row is the root lock of Tree B. `raw_folders → project_files → r
 | move files | `projects` FOR SHARE → `project_files` FOR UPDATE, ascending id |
 | delete a file | `projects` FOR SHARE → `project_files` FOR UPDATE |
 | assign | `workspace_members` FOR SHARE, ascending id → `projects` FOR SHARE → `raw_folders` or `project_files` FOR SHARE → insert or delete `raw_assignments` |
-| finish an upload | as today: `projects` FOR SHARE → `upload_sessions` → insert. The folder is judged under the project lock |
+| finish a `project_file` upload | `projects` FOR SHARE → the target `raw_folders` row FOR KEY SHARE, judged under the project lock, **before** `upload_sessions` → `upload_sessions` → insert |
 | plan a video | `workspace_members` of the assignee, as `assign` does today → `projects` FOR SHARE → insert the task → insert the deliverable |
-| purge (Phase 3) | `projects` FOR SHARE → files, then folders from the deepest up, one deletion per transaction |
+| purge (Phase 3) | `projects` FOR SHARE → `raw_folders` FOR UPDATE, ascending id → `project_files` FOR UPDATE, ascending id; **then** `DELETE` the files, then the folders from the deepest up. One deletion per transaction |
 
 `FOR SHARE` and `FOR NO KEY UPDATE` exclude each other, so a file cannot arrive in a folder while that folder is being deleted. Upload initiate keeps its `workspaces` lock and does not touch these tables.
 
@@ -445,7 +448,7 @@ Under `/api/v1/workspace/projects/:projectId`.
 
 | Method, path | Authorize | Notes and errors |
 |---|---|---|
-| `GET /raw?folderId=&owner=&kind=&sort=&search=&cursor=` **new** | project `view`, rows by `visibleRawCondition` | folders first (at most 500), then files paged |
+| `GET /raw?folderId=&owner=&kind=&sort=&search=&cursor=` **new** | `view_studio`, then project `view`; rows by `visibleRawCondition` | folders first (at most 500), then files paged |
 | `POST /raw/folders` **new** | `create_folder` | `RAW_FOLDER_NAME_TAKEN` 409, `RAW_FOLDER_DEPTH_LIMIT` 422, `RAW_FOLDER_LIMIT` 409 |
 | `PATCH /raw/folders/:folderId`, `POST …/move`, `DELETE` **new** | `update`, `delete` | `RAW_MOVE_INVALID` 422 |
 | `PATCH /raw/files/:fileId`, `DELETE` **new** | `update`, `delete` | |
@@ -453,7 +456,7 @@ Under `/api/v1/workspace/projects/:projectId`.
 | `GET /raw/files/:fileId/download`, `GET …/playback` **new** | `view` | signed URL after authorization; original, or the 720p preview |
 | `PUT /raw/assignments` **new** | `assign_raw` | `{ targets: { kind: "folder" \| "file"; id }[], add: memberId[], remove: memberId[] }`, at most 100 targets; `ASSIGNEE_NOT_IN_PROJECT` 422 |
 | `GET /raw/assignees?q=` **new** | `assign_raw` | people who may view the project: id, name, role |
-| `GET /edited?status=&assigneeId=&group=&sort=&cursor=` **new** | project `view`, `visibleDeliverableCondition` | section 1 |
+| `GET /edited?status=&assigneeId=&group=&sort=&cursor=` **new** | `view_studio`, then project `view`; `visibleDeliverableCondition` | section 1 |
 | `POST /videos/plan` **new** | `create_task`; `assign` when an assignee is named | `{ name, description?, assigneeId?, dueAt?, group? }`, idempotency key |
 | `POST /uploads` | unchanged | `project_file` intent gains optional `rawFolderId` |
 
@@ -474,6 +477,11 @@ type Owner = { memberId: string; name: string; role: string };   // task-scoped 
            editor: { name: string } | null; client: { name: string } | null; dueAt; taskId; _perm }[],
   nextCursor }
 ```
+
+**Task-scoped callers**
+- `owner` may only be omitted or `me`. Any other value, `none` included, is **403**, so the filter cannot be used to probe who is in the project or what they own.
+- `ownersFrom` follows the hidden-ancestor rule: it is `null` when the folder that gives the ownership lies outside the caller's visible subtree.
+- Omitting `folderId` returns their **topmost visible assigned items**, not the rows with `raw_folder_id IS NULL`. A hidden, parent or sibling `folderId` is **404**.
 
 - `owner=me`, a member id, or `none`. The filter works on **effective** owners and returns the topmost matching items, so a folder that is yours shows once and not as 300 files.
 - Effective owners of a page come from one recursive query over the folders of the project. Reading `/raw` costs the same number of queries for 1 and 50 rows.
@@ -577,7 +585,7 @@ Failing first; exact status codes.
 - Database alone: inserting a cycle, a wrong depth, a cross-client parent, a project in another client's container, an assignment across projects each fail on the constraint.
 - Moving a subtree of 100 containers is one `UPDATE`; a two-statement version fails.
 - `PATCH` with a new client clears the placement, reconciles seats and removes grants as today.
-- Golden test: `GET /projects`, `GET …/videos`, `GET …/files`, `GET /portal`, `GET /review-queue` are byte-identical to `main` on the old fixture, and cursors made before the change still work.
+- Golden test: every frozen contract listed in **MASTER §2** (#67, #71, #72, #73, #75, #76, #77, A7a uploads), each response and cursor byte-identical to `main` on the old fixture, and cursors made before the change still work. The only differences allowed are the two of §15.
 - Ownership table of §8, case by case, with add, override, remove, move.
 - First version of a planned video sets the payee; a planned video never enters the queue, the portal or the ledger before that.
 - Preview job: claimed once, retried after a lease ends, `unsupported` for a document, never touches another workspace's key.

@@ -157,7 +157,9 @@ B6 adds one insertion to ARCHITECTURE §6.6, between assignments and deliverable
 | change audience | `versions` FOR SHARE → the `comments` row and its replies, ascending id |
 | list, copy link | none |
 
-**Cascade.** Deleting a deliverable or project cascades into `share_links`, which is the wrong direction for this order. Both commands therefore lock the affected link rows first. This is one line in each and has its own race test.
+**Cascade.** Deleting a deliverable or project cascades into `share_links`, so both commands lock the affected link rows themselves, each with its own race test. The two go forward in the one line (MASTER §5; the numbers are positions in it):
+- **project deletion:** `workspace_members → projects` FOR UPDATE `→ share_links` FOR UPDATE `→ deliverables → tasks` (`projects` 7 → `share_links` 13, then on).
+- **deliverable deletion:** `share_links → deliverables` (13 → 19).
 
 ### Race tests
 

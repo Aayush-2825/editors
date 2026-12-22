@@ -174,7 +174,7 @@ Build these once in `apps/web/src/components/ui/`. Screens compose them; screens
 - Heights: the first two sections are visible without scrolling at 1280x800. Sections, not cards (section 12).
 
 ### 6.2 Home (editor)
-"My queue", dense list, thumbnail 56px wide: sections **Revisions to do** (top, urgent tint), **In progress**, **Waiting on review**. Each row: title, project, due, open-note count, one row action (`Upload version` on revisions). A small own-earnings section. No team dashboards, no heatmap.Scriptwriters share this queue layout with their next assigned task as the hero and no earnings card.
+"My queue", dense list, thumbnail 56px wide: sections **Revisions to do** (top, urgent tint), **In progress**, **Waiting on review**. Each row: title, project, due, open-note count, one row action (`Upload version` on revisions). A small own-earnings section. No team dashboards, no heatmap.Scriptwriters share this queue layout with their next assigned task as the hero and no earnings section.
 
 ### 6.3 Projects, the Production Project and Tasks
 - **Above a project**: `/projects` lists clients; a client and a folder show folders, then Production Projects. Grid or List. Folders carry a name and a count, nothing else.
@@ -182,10 +182,10 @@ Build these once in `apps/web/src/components/ui/`. Screens compose them; screens
 - **`Normal`** is one scrolling page with a hairline and 48px of space between sections: (1) **Edited**: preview first, then title, one line of description, status, editor, client; a click opens the review page. (2) **Raw videos and assets**: folders, files, owners. (3) **Script**: the document itself, at reading width, without a frame.
 - **`Canvas`**: `CANVAS-MODE-PLAN.md`.
 - The board and list of tasks are the page `/tasks`, filtered by project. Lens: Board, List. Lanes are columns divided by hairlines, not boxes; the rules for the board below apply there.
-- **Board**: lanes Editing, In Review, Revisions, Approved; Delivered is a collapsed lane. Lane min width 256, horizontal scroll beyond the viewport. Items are flat rows with a hairline, default **compact** (about 64px: 64x36 thumbnail, title on one line, one state line, assignee, due, version chip). A "Large cards" toggle gives the mock's layout, persisted per user.
+- **Board**: lanes Editing, In Review, Revisions, Approved; Delivered is a collapsed lane. Lane min width 256, horizontal scroll beyond the viewport. Items are flat rows with a hairline, default **compact** (about 64px: 64x36 thumbnail, title on one line, one state line, assignee, due, version chip). A "Large view" toggle shows 16:9 pictures, persisted per user.
 - A lane shows a lock icon only when the viewer cannot drop into it, and its tooltip says why. A client-visibility eye icon has the tooltip "Client can see this version" and, in list lens, the text.
-- **Move failure (409 or 403)**: moves are optimistic. On refusal the item animates back (160ms), a toast says "Couldn't move: <fixed reason>. Showing the latest.", the lane refetches, focus returns to the card, and the live region announces it. Drag has a keyboard equivalent (`Move to…` menu on the card).
-- Empty lane: dashed inset with one line, no illustration.
+- **Move failure (409 or 403)**: moves are optimistic. On refusal the item animates back (160ms), a toast says "Couldn't move: <fixed reason>. Showing the latest.", the lane refetches, focus returns to the item, and the live region announces it. Drag has a keyboard equivalent (`Move to…` menu on the item).
+- Empty lane: one line of text, no border, fill or illustration.
 
 ### 6.4 Deliverable Review
 - Layout: player column flexible, comments panel 340 to 420px (context-panel slot). Under the player: transport row 48px, then action row 56px with VersionStack and status chip on the left and Request changes / Approve on the right. The composer is pinned at the bottom of the comments panel.
@@ -300,9 +300,9 @@ The reference is the calm of a professional review tool: the work is the only th
 | Separate two sections | 32 to 48px of space; one `--border-subtle` hairline when the content on both sides looks alike |
 | Separate rows | a 1px hairline between them, none above the first or below the last |
 | Show a group | a 14px section title and its count |
-| Show hover, selection | `--bg-raised`, `--bg-selected`, edge to edge |
-| Show a control's edge | `--border-control` (3:1), only on fields and outlined buttons |
-| Float above the page | menu, popover, dialog, drawer: `--bg-surface`, one hairline, radius 2. The only boxes there are |
+| Show hover, selection | `--bg-raised`, `--bg-selected`, edge to edge. Selection also has `aria-selected` (or `aria-current`) and a 2px bar, a check or a tint, so it never looks like the 2px `--focus-ring` |
+| Show a control's edge | `--border-control` (3:1), on fields and outlined buttons, and at the edge of floating layers. Never on `--bg-selected` (2.85:1, below 3:1) |
+| Float above the page | menu, popover, dialog, drawer: `--bg-surface`, radius 2, separated by a `--border-control` edge or by `--overlay-scrim`. `--border-subtle` alone (about 1.2:1) is not enough. The only boxes there are |
 | Emphasise | weight and `--fg-strong`, not size or colour |
 
 ### 12.3 Icons
@@ -311,7 +311,7 @@ The reference is the calm of a professional review tool: the work is the only th
 
 ### 12.4 Pictures
 
-Video previews are the only large, colourful things on a page: radius 0, on `--media-stage`, no border. A grid is pictures with 16px of space and two or three lines of text under them, aligned to the picture's left edge. Selection is a 2px `--fg-strong` line at the edge of the picture.
+Video previews are the only large, colourful things on a page: radius 0, on `--media-stage`, no border. A grid is pictures with 16px of space and two or three lines of text under them, aligned to the picture's left edge. Selection is a 2px `--fg-strong` bar under the picture **and** a check, with `aria-selected`; the focus ring stays a 2px outline around the whole item.
 
 ### 12.5 Primitives (B1.3, built in P1-B, `apps/web/src/components/ui/`)
 
@@ -319,14 +319,14 @@ Video previews are the only large, colourful things on a page: radius 0, on `--m
 |---|---|
 | `Section` | title (14/20/600), optional count, at most one text action at the right; no padding, border or background; `divided` adds one hairline above |
 | `Hairline` | 1px `--border-subtle`, horizontal or vertical, `role="separator"` only where it separates content |
-| `RowList`, `Row` | 36 or 44px, hairline between rows, hover edge to edge, keyboard movement, one trailing menu |
+| `RowList`, `Row` | 36 or 44px (at least 44px on `pointer: coarse`), hairline between rows, hover edge to edge, keyboard movement, one trailing menu |
 | `MediaGrid`, `MediaItem` | 12.4; columns by width, 200px at least |
-| `Tree` | 28px rows, 12px indent, 14px chevron, `role="tree"`, lazy children |
+| `Tree` | 28px rows (44px on `pointer: coarse`, so touch targets never overlap), 12px indent, 14px chevron, `role="tree"`, lazy children |
 | `Breadcrumbs` | text and `/`, 13px, middle folded into a menu |
-| `ViewToggle` | two 16px icons, Grid and List, selected by colour only |
+| `ViewToggle` | two 16px icons, Grid and List; `aria-pressed`, and the active one has an underline, a border or a fill, not colour alone |
 | `UnderlineTabs` | words with a 2px line under the active one; replaces the filled tabs for `Normal` and `Canvas` |
 | `SidePanel` | 340 to 420px, hairline at its left side, one at a time |
-| `InlineSelect`, `InlineText` | looks like text until hover or focus |
+| `InlineSelect`, `InlineText` | reads as text, with a subtle caret (select) or underline (text) that is **always** shown; hover and focus add more |
 | `OwnerStack` | 18px initials, name and role on hover and focus; never an email |
 | `StatusBadge`, `Button`, `DataTable`, `PageHeader` | changed as section 5 says, same props |
 

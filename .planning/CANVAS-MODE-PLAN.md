@@ -31,7 +31,7 @@ Read on 21 December 2026 from the publishers' own pages and the npm registry (§
 |---|---|---|---|---|
 | Version | 13.1.0 | 5.7.0 | 0.18.1 | none |
 | Licence | **MIT** | tldraw licence, not open source: development use only; production needs a trial, commercial or hobby **licence key** | **MIT** | ours |
-| Cost in production | none. The small attribution may be removed only by Pro subscribers, as the publisher asks | commercial price on request; hobby is non-commercial with a watermark. Without a valid key the editor stops rendering in production | none | our time, for ever |
+| Cost in production | none. MIT allows hiding the small attribution; the publisher asks that only Pro subscribers do | commercial price on request; hobby is non-commercial with a watermark. Without a valid key the editor stops rendering in production | none | our time, for ever |
 | React 19 | yes (`>=18`) | yes (`^18.2 \|\| ^19.2.1`) | yes | yes |
 | An item is | an ordinary React component | a shape class in its engine | an element drawn on a bitmap; own React content only through `renderEmbeddable`, made for iframes | an ordinary React component |
 | Arrows between items | built in, attached to the item | built in | built in, freehand style | write it |
@@ -50,7 +50,7 @@ Read on 21 December 2026 from the publishers' own pages and the npm registry (§
 
 **Rejected.** Excalidraw as the board: a scene file would be a second copy of the truth, and playing cards inside it fight the library. Our own pan and zoom: arrows, selection, touch, keyboard and culling are months of work that a maintained MIT library already has.
 
-**Attribution.** Keep it, small, in the corner. Removing it is a subscription, not a technical task (MASTER §10, question 6).
+**Attribution.** Keep it, small, in the corner (MASTER §10, decision 6). The MIT licence does **not** forbid hiding it (`proOptions={{ hideAttribution: true }}`). Keeping it without a Pro subscription is xyflow's policy request, not a licence restriction; we follow the request.
 
 **First commit of P5-B is a spike with a stop rule:** 2,000 items, 400 of them with posters, on a mid-range laptop. It confirms `onlyRenderVisibleElements` (off by default, and it adds its own overhead), pan and zoom at a steady frame rate, and one video at a time. If it fails, stop and report before building screens. Pin the exact version, one major, in the pnpm catalogue.
 
@@ -115,11 +115,13 @@ One migration in P5-A, shared with storyboards (slot 0029). `drizzle-kit generat
 
 **`canvas_publications`** (immutable): `id`, `workspace_id`, `project_id`, `canvas_id`, `number` unique per canvas, `published_by_id`, `created_at`, `withdrawn_at`.
 
-**`canvas_publication_items`**: primary key `(publication_id, ordinal)`; `kind CHECK IN ('deliverable','storyboard_frame','script_block')`, the reference columns of those kinds, `x`, `y`, `width`, `height`. **`canvas_publication_edges`**: `(publication_id, from_ordinal, to_ordinal)`, style, no label. The runtime role gets no `UPDATE` on either.
+**`canvas_publication_items`**: primary key `(publication_id, ordinal)`; `kind CHECK IN ('deliverable','storyboard_frame','script_block')`, the reference columns of those kinds, `x`, `y`, `width`, `height`. **`canvas_publication_edges`**: `(publication_id, from_ordinal, to_ordinal)`, style, no label. Composite FKs `(publication_id, from_ordinal)` and `(publication_id, to_ordinal)` → `canvas_publication_items`, `ON DELETE CASCADE`.
+
+**Grants.** `0013_a4_3_runtime_grants.sql` gives `app_runtime` every right on new tables by default. The P5-A migration therefore says `REVOKE UPDATE, DELETE ON canvas_publication_items, canvas_publication_edges FROM app_runtime`, and both names go into `APPEND_ONLY_TABLES` (`packages/db/src/roles.ts`), or the next `pnpm db:roles` grants them back. `canvas_publications` keeps `UPDATE`, for `withdrawn_at`.
 
 A publication holds no note, no label, no task, no raw file, no person and no canvas item id. What cannot be stored cannot leak.
 
-**`comments`** (the last branch of the shared check, after task, script and storyboard): `canvas_id`, `canvas_publication_id`, `canvas_item_id` (set null when the item goes), `canvas_ordinal`, `pin_x`, `pin_y`. The point is 0..1 of the item if one is named, board units otherwise. `comments_subject_check` gains `canvas_id`; `comments_client_subject_check` gains `canvas_publication_id`: a client-audience comment always names a publication; one more parent key, so a reply cannot cross subjects.
+**`comments`** (the last branch of the shared check, after task, script and storyboard): `canvas_id`, `canvas_publication_id`, `canvas_item_id` (set null when the item goes), `canvas_ordinal`, `pin_x`, `pin_y`, and `pin_space text CHECK (pin_space IN ('board', 'item'))`, set exactly when `pin_x` and `pin_y` are. `item` means 0..1 of the named item, `board` means board units. When the item is deleted and `canvas_item_id` becomes null, a comment with `pin_space = 'item'` is shown **unpinned**, never moved to board point (0..1, 0..1). `comments_subject_check` gains `canvas_id`; `comments_client_subject_check` gains `canvas_publication_id`: a client-audience comment always names a publication; one more parent key, so a reply cannot cross subjects.
 
 **`share_links`**: `scope_type` gains `canvas`, with `canvas_id`, its FK and a branch in `share_links_scope_check`.
 
@@ -150,6 +152,8 @@ Preflight: none; new objects only, besides the unique on `tasks`, which cannot f
 
 Task-scoped staff get no board, as for storyboards: a board is a picture of the whole project. `tabs` of `GET /projects/:projectId/workspace` leaves `canvas` out for them, so there is no dead tab.
 
+**Link scope.** `inLinkScope` (`packages/authz/src/rules/visibility.ts`) gains `case "canvas"`: the target must be in the **current, not withdrawn** publication of the link's canvas. It never falls through to the `project` case.
+
 **Placing is not granting.** An item shows its content only if the reader may open the target anyway. Adding one needs `view` on the target.
 
 ---
@@ -168,6 +172,7 @@ Task-scoped staff get no board, as for storyboards: a board is a picture of the 
 - **`{ available: false }` and nothing else**, for "not yours", "deleted", "never existed" and "wrong workspace" alike. The kind is not repeated. A route that said why would be a way to ask what exists.
 - **Constant queries.** At most one policy load and one query per kind, whatever the number of ids. No signed URL is made for an item that was refused.
 - **Three audiences, one function.** Staff views come from `toStaffView`. The publication read uses `toClientView` or `toGuestView` for the same ids. Clients and guests have **no** resolve route: they cannot name ids, only open a publication.
+- A `deliverable` reference with a `versionId` is checked as a pair: a version of another video answers `{ available: false }`.
 - A view has a poster URL (at most 15 minutes) and `playable: boolean`. **Never a video URL.**
 - A script block is found in the stored document of its script (`script_versions.content`, or the draft's blocks for staff). A block that was deleted is not available.
 
@@ -183,7 +188,7 @@ Publishing is a manager's act. Nothing on the board reaches a client by itself.
 2. The dialog first shows the server's preview: what will be visible, and "14 items stay with the team". That number is for the manager only.
 3. **Every read checks again** (Invariant 13). Items whose version was hidden, whose script version was withdrawn or whose project grant is gone are dropped **with their arrows** before the response is built. The client is not told that something is missing.
 4. Withdrawing sets `withdrawn_at`; the client's route answers 404.
-5. A new publication replaces the old one. Comments stay with the publication they were made on.
+5. A new publication replaces the old one. Comments stay with the publication they were made on, and once a newer publication replaces it they are **hidden from clients and guests**; staff still see them.
 
 | Never in an external response | |
 |---|---|
@@ -204,7 +209,7 @@ A `canvas` share link opens exactly the current publication. For its videos it i
 | Rule | How |
 |---|---|
 | One player for the whole board | one component above the board state; it renders into the card that is playing |
-| The URL is asked for on the click | a video uses the existing HLS route of its version, authorized again; raw file: `GET /raw/files/:fileId/playback` |
+| The URL is asked for on the click | staff: the existing HLS route of the version, authorized again; raw file: `GET /raw/files/:fileId/playback`. A client or guest uses **their own** HLS route (portal or share), never a raw-file route |
 | Playing a second one ends the first | `hls.destroy()`, `removeAttribute("src")`, `load()`, then attach |
 | Leaving the screen stops it | the card reports it left the view; the player is released and the poster returns |
 | Zoomed far out | below 25% cards draw as flat blocks with a title; no images are requested |
@@ -223,10 +228,11 @@ Budgets checked in the spike and kept as a test where a browser test can hold th
 | Route | Locks, in order |
 |---|---|
 | move, resize, restack, edit a note | `canvases` FOR SHARE → `canvas_items` FOR UPDATE, ascending id |
-| add items | targets that come before it (`project_files`, `scripts`, `storyboards`) FOR KEY SHARE → `canvases` FOR NO KEY UPDATE (limit) → the other targets FOR KEY SHARE (`deliverables`, `versions`, `storyboard_frames`, `tasks`) → insert. Nobody can wait for a row that is not committed yet, so inserting after `tasks` is safe |
+| add items | targets that come before it (`project_files`, `scripts`, `storyboards`) FOR KEY SHARE → `canvases` FOR NO KEY UPDATE (limit) → the other targets FOR KEY SHARE (`deliverables`, `versions`, `storyboard_frames`, `tasks`) → `comments` FOR KEY SHARE (comment cards; last in MASTER §5) → insert. Nobody can wait for a row that is not committed yet, so the insert itself is safe |
 | delete items | `canvases` FOR SHARE → `canvas_items` ascending → their `canvas_edges` ascending |
 | arrows | `canvases` FOR NO KEY UPDATE → the two items FOR KEY SHARE, ascending → insert |
-| publish, withdraw | `canvases` FOR NO KEY UPDATE → insert |
+| publish | any `scripts` or `storyboards` the items reference, FOR KEY SHARE → `canvases` FOR NO KEY UPDATE → every other FK target of the publication items, FOR KEY SHARE, in MASTER order, ascending id per table: `deliverables`, `script_versions`, `storyboard_versions`, `versions`, `storyboard_frames` → insert |
+| withdraw | `canvases` FOR NO KEY UPDATE → update |
 | comment | `canvases` FOR SHARE (or the publication FOR SHARE) → insert |
 | every read, resolve | none |
 
@@ -334,7 +340,7 @@ Failing first; exact status codes.
 - Database alone refuses: an item of another project, two references in one row, a note with a reference, a client comment without a publication, a reply across subjects, NaN and out-of-range positions.
 - 200 moves in one call are one statement each for lock, update and event; query counts are equal for 1 and 100 references, above zero.
 - Purging a deliverable removes its cards and arrows; a soft-deleted one shows "Not available".
-- Golden test: video, script and storyboard comment pages are byte-identical before and after the new branch of the check.
+- Golden test: every frozen contract listed in **MASTER §2**, and the script and storyboard comment pages, are byte-identical before and after the canvas migration and the new branch of the comment check.
 - `playable` is false until a preview is ready; no response of the resolver holds a video URL.
 
 **Races:** §9.

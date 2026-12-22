@@ -56,7 +56,7 @@ Where the rest of the old project page goes: **Tasks** becomes its own page (`/t
 PRs without a line here have no migration, B7d and SV1b of C0 included.
 
 - **One migration for each PR.** It is generated last, after `main` is merged into the branch: `drizzle-kit generate`, `drizzle-kit check`, then a run from an empty database.
-- **The slots follow the order of merging, not of starting.** If P1-A is ready before B6a is merged, P1-A becomes 0022. The PR that merges second deletes its own unmerged migration and snapshot and **generates it again**. Nobody renames a file or edits a snapshot or the journal by hand.
+- **The slots follow the order of merging, not of starting.** If P1-A is ready before B6a is merged, P1-A becomes 0022. The PR that merges second deletes its own unmerged migration and snapshot, restores the journal with `git checkout origin/main -- packages/db/drizzle/meta/_journal.json` so that no orphaned entry remains, and then **generates it again**. Nobody renames a file or edits a snapshot or the journal by hand.
 - At most two PRs with a migration are open at once. A merged migration is never changed.
 - Dropping an old column or table stays a separate step that needs an explicit yes.
 
@@ -84,7 +84,7 @@ At a review point the agent pushes, asks for a review and **does not start the n
 | P1-B | the primitives and lint commit · the end (what a task-scoped person and a client are shown) |
 | P2-A | **W2** (guest decision locks) · **W3** (send to client) · **W4** (audience and row versions) |
 | P2-B | the end (portal and guest trees, no staff provider) |
-| P3-A1 | **W1** (the one grace check) · **W2** (console commands and their locks) · **W3** (read-only enforcement) |
+| P3-A1 | **W1** (storage check, billing lock mode) · **W2** (console commands and their locks) · **W3** (read-only enforcement) |
 | P3-A2 | **W1** and **W2** (delete, restore, purge and their locks; every reader) · **W3** (board locks) · **W4** (team and Home projections) |
 | P3-B | the end, before the Gate 1 run |
 | P4-A | **the RG1 commit** · `authz: scripts` · **W5** (script review locks) · **W6** (portal and share) |
@@ -151,7 +151,7 @@ B6a ──────────────────────┴→ P2-
 
 **This is the one full line.** It replaces ARCHITECTURE §6.6 (applied by the first commit of P1-A), the line in STORYBOARDS-PLAN §4 and its PR LO0, which is no longer needed.
 
-> `workspaces → clients → workspace_members → invitations → client_project_access → project_containers → projects → project_access_requests → project_member_assignments → raw_folders → project_files → raw_assignments → share_links → guest_identities → guest_sessions → scripts → storyboards → canvases → deliverables → upload_sessions → review_requests → script_versions → storyboard_versions → versions → storyboard_frames → canvas_items → canvas_edges → tasks → workflow_statuses`
+> `workspaces → clients → workspace_members → invitations → client_project_access → project_containers → projects → project_access_requests → project_member_assignments → raw_folders → project_files → raw_assignments → share_links → guest_identities → guest_sessions → scripts → storyboards → canvases → deliverables → upload_sessions → review_requests → script_versions → storyboard_versions → versions → storyboard_frames → canvas_items → canvas_edges → tasks → workflow_statuses → comments`
 
 **Rules**
 
@@ -162,6 +162,9 @@ B6a ──────────────────────┴→ P2-
 5. A row inserted in the same transaction cannot be waited for, so inserting out of order is safe. Locking an existing row out of order is not.
 6. `users` rows go with `workspace_members`. `workspace_invoices` are locked only while the `workspaces` row is held.
 7. **Outside the order:** `channels`, `messages`, `import_*`, view preferences, dashboard and branding settings. No transaction holds one of these together with a row of the line.
+8. `comments` is last: a command takes a comment row after everything else, or only that row. A hard delete of a comment, if one is ever added, locks the `canvas_items` that reference it **before** the comment.
+
+**Debt in today's code.** `runSystemBillingCommands` in `apps/api/src/commands/workspaces.ts` (line 119, through `loadWorkspace` at line 62) locks `workspaces` `FOR UPDATE`, against rule 2. **P3-A1, W1,** changes it to `FOR NO KEY UPDATE`.
 
 **New positions and why**
 
@@ -172,8 +175,11 @@ B6a ──────────────────────┴→ P2-
 | `raw_folders → project_files → raw_assignments` | after the people of a project, before `share_links` | the project row is their root; nothing later in the line is needed to change them |
 | `canvases` | after `scripts` and `storyboards`, before `deliverables` | the container comes before its items, as everywhere |
 | `canvas_items → canvas_edges` | after `storyboard_frames`, before `tasks` | purging a video deletes its cards while holding the video |
+| `comments` | last | commands that add canvas cards or pins reference a comment after every other target |
 
 **Check for cycles.** The planned lock sequence of 33 routes was compared with the line by script: container create, move and delete; placing a project and changing its client; deleting a project; raw folder, file, assignment and purge; planning a video; upload start and both kinds of finish; member removal with seats of every subject; access requests; guest entry and guest decision; send to client; deliver; purge of a video; task transition; archiving a status; publish, convert and link for scripts; publish, request and link for storyboards; canvas move, add, connect and publish. **None goes backwards**, so no cycle can form among them. This compares the plans, not running code. Each server PR must repeat it for its real queries and prove its own races.
+
+It was run again on 22 Dec 2026 after the raw purge and upload completion (FH §10), project deletion (B6-PLAN §4) and canvas add and publish (CANVAS-MODE-PLAN §9) were restated.
 
 Paths where a mistake would be easiest:
 
@@ -264,6 +270,10 @@ Detail: `FOLDERS-V2-AND-HIERARCHY-PLAN.md` (below: FH).
 
 **Task-scoped staff** (a task in a project, no assignment to it) see no Tree A: no tree, no folder pages, an empty `path`, no folder name. They work from `/tasks` and a flat **My projects** list, which is the `GET /projects` shipped in #67. The client's name stays where #67 and the Edited list already send it.
 
+**Two intended contract changes** (FH §15), and no others:
+- `GET /projects/:projectId/members` returns `email` only to callers with `view_team`.
+- completing an A7a `project_file` upload can add `relocated` to its result.
+
 **Raw previews** are added to the preview column of `storageUsage` (B7d): shown, never billed.
 
 **Leak rules:** FH §3 and §9. In short: a client never learns of a branch without visible work; raw names, assignments and owners never reach a client or guest; no email in any new response; a planned video is invisible outside.
@@ -290,7 +300,7 @@ Detail: `FOLDERS-V2-AND-HIERARCHY-PLAN.md` (below: FH).
 
 | Part | Content |
 |---|---|
-| Primitives (B1.3) | the flat set of DESIGN_SYSTEM §12: `Section`, `Hairline`, `RowList`, `MediaGrid`, `Tree`, `Breadcrumbs`, `ViewToggle`, `SidePanel`, `InlineSelect`; the lint rule against boxed layout |
+| Primitives (B1.3) | the flat set of DESIGN_SYSTEM §12: `Section`, `Hairline`, `RowList`, `MediaGrid`, `Tree`, `Breadcrumbs`, `ViewToggle`, `UnderlineTabs`, `OwnerStack`, `SidePanel`, `InlineSelect`; the lint rule against boxed layout |
 | `/projects` | the clients, Grid or List; **My projects**, a flat list, which is all that a task-scoped person sees here |
 | `/projects/clients/[clientId]`, `/projects/folders/[containerId]` | containers and Production Projects, move, create, rename, delete |
 | Left tree and breadcrumb | FH §13 |
@@ -363,15 +373,21 @@ Detail: HUB-PLAN (K1, K2, HUB2b, HUB3), B7-PLAN, DASHBOARDS-PLAN D1 to D3, ROADM
 
 **Actions:** the platform console behind `requirePlatformAdmin`. No tenant action is new.
 
-**Scope:** B7d **verified, not rebuilt** (one commit: a test for each reader of `storageUsage`, raw files counted, previews not billed); invoice states that resolve (B7a: one grace check with `overdue` included, stale storage invoices voided); console commands, paged platform lists and owner-invitation resend (B7b); workspace status events, the realtime downgrade and read-only enforcement (B7f, server); the audit list (B8, server).
+**Already shipped: B7a**, in PR #76 (`ebaa8ca`): one grace check with `overdue` included, and the hourly void of stale storage orders. It is not built again.
 
-**Windows:** W1 `api: verify the one storage number` · `commands: one grace check` · `worker: void stale invoices` · W2 `db` · `api: console commands` · W3 `events: workspace status` · `realtime: downgrade on lock` · `api: read-only everywhere` · W4 `api: audit list` · suites and mutations.
+**Scope:**
+- B7d **verified, not rebuilt**: one commit, a test for each reader of `storageUsage` from C0, raw files counted, previews not billed.
+- #76's deferred items: the two lock-wait polling loops (`billing-grace.integration.test.ts`, worker `grace.integration.test.ts`) throw on timeout; whether an overdue plan invoice still inside grace sends the owner a reminder is decided and recorded in the B7b commits.
+- `apps/api/src/commands/workspaces.ts` lines 62 and 119: `workspaces` `FOR UPDATE` becomes `FOR NO KEY UPDATE` (§5).
+- console commands, paged platform lists and owner-invitation resend (B7b); workspace status events, the realtime downgrade and read-only enforcement (B7f, server); the audit list (B8, server).
+
+**Windows:** W1 `api: verify the one storage number` · `tests: lock waits fail on timeout` · `api: billing commands lock FOR NO KEY UPDATE` · W2 `db` · `api: console commands` · W3 `events: workspace status` · `realtime: downgrade on lock` · `api: read-only everywhere` · W4 `api: audit list` · suites and mutations.
 
 **Leak rules:** amounts and storage only for the owner; the audit list shows names of projects a manager may see, never raw text of comments.
 
 **Verification:** B7-PLAN §8. Races: payment × grace lock, admin lock × payment.
 
-**Before deploy:** B7a starts locking workspaces that are never locked today. List them first (B7-PLAN, risks).
+**Before the next deploy:** if #76 is not deployed yet, list the workspaces its grace check would lock (B7-PLAN, risks).
 
 #### P3-A2 `phase-3/operations-server`, slot 0026, base `main` with P3-A1
 
@@ -405,7 +421,7 @@ Two short plans in the form of B3-PLAN, each ending with its open questions, eac
 
 Detail: SCRIPTS-V2-PLAN, STORYBOARDS-PLAN (RG1, RG2), CONVERSATIONS-PLAN part A.
 
-#### P4-A `phase-4/scripts-engine-server`, slot 0026, base `main` with P3
+#### P4-A `phase-4/scripts-engine-server`, slot 0027, base `main` with P3
 
 **Database:** `scripts` (`row_version`, `event_seq`, `yjs_state_bin`, `deleted_at`, `archived_at`, `production_status`, `idea_position`, `target_platform`, `hook`, unique `(workspace_id, project_id, id)`); `script_versions` (`content`, `review_status`, `is_client_visible`, `client_download_enabled`, version columns, two uniques); `script_members`, `script_templates`, `script_block_tasks` **new**; `review_requests` subject columns and checks; the script branch of `comments`; `share_links.script_id`. Rows of `script_comments` are copied into `comments`; counts must match.
 
@@ -432,7 +448,7 @@ Detail: SCRIPTS-V2-PLAN, STORYBOARDS-PLAN (RG1, RG2), CONVERSATIONS-PLAN part A.
 
 **Verification:** SCRIPTS-V2 §8 and STORYBOARDS §8 for RG1 and RG2: a script never counts as a video in the queue, the ledger, workload or reports; reconcile with several subjects has no deadlock; publish × decide; lose access × typing. Mutations on `scriptViewCondition`, the resolver's answer, and the second subject in `decide`.
 
-#### P4-B `phase-4/scripts-mentions-web`, slot 0027, base `main` with P4-A
+#### P4-B `phase-4/scripts-mentions-web`, slot 0028, base `main` with P4-A
 
 A vertical slice: `comment_mentions`, `comments.about_comment_id`, `notification_preferences.time_zone` and `.digest_sent_for`; candidates and mentions on comments; "Discuss with team"; one daily digest. No new action. Then the screens: the script section with scene and shot blocks, versions and compare, comments and review in the side panel, the picker for several scripts, the ideas board on `/scripts`, templates, the client's script view, the mention composer.
 
@@ -448,7 +464,7 @@ A vertical slice: `comment_mentions`, `comments.about_comment_id`, `notification
 
 Detail: STORYBOARDS-PLAN S1 to S7, CANVAS-MODE-PLAN.
 
-#### P5-A `phase-5/storyboards-canvas-server`, slot 0028, base `main` with P4
+#### P5-A `phase-5/storyboards-canvas-server`, slot 0029, base `main` with P4
 
 **Database:** `storyboards`, `storyboard_frames`, `storyboard_images`, `storyboard_versions`, `storyboard_version_frames`, `storyboard_exports`; storyboard columns of `review_requests` and `comments`; `share_links.storyboard_id`. Then `canvases`, `canvas_items`, `canvas_edges`, `canvas_publications`, `canvas_publication_items`, `canvas_publication_edges`; canvas columns of `comments`; `share_links.canvas_id`; unique `(workspace_id, project_id, id)` on `tasks`.
 
@@ -485,7 +501,7 @@ First commit: the canvas spike with its stop rule (CANVAS §2). Then the storybo
 
 Detail: CONVERSATIONS-PLAN part B.
 
-#### P6-A `phase-6/chat-server`, slot 0029, base `main` with P5
+#### P6-A `phase-6/chat-server`, slot 0030, base `main` with P5
 
 **Database:** `channels`, `channel_members`, `messages`, `message_reactions` changed; `message_mentions`, `message_references` **new** (one typed column for each target); search index (CONVERSATIONS §2B).
 
@@ -511,7 +527,7 @@ One chat component in two places: the page `/chat` and the **right drawer** of a
 
 Detail: DASHBOARDS-PLAN D4 to D9, FUTURE_REVIEW_PRO R1 to R3, ROADMAP Phase 7.
 
-#### P7-A `phase-7/customisation-billing`, slot 0030, base `main` with P6
+#### P7-A `phase-7/customisation-billing`, slot 0031, base `main` with P6
 
 **Database:** `workspace_dashboard_configs`, `workflow_statuses` additions, `custom_field_definitions` and `custom_field_values` for projects, `work_templates`, `workspace_branding`, `workspace_domains` (DASHBOARDS §2); provider references, invoice periods and receipts for automatic billing.
 
@@ -527,7 +543,7 @@ Detail: DASHBOARDS-PLAN D4 to D9, FUTURE_REVIEW_PRO R1 to R3, ROADMAP Phase 7.
 
 **Verification:** DASHBOARDS §8; webhook replay and disorder; two frames compared at the same number; annotation data round trip.
 
-#### P7-B `phase-7/launch-hardening`, slot 0031, base `main` with P7-A
+#### P7-B `phase-7/launch-hardening`, slot 0032, base `main` with P7-A
 
 Row-level security on every tenant table as a second wall; load test (100 editors, 10,000 tasks, trees at their limits, a full canvas); `EXPLAIN` of the authorization loader on real sizes; owner 2FA rule; export and deletion of a person's data; restore from backup, tried for real; metrics and alerts; dependency and licence list; terms and privacy; a pilot with the agency's own team.
 
@@ -564,7 +580,8 @@ Row-level security on every tenant table as a second wall; load test (100 editor
 | B6a, B7d, SV1b | C0 |
 | CMT1, B6b, B6c, B6e, B6f, B6h, B4 server | P2-A |
 | B3b, B3c, B3e, B6d, B6e web, B6g, B4 web | P2-B |
-| B7a, B7b, B7f server, B8 server, and the check of B7d | P3-A1 |
+| B7a | shipped, PR #76 (`ebaa8ca`) |
+| B7b, B7f server, B8 server, the check of B7d, #76's deferred items | P3-A1 |
 | K1a, HUB2b server, HUB3a, K2 server, B8a server, D1, D2, D3 server | P3-A2 |
 | Plans for the comparison viewer and automatic billing | P3 docs |
 | K1b, HUB2b web, HUB3b, K2 web, B7c, B7e, B7f web, B8, B8a, B8b, D2, D3 web, B1c-b, B1c-c, B1c-d, B9 | P3-B |
