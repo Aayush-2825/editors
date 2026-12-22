@@ -7,6 +7,7 @@ import { eq, guestSessions, shareLinks } from "@repo/db/testing";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, asOwnerA, handle, startHarness, stopHarness } from "../test/fixtures.js";
+import { inOrder } from "../test/in-order.js";
 import { guestCookie } from "./lib/guest-cookie.js";
 
 beforeAll(startHarness, 60_000);
@@ -250,16 +251,33 @@ describe("share link passcodes", () => {
     expect((await new Browser().enter(token, { ...guest, passcode: "9999" })).statusCode).toBe(403);
   });
 
-  it("lets two first entries at once both in, and keeps one working hash", async () => {
+  it.each([
+    ["a@client.test", "b@client.test"],
+    ["b@client.test", "a@client.test"],
+  ])("lets two first entries at once both in, and keeps the hash of the one that commits first (%s, then %s)", async (first, second) => {
     const { id, token } = await legacyLink("4321");
-    const both = await Promise.all(
-      ["a@client.test", "b@client.test"].map((email) =>
-        new Browser().enter(token, { name: "Sam", email, passcode: "4321" }),
-      ),
-    );
+    const old = await linkRow(id);
+    const enter = (email: string) => () => new Browser().enter(token, { name: "Sam", email, passcode: "4321" });
+
+    // Both have checked the old hash and carry their own new one when they reach the lock.
+    const both = await inOrder({ table: "share_links", id }, enter(first), enter(second));
     expect(both.map((r) => r.statusCode)).toEqual([200, 200]);
-    expect((await linkRow(id)).passcodeAlgo).toBe("argon2id");
+
+    // `xmin` is the transaction that wrote a row, so it names the entry whose hash the link kept.
+    const { rows } = await handle.pool.query<{ email: string; wrote_hash: boolean }>(
+      `SELECT g.email, s.xmin = l.xmin AS wrote_hash
+         FROM guest_sessions s
+         JOIN guest_identities g ON g.id = s.guest_identity_id
+         JOIN share_links l ON l.id = s.share_link_id
+        WHERE l.id = $1`,
+      [id],
+    );
+    expect(Object.fromEntries(rows.map((row) => [row.email, row.wrote_hash]))).toEqual({ [first]: true, [second]: false });
+
+    const kept = await linkRow(id);
+    expect([kept.passcodeAlgo, kept.rowVersion]).toEqual(["argon2id", old.rowVersion]);
     expect((await new Browser().enter(token, { ...guest, passcode: "4321" })).statusCode).toBe(200);
+    expect((await new Browser().enter(token, { ...guest, passcode: "9999" })).statusCode).toBe(403);
   });
 
   it("checks a hash only with the algorithm the row names", async () => {

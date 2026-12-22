@@ -326,6 +326,12 @@ Detail: B3-PLAN, B6-PLAN, STORYBOARDS-PLAN §2.3 (CMT1), ROADMAP B4.
 
 **Database:** `share_links.token_key_id`; `comments.version_id` nullable, `comments.task_id` with its FK, `comments_subject_check`, `comments_client_subject_check`, one parent key per subject; the notification kinds `delivered` and `raw_assigned`; what the Inbox needs for grouping and archive (listed in the PR before it is generated, because B4 has only a roadmap row).
 
+**Required in the first commit (`db:`, slot 0024), from the review of B6a (#81):**
+
+- **The guest's name is kept on what they wrote.** `comments` and `review_decisions` get a copy of `guest_sessions.display_name`, taken when the guest writes, and every reader uses it. Today both read `guest_identities.display_name`, which belongs to whoever used the address first, so a guest can see another entrant's name. Needs a leak test: two people enter one link with the same address and different names.
+- **A session's identity belongs to its link.** Composite FK `(workspace_id, share_link_id, guest_identity_id)` on `guest_sessions`, to `guest_identities (workspace_id, share_link_id, id)`, which needs a unique key for it. It replaces `guest_sessions_ws_guest_identity_fk`.
+- **`CHECK (otp_sends >= 0)`** on `guest_sessions`.
+
 **Actions**
 
 | Action | O, M | E, S | T | C | G |

@@ -22,6 +22,7 @@ import {
 import type { StorageClient } from "@repo/storage";
 import type { Redis } from "ioredis";
 import { isAllowedCorsOrigin, type DomainConfig } from "./lib/domain.js";
+import { loggerOptions } from "./lib/request-log.js";
 import { ApiHttpError } from "./lib/errors.js";
 import { DomainError, domainErrorBody } from "./lib/domain-errors.js";
 import { AuthzDeniedError } from "./middleware/authz.js";
@@ -95,7 +96,8 @@ export interface BuildApiServerDeps {
   /** Proxy hops whose `X-Forwarded-For` is believed (Fastify `trustProxy`). Default: loopback only. */
   trustProxy?: string;
   authMethods?: AuthMethodsSummary;
-  logger?: boolean;
+  /** On in every environment but test. A stream takes the lines instead of stdout. */
+  logger?: Parameters<typeof loggerOptions>[0];
   storage?: StorageClient;
   videoQueue?: VideoQueueHandle;
   notificationService?: NotificationService;
@@ -132,7 +134,7 @@ export async function buildApiServer(
 ): Promise<FastifyInstance> {
   const app = Fastify({
     trustProxy: deps.trustProxy ?? "loopback",
-    logger: deps.logger ?? false,
+    logger: loggerOptions(deps.logger ?? false),
   });
 
   if (deps.onRoute) app.addHook("onRoute", deps.onRoute);

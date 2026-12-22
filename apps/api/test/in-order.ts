@@ -18,7 +18,7 @@ async function waiting(count: number) {
 
 export async function inOrder<A, B>(
   held: {
-    table: "deliverables" | "workspace_members" | "project_access_requests" | "workspaces";
+    table: "deliverables" | "workspace_members" | "project_access_requests" | "workspaces" | "share_links";
     id: string;
     /** Defaults to `FOR UPDATE`. A workspace is held `FOR NO KEY UPDATE`, as the billing commands hold it (§6.6). */
     lock?: "FOR UPDATE" | "FOR NO KEY UPDATE";
