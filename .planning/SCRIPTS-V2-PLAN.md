@@ -2,7 +2,9 @@
 
 ## Reconciliation addendum (21 Dec 2026)
 
-`MASTER-EXECUTION-PLAN.md` now decides order, branches, migration numbers and the lock order; `FOLDERS-V2-AND-HIERARCHY-PLAN.md` decides both trees; `CANVAS-MODE-PLAN.md` the canvas. **Where the text below disagrees with them, they win.** This plan is built in **Phase 4**: P4-A (server, migration 0026) and P4-B (web, with mentions, 0027). SV1 shipped as #77.
+`MASTER-EXECUTION-PLAN.md` now decides order, branches, migration numbers and the lock order; `FOLDERS-V2-AND-HIERARCHY-PLAN.md` decides both trees; `CANVAS-MODE-PLAN.md` the canvas. **Where the text below disagrees with them, they win.** This plan is built in **Phase 4**: P4-A (server, migration 0027) and P4-B (web, with mentions, 0028). SV1 shipped as #77.
+
+**SV1b** is the part of SV1 that did not ship (§5.1: `PATCH` refuses `yjsState` and `plainText`, `GET` drops `yjsState`, the web editor loads only from the provider). It is in **C0**, ahead of Phase 1, with no migration: the first demo has two people writing one script on `Normal`.
 
 | Below | Now |
 |---|---|

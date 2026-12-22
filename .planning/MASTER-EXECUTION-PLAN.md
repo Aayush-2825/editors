@@ -9,8 +9,9 @@
 | Shipped and protected | PRs #66 to #79; migrations up to `0021_review_text_limits` |
 | Detail plans written with this one | `FOLDERS-V2-AND-HIERARCHY-PLAN.md`, `CANVAS-MODE-PLAN.md` |
 | Status | planning only; nothing was run |
+| Approved, 22 Dec 2026 | all eight decisions of §10 and amendments A1 to A10 of §9 |
 
-**In one line:** seven phases, fourteen PRs, plus one small PR (B6a) that is already planned and waits in its own worktree.
+**In one line:** seven phases with fifteen PRs, after a carry-over step C0 of three small PRs. One docs-only PR during P3 is not counted.
 
 ---
 
@@ -20,14 +21,14 @@ Final product decisions of the client. They are not open.
 
 | # | Decision | Replaces |
 |---|---|---|
-| 1 | **Flat and minimal everywhere**: small type, small thin icons, hairlines and white space, no boxed or rounded cards | the card, bento and pill rules of `.planning/design-system/DESIGN_SYSTEM.md` (the canonical file; there is no `.planning/DESIGN_SYSTEM.md`); now §12 there |
+| 1 | **Flat and minimal everywhere**: small type, small thin icons, hairlines and white space, no boxed or rounded cards | the card, bento and pill rules of `.planning/design-system/DESIGN_SYSTEM.md` (the canonical file); now §12 there |
 | 2 | **Tree A**: Client → Project → Sub-project → Production Project. Everything above the last level is navigation only | flat `/projects`; "nested folders inside the hub" of CLIENT-SCOPE M2 |
 | 3 | **Tree B**: nested raw footage inside a Production Project, with files and whole folders assigned to people | the flat file list; "restricted folders and assignment later" |
 | 4 | **Exactly two tabs**, `Normal` and `Canvas` | the tabs Kanban, List, Videos, Shares in the code; the eight-section panel of HUB-PLAN §7.1; "no tabs" of CLIENT-SCOPE M2 |
 | 5 | `Normal` is one scrolling page: Edited, Raw, Script | the separate Assets, Tasks, Scripts sections of the hub |
 | 6 | **Canvas is in launch scope** | "Infinite whiteboard canvas: Post" in CLIENT-SCOPE M4 |
 | 7 | Chat and DMs open in a right-side drawer | a Chat section of the hub as the main place |
-| 8 | **Few, large PRs**: one or two for each phase | about forty small PRs in ROADMAP, CLIENT-SCOPE §7 and each plan's §9 |
+| 8 | **Few, large PRs**: two or three for each phase | about forty small PRs in ROADMAP, CLIENT-SCOPE §7 and each plan's §9 |
 
 Where the rest of the old project page goes: **Tasks** becomes its own page (`/tasks`, filtered by project); **Shares** and **Members** open as side panels from the header; **Storyboards** open from the header and from the canvas; **Recently deleted** is one page per workspace, filtered by project.
 
@@ -42,19 +43,20 @@ Where the rest of the old project page goes: **Tasks** becomes its own page (`/t
 | **0022** | **C0 (B6a)**, reserved | guest sessions, passcode algorithm |
 | 0023 | P1-A | hierarchy, raw tree, assignments, previews |
 | 0024 | P2-A | share token key, comments for tasks, Inbox |
-| 0025 | P3-A | invoices, soft delete, preferences, time zone |
-| 0026 | P4-A | scripts, review subjects |
-| 0027 | P4-B | mentions, digest |
-| 0028 | P5-A | storyboards, canvas |
-| 0029 | P6-A | chat |
-| 0030 | P7-A | statuses, fields, templates, branding, domains, billing automation |
-| 0031 | P7-B | row-level security |
-| 0032 | the import lane, if it is built | import tables |
+| 0025 | P3-A1 | invoice states and payment fields |
+| 0026 | P3-A2 | soft delete, view preferences, time zone |
+| 0027 | P4-A | scripts, review subjects |
+| 0028 | P4-B | mentions, digest |
+| 0029 | P5-A | storyboards, canvas |
+| 0030 | P6-A | chat |
+| 0031 | P7-A | statuses, fields, templates, branding, domains, billing automation |
+| 0032 | P7-B | row-level security |
+| 0033 | the import lane, if it is built | import tables |
 
-Web PRs without a line here have no migration.
+PRs without a line here have no migration, B7d and SV1b of C0 included.
 
 - **One migration for each PR.** It is generated last, after `main` is merged into the branch: `drizzle-kit generate`, `drizzle-kit check`, then a run from an empty database.
-- **The slots follow the order of merging, not of starting.** If P1-A is ready before C0 is merged, P1-A becomes 0022. The PR that merges second deletes its own unmerged migration and snapshot and **generates it again**. Nobody renames a file or edits a snapshot or the journal by hand.
+- **The slots follow the order of merging, not of starting.** If P1-A is ready before B6a is merged, P1-A becomes 0022. The PR that merges second deletes its own unmerged migration and snapshot and **generates it again**. Nobody renames a file or edits a snapshot or the journal by hand.
 - At most two PRs with a migration are open at once. A merged migration is never changed.
 - Dropping an old column or table stays a separate step that needs an explicit yes.
 
@@ -63,9 +65,40 @@ Web PRs without a line here have no migration.
 - A PR is a stack of **commits**, one concern each, in the order given in §6. Each commit is green for its own tests. A reviewer can read, and stop at, any of them.
 - A **work window** is one sitting. It ends with a pushed, green commit and a progress line in the PR description. The PR opens as a draft after the first window.
 - The first commit of a PR applies the document amendments it needs (§9).
-- Each PR: branch from the current `origin/main`; `git branch --show-current` before every commit and push; the AGENTS checklist; no auto-merge, no polling of CI. One reviewer pass at the end of the PR, one batch of fixes, merge by a person.
+- Each PR: branch from the current `origin/main`; `git branch --show-current` before every commit and push; the AGENTS checklist; no auto-merge, no polling of CI. A reviewer at each mandatory review point below and once at the end; merge by a person.
 - **Stop and report** when: a test cannot be made to fail first; an authorization question has no answer here; local checks fail twice for the same reason; a step would delete data; a frozen contract would change.
 - The server PR of a phase merges before its web PR starts. Two agents never work in the same files.
+
+### Mandatory review points
+
+At a review point the agent pushes, asks for a review and **does not start the next window** until every finding is fixed or answered. The reviewer is a person or a read-only agent, and states the commit reviewed. Each PR copies its points into its description.
+
+**Fixes from a review go in as new commits.** No amend, no rebase, no force-push: the reviewer must be able to read only what changed.
+
+| PR | Review after |
+|---|---|
+| C0 B6a | the guest session and decision locks |
+| C0 B7d | the list of readers of `storageUsage` |
+| C0 SV1b | the save, snapshot and restore paths |
+| P1-A | **W2** (Tree A authorization, visibility SQL, lock order) · **W3** (Tree B authorization and lock order) · **W4** (upload locks, payee of a planned video) |
+| P1-B | the primitives and lint commit · the end (what a task-scoped person and a client are shown) |
+| P2-A | **W2** (guest decision locks) · **W3** (send to client) · **W4** (audience and row versions) |
+| P2-B | the end (portal and guest trees, no staff provider) |
+| P3-A1 | **W1** (the one grace check) · **W2** (console commands and their locks) · **W3** (read-only enforcement) |
+| P3-A2 | **W1** and **W2** (delete, restore, purge and their locks; every reader) · **W3** (board locks) · **W4** (team and Home projections) |
+| P3-B | the end, before the Gate 1 run |
+| P4-A | **the RG1 commit** · `authz: scripts` · **W5** (script review locks) · **W6** (portal and share) |
+| P4-B | the mention server commits (candidates, who may be mentioned) · the end |
+| P5-A | **W3** (board review locks) · **W4** (canvas authorization and lock order) · **W5** (publication and external view) |
+| P5-B | the canvas spike (stop rule) · portal and share view |
+| P6-A | **W1** (message migration on a copy) · **W2** (authorization) · **W3** (eviction and socket payloads) |
+| P6-B | Client Chat |
+| P7-A | branding and domain · billing providers and webhooks |
+| P7-B | row-level security |
+
+### Size cap
+
+A PR **splits** when it passes roughly **25 commits or 8,000 added non-test lines** (generated snapshots and the lockfile are not counted). Split at a review point: the finished part is reviewed and merged, the rest goes to a new branch with the suffix `-2`. The one migration stays in the first part. The split is written into this file and the PR count goes up.
 
 ### Frozen contracts
 
@@ -77,21 +110,22 @@ Web PRs without a line here have no migration.
 
 | Phase | PRs | Branches | Needs | Gate | The client can see |
 |---|---|---|---|---|---|
-| **C0** carry-over | C0 | `feat/b6a-guest-sessions` | nothing | | nothing new |
-| **P1** Clients, folders, production workspace | P1-A, P1-B | `phase-1/hierarchy-raw-server`, `phase-1/production-workspace-web` | nothing; independent of C0 | | Demo 1 |
-| **P2** Review, send to client, Inbox | P2-A, P2-B | `phase-2/review-sharing-server`, `phase-2/review-inbox-web` | C0, P1 | | Demo 2 |
-| **P3** Running the agency | P3-A, P3-B | `phase-3/operations-server`, `phase-3/operations-web` | P2 | **Gate 1** | Demo 3 |
+| **C0** carry-over | B6a, B7d, SV1b | `feat/b6a-guest-sessions`, `phase-4.5/B7d-one-storage-number`, `phase-4.5/SV1b-script-single-writer` | nothing | | an honest storage number; scripts that do not lose edits |
+| **P1** Clients, folders, production workspace | P1-A, P1-B | `phase-1/hierarchy-raw-server`, `phase-1/production-workspace-web` | B7d and SV1b of C0 | | Demo 1 |
+| **P2** Review, send to client, Inbox | P2-A, P2-B | `phase-2/review-sharing-server`, `phase-2/review-inbox-web` | B6a, P1 | | Demo 2 |
+| **P3** Running the agency | P3-A1, P3-A2, P3-B (+ docs) | `phase-3/billing-console-server`, `phase-3/operations-server`, `phase-3/operations-web` | P2 | **Gate 1** | Demo 3 |
 | **P4** Scripts and mentions | P4-A, P4-B | `phase-4/scripts-engine-server`, `phase-4/scripts-mentions-web` | P3 | | Demo 4 |
 | **P5** Storyboards and canvas | P5-A, P5-B | `phase-5/storyboards-canvas-server`, `phase-5/storyboards-canvas-web` | P4 | | Demo 5 |
 | **P6** Chat, DMs, Client Chat | P6-A, P6-B | `phase-6/chat-server`, `phase-6/chat-web` | P5 | **Gate 2** | Demo 6 |
-| **P7** Customisation, billing, hardening | P7-A, P7-B | `phase-7/customisation-billing`, `phase-7/launch-hardening` | P6 | **Gate 3** | Launch |
+| **P7** Customisation, billing, hardening | P7-A, P7-B | `phase-7/customisation-billing`, `phase-7/launch-hardening` | P6, and the two P3 plans | **Gate 3** | Launch |
 
 Every PR targets `main` and starts from the `main` that holds the PRs it needs.
 
 ```
-C0 ─────────────┐
-P1-A → P1-B ────┴→ P2-A → P2-B → P3-A → P3-B → P4-A → P4-B → P5-A → P5-B → P6-A → P6-B → P7-A → P7-B
-                                     Gate 1                                    Gate 2          Gate 3
+B7d, SV1b ─→ P1-A → P1-B ─┐
+B6a ──────────────────────┴→ P2-A → P2-B → P3-A1 → P3-A2 → P3-B → P4-A → P4-B → P5-A → P5-B → P6-A → P6-B → P7-A → P7-B
+                                                             Gate 1                             Gate 2          Gate 3
+                                            docs in P3: the two Phase 7 plans ───────────────────────────────────→ P7-A
 ```
 
 **Import from Frame.io** (IMPORT-PLAN) stays an L-Should lane beside the phases, at the earliest after P3 and only after a person has read the terms (IM0). It is not counted here and nothing waits for it.
@@ -160,17 +194,39 @@ Paths where a mistake would be easiest:
 
 Role letters: **O** owner, **M** project manager, **E** editor, **S** scriptwriter, **T** task-scoped staff, **C** client, **G** guest. "404" means the answer does not admit that the thing exists.
 
-### C0. Guest sessions (B6a)
+### C0. Carry-over before Phase 1
+
+Three small PRs. They share no files, so they can be built in parallel.
+
+**Why now.** P1 adds folders of raw footage, so from Demo 1 the storage total must include project files. Demo 1 also shows two people writing one script on `Normal`, while `PATCH /scripts` still lets a browser overwrite what the live server holds.
+
+#### B6a `feat/b6a-guest-sessions`, slot 0022
 
 | | |
 |---|---|
-| Branch, base | `feat/b6a-guest-sessions`, merged up to the current `main` |
-| Slot | **0022** |
+| Base | the current `main`, merged into the existing branch |
 | Scope | B6-PLAN §2.1 and the B6a row of §9: `guest_sessions`, `share_links.passcode_algo`, one cookie for each link, argon2 passcodes |
 | Lock rows | `share_links → guest_identities → guest_sessions`, as in §5 |
 | Verify | the races and leak tests of B6-PLAN §8 for B6a; signs current guests out once |
 
-It shares only `tables.ts` and the migration journal with P1-A, and the slot rule of §2 covers both. It can go before, beside or after P1-A, but must be merged before P2-A.
+It shares only `tables.ts` and the migration journal with P1-A, and the slot rule of §2 covers both. It must be merged before P2-A.
+
+#### B7d `phase-4.5/B7d-one-storage-number`, no migration
+
+| | |
+|---|---|
+| Scope | B7-PLAN §5.4 and §5.5: one `storageUsage` in `packages/db`, used by the owner page, the console, the workload widget, the snapshot job and the upload gate; one hard-stop function; alerts sent by the snapshot job, not by a `GET` |
+| Verify | **failing first:** a project file counts on the owner page; all readers give the same number for one fixture; storage amounts only with `view_billing`; an alert goes once per crossing |
+| Note | owners can see a higher number, because project files were missing. Say so in the release note |
+
+#### SV1b `phase-4.5/SV1b-script-single-writer`, no migration
+
+| | |
+|---|---|
+| Scope | SCRIPTS-V2 §5.1, the part #77 left out: `PATCH /scripts/:id` refuses `yjsState` and `plainText` (422); `GET` drops `yjsState`; so do the answers of `PATCH` and restore; the web editor loads only from the live provider |
+| Web | manual save, the five-minute snapshot and "create version" stop sending content. A version copies the stored state, which the live server writes within 10 seconds |
+| Restore | it writes the row today, and an open document would write over it. **Failing test first:** restore while a second person has the script open. The restored text must survive; if that needs the work of SV2, stop and report before hiding or changing the control |
+| Verify | two writers: neither loses an edit; a script with and without a stored state opens; `PATCH` with content is 422 |
 
 ---
 
@@ -178,7 +234,7 @@ It shares only `tables.ts` and the migration journal with P1-A, and the slot rul
 
 Detail: `FOLDERS-V2-AND-HIERARCHY-PLAN.md` (below: FH).
 
-#### P1-A `phase-1/hierarchy-raw-server`, slot 0023, base `main`
+#### P1-A `phase-1/hierarchy-raw-server`, slot 0023, base `main` with B7d and SV1b
 
 **Database**
 
@@ -196,7 +252,7 @@ Detail: `FOLDERS-V2-AND-HIERARCHY-PLAN.md` (below: FH).
 
 | Action | O | M | E, S on the project | T | C | G |
 |---|---|---|---|---|---|---|
-| `project_container`: `view` | all | all | with a visible project below | same | with client-visible work below | 404 |
+| `project_container`: `view` | all | all | with a project they are **assigned to** below | **404** | with client-visible work below | 404 |
 | create (`manage_projects`), `update`, `delete`, place a project | yes | yes | no | no | no | 404 |
 | `raw_folder`, `project_file`: `view`, `download` | all | all | all in the project | assigned items and below | 404 | 404 |
 | `create_folder`, `upload` | yes | yes | yes | no | 404 | 404 |
@@ -205,6 +261,10 @@ Detail: `FOLDERS-V2-AND-HIERARCHY-PLAN.md` (below: FH).
 | plan a video (`create_task`; `assign` to name someone) | yes | yes | without an assignee | no | no | 404 |
 
 **Endpoints** (FH §5, §11): `/hierarchy/clients`, `/hierarchy/nodes`, `/hierarchy/containers…`, `/projects/:id/placement`, `/projects/:id/workspace`, `/portal/hierarchy`; `/projects/:id/raw…`, `/raw/assignments`, `/raw/assignees`, `/projects/:id/edited`, `/projects/:id/videos/plan`; `rawFolderId` on uploads; `containerId` on project create; `?projectId=` on `GET /scripts`; text sort keys.
+
+**Task-scoped staff** (a task in a project, no assignment to it) see no Tree A: no tree, no folder pages, an empty `path`, no folder name. They work from `/tasks` and a flat **My projects** list, which is the `GET /projects` shipped in #67. The client's name stays where #67 and the Edited list already send it.
+
+**Raw previews** are added to the preview column of `storageUsage` (B7d): shown, never billed.
 
 **Leak rules:** FH §3 and §9. In short: a client never learns of a branch without visible work; raw names, assignments and owners never reach a client or guest; no email in any new response; a planned video is invisible outside.
 
@@ -222,7 +282,7 @@ Detail: `FOLDERS-V2-AND-HIERARCHY-PLAN.md` (below: FH).
 - Failing first: every constraint, denial and leak test.
 - Oracle: FH §14, both trees.
 - Races: `move × move`, `move × delete`, `create × delete`, `upload × folder delete`, `assign × member removal`, and the rest of FH §4 and §10.
-- Mutations: FH §14, all ten.
+- Mutations: FH §14, every one.
 
 #### P1-B `phase-1/production-workspace-web`, no migration, base `main` with P1-A
 
@@ -231,7 +291,7 @@ Detail: `FOLDERS-V2-AND-HIERARCHY-PLAN.md` (below: FH).
 | Part | Content |
 |---|---|
 | Primitives (B1.3) | the flat set of DESIGN_SYSTEM §12: `Section`, `Hairline`, `RowList`, `MediaGrid`, `Tree`, `Breadcrumbs`, `ViewToggle`, `SidePanel`, `InlineSelect`; the lint rule against boxed layout |
-| `/projects` | the clients, Grid or List |
+| `/projects` | the clients, Grid or List; **My projects**, a flat list, which is all that a task-scoped person sees here |
 | `/projects/clients/[clientId]`, `/projects/folders/[containerId]` | containers and Production Projects, move, create, rename, delete |
 | Left tree and breadcrumb | FH §13 |
 | `/projects/[projectId]` | header and the `Normal` page: Edited, Raw, Script; Members and Shares in side panels |
@@ -297,27 +357,47 @@ Review page (B3b): one scrolling right panel with Comments first, then Details a
 
 Detail: HUB-PLAN (K1, K2, HUB2b, HUB3), B7-PLAN, DASHBOARDS-PLAN D1 to D3, ROADMAP B8, B8a, B9.
 
-#### P3-A `phase-3/operations-server`, slot 0025, base `main` with P2
+#### P3-A1 `phase-3/billing-console-server`, slot 0025, base `main` with P2
 
-**Database:** `workspace_invoices` six columns and their checks (B7-PLAN §2); `deliverables` and `versions` get `deleted_by_id`, `purge_after` and a check; **`projects.deleted_at`, `deleted_by_id`, `purge_after`**; partial purge indexes; `user_view_preferences`, with the scopes `clients`, `containers`, `edited`, `raw`, `tasks`, `shares`, `tree`; `workspaces.time_zone`; index on `deliverables.delivered_at`.
+**Database:** `workspace_invoices` six columns and their checks (B7-PLAN §2).
 
-**Actions:** `restore` **new** (O, M, whoever deleted it while still in the project), `save_view_preferences` **new** (every member and client, also when read-only), `view_team_workload` (O, M) for the team dashboard; the platform console behind `requirePlatformAdmin`. Everything else keeps its rule.
+**Actions:** the platform console behind `requirePlatformAdmin`. No tenant action is new.
 
-**Endpoints:** task `transition` and `reorder`, one lane at a time; restore for video, version, raw file, raw folder, container and project; the deleted list; preferences; platform invoice commands and paged lists; audit list; invitation list with resend and cancel; `team-dashboard` with drill-in and CSV; `home`.
+**Scope:** B7d **verified, not rebuilt** (one commit: a test for each reader of `storageUsage`, raw files counted, previews not billed); invoice states that resolve (B7a: one grace check with `overdue` included, stale storage invoices voided); console commands, paged platform lists and owner-invitation resend (B7b); workspace status events, the realtime downgrade and read-only enforcement (B7f, server); the audit list (B8, server).
 
-**Order inside the PR matters:** the one storage number (B7d) comes **before** soft delete, so deleted files are counted from the first day.
+**Windows:** W1 `api: verify the one storage number` · `commands: one grace check` · `worker: void stale invoices` · W2 `db` · `api: console commands` · W3 `events: workspace status` · `realtime: downgrade on lock` · `api: read-only everywhere` · W4 `api: audit list` · suites and mutations.
 
-**Leak rules:** every reader of projects, videos and versions gets the "not deleted" condition in one sweep, with a test per reader: portal, tree, share view, queue, search, Inbox, comments, downloads, raw previews, workload. Amounts and storage only for the owner. The team dashboard has no email, rate or payout. The audit list shows names of projects a manager may see, never raw text of comments.
+**Leak rules:** amounts and storage only for the owner; the audit list shows names of projects a manager may see, never raw text of comments.
 
-**Windows:** W1 `api: one storage number` · `db` · W2 `api: soft delete, restore` · `worker: purge` · W3 `api: board under locks` · W4 `api: console` · `events: workspace status` · W5 `api: audit, team, home, dashboard` · W6 suites and mutations.
+**Verification:** B7-PLAN §8. Races: payment × grace lock, admin lock × payment.
 
-**Verification:** HUB-PLAN §8 and B7-PLAN §8. Races: restore × purge, delete × request review, move × recompute, payment × grace lock, admin lock × payment. Mutations: drop the deleted condition from the portal, from the share view, from the tree; purge the row before the object.
+**Before deploy:** B7a starts locking workspaces that are never locked today. List them first (B7-PLAN, risks).
 
-#### P3-B `phase-3/operations-web`, no migration
+#### P3-A2 `phase-3/operations-server`, slot 0026, base `main` with P3-A1
+
+**Database:** `deliverables` and `versions` get `deleted_by_id`, `purge_after` and a check; **`projects.deleted_at`, `deleted_by_id`, `purge_after`**; partial purge indexes; `user_view_preferences`, with the scopes `clients`, `containers`, `edited`, `raw`, `tasks`, `shares`, `tree`; `workspaces.time_zone`; index on `deliverables.delivered_at`.
+
+**Actions:** `restore` **new** (O, M, whoever deleted it while still in the project), `save_view_preferences` **new** (every member and client, also when read-only), `view_team_workload` (O, M) for the team dashboard. Everything else keeps its rule.
+
+**Endpoints:** task `transition` and `reorder`, one lane at a time; task inspector (K2); restore for video, version, raw file, raw folder, container and project; the deleted list; preferences; invitation list with resend and cancel; `team-dashboard` with drill-in and CSV; `home`.
+
+**Leak rules:** every reader of projects, videos and versions gets the "not deleted" condition in one sweep, with a test per reader: portal, tree, share view, queue, search, Inbox, comments, downloads, raw previews, workload. The team dashboard has no email, rate or payout.
+
+**Windows:** W1 `db` · `api: soft delete, restore` · W2 `worker: purge` · `api: every reader` · W3 `api: board under locks` · W4 `api: preferences, team, home` · W5 suites and mutations.
+
+**Verification:** HUB-PLAN §8. A soft-deleted file still counts in `storageUsage` until it is purged, and is shown as its own line. Races: restore × purge, delete × request review, move × recompute. Mutations: drop the deleted condition from the portal, from the share view, from the tree; purge the row before the object.
+
+#### P3-B `phase-3/operations-web`, no migration, base `main` with P3-A2
 
 Board with drag and keyboard (K1b, `@dnd-kit`), task inspector with comments and attachments (K2), Recently deleted (HUB3b), saved view choices, platform console (B7c), settings shell with Billing and Storage (B7e), read-only banner and reasons (B7f), audit log (B8), team page (B8a), Home for owner, manager and editor and the team dashboard (B8b, D2, D3; Puck removed), the remaining sign-in screens (B1c-b, B1c-c, B1c-d), and the **Gate 1 run** (B9).
 
 > **Demo 3 and Gate 1.** An owner sees who is late and what is waiting. A manager drags a task. A deleted video comes back. An unpaid workspace turns read-only everywhere within seconds. ARCHITECTURE §12 is green on a fresh seed, with the browser run at desktop and phone size.
+
+---
+
+#### P3 docs `phase-3/p7-plans`, docs only, before P7
+
+Two short plans in the form of B3-PLAN, each ending with its open questions, each merged and approved before P7-A starts: `COMPARISON-VIEWER-PLAN.md` (the comparison viewer) and `BILLING-AUTOMATION-PLAN.md` (metering, monthly invoices, Razorpay and Stripe). Today both have only roadmap lines. This PR is not one of the fifteen.
 
 ---
 
@@ -439,11 +519,11 @@ Detail: DASHBOARDS-PLAN D4 to D9, FUTURE_REVIEW_PRO R1 to R3, ROADMAP Phase 7.
 
 **Scope:** widgets per role, statuses, custom fields, templates (also "create a sub-project with its production projects"), branding, custom domain; metering, alerts, monthly invoices, Razorpay and Stripe; the comparison viewer (L-Must); drawings on frames with the installed Excalidraw (L-Should).
 
-**Not planned to the end yet.** Automatic billing and the comparison viewer have only roadmap lines. P7-A begins with a short plan for each, in the form of B3-PLAN, and waits for a yes. Nothing before P7 depends on them.
+**Plans:** the comparison viewer and automatic billing are built from the two plans written in P3. P7-A does not start without them. Nothing before P7 depends on them.
 
 **Leak rules:** custom fields, status labels and time are team data. A widget shows only what its reader may load. Branding by host tells a stranger the name, logo and accent, nothing else.
 
-**Windows:** W0 the two plans · W1 `db` · statuses and fields · W2 templates, dashboards · W3 branding, domain with its own security review · W4 metering, invoices, providers · W5 comparison, drawings · W6 suites.
+**Windows:** W1 `db` · statuses and fields · W2 templates, dashboards · W3 branding, domain with its own security review · W4 metering, invoices, providers · W5 comparison, drawings · W6 suites.
 
 **Verification:** DASHBOARDS §8; webhook replay and disorder; two frames compared at the same number; annotation data round trip.
 
@@ -463,7 +543,8 @@ Row-level security on every tenant table as a second wall; load test (100 editor
 |---|---|
 | A branch of Tree A without visible work never reaches a client; guests see no path | computed upwards in SQL; the oracle walks random trees |
 | Raw footage, its folders and owners never reach a client or guest | no external route, search, mail or error names them; marker test |
-| A task-scoped person learns no name above or beside what they were given | the path starts at the item; matrix rows |
+| Task-scoped staff see no Tree A: no tree, no folder page, no path, no folder name | the upward query starts from assigned projects only; `/tasks` and My projects; oracle and mutation |
+| Inside a raw tree, a task-scoped person learns no name above or beside what they were given | the path starts at the item; matrix rows |
 | Assignment is not access to a project | 422 outside the project; inert after losing it |
 | No email address of a member or client contact in any new response | a key scan over every response of the suite |
 | The canvas and chat hold ids, never copies | schema: no title, URL or status column |
@@ -480,10 +561,12 @@ Row-level security on every tenant table as a second wall; load test (100 editor
 |---|---|
 | F1, F2, F3 (Folders v2), HUB1, HUB2a, HUB2c, B1.3, and the email fix from HUB1 | P1 |
 | LO0 | the first commit of P1-A |
-| B6a | C0 |
+| B6a, B7d, SV1b | C0 |
 | CMT1, B6b, B6c, B6e, B6f, B6h, B4 server | P2-A |
 | B3b, B3c, B3e, B6d, B6e web, B6g, B4 web | P2-B |
-| K1a, HUB2b server, HUB3a, K2 server, B7b, B7d, B7f server, B8 server, B8a server, D1, D2, D3 server | P3-A |
+| B7a, B7b, B7f server, B8 server, and the check of B7d | P3-A1 |
+| K1a, HUB2b server, HUB3a, K2 server, B8a server, D1, D2, D3 server | P3-A2 |
+| Plans for the comparison viewer and automatic billing | P3 docs |
 | K1b, HUB2b web, HUB3b, K2 web, B7c, B7e, B7f web, B8, B8a, B8b, D2, D3 web, B1c-b, B1c-c, B1c-d, B9 | P3-B |
 | RG1, RG2, SV2 to SV7 server | P4-A |
 | SV2 to SV7 web, CV1 to CV4 | P4-B |
@@ -493,13 +576,13 @@ Row-level security on every tenant table as a second wall; load test (100 editor
 | D4 to D9, comparison, drawings, C12 | P7-A |
 | C14, the Gate 3 items of ROADMAP | P7-B |
 | D10 (time tracking), IM0 to IM5, B1.1, marketing site | outside the count; L-Should or after launch |
-| Items of ROADMAP "Deferred items" | #75 → P6-A; #76 → P3-A; #77 → P4-A; #73 → P2; RG1 → P4-A |
+| Items of ROADMAP "Deferred items" | #75 → P6-A; #76 → P3-A1; #77 → P4-A; #73 → P2; RG1 → P4-A |
 
 ---
 
 ## 9. Amendments to the governing documents
 
-ARCHITECTURE outranks ROADMAP, and AGENTS.md outranks habit. This docs PR was not asked to change them, so the exact text is here and the **first commit of the named PR** applies it. Until then the old text is in force for code on `main`. None of them blocks this plan; A2 and A4 touch an invariant and a locked decision, so say so if you disagree.
+**A1 to A10 are approved (22 Dec 2026), A2 and A4 included.** Nothing here waits for a decision. ARCHITECTURE outranks ROADMAP, and AGENTS.md outranks habit; the **first commit of the named PR** applies the text. Until that commit is merged the old text is in force for code on `main`.
 
 | # | Where | In | New text |
 |---|---|---|---|
@@ -510,17 +593,17 @@ ARCHITECTURE outranks ROADMAP, and AGENTS.md outranks habit. This docs PR was no
 | **A5** | ARCHITECTURE §8 F2, A7a contract | P1-A | "No session, version or deliverable row exists before complete" becomes "An upload creates no version or deliverable row before complete. A deliverable may exist earlier as a planned video, created by its own command." |
 | **A6** | ARCHITECTURE §5.6 and §3 | P1-A | the kinds `project_container`, `raw_folder`, `project_file` and the action `assign_raw`, with the tables of FH §3 and §9; "Production Project" for a row of `projects` |
 | **A7** | ARCHITECTURE §11.3, §11.5 | P1-B | "Colours, type, radii, icons and layout: DESIGN_SYSTEM, whose §12 is the rule for new screens." Version page: one scrolling side panel. Project page: `Normal` and `Canvas`. Kanban: on Tasks |
-| **A8** | AGENTS.md §2, §3, §5 | P1-A | §2: Hocuspocus serves `/yjs` since #77. §3: "Out of scope: what MASTER-EXECUTION-PLAN places in a later phase. Canvas, chat and scripts are built in their phases." §5: "Branches are named in MASTER-EXECUTION-PLAN §3. One or two PRs for each phase, built as a stack of single-concern commits, each green." |
+| **A8** | AGENTS.md §2, §3, §5 | P1-A | §2: Hocuspocus serves `/yjs` since #77. §3: "Out of scope: what MASTER-EXECUTION-PLAN places in a later phase. Canvas, chat and scripts are built in their phases." §5: "Branches are named in MASTER-EXECUTION-PLAN §3. PRs as listed there, built as a stack of single-concern commits, each green, with the review points and size cap of its §2." |
 | **A9** | CONTEXT, custom blocks of the editor | P4-A | "Six blocks: the four above, `sceneBlock` and `shotBlock`. A block never copies another object's data." |
 | **A10** | CONTEXT, canvas | P5-A | "Canvas: React Flow (`@xyflow/react`, MIT), rows in PostgreSQL. Excalidraw stays for drawings on video frames." |
 
 ---
 
-## 10. Open questions
+## 10. Locked decisions (22 Dec 2026)
 
-Answer "yes to all defaults" and P1-A starts.
+All eight were answered **yes to the recommended default**. They are not open; build agents do not stop on them. The last column records what was not chosen.
 
-| # | Question | Recommended default | If not |
+| # | Question | Decided | Not chosen |
 |---|---|---|---|
 | 1 | Tree A: folders in their own table, or as `projects` rows with a `node_type`? | **Own table (`project_containers`)**. The API still says `node_type`. "Only a Production Project has content" is then enforced by the database, and no shipped list changes | `node_type` on `projects`: every reader must skip folders; P1-A grows by a sweep |
 | 2 | How deep may the trees go? | **Tree A: 5 folder levels below a client. Tree B: 8 folder levels in a project** | any number up to about 10; it is one `CHECK` each |

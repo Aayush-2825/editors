@@ -1,5 +1,20 @@
 # B6 plan: Send to client, guest review, share registry, Deliver
 
+## Reconciliation addendum (22 Dec 2026)
+
+`MASTER-EXECUTION-PLAN.md` decides phases, PR grouping, branches, migration numbers and, in its §5, the lock order. **Where the text below disagrees with it, it wins.**
+
+| Below | Now |
+|---|---|
+| §9, separate PRs | **B6a** is in **C0** (slot `0022`), with B7d and SV1b, its own PR; B6b, B6c, B6e, B6f, B6h are commits of **P2-A** (slot `0024`); B6d, B6e web and B6g of **P2-B** |
+| §6.6 insertion "written once in STORYBOARDS-PLAN" | the one line is MASTER §5. The PR LO0 is dropped |
+| `FOLDERS-V2-PLAN.md` | `FOLDERS-V2-AND-HIERARCHY-PLAN.md`. No share scope covers a container or a raw folder |
+| portal look, share dialog | DESIGN_SYSTEM §12; clients see folders from `GET /portal/hierarchy` |
+
+**Still valid:** schema of §2, leak rules of §3, routes of §5, races and tests of §8.
+
+---
+
 Planning only. Base: `origin/main` at `a76eb1cd7d2711a23c0a327cfedd5b907eab15be`. The plan PR is `docs/plan-pack-1`.
 
 B6 ships as separate PRs, each built from the latest `origin/main` (§9):

@@ -1,5 +1,19 @@
 # Import plan: from Frame.io (V4 API)
 
+## Reconciliation addendum (22 Dec 2026)
+
+`MASTER-EXECUTION-PLAN.md` decides phases, PR grouping, branches, migration numbers and, in its §5, the lock order. **Where the text below disagrees with it, it wins.** The import stays an **L-Should lane** beside the phases: earliest after P3, only after IM0, not counted in the fifteen PRs.
+
+| Below | Now |
+|---|---|
+| nested folders, `FOLDERS-V2-PLAN` | containers and the raw tree of `FOLDERS-V2-AND-HIERARCHY-PLAN.md`; raw folders go to 8 levels |
+| next free migration number | slot `0033`, if it is built |
+| lock order | MASTER §5; `import_*` tables stay outside it |
+
+**Still valid:** the go or no-go on terms, the mapping, the token and leak rules.
+
+---
+
 Planning only. Base: `origin/main` at `a76eb1cd7d2711a23c0a327cfedd5b907eab15be`. The plan PR is `docs/plan-pack-1`.
 
 The importer ships as separate PRs, each built from the latest `origin/main` (§9):
@@ -11,7 +25,7 @@ The importer ships as separate PRs, each built from the latest `origin/main` (§
 5. **IM4**: comments and people.
 6. **IM5**: screens.
 
-Scope: `.planning/CLIENT-SCOPE.md` M11 and C13 (L-Should), which it says depends on the V4 API terms. CONTEXT non-goals allow no Frame.io import before Gate 3. It needs nested folders (`.planning/FOLDERS-V2-PLAN.md`, on no remote branch at the time of writing) and comes after it.
+Scope: `.planning/CLIENT-SCOPE.md` M11 and C13 (L-Should), which it says depends on the V4 API terms. CONTEXT non-goals allow no Frame.io import before Gate 3. It needs nested folders (`.planning/FOLDERS-V2-AND-HIERARCHY-PLAN.md`, on no remote branch at the time of writing) and comes after it.
 
 What this plan says about the repo comes from reading the code at the base SHA. What it says about Frame.io comes from its public V4 documentation, read for this plan (sources in §12). **Nothing was called, run or downloaded.** Facts that the documentation does not state are marked **unknown** and belong to IM0.
 

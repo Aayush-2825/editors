@@ -1,5 +1,11 @@
 # FUTURE_REVIEW_PRO.md — Phase 5.5 (parked; do not read or build before Gate 1)
 
+## Reconciliation addendum (22 Dec 2026)
+
+`MASTER-EXECUTION-PLAN.md` decides phases, PR grouping, branches, migration numbers and, in its §5, the lock order. **Where the text below disagrees with it, it wins.** This file stays parked. MASTER takes from it only: **R2**, the comparison viewer, planned in a file written during P3 and built in P7-A (L-Must), and drawings on video frames in P7-A (L-Should). R1 and R3 to R7 are after launch. "Phase 5.5" below is not a phase of the master plan.
+
+---
+
 Everything here assumes ARCHITECTURE.md v1.1 invariants. Competitive claims below are **hypotheses to validate with pilot users**, not facts.
 
 ## Success metric

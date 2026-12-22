@@ -2,7 +2,7 @@
 
 ## Reconciliation addendum (21 Dec 2026)
 
-`MASTER-EXECUTION-PLAN.md` now decides order, branches, migration numbers and the lock order; `FOLDERS-V2-AND-HIERARCHY-PLAN.md` decides both trees; `CANVAS-MODE-PLAN.md` the canvas. **Where the text below disagrees with them, they win.** This plan is built in **Phase 4** (RG1, RG2) and **Phase 5** (S1 to S7), next to the canvas: migrations 0026 and 0028. CMT1 is in P2-A.
+`MASTER-EXECUTION-PLAN.md` now decides order, branches, migration numbers and the lock order; `FOLDERS-V2-AND-HIERARCHY-PLAN.md` decides both trees; `CANVAS-MODE-PLAN.md` the canvas. **Where the text below disagrees with them, they win.** This plan is built in **Phase 4** (RG1, RG2) and **Phase 5** (S1 to S7), next to the canvas: migrations 0027 and 0029. CMT1 is in P2-A.
 
 | Below | Now |
 |---|---|
@@ -31,7 +31,7 @@ Scope source: `.planning/CLIENT-SCOPE.md` M4 (it arrives in its own docs PR). Th
 
 ### What exists
 
-**No storyboard exists in the code**: no table, route, page or type. `.planning/` has a Stitch mock (`ScriptStoryboard.html`), kept for layout only. What a board would stand on:
+**No storyboard exists in the code**: no table, route, page or type. The early mock-up of this screen was boxed and has been removed; the layout follows DESIGN_SYSTEM §12. What a board would stand on:
 
 | File | What it does | Verdict |
 |---|---|---|

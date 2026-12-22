@@ -2,11 +2,11 @@
 
 ## Reconciliation addendum (21 Dec 2026)
 
-`MASTER-EXECUTION-PLAN.md` now decides order, branches, migration numbers and the lock order; `FOLDERS-V2-AND-HIERARCHY-PLAN.md` decides both trees; `CANVAS-MODE-PLAN.md` the canvas. **Where the text below disagrees with them, they win.** Read it right after ARCHITECTURE; this file keeps the history and the deferred items.
+`MASTER-EXECUTION-PLAN.md` now decides order, branches, migration numbers and the lock order; `FOLDERS-V2-AND-HIERARCHY-PLAN.md` decides both trees; `CANVAS-MODE-PLAN.md` the canvas. **Where the text below disagrees with them, they win.** The read order for agents is `.planning/README.md`; this file keeps the history and the deferred items.
 
 | Below | Now |
 |---|---|
-| Milestones B3 to B9 as single PRs | P2 and P3; Gate 1 is at the end of P3 |
+| Milestones B3 to B9 as single PRs | C0 (B6a, B7d), P2 and P3 (P3-A1, P3-A2, P3-B); Gate 1 is at the end of P3 |
 | "Phase 5 Chat", "Phase 5.5", "Phase 6 Docs & Scripts", "Phase 7" | P6 chat, P7 comparison and drawings, P4 scripts, P7 billing and hardening. **Order: scripts, then storyboards and canvas, then chat** |
 | Phases without a canvas, or a canvas after Gate 2 | the canvas is in P5, before Gate 2 |
 | B5 "tabs from the registry" on the project page | `Normal` and `Canvas` only |
@@ -212,3 +212,5 @@ Stripe/Razorpay webhooks (idempotency per §6.7), metering, **Postgres RLS (defe
 
 ## Parked until needed (do not build now)
 Marker export, FFmpeg QC, watermarks, drop-frame/VFR exactness, WebCodecs stepping, task threads, auto-created chat channels, doc skeleton templates, AI features, analytics beyond the existing dashboards, Payouts page redesign (live page stays; wrong data gets fixed), staff mobile screens beyond the four, Home customization (Puck; if revived it must use theme tokens), Team Last Active and 2FA columns until data exists, restricted folders, custom metadata engine, Play Queue and autoplay, DRM and forensic watermarking, SSO, S3 Storage Connect, Upload Links, voice and huddles.
+
+Also parked, kept from audit notes removed on 22 Dec 2026: uploading a file straight into chat, turning a chat message into a task, moderation and compliance export of chat, access logs for share links.

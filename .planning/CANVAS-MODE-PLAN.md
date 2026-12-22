@@ -20,7 +20,6 @@ It depends on Phase 1 (raw files and previews), Phase 4 (script blocks, the refe
 | Comments need a version | `comments.version_id NOT NULL` (`tables.ts:914`) | the canvas subject comes after CMT1 (MASTER §4) |
 | Signed poster and HLS playback, at most 15 minutes | ARCHITECTURE §9.4 | the shared player uses the same routes |
 | Realtime rooms per user and channel, eviction on access change | `apps/realtime/src/index.ts`, `access-eviction.ts` | the canvas adds one room kind, staff only |
-| Mood reference | `.planning/design-system/stitch-screens/stripped/phase-5-6/VisualCanvas.html` | boxed look; DESIGN_SYSTEM §12 wins |
 
 ---
 
@@ -87,7 +86,7 @@ Each item has its own `row_version`. Moving writes on drop, not while dragging. 
 
 ## 4. Schema
 
-One migration in P5-A, shared with storyboards (slot 0028). `drizzle-kit generate`; composite `SET NULL (column)` as raw SQL.
+One migration in P5-A, shared with storyboards (slot 0029). `drizzle-kit generate`; composite `SET NULL (column)` as raw SQL.
 
 **`canvases`**: `id`, `workspace_id`, `project_id`, `current_publication_id` null, `created_by_id`, version columns, dates. Unique `(workspace_id, project_id)`: one board per project. Unique `(workspace_id, project_id, id)`.
 

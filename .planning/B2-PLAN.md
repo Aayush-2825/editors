@@ -1,5 +1,11 @@
 # B2 plan: Deliverables and Version page
 
+## Reconciliation addendum (22 Dec 2026)
+
+`MASTER-EXECUTION-PLAN.md` decides phases, PR grouping, branches, migration numbers and, in its §5, the lock order. **Where the text below disagrees with it, it wins.** **B2 is shipped.** This file is kept as the record of its decisions, and `packages/shared/src/timing.test.ts` cites its §A3. Its PR split and migration number `0020` are history.
+
+---
+
 Planning only. Base: `origin/main` at `f1b2e2cb7d3c187b0cce5e1380abae92bb85572c`. The plan PR is `phase-4.5/B2-plan`.
 
 B2 ships as separate PRs, in this order, each built from the latest `origin/main`:

@@ -15,7 +15,7 @@ Two trees, two purposes. They share a technique and nothing else.
 
 Built in Phase 1 of `MASTER-EXECUTION-PLAN.md`: **P1-A** (server, both trees) and **P1-B** (web). Lock order: MASTER §5. Everything in the audit comes from reading the code at the base SHA. Nothing was run.
 
-**Words.** "Container" is a folder of Tree A. "Production Project" is a row of `projects`, the only thing that opens the `Normal | Canvas` workspace. "Raw folder" is a folder of Tree B. "Task-scoped" is staff who have a task in a project and no assignment to it.
+**Words.** "Container" is a folder of Tree A. "Production Project" is a row of `projects`, the only thing that opens the `Normal | Canvas` workspace. "Raw folder" is a folder of Tree B. "Task-scoped" is staff who have a task in a project and no assignment to it. **A task-scoped person sees no Tree A at all** (locked, 22 Dec 2026), as they see only their own part of Tree B.
 
 ---
 
@@ -120,7 +120,7 @@ A container can be deleted only when it is empty: no live container and no proje
 
 Deleting **detaches** the row: `parent_id` becomes null, `depth` 1, and `deleted_from_id` remembers the place. So a live tree never contains a deleted row, and a later move never has to shift invisible ones. Restore puts it back if the parent is still live and has no container of that name; otherwise under the client. The Recently deleted screen comes in Phase 3; the 30-day purge too.
 
-Soft delete of a **project** is not part of this plan. It arrives with the HUB3a work in P3-A, which teaches every reader about it at once. Until then `DELETE /projects/:projectId` and its three 409 codes stay as they are.
+Soft delete of a **project** is not part of this plan. It arrives with the HUB3a work in P3-A2, which teaches every reader about it at once. Until then `DELETE /projects/:projectId` and its three 409 codes stay as they are.
 
 ### 2.6 Migration and backfill
 
@@ -150,22 +150,25 @@ An agency that used groups as sub-projects can turn one into a container by hand
 
 New resource kind `project_container`. **No new action name**: it reuses `view`, `update`, `delete`, and `manage_projects` for create.
 
-| Action | Owner / PM | Editor, scriptwriter | Client | Guest |
-|---|---|---|---|---|
-| `view` a client root | all | those with a project they may view | their own client | no |
-| `view` a container | all, empty ones too | those with a project they may view somewhere below | those with **client-visible work** somewhere below | no |
-| `view` a project | as today | as today | as today | no |
-| create, rename, move, delete a container | yes | no | no | no |
-| place a project | yes (`update` on the project) | no | no | no |
+| Action | Owner / PM | Editor, scriptwriter assigned to a project | Task-scoped (task only) | Client | Guest |
+|---|---|---|---|---|---|
+| `view` a client root | all | those with an **assigned** project below | **no** | their own client | no |
+| `view` a container | all, empty ones too | those with an **assigned** project somewhere below | **no** | those with **client-visible work** somewhere below | no |
+| `view` a project | as today | as today | as today: the project, never its place in the tree | as today | no |
+| create, rename, move, delete a container | yes | no | no | no | no |
+| place a project | yes (`update` on the project) | no | no | no | no |
+
+"Task-scoped" is judged **per project**. A person assigned to one project and holding only a task in another sees the tree down to the first, and finds the second in **My projects** and `/tasks` alone.
 
 **A container grants nothing.** Access is still a row of `project_member_assignments`, a task, or a row of `client_project_access`, always on a Production Project. "Give access to everything in here" is a manager's bulk action in the web that writes one row per project through the routes of today. Moving work inside a client therefore never changes who can open it.
 
 ### Audience rules
 
-- **Visibility is computed upwards, in SQL.** One recursive query starts from the projects the caller may view (`visibleProjectIds` for staff) and climbs to the client. Names of hidden branches never leave the database, so there is nothing to forget in a projection.
+- **Visibility is computed upwards, in SQL.** One recursive query starts from the projects that give a place in the tree and climbs to the client. For staff these are `memberProjectIds` (all, for an owner or PM), **not** `visibleProjectIds`, which also holds the projects of their tasks. Names of hidden branches never leave the database, so there is nothing to forget in a projection.
 - **Clients.** A branch appears only when a granted project below it holds something the client can open: today a client-visible version (`hasClientVisibleVersion`), later a visible script, board or canvas publication. A granted but empty project stays in the flat `GET /portal` list, as #71 ships it, and is absent from the tree.
 - **Counts count only what the caller may view.** A client or an editor never sees "4 projects" where one opens.
-- **No hint.** A hidden container and an unknown id both answer 404. A path ends at the caller's highest visible ancestor, which is always their client.
+- **No hint.** A hidden container and an unknown id both answer 404. A path ends at the caller's highest visible ancestor, which is their client. For a task-scoped project the path is empty.
+- **Task-scoped staff get no container name anywhere**: not in the tree, `nodes`, `path`, breadcrumb, search or an error. The **client's name** is not a container name here: the project lists shipped in #67 and the Edited list already send it, and it stays.
 - **Names travel.** A container name is readable by every client contact with visible work below it. The create and rename dialogs say so in one line.
 - **No email** in any hierarchy response, including `clients.contact_email`, which stays on `GET /clients` for `view_team`.
 - **"No client" is staff only.** A client user with a grant on a client-less project reaches it through the flat portal list, as today.
@@ -173,7 +176,7 @@ New resource kind `project_container`. **No new action name**: it reuses `view`,
 
 ### Matrix rows
 
-`view` for each role on: a container with a visible project, one with only hidden projects, an empty one, another client's; create, rename, move and delete for each role; every one of them in a read-only workspace (403 `read_only`). Regenerate; never hand-edit. All routes are tenant class, with tenant-fuzz entries.
+`view` for each role, task-scoped included, on: a container with an assigned project, one with only a task-scoped project (404 for that person), one with only hidden projects, an empty one, another client's; create, rename, move and delete for each role; every one of them in a read-only workspace (403 `read_only`). Regenerate; never hand-edit. All routes are tenant class, with tenant-fuzz entries.
 
 ---
 
@@ -254,6 +257,7 @@ type Crumb = { nodeType: "client" | "container" | "production"; id: string | "no
   tabs: ("normal" | "canvas")[], sections: ("edited" | "raw" | "script")[], canManageShares: boolean }
 ```
 
+- For a task-scoped person `GET /hierarchy/clients` answers an empty list, a container answers 404, and `GET …/workspace` answers `path: []`.
 - `containers` is complete on the first page (at most 200) and empty on the next ones; only `projects` are paged. The cursor is the ordinary keyset of `updated_at`, or of the name with `sort=name_asc`.
 - **Text keys.** `NamedSortKey` in `packages/db/src/pagination.ts` gains `kind: "timestamp" | "text"` exactly as HUB-PLAN §5.2 describes (`left(lower(name), 200) COLLATE "C"`, then `id`). It moves from HUB2a to P1-A because both trees sort by name.
 - `placement` compares `expectedContainerId` instead of a row version, so `projects` needs no new version column. It leaves `updated_at` alone: filing a project is not work on it, and the order of #67 must not jump.
@@ -507,7 +511,7 @@ Look: DESIGN_SYSTEM §12. Flat rows and grids, hairlines, no boxes.
 
 | Path | Shows |
 |---|---|
-| `/projects` | **clients** (level 1), List or Grid |
+| `/projects` | **clients** (level 1), List or Grid. **My projects** (`?view=mine`): a flat list from `GET /projects` of #67; it is the page a person gets when their tree is empty and they cannot create |
 | `/projects/clients/[clientId]` (`none` for the client-less root) | what is directly under the client |
 | `/projects/folders/[containerId]` | what is in a container |
 | `/projects/[projectId]` | the Production Project: `Normal`, later `Canvas` (`?tab=canvas`) |
@@ -518,9 +522,10 @@ A static segment wins over `[projectId]`, and ids are UUIDs, so old links keep w
 
 ### Navigation
 
+- **A task-scoped person** has no left tree and no folder breadcrumb. They move between `/tasks` and **My projects**; the breadcrumb of a project is its name alone.
 - **Left tree**, 240px, collapsible: Clients → containers → Production Projects, loaded one level at a time, opened down to the current place. A drawer below 1024px. Arrow keys follow the tree pattern (`role="tree"`).
 - **Breadcrumb** in the top bar: Clients / Acme / Spring launch / Reels / Teaser. The middle folds into a menu when it is long.
-- **Grid and List** toggle on every level, kept in the URL; the saved preference per person comes with P3-A.
+- **Grid and List** toggle on every level, kept in the URL; the saved preference per person comes with P3-A2.
 - Move by drag in the tree or list, and by "Move to…" for the keyboard. The picker shows only valid targets.
 - One primary action per page: New client; inside a client or folder, New project, with New folder beside it as secondary. In a Production Project: `Upload` for section 2 stays inside the section; the page's primary is `New video`.
 
@@ -546,7 +551,7 @@ The web walks the directory, creates raw folders top-down (a folder of the same 
 | Editor without projects | "No projects yet. Ask a manager to add you." and Request access |
 | Empty container | "Nothing here yet." with New project and New folder, for managers |
 | Raw preview being made, failed, not possible | film icon and "Making a preview", "No preview" |
-| Task-scoped editor | section 1 with their videos, section 2 only if something is assigned to them, no Members or Shares |
+| Task-scoped editor | no tree; **My projects** and `/tasks`; in a project, section 1 with their videos, section 2 only if something is assigned to them, no Members or Shares |
 | Read-only workspace | controls stay, `aria-disabled`, with the reason |
 | Workspace of a deleted or hidden node | the same 404 page |
 
@@ -557,14 +562,14 @@ The web walks the directory, creates raw folders top-down (a folder of the same 
 Failing first; exact status codes.
 
 **Oracle**
-- Tree A: for owner, PM, editor on a project, task-scoped editor, scriptwriter and client, the set of nodes reached by walking every page equals `ancestors(projects that view allows)` computed in the test from raw rows, plus empty containers for managers. Random trees, 5 levels, 200 nodes.
+- Tree A: for owner, PM, editor on a project, task-scoped editor, scriptwriter and client, the set of nodes reached by walking every page equals `ancestors(projects that give a place in the tree)` computed in the test from raw rows (assigned projects for staff, client-visible work for clients, nothing for a purely task-scoped person), plus empty containers for managers. Random trees, 5 levels, 200 nodes.
 - Counts at every node equal the size of that set below it.
 - Tree B: what `/raw` reaches equals the per-item answer of `authorize(view)`, for each role. Effective owners equal a plain in-memory walk.
 - `/edited` equals the deliverables of `visibleDeliverableCondition`; the union of pages has no gap or repeat.
 
 **Leak** (fixture: a second client, hidden siblings, an empty container, client-less projects, raw folders named with a marker string, assignments to three people)
 - Client: `/portal`, `/portal/hierarchy`, share view, search, comments and errors contain no hidden container name, no count above what they open, no marker, no assignment, no email.
-- Task-scoped editor: no name of the parent of an assigned folder, no sibling, no other assignee's name.
+- Task-scoped editor: no container name in any hierarchy, workspace, project, task or search response; `path` is empty; no name of the parent of an assigned folder, no sibling, no other assignee's name.
 - No hierarchy, workspace, assignee or raw response has an `email` or `contactEmail` key, for any role.
 - A planned video is absent from every client and guest response, including counts.
 
@@ -593,6 +598,7 @@ Failing first; exact status codes.
 8. Skip the project lock when an upload completes.
 9. Add `email` to an owner.
 10. Allow `assign_raw` for someone outside the project.
+11. Start the upward query from `visibleProjectIds`, so that task projects reveal their folders.
 
 **Web**
 - Tree: keyboard, lazy levels, opens to the current node; drawer below 1024px; a move that fails puts the row back and says why.
@@ -613,7 +619,7 @@ Failing first; exact status codes.
 
 | Contract | Change |
 |---|---|
-| #67 projects, deliverables, tasks, access requests, `folderCounts` | **none** to responses, order or cursors. `POST /projects` accepts an optional `containerId`. The web stops using the flat project list as its landing page; the route stays |
+| #67 projects, deliverables, tasks, access requests, `folderCounts` | **none** to responses, order or cursors. `POST /projects` accepts an optional `containerId`. The web stops using the flat project list as its landing page; the route stays and serves **My projects** |
 | #71 members, project files, share links, portal, comments | none to paging. `GET …/projects/:projectId/members` returns `email` only to callers with `view_team` (HUB-PLAN Q6, moved here). `GET …/files` stays flat; its rows gain nothing |
 | #72 review queue, `NamedSortKey` | `kind` is added with the default `timestamp`; queue cursors unchanged |
 | #73 candidates, decisions, 0021 checks | none |
@@ -629,10 +635,10 @@ Failing first; exact status codes.
 | Q2 | Can a container hold a video, file, task, script or chat? | No, and the schema cannot express it |
 | Q3 | Due dates or statuses on containers? | No. They would be a second truth beside the projects |
 | Q4 | Is assignment of raw footage a task? | No. Tasks carry the work and the payout; an assignment says which source material belongs to whom |
-| Q5 | Do previews count toward the client's storage? | No. They are recorded, so this can change without a migration |
+| Q5 | Do previews count toward the client's storage? | No. They are recorded, and shown in the preview column of the one storage number (B7d, in C0), so this can change without a migration |
 | Q6 | Can one raw file be in two folders? | No. The canvas references it by id where it is needed |
 
-Product forks that need an answer (depth limits, own table, what an assignment opens, clients and raw footage, previews, scripts per project) are in MASTER §10 with defaults.
+Product forks (depth limits, own table, what an assignment opens, clients and raw footage, previews, scripts per project) were **decided on 22 Dec 2026** and are recorded in MASTER §10.
 
 ## 17. Risks
 
@@ -651,5 +657,5 @@ Product forks that need an answer (depth limits, own table, what an assignment o
 | Turn a group into a Production Project | after launch; needs its own plan for review history |
 | Move a deliverable to another project | the same |
 | Linking raw folders to one planned video | after launch, if owners and the canvas are not enough |
-| Client upload into the raw tree ("request files" link) | after launch, or when question 4 of MASTER §10 is answered with yes |
+| Client upload into the raw tree ("request files" link) | after launch (decision 4 of MASTER §10: no client upload at launch) |
 | Import maps Frame.io folders into Tree B or containers | the import lane |

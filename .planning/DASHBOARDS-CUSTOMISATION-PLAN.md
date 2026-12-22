@@ -1,5 +1,22 @@
 # Dashboards and customisation plan
 
+## Reconciliation addendum (22 Dec 2026)
+
+`MASTER-EXECUTION-PLAN.md` decides phases, PR grouping, branches, migration numbers and, in its §5, the lock order. **Where the text below disagrees with it, it wins.**
+
+| Below | Now |
+|---|---|
+| §9, "with C4 (B8b)": D1, D2, D3 | server in **P3-A2** (slot `0026`, with `workspaces.time_zone`), web in **P3-B** |
+| D4 to D9 | **P7-A** (slot `0031`) |
+| D10, time tracking | not at launch |
+| lock order | MASTER §5; dashboard and branding settings stay outside it |
+| widgets as cards | flat sections of DESIGN_SYSTEM §12; a widget is a titled section, never a box |
+| sub-projects and templates | containers of FOLDERS-V2-AND-HIERARCHY-PLAN |
+
+**Still valid:** the numbers and their definitions, who may see what, schema of §2, tests.
+
+---
+
 Planning only. Base: `origin/main` at `a76eb1cd7d2711a23c0a327cfedd5b907eab15be`. The plan PR is `docs/plan-pack-1`.
 
 Separate PRs, each built from the latest `origin/main` (§9):

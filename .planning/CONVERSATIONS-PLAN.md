@@ -2,7 +2,7 @@
 
 ## Reconciliation addendum (21 Dec 2026)
 
-`MASTER-EXECUTION-PLAN.md` now decides order, branches, migration numbers and the lock order; `FOLDERS-V2-AND-HIERARCHY-PLAN.md` decides both trees; `CANVAS-MODE-PLAN.md` the canvas. **Where the text below disagrees with them, they win.** Part A is built in **P4-B** (migration 0027), part B in **Phase 6** (0029). CV0 shipped as #75.
+`MASTER-EXECUTION-PLAN.md` now decides order, branches, migration numbers and the lock order; `FOLDERS-V2-AND-HIERARCHY-PLAN.md` decides both trees; `CANVAS-MODE-PLAN.md` the canvas. **Where the text below disagrees with them, they win.** Part A is built in **P4-B** (migration 0028), part B in **Phase 6** (0030). CV0 shipped as #75.
 
 | Below | Now |
 |---|---|

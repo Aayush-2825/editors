@@ -1,5 +1,20 @@
 # B3 plan: Request review, Decide, Review Queue
 
+## Reconciliation addendum (22 Dec 2026)
+
+`MASTER-EXECUTION-PLAN.md` decides phases, PR grouping, branches, migration numbers and, in its §5, the lock order. **Where the text below disagrees with it, it wins.** The server parts B3a and B3d are merged.
+
+| Below | Now |
+|---|---|
+| §9, separate PRs for the web parts B3b, B3c, B3e | commits of **P2-B** |
+| the lock order as stated here | MASTER §5 contains it; nothing here goes backwards in it |
+| a "next free" migration number | `0021` shipped; later slots are in MASTER §2 |
+| look of the queue and review page | DESIGN_SYSTEM §12: flat, one scrolling side panel |
+
+**Still valid:** contracts, permissions, seats, the decisions of §10, tests. P4-A later gives the same engine a subject adapter (RG1) without changing behaviour.
+
+---
+
 Planning only. Base: `origin/main` at `9fcd84129c06fe0acca1d1034e5fa103e41a7239`. The plan PR is `docs/B3-plan`.
 
 B3 ships as separate PRs, each built from the latest `origin/main` (§9):
@@ -14,7 +29,7 @@ B3 ships as separate PRs, each built from the latest `origin/main` (§9):
 
 Everything in the audits below comes from reading the code at the base SHA. Nothing was run.
 
-Stitch screens used as mood references: `ReviewQueue.html`, `DeliverableReview.html`, `ClientPortal.html`. The MANIFEST leakage items (Messages rail, `#spring-launch`, drawn circle) and the extras the design system overrides (bell, back/forward arrows, grid-first queue, percentage progress) are ignored.
+The Stitch mock-ups of the queue, the review page and the portal were removed (22 Dec 2026); look and layout follow DESIGN_SYSTEM §12. The leakage items noted on them (Messages rail, `#spring-launch`, drawn circle) and the extras the design system overrides (bell, back/forward arrows, grid-first queue, percentage progress) are ignored.
 
 ---
 

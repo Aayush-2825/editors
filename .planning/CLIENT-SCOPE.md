@@ -10,7 +10,7 @@
 | §2 M2 "Nested folders" as one thing | **Two trees**: folders above projects, and raw footage folders inside a project with people assigned to files or folders |
 | §2 M4 "Infinite whiteboard canvas: Post" | **L-Must**, Phase 5, before Gate 2 |
 | §2 M6 Chat as a hub section | a right-side drawer in the project, plus `/chat` |
-| §6 and §7 chunks C1 to C14, §5 unit counts | seven phases, fourteen PRs, plus B6a |
+| §6 and §7 chunks C1 to C14, §5 unit counts | seven phases with fifteen PRs, after C0 (B6a, B7d, SV1b) |
 | §4 "unboxed layout" | sharpened into DESIGN_SYSTEM §12 |
 
 **Still valid:** the tiers of every other row, §3 deferred items and their lines, §4 non-negotiables, §9 unanswered questions, §10 decisions 2 to 4. In §10.1, scripts and storyboards still come before channels.

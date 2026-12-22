@@ -1,7 +1,7 @@
 # Codec Studio design system (Gate 1)
 
 Location in repo: `.planning/design-system/DESIGN_SYSTEM.md`. Source of truth for every UI agent.
-The Stitch screens are mood references only. Where they disagree with this file, this file wins (section 11 lists the differences).
+The first mock-ups (Stitch exports) used boxed cards and were removed on 22 Dec 2026; they remain in git history. No mock-up is a reference: this file is. Section 11 keeps the rules that came out of reviewing them.
 
 > **Flat and minimal is a hard rule (client decision, 21 Dec 2026). Section 12 holds it, and wins over any older sentence here.** Screens that shipped before it keep their look until a PR of `MASTER-EXECUTION-PLAN.md` touches them; from then on section 12 applies to the whole screen. The primitives come in P1-B.
 
@@ -261,7 +261,7 @@ See 4.3. Every mutating action uses ConfirmButton and writes an audit entry. Tab
 
 Light theme. Folders, scripts, canvas and chat have their phases in `MASTER-EXECUTION-PLAN.md`. Excalidraw is for drawings on video frames only (P7) and stays light-touch (CSS tokens, `roughness: 0`, trimmed `UIOptions`; no fork, no custom toolbar); the canvas is React Flow.
 
-## 11. Where this file overrides the Stitch screens
+## 11. Rules from the review of the first mock-ups
 
 1. Seven near-identical greys become five surface tokens.
 2. Selected tab and segment are `--bg-selected`, not solid white. Solid white is only the primary CTA.
@@ -277,7 +277,7 @@ Light theme. Folders, scripts, canvas and chat have their phases in `MASTER-EXEC
 12. Portal progress shows counts, not percentages; every delivered row has a download or a caption.
 13. Broken thumbnails use `ThumbnailFrame` states, never alt text over black.
 14. Body text is 13px in staff screens and 15px for clients, never below 12px; Plus Jakarta Sans tracking is -0.01em at most.
-15. No bento grid, no boxed panels, no pills (section 12). The mock-ups show them everywhere.
+15. No bento grid, no boxed panels, no pills (section 12).
 
 ## 12. Flat and minimal (hard rule)
 
