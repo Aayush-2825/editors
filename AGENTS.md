@@ -14,7 +14,7 @@ Design system: `.planning/design-system/` (canonical UI guide: `.planning/design
 Boundaries are enforced by `pnpm turbo boundaries` (tags: `frontend`, `shared`, `server-only`). Never import server-only packages into `apps/web`.
 - `apps/web`: Next.js (App Router, Tailwind v4). Proxies `/api/auth/*` and `/api/v1/*` to `apps/api`. Renders actions from server `_perm.actions`.
 - `apps/api`: Fastify + Zod. Routes in `src/routes`, commands in `src/commands`, middleware in `src/middleware`.
-- `apps/realtime`: Socket.IO (Redis pub/sub); Hocuspocus is parked until Phase 6.
+- `apps/realtime`: Socket.IO (Redis pub/sub); Hocuspocus serves `/yjs` since #77.
 - `apps/worker`: BullMQ (email, FFmpeg HLS, scheduled grace-period job).
 - `packages/db`: Drizzle schema, migrations, scoped repository. `packages/domain`: pure state machines and commands. `packages/authz`: `authorize`, `allowedActions`, loader, projections (server-only). `packages/auth`: Better Auth server config. `packages/auth-client`, `packages/shared`, `packages/storage`, `packages/ui`, `packages/billing`, `packages/eslint-config`.
 - Tenancy: the workspace comes from the hostname (`<slug>.localhost:3000` in dev). Session cookies are host-only. Invitation links target the workspace origin.
@@ -30,7 +30,7 @@ Boundaries are enforced by `pnpm turbo boundaries` (tags: `frontend`, `shared`, 
 - Use text UUIDs for versions and deliverables in code, URLs and FKs. `version_number` is display-only.
 - Library auth endpoints (`/api/auth/*`) are blocked unless classified as kept (see the endpoint classification test). Do not enable a new Better Auth endpoint without classifying it.
 - Billing: payment amounts are always computed server-side from stored plan config; confirmation only by the signed provider webhook (`BILLING_WEBHOOK_SECRET`); payment never lifts an admin lock.
-- Out of scope until Gate 1 passes: chat, docs, comparison viewer, marker export, QC, watermarks, RLS. Do not start them.
+- Out of scope: what MASTER-EXECUTION-PLAN places in a later phase. Canvas, chat and scripts are built in their phases.
 - UI: For these roles (avatar, button, card, dialog, empty state, skeleton, spinner, status badge, table, tabs, toast, tooltip) new and changed screens use `apps/web/src/components/ui/`. The older `@repo/ui` versions are legacy; migrate them as milestones touch them. Do not add a second primitive with the same role in a page. Colours, radii and spacing come from semantic tokens only; raw colour values and arbitrary Tailwind values are lint errors (escape hatch: `apps/web/src/lib/design-tokens.ts`).
 - Pin library majors per ARCHITECTURE §10 and §10.1. If an installed version conflicts, stop and report.
 
@@ -41,7 +41,7 @@ Boundaries are enforced by `pnpm turbo boundaries` (tags: `frontend`, `shared`, 
 - Never print, log or commit passwords, tokens or `.env` contents. Seed passwords come from `SEED_PASSWORD` in `.env`.
 
 ## 5. Workflow
-- Work on a branch per milestone, named `phase-4.5/<milestone-id>-<slug>`, from the latest `origin/main`. `phase-4.5/setup` is retired: do not branch from it or target it.
+- Branches are named in MASTER-EXECUTION-PLAN §3. PRs as listed there, built as a stack of single-concern commits, each green, with the review points and size cap of its §2. Branch from the latest `origin/main`. `phase-4.5/setup` is retired: do not branch from it or target it.
 - **Before every commit and every push run `git branch --show-current`** and confirm it is your branch. Never commit or push directly to `main`; the pre-push hook blocks it (`ALLOW_SETUP_PUSH=1` is for the user only). Merging happens only through a PR the user merges.
 - Plan first: state the milestone, files, migrations and tests, then wait for approval. Exceptions: mechanical route swaps explicitly released from plan approval by the user, and fully specified small fixes; list every decision you made in the PR description.
 - Commit and push per layer. Keep diffs small and reviewable.

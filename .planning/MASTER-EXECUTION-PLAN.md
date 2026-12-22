@@ -111,7 +111,7 @@ A PR **splits** when it passes roughly **25 commits or 8,000 added non-test line
 | Phase | PRs | Branches | Needs | Gate | The client can see |
 |---|---|---|---|---|---|
 | **C0** carry-over | B6a, B7d, SV1b | `feat/b6a-guest-sessions`, `phase-4.5/B7d-one-storage-number`, `phase-4.5/SV1b-script-single-writer` | nothing | | an honest storage number; scripts that do not lose edits |
-| **P1** Clients, folders, production workspace | P1-A, P1-B | `phase-1/hierarchy-raw-server`, `phase-1/production-workspace-web` | B7d and SV1b of C0 | | Demo 1 |
+| **P1** Clients, folders, production workspace | P1-A, P1-B | `phase-1/hierarchy-raw-server`, `phase-1/production-workspace-web` | B7d merged before P1-A; SV1b merged before P1-B | | Demo 1 |
 | **P2** Review, send to client, Inbox | P2-A, P2-B | `phase-2/review-sharing-server`, `phase-2/review-inbox-web` | B6a, P1 | | Demo 2 |
 | **P3** Running the agency | P3-A1, P3-A2, P3-B (+ docs) | `phase-3/billing-console-server`, `phase-3/operations-server`, `phase-3/operations-web` | P2 | **Gate 1** | Demo 3 |
 | **P4** Scripts and mentions | P4-A, P4-B | `phase-4/scripts-engine-server`, `phase-4/scripts-mentions-web` | P3 | | Demo 4 |
@@ -122,7 +122,8 @@ A PR **splits** when it passes roughly **25 commits or 8,000 added non-test line
 Every PR targets `main` and starts from the `main` that holds the PRs it needs.
 
 ```
-B7d, SV1b ─→ P1-A → P1-B ─┐
+B7d ─→ P1-A ─┐
+SV1b ────────┴→ P1-B ─────┐
 B6a ──────────────────────┴→ P2-A → P2-B → P3-A1 → P3-A2 → P3-B → P4-A → P4-B → P5-A → P5-B → P6-A → P6-B → P7-A → P7-B
                                                              Gate 1                             Gate 2          Gate 3
                                             docs in P3: the two Phase 7 plans ───────────────────────────────────→ P7-A
@@ -240,7 +241,9 @@ It shares only `tables.ts` and the migration journal with P1-A, and the slot rul
 
 Detail: `FOLDERS-V2-AND-HIERARCHY-PLAN.md` (below: FH).
 
-#### P1-A `phase-1/hierarchy-raw-server`, slot 0023, base `main` with B7d and SV1b
+#### P1-A `phase-1/hierarchy-raw-server`, slot 0023, base `main` with B7d
+
+**Base:** B7d merged before P1-A; SV1b merged before P1-B.
 
 **Database**
 
@@ -294,7 +297,7 @@ Detail: `FOLDERS-V2-AND-HIERARCHY-PLAN.md` (below: FH).
 - Races: `move × move`, `move × delete`, `create × delete`, `upload × folder delete`, `assign × member removal`, and the rest of FH §4 and §10.
 - Mutations: FH §14, every one.
 
-#### P1-B `phase-1/production-workspace-web`, no migration, base `main` with P1-A
+#### P1-B `phase-1/production-workspace-web`, no migration, base `main` with P1-A and SV1b
 
 **Screens and parts**
 
@@ -374,6 +377,10 @@ Detail: HUB-PLAN (K1, K2, HUB2b, HUB3), B7-PLAN, DASHBOARDS-PLAN D1 to D3, ROADM
 **Actions:** the platform console behind `requirePlatformAdmin`. No tenant action is new.
 
 **Already shipped: B7a**, in PR #76 (`ebaa8ca`): one grace check with `overdue` included, and the hourly void of stale storage orders. It is not built again.
+
+**First commit:**
+- `tz: "UTC"` on `scheduleStorageSnapshot` and `scheduleDailyDigest`: without it both patterns follow the server's own time zone.
+- `computeWorkloadData` (`apps/api/src/routes/workload.ts`) skips the `workspaces.planConfig` query when the caller does not see storage.
 
 **Scope:**
 - B7d **verified, not rebuilt**: one commit, a test for each reader of `storageUsage` from C0, raw files counted, previews not billed.
@@ -603,7 +610,7 @@ Row-level security on every tenant table as a second wall; load test (100 editor
 
 | # | Where | In | New text |
 |---|---|---|---|
-| **A1** | ARCHITECTURE §6.6, "Lock order" | P1-A | the line and the seven rules of §5 above, in place of the present line and of the two extensions for access requests and invitations; their other rules stay |
+| **A1** | ARCHITECTURE §6.6, "Lock order" | P1-A | the line and the eight rules of §5 above, in place of the present line and of the two extensions for access requests and invitations; their other rules stay |
 | **A2** | ARCHITECTURE Invariant 4 | P4-A | "Only an immutable version can be reviewed: a deliverable version, a published script version or a published storyboard version. Project files and canvases are never reviewable. Decisions, seats and completion follow one path." |
 | **A3** | ARCHITECTURE D15 | P4-A | "Not in Gate 1. Scripts ship in Phase 4, chat in Phase 6, inside the project workspace. No chat post, thread or document is created automatically before its phase." |
 | **A4** | ARCHITECTURE D6, payee | P1-A | after "set at deliverable creation": "for a planned video (a deliverable created before its first version) it is set, by the same rule, when the first version is committed" |
