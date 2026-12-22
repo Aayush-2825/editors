@@ -28,6 +28,7 @@ import {
   scriptComments,
   scripts,
   shareLinks,
+  projectContainers,
   projectFolders,
   projects,
   studioGuides,
@@ -75,6 +76,9 @@ export const FILE_A = "00000000-0000-4000-8000-0000000000f1";
 export const FILE_B = "00000000-0000-4000-8000-0000000000f2";
 export const ACCESS_A = "00000000-0000-4000-8000-0000000000c1";
 export const ACCESS_B = "00000000-0000-4000-8000-0000000000c2";
+/** An empty container under "No client", in each workspace. */
+export const CONTAINER_A = "00000000-0000-4000-8000-0000000000d1";
+export const CONTAINER_B = "00000000-0000-4000-8000-0000000000d2";
 export let handle: DbClientHandle;
 export let app: FastifyInstance;
 export let cookie = "";
@@ -115,6 +119,9 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     assigneeId: userId,
     title: `${mark} rough cut`,
   });
+  await db
+    .insert(projectContainers)
+    .values({ id: ws === "a" ? CONTAINER_A : CONTAINER_B, workspaceId: ws, depth: 1, name: `${mark} container` });
   await db
     .insert(projectFolders)
     .values({ id: `folder-${ws}`, workspaceId: ws, projectId: `project-${ws}`, name: `${mark} raw` });
@@ -279,6 +286,7 @@ export async function snapshot(ws: "a" | "b") {
       projectAccessRequests,
       tasks,
       workflowStatuses,
+      projectContainers,
       projectFolders,
       deliverables,
       studioGuides,

@@ -29,6 +29,7 @@ import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { toProjectWire } from "../lib/media-wire.js";
 import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
+import { assertPlaceFor, lockRoots } from "../commands/containers.js";
 import { lockMemberRows } from "../commands/member-locks.js";
 import { reviewSeats } from "../commands/reviews.js";
 import { ApiHttpError, isForeignKeyViolation, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
@@ -226,7 +227,10 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         const authz = await requireRequestAuthz(deps, request);
         const { repo } = authz;
         const workspaceId = repo.workspaceId;
-        await authz.authorize({ kind: "workspace", id: workspaceId }, "manage_projects");
+        const containerId = request.body.containerId ?? null;
+        const policy = await authz.load({ containerIds: containerId === null ? [] : [containerId] });
+        authz.assert(policy, { kind: "workspace", id: workspaceId }, "manage_projects");
+        if (containerId !== null) authz.assert(policy, { kind: "project_container", id: containerId }, "view");
 
         const grantContacts = request.body.grantClientContacts === true;
         if (grantContacts && !request.body.clientId) {
@@ -269,6 +273,11 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           userAgent: getUserAgent(request),
         };
         const { created, grantedContacts } = await repo.transaction(async (tx) => {
+          // The client's row first: its containers cannot change until the project is in one.
+          if (containerId !== null) {
+            await lockRoots(tx, [clientId]);
+            await assertPlaceFor(tx, containerId, clientId);
+          }
           // Lock order (§6.6): the contacts' member rows before the project and its grants,
           // so one removed or moved to another client meanwhile is not given access.
           let contactIds: string[] = [];
@@ -291,6 +300,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
               id: projectId,
               workspaceId: workspaceId,
               clientId,
+              containerId,
               name: request.body.name,
               description: request.body.description ?? null,
               status: request.body.status,
@@ -305,7 +315,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
             ...audit,
             id: generateId(),
             action: "project.created",
-            metadata: { name: request.body.name, clientId },
+            metadata: { name: request.body.name, clientId, ...(containerId === null ? {} : { containerId }) },
           });
 
           if (grantContacts) {
@@ -389,6 +399,17 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         const audit = { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) };
         const access = new AccessChanges();
         const updated = await repo.transaction(async (tx) => {
+          // A new client is a structural change under both: their rows first, then the member
+          // rows of those who lose the project, then the project (§6.6).
+          const nextClient = request.body.clientId;
+          if (nextClient !== undefined && nextClient !== existing.clientId) {
+            await lockRoots(tx, [existing.clientId, nextClient]);
+            const losing = await tx
+              .select({ id: clientProjectAccess.memberId })
+              .from(clientProjectAccess)
+              .where(and(eq(clientProjectAccess.projectId, existing.id), eq(clientProjectAccess.clientId, existing.clientId ?? "")));
+            await lockMemberRows(tx, losing.map((row) => row.id));
+          }
           // Lock order (§6.6): the project row, held to commit, before any deliverable. The
           // values below start from this locked row, not the earlier read, so a concurrent
           // change is neither written back nor missed when the client is compared.
@@ -400,6 +421,10 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
             .for("update");
           if (!locked) {
             throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
+          }
+          // Another request changed the client since the read above: the rows held are not that client's.
+          if (nextClient !== undefined && locked.clientId !== existing.clientId) {
+            throw new ApiHttpError(409, "STALE_RESOURCE", "This project moved to another client meanwhile.");
           }
           const [row] = await tx
             .update(projects)
@@ -413,6 +438,8 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
                 request.body.clientId === undefined
                   ? locked.clientId
                   : request.body.clientId,
+              // A container belongs to one client, so it does not come along.
+              containerId: nextClient === undefined || nextClient === locked.clientId ? locked.containerId : null,
               status: request.body.status ?? locked.status,
               dueAt:
                 request.body.dueAt === undefined

@@ -9,6 +9,7 @@
  */
 import { eq, workspaceMembers } from "@repo/db/testing";
 import type { InjectOptions } from "fastify";
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   app,
@@ -24,6 +25,8 @@ import {
   stopHarness,
   ACCESS_A,
   ACCESS_B,
+  CONTAINER_A,
+  CONTAINER_B,
   FILE_A,
   FILE_B,
   UPLOAD_A,
@@ -37,6 +40,7 @@ const IDS: Record<string, { a: string; b: string }> = {
   assetId: { a: "asset-a", b: "asset-b" },
   deliverableId: { a: "asset-a", b: "asset-b" },
   channelId: { a: "channel-a", b: "channel-b" },
+  containerId: { a: CONTAINER_A, b: CONTAINER_B },
   commentId: { a: "script-comment-a", b: "script-comment-b" },
   fileId: { a: FILE_A, b: FILE_B },
   folderId: { a: "folder-a", b: "folder-b" },
@@ -102,6 +106,10 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`GET ${WORKSPACE}/projects/:projectId/files/:fileId/download`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/members`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/workspace`]: undefined,
+  [`PUT ${WORKSPACE}/projects/:projectId/placement`]: { containerId: null, expectedContainerId: null },
+  [`PATCH ${WORKSPACE}/hierarchy/containers/:containerId`]: { name: "Taken", expectedRowVersion: 0 },
+  [`POST ${WORKSPACE}/hierarchy/containers/:containerId/move`]: { parentId: null, expectedRowVersion: 0 },
+  [`DELETE ${WORKSPACE}/hierarchy/containers/:containerId`]: undefined,
   [`PUT ${WORKSPACE}/projects/:projectId/member-assignments`]: {
     memberId: "member-a",
     assigned: true,
@@ -173,6 +181,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
 
 /** Required query strings, so that the request reaches the lookup too. */
 const QUERIES: Record<string, string> = {
+  [`DELETE ${WORKSPACE}/hierarchy/containers/:containerId`]: "?expectedRowVersion=0",
   [`GET ${WORKSPACE}/videos/versions/:versionId/reviewer-candidates`]: "?stage=internal",
 };
 
@@ -291,6 +300,32 @@ describe("every route with an id", () => {
     if (params.length > 1) {
       await expectNotFound(route, (await fill(path, (_name, i) => (i === 0 ? "a" : "b"))).url);
     }
+  });
+});
+
+describe("ids of workspace B in a query or a body", () => {
+  it("are unknown to the hierarchy", async () => {
+    const before = await snapshotB();
+    const attempts: [NonNullable<InjectOptions["method"]>, string, object?][] = [
+      ["GET", `/hierarchy/nodes?parentId=${CONTAINER_B}`],
+      ["GET", "/hierarchy/nodes?clientId=client-b"],
+      ["POST", "/hierarchy/containers", { parentId: CONTAINER_B, name: "Taken" }],
+      ["POST", "/hierarchy/containers", { clientId: "client-b", name: "Taken" }],
+      ["POST", `/hierarchy/containers/${CONTAINER_A}/move`, { parentId: CONTAINER_B, expectedRowVersion: 0 }],
+      ["PUT", "/projects/project-a/placement", { containerId: CONTAINER_B, expectedContainerId: null }],
+      ["POST", "/projects", { name: "Taken", containerId: CONTAINER_B }],
+    ];
+    for (const [method, url, payload] of attempts) {
+      const response = await app.inject({
+        method,
+        url: `${WORKSPACE}${url}`,
+        headers: { origin: "http://localhost:3000", "x-workspace-slug": "studio-a", cookie, "idempotency-key": randomUUID() },
+        ...(payload ? { payload } : {}),
+      });
+      expect(response.statusCode, `${method} ${url} → ${response.body}`).toBe(404);
+      expect(response.body).not.toContain(B_MARK);
+    }
+    expect(await snapshotB()).toEqual(before);
   });
 });
 

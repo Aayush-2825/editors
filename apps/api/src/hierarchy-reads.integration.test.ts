@@ -4,7 +4,7 @@
  */
 import { eq, projectContainers, projectMemberAssignments, projects, workspaceMembers } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { analyzeTestDatabase, handle, inviteUser, stopHarness } from "../test/fixtures.js";
+import { analyzeTestDatabase, CONTAINER_A, handle, inviteUser, stopHarness } from "../test/fixtures.js";
 import {
   addVideo,
   as,
@@ -59,6 +59,8 @@ beforeAll(async () => {
   await handle.db.update(projects).set({ clientId: "client-a" }).where(eq(projects.id, "project-a"));
   all.set("project-a", { id: "project-a", clientId: "client-a", containerId: null, videos: 1, shared: 1 });
   roots = ["client-a", await makeClient("Beta client"), null, await makeClient("Client without projects")];
+
+  folders.set(CONTAINER_A, { id: CONTAINER_A, name: "Aurora container", clientId: null, parentId: null, depth: 1 });
 
   // 200 containers over three roots, five levels.
   for (let n = 0; n < 200; n++) {

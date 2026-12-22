@@ -6,6 +6,7 @@
  */
 import type { AppAuth } from "@repo/auth";
 import {
+  actorUserId,
   authorize,
   clientDeliverableCondition,
   hasPlaceInTree,
@@ -37,17 +38,27 @@ import {
   type ScopedRepository,
 } from "@repo/db";
 import {
+  createContainerSchema,
+  deleteContainerQuerySchema,
   hierarchyClientsQuerySchema,
   hierarchyNodesQuerySchema,
+  moveContainerSchema,
   NO_CLIENT_ROOT,
+  placeProjectSchema,
+  renameContainerSchema,
   type HierarchyCrumb,
   type ProjectSection,
   type ProjectTab,
 } from "@repo/shared";
+import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { containers as commands } from "../commands/containers.js";
+import type { AuditSource } from "../commands/support.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
+import { idempotently } from "../lib/idempotency.js";
+import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { AuthzDeniedError, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 
 export interface HierarchyRoutesDeps {
@@ -55,6 +66,15 @@ export interface HierarchyRoutesDeps {
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
 }
+
+const containerParams = z.object({ containerId: z.string().min(1) });
+const projectParams = z.object({ projectId: z.string().min(1) });
+
+const auditOf = (authz: RequestAuthz, request: FastifyRequest): AuditSource => ({
+  actorUserId: actorUserId(authz.actor),
+  ipAddress: getClientIp(request),
+  userAgent: getUserAgent(request),
+});
 
 /** People named in the header of a project; the rest are a number. */
 const HEADER_PEOPLE = 5;
@@ -243,7 +263,7 @@ export function createHierarchyRoutes(deps: HierarchyRoutesDeps): FastifyPluginA
 
     app.get(
       "/api/v1/workspace/projects/:projectId/workspace",
-      { schema: { params: z.object({ projectId: z.string().min(1) }) } },
+      { schema: { params: projectParams } },
       async (request) => {
         const authz = await requireRequestAuthz(deps, request);
         const { repo } = authz;
@@ -297,6 +317,83 @@ export function createHierarchyRoutes(deps: HierarchyRoutesDeps): FastifyPluginA
           sections,
           canManageShares: authorize(policy, workspaceRef, "view_share_links").allow,
         };
+      },
+    );
+
+    app.post(
+      "/api/v1/workspace/hierarchy/containers",
+      { schema: { body: createContainerSchema } },
+      async (request, reply) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const { clientId: askedClient, parentId = null, name } = request.body;
+        const policy = await authz.load({ containerIds: parentId === null ? [] : [parentId] });
+        authz.assert(policy, { kind: "workspace", id: repo.workspaceId }, "manage_projects");
+        let root = askedClient;
+        if (parentId !== null) {
+          authz.assert(policy, { kind: "project_container", id: parentId }, "view");
+          root = policy.containers.get(parentId)!.clientId ?? NO_CLIENT_ROOT;
+          if (askedClient !== undefined && askedClient !== root) throw notFound();
+        }
+        const input = { clientId: root === NO_CLIENT_ROOT ? null : root!, parentId, name, audit: auditOf(authz, request) };
+        return idempotently(repo, request, reply, actorUserId(authz.actor)!, (complete) => commands.create(repo, input, complete));
+      },
+    );
+
+    /** The container the caller may change, with what every change needs. */
+    const changeOf = (authz: RequestAuthz, policy: PolicyContext, containerId: string, request: FastifyRequest) => ({
+      containerId,
+      clientId: policy.containers.get(containerId)!.clientId,
+      audit: auditOf(authz, request),
+    });
+
+    app.patch(
+      "/api/v1/workspace/hierarchy/containers/:containerId",
+      { schema: { params: containerParams, body: renameContainerSchema } },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { containerId } = request.params;
+        const policy = await authz.authorize({ kind: "project_container", id: containerId }, "update");
+        return commands.rename(authz.repo, { ...changeOf(authz, policy, containerId, request), ...request.body });
+      },
+    );
+
+    app.post(
+      "/api/v1/workspace/hierarchy/containers/:containerId/move",
+      { schema: { params: containerParams, body: moveContainerSchema } },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { containerId } = request.params;
+        const { parentId } = request.body;
+        const policy = await authz.load({ containerIds: parentId === null ? [containerId] : [containerId, parentId] });
+        authz.assert(policy, { kind: "project_container", id: containerId }, "update");
+        if (parentId !== null) authz.assert(policy, { kind: "project_container", id: parentId }, "view");
+        return commands.move(authz.repo, { ...changeOf(authz, policy, containerId, request), ...request.body });
+      },
+    );
+
+    app.delete(
+      "/api/v1/workspace/hierarchy/containers/:containerId",
+      { schema: { params: containerParams, querystring: deleteContainerQuerySchema } },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { containerId } = request.params;
+        const policy = await authz.authorize({ kind: "project_container", id: containerId }, "delete");
+        return commands.remove(authz.repo, { ...changeOf(authz, policy, containerId, request), ...request.query });
+      },
+    );
+
+    app.put(
+      "/api/v1/workspace/projects/:projectId/placement",
+      { schema: { params: projectParams, body: placeProjectSchema } },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { projectId } = request.params;
+        const { containerId } = request.body;
+        const policy = await authz.load({ projectIds: [projectId], containerIds: containerId === null ? [] : [containerId] });
+        authz.assert(policy, { kind: "project", id: projectId }, "update");
+        if (containerId !== null) authz.assert(policy, { kind: "project_container", id: containerId }, "view");
+        return commands.place(authz.repo, { projectId, ...request.body, audit: auditOf(authz, request) });
       },
     );
 

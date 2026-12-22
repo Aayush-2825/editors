@@ -7,7 +7,7 @@
 import { createAuth } from "@repo/auth";
 import type { InjectOptions } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ACCESS_A, asOwnerA, FILE_A, handle, routes, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
+import { ACCESS_A, asOwnerA, CONTAINER_A, FILE_A, handle, routes, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { requireRequestAuthz } from "./middleware/authz.js";
 
@@ -204,6 +204,20 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   // The hierarchy.
   [`GET ${WORKSPACE}/hierarchy/clients`]: { url: "/hierarchy/clients" },
   [`GET ${WORKSPACE}/hierarchy/nodes`]: { url: "/hierarchy/nodes?clientId=client-a" },
+  [`POST ${WORKSPACE}/hierarchy/containers`]: { url: "/hierarchy/containers", payload: { clientId: "client-a", name: "New" } },
+  [`PATCH ${WORKSPACE}/hierarchy/containers/:containerId`]: {
+    url: `/hierarchy/containers/${CONTAINER_A}`,
+    payload: { name: "Taken", expectedRowVersion: 0 },
+  },
+  [`POST ${WORKSPACE}/hierarchy/containers/:containerId/move`]: {
+    url: `/hierarchy/containers/${CONTAINER_A}/move`,
+    payload: { parentId: null, expectedRowVersion: 0 },
+  },
+  [`DELETE ${WORKSPACE}/hierarchy/containers/:containerId`]: { url: `/hierarchy/containers/${CONTAINER_A}?expectedRowVersion=0` },
+  [`PUT ${WORKSPACE}/projects/:projectId/placement`]: {
+    url: "/projects/project-a/placement",
+    payload: { containerId: null, expectedContainerId: null },
+  },
   [`GET ${WORKSPACE}/projects/:projectId/workspace`]: { url: "/projects/project-a/workspace" },
   [`GET ${WORKSPACE}/portal/hierarchy`]: { url: "/portal/hierarchy" },
   // Projects and tasks.
