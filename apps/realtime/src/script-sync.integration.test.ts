@@ -20,11 +20,12 @@ import {
   workspaces,
   type TestDatabase,
 } from "@repo/db/testing";
-import { REALTIME_ACCESS_CHANNEL, type AccessChangedEvent, type AuthEmailPayload } from "@repo/shared";
+import { carriesScriptContent, REALTIME_ACCESS_CHANNEL, updateScriptSchema, type AccessChangedEvent, type AuthEmailPayload } from "@repo/shared";
 import WebSocket from "ws";
 import * as Y from "yjs";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createRealtimeServer } from "./index.js";
+import { fillEmptyScript, scriptPlainText } from "./script-text.js";
 
 const SECRET = "realtime-sync-test-secret-0123456789abcdef";
 const REDIS_URL = process.env.REDIS_URL ?? "redis://127.0.0.1:6379";
@@ -164,8 +165,8 @@ interface Client {
   closed: Promise<{ code?: number; reason?: string }>;
 }
 
-function connect(person: Person, scriptId: string, options: { name?: string; origin?: string } = {}): Client {
-  const doc = new Y.Doc();
+function connect(person: Person, scriptId: string, options: { name?: string; origin?: string; doc?: Y.Doc; token?: null } = {}): Client {
+  const doc = options.doc ?? new Y.Doc();
   let onSynced!: () => void;
   let onFailed!: (reason: string) => void;
   let onClosed!: (event: { code?: number; reason?: string }) => void;
@@ -180,7 +181,7 @@ function connect(person: Person, scriptId: string, options: { name?: string; ori
     websocketProvider,
     name: options.name ?? `script:${scriptId}`,
     document: doc,
-    token: "cookie",
+    token: options.token === undefined ? "cookie" : options.token,
     onSynced: () => onSynced(),
     onAuthenticationFailed: ({ reason }) => onFailed(reason),
     onClose: ({ event }) => onClosed({ code: event?.code, reason: event?.reason }),
@@ -364,4 +365,144 @@ describe("access changes reach open documents", () => {
     owner.provider.destroy();
     client.provider.destroy();
   });
+});
+
+/** Adds one paragraph to the editor's part of the document, as the web editor stores it. */
+const typeLine = (doc: Y.Doc, line: string) => {
+  const root = doc.getXmlFragment("document-store");
+  const paragraph = new Y.XmlElement("paragraph");
+  paragraph.insert(0, [new Y.XmlText(line)]);
+  const container = new Y.XmlElement("blockContainer");
+  container.setAttribute("id", randomUUID());
+  container.insert(0, [paragraph]);
+  if (root.length === 0) root.insert(0, [new Y.XmlElement("blockGroup")]);
+  const group = root.get(0) as Y.XmlElement;
+  group.insert(group.length, [container]);
+};
+const row = async () => (await database.migrator.db.select().from(scripts).where(eq(scripts.id, ids.script)))[0]!;
+const setRow = (values: Partial<typeof scripts.$inferInsert>) =>
+  database.migrator.db.update(scripts).set(values).where(eq(scripts.id, ids.script));
+const linesOf = (doc: Y.Doc) => scriptPlainText(doc).split("\n").filter(Boolean).sort();
+const leave = async (...clients: Client[]) => {
+  for (const client of clients) client.provider.destroy();
+  await until(() => !server.hocuspocus.documents.has(`script:${ids.script}`), "the document to unload");
+};
+
+describe("the live document is the only source of a script (SV1b)", () => {
+  it("stores plain text that matches what two people wrote", async () => {
+    await setRow({ yjsState: null, plainText: "" });
+    const a = connect(people.owner, ids.script);
+    const b = connect(people.writer, ids.script);
+    await Promise.all([a.synced, b.synced]);
+    typeLine(a.doc, "INT. KITCHEN - DAY");
+    typeLine(b.doc, "She pours coffee.");
+    await until(() => linesOf(a.doc).length === 2 && linesOf(b.doc).length === 2, "both to see both lines");
+    expect(scriptPlainText(a.doc)).toBe(scriptPlainText(b.doc));
+    await leave(a, b);
+
+    const stored = await row();
+    expect(stored.plainText).toBe(scriptPlainText(a.doc));
+    expect(stored.plainText.split("\n").filter(Boolean).sort()).toEqual(["INT. KITCHEN - DAY", "She pours coffee."]);
+    const reopened = new Y.Doc();
+    Y.applyUpdate(reopened, new Uint8Array(Buffer.from(stored.yjsState!, "base64")));
+    expect(scriptPlainText(reopened)).toBe(stored.plainText);
+  }, 20_000);
+
+  it("two people and a save with old content in it never lose an edit", async () => {
+    await setRow({ yjsState: null, plainText: "", title: "Pilot" });
+    const a = connect(people.owner, ids.script);
+    const b = connect(people.writer, ids.script);
+    await Promise.all([a.synced, b.synced]);
+    typeLine(b.doc, "from B");
+    await until(() => linesOf(a.doc).includes("from B"), "A to see B's line");
+    const old = { yjsState: Buffer.from(Y.encodeStateAsUpdate(b.doc)).toString("base64"), plainText: "from B" };
+    /** What `PATCH /scripts/:id` does with a body: refused as a whole, or written to the row. */
+    const save = async (body: object) => {
+      const input = updateScriptSchema.parse(body);
+      if (carriesScriptContent(input)) return false;
+      await setRow(input as Partial<typeof scripts.$inferInsert>);
+      return true;
+    };
+    await save({ title: "Renamed" });
+    typeLine(a.doc, "from A");
+    await until(() => linesOf(b.doc).includes("from A"), "B to see A's line");
+    await leave(a, b);
+
+    // B's tab was open all along and saves what it had before A's line.
+    const accepted = await save({ title: "Late save", ...old });
+    const c = connect(people.owner, ids.script);
+    await c.synced;
+    expect(linesOf(c.doc)).toEqual(["from A", "from B"]);
+    expect(accepted).toBe(false);
+    expect((await row()).title).toBe("Renamed");
+  }, 20_000);
+
+  it("opens a script that has text but no document, once, however many times it is loaded", async () => {
+    // "AAA=" is an empty document: what a browser sent before the editor wrote to the shared one.
+    for (const yjsState of [null, "AAA="]) {
+      await setRow({ yjsState, plainText: "First line\n\nThird line" });
+      const a = connect(people.owner, ids.script);
+      await a.synced;
+      expect(scriptPlainText(a.doc)).toBe("First line\n\nThird line");
+      await leave(a);
+      expect((await row()).plainText).toBe("First line\n\nThird line");
+
+      // The same tab comes back after the server forgot the document: nothing doubles.
+      const b = connect(people.writer, ids.script, { doc: a.doc });
+      await b.synced;
+      typeLine(b.doc, "Fourth line");
+      await leave(b);
+      expect((await row()).plainText).toBe("First line\n\nThird line\nFourth line");
+    }
+  }, 30_000);
+
+  it("keeps the text of a script whose stored document is an empty skeleton", async () => {
+    const byEditor = new Y.Doc();
+    typeLine(byEditor, "");
+    const byServer = new Y.Doc();
+    fillEmptyScript(byServer, "");
+    for (const doc of [byEditor, byServer]) {
+      await setRow({ yjsState: Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64"), plainText: "The only copy\nof two lines" });
+      const a = connect(people.owner, ids.script);
+      await a.synced;
+      expect(scriptPlainText(a.doc)).toBe("The only copy\nof two lines");
+      typeLine(a.doc, "and one more");
+      await leave(a);
+      expect((await row()).plainText).toBe("The only copy\nof two lines\nand one more");
+    }
+  }, 20_000);
+
+  it("lets nobody edit a script of an archived project, and still shows it", async () => {
+    const setProject = (status: "active" | "archived") =>
+      database.migrator.db.update(projects).set({ status }).where(eq(projects.id, ids.project));
+    await setRow({ yjsState: null, plainText: "Final script" });
+    await setProject("archived");
+    try {
+      const a = connect(people.owner, ids.script);
+      const b = connect(people.writer, ids.script);
+      await Promise.all([a.synced, b.synced]);
+      expect(scriptPlainText(b.doc)).toBe("Final script");
+      expect([a.provider.authorizedScope, b.provider.authorizedScope]).toEqual(["readonly", "readonly"]);
+      typeLine(b.doc, "typed after archiving");
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(scriptPlainText(a.doc)).toBe("Final script");
+      await leave(a, b);
+      expect((await row()).plainText).toBe("Final script");
+    } finally {
+      await setProject("active");
+    }
+    const c = connect(people.writer, ids.script);
+    await c.synced;
+    expect(c.provider.authorizedScope).toBe("read-write");
+  }, 20_000);
+
+  it("accepts a browser, which sends its cookie and no token", async () => {
+    const a = connect(people.owner, ids.script, { token: null });
+    await within(5_000, a.synced, "the first sync");
+  });
+
+  // Tried on this server with a second person in the script: writing the row, making everyone
+  // reload it, and applying the old state all lose the restored text; only replacing the content
+  // inside the live document keeps it. Until SV2 does that, the route answers 409 RESTORE_UNAVAILABLE.
+  it.todo("SV2 (SCRIPTS-V2-PLAN 5.2): a restored version survives the other person's next edit");
 });

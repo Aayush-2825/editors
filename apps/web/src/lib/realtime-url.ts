@@ -38,14 +38,14 @@ const resolveConfiguredPort = (configuredUrl?: string): string => {
 };
 
 /**
- * Resolve the Socket.IO origin.
+ * Resolve the realtime origin, for Socket.IO and for live scripts.
  *
  * Session cookies are host-only, so the socket must connect to the *same
  * hostname* as the page in both local development and production. During
- * development the realtime service runs on its own port (`4001` by default,
- * configurable through `NEXT_PUBLIC_REALTIME_URL`) for localhost, loopback,
+ * development the realtime service runs on its own port (`4001` by default; only
+ * the port of `NEXT_PUBLIC_REALTIME_URL` is read) for localhost, loopback,
  * and LAN hosts. In production it is reverse-proxied on the same origin under
- * `/socket.io`.
+ * `/socket.io` and `/yjs` (Caddyfile).
  */
 export const getRealtimeSocketOrigin = (
   location?: RealtimeLocation,
@@ -64,3 +64,7 @@ export const getRealtimeSocketOrigin = (
   }
   return currentLocation.origin;
 };
+
+/** The same origin for the live script on `/yjs`, which takes the same cookie by the same rule. */
+export const getRealtimeWsOrigin = (location?: RealtimeLocation, configuredUrl?: string): string =>
+  getRealtimeSocketOrigin(location, configuredUrl).replace(/^http/, "ws");

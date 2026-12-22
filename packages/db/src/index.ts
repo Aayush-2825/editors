@@ -27,6 +27,7 @@ export {
   desc,
   eq,
   gt,
+  getTableColumns,
   gte,
   ilike,
   inArray,

@@ -28,7 +28,7 @@ Copy `.env.example` to `.env` on your production host and fill in real values:
 | `ROOT_DOMAIN` | Base wildcard domain | e.g. `codecstudio.app` (dev: `localhost`) |
 | `NEXT_PUBLIC_ROOT_DOMAIN` | Client-side subdomain helper | Same as `ROOT_DOMAIN` |
 | `APP_URL` / `API_URL` | Control-plane & API URLs | e.g. `https://app.codecstudio.app` |
-| `NEXT_PUBLIC_REALTIME_URL` | Socket.IO & Yjs `/yjs` URL | e.g. `https://ws.codecstudio.app` |
+| `NEXT_PUBLIC_REALTIME_URL` | Realtime port in development | Not read in production: chat and scripts use the page's own host, so every site that serves pages must send `/socket.io*` and `/yjs*` to `realtime:4001` (see `Caddyfile`) |
 | `DATABASE_URL` | PostgreSQL 16 connection string | Managed Postgres or Compose `postgres` |
 | `REDIS_URL` | Redis 7 (`noeviction` policy) | Required for sessions, handoffs, BullMQ, Socket.IO |
 | `BETTER_AUTH_SECRET` | 32+ char random secret | `openssl rand -hex 32` |

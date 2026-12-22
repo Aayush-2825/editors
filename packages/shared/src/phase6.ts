@@ -24,10 +24,15 @@ export const updateScriptSchema = z.object({
   projectId: z.string().trim().min(1).nullable().optional(),
   visibility: z.enum(SCRIPT_VISIBILITIES).optional(),
   allowedUserIds: z.array(z.string().trim().min(1)).max(50).optional(),
-  yjsState: z.string().max(2_000_000).optional(),
-  plainText: z.string().max(100_000).optional(),
+  // Known here only so that the route can refuse them (`carriesScriptContent`) and not drop them silently.
+  yjsState: z.unknown().optional(),
+  plainText: z.unknown().optional(),
 });
 export type UpdateScriptInput = z.infer<typeof updateScriptSchema>;
+
+/** The live server is the only writer of a script's content (SV1b): an update that sends any is refused. */
+export const carriesScriptContent = (input: UpdateScriptInput) =>
+  input.yjsState !== undefined || input.plainText !== undefined;
 
 export const createScriptVersionSchema = z.object({
   label: z.string().trim().min(1).max(120),
