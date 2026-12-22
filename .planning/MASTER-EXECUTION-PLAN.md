@@ -112,7 +112,7 @@ A PR **splits** when it passes roughly **25 commits or 8,000 added non-test line
 |---|---|---|---|---|---|
 | **C0** carry-over | B6a, B7d, SV1b | `feat/b6a-guest-sessions`, `phase-4.5/B7d-one-storage-number`, `phase-4.5/SV1b-script-single-writer` | nothing | | an honest storage number; scripts that do not lose edits |
 | **P1** Clients, folders, production workspace | P1-A, P1-B | `phase-1/hierarchy-raw-server`, `phase-1/production-workspace-web` | B7d merged before P1-A; SV1b merged before P1-B | | Demo 1 |
-| **P2** Review, send to client, Inbox | P2-A, P2-B | `phase-2/review-sharing-server`, `phase-2/review-inbox-web` | B6a, P1 | | Demo 2 |
+| **P2** Review, send to client, Inbox | P2-A, P2-B | `phase-2/review-sharing-server`, `phase-2/review-inbox-web` | P2-A: B6a, P1-A; P2-B: P2-A, P1-B | | Demo 2 |
 | **P3** Running the agency | P3-A1, P3-A2, P3-B (+ docs) | `phase-3/billing-console-server`, `phase-3/operations-server`, `phase-3/operations-web` | P2 | **Gate 1** | Demo 3 |
 | **P4** Scripts and mentions | P4-A, P4-B | `phase-4/scripts-engine-server`, `phase-4/scripts-mentions-web` | P3 | | Demo 4 |
 | **P5** Storyboards and canvas | P5-A, P5-B | `phase-5/storyboards-canvas-server`, `phase-5/storyboards-canvas-web` | P4 | | Demo 5 |
@@ -122,11 +122,11 @@ A PR **splits** when it passes roughly **25 commits or 8,000 added non-test line
 Every PR targets `main` and starts from the `main` that holds the PRs it needs.
 
 ```
-B7d ─→ P1-A ─┐
-SV1b ────────┴→ P1-B ─────┐
-B6a ──────────────────────┴→ P2-A → P2-B → P3-A1 → P3-A2 → P3-B → P4-A → P4-B → P5-A → P5-B → P6-A → P6-B → P7-A → P7-B
-                                                             Gate 1                             Gate 2          Gate 3
-                                            docs in P3: the two Phase 7 plans ───────────────────────────────────→ P7-A
+B7d ─→ P1-A ─┬────────────┐
+SV1b ────────┴→ P1-B ─────│──────┐
+B6a ──────────────────────┴→ P2-A ┴→ P2-B → P3-A1 → P3-A2 → P3-B → P4-A → P4-B → P5-A → P5-B → P6-A → P6-B → P7-A → P7-B
+                                                              Gate 1                             Gate 2          Gate 3
+                                             docs in P3: the two Phase 7 plans ───────────────────────────────────→ P7-A
 ```
 
 **Import from Frame.io** (IMPORT-PLAN) stays an L-Should lane beside the phases, at the earliest after P3 and only after a person has read the terms (IM0). It is not counted here and nothing waits for it.
@@ -327,7 +327,7 @@ Detail: `FOLDERS-V2-AND-HIERARCHY-PLAN.md` (below: FH).
 
 Detail: B3-PLAN, B6-PLAN, STORYBOARDS-PLAN §2.3 (CMT1), ROADMAP B4.
 
-#### P2-A `phase-2/review-sharing-server`, slot 0024, base `main` with C0 and P1
+#### P2-A `phase-2/review-sharing-server`, slot 0024, base `main` with C0 and P1-A
 
 **Database:** `share_links.token_key_id`; `comments.version_id` nullable, `comments.task_id` with its FK, `comments_subject_check`, `comments_client_subject_check`, one parent key per subject; the notification kinds `delivered` and `raw_assigned`; what the Inbox needs for grouping and archive (listed in the PR before it is generated, because B4 has only a roadmap row).
 
@@ -633,7 +633,7 @@ Row-level security on every tenant table as a second wall; load test (100 editor
 
 ## 10. Locked decisions (22 Dec 2026)
 
-All eight were answered **yes to the recommended default**. They are not open; build agents do not stop on them. The last column records what was not chosen.
+Rows 1 to 8 were answered **yes to the recommended default**; row 9 was decided when P2-A started. They are not open; build agents do not stop on them. The last column records what was not chosen.
 
 | # | Question | Decided | Not chosen |
 |---|---|---|---|
@@ -645,3 +645,4 @@ All eight were answered **yes to the recommended default**. They are not open; b
 | 6 | Canvas library? | **React Flow (MIT, free in production), keeping its small attribution** | tldraw: a commercial licence key, price on request |
 | 7 | One script in the `Normal` tab, or several? | **One shown by default, with a picker when the project has more** | exactly one: old extra scripts need a home |
 | 8 | When does a client see the canvas? | **Only when a manager publishes it, and only items the client may already open; by portal or share link** | never outside in the first release: saves the publication half of P5 |
+| 9 | Must P2-A wait for the production workspace on the web (P1-B)? | **No. Its base is `main` with C0 and P1-A.** It is server only and needs P1-A's tables, tree and raw assignments, none of P1-B's screens. P2-B still needs both | base `main` with all of P1: the server work waits for screens it does not use |
