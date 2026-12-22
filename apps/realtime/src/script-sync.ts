@@ -15,6 +15,7 @@ import {
   and,
   eq,
   projectMemberAssignments,
+  projects,
   scripts,
   workspaceMembers,
   workspaces,
@@ -113,7 +114,14 @@ export function createScriptSync(options: ScriptSyncOptions) {
     if (!member) return { ok: false, reason: "FORBIDDEN" };
 
     let isAssignedToProject = false;
+    let isArchived = false;
     if (script.projectId) {
+      const [project] = await repo
+        .select({ status: projects.status })
+        .from(projects)
+        .where(eq(projects.id, script.projectId))
+        .limit(1);
+      isArchived = project?.status === "archived";
       const [assignment] = await repo
         .select({ id: projectMemberAssignments.id })
         .from(projectMemberAssignments)
@@ -135,7 +143,7 @@ export function createScriptSync(options: ScriptSyncOptions) {
       ok: true,
       role: member.role,
       workspaceId: script.workspaceId,
-      readOnly: workspace.status === "read_only" || !canEditScript(member.role),
+      readOnly: workspace.status === "read_only" || isArchived || !canEditScript(member.role),
     };
   }
 

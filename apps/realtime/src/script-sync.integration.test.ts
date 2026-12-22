@@ -472,6 +472,30 @@ describe("the live document is the only source of a script (SV1b)", () => {
     }
   }, 20_000);
 
+  it("lets nobody edit a script of an archived project, and still shows it", async () => {
+    const setProject = (status: "active" | "archived") =>
+      database.migrator.db.update(projects).set({ status }).where(eq(projects.id, ids.project));
+    await setRow({ yjsState: null, plainText: "Final script" });
+    await setProject("archived");
+    try {
+      const a = connect(people.owner, ids.script);
+      const b = connect(people.writer, ids.script);
+      await Promise.all([a.synced, b.synced]);
+      expect(scriptPlainText(b.doc)).toBe("Final script");
+      expect([a.provider.authorizedScope, b.provider.authorizedScope]).toEqual(["readonly", "readonly"]);
+      typeLine(b.doc, "typed after archiving");
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(scriptPlainText(a.doc)).toBe("Final script");
+      await leave(a, b);
+      expect((await row()).plainText).toBe("Final script");
+    } finally {
+      await setProject("active");
+    }
+    const c = connect(people.writer, ids.script);
+    await c.synced;
+    expect(c.provider.authorizedScope).toBe("read-write");
+  }, 20_000);
+
   it("accepts a browser, which sends its cookie and no token", async () => {
     const a = connect(people.owner, ids.script, { token: null });
     await within(5_000, a.synced, "the first sync");
