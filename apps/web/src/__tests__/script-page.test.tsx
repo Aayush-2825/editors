@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 }));
 /** The editor's side of the page. It offers its content, as it once did, to show that the page sends none of it. */
 interface EditorProps {
+  realtimeWsOrigin?: string;
   onStatusChange?: (status: string) => void;
   onSnapshotReady?: (getter: () => object) => void;
 }
@@ -58,11 +59,18 @@ beforeEach(() => {
   mocks.createScriptVersion.mockResolvedValue({ version: { id: "v2" } });
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.useRealTimers();
   vi.clearAllMocks();
 });
 
 describe("ScriptEditorPage", () => {
+  it("connects the live script on the page's own host, where the session cookie is sent", async () => {
+    vi.stubEnv("NEXT_PUBLIC_REALTIME_URL", "http://realtime.elsewhere.test:4005");
+    await open();
+    expect((editor.props as EditorProps).realtimeWsOrigin).toBe(`ws://${window.location.hostname}:4005`);
+  });
+
   it("lists versions without a way to restore one", async () => {
     await open();
     fireEvent.click(screen.getByRole("button", { name: /versions/i }));

@@ -29,6 +29,11 @@ describe("routeUpgrade", () => {
 });
 
 describe("isAllowedYjsOrigin", () => {
+  it("lets a workspace page in, whatever domain the realtime service has of its own", () => {
+    expect(isAllowedYjsOrigin("http://starship.localhost:3000", { ...config, realtimeDomain: "ws.yourdomain.com" })).toBe(true);
+    expect(isAllowedYjsOrigin("https://acme.codec.example", { ...prod, realtimeDomain: "ws.codec.example" })).toBe(true);
+  });
+
   it.each([
     [undefined, true],
     ["http://localhost:3000", true],

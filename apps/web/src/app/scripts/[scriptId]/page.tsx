@@ -24,6 +24,7 @@ import {
   type WorkspaceCurrentResponse,
 } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
+import { getRealtimeWsOrigin } from "@/lib/realtime-url";
 import { errorCopy } from "@/lib/reason-copy";
 import type { LiveStatus } from "@/components/scripts/script-blocknote-editor";
 
@@ -49,14 +50,6 @@ const LIVE_STATUS_LABEL: Record<LiveStatus, string> = {
 };
 
 type ScriptDetail = Awaited<ReturnType<typeof api.getScript>>;
-
-function getRealtimeWsOrigin(): string {
-  if (typeof window === "undefined") return "ws://localhost:4001";
-  const envUrl = process.env.NEXT_PUBLIC_REALTIME_URL;
-  if (envUrl) return envUrl.replace(/^http/, "ws");
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${window.location.hostname}:4001`;
-}
 
 export default function ScriptEditorPage() {
   const params = useParams<{ scriptId: string }>();

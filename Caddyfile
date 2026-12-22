@@ -4,7 +4,11 @@
 # --- Control Plane & Tenant Portal (App Router) ---
 {$APP_DOMAIN:app.yourdomain.com} {
 	encode zstd gzip
+	# The session cookie belongs to one host, so chat and live scripts connect on the page's own.
 	handle /socket.io* {
+		reverse_proxy realtime:4001
+	}
+	handle /yjs* {
 		reverse_proxy realtime:4001
 	}
 	reverse_proxy web:3000
@@ -33,6 +37,9 @@
 #   	handle /socket.io* {
 #   		reverse_proxy realtime:4001
 #   	}
+#   	handle /yjs* {
+#   		reverse_proxy realtime:4001
+#   	}
 #   	reverse_proxy web:3000
 #   }
 #
@@ -52,6 +59,9 @@
 #   	}
 #   	encode zstd gzip
 #   	handle /socket.io* {
+#   		reverse_proxy realtime:4001
+#   	}
+#   	handle /yjs* {
 #   		reverse_proxy realtime:4001
 #   	}
 #   	reverse_proxy web:3000
