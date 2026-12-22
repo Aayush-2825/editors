@@ -41,10 +41,10 @@ export interface DataTableProps<Row> {
 }
 
 /** The one control of cursor pagination, under a table or a list. */
-export function LoadMore({ loading, onClick }: { loading?: boolean; onClick?: () => void }) {
+export function LoadMore({ loading, onClick, flat = false }: { loading?: boolean; onClick?: () => void; flat?: boolean }) {
   return (
     <div className="flex justify-center">
-      <Button variant="secondary" size="sm" loading={loading} onClick={onClick}>
+      <Button flat={flat} variant="secondary" size="sm" loading={loading} onClick={onClick}>
         Load more
       </Button>
     </div>

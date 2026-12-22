@@ -105,26 +105,53 @@ export function ThumbnailFrame({
       ) : (
         <VersionChip number={version} className="absolute top-1 left-1" />
       )}
-      {timecodeMs !== undefined ? (
-        <span
-          className={cn(
-            "absolute bg-scrim font-mono text-mono text-fg-strong",
-            flat ? "right-2 bottom-2 rounded-control px-1" : "right-1 bottom-1 rounded-sm px-1.5",
-          )}
-        >
+      {timecodeMs === undefined ? null : flat ? (
+        <FlatTimecode ms={timecodeMs} />
+      ) : (
+        <span className="absolute right-1 bottom-1 rounded-sm bg-scrim px-1.5 font-mono text-mono text-fg-strong">
           {formatTimecode(timecodeMs)}
         </span>
-      ) : null}
-      {flat ? (
-        // Over the picture, so that a wider edge moves nothing.
-        <span
-          data-frame-edge=""
-          className={cn(
-            "pointer-events-none absolute inset-0 border border-frame group-hover/media:border-control",
-            "group-aria-selected/media:border-2 group-aria-selected/media:border-fg-strong",
-          )}
-        />
-      ) : null}
+      )}
+      {flat ? <FrameEdge /> : null}
+    </div>
+  );
+}
+
+/** Over the picture, so that a wider edge moves nothing. */
+const FrameEdge = () => (
+  <span
+    data-frame-edge=""
+    className={cn(
+      "pointer-events-none absolute inset-0 border border-frame group-hover/media:border-control",
+      "group-aria-selected/media:border-2 group-aria-selected/media:border-fg-strong",
+    )}
+  />
+);
+
+const FlatTimecode = ({ ms }: { ms: number }) => (
+  <span className="absolute right-2 bottom-2 rounded-control bg-scrim px-1 font-mono text-mono text-fg-strong">
+    {formatTimecode(ms)}
+  </span>
+);
+
+export interface PlaceholderFrameProps {
+  /** A lucide icon with `strokeWidth={ICON_STROKE}`. */
+  icon: React.ReactNode;
+  /** One or two words: what it is, or why there is no picture. */
+  label: string;
+  timecodeMs?: number;
+}
+
+/** The flat frame for what has no picture: a folder, a document, a file that browsers cannot draw. */
+export function PlaceholderFrame({ icon, label, timecodeMs }: PlaceholderFrameProps) {
+  return (
+    <div className="relative flex aspect-video w-full flex-col items-center justify-center gap-1 overflow-hidden bg-surface text-fg-muted">
+      <span aria-hidden="true" className="[&>svg]:size-4">
+        {icon}
+      </span>
+      <span className="text-caption">{label}</span>
+      {timecodeMs === undefined ? null : <FlatTimecode ms={timecodeMs} />}
+      <FrameEdge />
     </div>
   );
 }

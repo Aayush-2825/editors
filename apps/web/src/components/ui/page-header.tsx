@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { cn } from "@/lib/cn";
-import { Button, buttonVariants, type ButtonVariant } from "./button";
+import { Button, buttonVariants, flatButtonVariants, type ButtonVariant } from "./button";
 import { ConfirmButton } from "./confirm-button";
 
 /**
@@ -32,9 +32,11 @@ export interface PageHeaderProps {
   secondaryActions?: readonly HeaderAction[];
   tabs?: React.ReactNode;
   className?: string;
+  /** The flat look of DESIGN_SYSTEM section 12. New and moved screens set it. */
+  flat?: boolean;
 }
 
-function ActionButton({ action, variant }: { action: HeaderAction; variant: ButtonVariant }) {
+function ActionButton({ action, variant, flat }: { action: HeaderAction; variant: ButtonVariant; flat: boolean }) {
   const content = (
     <>
       {action.icon}
@@ -47,6 +49,7 @@ function ActionButton({ action, variant }: { action: HeaderAction; variant: Butt
         label={content}
         confirmLabel={action.confirmLabel}
         onConfirm={action.onClick}
+        flat={flat}
         variant={variant}
         loading={action.loading}
         disabledReason={action.disabledReason}
@@ -55,13 +58,14 @@ function ActionButton({ action, variant }: { action: HeaderAction; variant: Butt
   }
   if (action.href && !action.disabledReason) {
     return (
-      <Link href={action.href} className={buttonVariants({ variant })}>
+      <Link href={action.href} className={(flat ? flatButtonVariants : buttonVariants)({ variant })}>
         {content}
       </Link>
     );
   }
   return (
     <Button
+      flat={flat}
       variant={variant}
       onClick={action.onClick}
       loading={action.loading}
@@ -79,6 +83,7 @@ export function PageHeader({
   secondaryActions = [],
   tabs,
   className,
+  flat = false,
 }: PageHeaderProps) {
   return (
     <header className={cn("flex flex-col gap-3", className)}>
@@ -94,9 +99,9 @@ export function PageHeader({
         {primaryAction || secondaryActions.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
             {secondaryActions.map((action) => (
-              <ActionButton key={action.label} action={action} variant="secondary" />
+              <ActionButton key={action.label} action={action} variant="secondary" flat={flat} />
             ))}
-            {primaryAction ? <ActionButton action={primaryAction} variant="primary" /> : null}
+            {primaryAction ? <ActionButton action={primaryAction} variant="primary" flat={flat} /> : null}
           </div>
         ) : null}
       </div>
