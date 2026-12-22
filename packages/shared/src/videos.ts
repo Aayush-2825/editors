@@ -199,7 +199,10 @@ export const updateShareLinkSchema = z
     canApprove: z.boolean().optional(),
     canDownload: z.boolean().optional(),
   })
-  .refine(({ expectedRowVersion: _seen, ...changes }) => Object.values(changes).some((value) => value !== undefined), "Name something to change.");
+  .refine(
+    (body) => Object.entries(body).some(([key, value]) => key !== "expectedRowVersion" && value !== undefined),
+    "Name something to change.",
+  );
 export type UpdateShareLinkInput = z.infer<typeof updateShareLinkSchema>;
 
 /** `DELETE /share-links/:id` body: revoking is a state change (§6.6). */

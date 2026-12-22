@@ -181,6 +181,15 @@ describe("reusing a link", () => {
     expect(json(response).shareLink.id === existing.id).toBe(reused);
   });
 
+  it("finds the one it can write again behind a newer one it cannot", async () => {
+    const w = await approved();
+    const older = await makeLink({ deliverableId: w.deliverableId, tokenKeyId: loadShareTokens().currentKeyId, ...SAME, createdAt: new Date(Date.now() - 60_000) });
+    await makeLink({ deliverableId: w.deliverableId, tokenKeyId: null, ...SAME });
+    const response = await send("pm", w.versionId, { guestEmails: [GINA] });
+    expect(response.statusCode, response.body).toBe(201);
+    expect(json(response).shareLink).toMatchObject({ id: older.id, reused: true });
+  });
+
   it("never when a passcode is asked for", async () => {
     const w = await approved();
     const first = await send("pm", w.versionId, { guestEmails: [GINA], link: { passcode: "4321" } });
