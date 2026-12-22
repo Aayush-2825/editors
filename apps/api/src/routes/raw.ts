@@ -414,7 +414,10 @@ export function createRawRoutes(deps: RawRoutesDeps): FastifyPluginAsyncZod {
         const authz = await requireRequestAuthz(deps, request);
         const { projectId } = request.params;
         const { q } = request.query;
-        await authz.authorize({ kind: "project", id: projectId }, "assign_raw");
+        const policy = await authz.load({ projectIds: [projectId] });
+        // First, so that a client is told the same of every project, granted, unknown or neither.
+        authz.assert(policy, { kind: "workspace", id: authz.repo.workspaceId }, "view_studio");
+        authz.assert(policy, { kind: "project", id: projectId }, "assign_raw");
         const namePattern = q === undefined ? undefined : containing(q);
         const assignees: RawOwner[] = await authz.repo.raw.people({ projectId, namePattern, limit: ASSIGNEES_SHOWN });
         return { assignees };

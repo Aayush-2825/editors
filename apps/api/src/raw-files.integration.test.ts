@@ -291,9 +291,18 @@ describe("who may be assigned", () => {
   it("is for managers to ask", async () => {
     expect((await as("editor", "GET", at("/assignees"))).statusCode).toBe(403);
     expect((await as("tasked", "GET", at("/assignees"))).statusCode).toBe(403);
-    await grant(projectId);
-    // As for the list: a client who has the project is refused, and learns nothing by it.
-    expect((await as("client", "GET", at("/assignees"))).statusCode).toBe(403);
+  });
+
+  it("tells a client the same of every project, granted or not, there or not", async () => {
+    const ask = async (id: string) => {
+      const { statusCode, body } = await as("client", "GET", `/projects/${id}/raw/assignees`);
+      return { statusCode, body };
+    };
+    const [ungranted, granted, another] = [projectId, await makeProject({ clientId: "client-a" }), await makeProject({ clientId: null })];
+    await grant(granted);
+    const unknown = await ask(randomUUID());
+    expect(unknown).toMatchObject({ statusCode: 403, body: expect.stringContaining('"FORBIDDEN"') });
+    for (const id of [ungranted, granted, another, "project-b"]) expect(await ask(id), id).toEqual(unknown);
   });
 });
 
