@@ -100,7 +100,6 @@ export interface BuildApiServerDeps {
   videoQueue?: VideoQueueHandle;
   notificationService?: NotificationService;
   publishChatEvent?: (event: import("@repo/shared").ChatServerEvent) => void | Promise<void>;
-  cookieSecret?: string;
   /** Sees every route as it is registered; the tenant fuzz suite collects them. */
   onRoute?: (route: { method: string | string[]; url: string }) => void;
 }
@@ -437,10 +436,6 @@ export async function buildApiServer(
       auth: deps.auth,
       domainConfig: deps.domainConfig,
       storage: deps.storage,
-      cookieSecret:
-        deps.cookieSecret ??
-        process.env.BETTER_AUTH_SECRET ??
-        "dev-guest-cookie-secret-change-me",
     }),
   );
 

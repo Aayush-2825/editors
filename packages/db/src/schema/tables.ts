@@ -18,6 +18,7 @@ import {
   REVIEW_STAGES,
   REVIEW_STATUSES,
   REVIEWER_STATES,
+  PASSCODE_ALGOS,
   SHARE_LINK_SCOPE_TYPES,
   SHARE_LINK_STORED_STATUSES,
   UPLOAD_SESSION_INTENTS,
@@ -39,6 +40,7 @@ import {
   type ReviewRequestStatusBefore,
   type ReviewStageValue,
   type ReviewStatus,
+  type PasscodeAlgo,
   type ShareLinkScopeType,
   type ShareLinkStoredStatus,
   type UploadSessionIntent,
@@ -1034,6 +1036,8 @@ export const shareLinks = pgTable(
     }),
     folderName: text("folder_name"),
     passcodeHash: text("passcode_hash"),
+    /** How `passcode_hash` was made; null when there is no passcode. Old links: `sha256`. */
+    passcodeAlgo: text("passcode_algo").$type<PasscodeAlgo>(),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     label: text("label"),
     canComment: boolean("can_comment").notNull().default(true),
@@ -1069,6 +1073,11 @@ export const shareLinks = pgTable(
     check(
       "share_links_scope_type_check",
       sql`${table.scopeType} IN (${oneOf(SHARE_LINK_SCOPE_TYPES)})`,
+    ),
+    check(
+      "share_links_passcode_algo_check",
+      sql`CASE WHEN ${table.passcodeHash} IS NULL THEN ${table.passcodeAlgo} IS NULL
+        ELSE ${table.passcodeAlgo} IS NOT NULL AND ${table.passcodeAlgo} IN (${oneOf(PASSCODE_ALGOS)}) END`,
     ),
     // A deliverable link may also name its project; folder and project links never name a deliverable.
     check(
@@ -1995,6 +2004,56 @@ export const guestIdentities = pgTable(
     }).onDelete("cascade"),
     check("guest_identities_email_lower", sql`${table.email} = lower(${table.email})`),
     uniqueIndex("guest_identities_link_email_uidx").on(table.shareLinkId, table.email),
+  ],
+);
+
+/**
+ * One guest in one browser on one share link (D10). The cookie holds the raw
+ * token; `verified_at` and the code belong to this session, never to the
+ * identity, because anyone can type someone else's address.
+ */
+export const guestSessions = pgTable(
+  "guest_sessions",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    shareLinkId: text("share_link_id").notNull(),
+    guestIdentityId: text("guest_identity_id").notNull(),
+    /** The name typed in this session. The identity's name belongs to whoever used the address first. */
+    displayName: text("display_name").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    otpHash: text("otp_hash"),
+    otpExpiresAt: timestamp("otp_expires_at", { withTimezone: true }),
+    otpAttempts: integer("otp_attempts").notNull().default(0),
+    otpLastSentAt: timestamp("otp_last_sent_at", { withTimezone: true }),
+    otpSends: integer("otp_sends").notNull().default(0),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uuidCheck("guest_sessions_id_uuid_check", table.id),
+    foreignKey({
+      name: "guest_sessions_ws_share_link_fk",
+      columns: [table.workspaceId, table.shareLinkId],
+      foreignColumns: [shareLinks.workspaceId, shareLinks.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "guest_sessions_ws_guest_identity_fk",
+      columns: [table.workspaceId, table.guestIdentityId],
+      foreignColumns: [guestIdentities.workspaceId, guestIdentities.id],
+    }).onDelete("cascade"),
+    check("guest_sessions_display_name_length_check", sql`char_length(${table.displayName}) BETWEEN 1 AND 100`),
+    check("guest_sessions_otp_attempts_check", sql`${table.otpAttempts} BETWEEN 0 AND 5`),
+    check("guest_sessions_otp_pair_check", sql`(${table.otpHash} IS NULL) = (${table.otpExpiresAt} IS NULL)`),
+    check("guest_sessions_expiry_check", sql`${table.expiresAt} <= ${table.createdAt} + interval '7 days'`),
+    index("guest_sessions_link_active_idx")
+      .on(table.workspaceId, table.shareLinkId)
+      .where(sql`${table.revokedAt} IS NULL`),
   ],
 );
 

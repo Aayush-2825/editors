@@ -160,7 +160,6 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       workspaceCache,
       rateLimitMax: 500,
       storage: createMockStorage(),
-      cookieSecret: TEST_SECRET,
     });
     await app.ready();
 
