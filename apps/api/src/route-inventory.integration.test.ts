@@ -41,6 +41,7 @@ const PUBLIC = [
   ...each("/api/auth/*", ...AUTH_METHODS),
   "GET /api/v1/auth/handoff/consume",
   "POST /api/v1/public/access-requests",
+  "GET /api/v1/notifications/unsubscribe/:token",
   "POST /api/v1/notifications/unsubscribe/:token",
   "GET /api/v1/invitations/:invitationId",
   `GET ${SHARE}`,

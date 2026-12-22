@@ -9,6 +9,8 @@ export interface SendMailInput {
   text: string;
   /** Sent as the Message-ID header, so a repeat send is recognisable (`email_deliveries.id`). */
   messageId?: string;
+  /** Where one POST stops these mails (RFC 8058); mail programs show it as their own button. */
+  unsubscribeUrl?: string;
 }
 
 export interface MailTransport {
@@ -47,6 +49,9 @@ export function createSmtpTransport(
         html: input.html,
         text: input.text,
         ...(input.messageId ? { messageId: `<${input.messageId}@codec.local>` } : {}),
+        ...(input.unsubscribeUrl
+          ? { headers: { "List-Unsubscribe": `<${input.unsubscribeUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } }
+          : {}),
       });
       return { messageId: info.messageId };
     },

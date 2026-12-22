@@ -35,6 +35,6 @@ export {
 export { countOtherOpenRequests, moveTaskAsSystem, recomputeTask, taskSnapshot } from "./task.js";
 export { markVersionReady, markVersionReadyIn, type VersionReadyResult, type VersionReadySet } from "./version-ready.js";
 export { enqueueTranscodeIn, TRANSCODE_REQUESTED_EVENT, type TranscodeRequestPayload } from "./transcode-request.js";
-export { createShareTokens, loadShareTokens, type ShareTokens, type StopEmailsRef } from "./share-token.js";
+export { createShareTokens, loadShareTokens, type ShareTokens } from "./share-token.js";
 export { requestPreviewIn } from "./preview-request.js";
 export type { EarningOutcome, EventActor } from "@repo/events";

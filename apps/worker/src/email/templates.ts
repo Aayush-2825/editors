@@ -299,6 +299,22 @@ export function renderEmailTemplate(payload: EmailJobPayload): RenderedEmail {
       return { subject, html, text: [`Your code for ${payload.workspaceName} is: ${payload.code}`, why, ignore].join("\n\n") };
     }
 
+    case "guest_notification": {
+      const [link, stop] = [sanitizeHttpUrl(payload.linkUrl), sanitizeHttpUrl(payload.stopUrl)];
+      const passcode = payload.hasPasscode ? "The link asks for a passcode. If you do not have it, ask the person who sent this to you." : "";
+      const html = wrapEmailLayout(
+        payload.subject,
+        [
+          `<p style="margin:0 0 12px;line-height:1.6;color:#d4d4d8;">${escapeHtml(payload.body)}</p>`,
+          passcode && `<p style="margin:0 0 12px;line-height:1.6;color:#d4d4d8;">${passcode}</p>`,
+          renderActionButton("Open the review", link),
+          `<p style="margin:0;font-size:12px;color:#A1A1AA;"><a href="${escapeHtml(stop)}" style="color:#A1A1AA;">Stop these emails</a></p>`,
+        ].join(""),
+      );
+      const text = [payload.body, passcode, `Open the review: ${link}`, `Stop these emails: ${stop}`].filter(Boolean).join("\n\n");
+      return { subject: payload.subject, html, text };
+    }
+
     case "raw": {
       return {
         subject: payload.subject,

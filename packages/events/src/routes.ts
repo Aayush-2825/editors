@@ -65,6 +65,8 @@ export const ROUTES: Partial<Record<EventType, readonly Destination[]>> = {
     },
   ],
   "review.requested": [inbox, email],
+  // Guests only: a client contact is told by their seat, through `review.requested`.
+  "delivery.sent_to_client": [email],
   "review.decided": [inbox],
   "review.completed": [inbox, email],
   "review.cancelled": [inbox],

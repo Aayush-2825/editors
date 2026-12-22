@@ -294,12 +294,7 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
     expect(await requestRow(s.internalRequest2)).toMatchObject({ status: "approved", isFinal: false });
   });
 
-  // The scenario is right and the Inbox is wrong (decided on PR #47). Today the consumers leave out
-  // the person who acted (deliveries.ts: "minus the actor"), and an assigned PM replaces the owners
-  // as recipients, so when the PM both approves and manages the project, no one is told. B6 makes
-  // action-required kinds keep the actor and adds the PM to the owners. `it.fails` turns red when
-  // that lands; switch it to `it` then.
-  it.fails("§12.1 step 7 (Inbox, B6): the PM who approved the internal request has 'Send to client' in their Inbox", async () => {
+  it("§12.1 step 7 (Inbox, B6): the PM who approved the internal request has 'Send to client' in their Inbox", async () => {
     await runInbox(handle, aggregates());
     expect((await inbox("pm")).map((n) => n.type)).toContain("send_to_client_ready");
   });

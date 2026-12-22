@@ -33,17 +33,16 @@ describe("share link tokens", () => {
 });
 
 describe("stop these emails", () => {
-  const ref = { workspaceId: "w", shareLinkId: LINK, seatId: "s" };
 
   it("reads back what it wrote, also after the key was rotated", () => {
-    const token = createShareTokens(`k1:${A}`).stopEmailsToken(ref);
-    expect(createShareTokens(`k2:${B},k1:${A}`).readStopEmailsToken(token)).toEqual(ref);
+    const token = createShareTokens(`k1:${A}`).stopEmailsToken(LINK);
+    expect(createShareTokens(`k2:${B},k1:${A}`).readStopEmailsToken(token)).toBe(LINK);
   });
 
-  it("reads nothing else: another seat, another key, a share token", () => {
+  it("reads nothing else: another mail, another key, a share token", () => {
     const tokens = createShareTokens(`k1:${A}`);
-    const token = tokens.stopEmailsToken(ref);
-    const forged = [token.replace(".s.", ".t."), `${token}x`, `${token}.x`, token.replace("k1", "k2"), tokens.token(LINK, "k1")!, ""];
-    for (const other of [...forged, createShareTokens(`k1:${B}`).stopEmailsToken(ref)]) expect(tokens.readStopEmailsToken(other)).toBeNull();
+    const token = tokens.stopEmailsToken(LINK);
+    const forged = [token.replace("-7a53-", "-7a54-"), `${token}x`, `${token}.x`, token.replace("k1", "k2"), tokens.token(LINK, "k1")!, ""];
+    for (const other of [...forged, createShareTokens(`k1:${B}`).stopEmailsToken(LINK)]) expect(tokens.readStopEmailsToken(other)).toBeNull();
   });
 });

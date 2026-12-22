@@ -11,13 +11,19 @@
  */
 import { authorize, loadActor, loadPolicyContext, type ResourceRef } from "@repo/authz";
 import {
+  and,
   deliverables,
   eq,
   inArray,
+  isNotNull,
+  or,
   projectMemberAssignments,
+  guestIdentities,
   projects,
+  reviewDecisions,
   reviewRequestReviewers,
   reviewRequests,
+  shareLinks,
   tasks,
   users,
   versions,
@@ -119,6 +125,30 @@ async function userName(repo: ScopedRepository, userId: string | null): Promise<
   return row?.name ?? "Someone";
 }
 
+/** The name a guest gave when they decided, which only staff read. */
+async function guestName(repo: ScopedRepository, decisionId: string): Promise<string> {
+  const [row] = await repo.select({ name: reviewDecisions.guestName }).from(reviewDecisions).where(eq(reviewDecisions.id, decisionId)).limit(1);
+  return row?.name ?? "A guest";
+}
+
+/** Every owner, and the project managers assigned to the project. */
+async function ownersAndPms(repo: ScopedRepository, projectId: string): Promise<string[]> {
+  const rows = await repo
+    .select({ userId: workspaceMembers.userId })
+    .from(workspaceMembers)
+    .leftJoin(
+      projectMemberAssignments,
+      and(eq(projectMemberAssignments.memberId, workspaceMembers.id), eq(projectMemberAssignments.projectId, projectId)),
+    )
+    .where(
+      or(
+        eq(workspaceMembers.role, "agency_owner"),
+        and(eq(workspaceMembers.role, "project_manager"), isNotNull(projectMemberAssignments.id)),
+      ),
+    );
+  return rows.map((row) => row.userId);
+}
+
 /**
  * "The PM" of a PM item (A8 plan Q4): the requester if they are an owner or PM;
  * otherwise the project managers assigned to the project; otherwise every owner.
@@ -157,7 +187,10 @@ async function seatUsers(repo: ScopedRepository, requestId: string, filter: { se
 
 const unique = <T>(values: readonly (T | null | undefined)[]): T[] => [...new Set(values.filter((v): v is T => v != null))];
 
-type Intent = Pick<Delivery, "userId" | "type" | "email" | "text">;
+type Intent = Pick<Delivery, "userId" | "type" | "email" | "text"> & {
+  /** Someone has to act on it, so it also goes to the person whose act raised it. */
+  readonly alsoToActor?: boolean;
+};
 
 /** The deliveries an event intends, before the access check and the actor exclusion. */
 async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<{
@@ -239,7 +272,7 @@ async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<{
         .where(eq(reviewRequestReviewers.requestId, p.requestId));
       const counted = seats.filter((s) => s.state !== "ineligible");
       const approved = counted.filter((s) => s.state === "approved").length;
-      const decider = d.decidedBy.kind === "guest" ? "A guest" : await userName(repo, d.decidedBy.id);
+      const decider = d.decidedBy.kind === "guest" ? await guestName(repo, d.decisionId) : await userName(repo, d.decidedBy.id);
       list.push({
         userId: facts.requestedBy,
         type: "review_decided",
@@ -262,11 +295,13 @@ async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<{
         list.push({ userId, type, email: true, text });
       }
       if (c.outcome === "approved" && c.stage === "internal" && !c.isFinal) {
-        for (const userId of await pmRecipients(repo, { projectId: p.projectId, requestedBy: facts.requestedBy })) {
+        const requester = await pmRecipients(repo, { projectId: p.projectId, requestedBy: facts.requestedBy });
+        for (const userId of unique([...requester, ...(await ownersAndPms(repo, p.projectId))])) {
           list.push({
             userId,
             type: "send_to_client_ready",
             email: false,
+            alsoToActor: true,
             text: () => ({ title: `Ready to send to the client: ${facts.name}`, body: `${label} passed internal review.` }),
           });
         }
@@ -451,16 +486,71 @@ export async function resolveDeliveries(repo: ScopedRepository, event: ConsumerE
   const seen = new Set<string>();
   const out: ResolvedDelivery[] = [];
   for (const intent of planned.list) {
-    if (intent.userId === actorUserId) continue;
+    if (intent.userId === actorUserId && !intent.alsoToActor) continue;
     const key = `${intent.userId}:${intent.type}`;
     if (seen.has(key)) continue;
     seen.add(key);
     if (!audiences.has(intent.userId)) audiences.set(intent.userId, await audienceOf(repo, intent.userId, planned.resource));
     const audience = audiences.get(intent.userId);
     if (!audience) continue;
-    const delivery: Delivery = { ...intent, ...planned.refs };
+    const { userId, type, email, text } = intent;
+    const delivery: Delivery = { userId, type, email, text, ...planned.refs };
     out.push({ ...delivery, audience, ...intent.text(audience), linkUrl: linkFor(audience, planned.refs) });
   }
   return out;
 }
 
+/** A mail to someone without an account, about the share link they were given. */
+export interface GuestMail {
+  readonly email: string;
+  readonly type: NotificationType;
+  readonly shareLinkId: string;
+  readonly tokenKeyId: string;
+  readonly hasPasscode: boolean;
+  readonly title: string;
+  readonly body: string;
+  /** They asked to get no more mails about this link. */
+  readonly stopped: boolean;
+}
+
+/**
+ * The guests an event writes to (B6-PLAN §6). As with members, what it is about is
+ * read again now: a closed review, a seat taken back or a link that no longer
+ * opens gives nothing.
+ */
+export async function resolveGuestMails(repo: ScopedRepository, event: ConsumerEvent): Promise<GuestMail[]> {
+  if (!isEvent(event, "delivery.sent_to_client")) return [];
+  const { requestId, shareLinkId, guestSeatIds, deliverableId, versionId } = event.payload;
+  if (shareLinkId === null || guestSeatIds.length === 0) return [];
+  const [link] = await repo.select().from(shareLinks).where(eq(shareLinks.id, shareLinkId)).limit(1);
+  const opens = link && link.status === "active" && link.revokedAt === null && (link.expiresAt === null || link.expiresAt > new Date());
+  if (!opens || link.tokenKeyId === null) return [];
+  const { tokenKeyId } = link;
+  const facts = await loadFacts(repo, { requestId, deliverableId, versionId, taskId: null });
+  if (!facts) return [];
+  const seats = await repo
+    .select({ email: reviewRequestReviewers.guestEmail, stoppedAt: guestIdentities.emailsStoppedAt })
+    .from(reviewRequestReviewers)
+    .innerJoin(reviewRequests, eq(reviewRequests.id, reviewRequestReviewers.requestId))
+    .leftJoin(guestIdentities, and(eq(guestIdentities.shareLinkId, shareLinkId), eq(guestIdentities.email, reviewRequestReviewers.guestEmail)))
+    .where(
+      and(
+        inArray(reviewRequestReviewers.id, [...guestSeatIds]),
+        eq(reviewRequestReviewers.state, "pending"),
+        isNotNull(reviewRequestReviewers.guestEmail),
+        eq(reviewRequests.status, "open"),
+      ),
+    )
+    .orderBy(reviewRequestReviewers.id);
+  const sender = await userName(repo, facts.requestedBy);
+  return seats.map((seat) => ({
+    email: seat.email!,
+    type: "review_requested",
+    shareLinkId,
+    tokenKeyId,
+    hasPasscode: link.passcodeHash !== null,
+    title: `Review requested: ${facts.name}`,
+    body: `${sender} asked you to review ${facts.name} v${facts.versionNumber}.`,
+    stopped: seat.stoppedAt !== null,
+  }));
+}

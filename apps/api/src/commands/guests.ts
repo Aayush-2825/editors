@@ -4,6 +4,7 @@
  */
 import {
   and,
+  emailDeliveries,
   eq,
   generateId,
   gt,
@@ -212,4 +213,26 @@ async function enterAs(tx: ScopedRepository, guest: Guest) {
     );
   }
   return guestIdentityFor(tx, tx.workspaceId, guest);
+}
+
+/**
+ * "Stop these emails", from a mail to a guest: that address gets no more of them
+ * about that share link. Returns false when the mail was not one to a guest.
+ */
+export async function stopGuestEmails(repo: ScopedRepository, deliveryId: string): Promise<boolean> {
+  return repo.transaction(async (tx) => {
+    const [mail] = await tx
+      .select({ email: emailDeliveries.recipient, shareLinkId: emailDeliveries.shareLinkId })
+      .from(emailDeliveries)
+      .where(and(eq(emailDeliveries.id, deliveryId), eq(emailDeliveries.recipientKind, "email")))
+      .limit(1);
+    if (!mail?.shareLinkId) return false;
+    const emailsStoppedAt = new Date();
+    // They may never have opened the link; their own name comes with the session, if they do.
+    await tx
+      .insert(guestIdentities)
+      .values({ id: generateId(), workspaceId: repo.workspaceId, shareLinkId: mail.shareLinkId, email: mail.email, displayName: mail.email, emailsStoppedAt })
+      .onConflictDoUpdate({ target: [guestIdentities.shareLinkId, guestIdentities.email], set: { emailsStoppedAt } });
+    return true;
+  });
 }

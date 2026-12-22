@@ -60,6 +60,16 @@ export type EmailJobPayload =
       expiresAt: string;
     }
   | {
+      /** To someone without an account, about a share link; every one can be stopped. */
+      type: "guest_notification";
+      to: string;
+      subject: string;
+      body: string;
+      hasPasscode: boolean;
+      linkUrl: string;
+      stopUrl: string;
+    }
+  | {
       type: "raw";
       to: string;
       subject: string;

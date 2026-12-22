@@ -4,6 +4,7 @@
  * the relay adds one job per event, `evt-<id>`, with 8 attempts and
  * exponential backoff, done jobs kept 24 h and failed jobs kept.
  */
+import type { ShareTokens } from "@repo/commands";
 import { createRepository, eq, workspaces, type Database } from "@repo/db";
 import {
   consumeEmail,
@@ -18,6 +19,7 @@ import type { Redis } from "ioredis";
 import { workspaceOrigin } from "../email/links.js";
 import { renderEmailTemplate } from "../email/templates.js";
 import type { MailTransport } from "../email/transport.js";
+import type { RenderedEmail } from "../email/types.js";
 
 export const CONSUMER_QUEUES = [INBOX_QUEUE, EMAIL_QUEUE, REALTIME_ACCESS_QUEUE] as const;
 
@@ -28,13 +30,14 @@ export function createConsumerQueues(connection: ConnectionOptions): Record<stri
   );
 }
 
-/** Renders the `notification_email` template and sends it with the delivery id as Message-ID. */
+/** Renders the mail to a member or to a guest and sends it with the delivery id as Message-ID. */
 export function createEmailDeliver(options: {
   readonly db: Database;
   readonly transport: MailTransport;
   readonly fromAddress: string;
   readonly appUrl: string;
   readonly rootDomain: string;
+  readonly shareTokens: ShareTokens;
 }) {
   const slugs = new Map<string, string>();
   const slugOf = async (workspaceId: string) => {
@@ -52,25 +55,40 @@ export function createEmailDeliver(options: {
   };
   return async (email: OutgoingEmail): Promise<{ messageId?: string }> => {
     const origin = workspaceOrigin(await slugOf(email.workspaceId), options);
-    const rendered = renderEmailTemplate({
-      type: "notification_email",
-      to: email.to,
-      recipientName: email.recipientName,
-      subject: email.subject,
-      body: email.body,
-      linkUrl: `${origin}${email.linkUrl}`,
-      notificationType: email.notificationType,
-      workspaceId: email.workspaceId,
-      userId: email.userId,
-    });
-    return options.transport.sendMail({
-      from: options.fromAddress,
-      to: email.to,
-      subject: rendered.subject,
-      html: rendered.html,
-      text: rendered.text,
-      messageId: email.deliveryId,
-    });
+    const send = (rendered: RenderedEmail, unsubscribeUrl?: string) =>
+      options.transport.sendMail({
+        from: options.fromAddress,
+        to: email.to,
+        subject: rendered.subject,
+        html: rendered.html,
+        text: rendered.text,
+        messageId: email.deliveryId,
+        ...(unsubscribeUrl ? { unsubscribeUrl } : {}),
+      });
+
+    if (email.guest) {
+      const { shareLinkId, tokenKeyId, hasPasscode } = email.guest;
+      const token = options.shareTokens.token(shareLinkId, tokenKeyId);
+      // The worker runs without a key the API made this link with: failed, retried, and shown in the registry.
+      if (token === null) throw new Error(`no share link key ${tokenKeyId}`);
+      const stopUrl = `${origin}/api/v1/notifications/unsubscribe/${options.shareTokens.stopEmailsToken(email.deliveryId)}`;
+      const { to, subject, body } = email;
+      return send(renderEmailTemplate({ type: "guest_notification", to, subject, body, hasPasscode, linkUrl: `${origin}/share/${token}`, stopUrl }), stopUrl);
+    }
+
+    return send(
+      renderEmailTemplate({
+        type: "notification_email",
+        to: email.to,
+        recipientName: email.recipientName,
+        subject: email.subject,
+        body: email.body,
+        linkUrl: `${origin}${email.linkUrl}`,
+        notificationType: email.notificationType,
+        workspaceId: email.workspaceId,
+        userId: email.userId,
+      }),
+    );
   };
 }
 

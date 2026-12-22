@@ -6,24 +6,19 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-/** What a guest's "stop these emails" link names: one seat's address, on one share link. */
-export interface StopEmailsRef {
-  readonly workspaceId: string;
-  readonly shareLinkId: string;
-  readonly seatId: string;
-}
-
 export interface ShareTokens {
   /** The key new links are made with. */
   readonly currentKeyId: string;
   /** Null when the key is no longer configured. */
   token(shareLinkId: string, keyId: string): string | null;
-  stopEmailsToken(ref: StopEmailsRef): string;
-  /** Null for anything this server did not write. */
-  readStopEmailsToken(token: string): StopEmailsRef | null;
+  /** For the "stop these emails" link of one mail, by its `email_deliveries.id`. */
+  stopEmailsToken(deliveryId: string): string;
+  /** The mail's id; null for anything this server did not write. */
+  readStopEmailsToken(token: string): string | null;
 }
 
-const KEY = /^([A-Za-z0-9_-]{1,32}):(.{32,})$/;
+/** A short id: with it the longest token still fits a path segment of the API (100 characters). */
+const KEY = /^([A-Za-z0-9_-]{1,16}):(.{32,})$/;
 const DEVELOPMENT_KEYS = "dev:not-a-secret-development-share-link-key";
 const mac = (secret: string, message: string) => createHmac("sha256", secret).update(message).digest("base64url");
 
@@ -38,7 +33,7 @@ export function createShareTokens(configured: string): ShareTokens {
     keys.set(id, secret);
   }
   const currentKeyId = [...keys.keys()][0]!;
-  const stopMac = (keyId: string, ids: readonly string[]) => mac(keys.get(keyId)!, `stop-emails:${ids.join(":")}`);
+  const stopMac = (keyId: string, deliveryId: string) => mac(keys.get(keyId)!, `stop-emails:${deliveryId}`);
 
   return {
     currentKeyId,
@@ -46,15 +41,12 @@ export function createShareTokens(configured: string): ShareTokens {
       const secret = keys.get(keyId);
       return secret === undefined ? null : mac(secret, shareLinkId);
     },
-    stopEmailsToken({ workspaceId, shareLinkId, seatId }) {
-      const ids = [workspaceId, shareLinkId, seatId];
-      return [currentKeyId, ...ids, stopMac(currentKeyId, ids)].join(".");
-    },
+    stopEmailsToken: (deliveryId) => [currentKeyId, deliveryId, stopMac(currentKeyId, deliveryId)].join("."),
     readStopEmailsToken(token) {
-      const [keyId, workspaceId, shareLinkId, seatId, given, ...rest] = token.split(".");
-      if (!keyId || !workspaceId || !shareLinkId || !seatId || !given || rest.length > 0 || !keys.has(keyId)) return null;
-      const [expected, actual] = [Buffer.from(stopMac(keyId, [workspaceId, shareLinkId, seatId])), Buffer.from(given)];
-      return expected.length === actual.length && timingSafeEqual(expected, actual) ? { workspaceId, shareLinkId, seatId } : null;
+      const [keyId, deliveryId, given, ...rest] = token.split(".");
+      if (!keyId || !deliveryId || !given || rest.length > 0 || !keys.has(keyId)) return null;
+      const [expected, actual] = [Buffer.from(stopMac(keyId, deliveryId)), Buffer.from(given)];
+      return expected.length === actual.length && timingSafeEqual(expected, actual) ? deliveryId : null;
     },
   };
 }

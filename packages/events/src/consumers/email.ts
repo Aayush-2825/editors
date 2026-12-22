@@ -35,24 +35,33 @@ import {
 import { isEventProcessed, markEventProcessed } from "@repo/db/outbox";
 import { emailAllowedByPreferences, type NotificationType } from "@repo/shared";
 import type { ConsumerEvent } from "./envelope.js";
-import { resolveDeliveries } from "./deliveries.js";
+import { resolveDeliveries, resolveGuestMails, type GuestMail, type ResolvedDelivery } from "./deliveries.js";
 
 export const EMAIL_CONSUMER = "email";
 
 /** What the worker needs to render and send one mail. */
-export interface OutgoingEmail {
+export type OutgoingEmail = {
   /** `email_deliveries.id`: the SMTP Message-ID now, the provider idempotency key later. */
   readonly deliveryId: string;
   readonly workspaceId: string;
-  readonly userId: string;
   readonly to: string;
   readonly recipientName: string;
   readonly subject: string;
   readonly body: string;
-  /** Relative to the workspace origin. */
-  readonly linkUrl: string;
   readonly notificationType: NotificationType;
-}
+} & (
+  | {
+      readonly userId: string;
+      /** Relative to the workspace origin. */
+      readonly linkUrl: string;
+      readonly guest?: undefined;
+    }
+  | {
+      readonly userId: null;
+      /** The share link, by the key its address is written with. */
+      readonly guest: { readonly shareLinkId: string; readonly tokenKeyId: string; readonly hasPasscode: boolean };
+    }
+);
 
 export interface EmailDeps {
   readonly db: Database;
@@ -75,28 +84,80 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
 /** Final states: never sent again. `unknown` is a mail that may or may not have gone out. */
 const FINAL = ["sent", "suppressed", "unknown"] as const;
 
+type Unsent = OutgoingEmail extends infer Mail ? (Mail extends unknown ? Omit<Mail, "deliveryId"> : never) : never;
+
 interface Claim {
   readonly id: string;
-  readonly out: Omit<OutgoingEmail, "deliveryId">;
+  readonly out: Unsent;
+}
+
+/** One mail the event calls for: its row, and what to send or why not. */
+interface Wanted {
+  readonly row: Pick<typeof emailDeliveries.$inferInsert, "recipientKind" | "recipient" | "template" | "shareLinkId">;
+  readonly prepare: () => Promise<Unsent | string>;
+}
+
+function toMember(repo: ScopedRepository, delivery: ResolvedDelivery, now: Date): Wanted {
+  const { userId } = delivery;
+  return {
+    row: { recipientKind: "user", recipient: userId, template: delivery.type },
+    prepare: async () => {
+      const [user] = await repo
+        .select({ email: users.email, name: users.name, deletedAt: users.deletedAt })
+        .from(workspaceMembers)
+        .innerJoin(users, eq(users.id, workspaceMembers.userId))
+        .where(eq(workspaceMembers.userId, userId))
+        .limit(1);
+      const [prefs] = await repo.select().from(notificationPreferences).where(eq(notificationPreferences.userId, userId)).limit(1);
+      if (!user || user.deletedAt || !user.email.includes("@")) return "the recipient has no deliverable address";
+      if (!emailAllowedByPreferences(delivery.type, prefs, now)) return "suppressed by notification preferences or quiet hours";
+      return {
+        workspaceId: repo.workspaceId,
+        userId,
+        to: user.email,
+        recipientName: user.name,
+        subject: delivery.title,
+        body: delivery.body,
+        linkUrl: delivery.linkUrl,
+        notificationType: delivery.type,
+      };
+    },
+  };
+}
+
+function toGuest(repo: ScopedRepository, mail: GuestMail): Wanted {
+  const { shareLinkId, tokenKeyId, hasPasscode } = mail;
+  return {
+    row: { recipientKind: "email", recipient: mail.email, template: mail.type, shareLinkId },
+    prepare: async () =>
+      mail.stopped
+        ? "the recipient stopped these emails"
+        : {
+            workspaceId: repo.workspaceId,
+            userId: null,
+            guest: { shareLinkId, tokenKeyId, hasPasscode },
+            to: mail.email,
+            recipientName: "",
+            subject: mail.title,
+            body: mail.body,
+            notificationType: mail.type,
+          },
+  };
 }
 
 async function claim(repo: ScopedRepository, event: ConsumerEvent, now: Date): Promise<{ claims: Claim[]; suppressed: number }> {
   const eventId = BigInt(event.eventId);
-  const deliveries = (await resolveDeliveries(repo, event)).filter((d) => d.email);
-  const wanted = new Map(deliveries.map((d) => [`${d.userId}:${d.type}`, d]));
+  const members = (await resolveDeliveries(repo, event)).filter((delivery) => delivery.email);
+  const mails = [
+    ...members.map((delivery) => toMember(repo, delivery, now)),
+    ...(await resolveGuestMails(repo, event)).map((mail) => toGuest(repo, mail)),
+  ];
+  const wanted = new Map(mails.map((mail) => [`${mail.row.recipient}:${mail.row.template}`, mail]));
 
-  if (deliveries.length > 0) {
+  if (mails.length > 0) {
     await repo
       .insert(emailDeliveries)
-      .values(
-        deliveries.map((d) => ({
-          id: generateId(),
-          eventId,
-          recipientKind: "user" as const,
-          recipient: d.userId,
-          template: d.type,
-        })),
-      )
+      .values(mails.map((mail) => ({ id: generateId(), eventId, ...mail.row })))
       .onConflictDoNothing();
   }
 
@@ -109,36 +170,11 @@ async function claim(repo: ScopedRepository, event: ConsumerEvent, now: Date): P
   const claims: Claim[] = [];
   let suppressed = 0;
   for (const row of open) {
-    const delivery = wanted.get(`${row.recipient}:${row.template}`);
-    let reason: string | null = null;
-    let address = "";
-    let name = "";
-    if (!delivery) {
-      reason = "the recipient can no longer see the item";
-    } else {
-      const [user] = await repo
-        .select({ email: users.email, name: users.name, deletedAt: users.deletedAt })
-        .from(workspaceMembers)
-        .innerJoin(users, eq(users.id, workspaceMembers.userId))
-        .where(eq(workspaceMembers.userId, row.recipient))
-        .limit(1);
-      const [prefs] = await repo
-        .select()
-        .from(notificationPreferences)
-        .where(eq(notificationPreferences.userId, row.recipient))
-        .limit(1);
-      if (!user || user.deletedAt || !user.email.includes("@")) reason = "the recipient has no deliverable address";
-      else if (!emailAllowedByPreferences(delivery.type, prefs, now)) reason = "suppressed by notification preferences or quiet hours";
-      else {
-        address = user.email;
-        name = user.name;
-      }
-    }
-
-    if (reason || !delivery) {
+    const out = (await wanted.get(`${row.recipient}:${row.template}`)?.prepare()) ?? "the recipient can no longer see the item";
+    if (typeof out === "string") {
       await repo
         .update(emailDeliveries)
-        .set({ status: "suppressed", lastError: reason, updatedAt: now })
+        .set({ status: "suppressed", lastError: out, updatedAt: now })
         .where(eq(emailDeliveries.id, row.id));
       suppressed++;
       continue;
@@ -147,19 +183,7 @@ async function claim(repo: ScopedRepository, event: ConsumerEvent, now: Date): P
       .update(emailDeliveries)
       .set({ status: "sending", attempts: row.attempts + 1, updatedAt: now })
       .where(eq(emailDeliveries.id, row.id));
-    claims.push({
-      id: row.id,
-      out: {
-        workspaceId: event.workspaceId,
-        userId: row.recipient,
-        to: address,
-        recipientName: name,
-        subject: delivery.title,
-        body: delivery.body,
-        linkUrl: delivery.linkUrl,
-        notificationType: delivery.type,
-      },
-    });
+    claims.push({ id: row.id, out });
   }
   return { claims, suppressed };
 }

@@ -1,4 +1,5 @@
 import type { SetupFeeStatus } from "@repo/billing";
+import { loadShareTokens } from "@repo/commands";
 import { createDb } from "@repo/db";
 import { createStorageClient, type SignedUrlOptions } from "@repo/storage";
 import { Redis } from "ioredis";
@@ -172,6 +173,7 @@ const consumerWorkers = createConsumerWorkers({
     fromAddress: env.emailFrom,
     appUrl: env.appUrl,
     rootDomain: env.rootDomain,
+    shareTokens: loadShareTokens(),
   }),
 });
 for (const worker of consumerWorkers) {

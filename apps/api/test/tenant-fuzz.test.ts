@@ -227,7 +227,7 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
   },
   {
     reason: "Public: unsubscribe links are followed from email; the token is the credential.",
-    routes: ["POST /api/v1/notifications/unsubscribe/:token"],
+    routes: ["GET /api/v1/notifications/unsubscribe/:token", "POST /api/v1/notifications/unsubscribe/:token"],
   },
   {
     reason:

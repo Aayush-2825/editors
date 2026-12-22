@@ -8,6 +8,7 @@ import { and, asc, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm
 import { rawDatabase, type Database } from "./handle.js";
 import { sumBilledStorage } from "./repository/storage-usage.js";
 import {
+  emailDeliveries,
   invitations,
   notificationPreferences,
   scripts,
@@ -116,6 +117,16 @@ export async function findNotificationPreferencesByToken(
     .where(eq(notificationPreferences.unsubscribeToken, unsubscribeToken))
     .limit(1);
   return preferences ?? null;
+}
+
+/** Exempt: a guest's "stop these emails" link names the mail it came in, under a signature the caller checked. */
+export async function findEmailDeliveryById(db: Database, deliveryId: string): Promise<{ workspaceId: string } | null> {
+  const [delivery] = await rawDatabase(db)
+    .select({ workspaceId: emailDeliveries.workspaceId })
+    .from(emailDeliveries)
+    .where(eq(emailDeliveries.id, deliveryId))
+    .limit(1);
+  return delivery ?? null;
 }
 
 /** Exempt: a signed-in person's own memberships, which span workspaces. */
