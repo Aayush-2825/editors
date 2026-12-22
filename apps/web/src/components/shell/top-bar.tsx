@@ -2,9 +2,9 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ChevronRightIcon, SearchIcon } from "lucide-react";
-import { cn } from "@/lib/cn";
+import { SearchIcon } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,38 +19,6 @@ import type {
   ShellUser,
   ShellWorkspaceOption,
 } from "./types";
-
-export function Breadcrumbs({ items }: { items: readonly ShellCrumb[] }) {
-  if (items.length === 0) return null;
-  return (
-    <nav aria-label="Breadcrumb" className="min-w-0">
-      <ol className="flex min-w-0 items-center gap-1 text-body-sm text-fg-secondary">
-        {items.map((crumb, index) => {
-          const last = index === items.length - 1;
-          return (
-            <li key={`${crumb.label}-${index}`} className="flex min-w-0 items-center gap-1">
-              {crumb.href && !last ? (
-                <Link href={crumb.href} className="truncate hover:text-fg-primary">
-                  {crumb.label}
-                </Link>
-              ) : (
-                <span
-                  aria-current={last ? "page" : undefined}
-                  className={cn("truncate", last && "font-semibold text-fg-primary")}
-                >
-                  {crumb.label}
-                </span>
-              )}
-              {!last ? (
-                <ChevronRightIcon aria-hidden="true" className="size-3.5 shrink-0 text-fg-muted" />
-              ) : null}
-            </li>
-          );
-        })}
-      </ol>
-    </nav>
-  );
-}
 
 export function SearchPill({ onOpen }: { onOpen: () => void }) {
   return (
@@ -119,6 +87,8 @@ export function AvatarMenu({ user, workspaces = [], links = [], onSignOut }: Ava
 export interface TopBarProps {
   brand: string;
   breadcrumbs: readonly ShellCrumb[];
+  /** At the start of the bar: what opens the sidebar. With it, the breadcrumb shows at every width. */
+  start?: React.ReactNode;
   onSearch?: () => void;
   /** Page-level controls that already existed (kept, not new). */
   actions?: React.ReactNode;
@@ -130,14 +100,25 @@ export interface TopBarProps {
  * (the Inbox rail icon carries the unread badge). "Customize" is not here: it
  * belongs on Home, once Home customization exists.
  */
-export function TopBar({ brand, breadcrumbs, onSearch, actions, menu }: TopBarProps) {
+export function TopBar({ brand, breadcrumbs, start, onSearch, actions, menu }: TopBarProps) {
   return (
     <header className="sticky top-0 z-30 flex h-topbar shrink-0 items-center gap-3 bg-canvas px-gutter">
-      <span className="text-h3 text-fg-strong lg:hidden">{brand}</span>
-      <div className="hidden min-w-0 flex-1 lg:block">
-        <Breadcrumbs items={breadcrumbs} />
-      </div>
-      <div className="flex-1 lg:hidden" />
+      {start ? (
+        <>
+          {start}
+          <div className="min-w-0 flex-1">
+            <Breadcrumbs items={breadcrumbs} />
+          </div>
+        </>
+      ) : (
+        <>
+          <span className="text-h3 text-fg-strong lg:hidden">{brand}</span>
+          <div className="hidden min-w-0 flex-1 lg:block">
+            <Breadcrumbs items={breadcrumbs} />
+          </div>
+          <div className="flex-1 lg:hidden" />
+        </>
+      )}
       {onSearch ? <SearchPill onOpen={onSearch} /> : null}
       {actions}
       {menu ? <AvatarMenu {...menu} /> : null}

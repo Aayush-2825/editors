@@ -25,12 +25,12 @@ import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import { disabledCopy } from "@/lib/reason-copy";
 import { useCursorList } from "@/lib/use-cursor-list";
+import { useHierarchy, usePlace } from "./hierarchy-context";
 import { MyProjects } from "./my-projects";
 import { NewClientDialog } from "./new-client-dialog";
 import { NewProjectDialog } from "./new-project-dialog";
 import { NodeCollection, type NodeItem } from "./node-collection";
 import { LoadFailure } from "./not-available";
-import { usePlace, useWorkspacePerm } from "./projects-shell";
 import { useLayoutMode } from "./use-layout-mode";
 
 const clientsOf = (page: { clients: HierarchyClientRow[] }) => page.clients;
@@ -46,7 +46,7 @@ const ALL = { title: "Clients" };
  */
 export function ClientsPage() {
   const queryClient = useQueryClient();
-  const perm = useWorkspacePerm();
+  const { perm, hasTree } = useHierarchy();
   const [url, setUrl] = useQueryStates(URL_STATE);
   const { mode, setMode, carry } = useLayoutMode();
   const [search, setSearch] = React.useState("");
@@ -62,14 +62,10 @@ export function ClientsPage() {
 
   const canCreateProject = offers(perm, "manage_projects");
   const canCreateClient = offers(perm, "manage_team");
-  const hasTree =
-    canCreateProject || words !== "" || list.items.length > 0 || Boolean(first?.unassigned);
-  const known = first !== undefined || list.error !== null;
-  const mine = known && !list.error && !hasTree;
-  usePlace(!known ? undefined : mine || url.view === "mine" ? MINE : ALL);
+  usePlace(hasTree === undefined ? undefined : !hasTree || url.view === "mine" ? MINE : ALL);
 
-  if (!known) return <SkeletonRows className="pt-4" />;
-  if (mine) {
+  if (hasTree === undefined) return <SkeletonRows className="pt-4" />;
+  if (!hasTree) {
     return (
       <div className="flex flex-col gap-6 pt-4">
         <PageHeader flat title="My projects" />
@@ -122,6 +118,8 @@ export function ClientsPage() {
         <UnderlineTabsContent value="clients" className="flex flex-col gap-3">
           {list.error && !first ? (
             <LoadFailure error={list.error} onRetry={() => void list.reload()} />
+          ) : !first ? (
+            <SkeletonRows />
           ) : items.length === 0 && words === "" ? (
             <EmptyState
               flat

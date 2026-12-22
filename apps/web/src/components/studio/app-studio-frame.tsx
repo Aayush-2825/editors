@@ -26,6 +26,7 @@ import { useWorkspaceNotifications } from "@/components/notifications/notificati
 import { ReadOnlyBanner } from "@/components/ui/read-only-banner";
 import { AppShell } from "@/components/shell/app-shell";
 import { ContextPanel } from "@/components/shell/context-panel";
+import type { SidebarContent } from "@/components/shell/sidebar";
 import type { ShellNavItem, ShellWorkspaceOption } from "@/components/shell/types";
 import {
   NAV_FLAGS,
@@ -56,6 +57,7 @@ export interface AppStudioFrameProps {
   /** Kept for callers that still pass it. The Inbox rail icon carries the unread badge now. */
   notifications?: StudioNotificationItem[];
   headerActions?: React.ReactNode;
+  sidebar?: SidebarContent;
   inspector?: React.ReactNode;
   banner?: React.ReactNode;
   children: React.ReactNode;
@@ -78,6 +80,7 @@ export function AppStudioFrame({
   user,
   isPlatformAdmin = false,
   headerActions,
+  sidebar,
   inspector,
   banner,
   density,
@@ -265,6 +268,7 @@ export function AppStudioFrame({
           : null
       }
       headerActions={headerActions}
+      sidebar={sidebar}
       banner={resolvedBanner}
       contextPanel={inspector ? <ContextPanel title="Details">{inspector}</ContextPanel> : undefined}
     >

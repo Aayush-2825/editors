@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { ChevronRightIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
+import type { DragProps } from "@/lib/use-drag-move";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { Spinner } from "./spinner";
 
@@ -20,6 +21,8 @@ export interface TreeNode {
   hasChildren?: boolean;
   /** Undefined until loaded; an empty array when known to be empty. */
   children?: readonly TreeNode[];
+  /** From `useDragMove`. */
+  dragProps?: DragProps;
 }
 
 export interface TreeProps {
@@ -166,6 +169,7 @@ export const TreeRow = React.forwardRef<HTMLElement, TreeRowProps>(function Tree
   const metaId = React.useId();
   const loading = expanded === true && node.children === undefined;
   const props = {
+    ...node.dragProps,
     role: "treeitem",
     "aria-label": node.label,
     "aria-describedby": node.meta ? metaId : undefined,
@@ -183,6 +187,7 @@ export const TreeRow = React.forwardRef<HTMLElement, TreeRowProps>(function Tree
     style: { paddingInlineStart: `calc(var(--tree-indent) * ${level - 1})` },
     className: cn(
       "relative flex min-h-tree-row cursor-pointer items-center pr-2 text-body-sm -outline-offset-2 select-none pointer-coarse:min-h-11",
+      "data-[drop=over]:bg-selected",
       selected
         ? "bg-selected text-fg-strong before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-fg-strong"
         : "text-fg-primary hover:bg-raised",

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { XIcon } from "lucide-react";
+import { cn } from "@/lib/cn";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { IconButton } from "./icon-button";
 
@@ -14,11 +15,12 @@ export interface DrawerContentProps {
   title: string;
   description?: string;
   footer?: React.ReactNode;
+  side?: "left" | "right";
   children: React.ReactNode;
 }
 
-/** A modal panel at the right edge: focus stays inside until it closes. */
-export function DrawerContent({ title, description, footer, children }: DrawerContentProps) {
+/** A modal panel at an edge of the screen: focus stays inside until it closes. */
+export function DrawerContent({ title, description, footer, side = "right", children }: DrawerContentProps) {
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-scrim" />
@@ -31,7 +33,10 @@ export function DrawerContent({ title, description, footer, children }: DrawerCo
           event.preventDefault();
           (event.currentTarget as HTMLElement).focus();
         }}
-        className="fixed inset-y-0 right-0 z-50 flex w-full max-w-105 flex-col border-l border-control bg-surface -outline-offset-2"
+        className={cn(
+          "fixed inset-y-0 z-50 flex w-full flex-col border-control bg-surface -outline-offset-2",
+          side === "left" ? "left-0 max-w-80 border-r" : "right-0 max-w-105 border-l",
+        )}
       >
         <div className="flex min-h-topbar shrink-0 items-center justify-between gap-4 px-4 py-2">
           <div className="min-w-0">

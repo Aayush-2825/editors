@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { cn } from "@/lib/cn";
+import type { DragProps } from "@/lib/use-drag-move";
 
 const TARGET = "[data-row-target]";
 
@@ -45,10 +46,12 @@ export type RowProps = {
   trailing?: React.ReactNode;
   /** The row that is open or chosen. */
   current?: boolean;
+  /** From `useDragMove`. */
+  dragProps?: DragProps;
 } & ({ href: string; onSelect?: never } | { onSelect: () => void; href?: never });
 
 /** One line, 36 or 44px by density and never below 44px on touch, with hover from edge to edge. */
-export function Row({ title, meta, leading, trailing, current = false, href, onSelect }: RowProps) {
+export function Row({ title, meta, leading, trailing, current = false, dragProps, href, onSelect }: RowProps) {
   const target = {
     "data-row-target": "",
     "aria-current": current || undefined,
@@ -64,8 +67,9 @@ export function Row({ title, meta, leading, trailing, current = false, href, onS
   );
   return (
     <li
+      {...dragProps}
       className={cn(
-        "relative flex items-center",
+        "relative flex items-center data-[drop=over]:bg-selected",
         current
           ? "bg-selected before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-fg-strong"
           : "hover:bg-raised",

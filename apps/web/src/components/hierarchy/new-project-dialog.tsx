@@ -8,7 +8,7 @@ import { api } from "@/lib/api-client";
 import { HIERARCHY_KEY, plural } from "@/lib/hierarchy";
 import { errorCopy } from "@/lib/reason-copy";
 import { CLIENTS_CUT, fetchAllClients } from "@/lib/use-cursor-list";
-import { useWorkspacePerm } from "./projects-shell";
+import { useHierarchy } from "./hierarchy-context";
 
 export interface NewProjectDialogProps {
   /** Where it goes. Left out, the client is chosen here and it goes directly under it. */
@@ -21,7 +21,7 @@ export function NewProjectDialog({ place, onClose }: NewProjectDialogProps) {
   const id = React.useId();
   const { push } = useToast();
   const queryClient = useQueryClient();
-  const canViewTeam = useWorkspacePerm()?.actions.includes("view_team") ?? false;
+  const canViewTeam = useHierarchy().perm?.actions.includes("view_team") ?? false;
   const clients = useQuery({ queryKey: ["clients", "all"], queryFn: fetchAllClients, enabled: canViewTeam });
   const [name, setName] = React.useState("");
   const [clientId, setClientId] = React.useState(place?.client.id ?? NO_CLIENT_ROOT);

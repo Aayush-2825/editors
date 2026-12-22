@@ -1,0 +1,70 @@
+"use client";
+
+import * as React from "react";
+import { usePathname } from "next/navigation";
+import { PanelLeftIcon } from "lucide-react";
+import { Drawer, DrawerContent } from "@/components/ui/drawer";
+import { IconButton } from "@/components/ui/icon-button";
+import { ICON_STROKE } from "@/lib/icon-stroke";
+import { usePersistedFlag } from "./use-persisted-flag";
+
+export interface SidebarContent {
+  /** The heading of the drawer. */
+  title: string;
+  /** What it is, inside a sentence: "the project tree". */
+  name: string;
+  content: React.ReactNode;
+}
+
+/** `userKey` is an id: whether someone put it away is kept in the browser for each person. */
+export function useSidebar(userKey: string) {
+  const pathname = usePathname();
+  const [hidden, setHidden] = usePersistedFlag(`codec.sidebar.hidden.${userKey}`);
+  // Open for one address, so that following a link in it closes it.
+  const [openAt, setOpenAt] = React.useState<string | null>(null);
+  return {
+    hidden,
+    setHidden,
+    drawerOpen: openAt !== null && openAt === pathname,
+    setDrawerOpen: (open: boolean) => setOpenAt(open ? pathname : null),
+  };
+}
+
+type SidebarState = ReturnType<typeof useSidebar>;
+
+/** The button in the top bar: it opens the drawer below 1024px, and hides or shows the sidebar above. */
+export function SidebarToggle({ name, state }: { name: string; state: SidebarState }) {
+  const icon = <PanelLeftIcon strokeWidth={ICON_STROKE} />;
+  return (
+    <>
+      <span className="lg:hidden">
+        <IconButton label={`Open ${name}`} icon={icon} onClick={() => state.setDrawerOpen(true)} />
+      </span>
+      <span className="max-lg:hidden">
+        <IconButton
+          label={`${state.hidden ? "Show" : "Hide"} ${name}`}
+          icon={icon}
+          onClick={() => state.setHidden(!state.hidden)}
+        />
+      </span>
+    </>
+  );
+}
+
+/** 240px at the left of the page with its own scroll, or a drawer below 1024px. */
+export function Sidebar({ title, content, state }: SidebarContent & { state: SidebarState }) {
+  return (
+    <>
+      {state.hidden ? null : (
+        <aside className="sticky top-topbar h-below-topbar w-60 shrink-0 overflow-y-auto border-r border-subtle py-2 max-lg:hidden">
+          {content}
+        </aside>
+      )}
+      <Drawer open={state.drawerOpen} onOpenChange={state.setDrawerOpen}>
+        <DrawerContent side="left" title={title}>
+          {content}
+        </DrawerContent>
+      </Drawer>
+    </>
+  );
+}

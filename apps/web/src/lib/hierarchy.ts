@@ -1,7 +1,7 @@
 /** Tree A in the web app: addresses, query keys and words (FOLDERS-V2-AND-HIERARCHY-PLAN §13). */
-import type { HierarchyCrumb, ProjectStatus } from "@repo/shared";
+import { CONTAINER_LIMITS, type HierarchyCrumb, type ProjectStatus } from "@repo/shared";
 import type { StatusName } from "@/components/ui/status";
-import type { HierarchyPlace } from "@/lib/api-client";
+import type { HierarchyContainerRow, HierarchyPlace, HierarchyProjectRow } from "@/lib/api-client";
 
 /** Everything under it is read again after a change to the tree. */
 export const HIERARCHY_KEY = ["hierarchy"] as const;
@@ -21,6 +21,19 @@ export const PROJECT_STATUS: Record<ProjectStatus, { label: string; status: Stat
   completed: { label: "Completed", status: "success" },
   archived: { label: "Archived", status: "neutral" },
 };
+
+type Path = readonly HierarchyCrumb[];
+
+/** Whether `depth` levels of folders leave room for it. What it holds deeper only the server knows. */
+export const fitsAt = (node: HierarchyContainerRow | HierarchyProjectRow, depth: number) =>
+  depth + (node.nodeType === "production" ? 0 : node.counts.containers > 0 ? 2 : 1) <= CONTAINER_LIMITS.depth;
+
+/** A place takes what is not there already, not itself or above it, and of the same client. */
+export const canMoveTo = (node: HierarchyContainerRow | HierarchyProjectRow, from: Path, to: Path) =>
+  from[0]?.id === to[0]?.id &&
+  from.at(-1)?.id !== to.at(-1)?.id &&
+  !to.some((step) => step.id === node.id) &&
+  fitsAt(node, to.length - 1);
 
 /** `1 video`, `2 videos`. */
 export const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;

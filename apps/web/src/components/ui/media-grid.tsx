@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { cn } from "@/lib/cn";
+import type { DragProps } from "@/lib/use-drag-move";
 import { ActionMenu } from "./action-menu";
 import { Checkbox } from "./checkbox";
 
@@ -93,6 +94,8 @@ export type MediaItemProps = {
    * (`InlineLabel`); for raw footage its owners. Never one string with dots.
    */
   meta?: readonly React.ReactNode[];
+  /** From `useDragMove`. */
+  dragProps?: DragProps;
 } & ({ href: string; onOpen?: never } | { onOpen: () => void; href?: never }) &
   (
     | { selected: boolean; onSelectedChange: (selected: boolean) => void }
@@ -109,6 +112,7 @@ export function MediaItem({
   lines = [],
   menu,
   meta = [],
+  dragProps,
   href,
   onOpen,
   selected,
@@ -144,9 +148,10 @@ export function MediaItem({
   );
   return (
     <div
+      {...dragProps}
       role={selectable ? "row" : "listitem"}
       aria-selected={canSelect ? selected : undefined}
-      className="group/media grid min-w-0 grid-cols-media-item content-start"
+      className="group/media grid min-w-0 grid-cols-media-item content-start data-[drop=over]:bg-selected"
     >
       <div role={cell} className={AREA}>
         {href === undefined ? (

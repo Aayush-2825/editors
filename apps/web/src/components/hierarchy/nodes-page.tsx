@@ -10,13 +10,13 @@ import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import { disabledCopy } from "@/lib/reason-copy";
 import { useCursorList } from "@/lib/use-cursor-list";
+import { useHierarchy, usePlace } from "./hierarchy-context";
 import { LoadFailure } from "./not-available";
 import { NameDialog } from "./name-dialog";
 import { NewProjectDialog } from "./new-project-dialog";
 import { NodeCollection, type NodeItem } from "./node-collection";
-import { usePlace, useWorkspacePerm } from "./projects-shell";
 import { useLayoutMode } from "./use-layout-mode";
-import { containerOf, useNodeActions } from "./use-node-actions";
+import { containerOf } from "./use-node-actions";
 
 const projectsOf = (page: HierarchyNodesResponse) => page.projects;
 
@@ -24,10 +24,9 @@ const projectsOf = (page: HierarchyNodesResponse) => page.projects;
 export function NodesPage({ place }: { place: HierarchyPlace }) {
   const { push } = useToast();
   const queryClient = useQueryClient();
-  const perm = useWorkspacePerm();
+  const { perm, actions } = useHierarchy();
   const { mode, setMode, carry } = useLayoutMode();
   const [creating, setCreating] = React.useState<"project" | "folder" | null>(null);
-  const { menuFor, dialog } = useNodeActions();
   const list = useCursorList({
     queryKey: [...HIERARCHY_KEY, "nodes", keyOfPlace(place)],
     fetchPage: (cursor: string | undefined, signal: AbortSignal) => api.listHierarchyNodes({ ...place, cursor }, signal),
@@ -57,7 +56,11 @@ export function NodesPage({ place }: { place: HierarchyPlace }) {
       href: carry(crumbHref(folder)),
       icon: <FolderIcon strokeWidth={ICON_STROKE} />,
       inside: insideOf(folder.counts),
-      menu: menuFor(folder, path),
+      menu: actions.menuFor(folder, path),
+      dragProps: {
+        ...actions.dragFor(folder, path),
+        ...actions.dropFor(`page:${folder.id}`, [...path, { nodeType: folder.nodeType, id: folder.id, name: folder.name }]),
+      },
     })),
     ...list.items.map((project) => ({
       key: project.id,
@@ -67,7 +70,8 @@ export function NodesPage({ place }: { place: HierarchyPlace }) {
       inside: plural(project.counts.videos, "video"),
       status: PROJECT_STATUS[project.status],
       due: dueText(project.dueAt),
-      menu: menuFor(project, path),
+      menu: actions.menuFor(project, path),
+      dragProps: actions.dragFor(project, path),
     })),
   ];
   const newFolder = (
@@ -120,7 +124,6 @@ export function NodesPage({ place }: { place: HierarchyPlace }) {
           onClose={() => setCreating(null)}
         />
       ) : null}
-      {dialog}
     </div>
   );
 }

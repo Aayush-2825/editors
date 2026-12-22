@@ -4,6 +4,7 @@ import * as React from "react";
 import type { NewMenuEntry } from "@/lib/nav-registry";
 import { BottomTabBar } from "./bottom-tab-bar";
 import { Rail } from "./rail";
+import { Sidebar, SidebarToggle, useSidebar, type SidebarContent } from "./sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { TopBar, type AvatarMenuProps } from "./top-bar";
 import type { ShellCrumb, ShellNavItem } from "./types";
@@ -24,6 +25,8 @@ export interface AppShellProps {
   headerActions?: React.ReactNode;
   /** Below the top bar, full width: the read-only banner goes here. */
   banner?: React.ReactNode;
+  /** At the left of the page: a drawer below 1024px. */
+  sidebar?: SidebarContent;
   /** The context-panel slot: pass a ContextPanel. */
   contextPanel?: React.ReactNode;
   /** `compact` inside the staff app (default). */
@@ -42,11 +45,14 @@ export function AppShell({
   menu,
   headerActions,
   banner,
+  sidebar,
   contextPanel,
   density = "compact",
   children,
 }: AppShellProps) {
   const [pinned, setPinned] = usePersistedFlag(`codec.rail.pinned.${pinKey}`);
+
+  const sidebarState = useSidebar(pinKey);
 
   React.useEffect(() => {
     if (!onSearch) return;
@@ -74,12 +80,14 @@ export function AppShell({
         <TopBar
           brand={brand}
           breadcrumbs={breadcrumbs}
+          start={sidebar ? <SidebarToggle name={sidebar.name} state={sidebarState} /> : undefined}
           onSearch={onSearch}
           actions={headerActions}
           menu={menu}
         />
         {banner}
         <div className="flex min-h-0 flex-1">
+          {sidebar ? <Sidebar {...sidebar} state={sidebarState} /> : null}
           <main id="main" className="min-w-0 flex-1 px-gutter pb-6">
             {children}
           </main>

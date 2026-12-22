@@ -1,9 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { CONTAINER_LIMITS, type HierarchyCrumb } from "@repo/shared";
+import type { HierarchyCrumb } from "@repo/shared";
 import { Button, Dialog, DialogContent, Tree, type TreeNode } from "@/components/ui";
 import type { HierarchyContainerRow, HierarchyNodesResponse, HierarchyProjectRow } from "@/lib/api-client";
+import { fitsAt } from "@/lib/hierarchy";
 import { errorCopy } from "@/lib/reason-copy";
 import { placeOfKey, useLevels } from "./use-levels";
 
@@ -29,14 +30,12 @@ export function MoveDialog({ node, path, onMove, onClose }: MoveDialogProps) {
   const [error, setError] = React.useState<string | null>(null);
   const levels = useLevels([...open].map(placeOfKey));
 
-  // How many levels it needs below its new parent. What is deeper only the server knows.
-  const height = node.nodeType === "production" ? 0 : node.counts.containers > 0 ? 2 : 1;
   const folders = (level: HierarchyNodesResponse | undefined, depth: number): TreeNode[] | undefined =>
     level?.containers
-      .filter((folder) => folder.id !== node.id && depth + height <= CONTAINER_LIMITS.depth)
+      .filter((folder) => folder.id !== node.id && fitsAt(node, depth))
       .map((folder) => {
         const key = `container:${folder.id}`;
-        const deeper = folder.counts.containers > 0 && depth + 1 + height <= CONTAINER_LIMITS.depth;
+        const deeper = folder.counts.containers > 0 && fitsAt(node, depth + 1);
         return {
           id: key,
           label: folder.name,

@@ -12,6 +12,7 @@ import {
   type StatusName,
   type ViewMode,
 } from "@/components/ui";
+import type { DragProps } from "@/lib/use-drag-move";
 
 export interface NodeItem {
   key: string;
@@ -24,6 +25,7 @@ export interface NodeItem {
   due?: string | null;
   /** `MenuItem`s, or nothing for someone who can do nothing with it. */
   menu?: React.ReactNode;
+  dragProps?: DragProps;
 }
 
 /** Clients, folders or projects as rows or as frames. */
@@ -31,9 +33,10 @@ export function NodeCollection({ label, mode, items }: { label: string; mode: Vi
   if (mode === "grid") {
     return (
       <MediaGrid aria-label={label}>
-        {items.map(({ key, title, href, icon, inside, status, due, menu }) => (
+        {items.map(({ key, title, href, icon, inside, status, due, menu, dragProps }) => (
           <MediaItem
             key={key}
+            dragProps={dragProps}
             title={title}
             href={href}
             lines={due ? [due] : []}
@@ -47,9 +50,10 @@ export function NodeCollection({ label, mode, items }: { label: string; mode: Vi
   }
   return (
     <RowList aria-label={label}>
-      {items.map(({ key, title, href, icon, inside, status, due, menu }) => (
+      {items.map(({ key, title, href, icon, inside, status, due, menu, dragProps }) => (
         <Row
           key={key}
+          dragProps={dragProps}
           title={title}
           href={href}
           leading={icon}

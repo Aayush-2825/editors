@@ -226,7 +226,7 @@ describe("someone who works on single tasks", () => {
     view(<NodesPage place={{ parentId: "spring" }} />);
     expect(await screen.findByText("This page is not available to you.")).toBeTruthy();
     expect(document.body.textContent).not.toContain("raw");
-    expect(crumbs()).toBe("");
+    expect(crumbs()).toBe("Not available");
   });
 });
 
