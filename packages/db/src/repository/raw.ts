@@ -7,7 +7,15 @@
  */
 import { and, eq, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
 import type { Database } from "../client.js";
-import { projectFiles, rawAssignments, rawFolders, users, workspaceMembers } from "../schema/tables.js";
+import {
+  projectFiles,
+  projectMemberAssignments,
+  rawAssignments,
+  rawFolders,
+  tasks,
+  users,
+  workspaceMembers,
+} from "../schema/tables.js";
 
 /** The same question asked of the outer `raw_folders` row and of the outer `project_files` row. */
 export interface RawCondition {
@@ -76,7 +84,7 @@ export interface RawOwnerRow {
   readonly kind: "folder" | "file";
   readonly id: string;
   /** Null for a person not named to the caller. */
-  readonly person: { memberId: string; name: string; role: string } | null;
+  readonly person: RawPerson | null;
   readonly from: { id: string; name: string } | null;
 }
 
@@ -94,6 +102,12 @@ export interface RawDeletion {
   readonly deletedById: string | null;
   readonly deletedAt: Date;
   readonly purgeAfter: Date;
+}
+
+export interface RawPerson {
+  readonly memberId: string;
+  readonly name: string;
+  readonly role: string;
 }
 
 export interface RawQueries {
@@ -121,6 +135,18 @@ export interface RawQueries {
     readonly visible: RawCondition | undefined;
     readonly onlyUserId?: string | undefined;
   }) => Promise<RawOwnerRow[]>;
+  /**
+   * Staff who already see the project: managers, and those assigned to it or to a task
+   * in it (the rule of `loadActor`). By name.
+   */
+  people: (input: {
+    readonly projectId: string;
+    readonly memberIds?: readonly string[] | undefined;
+    readonly namePattern?: string | undefined;
+    readonly limit: number;
+  }) => Promise<RawPerson[]>;
+  /** Puts the files in the folder (null: the raw root). Lock and judge them first. */
+  moveFiles: (ids: readonly string[], folderId: string | null) => Promise<void>;
   /** The folder and everything below it. */
   subtree: (id: string) => Promise<{ id: string; depth: number }[]>;
   /**
@@ -348,6 +374,40 @@ export function rawQueries(executor: Pick<Database, "execute">, workspaceId: str
         person: row.member_id === null ? null : { memberId: row.member_id, name: row.member_name!, role: row.member_role! },
         from: row.from_id === null ? null : { id: row.from_id, name: row.from_name! },
       }));
+    },
+
+    people: async ({ projectId, memberIds, namePattern, limit }) => {
+      const { rows } = await executor.execute<{ id: string; name: string; role: string }>(sql`
+        SELECT ${workspaceMembers.id}, ${users.name}, ${workspaceMembers.role}
+          FROM ${workspaceMembers} JOIN ${users} ON ${users.id} = ${workspaceMembers.userId}
+         WHERE ${and(
+           eq(workspaceMembers.workspaceId, workspaceId),
+           memberIds && inArray(workspaceMembers.id, [...memberIds]),
+           namePattern === undefined ? undefined : sql`${users.name} ILIKE ${namePattern}`,
+         )}
+           AND (${workspaceMembers.role} IN ('agency_owner', 'project_manager')
+             OR (${workspaceMembers.role} IN ('editor', 'scriptwriter') AND (
+               EXISTS (SELECT 1 FROM ${projectMemberAssignments} WHERE ${and(
+                 eq(projectMemberAssignments.workspaceId, workspaceId),
+                 eq(projectMemberAssignments.projectId, projectId),
+                 eq(projectMemberAssignments.memberId, workspaceMembers.id),
+               )})
+               OR EXISTS (SELECT 1 FROM ${tasks} WHERE ${and(
+                 eq(tasks.workspaceId, workspaceId),
+                 eq(tasks.projectId, projectId),
+                 eq(tasks.assigneeId, workspaceMembers.userId),
+               )}))))
+         ORDER BY lower(${users.name}) COLLATE "C", ${workspaceMembers.id} LIMIT ${limit}`);
+      return rows.map((row) => ({ memberId: row.id, name: row.name, role: row.role }));
+    },
+
+    moveFiles: async (ids, folderId) => {
+      if (ids.length === 0) return;
+      await executor.execute(sql`
+        UPDATE ${projectFiles} AS file SET raw_folder_id = ${folderId}::text,
+          row_version = file.row_version + 1, event_seq = file.event_seq + 1, updated_at = now()
+         WHERE file.workspace_id = ${workspaceId} AND file.deleted_at IS NULL
+           AND file.id IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`);
     },
 
     subtree: async (id) => {

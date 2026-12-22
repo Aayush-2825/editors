@@ -18,7 +18,7 @@ import {
   workspaceMembers,
   type Database,
 } from "@repo/db";
-import { actorUserId, toPerm } from "@repo/authz";
+import { actorUserId, authorize, toPerm } from "@repo/authz";
 import {
   assignProjectMemberSchema,
   createProjectFolderSchema,
@@ -255,7 +255,9 @@ export function createProjectFolderRoutes(
         const authz = await requireRequestAuthz(deps, request);
         const { repo } = authz;
         const workspaceId = repo.workspaceId;
-        await authz.authorize({ kind: "project", id: request.params.projectId }, "view_members");
+        const policy = await authz.authorize({ kind: "project", id: request.params.projectId }, "view_members");
+        // An address is for whoever manages the team; the others see names and roles.
+        const seesTeam = authorize(policy, { kind: "workspace", id: workspaceId }, "view_team").allow;
 
         const [project] = await repo
           .select({ id: projects.id, clientId: projects.clientId })
@@ -288,7 +290,7 @@ export function createProjectFolderRoutes(
             employmentType: workspaceMembers.employmentType,
             clientId: workspaceMembers.clientId,
             name: users.name,
-            email: users.email,
+            ...(seesTeam ? { email: users.email } : {}),
             cursorKey: keys.key,
           })
           .from(workspaceMembers)

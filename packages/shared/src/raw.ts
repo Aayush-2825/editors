@@ -35,7 +35,7 @@ export const deleteRawQuerySchema = z.object({ expectedRowVersion: z.coerce.numb
 
 /** The name is cleaned the way the name of an upload is. */
 export const renameRawFileSchema = z.object({
-  name: text(MAX_FILE_NAME_LENGTH).transform(sanitizeFileName).pipe(z.string().min(1)),
+  name: text(MAX_FILE_NAME_LENGTH).transform(sanitizeFileName),
   expectedRowVersion: expectedRowVersionSchema,
 });
 

@@ -114,6 +114,13 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`PATCH ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: { name: "Taken", expectedRowVersion: 0 },
   [`POST ${WORKSPACE}/projects/:projectId/raw/folders/:folderId/move`]: { parentId: null, expectedRowVersion: 0 },
   [`DELETE ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: undefined,
+  [`PATCH ${WORKSPACE}/projects/:projectId/raw/files/:fileId`]: { name: "Taken", expectedRowVersion: 0 },
+  [`DELETE ${WORKSPACE}/projects/:projectId/raw/files/:fileId`]: undefined,
+  [`GET ${WORKSPACE}/projects/:projectId/raw/files/:fileId/download`]: undefined,
+  [`GET ${WORKSPACE}/projects/:projectId/raw/files/:fileId/playback`]: undefined,
+  [`POST ${WORKSPACE}/projects/:projectId/raw/files/move`]: { files: [{ id: FILE_B, expectedRowVersion: 0 }], folderId: null },
+  [`PUT ${WORKSPACE}/projects/:projectId/raw/assignments`]: { targets: [{ kind: "file", id: FILE_B }], add: ["member-b"] },
+  [`GET ${WORKSPACE}/projects/:projectId/raw/assignees`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/members`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/workspace`]: undefined,
   [`PUT ${WORKSPACE}/projects/:projectId/placement`]: { containerId: null, expectedContainerId: null },
@@ -193,6 +200,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
 const QUERIES: Record<string, string> = {
   [`DELETE ${WORKSPACE}/hierarchy/containers/:containerId`]: "?expectedRowVersion=0",
   [`DELETE ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: "?expectedRowVersion=0",
+  [`DELETE ${WORKSPACE}/projects/:projectId/raw/files/:fileId`]: "?expectedRowVersion=0",
   [`GET ${WORKSPACE}/videos/versions/:versionId/reviewer-candidates`]: "?stage=internal",
 };
 
@@ -328,6 +336,10 @@ describe("ids of workspace B in a query or a body", () => {
       ["GET", `/projects/project-a/raw?folderId=${RAW_FOLDER_B}`],
       ["POST", "/projects/project-a/raw/folders", { parentId: RAW_FOLDER_B, name: "Taken" }],
       ["POST", `/projects/project-a/raw/folders/${RAW_FOLDER_A}/move`, { parentId: RAW_FOLDER_B, expectedRowVersion: 0 }],
+      ["POST", "/projects/project-a/raw/files/move", { files: [{ id: FILE_A, expectedRowVersion: 0 }], folderId: RAW_FOLDER_B }],
+      ["POST", "/projects/project-a/raw/files/move", { files: [{ id: FILE_B, expectedRowVersion: 0 }], folderId: null }],
+      ["PUT", "/projects/project-a/raw/assignments", { targets: [{ kind: "folder", id: RAW_FOLDER_B }], add: ["member-a"] }],
+      ["PUT", "/projects/project-a/raw/assignments", { targets: [{ kind: "file", id: FILE_B }], remove: ["member-b"] }],
     ];
     for (const [method, url, payload] of attempts) {
       const response = await app.inject({

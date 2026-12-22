@@ -249,6 +249,22 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`DELETE ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: {
     url: `/projects/project-a/raw/folders/${RAW_FOLDER_A}?expectedRowVersion=0`,
   },
+  [`PATCH ${WORKSPACE}/projects/:projectId/raw/files/:fileId`]: {
+    url: `/projects/project-a/raw/files/${FILE_A}`,
+    payload: { name: "renamed.pdf", expectedRowVersion: 0 },
+  },
+  [`DELETE ${WORKSPACE}/projects/:projectId/raw/files/:fileId`]: { url: `/projects/project-a/raw/files/${FILE_A}?expectedRowVersion=0` },
+  [`POST ${WORKSPACE}/projects/:projectId/raw/files/move`]: {
+    url: "/projects/project-a/raw/files/move",
+    payload: { files: [{ id: FILE_A, expectedRowVersion: 0 }], folderId: null },
+  },
+  [`GET ${WORKSPACE}/projects/:projectId/raw/files/:fileId/download`]: { url: `/projects/project-a/raw/files/${FILE_A}/download` },
+  [`GET ${WORKSPACE}/projects/:projectId/raw/files/:fileId/playback`]: { url: `/projects/project-a/raw/files/${FILE_A}/playback` },
+  [`PUT ${WORKSPACE}/projects/:projectId/raw/assignments`]: {
+    url: "/projects/project-a/raw/assignments",
+    payload: { targets: [{ kind: "file", id: FILE_A }], add: ["member-a"] },
+  },
+  [`GET ${WORKSPACE}/projects/:projectId/raw/assignees`]: { url: "/projects/project-a/raw/assignees" },
   [`GET ${WORKSPACE}/projects/:projectId/members`]: { url: "/projects/project-a/members" },
   [`GET ${WORKSPACE}/tasks`]: { url: "/tasks" },
   [`GET ${WORKSPACE}/tasks/kanban`]: { url: "/tasks/kanban" },
