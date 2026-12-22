@@ -7,7 +7,12 @@
  * other; that is not access control, which stays in the query.
  */
 import { createHash } from "node:crypto";
-import { cursorPayloadSchema, MAX_CURSOR_LENGTH } from "@repo/shared";
+import {
+  cursorPayloadSchema,
+  MAX_CURSOR_LENGTH,
+  MAX_TEXT_CURSOR_LENGTH,
+  textCursorPayloadSchema,
+} from "@repo/shared";
 import { asc, desc, sql, type AnyColumn, type SQL } from "drizzle-orm";
 
 export class InvalidCursorError extends Error {
@@ -21,12 +26,16 @@ export class InvalidCursorError extends Error {
 export type ListFilters = Readonly<Record<string, string | undefined>>;
 
 /**
- * A sort key that is not one column: a `timestamptz` expression that is never
- * null, with the name that binds its cursors in place of a column's.
+ * A sort key that is not one column: an expression that is never null, with the
+ * name that binds its cursors in place of a column's. A `timestamptz` unless
+ * `kind` is `text`: then it must be cut to `TEXT_SORT_KEY_LENGTH` characters and
+ * carry `COLLATE "C"` itself (`projectName`), so that order, comparison and
+ * cursor use one value.
  */
 export interface NamedSortKey {
   readonly name: string;
   readonly expression: SQL;
+  readonly kind?: "timestamp" | "text";
 }
 
 function scopeOf(list: string, sortBy: AnyColumn | NamedSortKey, direction: string, filters: ListFilters): string {
@@ -37,15 +46,25 @@ function scopeOf(list: string, sortBy: AnyColumn | NamedSortKey, direction: stri
   return `${list}:${sortBy.name}:${direction}:${hash}`;
 }
 
-function decodeCursor(cursor: string, scope: string): { k: string; id: string } {
+/** The JSON a cursor holds; the caller checks its shape. */
+function readCursor(cursor: string, maxLength: number): unknown {
   // `Buffer` skips what is not base64url, so the shape is checked first.
-  if (cursor.length > MAX_CURSOR_LENGTH || !/^[A-Za-z0-9_-]+$/.test(cursor)) throw new InvalidCursorError();
-  let parsed;
+  if (cursor.length > maxLength || !/^[A-Za-z0-9_-]+$/.test(cursor)) throw new InvalidCursorError();
   try {
-    parsed = cursorPayloadSchema.safeParse(JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")));
+    return JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
   } catch {
     throw new InvalidCursorError();
   }
+}
+
+function decodeTextCursor(cursor: string, scope: string): { k: string; id: string } {
+  const parsed = textCursorPayloadSchema.safeParse(readCursor(cursor, MAX_TEXT_CURSOR_LENGTH));
+  if (!parsed.success || parsed.data.s !== scope) throw new InvalidCursorError();
+  return { k: parsed.data.t, id: parsed.data.id };
+}
+
+function decodeCursor(cursor: string, scope: string): { k: string; id: string } {
+  const parsed = cursorPayloadSchema.safeParse(readCursor(cursor, MAX_CURSOR_LENGTH));
   if (!parsed.success || parsed.data.s !== scope) throw new InvalidCursorError();
   // Postgres would refuse a day that does not exist with a 500; refuse it here.
   const millis = `${parsed.data.k.slice(0, 23)}Z`;
@@ -54,15 +73,15 @@ function decodeCursor(cursor: string, scope: string): { k: string; id: string } 
   return parsed.data;
 }
 
-const encodeCursor = (k: string, id: string, s: string) =>
-  Buffer.from(JSON.stringify({ k, id, s })).toString("base64url");
+const encodeCursor = (payload: { k: string; id: string; s: string } | { t: string; id: string; s: string }) =>
+  Buffer.from(JSON.stringify(payload)).toString("base64url");
 
 export interface PageRequest {
   /** The list's name, its own among all paged lists. */
   readonly list: string;
   /** Everything else that decides which rows are listed. */
   readonly filters?: ListFilters;
-  /** A `timestamptz` column that is never null, or a named expression. */
+  /** A `timestamptz` column that is never null, or a named expression (which may be text). */
   readonly sortBy: AnyColumn | NamedSortKey;
   /** Unique within the list; breaks ties of `sortBy`. */
   readonly id: AnyColumn;
@@ -77,13 +96,18 @@ export interface PageRequest {
  */
 export function keyset({ list, filters = {}, sortBy, id, direction, limit, cursor }: PageRequest) {
   const scope = scopeOf(list, sortBy, direction, filters);
-  const last = cursor === undefined ? null : decodeCursor(cursor, scope);
+  const byText = "expression" in sortBy && sortBy.kind === "text";
+  const last = cursor === undefined ? null : (byText ? decodeTextCursor : decodeCursor)(cursor, scope);
   const compare = direction === "asc" ? sql.raw(">") : sql.raw("<");
   const order = direction === "asc" ? asc : desc;
   const sortKey = "expression" in sortBy ? sortBy.expression : sortBy;
   return {
-    key: sql<string>`to_char(${sortKey} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
-    after: last ? sql`(${sortKey}, ${id}) ${compare} (${last.k}::timestamptz, ${last.id})` : undefined,
+    key: byText
+      ? sql<string>`${sortKey}`
+      : sql<string>`to_char(${sortKey} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+    after: last
+      ? sql`(${sortKey}, ${id}) ${compare} (${byText ? sql`${last.k}::text collate "C"` : sql`${last.k}::timestamptz`}, ${last.id})`
+      : undefined,
     orderBy: [order(sortKey), order(id)] as [SQL, SQL],
     fetch: limit + 1,
     /** The rows of this page without their key, and the cursor of the next page if there is one. */
@@ -95,7 +119,9 @@ export function keyset({ list, filters = {}, sortBy, id, direction, limit, curso
         return rest;
       });
       const tail = items.at(-1);
-      return { items, nextCursor: rows.length > limit && tail ? encodeCursor(lastKey, idOf(tail), scope) : null };
+      if (rows.length <= limit || !tail) return { items, nextCursor: null };
+      const at = { id: idOf(tail), s: scope };
+      return { items, nextCursor: encodeCursor(byText ? { t: lastKey, ...at } : { k: lastKey, ...at }) };
     },
   };
 }

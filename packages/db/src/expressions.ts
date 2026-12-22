@@ -4,8 +4,9 @@
  * Values are always bound as parameters.
  */
 import { ilike, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { TEXT_SORT_KEY_LENGTH } from "@repo/shared";
 import type { NamedSortKey } from "./pagination.js";
-import { deliverables, projects, reviewRequests, tasks, versions } from "./schema/tables.js";
+import { clients, deliverables, projects, reviewRequests, tasks, versions } from "./schema/tables.js";
 
 /**
  * When a deliverable in the review queue is due: its open request's date, else
@@ -16,6 +17,15 @@ export const reviewDueAt: NamedSortKey = {
   name: "review_due",
   expression: sql`coalesce(${reviewRequests.dueAt}, ${tasks.dueAt}, '9999-12-31T23:59:59.999999Z'::timestamptz)`,
 };
+
+/** Lists by name: lower case, cut to a fixed length, in "C" order (HUB-PLAN §5.2). */
+const byName = (name: string, column: AnyColumn): NamedSortKey => ({
+  name,
+  kind: "text",
+  expression: sql`(left(lower(${column}), ${sql.raw(String(TEXT_SORT_KEY_LENGTH))}) collate "C")`,
+});
+export const projectName = byName("project_name", projects.name);
+export const clientName = byName("client_name", clients.name);
 
 /** `count(*)` of the rows that match `condition`. */
 export function countWhere(condition: SQL): SQL<number> {
