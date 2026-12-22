@@ -27,6 +27,7 @@ import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import { disabledCopy } from "@/lib/reason-copy";
 import { fetchAllMembers, fetchAllProjects, MEMBERS_CUT, PROJECTS_CUT } from "@/lib/use-cursor-list";
+import { useStudioOnly } from "@/lib/use-studio-only";
 import { NewTaskDialog, PRIORITIES } from "./new-task-dialog";
 import { useTasks } from "./use-tasks";
 
@@ -42,6 +43,11 @@ const NOBODY: WorkspaceMemberRow[] = [];
 
 /** `/tasks`: the board and the list of tasks, of one project or of all that this person has. */
 export function TasksPage() {
+  const { isKnown, isStudio } = useStudioOnly();
+  return isKnown && isStudio ? <Tasks /> : null;
+}
+
+function Tasks() {
   const [url, setUrl] = useQueryStates(URL_STATE);
   const { project, priority, assignee } = url;
   const view = url.view ?? "board";

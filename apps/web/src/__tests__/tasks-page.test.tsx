@@ -9,6 +9,7 @@ import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
   api: {
+    getCurrentWorkspace: vi.fn(),
     getKanbanBoard: vi.fn(),
     listTasks: vi.fn(),
     listWorkflowStatuses: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
   return { ...actual, api: { ...actual.api, ...mocks.api } };
 });
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ push: mocks.toast }) }));
 vi.mock("@/components/studio/app-studio-frame", () => ({
   AppStudioFrame: ({ children, inspector }: { children: React.ReactNode; inspector?: React.ReactNode }) => (
@@ -76,6 +78,7 @@ afterEach(cleanup);
 beforeEach(() => {
   vi.resetAllMocks();
   const { api } = mocks;
+  api.getCurrentWorkspace.mockResolvedValue({ workspace: { name: "W" }, actor: {}, _perm: { actions: ["view_studio"] } });
   api.getKanbanBoard.mockResolvedValue(board([task("t1", "Cut the hero")]));
   api.listTasks.mockResolvedValue({ tasks: [task("t1", "Cut the hero")], hasMore: false, nextCursor: null });
   api.listWorkflowStatuses.mockResolvedValue({ statuses: STATUSES });
@@ -159,7 +162,7 @@ describe("what is shown", () => {
     expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
   });
 
-  it("is a page that is not there for someone from outside, such as a client", async () => {
+  it("is a page that is not there when the server refuses it", async () => {
     for (const call of ["getKanbanBoard", "listProjects"] as const) mocks.api[call].mockRejectedValue(new ApiClientError(403, "FORBIDDEN", "raw"));
     view();
     expect(await screen.findByText("This page is not available to you.", {}, { timeout: 3000 })).toBeTruthy();

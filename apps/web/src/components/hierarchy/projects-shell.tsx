@@ -1,14 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { MAX_PAGE_SIZE } from "@repo/shared";
-import { useWorkspaceSession } from "@/components/providers";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { api } from "@/lib/api-client";
 import { crumbHref, HIERARCHY_KEY } from "@/lib/hierarchy";
 import { offers } from "@/lib/perm";
+import { useStudioOnly } from "@/lib/use-studio-only";
 import { HierarchyContext, type Place } from "./hierarchy-context";
 import { ProjectsTree, treeId } from "./projects-tree";
 import { useNodeActions } from "./use-node-actions";
@@ -33,19 +32,7 @@ function crumbsOf(place: Place | null) {
  * person works here, and a client is sent to the portal.
  */
 export function ProjectsShell({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
-  const session = useWorkspaceSession()?.currentWorkspace ?? undefined;
-  const asked = useQuery({
-    queryKey: ["workspace-current", "projects"],
-    queryFn: () => api.getCurrentWorkspace(),
-    enabled: session === undefined,
-  });
-  const workspace = session ?? asked.data;
-  const known = workspace !== undefined || asked.isError;
-  const isStudio = workspace?._perm === undefined || workspace._perm.actions.includes("view_studio");
-  React.useEffect(() => {
-    if (!isStudio) router.replace("/portal");
-  }, [isStudio, router]);
+  const { workspace, isKnown, isStudio } = useStudioOnly();
 
   const [place, showPlace] = React.useState<Place | null>(null);
   const [open, setOpen] = React.useState<ReadonlySet<string>>(new Set());
@@ -67,7 +54,7 @@ export function ProjectsShell({ children }: { children: React.ReactNode }) {
   const clients = useQuery({
     queryKey: [...HIERARCHY_KEY, "level", "clients"],
     queryFn: ({ signal }) => api.listHierarchyClients({ limit: MAX_PAGE_SIZE }, signal),
-    enabled: known && isStudio,
+    enabled: isKnown && isStudio,
   });
   const perm = workspace?._perm;
   const hasTree =
@@ -104,7 +91,7 @@ export function ProjectsShell({ children }: { children: React.ReactNode }) {
             : undefined
         }
       >
-        {known ? children : null}
+        {isKnown ? children : null}
         {dialog}
       </AppStudioFrame>
     </HierarchyContext.Provider>
