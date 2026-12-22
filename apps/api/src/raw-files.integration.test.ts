@@ -3,7 +3,7 @@
  * change does and refuses, who may, and its races in both orders.
  */
 import { randomUUID } from "node:crypto";
-import { and, auditLogs, eq, projectFileMedia, projectMemberAssignments, rawAssignments, tasks, users, workspaceMembers } from "@repo/db/testing";
+import { and, auditLogs, eq, projectFileMedia, projectMemberAssignments, rawAssignments, tasks, users, workspaceMembers, workspaces } from "@repo/db/testing";
 import { createFakeStorage } from "@repo/storage/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { handle, inviteUser, snapshot, stopHarness } from "../test/fixtures.js";
@@ -303,6 +303,47 @@ describe("who may be assigned", () => {
     const unknown = await ask(randomUUID());
     expect(unknown).toMatchObject({ statusCode: 403, body: expect.stringContaining('"FORBIDDEN"') });
     for (const id of [ungranted, granted, another, "project-b"]) expect(await ask(id), id).toEqual(unknown);
+  });
+});
+
+describe("a read-only workspace", () => {
+  it("still shows and hands out raw footage, and changes none of it", async () => {
+    const [box, other] = [await folder(), await folder()];
+    const id = await file(box.id);
+    const setStatus = (status: "active" | "read_only") => handle.db.update(workspaces).set({ status }).where(eq(workspaces.id, "a"));
+    await setStatus("read_only");
+    try {
+      const before = await snapshot("a");
+      for (const url of [at(""), at(`?folderId=${box.id}`), at(`/files/${id}/download`), at(`/files/${id}/playback`)]) {
+        expect((await as("pm", "GET", url)).statusCode, url).toBe(200);
+      }
+      const list = (await as("pm", "GET", at(`?folderId=${box.id}`))).json() as { files: { _perm: { actions: string[] } }[] };
+      expect(list.files.map((row) => [...row._perm.actions].sort())).toEqual([["download", "view"]]);
+      const writes: [string, () => ReturnType<typeof as>][] = [
+        ["create a folder at the root", () => as("pm", "POST", at("/folders"), { name: "New" })],
+        ["create a folder in another", () => as("pm", "POST", at("/folders"), { parentId: box.id, name: "New" })],
+        [
+          "upload",
+          () =>
+            as("pm", "POST", "/uploads", { intent: "project_file", projectId, fileName: "a.mov", size: 1, projectFileKind: "raw" }),
+        ],
+        ["rename a folder", () => as("pm", "PATCH", at(`/folders/${box.id}`), { name: "x", expectedRowVersion: 0 })],
+        ["rename a file", () => rename(id, "x.mov")],
+        ["move a folder", () => as("pm", "POST", at(`/folders/${box.id}/move`), { parentId: other.id, expectedRowVersion: 0 })],
+        ["move a file", () => move([id], null)],
+        ["delete a folder", () => removeFolder(box.id)],
+        ["delete a file", () => remove(id)],
+        ["assign", () => give([{ kind: "file", id }], { add: ["m-editor"] })],
+        ["take off", () => give([{ kind: "folder", id: box.id }], { remove: ["m-editor"] })],
+      ];
+      for (const [name, write] of writes) {
+        const response = await write();
+        expect([response.statusCode, response.json()], name).toMatchObject([403, { reason: "read_only" }]);
+      }
+      expect(await snapshot("a")).toEqual(before);
+    } finally {
+      await setStatus("active");
+    }
   });
 });
 
