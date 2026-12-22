@@ -70,6 +70,20 @@ describe("reads", () => {
     expect(brought.join()).not.toMatch(/name-[de]|Secret/);
   });
 
+  it("the tree is in the order of the lists: by code point, whatever the plane", async () => {
+    // As UTF-16 the emoji (a surrogate pair) would come before the full-width letter.
+    const rename = (name: string, id: string) =>
+      database.handle.db.update(projectContainers).set({ name }).where(eq(projectContainers.id, id));
+    await rename("\u{1F600}", C);
+    await rename("\uFF5A", D);
+    const listed = await queries.children({ rootKey: "k", parentId: B, placed: undefined });
+    const tree = await queries.placedTree(inArray(projects.id, ["seen", "secret"]), eq(projects.id, projects.id));
+    await rename("name-c", C);
+    await rename("name-d", D);
+    expect(listed.map((row) => row.id)).toEqual([D, C]);
+    expect(tree.containers.filter((row) => row.parentId === B).map((row) => row.id)).toEqual([D, C]);
+  });
+
   it("a manager sees every container, empty ones too, with whole counts", async () => {
     expect(await queries.children({ rootKey: "k", parentId: null, placed: undefined })).toMatchObject([
       { id: A, containers: 3, projects: 2 },

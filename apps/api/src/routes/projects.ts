@@ -404,11 +404,14 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           const nextClient = request.body.clientId;
           if (nextClient !== undefined && nextClient !== existing.clientId) {
             await lockRoots(tx, [existing.clientId, nextClient]);
-            const losing = await tx
-              .select({ id: clientProjectAccess.memberId })
-              .from(clientProjectAccess)
-              .where(and(eq(clientProjectAccess.projectId, existing.id), eq(clientProjectAccess.clientId, existing.clientId ?? "")));
-            await lockMemberRows(tx, losing.map((row) => row.id));
+            // A project with no client has no client's users to lose.
+            if (existing.clientId !== null) {
+              const losing = await tx
+                .select({ id: clientProjectAccess.memberId })
+                .from(clientProjectAccess)
+                .where(and(eq(clientProjectAccess.projectId, existing.id), eq(clientProjectAccess.clientId, existing.clientId)));
+              await lockMemberRows(tx, losing.map((row) => row.id));
+            }
           }
           // Lock order (§6.6): the project row, held to commit, before any deliverable. The
           // values below start from this locked row, not the earlier read, so a concurrent

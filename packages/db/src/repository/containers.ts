@@ -184,18 +184,15 @@ export function containerQueries(executor: Pick<Database, "execute">, workspaceI
           SELECT c.id, c.parent_id, c.name FROM ${projectContainers} c JOIN above ON c.id = above.parent_id
            WHERE c.workspace_id = ${workspaceId}
         )
-        SELECT 'container' AS kind, id, parent_id, name, '' AS status, null::timestamptz AS due_at, 0 AS videos FROM above
-        UNION ALL
-        SELECT 'production', id, container_id, name, status, due_at, videos FROM placed`);
-      const byName = <T extends { name: string; id: string }>(a: T, b: T) => {
-        const [x, y] = [a.name.toLowerCase(), b.name.toLowerCase()];
-        return x < y ? -1 : x > y ? 1 : a.id < b.id ? -1 : 1;
-      };
+        SELECT * FROM (
+          SELECT 'container' AS kind, id, parent_id, name, '' AS status, null::timestamptz AS due_at, 0 AS videos FROM above
+          UNION ALL
+          SELECT 'production', id, container_id, name, status, due_at, videos FROM placed
+        ) tree ORDER BY lower(name) COLLATE "C", id`);
       return {
         containers: rows
           .filter((row) => row.kind === "container")
-          .map((row) => ({ id: row.id, parentId: row.parent_id, name: row.name }))
-          .sort(byName),
+          .map((row) => ({ id: row.id, parentId: row.parent_id, name: row.name })),
         projects: rows
           .filter((row) => row.kind === "production")
           .map((row) => ({
@@ -205,8 +202,7 @@ export function containerQueries(executor: Pick<Database, "execute">, workspaceI
             status: row.status,
             dueAt: row.due_at === null ? null : new Date(row.due_at),
             videos: row.videos,
-          }))
-          .sort(byName),
+          })),
       };
     },
 
