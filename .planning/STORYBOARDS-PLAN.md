@@ -1,5 +1,21 @@
 # Storyboards plan, and reviews of things that are not videos
 
+## Reconciliation addendum (21 Dec 2026)
+
+`MASTER-EXECUTION-PLAN.md` now decides order, branches, migration numbers and the lock order; `FOLDERS-V2-AND-HIERARCHY-PLAN.md` decides both trees; `CANVAS-MODE-PLAN.md` the canvas. **Where the text below disagrees with them, they win.** This plan is built in **Phase 4** (RG1, RG2) and **Phase 5** (S1 to S7), next to the canvas: migrations 0027 and 0029. CMT1 is in P2-A.
+
+| Below | Now |
+|---|---|
+| **§4 "the one full lock-order line"** and the PR LO0 | **MASTER §5** holds the line. It contains this one unchanged and adds `clients`, `project_containers`, the raw tables and the canvas tables. LO0 is dropped; P1-A amends ARCHITECTURE §6.6 |
+| "`folders` is placed by FOLDERS-V2-PLAN" | `project_containers` before `projects`; `raw_folders → project_files → raw_assignments` before `share_links` |
+| §2.3 the `comments` check ends with boards | a canvas branch follows in the same migration (MASTER §4) |
+| §7 hub section "Storyboards" | opened from the project header and from the canvas; same routes |
+| §9 separate PRs | commits inside P2-A, P4-A, P5-A and P5-B, in the same order |
+
+**Still valid:** the subject adapter and "no behaviour change" for RG1, board and version schema, audience rules, every race and test, the deploy order for events. Frames can be placed on the canvas; the board stays the place where they are edited and approved.
+
+---
+
 Planning only. Base: `origin/main` at `a76eb1cd7d2711a23c0a327cfedd5b907eab15be`. The plan PR is `docs/plan-pack-1`.
 
 Two kinds of PR, each built from the latest `origin/main` (§9):
@@ -15,7 +31,7 @@ Scope source: `.planning/CLIENT-SCOPE.md` M4 (it arrives in its own docs PR). Th
 
 ### What exists
 
-**No storyboard exists in the code**: no table, route, page or type. `.planning/` has a Stitch mock (`ScriptStoryboard.html`), kept for layout only. What a board would stand on:
+**No storyboard exists in the code**: no table, route, page or type. The early mock-up of this screen was boxed and has been removed; the layout follows DESIGN_SYSTEM §12. What a board would stand on:
 
 | File | What it does | Verdict |
 |---|---|---|

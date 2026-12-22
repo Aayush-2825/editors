@@ -1,5 +1,11 @@
 # FUTURE_CHAT_DOCS.md — Phases 5 & 6 (parked; do not read or build before Gate 1)
 
+## Reconciliation addendum (22 Dec 2026)
+
+`MASTER-EXECUTION-PLAN.md` decides phases, PR grouping, branches, migration numbers and, in its §5, the lock order. **Where the text below disagrees with it, it wins.** ARCHITECTURE and ROADMAP still name this file, so it stays. Chat is built from `CONVERSATIONS-PLAN.md` in **Phase 6**, scripts from `SCRIPTS-V2-PLAN.md` in **Phase 4**; where they differ from this file, they win. Still parked and only here or in those two plans: workspace documents and wiki, server-side link previews (needs SSRF protection), AI features, huddles, scheduled messages.
+
+---
+
 Authoritative sources when these phases start: this file + ARCHITECTURE.md v1.1 + CONTEXT.md decisions #1–#7. The original chat spec (`archive/chat-spec.txt`) is background only; where it conflicts with this file, this file wins.
 
 ## Chat (Phase 5)

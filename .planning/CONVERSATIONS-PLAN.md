@@ -1,5 +1,21 @@
 # Conversations plan: mentions, then chat
 
+## Reconciliation addendum (21 Dec 2026)
+
+`MASTER-EXECUTION-PLAN.md` now decides order, branches, migration numbers and the lock order; `FOLDERS-V2-AND-HIERARCHY-PLAN.md` decides both trees; `CANVAS-MODE-PLAN.md` the canvas. **Where the text below disagrees with them, they win.** Part A is built in **P4-B** (migration 0028), part B in **Phase 6** (0030). CV0 shipped as #75.
+
+| Below | Now |
+|---|---|
+| §7B "`/chat` and the Hub's Chat section" | `/chat` and the **right-side drawer** of a Production Project, over `Normal` and `Canvas`. The socket opens with the drawer |
+| Part A "after Gate 1" as its own chunk | with the scripts screens, so mentions work on scripts from the first day |
+| §4B pointer to STORYBOARDS §4 | MASTER §5; `channels` and `messages` stay outside the order |
+| §5B `POST /references/resolve` | the same route, built in P4-A |
+| §9 PR split | commits of P4-B, P6-A and P6-B |
+
+**Still valid:** who may be mentioned, one refusal for unknown and invisible people, the bridge, the message log, references checked twice, all of §3B, and Client Chat as its own surface. The drawer is for staff only: clients and guests never mount the staff chat provider or its socket.
+
+---
+
 Planning only. Base: `origin/main` at `a76eb1cd7d2711a23c0a327cfedd5b907eab15be`. The plan PR is `docs/plan-pack-1`.
 
 Two parts, months apart:

@@ -1,5 +1,20 @@
 # B6 plan: Send to client, guest review, share registry, Deliver
 
+## Reconciliation addendum (22 Dec 2026)
+
+`MASTER-EXECUTION-PLAN.md` decides phases, PR grouping, branches, migration numbers and, in its §5, the lock order. **Where the text below disagrees with it, it wins.**
+
+| Below | Now |
+|---|---|
+| §9, separate PRs | **B6a** is in **C0** (slot `0022`), with B7d and SV1b, its own PR; B6b, B6c, B6e, B6f, B6h are commits of **P2-A** (slot `0024`); B6d, B6e web and B6g of **P2-B** |
+| §6.6 insertion "written once in STORYBOARDS-PLAN" | the one line is MASTER §5. The PR LO0 is dropped |
+| `FOLDERS-V2-PLAN.md` | `FOLDERS-V2-AND-HIERARCHY-PLAN.md`. No share scope covers a container or a raw folder |
+| portal look, share dialog | DESIGN_SYSTEM §12; clients see folders from `GET /portal/hierarchy` |
+
+**Still valid:** schema of §2, leak rules of §3, routes of §5, races and tests of §8.
+
+---
+
 Planning only. Base: `origin/main` at `a76eb1cd7d2711a23c0a327cfedd5b907eab15be`. The plan PR is `docs/plan-pack-1`.
 
 B6 ships as separate PRs, each built from the latest `origin/main` (§9):
@@ -142,7 +157,9 @@ B6 adds one insertion to ARCHITECTURE §6.6, between assignments and deliverable
 | change audience | `versions` FOR SHARE → the `comments` row and its replies, ascending id |
 | list, copy link | none |
 
-**Cascade.** Deleting a deliverable or project cascades into `share_links`, which is the wrong direction for this order. Both commands therefore lock the affected link rows first. This is one line in each and has its own race test.
+**Cascade.** Deleting a deliverable or project cascades into `share_links`, so both commands lock the affected link rows themselves, each with its own race test. The two go forward in the one line (MASTER §5; the numbers are positions in it):
+- **project deletion:** `workspace_members → projects` FOR UPDATE `→ share_links` FOR UPDATE `→ deliverables → tasks` (`projects` 7 → `share_links` 13, then on).
+- **deliverable deletion:** `share_links → deliverables` (13 → 19).
 
 ### Race tests
 

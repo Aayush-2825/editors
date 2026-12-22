@@ -1,5 +1,22 @@
 # Codec Studio — Client Scope and Delivery Plan
 
+## Reconciliation addendum (21 Dec 2026)
+
+`MASTER-EXECUTION-PLAN.md` now decides order, branches, migration numbers and the lock order; `FOLDERS-V2-AND-HIERARCHY-PLAN.md` decides both trees; `CANVAS-MODE-PLAN.md` the canvas. **Where the text below disagrees with them, they win.** The client's decisions of 21 December supersede these parts:
+
+| Below | Now |
+|---|---|
+| §2 M2 and §8 "No tabs", the left panel with eight sections | A Production Project has **exactly two tabs, `Normal` and `Canvas`**. `Normal` is one page: Edited, Raw, Script. The left panel is the tree of clients, folders and projects |
+| §2 M2 "Nested folders" as one thing | **Two trees**: folders above projects, and raw footage folders inside a project with people assigned to files or folders |
+| §2 M4 "Infinite whiteboard canvas: Post" | **L-Must**, Phase 5, before Gate 2 |
+| §2 M6 Chat as a hub section | a right-side drawer in the project, plus `/chat` |
+| §6 and §7 chunks C1 to C14, §5 unit counts | seven phases with fifteen PRs, after C0 (B6a, B7d, SV1b) |
+| §4 "unboxed layout" | sharpened into DESIGN_SYSTEM §12 |
+
+**Still valid:** the tiers of every other row, §3 deferred items and their lines, §4 non-negotiables, §9 unanswered questions, §10 decisions 2 to 4. In §10.1, scripts and storyboards still come before channels.
+
+---
+
 Version 1, 20 Dec 2026. Sources: PRD "Agency Workspace for Video Editing Teams" (24 Nov 2026), the client's positioning (replace Frame.io, Discord/Slack, Notion, Drive and storyboard tools), and `main` at `a76eb1c` (#71 merged). Status words: **Done** (merged), **In flight** (open PR or plan), **Partial** (legacy code exists, needs rework), **New** (nothing in the repo).
 
 Tiers: **L-Must** = needed to launch. **L-Should** = launch if time allows, never at the cost of a Must. **Post** = after launch, with a sales line (section 3).

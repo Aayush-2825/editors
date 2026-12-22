@@ -1,5 +1,24 @@
 # B7 plan: Billing console, storage meter, settings shell
 
+## Reconciliation addendum (22 Dec 2026)
+
+`MASTER-EXECUTION-PLAN.md` decides phases, PR grouping, branches, migration numbers and, in its §5, the lock order. **Where the text below disagrees with it, it wins.**
+
+| Below | Now |
+|---|---|
+| **B7d**, one storage number | **C0**, ahead of Phase 1, its own PR, no migration: P1 adds raw footage uploads, so the total must include project files from the first demo. **P3-A1** only verifies it |
+| **B7a** | **shipped** in PR #76 (`ebaa8ca`): §5.2, §5.3 and item 11 of §1 describe what it fixed |
+| B7b, B7f (server) | commits of **P3-A1** (slot `0025`, invoice fields), with #76's deferred items and the lock mode of `commands/workspaces.ts` |
+| B7c, B7e, B7f (web) | **P3-B** |
+| "Lands before HUB3a" | still true: soft delete is in **P3-A2**, after both |
+| §5.4 previews | raw footage previews (P1-A) join the preview column: shown, never billed |
+| §5.4 deleted items | a soft-deleted item counts until purged; P3-A2 adds its own line and the test |
+| automatic billing | planned in a separate file written during P3, built in P7-A |
+
+**Still valid:** money states, console commands, the sum of §5.4, alerts of §5.5, locks, races, tests.
+
+---
+
 Planning only. Base: `origin/main` at `a76eb1cd7d2711a23c0a327cfedd5b907eab15be`. The plan PR is `docs/plan-pack-1`.
 
 B7 ships as separate PRs, each built from the latest `origin/main` (§9):
@@ -120,7 +139,7 @@ The matrix gains no action; it gains rows for `view_billing` fields on the workl
 | `confirmPayment`, `failPayment`, record payment | `workspaces` FOR NO KEY UPDATE (today) → the invoice |
 | void, extend grace | the same |
 | void stale storage invoices (job) | the same, one workspace per transaction |
-| create invoice for storage | `workspaces` FOR NO KEY UPDATE (today `FOR UPDATE`) |
+| create invoice for storage | `workspaces` FOR NO KEY UPDATE |
 | set plan, status, setup fee | `workspaces` through `updateVersioned` |
 | snapshot | none; upsert on the unique key |
 
