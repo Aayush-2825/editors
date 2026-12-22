@@ -134,7 +134,10 @@ function clientContentVisibility(target: Target): Decision {
 }
 
 /** Is a deliverable inside a share link's scope (deliverable, folder or project)? */
-export function inLinkScope(link: ShareLinkFacts, deliverable: DeliverableFacts): boolean {
+export function inLinkScope(
+  link: Pick<ShareLinkFacts, "scopeType" | "deliverableId" | "projectId" | "folderName">,
+  deliverable: Pick<DeliverableFacts, "id" | "projectId" | "folderName">,
+): boolean {
   switch (link.scopeType) {
     case "deliverable":
       return link.deliverableId === deliverable.id;

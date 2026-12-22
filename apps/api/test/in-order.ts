@@ -21,6 +21,7 @@ export async function inOrder<A, B>(
     table:
       | "clients"
       | "deliverables"
+      | "guest_identities"
       | "guest_sessions"
       | "projects"
       | "workspace_members"

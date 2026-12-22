@@ -9,11 +9,11 @@ import {
   and, auditLogs, createRepository, deliverables, editorCompensationProfiles, editorLedgerEntries, emailDeliveries, eq, guestIdentities, guestSessions, outboxEvents, reviewRequestReviewers, shareLinks, versions, workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { guestCodes, handle } from "../test/fixtures.js";
+import { guestCodes, guestMail, handle } from "../test/fixtures.js";
 import { Browser, makeLink } from "../test/guest-browser.js";
 import { inOrder } from "../test/in-order.js";
-import { as, decisionsOf, ids, open, requestRow, startReviewsHarness, stopHarness, versionRow, world } from "../test/reviews-harness.js";
-import { deleteDeliverable } from "./commands/deliverables.js";
+import { as, decisionsOf, deliverableRow, ids, open, requestRow, startReviewsHarness, stopHarness, versionRow, world } from "../test/reviews-harness.js";
+import { deleteDeliverable, deleteVersion } from "./commands/deliverables.js";
 
 beforeAll(startReviewsHarness, 90_000);
 afterAll(stopHarness);
@@ -150,16 +150,60 @@ describe("asking for a code", () => {
     expect(guestCodes).toHaveLength(11);
   });
 
-  it("lets the guest ask again at once when the mail could not be handed over", async () => {
-    const { link, browser } = await seated();
-    vi.spyOn(guestCodes, "push").mockImplementationOnce(() => {
-      throw new Error("queue down");
-    });
-    expect(codeOf(await ask(browser, link.token))).toEqual([503, "MAIL_UNAVAILABLE"]);
-    const [delivery] = await handle.db.select().from(emailDeliveries).where(eq(emailDeliveries.shareLinkId, link.id));
-    expect(delivery).toMatchObject({ status: "failed" });
-    expect((await ask(browser, link.token)).statusCode).toBe(202);
+  it("counts them exactly when two sessions of one address ask at once", async () => {
+    const w = await requested();
+    const link = await linkTo(w);
+    const enter = async () => {
+      const browser = new Browser();
+      await browser.enter(link.token, GINA);
+      return browser;
+    };
+    for (let n = 0; n < 9; n++) expect((await ask(await enter(), link.token)).statusCode).toBe(202);
+    const [one, two] = [await enter(), await enter()];
+    const [identity] = await handle.db.select().from(guestIdentities).where(eq(guestIdentities.shareLinkId, link.id));
+    const both = await inOrder({ table: "guest_identities", id: identity!.id }, () => ask(one, link.token), () => ask(two, link.token));
+    expect(both.map(codeOf)).toEqual([[202, undefined], [429, "CODE_RATE_LIMITED"]]);
+    expect(guestCodes).toHaveLength(10);
   });
+
+  it("says when the next one may be sent, and does not call an hour a minute", async () => {
+    const { link, browser } = await seated();
+    await ask(browser, link.token);
+    const [first] = await handle.db.select().from(emailDeliveries).where(eq(emailDeliveries.shareLinkId, link.id));
+    await handle.db.update(emailDeliveries).set({ createdAt: ago(3000) }).where(eq(emailDeliveries.id, first!.id));
+    await handle.db.insert(emailDeliveries).values(
+      Array.from({ length: 9 }, () => ({ ...first!, id: randomUUID(), createdAt: ago(100) })),
+    );
+    await setSession(link.id, { otpLastSentAt: ago(61) });
+    const refused = await ask(browser, link.token);
+    expect(refused.json()).toMatchObject({ code: "CODE_RATE_LIMITED", message: "Too many codes were sent. Try again later." });
+    // The oldest of the ten leaves the hour in ten minutes.
+    expect(Math.abs(Number(refused.headers["retry-after"]) - 600)).toBeLessThan(30);
+  });
+
+  it("counts nothing when the mail could not be handed over, however often, and keeps what was counted", async () => {
+    const { link, browser } = await seated();
+    await ask(browser, link.token);
+    const sentAt = ago(61);
+    await setSession(link.id, { otpLastSentAt: sentAt, otpSends: 4 });
+    const down = vi.spyOn(guestMail, "send").mockRejectedValue(new Error("queue down"));
+    for (let n = 0; n < 6; n++) expect(codeOf(await ask(browser, link.token))).toEqual([503, "MAIL_UNAVAILABLE"]);
+    down.mockRestore();
+    expect(await sessionOf(link.id)).toMatchObject({ otpHash: null, otpSends: 4, otpLastSentAt: sentAt });
+    expect(await handle.db.select().from(emailDeliveries).where(eq(emailDeliveries.shareLinkId, link.id))).toHaveLength(1);
+
+    expect((await ask(browser, link.token)).statusCode).toBe(202);
+    await setSession(link.id, { otpLastSentAt: ago(61) });
+    expect(codeOf(await ask(browser, link.token))).toEqual([429, "CODE_RATE_LIMITED"]);
+  });
+
+  it("does not wait for ever for a queue that does not answer", async () => {
+    const { link, browser } = await seated();
+    const hangs = vi.spyOn(guestMail, "send").mockReturnValue(new Promise(() => undefined));
+    expect(codeOf(await ask(browser, link.token))).toEqual([503, "MAIL_UNAVAILABLE"]);
+    hangs.mockRestore();
+    expect((await ask(browser, link.token)).statusCode).toBe(202);
+  }, 20_000);
 });
 
 describe("entering the code", () => {
@@ -463,6 +507,32 @@ describe("races", () => {
     expect(decided.statusCode, decided.body).toBe(201);
     expect(done).toMatchObject({ reason: "state" });
     expect((await versionRow(s.versionId)).reviewStatus).toBe("approved");
+  });
+
+  it.each(FIRST)("a decision and a delete of the only version, %s first: nothing deadlocks", async (_who, guestFirst) => {
+    const repo = createRepository(handle.db).systemScope("a", "test");
+    const { decided, done } = await against(guestFirst, async (s) => {
+      const [version, deliverable] = [await versionRow(s.versionId), await deliverableRow(s.deliverableId)];
+      return deleteVersion(repo, { version, deliverable, assertLast: () => undefined, audit: { actorUserId: null } }).catch((error: unknown) => error);
+    });
+    expect(decided.statusCode, decided.body).toBe(201);
+    expect(done).toMatchObject({ reason: "state" });
+  });
+
+  it.each(FIRST)("a decision through a folder's link and a move out of that folder, %s first", async (_who, guestFirst) => {
+    const w = await requested();
+    const folderName = `Folder ${w.deliverableId}`;
+    await handle.db.update(deliverables).set({ folderName }).where(eq(deliverables.id, w.deliverableId));
+    const link = await linkTo(w, { scopeType: "folder", deliverableId: null, projectId: "project-a", folderName });
+    const browser = new Browser();
+    await browser.enter(link.token, GINA);
+    await setSession(link.id, { verifiedAt: new Date() });
+    const guest = () => decide(browser, link.token, w.requestId);
+    const move = () => handle.db.update(deliverables).set({ folderName: null }).where(eq(deliverables.id, w.deliverableId)).execute();
+    const held = { table: "deliverables", id: w.deliverableId } as const;
+    const decided = guestFirst ? (await inOrder(held, guest, move))[0] : (await inOrder(held, move, guest))[1];
+    expect(decided.statusCode, decided.body).toBe(guestFirst ? 201 : 404);
+    expect(await decisionsOf(w.requestId)).toHaveLength(guestFirst ? 1 : 0);
   });
 
   it.each(FIRST)("a paid approval and a delete of the project, %s first: nothing deadlocks", async (_who, guestFirst) => {

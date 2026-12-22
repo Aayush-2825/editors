@@ -16,6 +16,7 @@ import { shareLinkMachine, type Actor, type ShareLinkStatus } from "@repo/domain
 import type { WorkspaceStatus } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import { shareScopeWire } from "../lib/media-wire.js";
+import { lockProjectsOf } from "./project-locks.js";
 import { assertFresh, assertWritableFor, versioned, type AuditSource } from "./support.js";
 
 type ShareLinkRow = typeof shareLinksTable.$inferSelect;
@@ -68,6 +69,9 @@ export interface RevokeShareLinkInput {
 }
 
 const notFound = () => new ApiHttpError(404, "SHARE_LINK_NOT_FOUND", "Share link not found.");
+
+/** What the link was to show was deleted since the caller was let in. */
+const scopeGone = () => new ApiHttpError(404, "NOT_FOUND", "What you wanted to share was not found.");
 
 /**
  * The links a delete takes with it, locked before the work they show: a guest's
@@ -165,10 +169,16 @@ export interface CreateShareLinkInput {
 /**
  * `shareLinks.create`: the link and its audit row commit together (Invariant 9).
  * No `Idempotency-Key`: a replayed 201 would have to store the raw token, and
- * only its hash is kept at rest.
+ * only its hash is kept at rest. Locks: the project, then the video, FOR KEY SHARE.
  */
 export async function create(repo: ScopedRepository, input: CreateShareLinkInput): Promise<ShareLinkRow> {
   return repo.transaction(async (tx) => {
+    const { projectId, deliverableId } = input.values;
+    if (projectId && (await lockProjectsOf(tx, { projectId })).length === 0) throw scopeGone();
+    if (deliverableId) {
+      const [video] = await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.id, deliverableId)).for("key share");
+      if (!video) throw scopeGone();
+    }
     const [created] = await tx.insert(shareLinksTable).values(input.values).returning();
     await tx.insert(auditLogs).values({
       id: generateId(),

@@ -91,6 +91,8 @@ export let app: FastifyInstance;
 export let cookie = "";
 /** The codes mailed to guests, which are nowhere else. */
 export const guestCodes: GuestCodeMail[] = [];
+/** What hands them over; a test may break it. */
+export const guestMail = { send: async (mail: GuestCodeMail): Promise<void> => void guestCodes.push(mail) };
 /** What the served auth has sent (verification links and the rest). */
 export let mailbox = createMailbox();
 
@@ -414,7 +416,7 @@ export async function startHarnessWith(
     auth,
     domainConfig,
     sendEmail: async () => undefined,
-    sendGuestCode: async (mail) => void guestCodes.push(mail),
+    sendGuestCode: (mail) => guestMail.send(mail),
     rateLimitMax: 1000,
     billingWebhookSecret: WEBHOOK_SECRET,
     allowPublicSignUp: false,

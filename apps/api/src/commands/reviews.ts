@@ -6,7 +6,7 @@
  * runs the `@repo/domain` machines, writes through `updateVersioned` and
  * audits, all in one transaction. The shared engine lives in `@repo/commands`.
  */
-import { cachedGrants, deny, domainActorFor, loadActor, loadSeatCandidates, seatEligible, type Actor, type GuestActor } from "@repo/authz";
+import { cachedGrants, deny, domainActorFor, inLinkScope, loadActor, loadSeatCandidates, seatEligible, type Actor, type GuestActor } from "@repo/authz";
 import {
   appendEvent,
   closeRequestUndecided,
@@ -60,6 +60,7 @@ import { ApiHttpError } from "../lib/errors.js";
 import { guestSessionRequired } from "../lib/guest-cookie.js";
 import { AuthzDeniedError } from "../middleware/authz.js";
 import { lockGuestSession } from "./guests.js";
+import { lockProjectsOf } from "./project-locks.js";
 import { assertFresh, assertWritableFor, type AuditSource } from "./support.js";
 
 type Complete = (tx: ScopedRepository, body: object) => Promise<void>;
@@ -498,14 +499,15 @@ export interface DecideInput {
 /**
  * What let a guest in may have ended since: the link revoked, expired or no longer
  * allowed to approve, the session ended. Held FOR SHARE until the decision commits,
- * ahead of the review chain (B6-PLAN §4). Returns the name typed in the session.
+ * ahead of the review chain (B6-PLAN §4). Returns the link, whose scope is checked once
+ * the video is locked, and the name typed in the session.
  */
-async function assertGuestMayDecide(tx: ScopedRepository, actor: GuestActor, sessionId = ""): Promise<string> {
+async function assertGuestMayDecide(tx: ScopedRepository, actor: GuestActor, sessionId = "") {
   const { link, session } = await lockGuestSession(tx, { shareLinkId: actor.shareLinkId, sessionId }, "share");
   if (session.guestIdentityId !== actor.guestId) throw guestSessionRequired();
   if (link.mode !== "review" || !link.canApprove) throw new AuthzDeniedError(deny("link_permission"));
   if (session.verifiedAt === null) throw new AuthzDeniedError(deny("email_unverified"));
-  return session.displayName;
+  return { link, name: session.displayName };
 }
 
 /** `reviews.decide` (§4.2): records the decision, then the rule decides whether the request closes. */
@@ -521,26 +523,13 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
 
   return translated("Review request", () =>
     repo.transaction(async (tx) => {
-      // An approval may write an earning, which names the project: a delete of the project
-      // holds that row and waits for the links and the work, so it is taken first here too.
-      await tx
-        .select({ id: projects.id })
-        .from(projects)
-        .where(
-          inArray(
-            projects.id,
-            tx
-              .select({ id: deliverables.projectId })
-              .from(reviewRequests)
-              .innerJoin(deliverables, eq(deliverables.id, reviewRequests.deliverableId))
-              .where(eq(reviewRequests.id, input.requestId)),
-          ),
-        )
-        .for("key share");
-      const guestName = actor.kind === "guest" ? await assertGuestMayDecide(tx, actor, input.guestSessionId) : null;
+      await lockProjectsOf(tx, { requestId: input.requestId });
+      const guest = actor.kind === "guest" ? await assertGuestMayDecide(tx, actor, input.guestSessionId) : null;
       const chain = await lockReviewChain(tx, { requestId: input.requestId });
       const { request, version, deliverable } = chain;
       if (!request) throw notFound("Review request");
+      // The video may have left the link's folder since the request was let in.
+      if (guest && !inLinkScope(guest.link, deliverable)) throw new AuthzDeniedError(deny("visibility"));
       // Read-only workspaces refuse this earlier, in `authorize`; this is the backstop.
       assertWritableFor(null, null, input.workspaceStatus);
 
@@ -571,6 +560,8 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
               eq(comments.versionId, version.id),
               isNull(comments.deletedAt),
               isNull(comments.resolvedAt),
+              // By address, not by session: a comment does not keep its session. Whoever else
+              // typed the address can only spare the reviewer from giving a reason.
               actor.kind === "guest"
                 ? eq(comments.guestIdentityId, actor.guestId)
                 : eq(comments.authorUserId, actor.userId),
@@ -597,7 +588,7 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
           reason,
           decidedByKind: decidedBy.kind,
           decidedById: decidedBy.id,
-          guestName,
+          guestName: guest?.name ?? null,
         })
         .onConflictDoNothing()
         .returning();
@@ -897,6 +888,7 @@ export async function reconcile(
   const first = await heldBy();
   const deliverableIds = [...new Set(first.map((row) => row.deliverableId))].sort();
   if (deliverableIds.length === 0) return;
+  await lockProjectsOf(tx, { deliverableIds });
   await tx
     .select({ id: deliverables.id })
     .from(deliverables)
