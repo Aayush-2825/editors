@@ -78,6 +78,10 @@ export type UploadSessionStatus = (typeof UPLOAD_SESSION_STATUSES)[number];
 export const PROJECT_FILE_KINDS = ["raw", "reference", "music", "doc", "other"] as const;
 export type ProjectFileKind = (typeof PROJECT_FILE_KINDS)[number];
 
+/** The poster and 720p preview of a project file (`project_file_media.status`). */
+export const PROJECT_FILE_MEDIA_STATUSES = ["pending", "processing", "ready", "failed", "unsupported"] as const;
+export type ProjectFileMediaStatus = (typeof PROJECT_FILE_MEDIA_STATUSES)[number];
+
 export const IDEMPOTENCY_KEY_STATUSES = ["in_progress", "completed"] as const;
 export type IdempotencyKeyStatus = (typeof IDEMPOTENCY_KEY_STATUSES)[number];
 

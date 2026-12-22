@@ -12,6 +12,7 @@ import {
   PAYOUT_REQUEST_STATUSES,
   PROCESSING_STATUSES,
   PROJECT_FILE_KINDS,
+  PROJECT_FILE_MEDIA_STATUSES,
   REVIEW_DECISION_VALUES,
   REVIEW_REQUEST_STATES,
   REVIEW_REQUEST_STATUS_BEFORE,
@@ -34,6 +35,7 @@ import {
   type IdempotencyKeyStatus,
   type ProcessingStatus,
   type ProjectFileKind,
+  type ProjectFileMediaStatus,
   type ReviewDecisionValue,
   type ReviewerState,
   type ReviewRequestState,
@@ -90,6 +92,7 @@ import {
   jsonb,
   pgTable,
   primaryKey,
+  smallint,
   text,
   timestamp,
   unique,
@@ -104,6 +107,17 @@ import {
 const versionColumns = () => ({
   rowVersion: integer("row_version").notNull().default(0),
   eventSeq: integer("event_seq").notNull().default(0),
+});
+
+/**
+ * Soft delete of a row in a tree: it hangs nowhere until it is restored or
+ * purged, and `deleted_from_id` remembers its parent. No key: that may be gone.
+ */
+const treeDeletionColumns = () => ({
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  deletedById: text("deleted_by_id").references(() => users.id, { onDelete: "set null" }),
+  purgeAfter: timestamp("purge_after", { withTimezone: true }),
+  deletedFromId: text("deleted_from_id"),
 });
 
 /** `column IN (...)` over a shared status list, so the database and the domain agree. */
@@ -456,6 +470,60 @@ export const consentRecords = pgTable(
   ],
 );
 
+/**
+ * Tree A: folders between a client and its projects (FOLDERS-V2 §2.2). They
+ * hold no content and grant nothing. The parent key pairs `parent_depth` with
+ * the parent's `depth`, so a child is exactly one level lower, under the same
+ * client: the database refuses a loop. The keys are checked at the end of a
+ * statement, so a move must shift the whole subtree in one `UPDATE`.
+ */
+export const projectContainers = pgTable(
+  "project_containers",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    /** Null is the staff-only "No client" root. */
+    clientId: text("client_id"),
+    rootKey: text("root_key").notNull().generatedAlwaysAs(sql`coalesce(client_id, 'none')`),
+    parentId: text("parent_id"),
+    depth: smallint("depth").notNull(),
+    parentDepth: smallint("parent_depth").notNull().generatedAlwaysAs(sql`depth - 1`),
+    name: text("name").notNull(),
+    createdById: text("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    ...treeDeletionColumns(),
+    ...versionColumns(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uuidCheck("project_containers_id_uuid_check", table.id),
+    check("project_containers_depth_check", sql`${table.depth} BETWEEN 1 AND 5`),
+    check("project_containers_top_check", sql`(${table.parentId} IS NULL) = (${table.depth} = 1)`),
+    check("project_containers_name_check", sql`char_length(btrim(${table.name})) BETWEEN 1 AND 140`),
+    check("project_containers_deleted_check", sql`(${table.deletedAt} IS NULL) = (${table.purgeAfter} IS NULL)`),
+    unique("project_containers_ws_root_id_key").on(table.workspaceId, table.rootKey, table.id),
+    unique("project_containers_ws_root_id_depth_key").on(table.workspaceId, table.rootKey, table.id, table.depth),
+    foreignKey({
+      name: "project_containers_ws_client_fk",
+      columns: [table.workspaceId, table.clientId],
+      foreignColumns: [clients.workspaceId, clients.id],
+    }),
+    foreignKey({
+      name: "project_containers_parent_fk",
+      columns: [table.workspaceId, table.rootKey, table.parentId, table.parentDepth],
+      foreignColumns: [table.workspaceId, table.rootKey, table.id, table.depth],
+    }),
+    uniqueIndex("project_containers_live_name_uidx")
+      .on(table.workspaceId, table.rootKey, sql`coalesce(${table.parentId}, '')`, sql`lower(${table.name})`)
+      .where(sql`${table.deletedAt} IS NULL`),
+    index("project_containers_live_parent_idx")
+      .on(table.workspaceId, table.rootKey, table.parentId)
+      .where(sql`${table.deletedAt} IS NULL`),
+  ],
+);
+
 export const projects = pgTable(
   "projects",
   {
@@ -464,6 +532,9 @@ export const projects = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
     clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+    /** Where it is filed; null is directly under the client. */
+    containerId: text("container_id"),
+    rootKey: text("root_key").notNull().generatedAlwaysAs(sql`coalesce(client_id, 'none')`),
     name: text("name").notNull(),
     description: text("description"),
     status: text("status").$type<ProjectStatus>().notNull().default("active"),
@@ -478,7 +549,14 @@ export const projects = pgTable(
     index("projects_workspace_updated_idx").on(table.workspaceId, table.updatedAt),
     index("projects_workspace_client_idx").on(table.workspaceId, table.clientId),
     index("projects_workspace_status_idx").on(table.workspaceId, table.status),
+    index("projects_workspace_container_updated_idx").on(table.workspaceId, table.containerId, table.updatedAt),
     unique("projects_ws_id_key").on(table.workspaceId, table.id),
+    // A project sits only in a container of its own client.
+    foreignKey({
+      name: "projects_container_fk",
+      columns: [table.workspaceId, table.rootKey, table.containerId],
+      foreignColumns: [projectContainers.workspaceId, projectContainers.rootKey, projectContainers.id],
+    }),
     // projects_ws_client_fk: ON DELETE SET NULL (client_id), raw SQL in 0008.
   ],
 );
@@ -2057,6 +2135,54 @@ export const guestSessions = pgTable(
   ],
 );
 
+/**
+ * Tree B: folders of raw footage inside one project (FOLDERS-V2 §7.1), built
+ * like `project_containers` with the project as the root.
+ */
+export const rawFolders = pgTable(
+  "raw_folders",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: text("project_id").notNull(),
+    parentId: text("parent_id"),
+    depth: smallint("depth").notNull(),
+    parentDepth: smallint("parent_depth").notNull().generatedAlwaysAs(sql`depth - 1`),
+    name: text("name").notNull(),
+    createdById: text("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    ...treeDeletionColumns(),
+    /** Shared by everything that one delete took, so that restore brings back all of it. */
+    deletionId: text("deletion_id"),
+    ...versionColumns(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uuidCheck("raw_folders_id_uuid_check", table.id),
+    check("raw_folders_depth_check", sql`${table.depth} BETWEEN 1 AND 8`),
+    check("raw_folders_top_check", sql`(${table.parentId} IS NULL) = (${table.depth} = 1)`),
+    check("raw_folders_name_check", sql`char_length(btrim(${table.name})) BETWEEN 1 AND 120`),
+    check("raw_folders_deleted_check", sql`(${table.deletedAt} IS NULL) = (${table.purgeAfter} IS NULL)`),
+    unique("raw_folders_ws_project_id_key").on(table.workspaceId, table.projectId, table.id),
+    unique("raw_folders_ws_project_id_depth_key").on(table.workspaceId, table.projectId, table.id, table.depth),
+    foreignKey({
+      name: "raw_folders_ws_project_fk",
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "raw_folders_parent_fk",
+      columns: [table.workspaceId, table.projectId, table.parentId, table.parentDepth],
+      foreignColumns: [table.workspaceId, table.projectId, table.id, table.depth],
+    }),
+    uniqueIndex("raw_folders_live_name_uidx")
+      .on(table.workspaceId, table.projectId, sql`coalesce(${table.parentId}, '')`, sql`lower(${table.name})`)
+      .where(sql`${table.deletedAt} IS NULL`),
+  ],
+);
+
 /** Non-reviewable files (raw footage, references, music, docs) beside deliverables. */
 export const projectFiles = pgTable(
   "project_files",
@@ -2068,6 +2194,8 @@ export const projectFiles = pgTable(
     projectId: text("project_id").notNull(),
     /** Composite FK ON DELETE SET NULL (task_id), raw SQL. */
     taskId: text("task_id"),
+    /** Null is the raw root of the project. */
+    rawFolderId: text("raw_folder_id"),
     name: text("name").notNull(),
     kind: text("kind").$type<ProjectFileKind>().notNull(),
     mimeType: text("mime_type").notNull(),
@@ -2076,13 +2204,22 @@ export const projectFiles = pgTable(
     uploadedBy: text("uploaded_by")
       .notNull()
       .references(() => users.id),
-    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    ...treeDeletionColumns(),
+    deletionId: text("deletion_id"),
+    ...versionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     uuidCheck("project_files_id_uuid_check", table.id),
     unique("project_files_ws_id_key").on(table.workspaceId, table.id),
+    unique("project_files_ws_project_id_key").on(table.workspaceId, table.projectId, table.id),
+    foreignKey({
+      name: "project_files_ws_raw_folder_fk",
+      columns: [table.workspaceId, table.projectId, table.rawFolderId],
+      foreignColumns: [rawFolders.workspaceId, rawFolders.projectId, rawFolders.id],
+    }),
+    check("project_files_deleted_check", sql`(${table.deletedAt} IS NULL) = (${table.purgeAfter} IS NULL)`),
     foreignKey({
       name: "project_files_ws_project_fk",
       columns: [table.workspaceId, table.projectId],
@@ -2090,6 +2227,88 @@ export const projectFiles = pgTable(
     }).onDelete("cascade"),
     check("project_files_kind_check", sql`${table.kind} IN (${oneOf(PROJECT_FILE_KINDS)})`),
     index("project_files_ws_project_idx").on(table.workspaceId, table.projectId, table.createdAt),
+    index("project_files_live_folder_idx")
+      .on(table.workspaceId, table.projectId, table.rawFolderId, table.createdAt)
+      .where(sql`${table.deletedAt} IS NULL`),
+  ],
+);
+
+/**
+ * Who a raw folder or file belongs to (FOLDERS-V2 §7.3): exactly one of the two
+ * targets, in the row's own project. Not access to a project: the person must
+ * already have that.
+ */
+export const rawAssignments = pgTable(
+  "raw_assignments",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: text("project_id").notNull(),
+    rawFolderId: text("raw_folder_id"),
+    projectFileId: text("project_file_id"),
+    memberId: text("member_id").notNull(),
+    assignedById: text("assigned_by_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uuidCheck("raw_assignments_id_uuid_check", table.id),
+    check("raw_assignments_target_check", sql`num_nonnulls(${table.rawFolderId}, ${table.projectFileId}) = 1`),
+    foreignKey({
+      name: "raw_assignments_ws_folder_fk",
+      columns: [table.workspaceId, table.projectId, table.rawFolderId],
+      foreignColumns: [rawFolders.workspaceId, rawFolders.projectId, rawFolders.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "raw_assignments_ws_file_fk",
+      columns: [table.workspaceId, table.projectId, table.projectFileId],
+      foreignColumns: [projectFiles.workspaceId, projectFiles.projectId, projectFiles.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "raw_assignments_ws_member_fk",
+      columns: [table.workspaceId, table.memberId],
+      foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.id],
+    }).onDelete("cascade"),
+    uniqueIndex("raw_assignments_folder_member_uidx")
+      .on(table.workspaceId, table.rawFolderId, table.memberId)
+      .where(sql`${table.rawFolderId} IS NOT NULL`),
+    uniqueIndex("raw_assignments_file_member_uidx")
+      .on(table.workspaceId, table.projectFileId, table.memberId)
+      .where(sql`${table.projectFileId} IS NOT NULL`),
+    index("raw_assignments_member_idx").on(table.workspaceId, table.projectId, table.memberId),
+  ],
+);
+
+/**
+ * The poster and light 720p copy of a project file (FOLDERS-V2 §7.4), made by
+ * the worker under a lease. Its bytes are shown, never billed.
+ */
+export const projectFileMedia = pgTable(
+  "project_file_media",
+  {
+    projectFileId: text("project_file_id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    status: text("status").$type<ProjectFileMediaStatus>().notNull().default("pending"),
+    posterKey: text("poster_key"),
+    proxyKey: text("proxy_key"),
+    width: integer("width"),
+    height: integer("height"),
+    durationMs: integer("duration_ms"),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull().default(0),
+    attempts: integer("attempts").notNull().default(0),
+    claimedUntil: timestamp("claimed_until", { withTimezone: true }),
+    error: text("error"),
+  },
+  (table) => [
+    foreignKey({
+      name: "project_file_media_ws_file_fk",
+      columns: [table.workspaceId, table.projectFileId],
+      foreignColumns: [projectFiles.workspaceId, projectFiles.id],
+    }).onDelete("cascade"),
+    check("project_file_media_status_check", sql`${table.status} IN (${oneOf(PROJECT_FILE_MEDIA_STATUSES)})`),
   ],
 );
 
@@ -2127,6 +2346,8 @@ export const uploadSessions = pgTable(
     /** Stored, never trusted. */
     partialHash: text("partial_hash"),
     projectFileKind: text("project_file_kind").$type<ProjectFileKind>(),
+    /** No key: the folder is judged when the upload completes, and may be gone by then. */
+    rawFolderId: text("raw_folder_id"),
     failureCode: text("failure_code"),
     storageCleanedAt: timestamp("storage_cleaned_at", { withTimezone: true }),
     /** A8 janitor counters: a cleanup that keeps failing backs off, then stops with an alert. */

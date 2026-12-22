@@ -75,7 +75,7 @@ beforeAll(async () => {
     url: "https://files.starship.test/luts.zip",
     sizeBytes: 20,
   });
-  await db.insert(projectFiles).values([file("a", 300), file("a", 5, new Date()), file("b", 77_777)]);
+  await db.insert(projectFiles).values([file("a", 300), { ...file("a", 5, new Date()), purgeAfter: new Date() }, file("b", 77_777)]);
   const reservation = (id: string, reservedBytes: number, set: Partial<typeof uploadReservations.$inferInsert> = {}) => ({
     id,
     workspaceId: "a",
