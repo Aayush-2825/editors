@@ -103,7 +103,7 @@ Do this self-review before opening the PR, fix every miss, then paste the list i
 
 ### Web
 13. New or changed web code imports primitives and toast from `@/components/ui`. No new legacy `@repo/ui` imports unless documented as deferred in the PR (for example the share dialog until B6). No raw `.message` from a caught error in toasts or JSX: error text comes from the reason-copy map keyed by code, and every new denial or error code has an entry.
-14. Semantic tokens only; design lint clean with no new warnings; one primary action per page; no dead controls and no "Coming soon".
+14. Semantic tokens only; design lint clean with no new warnings; no pills (`rounded-full` only on dots and avatars); one primary action per page; no dead controls and no "Coming soon".
 15. No module-level, `localStorage` or `sessionStorage` state holding user or workspace data unless it is cleared at the session boundary. Audience rules of the comment composer are unchanged.
 16. Anything that needs a real browser is listed as a manual checklist for the user. No automated screenshots unless asked.
 

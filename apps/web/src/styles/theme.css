@@ -103,6 +103,16 @@
   --row-h: 44px;
   --card-pad: 12px;
   --control-h: 32px;
+
+  /*
+   * Flat sizes (12.5). They stand beside --row-h and --control-h, which the
+   * screens not yet moved to section 12 still read. The two pairs become one
+   * when the last of those screens moves.
+   */
+  --row-h-flat: 36px;
+  --control-h-flat: 28px;
+  --tree-row-h: 28px;
+  --tree-indent: 12px;
 }
 
 @media (min-width: 1440px) {
@@ -116,12 +126,16 @@
   --row-h: 56px;
   --card-pad: 20px;
   --control-h: 40px;
+  --row-h-flat: 44px;
+  --control-h-flat: 36px;
 }
 
 [data-density="compact"] {
   --row-h: 44px;
   --card-pad: 12px;
   --control-h: 32px;
+  --row-h-flat: 36px;
+  --control-h-flat: 28px;
 }
 
 /*
@@ -226,6 +240,9 @@
   --color-viz-5: var(--viz-5);
 
   /* Radii (2.5) */
+  /* The 2px of flat controls and floating layers. Layout has no radius at all. */
+  --radius-control: 2px;
+  /* Legacy, as are the three below: becomes 2px when its last user has moved. */
   --radius-sm: 4px;
   --radius-tile: 8px;
   --radius-well: 16px;
@@ -241,6 +258,9 @@
   --spacing-row: var(--row-h);
   --spacing-card: var(--card-pad);
   --spacing-control: var(--control-h);
+  --spacing-row-flat: var(--row-h-flat);
+  --spacing-control-flat: var(--control-h-flat);
+  --spacing-tree-row: var(--tree-row-h);
 
   --container-portal: 1120px;
 
@@ -262,6 +282,10 @@
   --text-h3: 15px;
   --text-h3--line-height: 20px;
   --text-h3--font-weight: 600;
+  /* The title of a flat section (12.2): 14/20/600. */
+  --text-section: 14px;
+  --text-section--line-height: 20px;
+  --text-section--font-weight: 600;
   --text-body-sm: 13px;
   --text-body-sm--line-height: 18px;
   --text-body-sm--font-weight: 400;

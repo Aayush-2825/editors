@@ -1,0 +1,63 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+/**
+ * The files that hold only flat code. Button, Input and EmptyState also carry the
+ * older look; their flat side is checked by rendering, in ui/flat-controls.
+ */
+const FLAT_FILES = [
+  "breadcrumbs",
+  "drawer",
+  "icon-button",
+  "menu",
+  "row-list",
+  "section-header",
+  "side-panel",
+  "status-label",
+  "toolbar",
+  "tree",
+  "underline-tabs",
+];
+
+const source = (name: string) =>
+  readFileSync(path.resolve(import.meta.dirname, `../../components/ui/${name}.tsx`), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*\/\/.*$/gm, "");
+
+/** Every class-like word of every string in the file, without its variants. */
+const strings = (name: string) => [...source(name).matchAll(/"([^"\n]*)"/g)].map((m) => m[1] as string);
+const utilities = (name: string) =>
+  strings(name)
+    .flatMap((s) => s.split(/\s+/))
+    .map((word) => word.replace(/^(?:[a-z-]+(?:\[[^\]]*\])?:|\[[^\]]*\]:)+/, ""));
+
+/** DESIGN_SYSTEM 2.5: 4, 8, 12, 16, 20, 24, 32, and the 48 of section 12.2. */
+const SPACING_SCALE = new Set(["0", "1", "2", "3", "4", "5", "6", "8", "12", "gutter"]);
+
+it.each([...FLAT_FILES, "button", "input", "empty-state"])("%s never removes the focus ring", (name) => {
+  expect(source(name)).not.toMatch(/outline-(none|hidden|0|transparent)\b/);
+});
+
+describe.each(FLAT_FILES)("flat primitive %s", (name) => {
+  it("has no radius but the 2px of controls and floating layers", () => {
+    expect(utilities(name).filter((u) => /^rounded/.test(u) && u !== "rounded-control")).toEqual([]);
+  });
+
+  it("uses only the spacing scale", () => {
+    const steps = utilities(name).flatMap((u) => {
+      const m = u.match(/^-?(?:[mp][trblxyse]?|gap(?:-[xy])?|space-[xy])-(.+)$/);
+      return m && m[1] !== "auto" && m[1] !== "px" ? [m[1] as string] : [];
+    });
+    expect(steps.filter((step) => !SPACING_SCALE.has(step))).toEqual([]);
+  });
+
+  it("never draws --border-control on --bg-selected (2.85:1)", () => {
+    expect(strings(name).filter((s) => /\bborder-control\b/.test(s) && /\bbg-selected\b/.test(s))).toEqual([]);
+  });
+
+  it("uses one icon weight", () => {
+    const icons = source(name).match(/<(?:[A-Z]\w*)?Icon\b[^>]*>/g) ?? [];
+    expect(icons.filter((icon) => !icon.includes("strokeWidth={ICON_STROKE}"))).toEqual([]);
+  });
+});

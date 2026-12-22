@@ -32,6 +32,35 @@ export const buttonVariants = cva(
   },
 );
 
+/**
+ * DESIGN_SYSTEM section 12: 2px corners, 28 or 36px high by density, 44px on touch.
+ * A separate set, not overrides, so that nothing of the older look can leak in.
+ * No fill of --bg-selected here: --border-control is only 2.85:1 against it.
+ */
+const flatButtonVariants = cva(
+  [
+    "relative inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-control",
+    "text-body-sm font-semibold transition-colors duration-120 ease-out select-none",
+    "pointer-coarse:min-h-11 pointer-coarse:min-w-11",
+    "aria-disabled:cursor-not-allowed aria-disabled:opacity-60",
+  ],
+  {
+    variants: {
+      variant: {
+        primary: "bg-accent-bg text-accent-fg hover:opacity-90",
+        secondary: "border border-control text-fg-primary hover:bg-raised hover:text-fg-strong",
+        ghost: "text-fg-secondary hover:bg-raised hover:text-fg-strong",
+        destructive: "border border-status-urgent text-status-urgent-fg hover:bg-status-urgent-tint",
+      },
+      size: {
+        sm: "h-control-flat px-2",
+        md: "h-control-flat px-3",
+        icon: "size-control-flat",
+      },
+    },
+  },
+);
+
 export type ButtonVariant = NonNullable<VariantProps<typeof buttonVariants>["variant"]>;
 export type ButtonSize = NonNullable<VariantProps<typeof buttonVariants>["size"]>;
 
@@ -39,6 +68,8 @@ export interface ButtonProps
   extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "disabled"> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  /** The flat look of DESIGN_SYSTEM section 12. New and moved screens set it. */
+  flat?: boolean;
   /** Keeps the width and swaps the content for a spinner; the button stays inert. */
   loading?: boolean;
   /**
@@ -55,6 +86,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
   {
     variant = "secondary",
     size = "md",
+    flat = false,
     loading = false,
     disabledReason,
     inert = false,
@@ -74,7 +106,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
       type={type}
       aria-disabled={blocked || undefined}
       aria-busy={loading || undefined}
-      className={cn(buttonVariants({ variant, size }), className)}
+      className={cn((flat ? flatButtonVariants : buttonVariants)({ variant, size }), className)}
       onClick={(event) => {
         if (blocked) {
           event.preventDefault();

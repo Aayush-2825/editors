@@ -1,0 +1,47 @@
+import * as React from "react";
+import Link from "next/link";
+import { Button } from "./button";
+
+export type SectionAction = { label: string } & (
+  | { href: string; onClick?: never }
+  | { onClick: () => void; href?: never }
+);
+
+export interface SectionHeaderProps {
+  title: string;
+  count?: number;
+  /** At most one, in words. */
+  action?: SectionAction;
+  level?: 2 | 3;
+  /** The heading's id, for `aria-labelledby` on the section. */
+  id?: string;
+}
+
+/** The title of a flat section: words, a count, one text action. No line, fill or padding. */
+export function SectionHeader({ title, count, action, level = 2, id }: SectionHeaderProps) {
+  const Heading = level === 3 ? "h3" : "h2";
+  return (
+    <div className="flex min-h-control-flat items-center justify-between gap-4">
+      <div className="flex min-w-0 items-baseline gap-2">
+        <Heading id={id} className="truncate text-section text-fg-strong">
+          {title}
+        </Heading>
+        {count === undefined ? null : (
+          <span className="text-body-sm text-fg-muted tabular-nums">{count}</span>
+        )}
+      </div>
+      {action?.href !== undefined ? (
+        <Link
+          href={action.href}
+          className="inline-flex shrink-0 items-center text-body-sm font-semibold text-fg-secondary hover:text-fg-strong pointer-coarse:min-h-11"
+        >
+          {action.label}
+        </Link>
+      ) : action ? (
+        <Button flat variant="ghost" size="sm" onClick={action.onClick}>
+          {action.label}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
