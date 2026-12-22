@@ -558,9 +558,10 @@ export function expectedContainer(
   below: { readonly leadsToWork: boolean; readonly ownClient: boolean },
   workspace: VersionState["workspace"],
 ): Expected {
-  if (profile === "guest") return "visibility";
-  if (!MANAGERS.includes(profile) && !below.leadsToWork) return "not_member";
-  if (profile === "client" && !below.ownClient) return "not_member";
+  // The reason is in the answer, so a hidden container gives the one an unknown id gives.
+  if (profile === "guest") return "not_found";
+  if (!MANAGERS.includes(profile) && !below.leadsToWork) return "not_found";
+  if (profile === "client" && !below.ownClient) return "not_found";
   if (workspace === "suspended") return "read_only";
   const who: readonly Profile[] = CONTAINER_RULES[action];
   return readOnly(action, workspace, who.includes(profile) ? true : "role");

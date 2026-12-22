@@ -15,6 +15,7 @@ import type { Target } from "./target.js";
  * - Guests see what is in their active link's scope, with the client rules.
  * - A container is seen only by who has work below it (FH §3): an assigned
  *   project for staff, client-visible work for a client. A task alone shows none.
+ *   A hidden one is `not_found`, the answer for an unknown id: no hint.
  */
 export function visibility(ctx: PolicyContext, target: Target): Decision {
   const { actor } = ctx;
@@ -53,7 +54,7 @@ function memberVisibility(ctx: PolicyContext, actor: MemberActor, target: Target
       : deny("visibility");
   }
   if (isManager(actor) || ctx.memberProjectIds === null) return ALLOW;
-  if (target.container) return target.container.leadsToWork ? ALLOW : deny("not_member");
+  if (target.container) return target.container.leadsToWork ? ALLOW : deny("not_found");
   if (target.project && ctx.memberProjectIds.has(target.project.id)) return ALLOW;
   return taskScoped(ctx, target) ? ALLOW : deny("not_member");
 }
@@ -84,7 +85,7 @@ function clientVisibility(ctx: PolicyContext, actor: ClientActor, target: Target
   }
   if (target.container) {
     const own = target.container.clientId === actor.clientId;
-    return own && target.container.leadsToWork ? ALLOW : deny("not_member");
+    return own && target.container.leadsToWork ? ALLOW : deny("not_found");
   }
   const { project } = target;
   if (!project || ctx.memberProjectIds === null || !ctx.memberProjectIds.has(project.id)) {
@@ -98,9 +99,8 @@ function guestVisibility(ctx: PolicyContext, actor: GuestActor, target: Target):
   const link = ctx.shareLinks.get(actor.shareLinkId);
   if (!link || link.status !== "active") return deny("not_found");
   const kind = target.ref.kind;
-  if (kind === "task" || kind === "payout_request" || kind === "member" || kind === "project_container") {
-    return deny("visibility");
-  }
+  if (kind === "task" || kind === "payout_request" || kind === "member") return deny("visibility");
+  if (kind === "project_container") return deny("not_found");
   if (kind === "share_link") return target.shareLink?.id === link.id ? ALLOW : deny("not_found");
   if (kind === "project") {
     return target.project && link.projectId === target.project.id ? ALLOW : deny("visibility");
