@@ -15,6 +15,7 @@ import {
   and,
   eq,
   projectMemberAssignments,
+  projects,
   scripts,
   workspaceMembers,
   workspaces,
@@ -26,6 +27,7 @@ import { canEditScript, canViewScriptByVisibility, type AccessChangedEvent, type
 import { Hocuspocus, type Connection, type Document } from "@hocuspocus/server";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import * as Y from "yjs";
+import { fillEmptyScript, scriptPlainText } from "./script-text.js";
 import {
   CLOSE_DOCUMENT_TOO_LARGE,
   CLOSE_FORBIDDEN,
@@ -112,7 +114,14 @@ export function createScriptSync(options: ScriptSyncOptions) {
     if (!member) return { ok: false, reason: "FORBIDDEN" };
 
     let isAssignedToProject = false;
+    let isArchived = false;
     if (script.projectId) {
+      const [project] = await repo
+        .select({ status: projects.status })
+        .from(projects)
+        .where(eq(projects.id, script.projectId))
+        .limit(1);
+      isArchived = project?.status === "archived";
       const [assignment] = await repo
         .select({ id: projectMemberAssignments.id })
         .from(projectMemberAssignments)
@@ -134,7 +143,7 @@ export function createScriptSync(options: ScriptSyncOptions) {
       ok: true,
       role: member.role,
       workspaceId: script.workspaceId,
-      readOnly: workspace.status === "read_only" || !canEditScript(member.role),
+      readOnly: workspace.status === "read_only" || isArchived || !canEditScript(member.role),
     };
   }
 
@@ -180,8 +189,15 @@ export function createScriptSync(options: ScriptSyncOptions) {
       const scriptId = parseScriptDocumentName(ctx.documentName);
       const repo = scriptId ? await scriptScope(scriptId) : null;
       if (!scriptId || !repo) return;
-      const [script] = await repo.select({ yjsState: scripts.yjsState }).from(scripts).where(eq(scripts.id, scriptId)).limit(1);
-      if (script?.yjsState) Y.applyUpdate(ctx.document, new Uint8Array(Buffer.from(script.yjsState, "base64")));
+      const [script] = await repo
+        .select({ yjsState: scripts.yjsState, plainText: scripts.plainText })
+        .from(scripts)
+        .where(eq(scripts.id, scriptId))
+        .limit(1);
+      if (!script) return;
+      if (script.yjsState) Y.applyUpdate(ctx.document, new Uint8Array(Buffer.from(script.yjsState, "base64")));
+      // Before anything is stored: the text may be the script's only copy, and the store writes over it.
+      fillEmptyScript(ctx.document, script.plainText);
     },
     async onChange(ctx) {
       // The real size is worth measuring only once enough has been added to matter.
@@ -209,7 +225,7 @@ export function createScriptSync(options: ScriptSyncOptions) {
       }
       await repo
         .update(scripts)
-        .set({ yjsState: Buffer.from(state).toString("base64"), updatedAt: new Date() })
+        .set({ yjsState: Buffer.from(state).toString("base64"), plainText: scriptPlainText(ctx.document), updatedAt: new Date() })
         .where(eq(scripts.id, scriptId));
     },
   });

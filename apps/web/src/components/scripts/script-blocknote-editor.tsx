@@ -8,6 +8,7 @@ import {
   insertOrUpdateBlockForSlashMenu,
   type BlockNoteEditor,
 } from "@blocknote/core";
+import { withCollaboration } from "@blocknote/core/yjs";
 import {
   SuggestionMenuController,
   createReactBlockSpec,
@@ -25,6 +26,7 @@ import {
   PaperclipIcon,
 } from "lucide-react";
 import * as Y from "yjs";
+import { Button } from "@/components/ui/button";
 import { collabColors } from "@/lib/design-tokens";
 
 const studioBlockNoteTheme: Theme = {
@@ -294,102 +296,182 @@ export type StudioBlockNoteEditor = typeof studioSchema.BlockNoteEditor;
 
 export interface ScriptBlockNoteEditorProps {
   scriptId: string;
-  initialYjsState: string | null;
-  initialPlainText: string;
   editable: boolean;
   userName: string;
   userColor?: string;
   realtimeWsOrigin: string;
-  onConnectionChange?: (connected: boolean) => void;
+  onStatusChange?: (status: LiveStatus) => void;
   onSelectedBlockChange?: (blockId: string) => void;
-  onSnapshotReady?: (getter: () => {
-    plainText: string;
-    yjsState: string;
-    sectionTitles: string[];
-  }) => void;
+  onSnapshotReady?: (getter: () => { sectionTitles: string[] }) => void;
 }
 
+/**
+ * `offline` had the script and still shows it; `unreachable` never got it. The last
+ * three are final: the provider is stopped and only a reload starts again.
+ */
+export type LiveStatus = "opening" | "unreachable" | "live" | "offline" | "refused" | "evicted" | "too-large";
+
+/** The live server's own close codes (`yjs-guard.ts`). Any other close is a dropped connection. */
+const CLOSED_FOR_GOOD: Record<number, LiveStatus> = { 4403: "evicted", 4413: "too-large" };
+/** A server that takes the connection and says nothing never closes it, so the wait has an end. */
+const OPENING_MS = 10_000;
+
+const STATUS_TEXT: Record<Exclude<LiveStatus, "live">, string> = {
+  opening: "Opening the live script…",
+  unreachable: "The live server cannot be reached. Still trying.",
+  offline: "You are offline. What you type stays in this tab and is saved when the connection is back.",
+  refused: "This script could not be opened. Reload the page to try again.",
+  evicted: "Your access to this script changed. Reload the page to continue.",
+  "too-large": "This script is too large to save. Your latest changes are not saved: copy them, then reload the page.",
+};
+
+interface LiveScript {
+  provider: HocuspocusProvider;
+  ydoc: Y.Doc;
+  status: LiveStatus;
+  readOnly: boolean;
+}
+
+/**
+ * The live document is the only source of the script (SV1b): nothing is shown or
+ * can be typed before the first sync, since words typed into a document that is
+ * still empty would compete with the script instead of joining it.
+ */
 export function ScriptBlockNoteEditor({
   scriptId,
-  initialYjsState,
-  initialPlainText,
-  editable,
-  userName,
-  userColor = collabColors.default,
   realtimeWsOrigin,
-  onConnectionChange,
-  onSelectedBlockChange,
-  onSnapshotReady,
+  editable,
+  onStatusChange,
+  ...surface
 }: ScriptBlockNoteEditorProps) {
-  const ydoc = React.useMemo(() => {
-    const doc = new Y.Doc();
-    if (initialYjsState) {
-      try {
-        const bin = Uint8Array.from(atob(initialYjsState), (c) =>
-          c.charCodeAt(0),
-        );
-        Y.applyUpdate(doc, bin);
-      } catch {
-        // Fallback to empty Y.Doc
-      }
-    }
-    return doc;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scriptId]);
-
-  const provider = React.useMemo(
-    () =>
-      new HocuspocusProvider({
-        url: `${realtimeWsOrigin}/yjs`,
-        name: `script:${scriptId}`,
-        document: ydoc,
-        onConnect: () => onConnectionChange?.(true),
-        onDisconnect: () => onConnectionChange?.(false),
-      }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [scriptId, realtimeWsOrigin, ydoc],
-  );
-
+  const [live, setLive] = React.useState<LiveScript | null>(null);
+  const [attempt, setAttempt] = React.useState(0);
+  const reportStatus = React.useRef(onStatusChange);
   React.useEffect(() => {
+    reportStatus.current = onStatusChange;
+  }, [onStatusChange]);
+
+  // Made in the effect, so that the one it cleans up is never the one on screen.
+  React.useEffect(() => {
+    // A provider still reports after it was replaced; what it says is about another script.
+    let cancelled = false;
+    let status: LiveStatus = "opening";
+    let readOnly = false;
+    const ydoc = new Y.Doc();
+    const become = (next: LiveStatus) => {
+      if (cancelled || status === "refused" || status === "evicted" || status === "too-large") return;
+      status = next;
+      setLive({ provider, ydoc, status, readOnly });
+      reportStatus.current?.(status);
+    };
+    const provider = new HocuspocusProvider({
+      url: `${realtimeWsOrigin}/yjs`,
+      name: `script:${scriptId}`,
+      document: ydoc,
+      onAuthenticated: ({ scope }) => {
+        readOnly = scope === "readonly";
+      },
+      onSynced: () => {
+        clearTimeout(opening);
+        become("live");
+      },
+      // Also called for a connection that never opened.
+      onClose: ({ event }) => {
+        const final = CLOSED_FOR_GOOD[event.code];
+        if (final) {
+          become(final);
+          // It would connect again by itself, and be closed again.
+          provider.disconnect();
+        } else {
+          become(status === "live" || status === "offline" ? "offline" : "unreachable");
+        }
+      },
+      onAuthenticationFailed: () => become("refused"),
+    });
+    const opening = setTimeout(() => become("unreachable"), OPENING_MS);
+    become("opening");
     return () => {
+      cancelled = true;
+      clearTimeout(opening);
       provider.destroy();
       ydoc.destroy();
     };
-  }, [provider, ydoc]);
+  }, [scriptId, realtimeWsOrigin, attempt]);
 
+  const status = live?.status ?? "opening";
+  const canType = editable && !live?.readOnly;
+  let notice: string | null;
+  if (status === "live") notice = editable && !canType ? "You can read this script but not change it." : null;
+  else if (status === "offline" && !canType) notice = "You are offline.";
+  else notice = STATUS_TEXT[status];
+  const retry =
+    status === "unreachable"
+      ? () => setAttempt((n) => n + 1)
+      : // The same provider: a new one would drop what was typed offline.
+        status === "offline"
+        ? () => void live?.provider.connect()
+        : null;
+  const message = notice ? (
+    <div role="status" className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+      <span>{notice}</span>
+      {retry ? (
+        <Button size="sm" variant="secondary" onClick={retry}>
+          Try again
+        </Button>
+      ) : null}
+    </div>
+  ) : null;
+
+  if (!live || !(status === "live" || status === "offline" || status === "too-large")) {
+    return (
+      <div className="flex min-h-130 items-center justify-center rounded-2xl border border-border bg-surface p-4 sm:p-6">
+        {message}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3">
+      {message}
+      <ScriptSurface
+        key={live.ydoc.guid}
+        provider={live.provider}
+        ydoc={live.ydoc}
+        editable={canType && status !== "too-large"}
+        {...surface}
+      />
+    </div>
+  );
+}
+
+function ScriptSurface({
+  provider,
+  ydoc,
+  editable,
+  userName,
+  userColor = collabColors.default,
+  onSelectedBlockChange,
+  onSnapshotReady,
+}: Pick<LiveScript, "provider" | "ydoc"> &
+  Omit<ScriptBlockNoteEditorProps, "scriptId" | "realtimeWsOrigin" | "onStatusChange">) {
   const editor = useCreateBlockNote(
-    {
+    // Without this wrapper BlockNote ignores `collaboration`, and what is typed stays in the tab.
+    withCollaboration({
       schema: studioSchema,
       collaboration: {
-        provider,
+        provider: { awareness: provider.awareness ?? undefined },
         fragment: ydoc.getXmlFragment("document-store"),
         user: {
           name: userName || "Studio Member",
           color: userColor,
         },
       },
-    },
+    }),
     [provider, ydoc, userName, userColor],
   );
-
-  // Seed initial plain text into BlockNote if the Y.Doc fragment is completely empty
-  React.useEffect(() => {
-    if (!initialYjsState && initialPlainText.trim()) {
-      const frag = ydoc.getXmlFragment("document-store");
-      if (frag.length === 0) {
-        const blocks = editor.tryParseMarkdownToBlocks(initialPlainText);
-        if (blocks.length > 0) {
-          editor.replaceBlocks(editor.document, blocks);
-        }
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor]);
 
   React.useEffect(() => {
     if (!onSnapshotReady) return;
     onSnapshotReady(() => {
-      const markdown = editor.blocksToMarkdownLossy(editor.document);
       const sectionTitles: string[] = [];
       for (const blk of editor.document) {
         if (blk.type === "scriptSection") {
@@ -403,18 +485,9 @@ export function ScriptBlockNoteEditor({
           if (text) sectionTitles.push(text);
         }
       }
-      const bytes = Y.encodeStateAsUpdate(ydoc);
-      let binary = "";
-      for (let i = 0; i < bytes.length; i += 1) {
-        binary += String.fromCharCode(bytes[i]!);
-      }
-      return {
-        plainText: markdown,
-        yjsState: btoa(binary),
-        sectionTitles,
-      };
+      return { sectionTitles };
     });
-  }, [editor, ydoc, onSnapshotReady]);
+  }, [editor, onSnapshotReady]);
 
   return (
     <div className="min-h-130 rounded-2xl border border-border bg-surface p-4 sm:p-6">

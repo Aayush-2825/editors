@@ -6,6 +6,7 @@ import {
   desc,
   eq,
   generateId,
+  getTableColumns,
   projectMemberAssignments,
   projects,
   scriptApprovals,
@@ -23,6 +24,7 @@ import {
 import {
   approveScriptSchema,
   canViewScriptByVisibility,
+  carriesScriptContent,
   convertScriptToProjectSchema,
   createScriptCommentSchema,
   createScriptSchema,
@@ -42,6 +44,11 @@ import {
   getUserAgent,
 } from "../middleware/auth-tenant.js";
 import { requireWorkspaceAuthz } from "../middleware/authz.js";
+
+/** What a script and a version answer with: all but the document, which only the live server sends (SV1b). */
+const { yjsState: _scriptState, ...scriptColumns } = getTableColumns(scripts);
+const { yjsState: _versionState, ...scriptVersionColumns } = getTableColumns(scriptVersions);
+void [_scriptState, _versionState];
 
 export interface ScriptRoutesDeps {
   db: Database;
@@ -110,7 +117,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
       
       const [allScripts, assignedSet] = await Promise.all([
         repo
-          .select()
+          .select(scriptColumns)
           .from(scripts)
           .where(eq(scripts.workspaceId, workspaceId))
           .orderBy(desc(scripts.updatedAt)),
@@ -155,7 +162,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             plainText: request.body.plainText ?? "",
             createdByUserId: userId,
           })
-          .returning();
+          .returning(scriptColumns);
 
         return reply.status(201).send({ script: created });
       },
@@ -172,7 +179,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         const { repo, workspaceId, userId, role, _perm } = await requireWorkspaceAuthz(deps, request, "view_studio");
 
         const [script] = await repo
-          .select()
+          .select(scriptColumns)
           .from(scripts)
           .where(
             and(
@@ -203,7 +210,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
 
         const [versions, comments, approvals] = await Promise.all([
           repo
-            .select()
+            .select(scriptVersionColumns)
             .from(scriptVersions)
             .where(eq(scriptVersions.scriptId, script.id))
             .orderBy(desc(scriptVersions.versionNumber)),
@@ -245,6 +252,10 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         
         const existing = await loadVisibleScript(repo, { workspaceId, userId, role }, request.params.scriptId);
 
+        if (carriesScriptContent(request.body)) {
+          throw new ApiHttpError(422, "SCRIPT_CONTENT_NOT_ACCEPTED", "A script's text is saved by the live editor only.");
+        }
+
         await assertInWorkspace(repo, "project", request.body.projectId);
 
         const [updated] = await repo
@@ -260,16 +271,10 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             ...(request.body.allowedUserIds !== undefined
               ? { allowedUserIds: request.body.allowedUserIds }
               : {}),
-            ...(request.body.yjsState !== undefined
-              ? { yjsState: request.body.yjsState }
-              : {}),
-            ...(request.body.plainText !== undefined
-              ? { plainText: request.body.plainText }
-              : {}),
             updatedAt: new Date(),
           })
           .where(eq(scripts.id, existing.id))
-          .returning();
+          .returning(scriptColumns);
 
         return { script: updated };
       },
@@ -309,7 +314,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             plainText: script.plainText,
             createdByUserId: userId,
           })
-          .returning();
+          .returning(scriptVersionColumns);
 
         return reply.status(201).send({ version: created });
       },
@@ -330,7 +335,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         await loadVisibleScript(repo, { workspaceId, userId, role }, request.params.scriptId);
 
         const [ver] = await repo
-          .select()
+          .select({ id: scriptVersions.id })
           .from(scriptVersions)
           .where(
             and(
@@ -344,17 +349,13 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           throw new ApiHttpError(404, "VERSION_NOT_FOUND", "Version not found.");
         }
 
-        const [updated] = await repo
-          .update(scripts)
-          .set({
-            yjsState: ver.yjsState,
-            plainText: ver.plainText,
-            updatedAt: new Date(),
-          })
-          .where(eq(scripts.id, request.params.scriptId))
-          .returning();
-
-        return { script: updated };
+        // Written to the row, a restore is lost to anyone who has the script open. SV2 sends it
+        // through the live document; until then it is refused.
+        throw new ApiHttpError(
+          409,
+          "RESTORE_UNAVAILABLE",
+          "Restoring a version is not available yet. The script was not changed.",
+        );
       },
     );
 
@@ -457,7 +458,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             .update(scripts)
             .set({ approvalStatus: nextStatus, updatedAt: new Date() })
             .where(eq(scripts.id, script.id))
-            .returning();
+            .returning(scriptColumns);
 
           await tx.insert(scriptApprovals).values({
             id: generateId(),

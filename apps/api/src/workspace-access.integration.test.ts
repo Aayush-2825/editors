@@ -412,6 +412,62 @@ describe("chat and scripts stay inside the caller's projects", () => {
     expect((await as("pm", "PATCH", base, { title: "Renamed" })).statusCode).toBe(200);
   });
 
+  describe("the live document is the only source of a script (SV1b)", () => {
+    const STORED = { yjsState: "AQIDBA==", plainText: "What the live server stored" };
+    const content = async () => {
+      const [row] = await handle.db.select().from(scripts).where(eq(scripts.id, "script-a"));
+      return { yjsState: row!.yjsState, plainText: row!.plainText, title: row!.title };
+    };
+    beforeEach(async () => {
+      await handle.db.update(scripts).set({ ...STORED, title: "Pilot" }).where(eq(scripts.id, "script-a"));
+    });
+
+    it("refuses script content in an update, and writes nothing of it", async () => {
+      for (const body of [{ yjsState: "AAA=" }, { plainText: "Taken" }, { title: "Taken", yjsState: "AAA=", plainText: "" }]) {
+        const res = await as("scriptwriter", "PATCH", "/scripts/script-a", body);
+        expect([res.statusCode, res.json().code], JSON.stringify(body)).toEqual([422, "SCRIPT_CONTENT_NOT_ACCEPTED"]);
+        expect(await content()).toEqual({ ...STORED, title: "Pilot" });
+      }
+      expect((await as("scriptwriter", "PATCH", "/scripts/script-a", { title: "Renamed" })).statusCode).toBe(200);
+      expect(await content()).toEqual({ ...STORED, title: "Renamed" });
+    });
+
+    it("never sends the document state, and copies both parts into a version", async () => {
+      const answers = [
+        await as("scriptwriter", "POST", "/scripts", { title: "Another" }),
+        await as("scriptwriter", "POST", "/scripts/script-a/versions", { label: "Copy" }),
+        await as("scriptwriter", "PATCH", "/scripts/script-a", { title: "Renamed" }),
+        await as("owner", "POST", "/scripts/script-a/approve", { decision: "changes_requested" }),
+        await as("scriptwriter", "GET", "/scripts"),
+        await as("scriptwriter", "GET", "/scripts/script-a"),
+      ];
+      for (const answer of answers) {
+        expect(answer.statusCode, answer.body).toBeLessThan(300);
+        expect(answer.body).not.toContain("yjsState");
+      }
+      const id = (answers[1]!.json() as { version: { id: string } }).version.id;
+      const [version] = await handle.db.select().from(scriptVersions).where(eq(scriptVersions.id, id));
+      expect({ yjsState: version!.yjsState, plainText: version!.plainText }).toEqual(STORED);
+    });
+
+    it("refuses a restore with 409 until it can go through the live document, and changes nothing", async () => {
+      const made = await as("scriptwriter", "POST", "/scripts/script-a/versions", { label: "Before" });
+      const { id } = (made.json() as { version: { id: string } }).version;
+      const later = { yjsState: "BQYHCA==", plainText: "Written since" };
+      await handle.db.update(scripts).set(later).where(eq(scripts.id, "script-a"));
+      const res = await as("scriptwriter", "POST", `/scripts/script-a/versions/${id}/restore`);
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({
+        code: "RESTORE_UNAVAILABLE",
+        message: "Restoring a version is not available yet. The script was not changed.",
+      });
+      expect(await content()).toEqual({ ...later, title: "Pilot" });
+      // Who may ask, and whether the version exists, are still answered first.
+      expect((await as("editor", "POST", `/scripts/script-a/versions/${id}/restore`)).statusCode).toBe(403);
+      expect((await as("scriptwriter", "POST", "/scripts/script-a/versions/nope/restore")).statusCode).toBe(404);
+    });
+  });
+
   it("ignores approvalStatus on a script update, so only approve changes it", async () => {
     const res = await as("scriptwriter", "PATCH", "/scripts/script-a", { approvalStatus: "approved" });
     expect(res.statusCode).toBe(200);

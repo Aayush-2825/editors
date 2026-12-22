@@ -77,6 +77,8 @@ const BY_CODE: Record<string, string> = {
   UPLOAD_COMPLETING: "This upload is being completed.",
   UPLOAD_SIZE_MISMATCH: "The uploaded file does not match the declared size.",
   UPLOAD_TYPE_MISMATCH: "The uploaded file does not match the declared type.",
+  RESTORE_UNAVAILABLE: "Restoring a version is not available yet. The script was not changed.",
+  SCRIPT_CONTENT_NOT_ACCEPTED: "A script's text is saved as you type. Reload the page and try again.",
   STORAGE_UNAVAILABLE: "Storage is unreachable. Try again.",
   IDEMPOTENCY_IN_PROGRESS: "This request is already being processed.",
   DM_POLICY_BLOCKED: "Direct messages between editors and scriptwriters need a shared project.",
