@@ -334,7 +334,7 @@ Video previews are the only large, colourful things on a page: radius 0, on `--m
 
 ### 12.6 How it is enforced
 
-- **Lint** (P1-B, in the design rules of `packages/eslint-config`): in files that P1-B and later PRs add or change, `rounded-tile`, `rounded-well`, `rounded-bento`, `rounded-lg` and larger, `shadow-*`, and an import of `Card` or `Well` are errors. Files not yet moved are on a list that may only get shorter.
+- **Lint** (P1-B, in the design rules of `apps/web/eslint`): in files that P1-B and later PRs add or change, `rounded-tile`, `rounded-well`, `rounded-bento`, `rounded-lg` and larger, `shadow-*`, and an import of `Card` or `Well` are errors. Files not yet moved are on a list that may only get shorter.
 - **Token test**: `--radius-sm` is 2px; no layout primitive sets a radius.
 - **Review question** for every screen: remove one line, one icon and one fill. If nothing is lost, they go.
 

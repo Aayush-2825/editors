@@ -310,6 +310,8 @@ Detail: `FOLDERS-V2-AND-HIERARCHY-PLAN.md` (below: FH).
 | `/tasks` | the present board and list, moved as they are, with a project filter; one navigation entry |
 | Removed | the tabs of `project-workspace-client.tsx`; nothing they did is lost |
 
+**Radius tokens:** `--radius-control` (2px, flat) and `--radius-sm` (4px, older screens) merge once the last old screen has moved.
+
 **Commits:** `docs: amendment A7` · `web: flat primitives and lint` · `web: clients and folders` · `web: tree and breadcrumbs` · `web: production page, edited` · `web: raw section and tray` · `web: script section` · `web: tasks page`.
 
 **Verification:** component tests of FH §14; the design lint with no new warning; keyboard paths; the manual list of FH §14.
