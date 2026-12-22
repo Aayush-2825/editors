@@ -408,7 +408,7 @@ Detail: HUB-PLAN (K1, K2, HUB2b, HUB3), B7-PLAN, DASHBOARDS-PLAN D1 to D3, ROADM
 
 **Windows:** W1 `db` · `api: soft delete, restore` · W2 `worker: purge` · `api: every reader` · W3 `api: board under locks` · W4 `api: preferences, team, home` · W5 suites and mutations.
 
-**Verification:** HUB-PLAN §8. A soft-deleted file still counts in `storageUsage` until it is purged, and is shown as its own line. Races: restore × purge, delete × request review, move × recompute. Mutations: drop the deleted condition from the portal, from the share view, from the tree; purge the row before the object.
+**Verification:** HUB-PLAN §8. A soft-deleted file still counts in `storageUsage` until it is purged, and is shown as its own line. Restore re-checks `owners()` and the deleted-ancestor case, with a test: an item comes back to a live place only, and the assignments kept through its deletion say again whose it is. Races: restore × purge, delete × request review, move × recompute. Mutations: drop the deleted condition from the portal, from the share view, from the tree; purge the row before the object.
 
 #### P3-B `phase-3/operations-web`, no migration, base `main` with P3-A2
 
