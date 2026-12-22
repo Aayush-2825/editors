@@ -277,6 +277,10 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
   });
 }
 
+/** Without this, two reads of the same rows can differ: the planner may change its scan between them. */
+const inOneOrder = <T>(rows: T[]) =>
+  rows.map((row) => [JSON.stringify(row), row] as const).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, row]) => row);
+
 /** Every row of one workspace that these routes could read or write. */
 export async function snapshot(ws: "a" | "b") {
   const { db } = handle;
@@ -314,7 +318,7 @@ export async function snapshot(ws: "a" | "b") {
       editorLedgerEntries,
       payoutRequests,
       workspaceInvoices,
-    ].map((table) => db.select().from(table).where(eq(table.workspaceId, ws))),
+    ].map(async (table) => inOneOrder(await db.select().from(table).where(eq(table.workspaceId, ws)))),
   );
 }
 

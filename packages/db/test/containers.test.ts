@@ -97,6 +97,10 @@ describe("move", () => {
       { id: D, parent: B, depth: 2, v: 0 },
       { id: E, parent: null, depth: 1, v: 0 },
     ]);
+    // In two statements the foreign key fails between them.
+    await expect(
+      database.handle.db.update(projectContainers).set({ parentId: A, depth: 2 }).where(eq(projectContainers.id, B)),
+    ).rejects.toMatchObject({ cause: { constraint: "project_containers_parent_fk" } });
     expect(await queries.subtree(B)).toEqual([
       { id: B, depth: 1 },
       { id: C, depth: 2 },

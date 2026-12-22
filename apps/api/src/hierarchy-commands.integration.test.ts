@@ -357,6 +357,23 @@ describe("races (§4)", () => {
     }
   });
 
+  it("the root lock lets ordinary inserts under the client through", async () => {
+    const project = await makeProject({ clientId });
+    const other = await handle.pool.connect();
+    try {
+      // What an insert that points at the client and the workspace holds until it commits.
+      await other.query("BEGIN");
+      await other.query("SELECT 1 FROM clients WHERE id = $1 FOR KEY SHARE", [clientId]);
+      await other.query("SELECT 1 FROM workspaces WHERE id = 'a' FOR KEY SHARE");
+      expect(outcome(await create({ clientId, name: "Meanwhile" }))).toBe(201);
+      expect(outcome(await create({ clientId: "none", name: `Meanwhile ${randomUUID()}` }))).toBe(201);
+      expect(outcome(await as("pm", "PATCH", `/projects/${project}`, { clientId: null }))).toBe(200);
+    } finally {
+      await other.query("ROLLBACK");
+      other.release();
+    }
+  });
+
   it("two changes of client: the second is told", async () => {
     const other = await makeClient();
     const [first, second] = await bothOrders(
