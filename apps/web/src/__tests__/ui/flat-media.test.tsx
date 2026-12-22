@@ -1,7 +1,7 @@
 import * as React from "react";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { MediaGrid, MediaItem, ThumbnailFrame, ViewToggle, type ViewMode } from "@/components/ui";
+import { InlineLabel, MediaGrid, MediaItem, MenuItem, ThumbnailFrame, ViewToggle, type ViewMode } from "@/components/ui";
 import { renderWithTooltips } from "../render";
 
 beforeAll(() => {
@@ -17,6 +17,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const classes = (el: Element) => el.className.split(/\s+/);
 const key = (name: string) => fireEvent.keyDown(document.activeElement!, { key: name });
 const names = ["A", "B", "C", "D", "E", "F", "G"];
 
@@ -34,9 +35,10 @@ describe("MediaGrid and MediaItem", () => {
       <MediaItem
         picture={<ThumbnailFrame flat src="/a.jpg" />}
         title="Teaser"
-        lines={["Fifteen seconds for the launch", "In review"]}
+        lines={["Fifteen seconds for the launch"]}
         href="/review/1"
-        trailing={<button type="button">More</button>}
+        menu={<MenuItem>Rename</MenuItem>}
+        meta={[<button key="s" type="button">In review</button>, <InlineLabel key="e" label="Editor" text="Asha" person />]}
       />
       <MediaItem picture={<ThumbnailFrame flat />} title="Trailer" onOpen={onOpen} />
     </MediaGrid>
@@ -66,21 +68,49 @@ describe("MediaGrid and MediaItem", () => {
     const onOpen = vi.fn();
     renderWithTooltips(
       <MediaGrid aria-label="Raw">
-        <MediaItem picture={null} title="Clip" onOpen={onOpen} trailing={<button type="button">More</button>} />
+        <MediaItem picture={null} title="Clip" onOpen={onOpen} menu={<MenuItem>Rename</MenuItem>} meta={[<button key="s" type="button">Backlog</button>]} />
       </MediaGrid>,
     );
-    const more = screen.getByRole("button", { name: "More" });
-    expect(more.closest("[data-media-target]")).toBeNull();
-    fireEvent.click(more);
+    for (const name of ["Actions for Clip", "Backlog"]) {
+      const control = screen.getByRole("button", { name });
+      expect(control.closest("[data-media-target]")).toBeNull();
+      fireEvent.click(control);
+    }
     expect(onOpen).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Clip" }));
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
+  it("has one compact icon button for its menu, in the line of the title", async () => {
+    renderWithTooltips(grid());
+    const trigger = screen.getByRole("button", { name: "Actions for Teaser" });
+    expect(trigger.textContent).toBe("");
+    expect(classes(trigger)).toContain("size-control-flat");
+    expect(classes(trigger).filter((name) => /^border/.test(name))).toEqual([]);
+    expect(screen.queryByRole("button", { name: "Actions for Trailer" })).toBeNull();
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    expect(await screen.findByRole("menuitem", { name: "Rename" })).toBeTruthy();
+  });
+
+  it("shows each piece of metadata as its own item, not as one string", () => {
+    renderWithTooltips(grid());
+    const meta = document.querySelector("[data-media-meta]")!;
+    expect(meta.children).toHaveLength(2);
+    expect(meta.textContent).not.toContain("·");
+    expect(screen.getByRole("link", { name: /^Teaser/ }).textContent).not.toContain("In review");
+  });
+
+  it("keeps the focus ring clear of the text, all of it", () => {
+    renderWithTooltips(grid());
+    const link = screen.getByRole("link", { name: /^Teaser/ });
+    expect(classes(link)).toEqual(expect.arrayContaining(["outline-offset-4", "pb-1", "row-span-3"]));
+  });
+
   it("has columns by width, and no box around a picture", () => {
     const { container } = renderWithTooltips(grid());
     expect(screen.getByRole("list").className).toContain("grid-cols-media");
-    expect(container.innerHTML).not.toMatch(/\b(rounded-(?!control)|shadow-)/);
+    expect(container.innerHTML).not.toMatch(/\b(rounded-(?!control|full)|shadow-)/);
   });
 
   it("moves by item sideways, by row up and down, and to the ends", () => {
@@ -116,7 +146,7 @@ describe("MediaGrid and MediaItem", () => {
 
   it("leaves the arrows alone inside a control of an item", () => {
     renderWithTooltips(grid());
-    const more = screen.getByRole("button", { name: "More" });
+    const more = screen.getByRole("button", { name: "In review" });
     more.focus();
     key("ArrowRight");
     expect(document.activeElement).toBe(more);
@@ -130,7 +160,7 @@ describe("MediaGrid and MediaItem", () => {
           {["A", "B"].map((name) => (
             <MediaItem
               key={name}
-              picture={null}
+              picture={<ThumbnailFrame flat src={`/${name}.jpg`} />}
               title={name}
               onOpen={onOpen}
               selected={selected.includes(name)}
@@ -149,11 +179,21 @@ describe("MediaGrid and MediaItem", () => {
       expect(row("B").getAttribute("aria-selected")).toBe("false");
     });
 
-    it("shows it with a check and a 2px bar, not by colour alone", () => {
+    it("shows it with a check and an edge around the whole picture, not by colour alone", () => {
       renderWithTooltips(<Host />);
       expect(screen.getByRole("checkbox", { name: "Select A" }).getAttribute("aria-checked")).toBe("true");
-      expect(row("A").querySelector("[data-selection-bar]")!.className).toMatch(/\bh-0\.5\b.*\bbg-fg-strong\b/);
-      expect(row("B").querySelector("[data-selection-bar]")!.className).not.toMatch(/\bbg-fg-strong\b/);
+      expect(classes(row("A"))).toContain("group/media");
+      expect(classes(row("A").querySelector("[data-frame-edge]")!)).toEqual(
+        expect.arrayContaining(["inset-0", "group-aria-selected/media:border-2", "group-aria-selected/media:border-fg-strong"]),
+      );
+    });
+
+    it("gives the checkbox a 44px slot on touch, all of which works", () => {
+      renderWithTooltips(<Host />);
+      const slot = screen.getByRole("checkbox", { name: "Select B" }).closest("label")!;
+      expect(classes(slot)).toEqual(expect.arrayContaining(["pointer-coarse:min-h-11", "pointer-coarse:min-w-11"]));
+      fireEvent.click(slot);
+      expect(row("B").getAttribute("aria-selected")).toBe("true");
     });
 
     it("changes with the checkbox, and with Space on the item, which does not open it", () => {
@@ -180,11 +220,27 @@ describe("MediaGrid and MediaItem", () => {
 });
 
 describe("ThumbnailFrame, flat", () => {
-  it("has no radius and no pill, with its badges in place", () => {
-    const { container } = renderWithTooltips(<ThumbnailFrame flat src="/a.jpg" version={2} timecodeMs={125_000} />);
-    expect(container.innerHTML).not.toMatch(/\brounded/);
-    expect(screen.getByText("v2")).toBeTruthy();
-    expect(screen.getByText("02:05")).toBeTruthy();
+  const frame = () =>
+    renderWithTooltips(<ThumbnailFrame flat src="/a.jpg" version={2} timecodeMs={125_000} />).container.firstElementChild!;
+
+  it("stands out from the page: a surface step and a hairline, stronger on hover, without a shadow", () => {
+    const root = frame();
+    expect(classes(root)).toContain("bg-surface");
+    expect(classes(root)).not.toContain("bg-media-stage");
+    expect(classes(root.querySelector("[data-frame-edge]")!)).toEqual(
+      expect.arrayContaining(["absolute", "inset-0", "border", "border-subtle", "group-hover/media:border-control"]),
+    );
+    expect(root.outerHTML).not.toMatch(/\b(shadow|ring)-|\brounded-(?!control)/);
+  });
+
+  it.each([
+    ["v2", ["top-2", "left-2"]],
+    ["02:05", ["right-2", "bottom-2"]],
+  ])("keeps %s inside the picture, on a scrim", (text, place) => {
+    const root = frame();
+    const badge = screen.getByText(text);
+    expect(root.contains(badge)).toBe(true);
+    expect(classes(badge)).toEqual(expect.arrayContaining(["absolute", "bg-scrim", "rounded-control", ...place]));
   });
 
   it("leaves other frames as they were", () => {

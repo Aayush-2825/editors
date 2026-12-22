@@ -39,7 +39,11 @@ export interface ThumbnailFrameProps {
   timecodeMs?: number;
   /** Version display number; shown top left. */
   version?: number;
-  /** The flat look of DESIGN_SYSTEM section 12: no radius, plain badges. New and moved screens set it. */
+  /**
+   * The flat look of DESIGN_SYSTEM 12.4: a surface step and a hairline, badges on a
+   * scrim. In a `MediaItem` the hairline answers to hover and selection. New and
+   * moved screens set it.
+   */
   flat?: boolean;
   className?: string;
 }
@@ -50,7 +54,7 @@ const STATE_LABEL: Record<Exclude<ThumbnailState, "ready">, string> = {
   missing: "No preview",
 };
 
-/** Letterboxed on `--media-stage`. `alt=""`: the title sits next to it. */
+/** Letterboxed on `--media-stage`, or on `--bg-surface` when flat. `alt=""`: the title sits next to it. */
 export function ThumbnailFrame({
   src,
   state,
@@ -71,8 +75,8 @@ export function ThumbnailFrame({
     <div
       data-state={resolved}
       className={cn(
-        "relative w-full overflow-hidden bg-media-stage",
-        !flat && "rounded-tile",
+        "relative w-full overflow-hidden",
+        flat ? "bg-surface" : "rounded-tile bg-media-stage",
         aspect === "16:9" ? "aspect-video" : "aspect-9/16",
         className,
       )}
@@ -97,19 +101,29 @@ export function ThumbnailFrame({
         </div>
       )}
       {version === undefined ? null : flat ? (
-        <span className="absolute top-1 left-1 bg-scrim px-1 font-mono text-mono text-fg-strong">{`v${version}`}</span>
+        <span className="absolute top-2 left-2 rounded-control bg-scrim px-1 font-mono text-mono text-fg-strong">{`v${version}`}</span>
       ) : (
         <VersionChip number={version} className="absolute top-1 left-1" />
       )}
       {timecodeMs !== undefined ? (
         <span
           className={cn(
-            "absolute right-1 bottom-1 bg-scrim font-mono text-mono text-fg-strong",
-            flat ? "px-1" : "rounded-sm px-1.5",
+            "absolute bg-scrim font-mono text-mono text-fg-strong",
+            flat ? "right-2 bottom-2 rounded-control px-1" : "right-1 bottom-1 rounded-sm px-1.5",
           )}
         >
           {formatTimecode(timecodeMs)}
         </span>
+      ) : null}
+      {flat ? (
+        // Over the picture, so that a wider edge moves nothing.
+        <span
+          data-frame-edge=""
+          className={cn(
+            "pointer-events-none absolute inset-0 border border-subtle group-hover/media:border-control",
+            "group-aria-selected/media:border-2 group-aria-selected/media:border-fg-strong",
+          )}
+        />
       ) : null}
     </div>
   );

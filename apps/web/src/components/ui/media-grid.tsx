@@ -2,8 +2,12 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { EllipsisIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { ICON_STROKE } from "@/lib/icon-stroke";
 import { Checkbox } from "./checkbox";
+import { IconButton } from "./icon-button";
+import { Menu, MenuContent, MenuTrigger } from "./menu";
 
 const TARGET = "[data-media-target]";
 const Selectable = React.createContext(false);
@@ -81,25 +85,33 @@ export type MediaItemProps = {
   /** A `ThumbnailFrame flat`, or what stands in for it. Not read out: what matters goes in the title or the lines. */
   picture: React.ReactNode;
   title: string;
-  /** One or two more lines under the title. */
+  /** One or two more lines of text under the title. */
   lines?: readonly React.ReactNode[];
-  /** Controls beside the text, always visible: owners, a menu. */
-  trailing?: React.ReactNode;
+  /** `MenuItem`s. They open from one icon button at the right of the title. */
+  menu?: React.ReactNode;
+  /**
+   * Up to three pieces under the text, each its own control or label: for a video its
+   * status (`InlineSelect` or `StatusLabel`), its editor (`InlineSelect person` or
+   * `InlineLabel person`) and, where the page does not say it, its client
+   * (`InlineLabel`); for raw footage its owners. Never one string with dots.
+   */
+  meta?: readonly React.ReactNode[];
 } & ({ href: string; onOpen?: never } | { onOpen: () => void; href?: never }) &
   (
     | { selected: boolean; onSelectedChange: (selected: boolean) => void }
     | { selected?: never; onSelectedChange?: never }
   );
 
-/** The link and the controls share these two lines and columns, side by side in the DOM. */
-const AREA = "col-span-2 col-start-1 row-span-2 row-start-1 grid grid-cols-subgrid grid-rows-subgrid";
+/** Picture, text, metadata. The link lies under all three lines, and the controls over it, beside it in the DOM. */
+const AREA = "col-span-2 col-start-1 row-span-3 row-start-1 grid grid-cols-subgrid grid-rows-subgrid";
 
 /** One picture with its text under it. The whole of it opens it; the ring goes around the whole. */
 export function MediaItem({
   picture,
   title,
   lines = [],
-  trailing,
+  menu,
+  meta = [],
   href,
   onOpen,
   selected,
@@ -110,7 +122,8 @@ export function MediaItem({
   const cell = selectable ? "gridcell" : undefined;
   const target = {
     "data-media-target": "",
-    className: cn(AREA, "text-left"),
+    // The ring stands 4px off, and the padding keeps it as far from the last line.
+    className: cn(AREA, "pb-1 text-left outline-offset-4"),
     onKeyDown: (event: React.KeyboardEvent) => {
       if (event.key !== " " || !canSelect) return;
       event.preventDefault();
@@ -121,12 +134,8 @@ export function MediaItem({
     <>
       <span aria-hidden="true" className="col-span-2 block min-w-0">
         {picture}
-        <span
-          data-selection-bar=""
-          className={cn("mt-1 block h-0.5", canSelect && selected && "bg-fg-strong")}
-        />
       </span>
-      <span className="flex min-w-0 flex-col pt-1">
+      <span className="flex min-w-0 flex-col pt-2">
         <span className="truncate text-body-sm font-semibold text-fg-primary">{title}</span>
         {lines.map((line, index) => (
           <span key={index} className="truncate text-body-sm text-fg-secondary">
@@ -140,7 +149,7 @@ export function MediaItem({
     <div
       role={selectable ? "row" : "listitem"}
       aria-selected={canSelect ? selected : undefined}
-      className="grid min-w-0 grid-cols-media-item content-start"
+      className="group/media grid min-w-0 grid-cols-media-item content-start"
     >
       <div role={cell} className={AREA}>
         {href === undefined ? (
@@ -154,17 +163,49 @@ export function MediaItem({
         )}
       </div>
       {canSelect ? (
-        <div role={cell} className="col-span-2 col-start-1 row-start-1 m-2 self-start justify-self-end">
-          <Checkbox
-            aria-label={`Select ${title}`}
-            checked={selected}
-            onCheckedChange={(checked) => onSelectedChange(checked === true)}
-          />
+        <div
+          role={cell}
+          className="relative z-10 col-span-2 col-start-1 row-start-1 m-2 self-start justify-self-end pointer-coarse:m-0"
+        >
+          {/* A label, so that all of the 44px selects, not only the checkbox in it. */}
+          <label className="flex items-center justify-center pointer-coarse:min-h-11 pointer-coarse:min-w-11">
+            <Checkbox
+              aria-label={`Select ${title}`}
+              checked={selected}
+              onCheckedChange={(checked) => onSelectedChange(checked === true)}
+            />
+          </label>
         </div>
       ) : null}
-      {trailing ? (
-        <div role={cell} className="col-start-2 row-start-2 flex items-center gap-1 self-start pt-1 pl-2">
-          {trailing}
+      {menu ? (
+        <div role={cell} className="col-start-2 row-start-2 self-start pt-1 pl-2">
+          <Menu>
+            <MenuTrigger asChild>
+              <IconButton label={`Actions for ${title}`} icon={<EllipsisIcon strokeWidth={ICON_STROKE} />} />
+            </MenuTrigger>
+            <MenuContent align="end">{menu}</MenuContent>
+          </Menu>
+        </div>
+      ) : null}
+      {meta.length > 0 ? (
+        // Between and on the labels a click still reaches the item under them.
+        <div
+          role={cell}
+          data-media-meta=""
+          className={cn(
+            "pointer-events-none col-span-2 col-start-1 row-start-3 flex min-w-0 flex-wrap items-center gap-x-3 pt-1",
+            "[&_button]:pointer-events-auto [&_select]:pointer-events-auto [&_[tabindex]]:pointer-events-auto",
+          )}
+        >
+          {meta.map((piece, index) => (
+            // A control's own padding is taken back, so that its text starts where the title does.
+            <div
+              key={index}
+              className="flex min-h-control-flat max-w-full min-w-0 items-center has-[button]:-ml-1 has-[select]:-ml-1"
+            >
+              {piece}
+            </div>
+          ))}
         </div>
       ) : null}
     </div>

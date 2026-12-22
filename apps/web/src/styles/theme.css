@@ -449,7 +449,7 @@
   grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
 }
 
-/* One picture with its text, and its controls beside the text. */
+/* One picture with its text, and its menu beside the title. */
 @utility grid-cols-media-item {
   grid-template-columns: minmax(0, 1fr) auto;
 }

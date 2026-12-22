@@ -1,7 +1,7 @@
 import * as React from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { Hairline, InlineSelect, InlineText, OwnerStack, Section } from "@/components/ui";
+import { Hairline, InlineLabel, InlineSelect, InlineText, OwnerStack, Section } from "@/components/ui";
 import { renderWithTooltips } from "../render";
 
 beforeAll(() => {
@@ -91,8 +91,8 @@ describe("InlineSelect", () => {
     const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Status" });
     expect(select.selectedOptions[0]!.text).toBe("Active");
     expect(select.className).not.toMatch(/(^|\s)border/);
-    // In a crowded row it stays wide enough to touch.
-    expect(classes(select.parentElement!)).toContain("min-w-11");
+    // In a crowded row, and inside its edge, it keeps 44px to touch.
+    expect(classes(select.parentElement!)).toEqual(expect.arrayContaining(["min-w-12", "pointer-coarse:min-h-12"]));
     expect(container.querySelector("svg")!.getAttribute("class")).not.toMatch(/opacity-0|hidden|invisible/);
     fireEvent.change(select, { target: { value: "archived" } });
     expect(onChange.mock.calls).toEqual([["archived"]]);
@@ -117,6 +117,67 @@ describe("InlineSelect", () => {
     expect(button.getAttribute("aria-disabled")).toBe("true");
     fireEvent.focus(button);
     expect((await screen.findByRole("tooltip")).textContent).toBe("Read only");
+  });
+});
+
+describe("InlineSelect with a mark", () => {
+  const options = [
+    { value: "review", label: "In review", status: "attention" },
+    { value: "approved", label: "Approved", status: "success" },
+  ] as const;
+  const shown = (container: Element) => container.querySelector("[data-inline-value]")!;
+
+  it("shows a status as icon, word and caret, in the colour of the status", () => {
+    const { container } = renderWithTooltips(<InlineSelect label="Status" value="review" options={options} onChange={vi.fn()} />);
+    expect(shown(container).querySelectorAll("svg")).toHaveLength(2);
+    expect(shown(container).textContent).toBe("In review");
+    expect(shown(container).getAttribute("aria-hidden")).toBe("true");
+    expect(container.innerHTML).toContain("text-status-attention-fg");
+  });
+
+  it("shows a person as an initial and the name", () => {
+    const { container } = renderWithTooltips(
+      <InlineSelect label="Editor" person value="a" options={[{ value: "a", label: "Asha Rao" }]} onChange={vi.fn()} />,
+    );
+    expect(shown(container).textContent).toBe("AAsha Rao");
+  });
+
+  it("has a 2px hairline on hover and focus, and draws the focus ring of the select it covers", () => {
+    const { container } = renderWithTooltips(<InlineSelect label="Status" value="review" options={options} onChange={vi.fn()} />);
+    expect(classes(container.firstElementChild!)).toEqual(
+      expect.arrayContaining([
+        "rounded-control",
+        "border",
+        "border-transparent",
+        "hover:border-control",
+        "has-focus-visible:border-control",
+        "has-focus-visible:outline-2",
+      ]),
+    );
+  });
+
+  it("keeps the mark when it is blocked", () => {
+    const { container } = renderWithTooltips(
+      <InlineSelect label="Status" value="review" options={options} onChange={vi.fn()} disabledReason="Read only" />,
+    );
+    expect(screen.getByRole("button", { name: "Status: In review" })).toBeTruthy();
+    expect(container.innerHTML).toContain("text-status-attention-fg");
+  });
+});
+
+describe("InlineLabel", () => {
+  it("is plain text with its field read out, and no control", () => {
+    const { container } = render(<InlineLabel label="Client" icon={<svg />} text="Acme" />);
+    expect(container.textContent).toBe("Client: Acme");
+    expect(screen.getByText("Client:").className).toContain("sr-only");
+    expect(container.querySelector("button, select, a, [tabindex]")).toBeNull();
+    expect(container.innerHTML).not.toMatch(/\b(bg-|border|rounded)/);
+  });
+
+  it("shows a person with the same initial as the select", () => {
+    render(<InlineLabel label="Editor" person text="Asha Rao" />);
+    expect(screen.getByText("A").getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getByText("Asha Rao")).toBeTruthy();
   });
 });
 

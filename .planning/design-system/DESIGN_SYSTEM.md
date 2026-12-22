@@ -311,7 +311,7 @@ The reference is the calm of a professional review tool: the work is the only th
 
 ### 12.4 Pictures
 
-Video previews are the only large, colourful things on a page: radius 0, on `--media-stage`, no border. A grid is pictures with 16px of space and two or three lines of text under them, aligned to the picture's left edge. Selection is a 2px `--fg-strong` bar under the picture **and** a check, with `aria-selected`; the focus ring stays a 2px outline around the whole item.
+Video previews are the only large, colourful things on a page: radius 0, on `--bg-surface`, inside a 1px `--border-subtle` hairline that becomes `--border-control` on hover, so that an empty or dark picture still has an edge. Version and duration stand inside the picture, 8px from its edge, on `--overlay-scrim` with radius 2. A grid is pictures with 16px of space and two or three lines under them, aligned to the picture's left edge. What an item says about itself (status, editor, client) is separate pieces, not one string with dots; its actions open from one icon button at the right of the title. Selection is a 2px `--fg-strong` edge around the whole picture **and** a check, with `aria-selected`; the focus ring is a 2px outline around the whole item, 4px clear of it, so the two never look alike.
 
 ### 12.5 Primitives (B1.3, built in P1-B, `apps/web/src/components/ui/`)
 
@@ -326,7 +326,7 @@ Video previews are the only large, colourful things on a page: radius 0, on `--m
 | `ViewToggle` | two 16px icons, Grid and List; `aria-pressed`, and the active one has an underline, a border or a fill, not colour alone |
 | `UnderlineTabs` | words with a 2px line under the active one; replaces the filled tabs for `Normal` and `Canvas` |
 | `SidePanel` | 340 to 420px, hairline at its left side, one at a time |
-| `InlineSelect`, `InlineText` | reads as text, with a subtle caret (select) or underline (text) that is **always** shown; hover and focus add more |
+| `InlineSelect`, `InlineText` | reads as text, with a subtle caret (select) or underline (text) that is **always** shown; hover and focus add more, for a select a `--border-control` hairline. `InlineLabel` is the same without a control, for someone who cannot change it |
 | `OwnerStack` | 18px initials, name and role on hover and focus; never an email |
 | `StatusBadge`, `Button`, `DataTable`, `PageHeader` | changed as section 5 says, same props |
 

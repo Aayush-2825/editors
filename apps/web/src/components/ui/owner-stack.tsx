@@ -3,7 +3,8 @@
 import * as React from "react";
 import { cn } from "@/lib/cn";
 import { roleLabel } from "@/lib/role-label";
-import { AVATAR_STACK_MAX, initialsOf } from "./avatar";
+import { AVATAR_STACK_MAX } from "./avatar";
+import { Initial } from "./initial";
 import { Tooltip } from "./tooltip";
 
 export interface OwnerStackProps {
@@ -18,9 +19,8 @@ export interface OwnerStackProps {
 }
 
 /**
- * Who has a file or a folder: 18px circles, with names and roles on hover and
- * focus. One initial each, because two do not fit in 18px at the smallest text
- * size of 12px. It is a tab stop of its own, so it stands beside the link of a row
+ * Who has a file or a folder: their initials, with names and roles on hover and
+ * focus. It is a tab stop of its own, so it stands beside the link of a row
  * or an item and never inside it.
  */
 export function OwnerStack({ owners, othersCount = 0, from, onPress }: OwnerStackProps) {
@@ -36,13 +36,7 @@ export function OwnerStack({ owners, othersCount = 0, from, onPress }: OwnerStac
   const content = (
     <>
       {shown.map((owner, index) => (
-        <span
-          key={index}
-          aria-hidden="true"
-          className="inline-flex size-4.5 items-center justify-center rounded-full bg-selected text-caption text-fg-primary"
-        >
-          {initialsOf(owner.name).slice(0, 1)}
-        </span>
+        <Initial key={index} name={owner.name} />
       ))}
       {more > 0 ? (
         <span aria-hidden="true" className="text-caption text-fg-secondary tabular-nums">{`+${more}`}</span>

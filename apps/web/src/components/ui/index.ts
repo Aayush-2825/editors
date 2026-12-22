@@ -13,6 +13,8 @@ export * from "./empty-state";
 export * from "./error-state";
 export * from "./hairline";
 export * from "./icon-button";
+export * from "./initial";
+export * from "./inline-label";
 export * from "./inline-select";
 export * from "./inline-text";
 export * from "./input";

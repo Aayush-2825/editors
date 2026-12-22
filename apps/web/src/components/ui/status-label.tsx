@@ -21,6 +21,12 @@ const STATUS_ICON: Record<StatusName, LucideIcon> = {
   neutral: CircleIcon,
 };
 
+/** The shape of a status, in the colour of the text around it. */
+export function StatusMark({ status }: { status: StatusName }) {
+  const Icon = STATUS_ICON[status];
+  return <Icon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-3.5 shrink-0" />;
+}
+
 export interface StatusLabelProps {
   status: StatusName;
   label: string;
@@ -29,13 +35,12 @@ export interface StatusLabelProps {
 
 /** The status of a row or a page: an icon and a word, no fill (DESIGN_SYSTEM 12.1). */
 export function StatusLabel({ status, label, className }: StatusLabelProps) {
-  const Icon = STATUS_ICON[status];
   return (
     <span
       data-status={status}
       className={cn("inline-flex items-center gap-1 text-body-sm whitespace-nowrap", STATUS_TEXT[status], className)}
     >
-      <Icon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-3.5 shrink-0" />
+      <StatusMark status={status} />
       {label}
     </span>
   );

@@ -12,6 +12,8 @@ const FLAT_FILES = [
   "drawer",
   "hairline",
   "icon-button",
+  "initial",
+  "inline-label",
   "inline-select",
   "inline-text",
   "media-grid",
@@ -28,7 +30,7 @@ const FLAT_FILES = [
   "view-toggle",
 ];
 /** Round because they are avatars, the one use besides dots (DESIGN_SYSTEM 2.5). */
-const AVATARS = new Set(["owner-stack"]);
+const AVATARS = new Set(["initial"]);
 
 const source = (name: string) =>
   readFileSync(path.resolve(import.meta.dirname, `../../components/ui/${name}.tsx`), "utf8")
