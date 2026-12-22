@@ -347,8 +347,22 @@ export interface RequestReviewInput {
   readonly complete?: Complete;
 }
 
+/** What a command that opens a review as one of its steps adds to the same transaction. */
+export interface AroundRequest<Held, Extra extends object> {
+  /** After the seat holders and the project, before the deliverable: locks that sort between them. */
+  readonly before: (tx: ScopedRepository, video: { readonly projectId: string; readonly deliverableId: string }) => Promise<Held>;
+  /** On the locked rows, before the caller's copy is judged. */
+  readonly check: (chain: ReviewChain) => void;
+  /** With the request open. What it returns is added to the response. */
+  readonly after: (tx: ScopedRepository, opened: { readonly chain: ReviewChain; readonly requestId: string; readonly held: Held }) => Promise<Extra>;
+}
+
 /** `reviews.request` (§4.2): opens a request, moves the version, deliverable and task. */
-export async function requestReview(repo: ScopedRepository, input: RequestReviewInput) {
+export async function requestReview<Held = void, Extra extends object = object>(
+  repo: ScopedRepository,
+  input: RequestReviewInput,
+  around?: AroundRequest<Held, Extra>,
+) {
   const { body, actor } = input;
   if (actor.kind !== "member") throw new AuthzDeniedError(deny("role"));
   const command = body.stage === "internal" ? "open_internal_review" : "open_client_review";
@@ -373,16 +387,18 @@ export async function requestReview(repo: ScopedRepository, input: RequestReview
     repo.transaction(async (tx) => {
       // Lock order (§6.6): seat users and project first, then the deliverable chain.
       const [found] = await tx
-        .select({ projectId: deliverables.projectId })
+        .select({ projectId: deliverables.projectId, deliverableId: deliverables.id })
         .from(versions)
         .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
         .where(eq(versions.id, input.versionId))
         .limit(1);
       if (!found) throw new ReviewNotFoundError("version");
       const context = await lockSeatContext(tx, { projectId: found.projectId, userIds: userIdsOf(body.reviewers) });
+      const held = await around?.before(tx, found);
       const chain = await lockReviewChain(tx, { versionId: input.versionId });
       const { version, deliverable } = chain;
       assertProjectUnchanged(deliverable.projectId, found.projectId);
+      around?.check(chain);
       assertFresh("version", version, body.expectedRowVersion, versionRef);
 
       const move = versionReviewMachine.transition({
@@ -471,10 +487,12 @@ export async function requestReview(repo: ScopedRepository, input: RequestReview
         },
       });
 
+      const extra = await around?.after(tx, { chain, requestId, held: held as Held });
       const response = {
         reviewRequest: await loadRequestView(tx, requestId),
         version: versionRef(updated),
         task: await taskSnapshot(tx, deliverable.taskId),
+        ...(extra as Extra),
       };
       await input.complete?.(tx, response);
       return response;

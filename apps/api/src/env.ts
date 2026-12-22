@@ -1,3 +1,5 @@
+import { loadShareTokens } from "@repo/commands";
+
 export interface ApiEnv {
   nodeEnv: string;
   host: string;
@@ -63,6 +65,9 @@ export function validateApiEnv(source: NodeJS.ProcessEnv = process.env): void {
   if (source.NODE_ENV === "production" && !source.BILLING_WEBHOOK_SECRET?.trim()) {
     throw new Error("BILLING_WEBHOOK_SECRET is required in production.");
   }
+
+  // Read here so that a missing or malformed key stops the start, not the first share link.
+  loadShareTokens(source);
 
   // Behind Caddy and the web proxy the API must know which hops to believe, or
   // every client shares the proxies' address (one rate-limit bucket for all).

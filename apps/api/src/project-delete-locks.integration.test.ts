@@ -91,6 +91,9 @@ describe("a new share link, and a delete of the project", () => {
     const [projectId, deliverableId] = [randomUUID(), randomUUID()];
     await handle.db.insert(projects).values({ id: projectId, workspaceId: "a", name: `Gone ${projectId}`, clientId: "client-a" });
     await handle.db.insert(deliverables).values({ id: deliverableId, workspaceId: "a", projectId, name: "Cut" });
+    await handle.db.insert(versions).values({
+      id: randomUUID(), workspaceId: "a", deliverableId, versionNumber: 1, originalKey: "a/cut.mp4", uploadedBy: ids.editor, processingStatus: "ready", isClientVisible: true,
+    });
     const link = () => as("pm", "POST", "/share-links", { scope: "video", assetId: deliverableId });
     const remove = () => deleteProject(projectId);
     const held = { table: "projects", id: projectId } as const;

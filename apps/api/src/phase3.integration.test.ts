@@ -29,7 +29,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
-import { hashShareToken } from "./routes/share-links.js";
+import { hashShareToken } from "./commands/share-links.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
 import { createWorkspaceSlugCache } from "./services/workspace-cache.js";
 

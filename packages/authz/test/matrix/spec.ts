@@ -134,6 +134,7 @@ export const VERSION_RULES = {
     state: opensInternal,
   },
   request_review_client: { who: MANAGERS, state: opensClient },
+  send_to_client: { who: MANAGERS, state: opensClient },
   cancel_request: {
     who: MANAGERS,
     when: { editor: (s) => s.requester, scriptwriter: (s) => s.requester, client: (s) => s.requester },

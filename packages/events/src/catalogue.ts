@@ -95,6 +95,18 @@ export const EVENT_CATALOGUE = {
     aggregateType: "review_request",
     payload: z.strictObject({ ...reviewRef, cause: z.string().min(1) }),
   },
+  /** A version was sent to the client (B6-PLAN §5.1). Client seats also have their `review.requested`. */
+  "delivery.sent_to_client": {
+    aggregateType: "review_request",
+    payload: z.strictObject({
+      requestId: id,
+      versionId: id,
+      deliverableId: id,
+      projectId: id,
+      shareLinkId: nullableId,
+      guestSeatIds: z.array(id),
+    }),
+  },
   "version.upload_completed": {
     aggregateType: "version",
     payload: z.strictObject({

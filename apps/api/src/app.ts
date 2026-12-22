@@ -9,6 +9,7 @@ import {
   type AppAuth,
   type SendAuthEmailFn,
 } from "@repo/auth";
+import { loadShareTokens, type ShareTokens } from "@repo/commands";
 import { InvalidCursorError, pingDatabase, type Database } from "@repo/db";
 import { isInvitationOpenForEmail } from "@repo/db/lookups";
 import type { AuthMethodsSummary } from "@repo/shared";
@@ -84,6 +85,8 @@ export interface BuildApiServerDeps {
   sendEmail: SendAuthEmailFn;
   /** Mails a guest their code. Without it asking for one answers 503. */
   sendGuestCode?: SendGuestCode;
+  /** Writes share link tokens. Defaults to `SHARE_LINK_TOKEN_KEYS`. */
+  shareTokens?: ShareTokens;
   redis?: Redis;
   workspaceCache?: WorkspaceSlugCache;
   checkPostgres?: () => Promise<void>;
@@ -194,6 +197,8 @@ export async function buildApiServer(
     // Every limiter answers the same 429 (`RATE_LIMITED` + `Retry-After`).
     errorResponseBuilder: (_request, context) => rateLimited(context.ttl / 1000),
   });
+
+  const shareTokens = deps.shareTokens ?? loadShareTokens();
 
   const limiter: RateLimiter = createRateLimiter({
     enabled: deps.authRateLimit ?? false,
@@ -462,6 +467,7 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
+      shareTokens,
     }),
   );
 
@@ -472,6 +478,7 @@ export async function buildApiServer(
       domainConfig: deps.domainConfig,
       storage: deps.storage,
       sendGuestCode: deps.sendGuestCode,
+      shareTokens,
     }),
   );
 

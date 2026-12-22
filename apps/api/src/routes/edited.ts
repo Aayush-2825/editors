@@ -32,6 +32,7 @@ import {
   planVideoSchema,
   RESTRICTED_EDITOR_CATEGORIES,
   type EditedItem,
+  type EditedStatus,
 } from "@repo/shared";
 import { getQuantizedPresignTtl, type StorageClient } from "@repo/storage";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
@@ -57,7 +58,10 @@ export interface EditedRoutesDeps {
 }
 
 const params = z.object({ projectId: z.string().min(1) });
-const reviewLabels = new Map(DEFAULT_WORKFLOW_STATUSES.map((status) => [status.systemCategory, status.label]));
+const reviewLabels = new Map<EditedStatus, string>([
+  ...DEFAULT_WORKFLOW_STATUSES.map((status) => [status.systemCategory, status.label] as const),
+  ["ready_to_send", "Ready to send"],
+]);
 
 export function createEditedRoutes(deps: EditedRoutesDeps): FastifyPluginAsyncZod {
   return async (app) => {
@@ -165,6 +169,7 @@ export function createEditedRoutes(deps: EditedRoutesDeps): FastifyPluginAsyncZo
             items
               .filter((row) => authorize(perms, { kind: "deliverable", id: row.deliverableId }, "view").allow)
               .map(async (row): Promise<EditedItem> => {
+                const taskLabel = row.status === "ready_to_send" ? null : row.taskLabel;
                 const version = shown.get(row.deliverableId);
                 return {
                   deliverableId: row.deliverableId,
@@ -176,9 +181,9 @@ export function createEditedRoutes(deps: EditedRoutesDeps): FastifyPluginAsyncZo
                   versionId: version?.id ?? null,
                   versionNumber: version?.versionNumber ?? null,
                   status: {
-                    source: row.taskLabel === null ? "review" : "task",
+                    source: taskLabel === null ? "review" : "task",
                     key: row.status,
-                    label: row.taskLabel ?? reviewLabels.get(row.status)!,
+                    label: taskLabel ?? reviewLabels.get(row.status)!,
                   },
                   editor: row.editorName === null ? null : { name: row.editorName },
                   client: row.clientName === null ? null : { name: row.clientName },

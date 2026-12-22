@@ -63,6 +63,10 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
       return requestReview(ctx, target, "open_internal_review");
     case "request_review_client":
       return requestReview(ctx, target, "open_client_review");
+    case "send_to_client": {
+      const reveal = actionRule(ctx, target, "set_client_visible");
+      return reveal.allow ? requestReview(ctx, target, "open_client_review") : reveal;
+    }
     case "cancel_request":
       return requestCommand(actor, target, "cancel");
     case "amend_reviewers":

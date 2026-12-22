@@ -14,6 +14,8 @@
  *   client or guest (A7b).
  * - `assign_raw` says who raw folders and files belong to (FH §8); on a project it is asking whom
  *   one may name there. It never grants the project.
+ * - `send_to_client` shows a version to the client and asks for their review in one step; it is
+ *   checked together with the actions it stands for (B6-PLAN §3.4).
  * - `manage_upload` finishes or aborts an upload someone else started. Whoever
  *   started it needs only `upload`.
  * - `set_payable_editor` changes who a deliverable's D6 earning goes to (A8).
@@ -31,6 +33,7 @@ export const ACTIONS = [
   "upload",
   "request_review_internal",
   "request_review_client",
+  "send_to_client",
   "cancel_request",
   "amend_reviewers",
   "approve",
@@ -162,6 +165,7 @@ export const RESOURCE_ACTIONS = {
     "set_client_visible",
     "request_review_internal",
     "request_review_client",
+    "send_to_client",
     "cancel_request",
     "amend_reviewers",
     "approve",

@@ -23,6 +23,7 @@ The actor holds a pending seat on the open internal request and did not upload t
 | set_download_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | request_review_internal | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | request_review_client | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| send_to_client | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | cancel_request | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | amend_reviewers | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | approve | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN |
@@ -75,6 +76,7 @@ Staff uploaded the version.
 |---|---|---|---|---|---|---|
 | request_review_internal | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | request_review_client | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| send_to_client | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | set_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | approve | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
 
@@ -709,6 +711,7 @@ As the first table, with the workspace in `read_only` (§5.7).
 | set_download_access | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | request_review_internal | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | request_review_client | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| send_to_client | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | cancel_request | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | amend_reviewers | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | approve | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN |

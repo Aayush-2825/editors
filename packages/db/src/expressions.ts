@@ -4,7 +4,7 @@
  * Values are always bound as parameters.
  */
 import { ilike, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
-import { TEXT_SORT_KEY_LENGTH, type WorkflowSystemCategory } from "@repo/shared";
+import { TEXT_SORT_KEY_LENGTH, type EditedStatus } from "@repo/shared";
 import type { NamedSortKey } from "./pagination.js";
 import { clients, deliverables, projectFiles, projects, reviewRequests, tasks, versions, workflowStatuses } from "./schema/tables.js";
 
@@ -107,15 +107,15 @@ export function hasVersion(): SQL {
 }
 
 /**
- * Where a video stands: its task's category or, without a task, its review in the
- * same words. The query left-joins `tasks` and `workflow_statuses`.
+ * Where a video stands: approved inside and not sent to the client yet; else its
+ * task's category or, without a task, its review in the same words. The query
+ * left-joins `tasks` and `workflow_statuses`.
  */
-export const videoStatus: SQL<WorkflowSystemCategory> = sql<WorkflowSystemCategory>`coalesce(${workflowStatuses.systemCategory}, case
+export const videoStatus: SQL<EditedStatus> = sql<EditedStatus>`case when ${deliverables.status} = 'internal_approved' then 'ready_to_send' else coalesce(${workflowStatuses.systemCategory}, case
   when ${deliverables.deliveredAt} is not null then 'delivered'
-  when ${deliverables.status} in ('in_review', 'internal_approved') then 'in_review'
-  when ${deliverables.status} in ('approved', 'changes_requested') then ${deliverables.status}
+  when ${deliverables.status} in ('in_review', 'approved', 'changes_requested') then ${deliverables.status}
   when ${hasVersion()} then 'in_progress'
-  else 'backlog' end)`;
+  else 'backlog' end) end`;
 
 /** The project of the outer `deliverables` row has no client, or is this client's. */
 export function deliverableProjectOpenToClient(clientId: string): SQL {

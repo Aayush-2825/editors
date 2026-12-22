@@ -1,4 +1,5 @@
-import { appendEvent, eventActorOf } from "@repo/commands";
+import { createHash } from "node:crypto";
+import { appendEvent, eventActorOf, type ShareTokens } from "@repo/commands";
 import {
   and,
   auditLogs,
@@ -6,6 +7,7 @@ import {
   eq,
   generateId,
   guestSessions,
+  hasClientVisibleVersion,
   inArray,
   isNull,
   or,
@@ -20,6 +22,8 @@ import { lockProjectsOf } from "./project-locks.js";
 import { assertFresh, assertWritableFor, versioned, type AuditSource } from "./support.js";
 
 type ShareLinkRow = typeof shareLinksTable.$inferSelect;
+
+export const hashShareToken = (token: string): string => createHash("sha256").update(token).digest("hex");
 
 /** What a staff caller may see of a link: never the token or passcode hash. */
 export function toShareLinkView(row: ShareLinkRow) {
@@ -160,10 +164,64 @@ export async function revoke(
 }
 
 export interface CreateShareLinkInput {
-  readonly values: typeof shareLinksTable.$inferInsert;
+  readonly values: Omit<typeof shareLinksTable.$inferInsert, "id" | "workspaceId" | "tokenHash" | "tokenKeyId">;
+  readonly tokens: ShareTokens;
   /** Written to the audit row: what the caller asked for. */
   readonly requested: { readonly scope: string; readonly mode: string; readonly assetId: string | null };
   readonly audit: AuditSource;
+}
+
+/** The link with its audit row and event. The caller holds the project, and the video if it names one. */
+export async function insertLink(tx: ScopedRepository, input: CreateShareLinkInput): Promise<{ link: ShareLinkRow; token: string }> {
+  const id = generateId();
+  const tokenKeyId = input.tokens.currentKeyId;
+  const token = input.tokens.token(id, tokenKeyId)!;
+  const [link] = await tx
+    .insert(shareLinksTable)
+    .values({ ...input.values, id, workspaceId: tx.workspaceId, tokenHash: hashShareToken(token), tokenKeyId })
+    .returning();
+  await tx.insert(auditLogs).values({
+    id: generateId(),
+    actorUserId: input.audit.actorUserId,
+    action: "share_link.created",
+    targetType: "share_link",
+    targetId: id,
+    ipAddress: input.audit.ipAddress ?? null,
+    userAgent: input.audit.userAgent ?? null,
+    metadata: input.requested,
+  });
+  await appendEvent(tx, {
+    type: "share_link.created",
+    aggregate: { id, seq: link!.eventSeq },
+    actor: eventActorOf(input.audit),
+    payload: {
+      shareLinkId: id,
+      projectId: link!.projectId,
+      scopeType: link!.scopeType,
+      deliverableId: link!.deliverableId,
+      mode: link!.mode,
+    },
+  });
+  return { link: link!, token };
+}
+
+/** Someone who opens the link would find something: a version the client may see. */
+async function assertSomethingToShow(tx: ScopedRepository, scope: CreateShareLinkInput["values"]): Promise<void> {
+  const [shown] = await tx
+    .select({ id: deliverables.id })
+    .from(deliverables)
+    .where(
+      and(
+        scope.deliverableId ? eq(deliverables.id, scope.deliverableId) : eq(deliverables.projectId, scope.projectId!),
+        scope.folderName ? eq(deliverables.folderName, scope.folderName) : undefined,
+        isNull(deliverables.deletedAt),
+        hasClientVisibleVersion(),
+      ),
+    )
+    .limit(1);
+  if (!shown) {
+    throw new ApiHttpError(422, "EMPTY_SCOPE", "Nothing here is visible to the client yet. Share a version with the client first.");
+  }
 }
 
 /**
@@ -171,7 +229,7 @@ export interface CreateShareLinkInput {
  * No `Idempotency-Key`: a replayed 201 would have to store the raw token, and
  * only its hash is kept at rest. Locks: the project, then the video, FOR KEY SHARE.
  */
-export async function create(repo: ScopedRepository, input: CreateShareLinkInput): Promise<ShareLinkRow> {
+export async function create(repo: ScopedRepository, input: CreateShareLinkInput) {
   return repo.transaction(async (tx) => {
     const { projectId, deliverableId } = input.values;
     if (projectId && (await lockProjectsOf(tx, { projectId })).length === 0) throw scopeGone();
@@ -179,30 +237,8 @@ export async function create(repo: ScopedRepository, input: CreateShareLinkInput
       const [video] = await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.id, deliverableId)).for("key share");
       if (!video) throw scopeGone();
     }
-    const [created] = await tx.insert(shareLinksTable).values(input.values).returning();
-    await tx.insert(auditLogs).values({
-      id: generateId(),
-      actorUserId: input.audit.actorUserId,
-      action: "share_link.created",
-      targetType: "share_link",
-      targetId: created!.id,
-      ipAddress: input.audit.ipAddress ?? null,
-      userAgent: input.audit.userAgent ?? null,
-      metadata: input.requested,
-    });
-    await appendEvent(tx, {
-      type: "share_link.created",
-      aggregate: { id: created!.id, seq: created!.eventSeq },
-      actor: eventActorOf(input.audit),
-      payload: {
-        shareLinkId: created!.id,
-        projectId: created!.projectId,
-        scopeType: created!.scopeType,
-        deliverableId: created!.deliverableId,
-        mode: created!.mode,
-      },
-    });
-    return created!;
+    await assertSomethingToShow(tx, input.values);
+    return insertLink(tx, input);
   });
 }
 

@@ -35,6 +35,7 @@ Copy `.env.example` to `.env` on your production host and fill in real values:
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Cloudflare R2 / S3 / RustFS | CORS must expose `ETag` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Transactional email (invites, 2FA, digests) | Resend / Postmark / SES in prod |
 | `BILLING_WEBHOOK_SECRET` | HMAC-SHA256 webhook secret | Verifies `x-billing-signature` on `/api/v1/webhooks/billing/:provider` |
+| `SHARE_LINK_TOKEN_KEYS` | `<id>:<32+ random characters>`, current key first | Share link tokens are derived from it; the API and the worker need the same value. To rotate, put a new key in front and keep the old one until its links are gone; after a leak, revoke the links whose `token_key_id` names it |
 
 ---
 

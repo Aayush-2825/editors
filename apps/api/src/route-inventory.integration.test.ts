@@ -114,6 +114,10 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     url: "/videos/versions/version-a/review-requests",
     payload: { stage: "internal", reviewers: [{ userId: "user-a" }], expectedRowVersion: 0 },
   },
+  [`POST ${VERSION}/send-to-client`]: {
+    url: "/videos/versions/version-a/send-to-client",
+    payload: { expectedRowVersion: 0, guestEmails: ["guest@client.test"] },
+  },
   [`POST ${WORKSPACE}/review-requests/:requestId/decisions`]: {
     url: "/review-requests/request-a/decisions",
     payload: { decision: "approve" },

@@ -28,6 +28,28 @@ export const createReviewRequestSchema = z.object({
   makeClientVisible: z.boolean().optional(),
 });
 
+const future = (value: string) => Date.parse(value) > Date.now();
+
+/** `POST /videos/versions/:versionId/send-to-client` (B6-PLAN §5.1). A link is made or reused only for guests. */
+export const sendToClientSchema = z.object({
+  /** The version's `row_version` the caller saw. */
+  expectedRowVersion: expectedRowVersionSchema,
+  /** From `reviewer-candidates?stage=client`. */
+  clientUserIds: z.array(z.string().trim().min(1)).max(20).default([]),
+  guestEmails: z.array(z.string().trim().toLowerCase().email()).max(10).default([]),
+  message: z.string().trim().max(2000).optional(),
+  dueAt: z.string().datetime({ offset: true }).optional(),
+  link: z
+    .object({
+      passcode: z.string().trim().min(4).max(64).optional(),
+      expiresAt: z.string().datetime({ offset: true }).refine(future, "Choose a time to come.").optional(),
+      canComment: z.boolean().default(true),
+      canDownload: z.boolean().default(false),
+    })
+    .default({ canComment: true, canDownload: false }),
+});
+export type SendToClientInput = z.infer<typeof sendToClientSchema>;
+
 /** `GET /videos/versions/:versionId/reviewer-candidates`. */
 export const reviewerCandidatesQuerySchema = z.object({ stage: z.enum(REVIEW_STAGES) });
 

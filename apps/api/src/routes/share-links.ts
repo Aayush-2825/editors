@@ -1,13 +1,12 @@
-import { createHash, randomBytes } from "node:crypto";
 import type { AppAuth } from "@repo/auth";
 import { actorUserId, authorize, domainActorFor, toPerm, type ResourceAction } from "@repo/authz";
+import type { ShareTokens } from "@repo/commands";
 import {
   and,
   createRepository,
   deliverables,
   desc,
   eq,
-  generateId,
   inArray,
   isNull,
   hasClientVisibleVersion,
@@ -41,7 +40,7 @@ import { createComment, refuseAnnotation } from "../commands/comments.js";
 import { confirmGuestCode, requestGuestCode, type SendGuestCode } from "../commands/guest-codes.js";
 import { enterShareLink, findGuestSession, type GuestSession } from "../commands/guests.js";
 import { shareLinks as shareLinkCommands } from "../commands/index.js";
-import { assertLinkOpen } from "../commands/share-links.js";
+import { assertLinkOpen, hashShareToken } from "../commands/share-links.js";
 import { reviews } from "../commands/reviews.js";
 import { idempotently } from "../lib/idempotency.js";
 import { assertDecidable, authorizeDecisionAccess, externalStatus } from "./reviews.js";
@@ -64,10 +63,7 @@ export interface ShareLinkRoutesDeps {
   domainConfig: DomainConfig;
   storage?: StorageClient;
   sendGuestCode?: SendGuestCode;
-}
-
-export function hashShareToken(rawToken: string): string {
-  return createHash("sha256").update(rawToken).digest("hex");
+  shareTokens: ShareTokens;
 }
 
 export function createShareLinkRoutes(
@@ -345,18 +341,13 @@ export function createShareLinkRoutes(
           scopeType === "deliverable"
             ? policy.deliverables.get(body.assetId!)!.projectId
             : body.projectId!;
-        const rawToken = randomBytes(24).toString("base64url");
-        const tokenHash = hashShareToken(rawToken);
-        const id = generateId();
         const passcode = body.passcode
           ? await hashPasscode(body.passcode)
           : { passcodeHash: null, passcodeAlgo: null };
 
-        const created = await shareLinkCommands.create(repo, {
+        const { link: created, token } = await shareLinkCommands.create(repo, {
+          tokens: deps.shareTokens,
           values: {
-            id,
-            workspaceId: repo.workspaceId,
-            tokenHash,
             scopeType,
             mode: body.mode,
             deliverableId: scopeType === "deliverable" ? body.assetId! : null,
@@ -384,7 +375,7 @@ export function createShareLinkRoutes(
             expiresAt: created.expiresAt,
             rowVersion: created.rowVersion,
           },
-          token: rawToken,
+          token,
         });
       },
     );

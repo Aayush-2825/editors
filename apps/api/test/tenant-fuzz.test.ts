@@ -155,6 +155,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
     reviewers: [{ userId: "user-a" }],
     expectedRowVersion: 0,
   },
+  [`POST ${WORKSPACE}/videos/versions/:versionId/send-to-client`]: { expectedRowVersion: 0, guestEmails: ["guest@client.test"] },
   [`POST ${WORKSPACE}/review-requests/:requestId/decisions`]: { decision: "approve" },
   [`POST ${WORKSPACE}/access-requests/:requestId/decision`]: { decision: "approve", expectedRowVersion: 0 },
   [`POST ${WORKSPACE}/review-requests/:requestId/cancel`]: { expectedRowVersion: 0 },

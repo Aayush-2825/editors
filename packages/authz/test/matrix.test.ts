@@ -1032,7 +1032,7 @@ it("permission-matrix.md matches the rules", async () => {
     table(
       "Version: draft, ready, no request",
       "Staff uploaded the version.",
-      ["request_review_internal", "request_review_client", "set_client_visible", "approve"],
+      ["request_review_internal", "request_review_client", "send_to_client", "set_client_visible", "approve"],
       { kind: "version", id: "v-1" },
       scenario({ review: "draft", request: null, seat: "none", uploader: true }),
     ),

@@ -140,7 +140,7 @@ const P = `/projects/${id("project", 0)}`;
 const LISTS = [
   "/hierarchy/clients", `/hierarchy/nodes?clientId=${id("client", 0)}`, "/hierarchy/nodes?clientId=none", `/hierarchy/nodes?parentId=${id("container", 0)}`, `/hierarchy/nodes?parentId=${id("container", 2)}`,
   `/hierarchy/nodes?parentId=${id("container", 2)}&sort=name_asc`,
-  `${P}/edited`, `${P}/edited?sort=name_asc`, `${P}/edited?status=in_review`, `${P}/edited?status=approved`, `${P}/edited?assigneeId=me`, `${P}/edited?assigneeId=none`, `${P}/edited?group=Reels`,
+  `${P}/edited`, `${P}/edited?sort=name_asc`, `${P}/edited?status=approved`, `${P}/edited?assigneeId=me`, `${P}/edited?assigneeId=none`, `${P}/edited?group=Reels`,
   `${P}/raw`, `${P}/raw?folderId=${id("folder", 1)}`, `${P}/raw?owner=me`, `${P}/raw?owner=none`, `${P}/raw?search=clip&sort=name_asc`, `${P}/raw?kind=raw&folderId=${id("folder", 3)}`,
 ];
 const SINGLES = [
@@ -148,8 +148,15 @@ const SINGLES = [
   `${P}/raw/files/${id("file", 1)}/download`, `${P}/raw/files/${id("file", 1)}/playback`,
 ];
 
-/** What a plan allows to differ from the recorded answer; nothing yet. */
-const ALLOWED = (_who: Who, _url: string, recorded: string): string => recorded;
+type Edited = { items: { deliverableId: string; status: object }[]; nextCursor: string | null };
+const internallyApproved = [id("video", 3), id("video", 8)];
+/** The one change P2-A's brief names: a video approved inside and not sent yet says so, and no longer "In Review". */
+const ALLOWED = (_who: Who, url: string, recorded: string): string => {
+  if (!url.startsWith(`${P}/edited`) || !recorded.startsWith("200 ")) return recorded;
+  const body = JSON.parse(recorded.slice(4)) as Edited;
+  const status = { source: "review", key: "ready_to_send", label: "Ready to send" };
+  return `200 ${JSON.stringify({ ...body, items: body.items.map((item) => (internallyApproved.includes(item.deliverableId) ? { ...item, status } : item)) })}`;
+};
 
 async function read(who: Who, url: string): Promise<string> {
   const response = await call(who, "GET", url);
@@ -181,6 +188,30 @@ describe("the frozen reads of P1-A", () => {
 
   it.each(SINGLES)("%s", async (url) => {
     for (const who of WHO) await read(who, url);
+  });
+
+  it("the edited list filtered by In Review: the recorded rows but those now ready to send", async () => {
+    const all = async (page: (url: string) => Promise<string>) => {
+      const items: Edited["items"] = [];
+      let cursor: string | null = null;
+      do {
+        const answer = await page(`${P}/edited?status=in_review&limit=2${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`);
+        if (!answer.startsWith("200 ")) return answer;
+        const body = JSON.parse(answer.slice(4)) as Edited;
+        items.push(...body.items);
+        cursor = body.nextCursor;
+      } while (cursor !== null);
+      return items;
+    };
+    let dropped = 0;
+    for (const who of WHO) {
+      const recorded = await all(async (url) => golden.reads[`${who} ${url}`]!);
+      const now = await all(async (url) => call(who, "GET", url).then((response) => `${response.statusCode} ${response.body}`));
+      const kept = typeof recorded === "string" ? recorded : recorded.filter((item) => !internallyApproved.includes(item.deliverableId));
+      dropped += recorded.length - kept.length;
+      expect(JSON.stringify(now), who).toBe(JSON.stringify(kept));
+    }
+    expect(dropped).toBeGreaterThan(0);
   });
 
   it("were recorded with rows, cursors and refusals", () => {
