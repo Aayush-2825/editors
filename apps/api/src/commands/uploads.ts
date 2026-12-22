@@ -27,7 +27,6 @@ import {
   uploadReservations,
   uploadSessions,
   versions,
-  workspaceResources,
   workspaces,
   type ScopedRepository,
 } from "@repo/db";
@@ -35,6 +34,7 @@ import {
   canonicalContentType,
   MAX_OPEN_UPLOADS_PER_USER,
   sanitizeFileName,
+  storageHardStopBytes,
   UPLOAD_COMPLETING_STALE_MS,
   UPLOAD_SESSION_TTL_MS,
   uploadPartSizeBytes,
@@ -255,22 +255,16 @@ export async function reserveUpload(
       throw new ApiHttpError(429, "TOO_MANY_OPEN_UPLOADS", "Finish or cancel an upload before starting another.");
     }
 
-    const [[versionsSum], [filesSum], [resourcesSum], [reservedSum]] = await Promise.all([
-      tx.select({ total: sumOrZero(versions.sizeBytes) }).from(versions),
-      tx.select({ total: sumOrZero(projectFiles.sizeBytes) }).from(projectFiles),
-      tx.select({ total: sumOrZero(workspaceResources.sizeBytes) }).from(workspaceResources),
+    // The one storage number, plus what open uploads have reserved. Only this gate counts those.
+    const [usage, [reserved]] = await Promise.all([
+      tx.storageUsage(),
       tx
         .select({ total: sumOrZero(uploadReservations.reservedBytes) })
         .from(uploadReservations)
         .where(and(eq(uploadReservations.status, "reserved"), gt(uploadReservations.expiresAt, now))),
     ]);
-    const used =
-      Number(versionsSum?.total ?? 0) +
-      Number(filesSum?.total ?? 0) +
-      Number(resourcesSum?.total ?? 0) +
-      Number(reservedSum?.total ?? 0);
-    const hardCap = Math.floor(ws.planConfig.storageQuotaBytes * (1 + ws.planConfig.burstPercent / 100));
-    if (!ws.planConfig.overageEnabled && used + body.size > hardCap) {
+    const used = usage.billedBytes + (reserved?.total ?? 0);
+    if (!ws.planConfig.overageEnabled && used + body.size > storageHardStopBytes(ws.planConfig)) {
       throw new ApiHttpError(
         413,
         "QUOTA_EXCEEDED",

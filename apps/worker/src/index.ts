@@ -3,6 +3,7 @@ import { createDb } from "@repo/db";
 import { createStorageClient, type SignedUrlOptions } from "@repo/storage";
 import { Redis } from "ioredis";
 import { createGraceWorker, scheduleGraceCheck } from "./billing/grace-worker.js";
+import { createStorageSnapshotWorker, scheduleStorageSnapshot } from "./billing/storage-snapshot-worker.js";
 import { createSmtpTransport } from "./email/transport.js";
 import { createEmailWorker } from "./email/worker.js";
 import { createDigestWorker, scheduleDailyDigest } from "./digest/digest-worker.js";
@@ -110,6 +111,14 @@ void scheduleGraceCheck(redis)
       err instanceof Error ? err.message : String(err),
     );
   });
+
+const storageSnapshotWorker = createStorageSnapshotWorker({ connection: redis, db: dbHandle.db });
+storageSnapshotWorker.on("failed", (job, err) => {
+  console.error(`[worker] Storage snapshot ${job?.id ?? "unknown"} failed: ${err.message}`);
+});
+void scheduleStorageSnapshot(redis).catch((err: unknown) => {
+  console.error("[worker] Could not schedule the storage snapshot:", err instanceof Error ? err.message : String(err));
+});
 
 const storage = createStorageClient({
   endpoint: env.s3Endpoint,
@@ -239,6 +248,7 @@ async function shutdown(signal: string): Promise<void> {
     await videoWorker.close();
     await digestWorker.close();
     await graceWorker.close();
+    await storageSnapshotWorker.close();
   } catch (err) {
     console.error("[worker] Error closing workers:", err);
   }

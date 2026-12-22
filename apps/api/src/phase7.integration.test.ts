@@ -179,7 +179,8 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
     expect(
       computeStorageQuotaState({
         billedBytes: 400_000_000_000,
-        quotaBytes: 500_000_000_000,
+        storageQuotaBytes: 500_000_000_000,
+        burstPercent: 10,
         overageEnabled: false,
       }),
     ).toEqual({ percentUsed: 80, level: "warning_80", uploadsBlocked: false });
@@ -187,7 +188,8 @@ describe("apps/api Phase 7 integration tests (Billing, Metering, Grace, Library,
     expect(
       computeStorageQuotaState({
         billedBytes: 550_000_000_000,
-        quotaBytes: 500_000_000_000,
+        storageQuotaBytes: 500_000_000_000,
+        burstPercent: 10,
         overageEnabled: false,
       }),
     ).toEqual({ percentUsed: 110, level: "blocked_110", uploadsBlocked: true });
