@@ -838,7 +838,7 @@ export const deliverables = pgTable(
     createdById: text("created_by_id").references(() => users.id, {
       onDelete: "set null",
     }),
-    /** D6 payee; set at creation, editable by PM/owner until final approval. */
+    /** D6 payee; set when the first version is committed, editable by PM/owner until final approval. */
     payableEditorId: text("payable_editor_id").references(() => users.id, {
       onDelete: "set null",
     }),

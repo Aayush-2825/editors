@@ -39,6 +39,7 @@ import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
 import type { NotificationService } from "../services/notifications.js";
+import { notifyTaskAssigned } from "../services/task-assigned.js";
 
 export interface TaskRoutesDeps {
   db: Database;
@@ -364,33 +365,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           },
         });
 
-        if (request.body.assigneeId && request.body.assigneeId !== userId) {
-          const [author] = await repo
-            .select({ name: users.name })
-            .from(workspaceMembers)
-            .innerJoin(users, eq(workspaceMembers.userId, users.id))
-            .where(eq(workspaceMembers.userId, userId))
-            .limit(1);
-          const [assignee] = await repo
-            .select({ id: users.id, name: users.name, email: users.email })
-            .from(workspaceMembers)
-            .innerJoin(users, eq(workspaceMembers.userId, users.id))
-            .where(eq(workspaceMembers.userId, request.body.assigneeId))
-            .limit(1);
-          if (assignee) {
-            await deps.notificationService?.notify({
-              workspaceId: workspaceId,
-              userId: assignee.id,
-              type: "task_assigned",
-              title: `${author?.name ?? "Someone"} assigned you "${request.body.title}"`,
-              body: request.body.description?.slice(0, 140) ?? "A new task is waiting for you.",
-              linkUrl: `/projects/${encodeURIComponent(project.id)}`,
-              recipientEmail: assignee.email,
-              recipientName: assignee.name,
-              dedupeKey: `task-assigned:${taskId}:${assignee.id}`,
-            });
-          }
-        }
+        await notifyTaskAssigned(deps.notificationService, repo, { ...request.body, id: taskId }, userId);
 
         return reply.status(201).send({ task: created });
       },

@@ -265,6 +265,8 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     payload: { targets: [{ kind: "file", id: FILE_A }], add: ["member-a"] },
   },
   [`GET ${WORKSPACE}/projects/:projectId/raw/assignees`]: { url: "/projects/project-a/raw/assignees" },
+  [`GET ${WORKSPACE}/projects/:projectId/edited`]: { url: "/projects/project-a/edited" },
+  [`POST ${WORKSPACE}/projects/:projectId/videos/plan`]: { url: "/projects/project-a/videos/plan", payload: { name: "New" } },
   [`GET ${WORKSPACE}/projects/:projectId/members`]: { url: "/projects/project-a/members" },
   [`GET ${WORKSPACE}/tasks`]: { url: "/tasks" },
   [`GET ${WORKSPACE}/tasks/kanban`]: { url: "/tasks/kanban" },

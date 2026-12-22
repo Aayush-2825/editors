@@ -739,7 +739,6 @@ export async function completeUpload(
         })
         .returning();
       await moveProcessing(tx, inserted!, ["start_processing"], { sizeBytes: actualBytes });
-      if (deliverable) await tx.update(deliverables).set(touched).where(eq(deliverables.id, deliverableId));
 
       await tx
         .update(uploadReservations)
@@ -747,9 +746,24 @@ export async function completeUpload(
         .where(eq(uploadReservations.id, session.reservationId));
       await tx.update(uploadSessions).set({ status: "completed", resultVersionId: versionId, ...touched }).where(eq(uploadSessions.id, id));
 
+      const task = taskId ? await lockTask(tx, taskId) : null;
+      if (deliverable && versionNumber === 1 && deliverable.payableEditorId === null) {
+        // The first version ever of a planned video: D6 now, for whoever the locked task
+        // is assigned to. Never again after this one, whoever it left the video to.
+        await tx.updateVersioned(deliverables, {
+          id: deliverableId,
+          expectedRowVersion: deliverable.rowVersion,
+          set: {
+            payableEditorId: await payableEditorFor(tx, { assigneeId: task?.assigneeId ?? null, uploaderId: session.userId }),
+            ...touched,
+          },
+        });
+      } else if (deliverable) {
+        await tx.update(deliverables).set(touched).where(eq(deliverables.id, deliverableId));
+      }
+
       // F2: an upload starts the task (backlog) or resumes it (changes requested).
       if (taskId) {
-        const task = await lockTask(tx, taskId);
         const command = task?.category === "backlog" ? "start" : task?.category === "changes_requested" ? "resume" : null;
         if (command) await moveTaskAsSystem(tx, taskId, command, undefined, { actorUserId: null, cause: "upload_completed" });
       }

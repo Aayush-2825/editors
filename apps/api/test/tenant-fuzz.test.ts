@@ -110,6 +110,8 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`GET ${WORKSPACE}/projects/:projectId/files`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/files/:fileId/download`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/raw`]: undefined,
+  [`GET ${WORKSPACE}/projects/:projectId/edited`]: undefined,
+  [`POST ${WORKSPACE}/projects/:projectId/videos/plan`]: { name: "Taken" },
   [`POST ${WORKSPACE}/projects/:projectId/raw/folders`]: { name: "Taken" },
   [`PATCH ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: { name: "Taken", expectedRowVersion: 0 },
   [`POST ${WORKSPACE}/projects/:projectId/raw/folders/:folderId/move`]: { parentId: null, expectedRowVersion: 0 },

@@ -89,7 +89,7 @@ export async function as(
     headers: { ...HEADERS, ...headers, cookie: cookies[who] },
     ...(payload ? { payload } : {}),
   });
-  if (/^\/(hierarchy|portal\/hierarchy|projects\/[^/]+\/(workspace|placement|raw))/.test(url)) {
+  if (/^\/(hierarchy|portal\/hierarchy|projects\/[^/]+\/(workspace|placement|raw|edited|videos\/plan))/.test(url)) {
     const found = emailKeys(response.json());
     if (found.length > 0) throw new Error(`${method} ${url} as ${who} answers with ${found.join(", ")}`);
   }

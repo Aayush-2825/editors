@@ -40,6 +40,7 @@ const KEYS = {
 };
 const RAW_FOLDER = generateId();
 const RAW_FILE = generateId();
+const PLANNED = generateId();
 let ownerId = "";
 const requestId = generateId();
 const seatId = generateId();
@@ -95,7 +96,9 @@ beforeAll(async () => {
   await db
     .insert(rawAssignments)
     .values({ id: generateId(), workspaceId: "a", projectId: "project-a", rawFolderId: RAW_FOLDER, memberId: "member-editor" });
-  secrets.push(RAW_FOLDER, RAW_FILE, "studio-only-footage", "studio-only-clip", "secret-clip");
+  // A video planned in it, not cut yet (P1-A).
+  await db.insert(deliverables).values({ id: PLANNED, workspaceId: "a", projectId: "project-a", name: "studio-only-plan", folderName: "studio-only-group" });
+  secrets.push(PLANNED, "studio-only-plan", "studio-only-group", RAW_FOLDER, RAW_FILE, "studio-only-footage", "studio-only-clip", "secret-clip");
   await db.insert(clientProjectAccess).values({
     id: generateId(),
     workspaceId: "a",

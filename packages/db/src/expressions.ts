@@ -4,9 +4,9 @@
  * Values are always bound as parameters.
  */
 import { ilike, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
-import { TEXT_SORT_KEY_LENGTH } from "@repo/shared";
+import { TEXT_SORT_KEY_LENGTH, type WorkflowSystemCategory } from "@repo/shared";
 import type { NamedSortKey } from "./pagination.js";
-import { clients, deliverables, projectFiles, projects, reviewRequests, tasks, versions } from "./schema/tables.js";
+import { clients, deliverables, projectFiles, projects, reviewRequests, tasks, versions, workflowStatuses } from "./schema/tables.js";
 
 /**
  * When a deliverable in the review queue is due: its open request's date, else
@@ -27,10 +27,16 @@ const byName = (name: string, column: AnyColumn): NamedSortKey => ({
 export const projectName = byName("project_name", projects.name);
 export const clientName = byName("client_name", clients.name);
 export const projectFileName = byName("project_file_name", projectFiles.name);
+export const deliverableName = byName("deliverable_name", deliverables.name);
 
 /** `count(*)` of the rows that match `condition`. */
 export function countWhere(condition: SQL): SQL<number> {
   return sql<number>`count(*) filter (where ${condition})::int`;
+}
+
+/** The first `length` characters; null stays null. */
+export function startOf(column: AnyColumn, length: number): SQL<string | null> {
+  return sql<string | null>`left(${column}, ${length}::int)`;
 }
 
 /** Sum of a column, 0 when there are no rows. */
@@ -90,6 +96,26 @@ export function projectHasClientVisibleWork(): SQL {
     and ${deliverables.projectId} = ${projects.id} and ${deliverables.deletedAt} is null
     and ${hasClientVisibleVersion()})`;
 }
+
+/**
+ * Any version was ever committed for the outer `deliverables` row; soft-deleted
+ * ones count. False only for a planned video (FOLDERS-V2-AND-HIERARCHY-PLAN §7.5).
+ */
+export function hasVersion(): SQL {
+  return sql`exists (select 1 from ${versions} where ${versions.workspaceId} = ${deliverables.workspaceId}
+    and ${versions.deliverableId} = ${deliverables.id})`;
+}
+
+/**
+ * Where a video stands: its task's category or, without a task, its review in the
+ * same words. The query left-joins `tasks` and `workflow_statuses`.
+ */
+export const videoStatus: SQL<WorkflowSystemCategory> = sql<WorkflowSystemCategory>`coalesce(${workflowStatuses.systemCategory}, case
+  when ${deliverables.deliveredAt} is not null then 'delivered'
+  when ${deliverables.status} in ('in_review', 'internal_approved') then 'in_review'
+  when ${deliverables.status} in ('approved', 'changes_requested') then ${deliverables.status}
+  when ${hasVersion()} then 'in_progress'
+  else 'backlog' end)`;
 
 /** The project of the outer `deliverables` row has no client, or is this client's. */
 export function deliverableProjectOpenToClient(clientId: string): SQL {

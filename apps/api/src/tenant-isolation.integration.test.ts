@@ -10,6 +10,7 @@ import {
   workspaces,
 } from "@repo/db/testing";
 import type { InjectOptions } from "fastify";
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadMediaRows } from "./scripts/purge-orphans.js";
 import { app, asOwnerA, B_MARK, cookie, handle, inviteUser, signedWebhook, snapshotB, startHarness, stopHarness } from "../test/fixtures.js";
@@ -118,6 +119,13 @@ describe("cross-tenant access", () => {
       assigneeId: owner!.userId,
     });
     expect(response.statusCode, response.body).toBe(404);
+    const planned = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/projects/project-a/videos/plan",
+      headers: { cookie, "x-workspace-slug": "studio-a", "idempotency-key": randomUUID() },
+      payload: { name: "Planted", assigneeId: owner!.userId },
+    });
+    expect(planned.statusCode, planned.body).toBe(404);
   });
 
   it.each([
@@ -134,6 +142,8 @@ describe("cross-tenant access", () => {
     "/library",
     "/share-links",
     "/scripts",
+    "/scripts?projectId=project-b",
+    "/projects/project-a/edited",
     "/channels",
     "/members",
     "/clients",
