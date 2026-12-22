@@ -24,7 +24,6 @@ import {
   eq,
   generateId,
   hasVersion,
-  guestIdentities,
   inArray,
   isNull,
   keyset,
@@ -602,11 +601,9 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           ...request.query,
         });
         const rows = await repo
-          .select({ comment: comments, authorName: users.name, guestName: guestIdentities.displayName, cursorKey: keys.key })
+          .select({ comment: comments, authorName: users.name, cursorKey: keys.key })
           .from(comments)
           .leftJoin(users, eq(comments.authorUserId, users.id))
-          // Joined, so a guest note costs no extra query.
-          .leftJoin(guestIdentities, eq(guestIdentities.id, comments.guestIdentityId))
           .where(
             and(
               eq(comments.versionId, ref.id),
@@ -631,10 +628,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         return {
           comments: items
             .filter(({ comment }) => may(comment.id))
-            .map(({ comment, authorName, guestName }) => ({
-              ...toCommentWire(comment, row.version, guestName),
+            .map(({ comment, authorName }) => ({
+              ...toCommentWire(comment, row.version),
               authorName,
-              authorDisplayName: authorName ?? guestName ?? "Reviewer",
+              authorDisplayName: authorName ?? comment.guestName ?? "Reviewer",
               _perm: toPerm(authz.allowedActions(policy, { kind: "comment", id: comment.id })),
             })),
           nextCursor,

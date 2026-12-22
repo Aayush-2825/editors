@@ -6,6 +6,7 @@ import {
   DEFAULT_STORAGE_QUOTA_BYTES,
   EMAIL_DELIVERY_STATUSES,
   EMAIL_RECIPIENT_KINDS,
+  GUEST_CODE_TEMPLATE,
   IDEMPOTENCY_KEY_STATUSES,
   OUTBOX_EVENT_STATUSES,
   PAYOUT_RATE_MODES,
@@ -80,7 +81,7 @@ import {
   type ScriptVersionReason,
   type ScriptVisibility,
 } from "@repo/shared";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import {
   bigint,
   boolean,
@@ -108,6 +109,11 @@ const versionColumns = () => ({
   rowVersion: integer("row_version").notNull().default(0),
   eventSeq: integer("event_seq").notNull().default(0),
 });
+
+/** A guest's own words carry the name they gave, 1 to 100 characters; nobody else's carry one. */
+const guestNameOnlyIf = (byGuest: SQL, name: AnyPgColumn) =>
+  sql`CASE WHEN ${byGuest} THEN ${name} IS NOT NULL AND char_length(${name}) BETWEEN 1 AND 100
+        ELSE ${name} IS NULL END`;
 
 /**
  * Soft delete of a row in a tree: it hangs nowhere until it is restored or
@@ -911,6 +917,8 @@ export const versions = pgTable(
     transcodeAttempts: integer("transcode_attempts").notNull().default(0),
     isClientVisible: boolean("is_client_visible").notNull().default(false),
     clientDownloadEnabled: boolean("client_download_enabled").notNull().default(false),
+    /** The last time a client or guest opened it: after that, a client note may not go back to internal. */
+    externalOpenedAt: timestamp("external_opened_at", { withTimezone: true }),
     /** Who uploaded it; a version keeps its uploader, so users with versions are not hard-deleted. */
     uploadedBy: text("uploaded_by")
       .notNull()
@@ -998,14 +1006,16 @@ export const comments = pgTable(
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
-    versionId: text("version_id")
-      .notNull()
-      .references(() => versions.id, { onDelete: "cascade" }),
+    /** The subject: a version or a task, exactly one (`comments_subject_check`). */
+    versionId: text("version_id").references(() => versions.id, { onDelete: "cascade" }),
+    taskId: text("task_id"),
     parentId: text("parent_id"),
     /** Exactly one of `author_user_id` / `guest_identity_id` is set (`comments_one_author`). */
     /** History keeps its author, so users with comments are not hard-deleted. */
     authorUserId: text("author_user_id").references(() => users.id),
     guestIdentityId: text("guest_identity_id"),
+    /** The name of the session that wrote it. The identity's belongs to whoever used the address first. */
+    guestName: text("guest_name"),
     /** Frame on the version's timeline; null for a general comment. */
     frame: integer("frame"),
     frameEnd: integer("frame_end"),
@@ -1032,6 +1042,18 @@ export const comments = pgTable(
       columns: [table.workspaceId, table.versionId, table.parentId],
       foreignColumns: [table.workspaceId, table.versionId, table.id],
     }),
+    // One parent key per subject: each skips the rows of the other, so a reply never crosses subjects.
+    unique("comments_ws_task_id_id_key").on(table.workspaceId, table.taskId, table.id),
+    foreignKey({
+      name: "comments_ws_task_fk",
+      columns: [table.workspaceId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "comments_ws_task_parent_fk",
+      columns: [table.workspaceId, table.taskId, table.parentId],
+      foreignColumns: [table.workspaceId, table.taskId, table.id],
+    }),
     // A guest's comments outlive neither silently: deleting an identity with comments fails.
     foreignKey({
       name: "comments_ws_guest_identity_fk",
@@ -1043,11 +1065,22 @@ export const comments = pgTable(
       sql`(${table.authorUserId} IS NULL) <> (${table.guestIdentityId} IS NULL)`,
     ),
     check("comments_audience_check", sql`${table.audience} IN (${oneOf(COMMENT_AUDIENCES)})`),
+    check(
+      "comments_subject_check",
+      sql`num_nonnulls(${table.versionId}, ${table.taskId}) = 1
+        AND (${table.versionId} IS NOT NULL OR num_nonnulls(${table.frame}, ${table.frameEnd}) = 0)`,
+    ),
+    // A comment on a task is the team's alone.
+    check("comments_client_subject_check", sql`${table.audience} <> 'client' OR ${table.versionId} IS NOT NULL`),
+    check("comments_guest_name_check", guestNameOnlyIf(sql`${table.guestIdentityId} IS NOT NULL`, table.guestName)),
     index("comments_workspace_version_frame_idx").on(
       table.workspaceId,
       table.versionId,
       table.frame,
     ),
+    index("comments_workspace_task_created_idx")
+      .on(table.workspaceId, table.taskId, table.createdAt)
+      .where(sql`${table.taskId} IS NOT NULL`),
   ],
 );
 
@@ -1103,6 +1136,11 @@ export const shareLinks = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull().unique(),
+    /**
+     * The key the token was derived with, so the link can be written again for
+     * a mail or "Copy link". Null for a random token, which nobody can rebuild.
+     */
+    tokenKeyId: text("token_key_id"),
     /** Which typed columns hold the scope: see `share_links_scope_check`. */
     scopeType: text("scope_type").$type<ShareLinkScopeType>().notNull(),
     mode: text("mode").$type<ShareLinkMode>().notNull().default("review"),
@@ -1465,6 +1503,8 @@ export const notifications = pgTable(
     targetUrl: text("target_url"),
     action: text("action"),
     groupKey: text("group_key"),
+    /** The newer row this one was folded into (F10); null for a row that stands in the Inbox itself. */
+    groupedIntoId: text("grouped_into_id"),
     /** Unread while null. */
     readAt: timestamp("read_at", { withTimezone: true }),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
@@ -1489,6 +1529,20 @@ export const notifications = pgTable(
       table.readAt,
       table.createdAt,
     ),
+    unique("notifications_ws_user_id_key").on(table.workspaceId, table.userId, table.id),
+    foreignKey({
+      name: "notifications_grouped_into_fk",
+      columns: [table.workspaceId, table.userId, table.groupedIntoId],
+      foreignColumns: [table.workspaceId, table.userId, table.id],
+    }).onDelete("cascade"),
+    check("notifications_not_into_itself", sql`${table.groupedIntoId} <> ${table.id}`),
+    // The Inbox list, its cursor and its unread count.
+    index("notifications_inbox_idx")
+      .on(table.workspaceId, table.userId, table.createdAt, table.id)
+      .where(sql`${table.archivedAt} IS NULL AND ${table.groupedIntoId} IS NULL`),
+    index("notifications_grouped_into_idx")
+      .on(table.workspaceId, table.groupedIntoId)
+      .where(sql`${table.groupedIntoId} IS NOT NULL`),
   ],
 );
 
@@ -1740,7 +1794,10 @@ export const emailDeliveries = pgTable(
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
-    eventId: bigint("event_id", { mode: "bigint" }).notNull(),
+    /** Null only for a guest's code, which must not sit in the outbox. */
+    eventId: bigint("event_id", { mode: "bigint" }),
+    /** The link a guest was written to about, so its registry entry can show a mail that failed. */
+    shareLinkId: text("share_link_id"),
     recipientKind: text("recipient_kind").$type<EmailRecipientKind>().notNull(),
     /** A user id, or a lowercased address for `email`; addresses of users are read at send time. */
     recipient: text("recipient").notNull(),
@@ -1763,6 +1820,15 @@ export const emailDeliveries = pgTable(
       sql`${table.recipientKind} IN (${oneOf(EMAIL_RECIPIENT_KINDS)})`,
     ),
     index("email_deliveries_status_idx").on(table.status, table.updatedAt),
+    check("email_deliveries_event_check", sql`${table.eventId} IS NOT NULL OR ${table.template} = ${oneOf([GUEST_CODE_TEMPLATE])}`),
+    foreignKey({
+      name: "email_deliveries_ws_share_link_fk",
+      columns: [table.workspaceId, table.shareLinkId],
+      foreignColumns: [shareLinks.workspaceId, shareLinks.id],
+    }).onDelete("cascade"),
+    index("email_deliveries_share_link_idx")
+      .on(table.workspaceId, table.shareLinkId)
+      .where(sql`${table.shareLinkId} IS NOT NULL`),
   ],
 );
 
@@ -2026,6 +2092,8 @@ export const reviewDecisions = pgTable(
     decidedByKind: text("decided_by_kind").$type<DecidedByKind>().notNull(),
     /** User id for members and clients, guest identity id for guests. */
     decidedById: text("decided_by_id").notNull(),
+    /** The name of the session that decided; null for members and clients. */
+    guestName: text("guest_name"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -2050,6 +2118,7 @@ export const reviewDecisions = pgTable(
       "rd_decided_by_kind_check",
       sql`${table.decidedByKind} IN (${oneOf(DECIDED_BY_KINDS)})`,
     ),
+    check("rd_guest_name_check", guestNameOnlyIf(sql`${table.decidedByKind} = 'guest'`, table.guestName)),
     uniqueIndex("rd_once").on(table.requestId, table.reviewerId),
   ],
 );
@@ -2070,11 +2139,14 @@ export const guestIdentities = pgTable(
     otpExpiresAt: timestamp("otp_expires_at", { withTimezone: true }),
     otpAttempts: integer("otp_attempts").notNull().default(0),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    /** Set by "stop these emails" in a mail to this guest; no mail but a code goes out after it. */
+    emailsStoppedAt: timestamp("emails_stopped_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     uuidCheck("guest_identities_id_uuid_check", table.id),
     unique("guest_identities_ws_id_key").on(table.workspaceId, table.id),
+    unique("guest_identities_ws_link_id_key").on(table.workspaceId, table.shareLinkId, table.id),
     foreignKey({
       name: "guest_identities_ws_share_link_fk",
       columns: [table.workspaceId, table.shareLinkId],
@@ -2120,13 +2192,15 @@ export const guestSessions = pgTable(
       columns: [table.workspaceId, table.shareLinkId],
       foreignColumns: [shareLinks.workspaceId, shareLinks.id],
     }).onDelete("cascade"),
+    // Of this link, not only of this workspace.
     foreignKey({
-      name: "guest_sessions_ws_guest_identity_fk",
-      columns: [table.workspaceId, table.guestIdentityId],
-      foreignColumns: [guestIdentities.workspaceId, guestIdentities.id],
+      name: "guest_sessions_ws_link_identity_fk",
+      columns: [table.workspaceId, table.shareLinkId, table.guestIdentityId],
+      foreignColumns: [guestIdentities.workspaceId, guestIdentities.shareLinkId, guestIdentities.id],
     }).onDelete("cascade"),
     check("guest_sessions_display_name_length_check", sql`char_length(${table.displayName}) BETWEEN 1 AND 100`),
     check("guest_sessions_otp_attempts_check", sql`${table.otpAttempts} BETWEEN 0 AND 5`),
+    check("guest_sessions_otp_sends_check", sql`${table.otpSends} >= 0`),
     check("guest_sessions_otp_pair_check", sql`(${table.otpHash} IS NULL) = (${table.otpExpiresAt} IS NULL)`),
     check("guest_sessions_expiry_check", sql`${table.expiresAt} <= ${table.createdAt} + interval '7 days'`),
     index("guest_sessions_link_active_idx")

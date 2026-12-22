@@ -28,7 +28,7 @@ export interface Guest {
 
 const identityOf = async (tx: ScopedRepository, guest: Guest) => {
   const [identity] = await tx
-    .select({ id: guestIdentities.id, name: guestIdentities.displayName })
+    .select({ id: guestIdentities.id })
     .from(guestIdentities)
     .where(
       and(
@@ -40,7 +40,7 @@ const identityOf = async (tx: ScopedRepository, guest: Guest) => {
   return identity;
 };
 
-/** The guest's identity on this link; the first name given stays on it. */
+/** The guest's identity on this link. The first name given stays on it and is shown to nobody. */
 export async function guestIdentityFor(tx: ScopedRepository, workspaceId: string, guest: Guest) {
   await tx
     .insert(guestIdentities)

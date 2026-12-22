@@ -247,7 +247,7 @@ describe("query counts", () => {
           email: `guest-${guest}@client.test`,
           displayName: `Guest ${i}`,
         });
-        await note(w.versionId, "pm", "client", { authorUserId: null, guestIdentityId: guest, frame: i });
+        await note(w.versionId, "pm", "client", { authorUserId: null, guestIdentityId: guest, guestName: `Guest ${i}`, frame: i });
       } else {
         const id = await note(w.versionId, authors[i % authors.length]!, "client", {
           frame: i,

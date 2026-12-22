@@ -665,6 +665,7 @@ export function createShareLinkRoutes(
             reason: request.body.reason,
             expectedRowVersion: request.body.expectedRowVersion,
             actor: authz.actor,
+            guestName: guest.name,
             workspaceStatus: policy.workspace.status,
             audit: { actorUserId: null, ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
             complete: (tx, body) => complete(tx, project(body as Awaited<ReturnType<typeof reviews.decide>>)),

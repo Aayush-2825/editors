@@ -110,9 +110,10 @@ function externalViews(audience: "client" | "guest") {
     comment(ctx: PolicyContext, data: ViewData, id: string): ClientCommentView | null {
       // Audience is checked here too, apart from the version's own visibility.
       const row = visible(ctx, audience, "comment", id, data.comments.get(id));
-      if (!row || row.audience !== "client") return null;
+      if (!row || row.audience !== "client" || row.versionId === null) return null;
       return {
         ...commentContent(data, row),
+        versionId: row.versionId,
         replyCount: [...data.comments.values()].filter(
           (c) => c.parentId === id && c.audience === "client" && c.deletedAt === null,
         ).length,

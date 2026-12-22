@@ -32,6 +32,8 @@ const toNotificationWire = <Row extends { readAt: Date | null }>(row: Row) => ({
   ...row,
   // A8b Inbox rows carry the outbox event id as a bigint, which JSON cannot hold.
   sourceEventId: undefined,
+  // This route's answer is frozen; `GET /inbox` is the one that groups.
+  groupedIntoId: undefined,
   isRead: row.readAt !== null,
 });
 

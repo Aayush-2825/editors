@@ -141,7 +141,7 @@ describe("0022 guest sessions", () => {
     });
     await expect(insert({ guest_identity_id: identityB })).rejects.toMatchObject({
       code: "23503",
-      constraint: "guest_sessions_ws_guest_identity_fk",
+      constraint: "guest_sessions_ws_link_identity_fk",
     });
     await insert({ token_hash: "same" });
     await expect(insert({ token_hash: "same" })).rejects.toMatchObject({

@@ -31,7 +31,6 @@ import {
   deliverables,
   eq,
   generateId,
-  guestIdentities,
   inArray,
   isNotNull,
   isNull,
@@ -136,7 +135,7 @@ export async function loadRequestView(tx: ScopedRepository, requestId: string): 
 
 /** Every decision of every request of a version, oldest first, as staff see it. One query. */
 export async function loadDecisions(tx: ScopedRepository, versionId: string): Promise<StaffReviewDecisionView[]> {
-  // Members and clients decide as users, guests as their link identity.
+  // Members and clients decide as users; a guest's name is kept on the decision.
   const signedIn = inArray(reviewDecisions.decidedByKind, ["member", "client"]);
   const rows = await tx
     .select({
@@ -144,24 +143,19 @@ export async function loadDecisions(tx: ScopedRepository, versionId: string): Pr
       stage: reviewRequests.stage,
       userName: users.name,
       role: workspaceMembers.role,
-      guestName: guestIdentities.displayName,
     })
     .from(reviewDecisions)
     .innerJoin(reviewRequests, eq(reviewRequests.id, reviewDecisions.requestId))
     .leftJoin(users, and(eq(users.id, reviewDecisions.decidedById), signedIn))
     .leftJoin(workspaceMembers, and(eq(workspaceMembers.userId, reviewDecisions.decidedById), signedIn))
-    .leftJoin(
-      guestIdentities,
-      and(eq(guestIdentities.id, reviewDecisions.decidedById), eq(reviewDecisions.decidedByKind, "guest")),
-    )
     .where(eq(reviewRequests.versionId, versionId))
     .orderBy(reviewDecisions.createdAt, reviewDecisions.id);
-  return rows.map(({ decision, stage, userName, role, guestName }) => ({
+  return rows.map(({ decision, stage, userName, role }) => ({
     requestId: decision.requestId,
     stage,
     decision: decision.decision,
     reason: decision.reason,
-    by: { name: userName ?? guestName ?? "Reviewer", role: role ?? null, kind: decision.decidedByKind },
+    by: { name: userName ?? decision.guestName ?? "Reviewer", role: role ?? null, kind: decision.decidedByKind },
     createdAt: decision.createdAt.toISOString(),
   }));
 }
@@ -492,6 +486,8 @@ export interface DecideInput {
   /** Checked only when sent (ARCHITECTURE §6.6, A6). */
   readonly expectedRowVersion?: number;
   readonly actor: Actor;
+  /** The name typed in the deciding guest's session, kept on the decision. */
+  readonly guestName?: string;
   readonly workspaceStatus: WorkspaceStatus;
   readonly audit: AuditSource;
   readonly complete?: Complete;
@@ -569,6 +565,7 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
           reason,
           decidedByKind: decidedBy.kind,
           decidedById: decidedBy.id,
+          guestName: actor.kind === "guest" ? input.guestName : null,
         })
         .onConflictDoNothing()
         .returning();

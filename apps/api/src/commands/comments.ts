@@ -105,6 +105,7 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         parentId: input.parentId ?? null,
         authorUserId,
         guestIdentityId: guest?.id ?? null,
+        guestName: author.kind === "guest" ? author.name : null,
         frame,
         body: toRichText(input.body),
         plainText: input.body,
@@ -112,7 +113,7 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       })
       .returning();
 
-    return { comment: comment!, guestName: guest?.name ?? null };
+    return { comment: comment! };
   });
 }
 

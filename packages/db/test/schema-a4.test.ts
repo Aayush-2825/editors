@@ -314,6 +314,7 @@ describe("guest identities and comments", () => {
         plain_text: "Logo is too small",
         audience: "client",
         guest_identity_id: guestId,
+        guest_name: "Chef",
       });
     await comment("a", "a-v1");
     await expect(comment("b", "b-v1")).rejects.toMatchObject({

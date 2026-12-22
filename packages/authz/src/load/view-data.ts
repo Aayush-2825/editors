@@ -8,7 +8,6 @@ import {
   comments,
   deliverables,
   eq,
-  guestIdentities,
   inArray,
   isNull,
   or,
@@ -145,7 +144,6 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
           comment: comments,
           authorName: users.name,
           authorRole: workspaceMembers.role,
-          guestName: guestIdentities.displayName,
           annotationId: videoAnnotations.id,
           annotationFrame: videoAnnotations.frameNumber,
           annotationAspectRatio: videoAnnotations.aspectRatio,
@@ -154,7 +152,6 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
         .from(comments)
         .leftJoin(users, eq(users.id, comments.authorUserId))
         .leftJoin(workspaceMembers, eq(workspaceMembers.userId, comments.authorUserId))
-        .leftJoin(guestIdentities, eq(guestIdentities.id, comments.guestIdentityId))
         .leftJoin(videoAnnotations, eq(videoAnnotations.commentId, comments.id))
         .where(commentFilter)
     : [];
@@ -185,13 +182,9 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
     }
   }
 
-  const guests = new Map<string, string>();
   const commentMap = new Map<string, (typeof commentRows)[number]["comment"] & { annotations: Annotation[] }>();
   for (const row of commentRows) {
     addPerson(row.comment.authorUserId, row.authorName, row.authorRole);
-    if (row.comment.guestIdentityId !== null && row.guestName !== null) {
-      guests.set(row.comment.guestIdentityId, row.guestName);
-    }
     let comment = commentMap.get(row.comment.id);
     if (!comment) {
       comment = { ...row.comment, annotations: [] };
@@ -214,7 +207,6 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
     requests,
     comments: commentMap,
     people,
-    guests,
   };
 }
 

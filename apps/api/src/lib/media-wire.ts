@@ -104,7 +104,6 @@ interface FrameRate {
 export function toCommentWire(
   row: typeof comments.$inferSelect,
   { fpsNum, fpsDen }: FrameRate,
-  guestName: string | null = null,
 ) {
   return {
     id: row.id,
@@ -112,7 +111,7 @@ export function toCommentWire(
     versionId: row.versionId,
     parentId: row.parentId,
     authorUserId: row.authorUserId,
-    guestName,
+    guestName: row.guestName,
     timestampMs:
       row.frame !== null && fpsNum && fpsDen ? timestampMsForFrame(row.frame, { num: fpsNum, den: fpsDen }) : null,
     frameNumber: row.frame,

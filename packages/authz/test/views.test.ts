@@ -100,6 +100,8 @@ beforeAll(async () => {
       parentId: "c-client",
       audience: "client",
       guestIdentityId: UUID.guest,
+      // Not the identity's: that is whoever used the address first.
+      guestName: "Gina This Time",
       body: {},
       plainText: "Looks good",
     },
@@ -198,7 +200,7 @@ describe.each([
       author: { kind: "client", name: "Carla", role: "client_reviewer" },
       annotations: [{ id: "an-client", frame: 12 }],
     });
-    expect(out.comments[2]).toMatchObject({ author: { kind: "guest", name: "Gina", role: null } });
+    expect(out.comments[2]).toMatchObject({ author: { kind: "guest", name: "Gina This Time", role: null } });
   });
 });
 

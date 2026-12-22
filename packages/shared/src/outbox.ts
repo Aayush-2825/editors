@@ -15,5 +15,8 @@ export type EmailDeliveryStatus = (typeof EMAIL_DELIVERY_STATUSES)[number];
 export const EMAIL_RECIPIENT_KINDS = ["user", "email"] as const;
 export type EmailRecipientKind = (typeof EMAIL_RECIPIENT_KINDS)[number];
 
+/** `email_deliveries.template` of a guest's code, the one mail that has no event. */
+export const GUEST_CODE_TEMPLATE = "guest_code";
+
 /** The relay gives up after this many claims (§6.4); the event becomes `dead` and raises an alert. */
 export const OUTBOX_MAX_ATTEMPTS = 10;

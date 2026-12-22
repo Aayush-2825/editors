@@ -74,10 +74,10 @@ describe("decisions on the staff version page", () => {
     await handle.db.insert(shareLinks).values({
       id: linkId, workspaceId: "a", tokenHash: linkId, scopeType: "deliverable", mode: "review", deliverableId: w.deliverableId,
     });
-    await handle.db.insert(guestIdentities).values({ id: guestId, workspaceId: "a", shareLinkId: linkId, email: "gina@example.com", displayName: "Gina Guest" });
+    await handle.db.insert(guestIdentities).values({ id: guestId, workspaceId: "a", shareLinkId: linkId, email: "gina@example.com", displayName: "Someone Before Her" });
     await handle.db.insert(reviewRequestReviewers).values({ id: guestSeat, workspaceId: "a", requestId, guestEmail: "gina@example.com" });
     await handle.db.insert(reviewDecisions).values({
-      id: generateId(), workspaceId: "a", requestId, reviewerId: guestSeat, decision: "approve", decidedByKind: "guest", decidedById: guestId,
+      id: generateId(), workspaceId: "a", requestId, reviewerId: guestSeat, decision: "approve", decidedByKind: "guest", decidedById: guestId, guestName: "Gina Guest",
     });
     const [seat] = await handle.db.select().from(reviewRequestReviewers).where(eq(reviewRequestReviewers.requestId, requestId));
     await handle.db.insert(reviewDecisions).values({
