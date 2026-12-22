@@ -215,6 +215,8 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
     routes: [
       "GET /api/v1/share/:token",
       "POST /api/v1/share/:token/guest",
+      "POST /api/v1/share/:token/verification",
+      "POST /api/v1/share/:token/verification/confirm",
       "GET /api/v1/share/:token/hls/:versionId/master.m3u8",
       "GET /api/v1/share/:token/hls/:versionId/:variantName",
       "POST /api/v1/share/:token/versions/:versionId/comments",

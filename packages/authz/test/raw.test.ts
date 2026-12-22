@@ -122,7 +122,7 @@ afterAll(() => database?.drop());
 async function seenBy(who: string, projectId = "p-1") {
   const actor =
     who === "guest"
-      ? await loadGuestActor(repo, { guestId: UUID.guest, shareLinkId: "l-1" })
+      ? await loadGuestActor(repo, { sessionId: UUID.guestSession, shareLinkId: "l-1" })
       : await loadActor(repo, { userId: who });
   const isFile = (name: Name) => name.startsWith("f-");
   const ctx = await loadPolicyContext(repo, actor!, {

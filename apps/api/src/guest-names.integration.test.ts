@@ -3,12 +3,12 @@
  * review). What each writes keeps the name typed in their own session, for
  * every reader; the identity's name belongs to whoever used the address first.
  */
-import { comments, createRepository, eq, guestIdentities, reviewDecisions, versions } from "@repo/db/testing";
+import { randomUUID } from "node:crypto";
+import { comments, eq, guestIdentities, guestSessions, reviewDecisions, versions } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { handle } from "../test/fixtures.js";
 import { Browser, makeLink } from "../test/guest-browser.js";
 import { as, ids, json, open, startReviewsHarness, stopHarness, versionRow, world } from "../test/reviews-harness.js";
-import { decide } from "./commands/reviews.js";
 
 beforeAll(startReviewsHarness, 90_000);
 afterAll(stopHarness);
@@ -71,15 +71,11 @@ describe("the name on a guest's decision", () => {
     const w = await twoEntrants();
     await handle.db.update(versions).set({ reviewStatus: "internal_approved" }).where(eq(versions.id, w.versionId));
     const requestId = await open(w, "pm", { stage: "client", isFinal: true, reviewers: [{ guestEmail: EMAIL }] });
-    const repo = createRepository(handle.db).systemScope("a", "test");
-    await decide(repo, {
-      requestId,
-      decision: "approve",
-      actor: { kind: "guest", workspaceId: "a", shareLinkId: w.link.id, guestId: w.identityId, email: EMAIL, emailVerified: true },
-      guestName: SECOND,
-      workspaceStatus: "active",
-      audit: { actorUserId: null },
-    });
+    // Both sessions are verified; the one that sends the request signs it.
+    await handle.db.update(guestSessions).set({ verifiedAt: new Date() }).where(eq(guestSessions.shareLinkId, w.link.id));
+    const url = `/api/v1/share/${w.link.token}/review-requests/${requestId}/decisions`;
+    const decided = await w.second.send("POST", url, { decision: "approve" }, { "idempotency-key": randomUUID() });
+    expect(decided.statusCode, decided.body).toBe(201);
     const [row] = await handle.db.select().from(reviewDecisions).where(eq(reviewDecisions.requestId, requestId));
     expect(row).toMatchObject({ decidedByKind: "guest", decidedById: w.identityId, guestName: SECOND });
 

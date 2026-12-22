@@ -283,6 +283,22 @@ export function renderEmailTemplate(payload: EmailJobPayload): RenderedEmail {
       return { subject: payload.subject, html, text };
     }
 
+    case "guest_code": {
+      const subject = `Your code for ${payload.workspaceName}`;
+      const why = `Enter it on the shared page to confirm this address. It works for 10 minutes, only in the browser that asked for it.`;
+      const ignore = "If you did not ask for it, you can ignore this email.";
+      const html = wrapEmailLayout(
+        "Your code",
+        [
+          `<p style="margin:0 0 12px;line-height:1.6;color:#d4d4d8;">Here is your code for ${escapeHtml(payload.workspaceName)}:</p>`,
+          renderOtpBlock(payload.code),
+          `<p style="margin:0 0 12px;line-height:1.6;color:#d4d4d8;">${why}</p>`,
+          `<p style="margin:0;font-size:12px;color:#A1A1AA;">${ignore}</p>`,
+        ].join(""),
+      );
+      return { subject, html, text: [`Your code for ${payload.workspaceName} is: ${payload.code}`, why, ignore].join("\n\n") };
+    }
+
     case "raw": {
       return {
         subject: payload.subject,

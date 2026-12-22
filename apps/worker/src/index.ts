@@ -52,14 +52,15 @@ void mailTransport
     );
   });
 
+const dbHandle = createDb(env.databaseUrl);
+
 const emailWorker = createEmailWorker({
   connection: redis,
+  db: dbHandle.db,
   transport: mailTransport,
   fromAddress: env.emailFrom,
   concurrency: env.emailConcurrency,
 });
-
-const dbHandle = createDb(env.databaseUrl);
 
 const digestWorker = createDigestWorker({
   connection: redis,

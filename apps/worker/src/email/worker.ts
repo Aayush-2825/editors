@@ -1,4 +1,6 @@
 import { Worker, type ConnectionOptions, type Job } from "bullmq";
+import type { Database } from "@repo/db";
+import { deliverGuestCode } from "./guest-code.js";
 import { renderEmailTemplate } from "./templates.js";
 import type { MailTransport } from "./transport.js";
 import { EMAIL_QUEUE_NAME, type EmailJobPayload } from "./types.js";
@@ -38,6 +40,15 @@ export function isValidEmailJobPayload(data: unknown): data is EmailJobPayload {
       return typeof record.magicLinkUrl === "string" && record.magicLinkUrl.length > 0;
     case "email_otp":
       return typeof record.otp === "string" && record.otp.length > 0;
+    case "guest_code":
+      return (
+        typeof record.code === "string" &&
+        /^[0-9]{6}$/.test(record.code) &&
+        typeof record.deliveryId === "string" &&
+        typeof record.workspaceId === "string" &&
+        typeof record.workspaceName === "string" &&
+        typeof record.expiresAt === "string"
+      );
     case "raw":
       return typeof record.subject === "string" && typeof record.html === "string";
     case "notification_email":
@@ -53,7 +64,7 @@ export function isValidEmailJobPayload(data: unknown): data is EmailJobPayload {
   }
 }
 
-export function createEmailProcessor(transport: MailTransport, fromAddress: string) {
+export function createEmailProcessor(transport: MailTransport, fromAddress: string, db?: Database) {
   return async function processEmailJob(
     job: Pick<Job<EmailJobPayload>, "id" | "data">,
   ): Promise<EmailWorkerResult> {
@@ -61,18 +72,27 @@ export function createEmailProcessor(transport: MailTransport, fromAddress: stri
       throw new Error(`Invalid email job payload for job ${job.id ?? "unknown"}`);
     }
 
-    const rendered = renderEmailTemplate(job.data);
-    const info = await transport.sendMail({
-      from: fromAddress,
-      to: job.data.to,
-      subject: rendered.subject,
-      html: rendered.html,
-      text: rendered.text,
-    });
+    const { data } = job;
+    const rendered = renderEmailTemplate(data);
+    const send = () =>
+      transport.sendMail({
+        from: fromAddress,
+        to: data.to,
+        subject: rendered.subject,
+        html: rendered.html,
+        text: rendered.text,
+      });
+    let info: { messageId?: string };
+    if (data.type === "guest_code") {
+      if (!db) throw new Error("guest codes need the database");
+      info = await deliverGuestCode(db, data, send);
+    } else {
+      info = await send();
+    }
 
     return {
       messageId: info.messageId,
-      type: job.data.type,
+      type: data.type,
     };
   };
 }
@@ -80,6 +100,8 @@ export function createEmailProcessor(transport: MailTransport, fromAddress: stri
 export interface CreateEmailWorkerOptions {
   connection: ConnectionOptions;
   transport: MailTransport;
+  /** Guest codes record there whether they were sent. */
+  db?: Database;
   fromAddress: string;
   concurrency?: number;
 }
@@ -87,7 +109,7 @@ export interface CreateEmailWorkerOptions {
 export function createEmailWorker(
   options: CreateEmailWorkerOptions,
 ): Worker<EmailJobPayload, EmailWorkerResult> {
-  const processor = createEmailProcessor(options.transport, options.fromAddress);
+  const processor = createEmailProcessor(options.transport, options.fromAddress, options.db);
 
   const worker = new Worker<EmailJobPayload, EmailWorkerResult>(
     EMAIL_QUEUE_NAME,

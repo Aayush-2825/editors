@@ -30,6 +30,7 @@ import { createRepository, type Database, type ScopedRepository, type TenantCont
 import type { FastifyRequest } from "fastify";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
+import { guestSessionRequired } from "../lib/guest-cookie.js";
 import {
   requireAuthenticatedActor,
   resolveVerifiedTenantContext,
@@ -178,31 +179,22 @@ export async function requireWorkspaceAuthz(
 }
 
 /**
- * A guest behind a signed share-link session, or with `guestId: null` whoever
- * holds a link without a passcode and has given no name (view-only).
- *
- * The caller has verified the
- * cookie and resolved the link's workspace. Guests are never treated as
- * email-verified: verification belongs to the session and arrives with B6, so
- * the identity row, shared by anyone typing that email, proves nothing (D10).
+ * A guest behind a share-link session, or with `sessionId: null` whoever holds a
+ * link without a passcode and has given no name (view-only). The caller has
+ * checked the cookie and resolved the link's workspace. An address counts as
+ * verified only in the session its code was entered in (D10).
  */
 export function requireGuestAuthz(
   db: Database,
   request: FastifyRequest,
-  session: { readonly workspaceId: string; readonly shareLinkId: string; readonly guestId: string | null },
+  session: { readonly workspaceId: string; readonly shareLinkId: string; readonly sessionId: string | null },
 ): Promise<RequestAuthz> {
   return once(request, async () => {
     const repo = createRepository(db).systemScope(session.workspaceId, "guest share link");
-    const { guestId, shareLinkId } = session;
-    if (guestId === null) return bind(repo, anonymousGuest(repo, shareLinkId));
-    const actor = await loadGuestActor(repo, { guestId, shareLinkId });
-    if (!actor) {
-      throw new ApiHttpError(
-        401,
-        "GUEST_SESSION_REQUIRED",
-        "Enter your name and email to review or comment on this share link.",
-      );
-    }
-    return bind(repo, { ...actor, emailVerified: false });
+    const { sessionId, shareLinkId } = session;
+    if (sessionId === null) return bind(repo, anonymousGuest(repo, shareLinkId));
+    const actor = await loadGuestActor(repo, { sessionId, shareLinkId });
+    if (!actor) throw guestSessionRequired();
+    return bind(repo, actor);
   });
 }

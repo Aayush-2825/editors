@@ -9,13 +9,15 @@ import {
   gt,
   guestIdentities,
   guestSessions,
+  inArray,
   isNull,
   shareLinks,
   type ScopedRepository,
 } from "@repo/db";
 import { ApiHttpError } from "../lib/errors.js";
-import { GUEST_SESSION_SECONDS, hashGuestToken, newGuestToken } from "../lib/guest-cookie.js";
+import { GUEST_SESSION_SECONDS, guestSessionRequired, hashGuestToken, newGuestToken } from "../lib/guest-cookie.js";
 import type { StoredPasscode } from "../lib/passcode.js";
+import { assertLinkOpen } from "./share-links.js";
 
 /** A link admits this many new email addresses an hour. */
 export const NEW_GUESTS_PER_LINK_PER_HOUR = 20;
@@ -103,10 +105,46 @@ export async function enterShareLink(
 }
 
 export interface GuestSession {
+  readonly sessionId: string;
   readonly guestId: string;
   /** Typed in this session; the identity may carry the name of whoever used the address first. */
   readonly name: string;
   readonly email: string;
+  /** The code was entered in this session (D10). */
+  readonly verified: boolean;
+}
+
+export interface GuestRef {
+  readonly shareLinkId: string;
+  readonly sessionId: string;
+}
+
+/**
+ * The link and the session as they are now, held until the transaction ends:
+ * `share_links` FOR SHARE → `guest_identities` (only when asked) →
+ * `guest_sessions`. Refuses a link that was revoked or expired, and a session
+ * that was ended, since the request was let in.
+ */
+export async function lockGuestSession(
+  tx: ScopedRepository,
+  guest: GuestRef,
+  strength: "share" | "update",
+  { lockIdentity = false } = {},
+) {
+  const [link] = await tx.select().from(shareLinks).where(eq(shareLinks.id, guest.shareLinkId)).limit(1).for("share");
+  assertLinkOpen(link);
+  const ofThisLink = and(eq(guestSessions.id, guest.sessionId), eq(guestSessions.shareLinkId, guest.shareLinkId));
+  const identities = tx
+    .select({ id: guestIdentities.id, email: guestIdentities.email })
+    .from(guestIdentities)
+    .where(inArray(guestIdentities.id, tx.select({ id: guestSessions.guestIdentityId }).from(guestSessions).where(ofThisLink)))
+    .limit(1);
+  const [identity] = await (lockIdentity ? identities.for("no key update") : identities);
+  const [session] = await tx.select().from(guestSessions).where(ofThisLink).limit(1).for(strength);
+  if (!identity || !session || session.revokedAt !== null || session.expiresAt.getTime() <= Date.now()) {
+    throw guestSessionRequired();
+  }
+  return { link: link!, identity, session };
 }
 
 /** The live session behind a cookie's token, on this link only. */
@@ -116,7 +154,13 @@ export async function findGuestSession(
   token: string,
 ): Promise<GuestSession | null> {
   const [session] = await repo
-    .select({ guestId: guestIdentities.id, name: guestSessions.displayName, email: guestIdentities.email })
+    .select({
+      sessionId: guestSessions.id,
+      guestId: guestIdentities.id,
+      name: guestSessions.displayName,
+      email: guestIdentities.email,
+      verifiedAt: guestSessions.verifiedAt,
+    })
     .from(guestSessions)
     .innerJoin(guestIdentities, eq(guestIdentities.id, guestSessions.guestIdentityId))
     .where(
@@ -128,7 +172,9 @@ export async function findGuestSession(
       ),
     )
     .limit(1);
-  return session ?? null;
+  if (!session) return null;
+  const { verifiedAt, ...guest } = session;
+  return { ...guest, verified: verifiedAt !== null };
 }
 
 /** The identity of whoever is entering, within the link's hourly cap. */

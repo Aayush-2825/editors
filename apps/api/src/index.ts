@@ -109,6 +109,7 @@ const app = await buildApiServer({
   domainConfig,
   workspaceCache,
   sendEmail: emailQueue.sendEmail,
+  sendGuestCode: emailQueue.sendGuestCode,
   authMethods,
   storage,
   videoQueue,

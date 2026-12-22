@@ -38,6 +38,15 @@ export function shareLinkStatus(
   return "active";
 }
 
+/** What anyone outside gets for a link that is no longer open: 404 when revoked, 410 when expired. */
+export function assertLinkOpen(link: Pick<ShareLinkRow, "status" | "revokedAt" | "expiresAt"> | undefined): void {
+  const status = link ? shareLinkStatus(link) : "revoked";
+  if (status === "revoked") {
+    throw new ApiHttpError(404, "SHARE_LINK_NOT_FOUND", "Share link is invalid or has been revoked.");
+  }
+  if (status === "expired") throw new ApiHttpError(410, "SHARE_LINK_EXPIRED", "This share link has expired.");
+}
+
 export interface RevokeShareLinkInput {
   readonly shareLinkId: string;
   readonly expectedRowVersion: number;

@@ -6,7 +6,7 @@
  * runs the `@repo/domain` machines, writes through `updateVersioned` and
  * audits, all in one transaction. The shared engine lives in `@repo/commands`.
  */
-import { cachedGrants, deny, domainActorFor, loadActor, loadSeatCandidates, seatEligible, type Actor } from "@repo/authz";
+import { cachedGrants, deny, domainActorFor, loadActor, loadSeatCandidates, seatEligible, type Actor, type GuestActor } from "@repo/authz";
 import {
   appendEvent,
   closeRequestUndecided,
@@ -57,7 +57,9 @@ import type {
   WorkspaceStatus,
 } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
+import { guestSessionRequired } from "../lib/guest-cookie.js";
 import { AuthzDeniedError } from "../middleware/authz.js";
+import { lockGuestSession } from "./guests.js";
 import { assertFresh, assertWritableFor, type AuditSource } from "./support.js";
 
 type Complete = (tx: ScopedRepository, body: object) => Promise<void>;
@@ -486,11 +488,24 @@ export interface DecideInput {
   /** Checked only when sent (ARCHITECTURE §6.6, A6). */
   readonly expectedRowVersion?: number;
   readonly actor: Actor;
-  /** The name typed in the deciding guest's session, kept on the decision. */
-  readonly guestName?: string;
+  /** The session a guest decides in; read again here, with its link, under locks. */
+  readonly guestSessionId?: string;
   readonly workspaceStatus: WorkspaceStatus;
   readonly audit: AuditSource;
   readonly complete?: Complete;
+}
+
+/**
+ * What let a guest in may have ended since: the link revoked, expired or no longer
+ * allowed to approve, the session ended. Held FOR SHARE until the decision commits,
+ * ahead of the review chain (B6-PLAN §4). Returns the name typed in the session.
+ */
+async function assertGuestMayDecide(tx: ScopedRepository, actor: GuestActor, sessionId = ""): Promise<string> {
+  const { link, session } = await lockGuestSession(tx, { shareLinkId: actor.shareLinkId, sessionId }, "share");
+  if (session.guestIdentityId !== actor.guestId) throw guestSessionRequired();
+  if (link.mode !== "review" || !link.canApprove) throw new AuthzDeniedError(deny("link_permission"));
+  if (session.verifiedAt === null) throw new AuthzDeniedError(deny("email_unverified"));
+  return session.displayName;
 }
 
 /** `reviews.decide` (§4.2): records the decision, then the rule decides whether the request closes. */
@@ -506,6 +521,23 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
 
   return translated("Review request", () =>
     repo.transaction(async (tx) => {
+      // An approval may write an earning, which names the project: a delete of the project
+      // holds that row and waits for the links and the work, so it is taken first here too.
+      await tx
+        .select({ id: projects.id })
+        .from(projects)
+        .where(
+          inArray(
+            projects.id,
+            tx
+              .select({ id: deliverables.projectId })
+              .from(reviewRequests)
+              .innerJoin(deliverables, eq(deliverables.id, reviewRequests.deliverableId))
+              .where(eq(reviewRequests.id, input.requestId)),
+          ),
+        )
+        .for("key share");
+      const guestName = actor.kind === "guest" ? await assertGuestMayDecide(tx, actor, input.guestSessionId) : null;
       const chain = await lockReviewChain(tx, { requestId: input.requestId });
       const { request, version, deliverable } = chain;
       if (!request) throw notFound("Review request");
@@ -565,7 +597,7 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
           reason,
           decidedByKind: decidedBy.kind,
           decidedById: decidedBy.id,
-          guestName: actor.kind === "guest" ? input.guestName : null,
+          guestName,
         })
         .onConflictDoNothing()
         .returning();

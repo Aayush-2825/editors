@@ -68,7 +68,7 @@ async function actorOf(userId: string): Promise<Actor> {
 }
 
 async function guestActor() {
-  const actor = await loadGuestActor(repo, { guestId: UUID.guest, shareLinkId: "l-1" });
+  const actor = await loadGuestActor(repo, { sessionId: UUID.guestSession, shareLinkId: "l-1" });
   if (!actor) throw new Error("no guest");
   return actor;
 }
@@ -171,7 +171,7 @@ describe("actors", () => {
 
   it("loads guest identities on their own link only", async () => {
     expect(await guestActor()).toMatchObject({ email: IDS.guestEmail, emailVerified: true });
-    expect(await loadGuestActor(repo, { guestId: UUID.guest, shareLinkId: "l-other" })).toBeNull();
+    expect(await loadGuestActor(repo, { sessionId: UUID.guestSession, shareLinkId: "l-other" })).toBeNull();
   });
 
   it("refuses a repository of another workspace", async () => {

@@ -132,7 +132,7 @@ async function load(actor: Actor) {
 }
 
 const userActor = async (userId: string) => (await loadActor(repo, { userId }))!;
-const guestActor = async () => (await loadGuestActor(repo, { guestId: UUID.guest, shareLinkId: "l-1" }))!;
+const guestActor = async () => (await loadGuestActor(repo, { sessionId: UUID.guestSession, shareLinkId: "l-1" }))!;
 
 /** Every view an audience can be given from the whole workspace. */
 function everything(views: typeof toClientView | typeof toGuestView, { ctx, data }: Awaited<ReturnType<typeof load>>) {

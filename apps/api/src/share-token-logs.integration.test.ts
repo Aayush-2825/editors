@@ -1,6 +1,7 @@
 /** B6a: whoever reads the logs must not be able to open a share link with what is in them. */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { app, asOwnerA, startHarnessWith, stopHarness } from "../test/fixtures.js";
+import { app, asOwnerA, guestCodes, startHarnessWith, stopHarness } from "../test/fixtures.js";
+import { Browser, makeLink } from "../test/guest-browser.js";
 
 const lines: string[] = [];
 let token = "";
@@ -50,4 +51,20 @@ describe("share tokens in the API's log", () => {
       "/api/v1/workspace/share-links?assetId=asset-a",
     ]);
   });
+});
+
+it("a guest's code and session are in no log line, whether the code is right or wrong", async () => {
+  const link = await makeLink();
+  const guest = new Browser();
+  const entered = await guest.enter(link.token, { name: "Gina", email: "gina@client.test" });
+  const session = String(entered.headers["set-cookie"]).split(";")[0]!.split("=")[1]!;
+  const share = `/api/v1/share/${link.token}`;
+  expect((await guest.send("POST", `${share}/verification`, {})).statusCode).toBe(202);
+  const { code } = guestCodes.at(-1)!;
+  const wrong = code === "000000" ? "111111" : "000000";
+  expect((await guest.send("POST", `${share}/verification/confirm`, { code: wrong })).statusCode).toBe(422);
+  expect((await guest.send("POST", `${share}/verification/confirm`, { code })).statusCode).toBe(200);
+  const log = lines.join("");
+  expect(log).toContain("/verification/confirm");
+  for (const secret of [`"${code}"`, `"${wrong}"`, session, link.token, "gina@client.test"]) expect(log).not.toContain(secret);
 });

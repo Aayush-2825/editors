@@ -1,4 +1,4 @@
-/** Share link passcodes: argon2id, and SHA-256 for links made before B6a. */
+/** Short secrets a person types. Share link passcodes: argon2id, and SHA-256 for links made before B6a. */
 import { createHash, timingSafeEqual } from "node:crypto";
 import { hash, verify } from "@node-rs/argon2";
 import type { PasscodeAlgo } from "@repo/shared";
@@ -15,8 +15,14 @@ export interface StoredPasscode {
   readonly passcodeAlgo: PasscodeAlgo;
 }
 
+export const argon2Hash = (secret: string): Promise<string> => hash(secret, ARGON2ID);
+
+/** A hash argon2 cannot parse throws; nobody gets in with it. */
+export const argon2Matches = (stored: string, secret: string): Promise<boolean> =>
+  verify(stored, secret, ARGON2ID).catch(() => false);
+
 export async function hashPasscode(passcode: string): Promise<StoredPasscode> {
-  return { passcodeHash: await hash(passcode, ARGON2ID), passcodeAlgo: "argon2id" };
+  return { passcodeHash: await argon2Hash(passcode), passcodeAlgo: "argon2id" };
 }
 
 function matchesSha256(passcode: string, stored: string, shareLinkId: string): boolean {
@@ -35,8 +41,7 @@ export async function checkPasscode(
 ): Promise<{ ok: boolean; rehash?: StoredPasscode }> {
   switch (link.passcodeAlgo) {
     case "argon2id":
-      // A hash argon2 cannot parse throws; nobody gets in with it.
-      return { ok: await verify(link.passcodeHash, passcode, ARGON2ID).catch(() => false) };
+      return { ok: await argon2Matches(link.passcodeHash, passcode) };
     case "sha256": {
       // Hashed before comparing, so a wrong passcode costs what a right one does.
       const rehash = await hashPasscode(passcode);

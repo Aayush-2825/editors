@@ -45,10 +45,12 @@ const PUBLIC = [
   "GET /api/v1/invitations/:invitationId",
   `GET ${SHARE}`,
   `POST ${SHARE}/guest`,
+  `POST ${SHARE}/verification`,
+  `POST ${SHARE}/verification/confirm`,
   `GET ${SHARE}/hls/:versionId/master.m3u8`,
   `GET ${SHARE}/hls/:versionId/:variantName`,
   `POST ${SHARE}/versions/:versionId/comments`,
-  // A guest decision: refused by `authorize` until the session OTP ships (B6).
+  // A guest decision needs the code entered in this session (D10).
   `POST ${SHARE}/review-requests/:requestId/decisions`,
   `GET ${SHARE}/versions/:versionId/download`,
   "POST /api/v1/webhooks/billing/:provider",

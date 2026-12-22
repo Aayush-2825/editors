@@ -24,6 +24,7 @@ import {
   pageQuerySchema,
   createVideoCommentSchema,
   decideReviewRequestSchema,
+  guestCodeSchema,
   guestSessionSchema,
   revokeShareLinkSchema,
 } from "@repo/shared";
@@ -37,15 +38,17 @@ import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { createComment, refuseAnnotation } from "../commands/comments.js";
+import { confirmGuestCode, requestGuestCode, type SendGuestCode } from "../commands/guest-codes.js";
 import { enterShareLink, findGuestSession, type GuestSession } from "../commands/guests.js";
 import { shareLinks as shareLinkCommands } from "../commands/index.js";
+import { assertLinkOpen } from "../commands/share-links.js";
 import { reviews } from "../commands/reviews.js";
 import { idempotently } from "../lib/idempotency.js";
 import { assertDecidable, authorizeDecisionAccess, externalStatus } from "./reviews.js";
 import { requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
-import { guestCookie, readGuestToken } from "../lib/guest-cookie.js";
+import { guestCookie, guestSessionRequired, readGuestToken } from "../lib/guest-cookie.js";
 import { shareScopeWire } from "../lib/media-wire.js";
 import { checkPasscode, hashPasscode } from "../lib/passcode.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
@@ -60,6 +63,7 @@ export interface ShareLinkRoutesDeps {
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
   storage?: StorageClient;
+  sendGuestCode?: SendGuestCode;
 }
 
 export function hashShareToken(rawToken: string): string {
@@ -81,20 +85,8 @@ export function createShareLinkRoutes(
       ? await repo.select().from(shareLinks).where(eq(shareLinks.id, found!.id)).limit(1)
       : [];
 
-    if (!repo || !link || link.status === "revoked" || link.revokedAt !== null) {
-      throw new ApiHttpError(
-        404,
-        "SHARE_LINK_NOT_FOUND",
-        "Share link is invalid or has been revoked.",
-      );
-    }
-    if (link.expiresAt && link.expiresAt.getTime() < Date.now()) {
-      throw new ApiHttpError(
-        410,
-        "SHARE_LINK_EXPIRED",
-        "This share link has expired.",
-      );
-    }
+    assertLinkOpen(link);
+    if (!repo || !link) throw new Error("an open share link has a row");
 
     const [workspace] = await repo
       .select({
@@ -196,13 +188,7 @@ export function createShareLinkRoutes(
     repo: ScopedRepository,
   ): Promise<GuestSession> {
     const guest = await guestOf(request, link, repo);
-    if (!guest) {
-      throw new ApiHttpError(
-        401,
-        "GUEST_SESSION_REQUIRED",
-        "Enter your name and email to review or comment on this share link.",
-      );
-    }
+    if (!guest) throw guestSessionRequired();
     return guest;
   }
 
@@ -216,7 +202,7 @@ export function createShareLinkRoutes(
     return requireGuestAuthz(deps.db, request, {
       workspaceId: link.workspaceId,
       shareLinkId: link.id,
-      guestId: guest?.guestId ?? null,
+      sessionId: guest?.sessionId ?? null,
     });
   }
 
@@ -244,11 +230,23 @@ export function createShareLinkRoutes(
   return async (app) => {
     // Share entry is limited per IP (route config) and per link, so rotating
     // addresses cannot guess a passcode or flood one link.
-    const linkEntryLimit = app.createRateLimit({
-      max: 30,
-      timeWindow: 60_000,
-      keyGenerator: (request) => `share-entry:${(request.params as { token: string }).token}`,
-    });
+    const perLink = (what: string) => {
+      const count = app.createRateLimit({
+        max: 30,
+        timeWindow: 60_000,
+        keyGenerator: (request) => `${what}:${(request.params as { token: string }).token}`,
+      });
+      return async (request: FastifyRequest) => {
+        const limit = await count(request);
+        if (!limit.isAllowed && limit.isExceeded) {
+          throw new ApiHttpError(429, "RATE_LIMITED", "Too many attempts. Try again in a minute.", {
+            "Retry-After": String(limit.ttlInSeconds),
+          });
+        }
+      };
+    };
+    const limitEntries = perLink("share-entry");
+    const limitCodes = perLink("share-code");
 
     app.get(
       "/api/v1/workspace/share-links",
@@ -473,6 +471,8 @@ export function createShareLinkRoutes(
           requiresPasscode: false,
           requiresGuestEntry: !guest,
           guest: guest ? { name: guest.name, email: guest.email } : null,
+          // About the caller's own session alone (B6-PLAN §5.2).
+          ...(guest ? { verification: { email: guest.email, verified: guest.verified } } : {}),
           deliverables: media.deliverables,
           versions: media.versions,
           comments: media.comments,
@@ -493,12 +493,7 @@ export function createShareLinkRoutes(
       async (request, reply) => {
         const { link, repo } = await resolveActiveShareLink(request.params.token);
 
-        const limit = await linkEntryLimit(request);
-        if (!limit.isAllowed && limit.isExceeded) {
-          throw new ApiHttpError(429, "RATE_LIMITED", "Too many attempts. Try again in a minute.", {
-            "Retry-After": String(limit.ttlInSeconds),
-          });
-        }
+        await limitEntries(request);
 
         const checked = link.passcodeHash
           ? await checkPasscode(request.body.passcode ?? "", { ...link, passcodeHash: link.passcodeHash })
@@ -524,6 +519,40 @@ export function createShareLinkRoutes(
           }),
         );
         return { authenticated: true, guest: { name, email } };
+      },
+    );
+
+    const codeLimits = {
+      config: { rateLimit: { max: 10, timeWindow: 60_000 } },
+    } as const;
+
+    // The answer never depends on whether the address has a seat.
+    app.post(
+      "/api/v1/share/:token/verification",
+      { schema: { params: z.object({ token: z.string().min(1) }) }, ...codeLimits },
+      async (request, reply) => {
+        const { link, workspace, repo } = await resolveActiveShareLink(request.params.token);
+        const { sessionId } = await requireGuestSession(request, link, repo);
+        await limitCodes(request);
+        await requestGuestCode(repo, { shareLinkId: link.id, sessionId, workspaceName: workspace.name }, deps.sendGuestCode);
+        return reply.status(202).send({ sent: true });
+      },
+    );
+
+    app.post(
+      "/api/v1/share/:token/verification/confirm",
+      { schema: { params: z.object({ token: z.string().min(1) }), body: guestCodeSchema }, ...codeLimits },
+      async (request) => {
+        const { link, repo } = await resolveActiveShareLink(request.params.token);
+        const { sessionId, email } = await requireGuestSession(request, link, repo);
+        await limitCodes(request);
+        await confirmGuestCode(repo, {
+          shareLinkId: link.id,
+          sessionId,
+          code: request.body.code,
+          audit: { actorUserId: null, ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+        });
+        return { verification: { email, verified: true } };
       },
     );
 
@@ -639,8 +668,8 @@ export function createShareLinkRoutes(
       },
     );
 
-    // A guest decides only after the session-bound OTP (D10, B6): until then
-    // `authorize` refuses every guest here, before any command runs.
+    // A guest decides only after the code was entered in this session (D10). `authorize`
+    // says so first, and the command reads the link and the session again under its locks.
     app.post(
       "/api/v1/share/:token/review-requests/:requestId/decisions",
       {
@@ -657,7 +686,7 @@ export function createShareLinkRoutes(
         const project = (full: Awaited<ReturnType<typeof reviews.decide>>): object => ({
           version: { id: full.version.id, reviewStatus: externalStatus(full.reviewRequest.status, full.version.reviewStatus) },
         });
-        return idempotently(repo, request, reply, guest.guestId, async (complete) => {
+        return idempotently(repo, request, reply, guest.sessionId, async (complete) => {
           assertDecidable(authz, policy, request.params.requestId, request.body.decision);
           const full = await reviews.decide(repo, {
             requestId: request.params.requestId,
@@ -665,7 +694,7 @@ export function createShareLinkRoutes(
             reason: request.body.reason,
             expectedRowVersion: request.body.expectedRowVersion,
             actor: authz.actor,
-            guestName: guest.name,
+            guestSessionId: guest.sessionId,
             workspaceStatus: policy.workspace.status,
             audit: { actorUserId: null, ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
             complete: (tx, body) => complete(tx, project(body as Awaited<ReturnType<typeof reviews.decide>>)),

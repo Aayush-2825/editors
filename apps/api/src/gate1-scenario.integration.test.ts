@@ -32,7 +32,8 @@ import {
 import { createFakeStorage } from "@repo/storage/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runInbox } from "../test/consume.js";
-import { analyzeTestDatabase, app, handle, inviteUser, PASSWORD, startHarnessWith, stopHarness } from "../test/fixtures.js";
+import { analyzeTestDatabase, app, guestCodes, handle, inviteUser, PASSWORD, startHarnessWith, stopHarness } from "../test/fixtures.js";
+import { Browser, makeLink } from "../test/guest-browser.js";
 
 const fake = createFakeStorage();
 const ORIGIN = { origin: "http://localhost:3000", "x-workspace-slug": "studio-a" };
@@ -359,7 +360,34 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
     expect((await requestRow(s.clientRequest)).status).toBe("open");
   });
 
-  it.todo("§12.1 step 9 (guest-OTP variant, B6): the Guest verifies by OTP, then approves → request approved. Waits for B6 (guest OTP, session-bound verification)");
+  it("§12.1 step 9 (guest-OTP variant, B6): the Guest enters the code sent to them, then approves → request approved", async () => {
+    // Another cut of its own: Sofia decides the scenario's one below.
+    const [deliverableId, versionId] = [randomUUID(), randomUUID()];
+    await handle.db.insert(deliverables).values({ id: deliverableId, workspaceId: "a", projectId: s.projectId, name: "Teaser" });
+    await handle.db.insert(versions).values({
+      id: versionId, workspaceId: "a", deliverableId, versionNumber: 1, originalKey: "a/teaser.mp4", uploadedBy: ids.editor,
+      processingStatus: "ready", isClientVisible: true, reviewStatus: "internal_approved",
+    });
+    await handle.db.update(deliverables).set({ currentVersionId: versionId }).where(eq(deliverables.id, deliverableId));
+    const email = "gate-guest@client.test";
+    const requested = await as("pm", "POST", `/videos/versions/${versionId}/review-requests`, {
+      stage: "client", isFinal: true, reviewers: [{ guestEmail: email }], expectedRowVersion: 0,
+    });
+    expect(requested.statusCode, requested.body).toBe(201);
+    const requestId: string = json(requested).reviewRequest.id;
+    const link = await makeLink({ deliverableId, canApprove: true });
+    const guest = new Browser();
+    expect((await guest.enter(link.token, { name: "Gina", email })).statusCode).toBe(200);
+
+    const share = `/api/v1/share/${link.token}`;
+    expect((await guest.send("POST", `${share}/verification`, {})).statusCode).toBe(202);
+    const { code } = guestCodes.find((mail) => mail.to === email)!;
+    expect((await guest.send("POST", `${share}/verification/confirm`, { code })).statusCode).toBe(200);
+    const approved = await guest.send("POST", `${share}/review-requests/${requestId}/decisions`, { decision: "approve" }, { "idempotency-key": randomUUID() });
+    expect(approved.statusCode, approved.body).toBe(201);
+    expect(await requestRow(requestId)).toMatchObject({ status: "approved", isFinal: true });
+    expect((await versionRow(versionId)).reviewStatus).toBe("approved");
+  });
 
   it("§12.1 steps 9 to 11 (Client variant): Sofia approves over HTTP → request approved, task approved, exactly one earning", async () => {
     const approved = await as("sofia", "POST", `/review-requests/${s.clientRequest}/decisions`, { decision: "approve" });

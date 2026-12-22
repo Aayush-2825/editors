@@ -10,7 +10,9 @@ import {
   workspaceMembers,
   type DbClientHandle,
   guestIdentities,
+  guestSessions,
 } from "@repo/db/testing";
+import { randomUUID } from "node:crypto";
 import { createAuth } from "@repo/auth";
 import { createRepository } from "@repo/db";
 import type { FastifyRequest } from "fastify";
@@ -137,7 +139,7 @@ describe("request authz", () => {
     expect(await queries(ids)).toBe(one);
   });
 
-  it("treats a guest as unverified even when the identity row says verified", async () => {
+  it("takes a guest's verification from the session, never from the identity", async () => {
     const repo = createRepository(handle.db).systemScope("a", "test fixtures");
     await repo.insert(guestIdentities).values({
       id: "3f0c1d52-8c1e-4b7a-9d2a-6f1e2b9c4a10",
@@ -146,8 +148,24 @@ describe("request authz", () => {
       displayName: "Dana Ruiz",
       verifiedAt: new Date(),
     });
-    const session = { workspaceId: "a", shareLinkId: "link-a", guestId: "3f0c1d52-8c1e-4b7a-9d2a-6f1e2b9c4a10" };
-    const authz = await requireGuestAuthz(handle.db, {} as FastifyRequest, session);
-    expect(authz.actor).toMatchObject({ kind: "guest", emailVerified: false });
+    const enter = async (verifiedAt: Date | null) => {
+      const [row] = await repo
+        .insert(guestSessions)
+        .values({
+          id: randomUUID(),
+          shareLinkId: "link-a",
+          guestIdentityId: "3f0c1d52-8c1e-4b7a-9d2a-6f1e2b9c4a10",
+          displayName: "Dana",
+          tokenHash: randomUUID(),
+          verifiedAt,
+          lastSeenAt: new Date(),
+          expiresAt: new Date(Date.now() + 60_000),
+        })
+        .returning({ id: guestSessions.id });
+      const session = { workspaceId: "a", shareLinkId: "link-a", sessionId: row!.id };
+      return (await requireGuestAuthz(handle.db, {} as FastifyRequest, session)).actor;
+    };
+    expect(await enter(null)).toMatchObject({ kind: "guest", emailVerified: false });
+    expect(await enter(new Date())).toMatchObject({ kind: "guest", emailVerified: true });
   });
 });

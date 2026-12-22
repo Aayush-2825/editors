@@ -13,8 +13,8 @@
  *
  * Precedence of reasons (same for every action):
  *   not_found → visibility / not_member → read_only (suspended)
- *   → role / link_permission → separation_of_duties → not_assigned_reviewer
- *   → email_unverified → state → read_only (read-only lock; outranks state).
+ *   → role / link_permission → email_unverified → separation_of_duties
+ *   → not_assigned_reviewer → state → read_only (read-only lock; outranks state).
  */
 import type { DenyReason } from "../../src/actions.js";
 
@@ -179,13 +179,14 @@ function expectedDecide(profile: Profile, s: VersionState): Expected {
   if (profile === "editor" || profile === "scriptwriter") return "role";
   if (profile === "guest") {
     if (s.link.mode !== "review" || !s.link.canApprove) return "link_permission";
+    // Ahead of the seat (B6-PLAN §3): an address that was only typed learns nothing about seats.
+    if (!s.verified) return "email_unverified";
   } else if (s.uploader) {
     return "separation_of_duties";
   }
   // Clients and guests decide only at the client stage (D10, A5.1 Q2).
   if ((profile === "client" || profile === "guest") && s.request !== "client") return "not_assigned_reviewer";
   if (s.seat === "none" || s.seat === "ineligible") return "not_assigned_reviewer";
-  if (profile === "guest" && !s.verified) return "email_unverified";
   if (s.seat !== "pending") return "state";
   return true;
 }

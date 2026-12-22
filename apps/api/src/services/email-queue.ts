@@ -4,7 +4,19 @@ import { Queue, type ConnectionOptions } from "bullmq";
 
 export const EMAIL_QUEUE_NAME = "emails" as const;
 
+/** Goes from the API to the worker over the queue and nowhere else: never into the outbox, a row or a log. */
+export interface GuestCodeMail {
+  /** `email_deliveries.id`, which keeps whether it was sent. */
+  deliveryId: string;
+  workspaceId: string;
+  workspaceName: string;
+  to: string;
+  code: string;
+  expiresAt: string;
+}
+
 export type WorkerEmailJobPayload =
+  | ({ type: "guest_code" } & GuestCodeMail)
   | {
       type: "workspace_invite";
       to: string;
@@ -145,6 +157,8 @@ export interface EmailQueueHandle {
     workspaceId: string;
     userId: string;
   }) => Promise<void>;
+  /** A guest's code (B6b). */
+  sendGuestCode: (mail: GuestCodeMail) => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -188,6 +202,10 @@ export function createBullmqEmailQueue(connection: ConnectionOptions): EmailQueu
         // retries from sending the same alert twice.
         jobId,
       });
+    },
+    sendGuestCode: async (mail) => {
+      // Not kept in Redis once it is done or given up: the job holds the code.
+      await queue.add("guest_code", { type: "guest_code", ...mail }, { removeOnComplete: true, removeOnFail: true });
     },
     close: async () => {
       await queue.close();

@@ -63,6 +63,7 @@ import { createReviewRoutes } from "./routes/reviews.js";
 import { createScriptRoutes } from "./routes/scripts.js";
 import { createSearchRoutes } from "./routes/search.js";
 import { createShareLinkRoutes } from "./routes/share-links.js";
+import type { SendGuestCode } from "./commands/guest-codes.js";
 import { createTaskRoutes } from "./routes/tasks.js";
 import { createUploadRoutes } from "./routes/uploads.js";
 import { createVideoRoutes } from "./routes/videos.js";
@@ -81,6 +82,8 @@ export interface BuildApiServerDeps {
   auth: AppAuth | (Pick<AppAuth, "api"> & BetterAuthHandlerLike);
   domainConfig: DomainConfig;
   sendEmail: SendAuthEmailFn;
+  /** Mails a guest their code. Without it asking for one answers 503. */
+  sendGuestCode?: SendGuestCode;
   redis?: Redis;
   workspaceCache?: WorkspaceSlugCache;
   checkPostgres?: () => Promise<void>;
@@ -468,6 +471,7 @@ export async function buildApiServer(
       auth: deps.auth,
       domainConfig: deps.domainConfig,
       storage: deps.storage,
+      sendGuestCode: deps.sendGuestCode,
     }),
   );
 

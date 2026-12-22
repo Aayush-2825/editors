@@ -184,6 +184,9 @@ export const revokeShareLinkSchema = z.object({
   expectedRowVersion: expectedRowVersionSchema,
 });
 
+/** `POST /share/:token/verification/confirm`. */
+export const guestCodeSchema = z.object({ code: z.string().trim().regex(/^[0-9]{6}$/, "Enter the six digits of the code.") });
+
 export const guestSessionSchema = z.object({
   name: z.string().trim().min(1).max(100),
   email: z.string().trim().toLowerCase().email(),

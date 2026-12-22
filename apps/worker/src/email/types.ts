@@ -50,6 +50,16 @@ export type EmailJobPayload =
       expiresInMinutes?: number;
     }
   | {
+      /** A share link guest's code; `email_deliveries.id` keeps whether it was sent. */
+      type: "guest_code";
+      to: string;
+      workspaceId: string;
+      workspaceName: string;
+      deliveryId: string;
+      code: string;
+      expiresAt: string;
+    }
+  | {
       type: "raw";
       to: string;
       subject: string;

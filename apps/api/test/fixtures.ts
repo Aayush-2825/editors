@@ -54,6 +54,7 @@ import type { Redis } from "ioredis";
 import { buildApiServer, type BuildApiServerDeps } from "../src/app.js";
 import { createMailbox, signUpInvited, type InvitedUser, type InvitedUserInput } from "./invited-user.js";
 import type { DomainConfig } from "../src/lib/domain.js";
+import type { GuestCodeMail } from "../src/services/email-queue.js";
 
 
 const domainConfig: DomainConfig = {
@@ -88,6 +89,8 @@ export const RAW_FOLDER_B = "00000000-0000-4000-8000-0000000000e2";
 export let handle: DbClientHandle;
 export let app: FastifyInstance;
 export let cookie = "";
+/** The codes mailed to guests, which are nowhere else. */
+export const guestCodes: GuestCodeMail[] = [];
 /** What the served auth has sent (verification links and the rest). */
 export let mailbox = createMailbox();
 
@@ -411,6 +414,7 @@ export async function startHarnessWith(
     auth,
     domainConfig,
     sendEmail: async () => undefined,
+    sendGuestCode: async (mail) => void guestCodes.push(mail),
     rateLimitMax: 1000,
     billingWebhookSecret: WEBHOOK_SECRET,
     allowPublicSignUp: false,

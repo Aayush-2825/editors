@@ -10,6 +10,7 @@ import {
   createRepository,
   deliverables,
   guestIdentities,
+  guestSessions,
   payoutRequests,
   projectMemberAssignments,
   projects,
@@ -33,6 +34,7 @@ export const UUID = {
   seatPm: "00000000-0000-4000-8000-000000000002",
   seatOwner: "00000000-0000-4000-8000-000000000003",
   guest: "00000000-0000-4000-8000-000000000004",
+  guestSession: "00000000-0000-4000-8000-000000000005",
 } as const;
 
 const STAFF: [string, MemberRole, string][] = [
@@ -151,7 +153,17 @@ export async function seedDatabase(label: string): Promise<TestDatabase> {
     shareLinkId: "l-1",
     email: IDS.guestEmail,
     displayName: "Gina",
+  });
+  // Her code was entered in this session.
+  await repo.insert(guestSessions).values({
+    id: UUID.guestSession,
+    shareLinkId: "l-1",
+    guestIdentityId: UUID.guest,
+    displayName: "Gina",
+    tokenHash: "hash-session",
     verifiedAt: new Date(),
+    lastSeenAt: new Date(),
+    expiresAt: new Date(Date.now() + 3_600_000),
   });
   await repo.insert(payoutRequests).values(
     w.payouts.map((p) => ({
