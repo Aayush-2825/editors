@@ -1,6 +1,17 @@
 # Caddy handles automatic HTTPS/TLS certificates and WebSocket upgrades.
 # Set APP_DOMAIN, API_DOMAIN, REALTIME_DOMAIN, and ROOT_DOMAIN in .env.production on the VPS.
 
+{
+	# A share token opens the share. Caddy writes the whole request to its log when a service is
+	# unreachable, so the token is taken out of the address, and the Referer that repeats it is dropped.
+	log {
+		format filter {
+			request>uri regexp "(?i)(/share/+)[^/?#]+" "${1}[redacted]"
+			request>headers>Referer delete
+		}
+	}
+}
+
 # --- Control Plane & Tenant Portal (App Router) ---
 {$APP_DOMAIN:app.yourdomain.com} {
 	encode zstd gzip
@@ -37,7 +48,7 @@
 #   }
 #
 # Option B (Stock caddy:2 image without DNS plugin — On-Demand HTTP-01 TLS per active slug):
-#   Add the global options brace block `{ ... }` at the very top of Caddyfile:
+#   Add this to the global options block `{ ... }` at the very top of this Caddyfile:
 #   {
 #   	on_demand_tls {
 #   		ask http://api:4000/internal/caddy/allow-domain
