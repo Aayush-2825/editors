@@ -1980,7 +1980,7 @@ export const api = {
       body: JSON.stringify({ targetSlug, redirectPath }),
     }),
   // Phase 6: Collaborative Scripting & Idea Conversion
-  listScripts: (slug?: string | null) =>
+  listScripts: (slug?: string | null, query: { projectId?: string } = {}, signal?: AbortSignal) =>
     apiRequest<{
       _perm: Perm;
       scripts: Array<{
@@ -1993,7 +1993,7 @@ export const api = {
         createdByUserId: string | null;
         updatedAt: string;
       }>;
-    }>("/api/v1/workspace/scripts", { workspaceSlug: slug }),
+    }>(`/api/v1/workspace/scripts${queryString(query)}`, { workspaceSlug: slug, signal }),
   createScript: (
     input: {
       title: string;

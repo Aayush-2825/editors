@@ -7,7 +7,7 @@
   "src/app/library/page.tsx": 11,
   "src/app/portal/page.tsx": 8,
   "src/app/review/page.tsx": 8,
-  "src/app/scripts/[scriptId]/page.tsx": 10,
+  "src/app/scripts/[scriptId]/page.tsx": 9,
   "src/app/scripts/page.tsx": 10,
   "src/app/share/[token]/page.tsx": 1,
   "src/app/team/page.tsx": 9,

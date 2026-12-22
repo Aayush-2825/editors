@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -24,30 +23,10 @@ import {
   type WorkspaceCurrentResponse,
 } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
+import { LazyScriptEditor, LIVE_STATUS_LABEL, useAutoSnapshot } from "@/components/scripts/live-script";
 import { getRealtimeWsOrigin } from "@/lib/realtime-url";
 import { errorCopy } from "@/lib/reason-copy";
 import type { LiveStatus } from "@/components/scripts/script-blocknote-editor";
-
-const ScriptBlockNoteEditor = dynamic(
-  () =>
-    import("@/components/scripts/script-blocknote-editor").then(
-      (m) => m.ScriptBlockNoteEditor,
-    ),
-  {
-    ssr: false,
-    loading: () => <Skeleton className="h-130 w-full rounded-2xl" />,
-  },
-);
-
-const LIVE_STATUS_LABEL: Record<LiveStatus, string> = {
-  opening: "Opening",
-  live: "Live",
-  offline: "Offline",
-  unreachable: "Offline",
-  refused: "Closed",
-  evicted: "Closed",
-  "too-large": "Not saving",
-};
 
 type ScriptDetail = Awaited<ReturnType<typeof api.getScript>>;
 
@@ -109,22 +88,7 @@ export default function ScriptEditorPage() {
   const editable = Boolean(perm?.actions.includes("write_script"));
   const commentLocked = locked(perm, "comment_script");
 
-  // 5-minute automatic immutable version snapshot per ROADMAP.md. A version copies what the live
-  // server stored, so none is made while this tab is cut off from it.
-  React.useEffect(() => {
-    if (!scriptId || !editable || !yjsConnected) return;
-    const timer = setInterval(() => {
-      void api
-        .createScriptVersion(
-          scriptId,
-          `Auto-save ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
-          "auto",
-        )
-        .then(() => loadDetail())
-        .catch(() => undefined);
-    }, 300_000);
-    return () => clearInterval(timer);
-  }, [scriptId, editable, yjsConnected, loadDetail]);
+  useAutoSnapshot(scriptId, editable && yjsConnected, loadDetail);
 
   const handleSave = async () => {
     if (!scriptId || !editable) return;
@@ -362,7 +326,7 @@ export default function ScriptEditorPage() {
           <div className="grid gap-6 lg:grid-cols-12">
             {/* BlockNote Collaborative Surface */}
             <section className={inspectorOpen ? "lg:col-span-8" : "lg:col-span-12"}>
-              <ScriptBlockNoteEditor
+              <LazyScriptEditor
                 scriptId={scriptId}
                 editable={editable}
                 userName={current?.actor.name ?? "Studio Member"}
