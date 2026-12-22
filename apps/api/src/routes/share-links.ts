@@ -738,7 +738,8 @@ export function createShareLinkRoutes(
           `${asset!.name.replace(/[^a-zA-Z0-9._-]+/g, "-")}-v${version.versionNumber}.mp4`;
         const downloadUrl = await deps.storage.presignGetObject(
           requireOwnObjectKey(version.originalKey, link.workspaceId),
-          900,
+          // Short, so a revoked link stops giving the file soon after (B6-PLAN §3).
+          300,
           safeFileName,
         );
         return { downloadUrl };

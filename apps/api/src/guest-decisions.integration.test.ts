@@ -6,13 +6,14 @@
  */
 import { randomUUID } from "node:crypto";
 import {
-  and, auditLogs, emailDeliveries, eq, guestIdentities, guestSessions, outboxEvents, reviewRequestReviewers, shareLinks, versions,
+  and, auditLogs, createRepository, deliverables, editorCompensationProfiles, editorLedgerEntries, emailDeliveries, eq, guestIdentities, guestSessions, outboxEvents, reviewRequestReviewers, shareLinks, versions, workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { guestCodes, handle } from "../test/fixtures.js";
 import { Browser, makeLink } from "../test/guest-browser.js";
 import { inOrder } from "../test/in-order.js";
-import { as, decisionsOf, open, requestRow, startReviewsHarness, stopHarness, versionRow, world } from "../test/reviews-harness.js";
+import { as, decisionsOf, ids, open, requestRow, startReviewsHarness, stopHarness, versionRow, world } from "../test/reviews-harness.js";
+import { deleteDeliverable } from "./commands/deliverables.js";
 
 beforeAll(startReviewsHarness, 90_000);
 afterAll(stopHarness);
@@ -385,6 +386,15 @@ describe("races", () => {
     return { s, decided, done };
   }
 
+  it.each(FIRST)("a decision and a revoke, %s first", async (_who, guestFirst) => {
+    const { s, decided, done } = await against(guestFirst, (s) => as("pm", "DELETE", `/share-links/${s.link.id}`, { expectedRowVersion: 0 }));
+    expect(done.statusCode, done.body).toBe(200);
+    expect(codeOf(decided)).toEqual(guestFirst ? [201, undefined] : [404, "SHARE_LINK_NOT_FOUND"]);
+    expect(await decisionsOf(s.requestId)).toHaveLength(guestFirst ? 1 : 0);
+    expect((await requestRow(s.requestId)).status).toBe(guestFirst ? "approved" : "open");
+    expect((await sessionOf(s.link.id)).revokedAt).not.toBeNull();
+  });
+
   it.each(FIRST)("a decision and an expiry that is moved to the past, %s first", async (_who, guestFirst) => {
     const { s, decided } = await against(guestFirst, (s) =>
       handle.db.update(shareLinks).set({ expiresAt: ago(1) }).where(eq(shareLinks.id, s.link.id)).execute());
@@ -443,5 +453,79 @@ describe("races", () => {
     expect(resent.statusCode).toBe(202);
     if (fresh !== old) expect(codeOf(entered)).toEqual([422, "CODE_INVALID"]);
     expect((await confirm(browser, link.token, fresh)).statusCode).toBe(200);
+  });
+
+  it.each(FIRST)("a decision and a delete of the video, %s first: the delete is refused and nothing deadlocks", async (_who, guestFirst) => {
+    // At the command: the route refuses work with a review before it takes a lock.
+    const repo = createRepository(handle.db).systemScope("a", "test");
+    const { s, decided, done } = await against(guestFirst, (s) =>
+      deleteDeliverable(repo, { deliverableId: s.deliverableId, notFound: () => new Error("gone"), audit: { actorUserId: null } }).catch((error: unknown) => error));
+    expect(decided.statusCode, decided.body).toBe(201);
+    expect(done).toMatchObject({ reason: "state" });
+    expect((await versionRow(s.versionId)).reviewStatus).toBe("approved");
+  });
+
+  it.each(FIRST)("a paid approval and a delete of the project, %s first: nothing deadlocks", async (_who, guestFirst) => {
+    const rate = { rateMode: "per_deliverable" as const, rateCents: 5000 };
+    await handle.db.update(workspaces).set({ payoutsEnabled: true }).where(eq(workspaces.id, "a"));
+    await handle.db
+      .insert(editorCompensationProfiles)
+      .values({ id: randomUUID(), workspaceId: "a", userId: ids.editor, ...rate })
+      .onConflictDoUpdate({ target: [editorCompensationProfiles.workspaceId, editorCompensationProfiles.userId], set: rate });
+    const { s, decided, done } = await against(guestFirst, async (s) => {
+      await handle.db.update(deliverables).set({ payableEditorId: ids.editor }).where(eq(deliverables.id, s.deliverableId));
+      return as("pm", "DELETE", "/projects/project-a");
+    });
+    expect(decided.statusCode, decided.body).toBe(201);
+    expect(done.statusCode, done.body).toBe(409);
+    const paid = await handle.db.select().from(editorLedgerEntries).where(eq(editorLedgerEntries.deliverableId, s.deliverableId));
+    expect(paid).toMatchObject([{ projectId: "project-a", amountCents: 5000, editorUserId: ids.editor }]);
+  });
+});
+
+describe("revoking a link", () => {
+  it("ends every session of it in the same step, and every door answers 404 from then on", async () => {
+    const s = await verified();
+    const other = new Browser();
+    await other.enter(s.link.token, { name: "Omar", email: "omar@client.test" });
+    const elsewhere = await linkTo(s);
+    const outsider = new Browser();
+    await outsider.enter(elsewhere.token, GINA);
+
+    expect((await as("pm", "DELETE", `/share-links/${s.link.id}`, { expectedRowVersion: 0 })).statusCode).toBe(200);
+    const sessions = await handle.db.select().from(guestSessions).where(eq(guestSessions.shareLinkId, s.link.id));
+    const [link] = await handle.db.select().from(shareLinks).where(eq(shareLinks.id, s.link.id));
+    expect(sessions).toHaveLength(2);
+    for (const session of sessions) expect(session.revokedAt).toEqual(link!.revokedAt);
+    expect((await sessionOf(elsewhere.id)).revokedAt).toBeNull();
+
+    const at = base(s.link.token);
+    const doors = {
+      view: await s.browser.view(s.link.token),
+      master: await s.browser.send("GET", `${at}/hls/${s.versionId}/master.m3u8`),
+      variant: await s.browser.send("GET", `${at}/hls/${s.versionId}/720p.m3u8`),
+      comment: await s.browser.comment(s.link.token, s.versionId),
+      download: await s.browser.send("GET", `${at}/versions/${s.versionId}/download`),
+      code: await ask(s.browser, s.link.token),
+      confirm: await confirm(s.browser, s.link.token, "123456"),
+      decide: await decide(s.browser, s.link.token, s.requestId),
+      enter: await s.browser.enter(s.link.token, GINA),
+    };
+    for (const [door, response] of Object.entries(doors)) expect(codeOf(response), door).toEqual([404, "SHARE_LINK_NOT_FOUND"]);
+    // The request waits for the studio: nobody decided it by revoking.
+    expect((await requestRow(s.requestId)).status).toBe("open");
+  });
+
+  it.each([["the entry", true], ["the revoke", false]])("leaves no live session behind when someone enters at the same time, %s first", async (_what, entryFirst) => {
+    const w = await requested();
+    const link = await linkTo(w);
+    const enter = () => new Browser().enter(link.token, GINA);
+    const revoke = () => as("pm", "DELETE", `/share-links/${link.id}`, { expectedRowVersion: 0 });
+    const held = { table: "share_links", id: link.id } as const;
+    const [entered, revoked] = entryFirst ? await inOrder(held, enter, revoke) : (await inOrder(held, revoke, enter)).reverse();
+    expect(revoked!.statusCode).toBe(200);
+    expect(entered!.statusCode).toBe(entryFirst ? 200 : 404);
+    const live = (await handle.db.select().from(guestSessions).where(eq(guestSessions.shareLinkId, link.id))).filter((row) => row.revokedAt === null);
+    expect(live).toEqual([]);
   });
 });

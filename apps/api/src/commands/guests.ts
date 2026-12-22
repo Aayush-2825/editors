@@ -179,12 +179,10 @@ export async function findGuestSession(
 
 /** The identity of whoever is entering, within the link's hourly cap. */
 async function enterAs(tx: ScopedRepository, guest: Guest) {
-  // Entries to one link take turns, so the cap counts them all.
-  await tx
-    .select({ id: shareLinks.id })
-    .from(shareLinks)
-    .where(eq(shareLinks.id, guest.shareLinkId))
-    .for("update");
+  // Entries to one link take turns, so the cap counts them all; and after a revoke
+  // that came first nobody gets a session.
+  const [link] = await tx.select().from(shareLinks).where(eq(shareLinks.id, guest.shareLinkId)).for("update");
+  assertLinkOpen(link);
 
   const known = await identityOf(tx, guest);
   if (known) {

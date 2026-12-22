@@ -7,6 +7,7 @@ import { lockTask, recomputeTask, SYSTEM_SOURCE, syncDeliverableStatus } from "@
 import { and, auditLogs, deliverables, desc, eq, generateId, reviewRequests, versions, workspaceMembers, type ScopedRepository } from "@repo/db";
 import { ApiHttpError, isForeignKeyViolation, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
 import { AuthzDeniedError } from "../middleware/authz.js";
+import { lockLinksOf } from "./share-links.js";
 import { assertFresh, versioned, type AuditSource } from "./support.js";
 
 /**
@@ -118,6 +119,7 @@ export async function deleteDeliverable(
 ): Promise<Version[]> {
   return repo
     .transaction(async (tx) => {
+      await lockLinksOf(tx, { deliverableId: input.deliverableId });
       const found = await lockDeliverable(tx, input.deliverableId);
       if (!found) throw input.notFound();
       const { deliverable } = found;
@@ -150,6 +152,7 @@ export async function deleteVersion(
   const gone = () => new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
   return repo
     .transaction(async (tx) => {
+      await lockLinksOf(tx, { deliverableId: input.deliverable.id });
       const found = await lockDeliverable(tx, input.deliverable.id);
       if (!found || !found.versions.some((row) => row.id === version.id)) throw gone();
       const { deliverable } = found;

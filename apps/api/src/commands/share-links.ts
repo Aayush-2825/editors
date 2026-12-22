@@ -1,5 +1,17 @@
 import { appendEvent, eventActorOf } from "@repo/commands";
-import { auditLogs, eq, generateId, shareLinks as shareLinksTable, type ScopedRepository } from "@repo/db";
+import {
+  and,
+  auditLogs,
+  deliverables,
+  eq,
+  generateId,
+  guestSessions,
+  inArray,
+  isNull,
+  or,
+  shareLinks as shareLinksTable,
+  type ScopedRepository,
+} from "@repo/db";
 import { shareLinkMachine, type Actor, type ShareLinkStatus } from "@repo/domain";
 import type { WorkspaceStatus } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
@@ -58,7 +70,30 @@ export interface RevokeShareLinkInput {
 const notFound = () => new ApiHttpError(404, "SHARE_LINK_NOT_FOUND", "Share link not found.");
 
 /**
- * `shareLinks.revoke` (§4.4). On the §5.7 allowlist, so it also runs in a
+ * The links a delete takes with it, locked before the work they show: a guest's
+ * decision holds its link first and the deliverable after (MASTER §5).
+ */
+export async function lockLinksOf(tx: ScopedRepository, of: { deliverableId: string } | { projectId: string }): Promise<void> {
+  await tx
+    .select({ id: shareLinksTable.id })
+    .from(shareLinksTable)
+    .where(
+      "projectId" in of
+        ? // A link to one video need not name its project.
+          or(
+            eq(shareLinksTable.projectId, of.projectId),
+            inArray(shareLinksTable.deliverableId, tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.projectId, of.projectId))),
+          )
+        : eq(shareLinksTable.deliverableId, of.deliverableId),
+    )
+    .orderBy(shareLinksTable.id)
+    .for("update");
+}
+
+/**
+ * `shareLinks.revoke` (§4.4). Ends every guest session of the link in the same
+ * step; an open review request stays open. Locks: `share_links` FOR UPDATE, then
+ * its `guest_sessions` in id order, so a decision under way finishes first. On the §5.7 allowlist, so it also runs in a
  * `read_only` workspace. Audited in the same transaction.
  */
 export async function revoke(
@@ -72,7 +107,8 @@ export async function revoke(
       .select()
       .from(shareLinksTable)
       .where(eq(shareLinksTable.id, input.shareLinkId))
-      .limit(1);
+      .limit(1)
+      .for("update");
     if (!existing) throw notFound();
     assertFresh("share_link", existing, input.expectedRowVersion, toShareLinkView);
 
@@ -82,13 +118,21 @@ export async function revoke(
       actor: input.actor,
     });
 
+    const revokedAt = new Date();
     const updated = await versioned("share_link", toShareLinkView, notFound, () =>
       tx.updateVersioned(shareLinksTable, {
         id: existing.id,
         expectedRowVersion: input.expectedRowVersion,
-        set: { status: "revoked", revokedAt: new Date() },
+        set: { status: "revoked", revokedAt },
       }),
     );
+    const live = await tx
+      .select({ id: guestSessions.id })
+      .from(guestSessions)
+      .where(and(eq(guestSessions.shareLinkId, existing.id), isNull(guestSessions.revokedAt)))
+      .orderBy(guestSessions.id)
+      .for("update");
+    await tx.update(guestSessions).set({ revokedAt }).where(inArray(guestSessions.id, live.map((row) => row.id)));
 
     await tx.insert(auditLogs).values({
       id: generateId(),
