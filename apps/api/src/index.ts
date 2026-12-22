@@ -128,7 +128,6 @@ const app = await buildApiServer({
       });
     },
   }),
-  cookieSecret: env.betterAuthSecret,
   checkPostgres: async () => {
     await pingDatabase(dbHandle.db);
   },

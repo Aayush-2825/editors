@@ -1,5 +1,6 @@
 /** `POST /share/:token/guest`: every guest has an identity, and entry is limited. */
-import { and, eq, guestIdentities } from "@repo/db/testing";
+import { createHash } from "node:crypto";
+import { and, eq, guestIdentities, guestSessions } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, handle, startHarness, stopHarness } from "../test/fixtures.js";
 import { NEW_GUESTS_PER_LINK_PER_HOUR } from "./commands/guests.js";
@@ -23,13 +24,18 @@ const identities = (email: string) =>
     .from(guestIdentities)
     .where(and(eq(guestIdentities.shareLinkId, "link-a"), eq(guestIdentities.email, email)));
 
-const claimsOf = (setCookie: string) =>
-  JSON.parse(
-    Buffer.from(decodeURIComponent(setCookie.split(";")[0]!.split("=")[1]!).split(".")[0]!, "base64url").toString(),
-  ) as { guestId: string };
+/** The identity behind the session a `Set-Cookie` opened. */
+const guestIdOf = async (setCookie: string) => {
+  const token = setCookie.split(";")[0]!.split("=")[1]!;
+  const [session] = await handle.db
+    .select()
+    .from(guestSessions)
+    .where(eq(guestSessions.tokenHash, createHash("sha256").update(token).digest("hex")));
+  return session!.guestIdentityId;
+};
 
 describe("guest entry", () => {
-  it("creates one unverified identity and binds the signed cookie to it", async () => {
+  it("creates one unverified identity and binds each session to it", async () => {
     const first = await enter("  Sam@Client.TEST ");
     expect(first.statusCode, first.body).toBe(200);
     const [identity] = await identities("sam@client.test");
@@ -38,10 +44,10 @@ describe("guest entry", () => {
     const cookie = String(first.headers["set-cookie"]);
     expect(cookie).toContain("HttpOnly");
     expect(cookie).toContain("SameSite=Lax");
-    expect(claimsOf(cookie).guestId).toBe(identity!.id);
+    expect(await guestIdOf(cookie)).toBe(identity!.id);
 
     const again = await enter("sam@client.test", { name: "Someone else" });
-    expect(claimsOf(String(again.headers["set-cookie"])).guestId).toBe(identity!.id);
+    expect(await guestIdOf(String(again.headers["set-cookie"]))).toBe(identity!.id);
     expect(await identities("sam@client.test")).toHaveLength(1);
   });
 
