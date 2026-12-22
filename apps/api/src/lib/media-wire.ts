@@ -1,4 +1,4 @@
-import type { comments, deliverables, versions } from "@repo/db";
+import type { comments, deliverables, projects, versions } from "@repo/db";
 import { timestampMsForFrame, type ShareLinkScopeType } from "@repo/shared";
 
 /**
@@ -38,6 +38,22 @@ export function toAssetWire(
     isClientVisible: options.isClientVisible,
     createdById: row.createdById,
     deletedAt: row.deletedAt,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+/** A project row as create, update and script conversion answer it: never its place in the tree. */
+export function toProjectWire(row: typeof projects.$inferSelect) {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    clientId: row.clientId,
+    name: row.name,
+    description: row.description,
+    status: row.status,
+    dueAt: row.dueAt,
+    createdById: row.createdById,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };

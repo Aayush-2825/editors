@@ -27,6 +27,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import type { Redis } from "ioredis";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { toProjectWire } from "../lib/media-wire.js";
 import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
 import { lockMemberRows } from "../commands/member-locks.js";
 import { reviewSeats } from "../commands/reviews.js";
@@ -331,7 +332,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           return { created, grantedContacts: contactIds.length };
         });
 
-        return reply.status(201).send({ project: created, grantedContacts });
+        return reply.status(201).send({ project: toProjectWire(created!), grantedContacts });
       },
     );
 
@@ -465,7 +466,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         });
         await access.publish(deps.redis);
 
-        return { project: updated };
+        return { project: updated && toProjectWire(updated) };
       },
     );
 

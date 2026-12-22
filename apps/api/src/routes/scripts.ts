@@ -34,6 +34,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { generateNKeysBetween } from "fractional-indexing";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { toProjectWire } from "../lib/media-wire.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
@@ -541,7 +542,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
                 .limit(1);
               return {
                 replay: true as const,
-                project: existingProj,
+                project: toProjectWire(existingProj),
                 tasksCreated: Number(converted?.metadata.tasksCreated ?? 0),
               };
             }
@@ -628,7 +629,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             },
           });
 
-          return { replay: false as const, project: proj, tasksCreated };
+          return { replay: false as const, project: toProjectWire(proj!), tasksCreated };
         });
 
         const { replay, ...body } = result;
