@@ -1,11 +1,14 @@
 import type { ResourceRef } from "../actions.js";
 import type {
   CommentFacts,
+  ContainerFacts,
   DeliverableFacts,
   MemberFacts,
   PayoutRequestFacts,
   PolicyContext,
   ProjectFacts,
+  ProjectFileFacts,
+  RawFolderFacts,
   ReviewRequestFacts,
   ShareLinkFacts,
   TaskFacts,
@@ -27,6 +30,9 @@ export interface Target {
   readonly shareLink?: ShareLinkFacts;
   readonly payout?: PayoutRequestFacts;
   readonly member?: MemberFacts;
+  readonly container?: ContainerFacts;
+  /** A raw folder or file. Its project's id is a fact of its own. */
+  readonly raw?: RawFolderFacts | ProjectFileFacts;
 }
 
 /** Resolves the chain; `null` when any row of it is missing (`not_found`). */
@@ -68,6 +74,15 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
     case "member": {
       const member = ctx.members.get(ref.id);
       return member ? { ref, member } : null;
+    }
+    case "project_container": {
+      const container = ctx.containers.get(ref.id);
+      return container ? { ref, container } : null;
+    }
+    case "raw_folder":
+    case "project_file": {
+      const raw = ref.kind === "raw_folder" ? ctx.rawFolders.get(ref.id) : ctx.projectFiles.get(ref.id);
+      return raw ? { ref, raw } : null;
     }
     case "workspace":
       return ref.id === ctx.workspace.id ? { ref } : null;

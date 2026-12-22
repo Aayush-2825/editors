@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EVENT_CATALOGUE, EVENT_TYPES, parseEventPayload } from "./catalogue.js";
-import { destinationsFor, EMAIL_QUEUE, eventJobId, INBOX_QUEUE, REALTIME_ACCESS_QUEUE, TRANSCODE_QUEUE, typesForQueue } from "./routes.js";
+import { destinationsFor, EMAIL_QUEUE, eventJobId, INBOX_QUEUE, PREVIEW_QUEUE, REALTIME_ACCESS_QUEUE, TRANSCODE_QUEUE, typesForQueue } from "./routes.js";
 
 const transcode = {
   workspaceId: "w",
@@ -48,6 +48,16 @@ describe("routes", () => {
     expect(destination?.data?.({ id: "42", payload: transcode })).toEqual(transcode);
   });
 
+  it("sends a preview request to its own queue, keyed by the file", () => {
+    const payload = { workspaceId: "w", projectFileId: "f" };
+    const [destination, ...others] = destinationsFor("project_file.preview_requested");
+    expect(others).toEqual([]);
+    expect(destination?.queue).toBe(PREVIEW_QUEUE);
+    expect(PREVIEW_QUEUE).not.toBe(TRANSCODE_QUEUE);
+    expect(destination?.jobId({ id: "42", payload })).toBe("f");
+    expect(destination?.data?.({ id: "42", payload })).toEqual(payload);
+  });
+
   it("names event jobs so BullMQ accepts them (never all digits, never a colon)", () => {
     const jobId = eventJobId({ id: "123" });
     expect(jobId).toBe("evt-123");
@@ -78,7 +88,7 @@ describe("routes", () => {
   it("gives every consumer job the same ids, and every event job the evt- id", () => {
     for (const type of EVENT_TYPES) {
       for (const destination of destinationsFor(type)) {
-        if (destination.queue !== TRANSCODE_QUEUE) expect(destination.jobId({ id: "7", payload: {} })).toBe("evt-7");
+        if (destination.queue !== TRANSCODE_QUEUE && destination.queue !== PREVIEW_QUEUE) expect(destination.jobId({ id: "7", payload: {} })).toBe("evt-7");
       }
     }
   });

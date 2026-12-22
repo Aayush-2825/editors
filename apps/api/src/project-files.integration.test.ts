@@ -223,7 +223,7 @@ describe("workspace isolation", () => {
 
   it("does not offer a deleted file", async () => {
     const owner = (await handle.db.select().from(users).where(eq(users.email, "maya@starship.test")))[0]!;
-    const id = await addFile({ uploadedBy: owner.id, deletedAt: new Date() });
+    const id = await addFile({ uploadedBy: owner.id, deletedAt: new Date(), purgeAfter: new Date() });
     expect((await download("owner", id)).statusCode).toBe(404);
     expect(((await list("owner")).json() as { files: Array<{ id: string }> }).files.map((f) => f.id)).not.toContain(id);
   });

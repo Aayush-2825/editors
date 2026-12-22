@@ -37,6 +37,7 @@ const tenantReads = (ws: "a" | "b") =>
       ),
     )
     .map((url) => (url.endsWith("/search") ? `${url}?q=note` : url))
+    .map((url) => (url.endsWith("/hierarchy/nodes") ? `${url}?clientId=client-${ws}` : url))
     .map((url) => (url.endsWith("/reviewer-candidates") ? `${url}?stage=internal` : url))
     .sort();
 

@@ -131,6 +131,7 @@ beforeAll(async () => {
     taskId: "task-mine",
     name: "Aurora internal cut",
   });
+  await db.insert(versions).values({ id: "version-mine", workspaceId: "a", deliverableId: "asset-mine", versionNumber: 1, originalKey: "k", uploadedBy: userIds.editor });
   await db.insert(payoutRequests).values({
     id: "payout-editor",
     workspaceId: "a",

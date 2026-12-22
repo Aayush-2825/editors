@@ -23,6 +23,7 @@ import {
   desc,
   eq,
   generateId,
+  hasVersion,
   guestIdentities,
   inArray,
   isNull,
@@ -257,6 +258,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
     const visible = and(
       eq(deliverables.projectId, projectId),
       isNull(deliverables.deletedAt),
+      // Planned videos are in `GET …/edited` only.
+      hasVersion(),
       actor.kind === "client" ? clientDeliverableCondition(scope) : visibleDeliverableCondition(scope),
     );
     const { cursor, limit, ...filters } = query;

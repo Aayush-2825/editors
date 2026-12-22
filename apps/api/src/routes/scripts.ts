@@ -30,12 +30,14 @@ import {
   createScriptSchema,
   createScriptVersionSchema,
   DEFAULT_WORKFLOW_STATUSES,
+  scriptListQuerySchema,
   updateScriptSchema,
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { generateNKeysBetween } from "fractional-indexing";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { toProjectWire } from "../lib/media-wire.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
@@ -111,14 +113,19 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
       return script;
     }
 
-    app.get("/api/v1/workspace/scripts", async (request) => {
+    app.get("/api/v1/workspace/scripts", { schema: { querystring: scriptListQuerySchema } }, async (request) => {
       const { repo, workspaceId, userId, role, _perm } = await requireWorkspaceAuthz(deps, request, "view_studio");
       
       const [allScripts, assignedSet] = await Promise.all([
         repo
           .select(scriptColumns)
           .from(scripts)
-          .where(eq(scripts.workspaceId, workspaceId))
+          .where(
+            and(
+              eq(scripts.workspaceId, workspaceId),
+              request.query.projectId === undefined ? undefined : eq(scripts.projectId, request.query.projectId),
+            ),
+          )
           .orderBy(desc(scripts.updatedAt)),
         loadAssignedProjectSet(repo, workspaceId, userId),
       ]);
@@ -542,7 +549,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
                 .limit(1);
               return {
                 replay: true as const,
-                project: existingProj,
+                project: toProjectWire(existingProj),
                 tasksCreated: Number(converted?.metadata.tasksCreated ?? 0),
               };
             }
@@ -629,7 +636,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             },
           });
 
-          return { replay: false as const, project: proj, tasksCreated };
+          return { replay: false as const, project: toProjectWire(proj!), tasksCreated };
         });
 
         const { replay, ...body } = result;

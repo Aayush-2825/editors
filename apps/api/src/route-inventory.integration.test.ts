@@ -7,7 +7,7 @@
 import { createAuth } from "@repo/auth";
 import type { InjectOptions } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ACCESS_A, asOwnerA, FILE_A, handle, routes, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
+import { ACCESS_A, asOwnerA, CONTAINER_A, FILE_A, RAW_FOLDER_A, handle, routes, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { requireRequestAuthz } from "./middleware/authz.js";
 
@@ -201,6 +201,25 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   },
   [`GET ${WORKSPACE}/invitations`]: { url: "/invitations" },
   [`DELETE ${WORKSPACE}/invitations/:invitationId`]: { url: "/invitations/invite-a" },
+  // The hierarchy.
+  [`GET ${WORKSPACE}/hierarchy/clients`]: { url: "/hierarchy/clients" },
+  [`GET ${WORKSPACE}/hierarchy/nodes`]: { url: "/hierarchy/nodes?clientId=client-a" },
+  [`POST ${WORKSPACE}/hierarchy/containers`]: { url: "/hierarchy/containers", payload: { clientId: "client-a", name: "New" } },
+  [`PATCH ${WORKSPACE}/hierarchy/containers/:containerId`]: {
+    url: `/hierarchy/containers/${CONTAINER_A}`,
+    payload: { name: "Taken", expectedRowVersion: 0 },
+  },
+  [`POST ${WORKSPACE}/hierarchy/containers/:containerId/move`]: {
+    url: `/hierarchy/containers/${CONTAINER_A}/move`,
+    payload: { parentId: null, expectedRowVersion: 0 },
+  },
+  [`DELETE ${WORKSPACE}/hierarchy/containers/:containerId`]: { url: `/hierarchy/containers/${CONTAINER_A}?expectedRowVersion=0` },
+  [`PUT ${WORKSPACE}/projects/:projectId/placement`]: {
+    url: "/projects/project-a/placement",
+    payload: { containerId: null, expectedContainerId: null },
+  },
+  [`GET ${WORKSPACE}/projects/:projectId/workspace`]: { url: "/projects/project-a/workspace" },
+  [`GET ${WORKSPACE}/portal/hierarchy`]: { url: "/portal/hierarchy" },
   // Projects and tasks.
   [`GET ${WORKSPACE}/projects`]: { url: "/projects" },
   [`POST ${WORKSPACE}/projects`]: { url: "/projects", payload: { name: "New" } },
@@ -217,6 +236,37 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`GET ${WORKSPACE}/projects/:projectId/files/:fileId/download`]: {
     url: `/projects/project-a/files/${FILE_A}/download`,
   },
+  [`GET ${WORKSPACE}/projects/:projectId/raw`]: { url: "/projects/project-a/raw" },
+  [`POST ${WORKSPACE}/projects/:projectId/raw/folders`]: { url: "/projects/project-a/raw/folders", payload: { name: "New" } },
+  [`PATCH ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: {
+    url: `/projects/project-a/raw/folders/${RAW_FOLDER_A}`,
+    payload: { name: "Renamed", expectedRowVersion: 0 },
+  },
+  [`POST ${WORKSPACE}/projects/:projectId/raw/folders/:folderId/move`]: {
+    url: `/projects/project-a/raw/folders/${RAW_FOLDER_A}/move`,
+    payload: { parentId: null, expectedRowVersion: 0 },
+  },
+  [`DELETE ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: {
+    url: `/projects/project-a/raw/folders/${RAW_FOLDER_A}?expectedRowVersion=0`,
+  },
+  [`PATCH ${WORKSPACE}/projects/:projectId/raw/files/:fileId`]: {
+    url: `/projects/project-a/raw/files/${FILE_A}`,
+    payload: { name: "renamed.pdf", expectedRowVersion: 0 },
+  },
+  [`DELETE ${WORKSPACE}/projects/:projectId/raw/files/:fileId`]: { url: `/projects/project-a/raw/files/${FILE_A}?expectedRowVersion=0` },
+  [`POST ${WORKSPACE}/projects/:projectId/raw/files/move`]: {
+    url: "/projects/project-a/raw/files/move",
+    payload: { files: [{ id: FILE_A, expectedRowVersion: 0 }], folderId: null },
+  },
+  [`GET ${WORKSPACE}/projects/:projectId/raw/files/:fileId/download`]: { url: `/projects/project-a/raw/files/${FILE_A}/download` },
+  [`GET ${WORKSPACE}/projects/:projectId/raw/files/:fileId/playback`]: { url: `/projects/project-a/raw/files/${FILE_A}/playback` },
+  [`PUT ${WORKSPACE}/projects/:projectId/raw/assignments`]: {
+    url: "/projects/project-a/raw/assignments",
+    payload: { targets: [{ kind: "file", id: FILE_A }], add: ["member-a"] },
+  },
+  [`GET ${WORKSPACE}/projects/:projectId/raw/assignees`]: { url: "/projects/project-a/raw/assignees" },
+  [`GET ${WORKSPACE}/projects/:projectId/edited`]: { url: "/projects/project-a/edited" },
+  [`POST ${WORKSPACE}/projects/:projectId/videos/plan`]: { url: "/projects/project-a/videos/plan", payload: { name: "New" } },
   [`GET ${WORKSPACE}/projects/:projectId/members`]: { url: "/projects/project-a/members" },
   [`GET ${WORKSPACE}/tasks`]: { url: "/tasks" },
   [`GET ${WORKSPACE}/tasks/kanban`]: { url: "/tasks/kanban" },

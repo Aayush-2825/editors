@@ -4,11 +4,11 @@
  * one), the version, its number and the transcode request in one transaction.
  *
  * Lock order (§6.6): workspaces (NO KEY UPDATE, initiate only) → projects →
- * deliverables → upload_sessions → versions → tasks. Storage is never called
+ * raw_folders → deliverables → upload_sessions → versions → tasks. Storage is never called
  * while a lock is held.
  */
 import { actorUserId, deny, authorize, type PolicyContext, type ResourceRef } from "@repo/authz";
-import { appendEvent, enqueueTranscodeIn, eventActorOf, lockTask, moveTaskAsSystem } from "@repo/commands";
+import { appendEvent, enqueueTranscodeIn, eventActorOf, lockTask, moveTaskAsSystem, requestPreviewIn } from "@repo/commands";
 import {
   and,
   auditLogs,
@@ -22,6 +22,7 @@ import {
   maxOr,
   projectFiles,
   projects,
+  rawFolders,
   sumOrZero,
   tasks,
   uploadReservations,
@@ -93,6 +94,7 @@ export interface UploadPlan {
   readonly contentType: string;
   readonly targetDeliverableId: string | null;
   readonly taskId: string | null;
+  readonly rawFolderId: string | null;
   readonly isClientVisible: boolean;
   readonly duplicateSuggestion: DuplicateSuggestion | null;
 }
@@ -173,15 +175,21 @@ export async function prepareUpload(ctx: InitiateContext): Promise<UploadPlan> {
 
   const targetDeliverableId = body.intent === "new_version" ? body.targetDeliverableId : null;
   const taskId = body.intent === "new_version" ? null : (body.taskId ?? null);
+  const rawFolderId = body.intent === "project_file" ? (body.rawFolderId ?? null) : null;
   const ref: ResourceRef = targetDeliverableId
     ? { kind: "deliverable", id: targetDeliverableId }
     : { kind: "project", id: body.projectId };
   const policy = await authz.load({
     projectIds: [body.projectId],
+    rawFolderIds: rawFolderId ? [rawFolderId] : [],
     deliverableIds: targetDeliverableId ? [targetDeliverableId] : [],
     taskIds: taskId ? [taskId] : [],
   });
   authz.assert(policy, ref, "upload");
+  if (rawFolderId) {
+    authz.assert(policy, { kind: "raw_folder", id: rawFolderId }, "upload");
+    if (policy.rawFolders.get(rawFolderId)!.projectId !== body.projectId) throw new AuthzDeniedError(deny("not_found"));
+  }
   if (targetDeliverableId && policy.deliverables.get(targetDeliverableId)?.projectId !== body.projectId) {
     throw new ApiHttpError(404, "ASSET_NOT_FOUND", "Target video asset not found.");
   }
@@ -198,7 +206,7 @@ export async function prepareUpload(ctx: InitiateContext): Promise<UploadPlan> {
 
   const duplicateSuggestion = body.intent === "new_deliverable" ? await findDuplicate(authz, body) : null;
 
-  return { authz, userId, body, fileName, contentType, targetDeliverableId, taskId, isClientVisible, duplicateSuggestion };
+  return { authz, userId, body, fileName, contentType, targetDeliverableId, taskId, rawFolderId, isClientVisible, duplicateSuggestion };
 }
 
 /** Reserves quota and writes the session; returns the response body. Runs inside `idempotently`. */
@@ -206,7 +214,7 @@ export async function reserveUpload(
   plan: UploadPlan,
   complete: (tx: ScopedRepository, body: object) => Promise<void>,
 ) {
-  const { authz, userId, body, fileName, contentType, targetDeliverableId, taskId, isClientVisible } = plan;
+  const { authz, userId, body, fileName, contentType, targetDeliverableId, taskId, rawFolderId, isClientVisible } = plan;
   const { repo } = authz;
   const workspaceId = repo.workspaceId;
   const sessionId = generateId();
@@ -305,6 +313,7 @@ export async function reserveUpload(
       partSizeBytes,
       partialHash: body.partialHash ?? null,
       projectFileKind: body.intent === "project_file" ? body.projectFileKind : null,
+      rawFolderId,
       expiresAt,
     });
 
@@ -467,7 +476,12 @@ async function resultOf(repo: ScopedRepository, session: Session): Promise<(Uplo
     }
   }
   if (session.resultProjectFileId) {
-    return { kind: "project_file", projectFileId: session.resultProjectFileId, actualBytes };
+    return {
+      kind: "project_file",
+      projectFileId: session.resultProjectFileId,
+      ...(session.rawFolderId ? { relocated: true } : {}),
+      actualBytes,
+    };
   }
   return null;
 }
@@ -615,7 +629,7 @@ export async function completeUpload(
   }
   const actualBytes = stat.contentLength;
 
-  // 3. Commit: project → deliverable → session → versions → task.
+  // 3. Commit: project → raw folder, or deliverable → session → versions → task.
   let result: UploadResult | { replayOf: Session };
   try {
     result = await commitUpload();
@@ -627,6 +641,8 @@ export async function completeUpload(
   async function commitUpload(): Promise<UploadResult | { replayOf: Session }> {
     return repo.transaction(async (tx): Promise<UploadResult | { replayOf: Session }> => {
     let deliverable: typeof deliverables.$inferSelect | undefined;
+    /** The folder it is meant for, if that is still there. */
+    let folder: { id: string } | undefined;
     if (session.intent === "new_version") {
       [deliverable] = await tx
         .select()
@@ -647,6 +663,15 @@ export async function completeUpload(
         .limit(1)
         .for("share");
       if (!project) throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
+      if (session.rawFolderId) {
+        // No folder is deleted while the project is held, so this answer lasts until the commit.
+        [folder] = await tx
+          .select({ id: rawFolders.id })
+          .from(rawFolders)
+          .where(and(eq(rawFolders.id, session.rawFolderId), eq(rawFolders.projectId, session.projectId), isNull(rawFolders.deletedAt)))
+          .limit(1)
+          .for("key share");
+      }
     }
 
     const [locked] = await tx.select().from(uploadSessions).where(eq(uploadSessions.id, id)).limit(1).for("update");
@@ -664,20 +689,27 @@ export async function completeUpload(
         if (!task) throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
       }
       const fileId = generateId();
-      await tx.insert(projectFiles).values({
+      const relocated = session.rawFolderId !== null && !folder;
+      const [file] = await tx.insert(projectFiles).values({
         id: fileId,
         workspaceId: repo.workspaceId,
         projectId: session.projectId,
         taskId: session.taskId,
+        rawFolderId: folder?.id ?? null,
         name: session.fileName,
         kind: session.projectFileKind ?? "other",
         mimeType: session.contentType,
         sizeBytes: actualBytes,
         objectKey: session.objectKey,
         uploadedBy: session.userId,
-      });
-      outcome = { kind: "project_file", projectFileId: fileId };
-      await tx.update(uploadSessions).set({ status: "completed", resultProjectFileId: fileId, ...touched }).where(eq(uploadSessions.id, id));
+      }).returning();
+      await requestPreviewIn(tx, file!);
+      outcome = { kind: "project_file", projectFileId: fileId, ...(relocated ? { relocated } : {}) };
+      // What stays in `raw_folder_id` is a folder the file missed: a replay says `relocated` by it.
+      await tx
+        .update(uploadSessions)
+        .set({ status: "completed", resultProjectFileId: fileId, ...(folder ? { rawFolderId: null } : {}), ...touched })
+        .where(eq(uploadSessions.id, id));
       await tx.insert(auditLogs).values({
         id: generateId(),
         workspaceId: repo.workspaceId,
@@ -687,7 +719,13 @@ export async function completeUpload(
         action: "project_file.uploaded",
         targetType: "project_file",
         targetId: fileId,
-        metadata: { projectId: session.projectId, actualBytes, uploadSessionId: id },
+        metadata: {
+          projectId: session.projectId,
+          actualBytes,
+          uploadSessionId: id,
+          ...(session.rawFolderId ? { folderId: folder?.id ?? null } : {}),
+          ...(relocated ? { relocatedFrom: session.rawFolderId } : {}),
+        },
       });
     } else {
       let deliverableId: string;
@@ -739,7 +777,6 @@ export async function completeUpload(
         })
         .returning();
       await moveProcessing(tx, inserted!, ["start_processing"], { sizeBytes: actualBytes });
-      if (deliverable) await tx.update(deliverables).set(touched).where(eq(deliverables.id, deliverableId));
 
       await tx
         .update(uploadReservations)
@@ -747,9 +784,24 @@ export async function completeUpload(
         .where(eq(uploadReservations.id, session.reservationId));
       await tx.update(uploadSessions).set({ status: "completed", resultVersionId: versionId, ...touched }).where(eq(uploadSessions.id, id));
 
+      const task = taskId ? await lockTask(tx, taskId) : null;
+      if (deliverable && versionNumber === 1 && deliverable.payableEditorId === null) {
+        // The first version ever of a planned video: D6 now, for whoever the locked task
+        // is assigned to. Never again after this one, whoever it left the video to.
+        await tx.updateVersioned(deliverables, {
+          id: deliverableId,
+          expectedRowVersion: deliverable.rowVersion,
+          set: {
+            payableEditorId: await payableEditorFor(tx, { assigneeId: task?.assigneeId ?? null, uploaderId: session.userId }),
+            ...touched,
+          },
+        });
+      } else if (deliverable) {
+        await tx.update(deliverables).set(touched).where(eq(deliverables.id, deliverableId));
+      }
+
       // F2: an upload starts the task (backlog) or resumes it (changes requested).
       if (taskId) {
-        const task = await lockTask(tx, taskId);
         const command = task?.category === "backlog" ? "start" : task?.category === "changes_requested" ? "resume" : null;
         if (command) await moveTaskAsSystem(tx, taskId, command, undefined, { actorUserId: null, cause: "upload_completed" });
       }

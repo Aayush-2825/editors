@@ -9,6 +9,7 @@
  */
 import { eq, workspaceMembers } from "@repo/db/testing";
 import type { InjectOptions } from "fastify";
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   app,
@@ -24,8 +25,12 @@ import {
   stopHarness,
   ACCESS_A,
   ACCESS_B,
+  CONTAINER_A,
+  CONTAINER_B,
   FILE_A,
   FILE_B,
+  RAW_FOLDER_A,
+  RAW_FOLDER_B,
   UPLOAD_A,
   UPLOAD_B,
 } from "./fixtures.js";
@@ -37,6 +42,7 @@ const IDS: Record<string, { a: string; b: string }> = {
   assetId: { a: "asset-a", b: "asset-b" },
   deliverableId: { a: "asset-a", b: "asset-b" },
   channelId: { a: "channel-a", b: "channel-b" },
+  containerId: { a: CONTAINER_A, b: CONTAINER_B },
   commentId: { a: "script-comment-a", b: "script-comment-b" },
   fileId: { a: FILE_A, b: FILE_B },
   folderId: { a: "folder-a", b: "folder-b" },
@@ -65,6 +71,9 @@ const ROUTE_IDS: Record<string, Record<string, { a: string; b: string }>> = {
   [`${WORKSPACE}/payouts/profiles/:userId`]: { userId: { a: "", b: "" } },
 };
 
+for (const url of ["", "/move"]) {
+  ROUTE_IDS[`${WORKSPACE}/projects/:projectId/raw/folders/:folderId${url}`] = { folderId: { a: RAW_FOLDER_A, b: RAW_FOLDER_B } };
+}
 ROUTE_IDS[`${WORKSPACE}/access-requests/:requestId/decision`] = { requestId: { a: ACCESS_A, b: ACCESS_B } };
 
 /** Not ids of anything: any value will do. */
@@ -100,7 +109,26 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`PUT ${WORKSPACE}/deliverables/:deliverableId/payable-editor`]: { userId: null, expectedRowVersion: 0 },
   [`GET ${WORKSPACE}/projects/:projectId/files`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/files/:fileId/download`]: undefined,
+  [`GET ${WORKSPACE}/projects/:projectId/raw`]: undefined,
+  [`GET ${WORKSPACE}/projects/:projectId/edited`]: undefined,
+  [`POST ${WORKSPACE}/projects/:projectId/videos/plan`]: { name: "Taken" },
+  [`POST ${WORKSPACE}/projects/:projectId/raw/folders`]: { name: "Taken" },
+  [`PATCH ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: { name: "Taken", expectedRowVersion: 0 },
+  [`POST ${WORKSPACE}/projects/:projectId/raw/folders/:folderId/move`]: { parentId: null, expectedRowVersion: 0 },
+  [`DELETE ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: undefined,
+  [`PATCH ${WORKSPACE}/projects/:projectId/raw/files/:fileId`]: { name: "Taken", expectedRowVersion: 0 },
+  [`DELETE ${WORKSPACE}/projects/:projectId/raw/files/:fileId`]: undefined,
+  [`GET ${WORKSPACE}/projects/:projectId/raw/files/:fileId/download`]: undefined,
+  [`GET ${WORKSPACE}/projects/:projectId/raw/files/:fileId/playback`]: undefined,
+  [`POST ${WORKSPACE}/projects/:projectId/raw/files/move`]: { files: [{ id: FILE_B, expectedRowVersion: 0 }], folderId: null },
+  [`PUT ${WORKSPACE}/projects/:projectId/raw/assignments`]: { targets: [{ kind: "file", id: FILE_B }], add: ["member-b"] },
+  [`GET ${WORKSPACE}/projects/:projectId/raw/assignees`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/members`]: undefined,
+  [`GET ${WORKSPACE}/projects/:projectId/workspace`]: undefined,
+  [`PUT ${WORKSPACE}/projects/:projectId/placement`]: { containerId: null, expectedContainerId: null },
+  [`PATCH ${WORKSPACE}/hierarchy/containers/:containerId`]: { name: "Taken", expectedRowVersion: 0 },
+  [`POST ${WORKSPACE}/hierarchy/containers/:containerId/move`]: { parentId: null, expectedRowVersion: 0 },
+  [`DELETE ${WORKSPACE}/hierarchy/containers/:containerId`]: undefined,
   [`PUT ${WORKSPACE}/projects/:projectId/member-assignments`]: {
     memberId: "member-a",
     assigned: true,
@@ -172,6 +200,9 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
 
 /** Required query strings, so that the request reaches the lookup too. */
 const QUERIES: Record<string, string> = {
+  [`DELETE ${WORKSPACE}/hierarchy/containers/:containerId`]: "?expectedRowVersion=0",
+  [`DELETE ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: "?expectedRowVersion=0",
+  [`DELETE ${WORKSPACE}/projects/:projectId/raw/files/:fileId`]: "?expectedRowVersion=0",
   [`GET ${WORKSPACE}/videos/versions/:versionId/reviewer-candidates`]: "?stage=internal",
 };
 
@@ -290,6 +321,40 @@ describe("every route with an id", () => {
     if (params.length > 1) {
       await expectNotFound(route, (await fill(path, (_name, i) => (i === 0 ? "a" : "b"))).url);
     }
+  });
+});
+
+describe("ids of workspace B in a query or a body", () => {
+  it("are unknown to the hierarchy", async () => {
+    const before = await snapshotB();
+    const attempts: [NonNullable<InjectOptions["method"]>, string, object?][] = [
+      ["GET", `/hierarchy/nodes?parentId=${CONTAINER_B}`],
+      ["GET", "/hierarchy/nodes?clientId=client-b"],
+      ["POST", "/hierarchy/containers", { parentId: CONTAINER_B, name: "Taken" }],
+      ["POST", "/hierarchy/containers", { clientId: "client-b", name: "Taken" }],
+      ["POST", `/hierarchy/containers/${CONTAINER_A}/move`, { parentId: CONTAINER_B, expectedRowVersion: 0 }],
+      ["PUT", "/projects/project-a/placement", { containerId: CONTAINER_B, expectedContainerId: null }],
+      ["POST", "/projects", { name: "Taken", containerId: CONTAINER_B }],
+      ["GET", `/projects/project-a/raw?folderId=${RAW_FOLDER_B}`],
+      ["POST", "/projects/project-a/raw/folders", { parentId: RAW_FOLDER_B, name: "Taken" }],
+      ["POST", `/projects/project-a/raw/folders/${RAW_FOLDER_A}/move`, { parentId: RAW_FOLDER_B, expectedRowVersion: 0 }],
+      ["POST", "/projects/project-a/raw/files/move", { files: [{ id: FILE_A, expectedRowVersion: 0 }], folderId: RAW_FOLDER_B }],
+      ["POST", "/uploads", { intent: "project_file", projectId: "project-a", fileName: "a.mov", size: 1, rawFolderId: RAW_FOLDER_B }],
+      ["POST", "/projects/project-a/raw/files/move", { files: [{ id: FILE_B, expectedRowVersion: 0 }], folderId: null }],
+      ["PUT", "/projects/project-a/raw/assignments", { targets: [{ kind: "folder", id: RAW_FOLDER_B }], add: ["member-a"] }],
+      ["PUT", "/projects/project-a/raw/assignments", { targets: [{ kind: "file", id: FILE_B }], remove: ["member-b"] }],
+    ];
+    for (const [method, url, payload] of attempts) {
+      const response = await app.inject({
+        method,
+        url: `${WORKSPACE}${url}`,
+        headers: { origin: "http://localhost:3000", "x-workspace-slug": "studio-a", cookie, "idempotency-key": randomUUID() },
+        ...(payload ? { payload } : {}),
+      });
+      expect(response.statusCode, `${method} ${url} → ${response.body}`).toBe(404);
+      expect(response.body).not.toContain(B_MARK);
+    }
+    expect(await snapshotB()).toEqual(before);
   });
 });
 

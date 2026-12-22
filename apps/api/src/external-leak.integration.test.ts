@@ -9,7 +9,10 @@ import {
   deliverables,
   eq,
   generateId,
+  projectFiles,
   projects,
+  rawAssignments,
+  rawFolders,
   reviewDecisions,
   reviewRequestReviewers,
   reviewRequests,
@@ -35,6 +38,9 @@ const KEYS = {
   hlsMasterKey: "workspaces/a/derived/version-a/p1/secret-hls/master.m3u8",
   hlsPrefix: "workspaces/a/derived/version-a/p1/secret-hls",
 };
+const RAW_FOLDER = generateId();
+const RAW_FILE = generateId();
+const PLANNED = generateId();
 let ownerId = "";
 const requestId = generateId();
 const seatId = generateId();
@@ -73,6 +79,26 @@ beforeAll(async () => {
     { id: "member-editor", workspaceId: "a", userId: editor.id, role: "editor" },
   ]);
   await db.update(projects).set({ clientId: "client-a" }).where(eq(projects.id, "project-a"));
+  // Raw footage of the very project they are shown, given to the editor.
+  await db.insert(rawFolders).values({ id: RAW_FOLDER, workspaceId: "a", projectId: "project-a", depth: 1, name: "studio-only-footage" });
+  await db.insert(projectFiles).values({
+    id: RAW_FILE,
+    workspaceId: "a",
+    projectId: "project-a",
+    rawFolderId: RAW_FOLDER,
+    name: "studio-only-clip.mov",
+    kind: "raw",
+    mimeType: "video/quicktime",
+    sizeBytes: 1,
+    objectKey: "workspaces/a/uploads/raw/secret-clip",
+    uploadedBy: editor.id,
+  });
+  await db
+    .insert(rawAssignments)
+    .values({ id: generateId(), workspaceId: "a", projectId: "project-a", rawFolderId: RAW_FOLDER, memberId: "member-editor" });
+  // A video planned in it, not cut yet (P1-A).
+  await db.insert(deliverables).values({ id: PLANNED, workspaceId: "a", projectId: "project-a", name: "studio-only-plan", folderName: "studio-only-group" });
+  secrets.push(PLANNED, "studio-only-plan", "studio-only-group", RAW_FOLDER, RAW_FILE, "studio-only-footage", "studio-only-clip", "secret-clip");
   await db.insert(clientProjectAccess).values({
     id: generateId(),
     workspaceId: "a",

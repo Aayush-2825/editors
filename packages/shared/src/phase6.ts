@@ -19,6 +19,9 @@ export const createScriptSchema = z.object({
 });
 export type CreateScriptInput = z.infer<typeof createScriptSchema>;
 
+/** Left out, the scripts of every project and of none. */
+export const scriptListQuerySchema = z.object({ projectId: z.string().trim().min(1).optional() });
+
 export const updateScriptSchema = z.object({
   title: z.string().trim().min(1).max(160).optional(),
   projectId: z.string().trim().min(1).nullable().optional(),

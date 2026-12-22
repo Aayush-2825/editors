@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { Database } from "../client.js";
-import { projectFiles, versions, workspaceResources } from "../schema/tables.js";
+import { projectFileMedia, projectFiles, versions, workspaceResources } from "../schema/tables.js";
 
 export interface StorageUsage {
   /** Originals, library resources and project files; deleted ones too, until they are purged. */
@@ -33,6 +33,8 @@ export async function sumBilledStorage(
         SELECT workspace_id, size_bytes, false FROM ${workspaceResources} WHERE ${inWorkspace}
         UNION ALL
         SELECT workspace_id, size_bytes, false FROM ${projectFiles} WHERE ${inWorkspace}
+        UNION ALL
+        SELECT workspace_id, size_bytes, true FROM ${projectFileMedia} WHERE ${inWorkspace}
       ) AS stored
      GROUP BY workspace_id`);
   return rows.map((row) => ({

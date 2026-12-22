@@ -38,6 +38,22 @@ export const cursorPayloadSchema = z.strictObject({
   s: z.string().min(1),
 });
 
+/** Characters of a name that a list by name sorts by; the cursor carries as many. */
+export const TEXT_SORT_KEY_LENGTH = 200;
+
+/**
+ * Longest cursor of a list by name: `TEXT_SORT_KEY_LENGTH` characters of up to six bytes
+ * each as JSON, the id and the scope, in base64url.
+ */
+export const MAX_TEXT_CURSOR_LENGTH = 2048;
+
+/** The payload of a list by name: `t` in place of `k`. */
+export const textCursorPayloadSchema = z.strictObject({
+  t: z.string().refine((t) => !t.includes("\0") && [...t].length <= TEXT_SORT_KEY_LENGTH),
+  id: cursorPayloadSchema.shape.id,
+  s: z.string().min(1),
+});
+
 export const videoListQuerySchema = pageQuerySchema
   .extend({
     folderName: z.string().min(1).optional(),

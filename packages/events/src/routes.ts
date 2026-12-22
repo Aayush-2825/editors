@@ -13,6 +13,9 @@ import type { EventType } from "./catalogue.js";
 /** The worker's transcode queue (apps/worker `VIDEO_TRANSCODE_QUEUE_NAME`). */
 export const TRANSCODE_QUEUE = "video-transcode" as const;
 
+/** Previews of raw footage; behind the transcodes (apps/worker `preview-worker.ts`). */
+export const PREVIEW_QUEUE = "raw-preview" as const;
+
 export const INBOX_QUEUE = "inbox" as const;
 export const EMAIL_QUEUE = "email" as const;
 export const REALTIME_ACCESS_QUEUE = "realtime-access" as const;
@@ -50,6 +53,14 @@ export const ROUTES: Partial<Record<EventType, readonly Destination[]>> = {
       queue: TRANSCODE_QUEUE,
       jobName: "transcode",
       jobId: (event) => String(event.payload.versionId),
+      data: (event) => event.payload,
+    },
+  ],
+  "project_file.preview_requested": [
+    {
+      queue: PREVIEW_QUEUE,
+      jobName: "preview",
+      jobId: (event) => String(event.payload.projectFileId),
       data: (event) => event.payload,
     },
   ],

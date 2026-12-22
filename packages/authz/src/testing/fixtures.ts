@@ -21,6 +21,9 @@ import type {
 } from "../actor.js";
 import type {
   CommentFacts,
+  ContainerFacts,
+  ProjectFileFacts,
+  RawFolderFacts,
   DeliverableFacts,
   MemberFacts,
   PayoutRequestFacts,
@@ -92,6 +95,9 @@ export interface World {
   shareLinks: Mutable<ShareLinkFacts>[];
   payouts: Mutable<PayoutRequestFacts>[];
   members: Mutable<MemberFacts>[];
+  containers: Mutable<ContainerFacts>[];
+  rawFolders: Mutable<RawFolderFacts>[];
+  projectFiles: Mutable<ProjectFileFacts>[];
 }
 
 export function world(): World {
@@ -218,6 +224,9 @@ export function world(): World {
     ],
     payouts: [{ id: "po-1", requesterId: IDS.editor, status: "pending" }],
     members: [{ id: "m-ed", role: "editor" }],
+    containers: [{ id: "pc-1", clientId: "c-1", leadsToWork: true }],
+    rawFolders: [{ id: "rf-1", projectId: "p-1", createdById: IDS.pm, assigned: true }],
+    projectFiles: [{ id: "pf-1", projectId: "p-1", uploadedBy: IDS.pm, assigned: true }],
   };
 }
 
@@ -246,6 +255,9 @@ export function toContext(actor: PolicyContext["actor"], w: World = world()): Po
     shareLinks: byId(w.shareLinks),
     payoutRequests: byId(w.payouts),
     members: byId(w.members),
+    containers: byId(w.containers),
+    rawFolders: byId(w.rawFolders),
+    projectFiles: byId(w.projectFiles),
   };
 }
 

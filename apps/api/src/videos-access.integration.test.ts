@@ -112,6 +112,7 @@ beforeAll(async () => {
     name: "Tasked cut",
     createdById: owner!.id,
   });
+  await db.insert(versions).values({ id: "version-mine", workspaceId: "a", deliverableId: "asset-mine", versionNumber: 1, originalKey: "k", uploadedBy: owner!.id });
   await analyzeTestDatabase();
 }, 60_000);
 afterAll(stopHarness);

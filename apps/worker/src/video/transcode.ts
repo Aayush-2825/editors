@@ -8,7 +8,7 @@ import { assertAllowedMedia, decideFrameRate } from "./media-policy.js";
 const execFileAsync = promisify(execFile);
 
 /** Inputs are local files only: a crafted playlist or concat input cannot make FFmpeg fetch a URL (§9.3). */
-const INPUT_GUARD = ["-protocol_whitelist", "file,pipe"] as const;
+export const INPUT_GUARD = ["-protocol_whitelist", "file,pipe"] as const;
 
 /** ffprobe only reads headers; a file that needs longer is not one we want. */
 export const FFPROBE_TIMEOUT_MS = 30_000;
@@ -40,7 +40,7 @@ export function spriteLayout(durationMs: number) {
 }
 
 /** One video stream only: audio, subtitles and data are never decoded for a still or a sprite. */
-const VIDEO_ONLY = ["-map", "0:v:0", "-an", "-sn", "-dn"] as const;
+export const VIDEO_ONLY = ["-map", "0:v:0", "-an", "-sn", "-dn"] as const;
 
 export interface VideoMetadata {
   durationMs: number;

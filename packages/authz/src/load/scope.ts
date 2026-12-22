@@ -6,11 +6,18 @@
  */
 import {
   and,
+  assignedRaw,
   deliverableProjectOpenToClient,
   deliverables,
+  eq,
   hasClientVisibleVersion,
   inArray,
+  projectHasClientVisibleWork,
+  projectFiles,
+  projects,
+  rawFolders,
   tasks,
+  type RawCondition,
 } from "@repo/db";
 import type { PolicyContext } from "../policy-context.js";
 import { among, anyOf } from "./conditions.js";
@@ -20,6 +27,45 @@ export function visibleProjectIds(ctx: PolicyContext): string[] | null {
   if (ctx.actor.kind !== "member") return [];
   if (ctx.memberProjectIds === null) return null;
   return [...new Set([...ctx.memberProjectIds, ...ctx.taskProjectIds])];
+}
+
+/**
+ * A `projects` condition: those that give the actor a place in Tree A (FH §3).
+ * `undefined` is every project (owners and PMs).
+ *
+ * For staff these are the projects they are assigned to, NOT `visibleProjectIds`:
+ * that one also holds the projects of their tasks, and a task shows no container.
+ * For a client: granted projects of their own client with work they can open.
+ */
+export function placedProjectCondition(ctx: Pick<PolicyContext, "actor" | "memberProjectIds">) {
+  const none = inArray(projects.id, []);
+  if (ctx.actor.kind === "member") {
+    return ctx.memberProjectIds === null ? undefined : (among(projects.id, [...ctx.memberProjectIds]) ?? none);
+  }
+  if (ctx.actor.kind !== "client") return none;
+  return and(
+    among(projects.id, [...(ctx.memberProjectIds ?? [])]) ?? none,
+    eq(projects.clientId, ctx.actor.clientId),
+    projectHasClientVisibleWork(),
+  )!;
+}
+
+/** Does this project give a staff member a place in Tree A? The same rule for one project. */
+export function hasPlaceInTree(ctx: PolicyContext, projectId: string): boolean {
+  if (ctx.actor.kind !== "member") return false;
+  return ctx.memberProjectIds === null || ctx.memberProjectIds.has(projectId);
+}
+
+/**
+ * The raw folders and files of this project that the actor sees (FH §9), as a
+ * condition on each table; `undefined` is all of them. It also asks for the
+ * project: an assignment in a project the actor lost opens nothing.
+ */
+export function visibleRawCondition(ctx: PolicyContext, projectId: string): RawCondition | undefined {
+  const { actor } = ctx;
+  if (hasPlaceInTree(ctx, projectId)) return undefined;
+  if (actor.kind === "member" && ctx.taskProjectIds.has(projectId)) return assignedRaw(ctx.workspace.id, actor.userId);
+  return { folders: inArray(rawFolders.id, []), files: inArray(projectFiles.id, []) };
 }
 
 /** A `tasks` condition; `undefined` is every task (owners and PMs). */

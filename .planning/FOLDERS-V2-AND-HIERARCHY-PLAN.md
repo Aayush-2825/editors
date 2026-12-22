@@ -416,7 +416,7 @@ The project row is the root lock of Tree B. `raw_folders → project_files → r
 | rename a file | `project_files` FOR UPDATE |
 | move files | `projects` FOR SHARE → `project_files` FOR UPDATE, ascending id |
 | delete a file | `projects` FOR SHARE → `project_files` FOR UPDATE |
-| assign | `workspace_members` FOR SHARE, ascending id → `projects` FOR SHARE → `raw_folders` or `project_files` FOR SHARE → insert or delete `raw_assignments` |
+| assign | `workspace_members` FOR SHARE, ascending id → `projects` FOR SHARE → `raw_folders`, then `project_files`, FOR NO KEY UPDATE, ascending id → insert or delete `raw_assignments`. Not FOR SHARE: two changes that swap the same people would both hold the item and wait for each other's rows |
 | finish a `project_file` upload | `projects` FOR SHARE → the target `raw_folders` row FOR KEY SHARE, judged under the project lock, **before** `upload_sessions` → `upload_sessions` → insert |
 | plan a video | `workspace_members` of the assignee, as `assign` does today → `projects` FOR SHARE → insert the task → insert the deliverable |
 | purge (Phase 3) | `projects` FOR SHARE → `raw_folders` FOR UPDATE, ascending id → `project_files` FOR UPDATE, ascending id; **then** `DELETE` the files, then the folders from the deepest up. One deletion per transaction |

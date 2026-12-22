@@ -223,6 +223,219 @@ Editors and scriptwriters are assigned to the project; the client holds a grant.
 | create_task | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | create_closed_task | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | assign | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| assign_raw | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+
+### Container of the hierarchy (FH §3)
+
+What lies below it decides who sees it. Creating one is `manage_projects` on the workspace.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| their project below: view | ✅ | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND |
+| their project below: update | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND |
+| their project below: delete | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND |
+| only a project of one of their tasks below: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| only a project of one of their tasks below: update | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| only a project of one of their tasks below: delete | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| only hidden projects below: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| only hidden projects below: update | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| only hidden projects below: delete | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| empty: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| empty: update | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| empty: delete | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| another client's: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| another client's: update | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| another client's: delete | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Container of the hierarchy: read-only workspace (FH §3)
+
+What lies below it decides who sees it. Creating one is `manage_projects` on the workspace.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| their project below: view | ✅ | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND |
+| their project below: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND |
+| their project below: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND |
+| only a project of one of their tasks below: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| only a project of one of their tasks below: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| only a project of one of their tasks below: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| only hidden projects below: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| only hidden projects below: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| only hidden projects below: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| empty: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| empty: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| empty: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| another client's: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| another client's: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| another client's: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Raw folder and file (FH §9)
+
+How the person has the project, and whether the item is theirs or assigned to them.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| folder in a project of theirs: view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder in a project of theirs: create_folder | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder in a project of theirs: upload | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder in a project of theirs: update | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder in a project of theirs: delete | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder in a project of theirs: assign_raw | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file in a project of theirs: view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file in a project of theirs: download | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file in a project of theirs: update | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file in a project of theirs: delete | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file in a project of theirs: assign_raw | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, in a project of theirs: view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, in a project of theirs: create_folder | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, in a project of theirs: upload | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, in a project of theirs: update | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, in a project of theirs: delete | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, in a project of theirs: assign_raw | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, in a project of theirs: view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, in a project of theirs: download | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, in a project of theirs: update | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, in a project of theirs: delete | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, in a project of theirs: assign_raw | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, or below that, with only a task: view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, or below that, with only a task: create_folder | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, or below that, with only a task: upload | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, or below that, with only a task: update | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, or below that, with only a task: delete | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, or below that, with only a task: assign_raw | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, or below that, with only a task: view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, or below that, with only a task: download | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, or below that, with only a task: update | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, or below that, with only a task: delete | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, or below that, with only a task: assign_raw | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own and assigned to them, with only a task: view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own and assigned to them, with only a task: create_folder | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own and assigned to them, with only a task: upload | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own and assigned to them, with only a task: update | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own and assigned to them, with only a task: delete | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own and assigned to them, with only a task: assign_raw | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own and assigned to them, with only a task: view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own and assigned to them, with only a task: download | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own and assigned to them, with only a task: update | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own and assigned to them, with only a task: delete | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own and assigned to them, with only a task: assign_raw | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder a sibling or the parent, with only a task: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder a sibling or the parent, with only a task: create_folder | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder a sibling or the parent, with only a task: upload | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder a sibling or the parent, with only a task: update | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder a sibling or the parent, with only a task: delete | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder a sibling or the parent, with only a task: assign_raw | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file a sibling or the parent, with only a task: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file a sibling or the parent, with only a task: download | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file a sibling or the parent, with only a task: update | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file a sibling or the parent, with only a task: delete | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file a sibling or the parent, with only a task: assign_raw | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, not assigned, with only a task: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, not assigned, with only a task: create_folder | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, not assigned, with only a task: upload | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, not assigned, with only a task: update | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, not assigned, with only a task: delete | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, not assigned, with only a task: assign_raw | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, not assigned, with only a task: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, not assigned, with only a task: download | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, not assigned, with only a task: update | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, not assigned, with only a task: delete | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, not assigned, with only a task: assign_raw | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, the task is gone: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, the task is gone: create_folder | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, the task is gone: upload | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, the task is gone: update | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, the task is gone: delete | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, the task is gone: assign_raw | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, the task is gone: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, the task is gone: download | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, the task is gone: update | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, the task is gone: delete | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, the task is gone: assign_raw | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Raw folder and file: read-only workspace (FH §9)
+
+How the person has the project, and whether the item is theirs or assigned to them.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| folder in a project of theirs: view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder in a project of theirs: create_folder | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder in a project of theirs: upload | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder in a project of theirs: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder in a project of theirs: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder in a project of theirs: assign_raw | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file in a project of theirs: view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file in a project of theirs: download | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file in a project of theirs: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file in a project of theirs: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file in a project of theirs: assign_raw | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, in a project of theirs: view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, in a project of theirs: create_folder | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, in a project of theirs: upload | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, in a project of theirs: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, in a project of theirs: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, in a project of theirs: assign_raw | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, in a project of theirs: view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, in a project of theirs: download | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, in a project of theirs: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, in a project of theirs: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, in a project of theirs: assign_raw | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, or below that, with only a task: view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, or below that, with only a task: create_folder | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, or below that, with only a task: upload | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, or below that, with only a task: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, or below that, with only a task: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, or below that, with only a task: assign_raw | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, or below that, with only a task: view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, or below that, with only a task: download | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, or below that, with only a task: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, or below that, with only a task: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, or below that, with only a task: assign_raw | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own and assigned to them, with only a task: view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own and assigned to them, with only a task: create_folder | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own and assigned to them, with only a task: upload | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own and assigned to them, with only a task: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own and assigned to them, with only a task: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own and assigned to them, with only a task: assign_raw | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own and assigned to them, with only a task: view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own and assigned to them, with only a task: download | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own and assigned to them, with only a task: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own and assigned to them, with only a task: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own and assigned to them, with only a task: assign_raw | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder a sibling or the parent, with only a task: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder a sibling or the parent, with only a task: create_folder | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder a sibling or the parent, with only a task: upload | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder a sibling or the parent, with only a task: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder a sibling or the parent, with only a task: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder a sibling or the parent, with only a task: assign_raw | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file a sibling or the parent, with only a task: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file a sibling or the parent, with only a task: download | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file a sibling or the parent, with only a task: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file a sibling or the parent, with only a task: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file a sibling or the parent, with only a task: assign_raw | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, not assigned, with only a task: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, not assigned, with only a task: create_folder | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, not assigned, with only a task: upload | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, not assigned, with only a task: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, not assigned, with only a task: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder their own, not assigned, with only a task: assign_raw | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, not assigned, with only a task: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, not assigned, with only a task: download | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, not assigned, with only a task: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, not assigned, with only a task: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file their own, not assigned, with only a task: assign_raw | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, the task is gone: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, the task is gone: create_folder | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, the task is gone: upload | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, the task is gone: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, the task is gone: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| folder assigned to them, the task is gone: assign_raw | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, the task is gone: view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, the task is gone: download | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, the task is gone: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, the task is gone: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| file assigned to them, the task is gone: assign_raw | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
 
 ### update_member
 

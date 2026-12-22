@@ -3,6 +3,7 @@ import {
   deliverables,
   eq,
   invitations,
+  projectFiles,
   projects,
   reviewRequests,
   users,
@@ -10,6 +11,7 @@ import {
   workspaces,
 } from "@repo/db/testing";
 import type { InjectOptions } from "fastify";
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadMediaRows } from "./scripts/purge-orphans.js";
 import { app, asOwnerA, B_MARK, cookie, handle, inviteUser, signedWebhook, snapshotB, startHarness, stopHarness } from "../test/fixtures.js";
@@ -118,6 +120,13 @@ describe("cross-tenant access", () => {
       assigneeId: owner!.userId,
     });
     expect(response.statusCode, response.body).toBe(404);
+    const planned = await app.inject({
+      method: "POST",
+      url: "/api/v1/workspace/projects/project-a/videos/plan",
+      headers: { cookie, "x-workspace-slug": "studio-a", "idempotency-key": randomUUID() },
+      payload: { name: "Planted", assigneeId: owner!.userId },
+    });
+    expect(planned.statusCode, planned.body).toBe(404);
   });
 
   it.each([
@@ -134,6 +143,8 @@ describe("cross-tenant access", () => {
     "/library",
     "/share-links",
     "/scripts",
+    "/scripts?projectId=project-b",
+    "/projects/project-a/edited",
     "/channels",
     "/members",
     "/clients",
@@ -367,7 +378,11 @@ describe("billing, payouts and platform routes", () => {
 
 describe("orphan purge references", () => {
   it("collects the media of every workspace, so none of it is deleted", async () => {
-    const { versions, reservationKeys } = await loadMediaRows(handle.db);
+    const { versions, reservationKeys, projectFiles: files } = await loadMediaRows(handle.db);
+    expect(files.map((file) => file.objectKey).sort()).toEqual(
+      (await handle.db.select({ objectKey: projectFiles.objectKey }).from(projectFiles)).map((file) => file.objectKey).sort(),
+    );
+    expect(files.length).toBeGreaterThan(1);
     expect(versions.map((v) => v.id).sort()).toEqual(["version-a", "version-b"]);
     expect(reservationKeys.sort()).toEqual([
       "workspaces/a/uploads/00000000-0000-4000-8000-0000000000a1/original",

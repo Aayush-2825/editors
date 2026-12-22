@@ -21,6 +21,8 @@ const TABLES_WITH_OPTIONAL_WORKSPACE: Record<string, string> = {
 };
 
 const GLOBAL_USER = "points at the global users table, which has no workspace_id";
+const TREE_ORIGIN = "where a deleted row hung; that parent may be purged first, so no key";
+const DELETION = "groups the rows of one delete; not a row";
 const OUTBOX_EVENT = "an outbox event id; consumer records outlive pruned events, so no key";
 
 /** `*_id` columns that deliberately have no composite key. */
@@ -58,10 +60,21 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "notifications.user_id": GLOBAL_USER,
   "payout_requests.editor_user_id": GLOBAL_USER,
   "payout_requests.reviewed_by_id": GLOBAL_USER,
+  "project_containers.created_by_id": GLOBAL_USER,
+  "project_containers.deleted_by_id": GLOBAL_USER,
+  "project_containers.deleted_from_id": TREE_ORIGIN,
+  "project_files.deleted_by_id": GLOBAL_USER,
+  "project_files.deleted_from_id": TREE_ORIGIN,
+  "project_files.deletion_id": DELETION,
   "project_folders.created_by_id": GLOBAL_USER,
   "project_access_requests.user_id": GLOBAL_USER,
   "project_member_assignments.assigned_by_id": GLOBAL_USER,
   "projects.created_by_id": GLOBAL_USER,
+  "raw_assignments.assigned_by_id": GLOBAL_USER,
+  "raw_folders.created_by_id": GLOBAL_USER,
+  "raw_folders.deleted_by_id": GLOBAL_USER,
+  "raw_folders.deleted_from_id": TREE_ORIGIN,
+  "raw_folders.deletion_id": DELETION,
   "review_decisions.decided_by_id": "user or guest identity id, depending on decided_by_kind",
   "review_request_reviewers.user_id": GLOBAL_USER,
   "script_approvals.actor_user_id": GLOBAL_USER,
@@ -79,6 +92,7 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "two_factor.user_id": GLOBAL_USER,
   "upload_reservations.upload_id": "multipart upload id issued by object storage",
   "upload_reservations.created_by_id": GLOBAL_USER,
+  "upload_sessions.raw_folder_id": "judged again when the upload completes; a purged folder must not be held by old sessions",
   "upload_sessions.s3_upload_id": "multipart upload id issued by object storage",
   "upload_sessions.user_id": GLOBAL_USER,
   "video_annotations.author_user_id": GLOBAL_USER,
@@ -105,6 +119,9 @@ const SET_NULL_COLUMN_FKS: Record<string, string> = {
 
 /** Tables created from A4 on: text ids must hold a UUID string (D18). */
 const D18_TABLES = [
+  "project_containers",
+  "raw_assignments",
+  "raw_folders",
   "project_access_requests",
   "email_deliveries",
   "guest_identities",

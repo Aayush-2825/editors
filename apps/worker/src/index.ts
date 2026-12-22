@@ -11,6 +11,7 @@ import { loadWorkerEnv } from "./env.js";
 import { createWorkerHealthServer } from "./health.js";
 import { createUploadJanitorWorker, scheduleUploadJanitor } from "./uploads/upload-janitor.js";
 import { startWorkerOutboxRelay, TRANSCODE_QUEUE, watchOutbox } from "./outbox-relay.js";
+import { createPreviewWorker } from "./video/preview-worker.js";
 import { createVideoTranscodeWorker, VIDEO_TRANSCODE_QUEUE_NAME } from "./video/video-worker.js";
 import {
   createConsumerQueues,
@@ -18,6 +19,7 @@ import {
   createEmailDeliver,
 } from "./consumers/consumer-workers.js";
 import { createEmailReconcileWorker, scheduleEmailReconcile } from "./consumers/email-reconcile.js";
+import { PREVIEW_QUEUE } from "@repo/events";
 import { Queue } from "bullmq";
 
 export interface WorkerJobPreview {
@@ -136,7 +138,7 @@ const videoWorker = createVideoTranscodeWorker({
 });
 
 // A8: the outbox relay hands each event to the queues its type routes to (§6.4).
-const transcodeQueue = new Queue(VIDEO_TRANSCODE_QUEUE_NAME, {
+const mediaQueueOptions = {
   connection: redis,
   defaultJobOptions: {
     attempts: 3,
@@ -144,7 +146,20 @@ const transcodeQueue = new Queue(VIDEO_TRANSCODE_QUEUE_NAME, {
     removeOnComplete: 200,
     removeOnFail: 500,
   },
+};
+const transcodeQueue = new Queue(VIDEO_TRANSCODE_QUEUE_NAME, mediaQueueOptions);
+const previewQueue = new Queue(PREVIEW_QUEUE, mediaQueueOptions);
+const previewWorker = createPreviewWorker({
+  connection: redis,
+  db: dbHandle.db,
+  storage,
+  tmpRootDir: env.transcodeTmpDir,
+  transcodeQueue,
 });
+previewWorker.on("failed", (job, err) => {
+  console.error(`[worker] Preview ${job?.id ?? "unknown"} failed: ${err.message}`);
+});
+previewWorker.on("error", (err) => console.error("[worker] BullMQ preview worker error:", err.message));
 const consumerQueues = createConsumerQueues(redis);
 const consumerWorkers = createConsumerWorkers({
   connection: redis,
@@ -175,7 +190,7 @@ void scheduleEmailReconcile(redis).catch((err: unknown) => {
 });
 const outboxRelay = startWorkerOutboxRelay({
   db: dbHandle.db,
-  queues: { [TRANSCODE_QUEUE]: transcodeQueue, ...consumerQueues },
+  queues: { [TRANSCODE_QUEUE]: transcodeQueue, [PREVIEW_QUEUE]: previewQueue, ...consumerQueues },
 });
 const outboxWatch = watchOutbox(dbHandle.db);
 
@@ -240,6 +255,8 @@ async function shutdown(signal: string): Promise<void> {
     await emailWorker.close();
     await outboxRelay.stop();
     outboxWatch.stop();
+    await previewWorker.close();
+    await previewQueue.close();
     await transcodeQueue.close();
     await Promise.all(Object.values(consumerQueues).map((queue) => queue.close()));
     await Promise.all(consumerWorkers.map((worker) => worker.close()));

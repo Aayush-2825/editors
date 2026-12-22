@@ -4,6 +4,7 @@
  * A mismatch prints the profile, action, state and both answers.
  */
 import { describe, expect, it } from "vitest";
+import { allowedActions } from "../src/allowed-actions.js";
 import { authorize } from "../src/authorize.js";
 import type { Actor } from "../src/actor.js";
 import { httpDenial, type ResourceRef, type Action } from "../src/actions.js";
@@ -21,16 +22,22 @@ import {
 } from "../src/testing/fixtures.js";
 import {
   COMMENT_RULES,
+  CONTAINER_CASES,
+  CONTAINER_RULES,
   DELIVERABLE_RULES,
   PROFILES,
   TASK_CATEGORIES,
   MEMBER_TARGET_ROLES,
   PROJECT_RULES,
+  RAW_CASES,
+  RAW_RULES,
   TASK_RULES,
   VERSION_RULES,
   WORKSPACE_RULES,
+  expectedContainer,
   expectedMember,
   expectedProject,
+  expectedRaw,
   expectedTaskAssign,
   expectedTaskDelete,
   expectedVersionDelete,
@@ -64,6 +71,39 @@ const LINKS: VersionState["link"][] = (["review", "presentation"] as const).flat
   BOOLS.flatMap((canComment) =>
     BOOLS.flatMap((canApprove) => BOOLS.map((canDownload) => ({ mode, canComment, canApprove, canDownload }))),
   ),
+);
+
+/** The container `pc-1` as one of the cases of the spec describes it. */
+const containerWorld =
+  (below: (typeof CONTAINER_CASES)[number], workspace: VersionState["workspace"]) =>
+  (actor: Actor) =>
+  (w: World): void => {
+    w.workspace.status = workspace;
+    Object.assign(w.containers[0]!, { clientId: below.ownClient ? "c-1" : "c-2", leadsToWork: below.leadsToWork });
+    if ("tasked" in below && actor.kind === "member" && w.memberProjectIds !== null) {
+      w.memberProjectIds = [];
+      w.tasks[0]!.assigneeId = actor.userId;
+    }
+  };
+
+/** The folder `rf-1` and the file `pf-1` as one of the cases of the spec describes them. */
+const rawWorld =
+  (item: (typeof RAW_CASES)[number], workspace: VersionState["workspace"]) =>
+  (actor: Actor) =>
+  (w: World): void => {
+    w.workspace.status = workspace;
+    const owner = item.own && actor.kind === "member" ? actor.userId : SOMEONE;
+    Object.assign(w.rawFolders[0]!, { createdById: owner, assigned: item.itemAssigned });
+    Object.assign(w.projectFiles[0]!, { uploadedBy: owner, assigned: item.itemAssigned });
+    if (actor.kind !== "member" || w.memberProjectIds === null) return;
+    w.memberProjectIds = item.project === "assigned" ? ["p-1"] : [];
+    w.tasks.forEach((task, n) => (task.assigneeId = item.project === "task" && n === 0 ? actor.userId : SOMEONE));
+  };
+const rawActions = (Object.keys(RAW_RULES) as (keyof typeof RAW_RULES)[]).flatMap((kind) =>
+  (Object.keys(RAW_RULES[kind]) as Action[]).map((action) => ({
+    action,
+    ref: { kind, id: kind === "raw_folder" ? "rf-1" : "pf-1" } as const,
+  })),
 );
 
 const isMember = (p: Profile) => p === "owner" || p === "pm" || p === "editor" || p === "scriptwriter";
@@ -427,6 +467,59 @@ describe("generated permission matrix", () => {
           }
         }
     report(mismatches, checked, 500);
+  });
+
+  it("containers of the hierarchy: every profile, whatever lies below", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const below of CONTAINER_CASES)
+        for (const workspace of WORKSPACES) {
+          const actor = actorFor(profile);
+          for (const action of Object.keys(CONTAINER_RULES) as (keyof typeof CONTAINER_RULES)[]) {
+            checked++;
+            check(
+              mismatches,
+              actor,
+              containerWorld(below, workspace)(actor),
+              { kind: "project_container", id: "pc-1" },
+              action,
+              expectedContainer(profile, action, below, workspace),
+              () => `${below.label} ${workspace}`,
+            );
+          }
+        }
+    report(mismatches, checked, 360);
+  });
+
+  it("a client's own client is checked again, whatever the loader says", () => {
+    const edit = (w: World) => void Object.assign(w.containers[0]!, { clientId: "c-2", leadsToWork: true });
+    expect(authorize(ctxFor(client(), edit), { kind: "project_container", id: "pc-1" }, "view")).toMatchObject({ status: 404 });
+  });
+
+  it("raw folders and files: every profile, however they have the project", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const item of RAW_CASES)
+        for (const workspace of WORKSPACES)
+          for (const { ref, action } of rawActions) {
+            const actor = actorFor(profile);
+            checked++;
+            check(mismatches, actor, rawWorld(item, workspace)(actor), ref, action, expectedRaw(profile, ref.kind, action, item, workspace), () =>
+              `${ref.kind} ${item.label} ${workspace}`,
+            );
+          }
+    report(mismatches, checked, 1800);
+  });
+
+  it("the raw action of a project is asked for, never listed: `_perm` of a project is a frozen answer (#67)", () => {
+    const project = { kind: "project", id: "p-1" } as const;
+    expect(authorize(ctxFor(pm()), project, "assign_raw")).toEqual({ allow: true });
+    const { actions, denied } = allowedActions(ctxFor(pm()), project);
+    expect(actions).not.toContain("assign_raw");
+    expect(allowedActions(ctxFor(editor()), project).denied).not.toHaveProperty("assign_raw");
+    expect(denied).toEqual({});
   });
 
   it("the workspace: every profile", () => {
@@ -947,6 +1040,34 @@ it("permission-matrix.md matches the rules", async () => {
       Object.keys(PROJECT_RULES) as (keyof typeof PROJECT_RULES)[],
       { kind: "project", id: "p-1" },
       () => () => {},
+    ),
+    ...(["active", "read_only"] as const).map((workspace) =>
+      stateTable(
+        `Container of the hierarchy${workspace === "read_only" ? ": read-only workspace" : ""} (FH §3)`,
+        "What lies below it decides who sees it. Creating one is `manage_projects` on the workspace.",
+        CONTAINER_CASES.flatMap((below) =>
+          (Object.keys(CONTAINER_RULES) as (keyof typeof CONTAINER_RULES)[]).map((action) => ({
+            label: `${below.label}: ${action}`,
+            ref: { kind: "project_container", id: "pc-1" } as const,
+            action,
+            edit: containerWorld(below, workspace),
+          })),
+        ),
+      ),
+    ),
+    ...(["active", "read_only"] as const).map((workspace) =>
+      stateTable(
+        `Raw folder and file${workspace === "read_only" ? ": read-only workspace" : ""} (FH §9)`,
+        "How the person has the project, and whether the item is theirs or assigned to them.",
+        RAW_CASES.flatMap((item) =>
+          rawActions.map(({ ref, action }) => ({
+            label: `${ref.kind === "raw_folder" ? "folder" : "file"} ${item.label}: ${action}`,
+            ref,
+            action,
+            edit: rawWorld(item, workspace),
+          })),
+        ),
+      ),
     ),
     ...(["update_member", "remove_member"] as const).map((action) =>
       stateTable(

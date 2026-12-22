@@ -25,9 +25,13 @@ import {
   messageReactions,
   messages,
   notifications,
+  projectFileMedia,
+  rawAssignments,
+  rawFolders,
   scriptComments,
   scripts,
   shareLinks,
+  projectContainers,
   projectFolders,
   projects,
   studioGuides,
@@ -75,6 +79,12 @@ export const FILE_A = "00000000-0000-4000-8000-0000000000f1";
 export const FILE_B = "00000000-0000-4000-8000-0000000000f2";
 export const ACCESS_A = "00000000-0000-4000-8000-0000000000c1";
 export const ACCESS_B = "00000000-0000-4000-8000-0000000000c2";
+/** An empty container under "No client", in each workspace. */
+export const CONTAINER_A = "00000000-0000-4000-8000-0000000000d1";
+export const CONTAINER_B = "00000000-0000-4000-8000-0000000000d2";
+/** An empty folder at the raw root of `project-a` and of `project-b`. */
+export const RAW_FOLDER_A = "00000000-0000-4000-8000-0000000000e1";
+export const RAW_FOLDER_B = "00000000-0000-4000-8000-0000000000e2";
 export let handle: DbClientHandle;
 export let app: FastifyInstance;
 export let cookie = "";
@@ -116,8 +126,14 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     title: `${mark} rough cut`,
   });
   await db
+    .insert(projectContainers)
+    .values({ id: ws === "a" ? CONTAINER_A : CONTAINER_B, workspaceId: ws, depth: 1, name: `${mark} container` });
+  await db
     .insert(projectFolders)
     .values({ id: `folder-${ws}`, workspaceId: ws, projectId: `project-${ws}`, name: `${mark} raw` });
+  await db
+    .insert(rawFolders)
+    .values({ id: ws === "a" ? RAW_FOLDER_A : RAW_FOLDER_B, workspaceId: ws, projectId: `project-${ws}`, depth: 1, name: `${mark} footage` });
   await db.insert(deliverables).values({
     id: `asset-${ws}`,
     workspaceId: ws,
@@ -270,6 +286,10 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
   });
 }
 
+/** Without this, two reads of the same rows can differ: the planner may change its scan between them. */
+const inOneOrder = <T>(rows: T[]) =>
+  rows.map((row) => [JSON.stringify(row), row] as const).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, row]) => row);
+
 /** Every row of one workspace that these routes could read or write. */
 export async function snapshot(ws: "a" | "b") {
   const { db } = handle;
@@ -279,6 +299,7 @@ export async function snapshot(ws: "a" | "b") {
       projectAccessRequests,
       tasks,
       workflowStatuses,
+      projectContainers,
       projectFolders,
       deliverables,
       studioGuides,
@@ -306,7 +327,10 @@ export async function snapshot(ws: "a" | "b") {
       editorLedgerEntries,
       payoutRequests,
       workspaceInvoices,
-    ].map((table) => db.select().from(table).where(eq(table.workspaceId, ws))),
+      projectFileMedia,
+      rawAssignments,
+      rawFolders,
+    ].map(async (table) => inOneOrder(await db.select().from(table).where(eq(table.workspaceId, ws)))),
   );
 }
 

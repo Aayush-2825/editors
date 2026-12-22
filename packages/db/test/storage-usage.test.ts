@@ -3,7 +3,7 @@ import { isDerivedPreviewKey } from "@repo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sumBilledStorageByWorkspace } from "../src/lookups.js";
 import { createRepository } from "../src/repository/scoped.js";
-import { deliverables, projects, users, versions, workspaceResources, workspaces } from "../src/testing.js";
+import { deliverables, eq, projectFileMedia, projectFiles, projects, users, versions, workspaceResources, workspaces } from "../src/testing.js";
 import { createTempDatabase } from "./temp-database.js";
 
 let database: Awaited<ReturnType<typeof createTempDatabase>>;
@@ -54,6 +54,17 @@ describe("storageUsage", () => {
   it("is zero for a workspace with nothing, and past 32 bits for one with terabytes", async () => {
     expect(await scope("empty").storageUsage()).toEqual({ billedBytes: 0, previewBytes: 0 });
     expect(await scope("b").storageUsage()).toEqual({ billedBytes: 3_000_000_000_000, previewBytes: 0 });
+  });
+
+  it("counts the previews of project files as previews, and their originals as stored", async () => {
+    const before = await scope("empty").storageUsage();
+    const { db } = database.handle;
+    await db.insert(projects).values({ id: "p-empty", workspaceId: "empty", name: "P" });
+    await db.insert(projectFiles).values({ id: "00000000-0000-4000-8000-0000000000f1", workspaceId: "empty", projectId: "p-empty", name: "clip.mov", kind: "raw", mimeType: "video/quicktime", sizeBytes: 5, objectKey: "workspaces/empty/uploads/f/original", uploadedBy: "u" });
+    await db.insert(projectFileMedia).values({ projectFileId: "00000000-0000-4000-8000-0000000000f1", workspaceId: "empty", status: "ready", sizeBytes: 3 });
+    expect(await scope("empty").storageUsage()).toEqual({ billedBytes: before.billedBytes + 5, previewBytes: before.previewBytes + 3 });
+    await db.delete(projects).where(eq(projects.id, "p-empty"));
+    expect(await scope("empty").storageUsage()).toEqual(before);
   });
 
   it("is the console's number for every workspace", async () => {

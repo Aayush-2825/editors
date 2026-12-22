@@ -24,6 +24,7 @@ import {
   type Database,
   type ScopedRepository,
   matchesText,
+  hasVersion,
   ilike,
 } from "@repo/db";
 import { searchQuerySchema } from "@repo/shared";
@@ -200,6 +201,8 @@ export function createSearchRoutes(
               isNull(deliverables.deletedAt),
               ilike(deliverables.name, likePattern),
               visibleDeliverableCondition(policy),
+              // A planned video is found by its task until it has a version.
+              hasVersion(),
             ),
           )
           .orderBy(desc(deliverables.updatedAt))

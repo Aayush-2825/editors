@@ -53,7 +53,7 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "upload":
       if (actor.kind !== "member") return deny("role");
       // A new deliverable needs project membership; task-scoped access covers its own tasks only.
-      if (target.ref.kind === "project" && !inProject(ctx, target)) return deny("role");
+      if ((target.ref.kind === "project" || target.raw) && !inProject(ctx, target)) return deny("role");
       if (target.ref.kind === "deliverable" && target.deliverable?.delivered) {
         return deny("state", "DELIVERABLE_DELIVERED"); // D7
       }
@@ -113,13 +113,16 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "billing_purchase_storage":
       return allowRoles(actor, OWNER);
     case "update":
-      if (target.ref.kind === "project") return allowRoles(actor, MANAGERS);
+      if (target.raw) return ownRaw(ctx, target);
+      if (target.ref.kind === "project" || target.ref.kind === "project_container") return allowRoles(actor, MANAGERS);
       // Content edits of a task or deliverable; status changes are domain commands.
       // Role first: `state` reaches only someone who could otherwise act.
       if (actor.kind !== "member") return deny("role");
       return target.ref.kind === "deliverable" && target.deliverable?.isArchived ? deny("state") : ALLOW;
     case "delete":
-      if (target.ref.kind === "project") return allowRoles(actor, MANAGERS);
+      if (target.ref.kind === "raw_folder") return allowRoles(actor, MANAGERS);
+      if (target.raw) return ownRaw(ctx, target);
+      if (target.ref.kind === "project" || target.ref.kind === "project_container") return allowRoles(actor, MANAGERS);
       return deleteTask(actor, target);
     case "delete_version":
       return deleteVersion(actor, target);
@@ -130,6 +133,7 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "assign":
     case "delete_folder":
     case "create_closed_task":
+    case "assign_raw":
       return allowRoles(actor, MANAGERS);
     case "view_members":
       return allowRoles(actor, STAFF);
@@ -195,7 +199,16 @@ function allowRoles(actor: Actor, roles: readonly MemberRole[]): Decision {
 /** Owners and PMs work workspace-wide; other staff need a `project_member_assignments` row. */
 function inProject(ctx: PolicyContext, target: Target): boolean {
   if (isManager(ctx.actor) || ctx.memberProjectIds === null) return true;
-  return ctx.memberProjectIds.has(target.project?.id ?? "");
+  return ctx.memberProjectIds.has(target.raw?.projectId ?? target.project?.id ?? "");
+}
+
+/** Managers; people of the project, what they created or uploaded themselves (FH §9). */
+function ownRaw(ctx: PolicyContext, target: Target): Decision {
+  const { actor } = ctx;
+  if (isManager(actor)) return ALLOW;
+  if (actor.kind !== "member" || !target.raw || !inProject(ctx, target)) return deny("role");
+  const ownerId = "uploadedBy" in target.raw ? target.raw.uploadedBy : target.raw.createdById;
+  return ownerId === actor.userId ? ALLOW : deny("role");
 }
 
 /** A PM manages editors, scriptwriters and clients only; other changes are the owner's. */
@@ -242,6 +255,8 @@ function deleteDeliverable(actor: Actor, target: Target): Decision {
 
 function download(ctx: PolicyContext, target: Target): Decision {
   const { actor } = ctx;
+  // A project file has no review state: whoever sees it may take it.
+  if (target.raw) return ALLOW;
   const version = target.version;
   if (!version) return deny("not_found");
   if (actor.kind === "client" && !version.clientDownloadEnabled) return deny("role");

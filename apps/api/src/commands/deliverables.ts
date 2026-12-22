@@ -190,7 +190,7 @@ export async function deleteVersion(
 }
 
 /**
- * D6 payee of a new deliverable: the task's assignee when the task has one,
+ * D6 payee, once, when the first version is committed: the task's assignee when the task has one,
  * else the uploader; in both cases only a user who is an editor. Anyone else
  * leaves it null (a PM or owner sets it before final approval).
  */
