@@ -1,0 +1,86 @@
+/**
+ * The two ways between a script's live document and its `plain_text` (SV1b).
+ *
+ * The web editor (BlockNote) keeps its blocks in the `document-store` fragment:
+ * blockGroup > blockContainer > one content element, and a nested blockGroup.
+ */
+import * as Y from "yjs";
+
+const FRAGMENT = "document-store";
+/** Elements that only hold other blocks. */
+const HOLDS_BLOCKS = new Set(["blockGroup", "blockContainer", "table"]);
+/** Written by the server, never by a person: every load of the same text makes the same document. */
+const FILL_CLIENT_ID = 1;
+
+type Node = Y.XmlElement | Y.XmlText | Y.XmlHook;
+
+// Walked with a list and not by recursion: an editor may nest as deep as the size limit allows.
+const pushChildren = (stack: Node[], parent: Y.XmlFragment) => {
+  for (const child of (parent.toArray() as Node[]).reverse()) stack.push(child);
+};
+
+/** The words inside one block, in order. */
+function wordsOf(block: Y.XmlFragment): string {
+  let words = "";
+  const stack: Node[] = [];
+  pushChildren(stack, block);
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    if (node instanceof Y.XmlText) {
+      for (const part of node.toDelta() as { insert?: unknown }[]) if (typeof part.insert === "string") words += part.insert;
+    } else if (node instanceof Y.XmlElement) {
+      if (node.nodeName === "hardBreak") words += "\n";
+      else pushChildren(stack, node);
+    }
+  }
+  return words;
+}
+
+/**
+ * A script as text: one line per block, table cells divided by tabs. A section
+ * gives its title, which is script text. Its notes stay out (a team field), and so do
+ * the titles copied from tasks, assets and videos (SCRIPTS-V2-PLAN 5.3).
+ */
+export function scriptPlainText(doc: Y.Doc): string {
+  const lines: string[] = [];
+  const stack: Node[] = [];
+  pushChildren(stack, doc.getXmlFragment(FRAGMENT));
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    if (!(node instanceof Y.XmlElement)) continue;
+    if (HOLDS_BLOCKS.has(node.nodeName)) {
+      pushChildren(stack, node);
+    } else if (node.nodeName === "tableRow") {
+      lines.push(node.toArray().map((cell) => (cell instanceof Y.XmlElement ? wordsOf(cell) : "")).join("\t"));
+    } else {
+      const line = node.nodeName === "scriptSection" ? String(node.getAttribute("title") ?? "") : wordsOf(node);
+      if (line || node.nodeName === "paragraph") lines.push(line);
+    }
+  }
+  // Postgres refuses the zero character in text, and would refuse the whole save with it.
+  return lines.join("\n").replaceAll("\0", "").trimEnd();
+}
+
+/**
+ * Gives a script that has no document yet one paragraph per line of its text, or one
+ * empty paragraph. Done here and not in the browser, so that two people who open it
+ * together do not each add it; the fixed client and ids make a second load merge into the first.
+ */
+export function fillEmptyScript(doc: Y.Doc, text: string): void {
+  if (doc.getXmlFragment(FRAGMENT).length > 0) return;
+  const filled = new Y.Doc();
+  filled.clientID = FILL_CLIENT_ID;
+  const group = new Y.XmlElement("blockGroup");
+  group.insert(
+    0,
+    text.split("\n").map((line, index) => {
+      const paragraph = new Y.XmlElement("paragraph");
+      if (line) paragraph.insert(0, [new Y.XmlText(line)]);
+      const container = new Y.XmlElement("blockContainer");
+      container.setAttribute("id", `line-${index + 1}`);
+      container.insert(0, [paragraph]);
+      return container;
+    }),
+  );
+  filled.getXmlFragment(FRAGMENT).insert(0, [group]);
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(filled));
+  filled.destroy();
+}
