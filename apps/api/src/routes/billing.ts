@@ -13,9 +13,7 @@ import {
   mergePlanConfig,
   not,
   storageUsageSnapshots,
-  versions as versionsTable,
   workspaceInvoices,
-  workspaceResources,
   workspaces,
   type Database,
   createRepository,
@@ -26,7 +24,6 @@ import {
   billingWebhookSchema,
   computeStorageQuotaState,
   pageQuerySchema,
-  isDerivedPreviewKey,
   planCheckoutSchema,
   purchaseStorageSchema,
   type BillingProviderName,
@@ -106,23 +103,13 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
     app.get("/api/v1/workspace/billing", async (request) => {
       const { repo, workspaceId, _perm } = await billingReader(request);
 
-      const [ws, versions, resources, snapshots, invoices] = await Promise.all([
+      const [ws, usage, snapshots, invoices] = await Promise.all([
         repo
           .select({ planConfig: workspaces.planConfig, status: workspaces.status })
           .from(workspaces)
           .where(eq(workspaces.id, workspaceId))
           .limit(1),
-        repo
-          .select({
-            sizeBytes: versionsTable.sizeBytes,
-            sourceKey: versionsTable.originalKey,
-          })
-          .from(versionsTable)
-          .where(eq(versionsTable.workspaceId, workspaceId)),
-        repo
-          .select({ sizeBytes: workspaceResources.sizeBytes })
-          .from(workspaceResources)
-          .where(eq(workspaceResources.workspaceId, workspaceId)),
+        repo.storageUsage(),
         repo
           .select()
           .from(storageUsageSnapshots)
@@ -132,73 +119,19 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
         recentInvoices(repo, workspaceId),
       ]);
 
-      let billedBytes = 0;
-      let previewBytes = 0;
-      for (const v of versions) {
-        const sz = Number(v.sizeBytes ?? 0);
-        if (v.sourceKey && isDerivedPreviewKey(v.sourceKey)) {
-          previewBytes += sz;
-        } else {
-          billedBytes += sz;
-        }
-      }
-      for (const r of resources) {
-        billedBytes += Number(r.sizeBytes ?? 0);
-      }
-
       const planConfig = ws[0]?.planConfig ?? {
         tierName: "standard",
         storageQuotaBytes: 500_000_000_000,
         burstPercent: 10,
         overageEnabled: false,
       };
-      const quotaState = computeStorageQuotaState({
-        billedBytes,
-        quotaBytes: planConfig.storageQuotaBytes,
-        overageEnabled: planConfig.overageEnabled,
-      });
-
-      // Storage threshold alerts (80% / 100% / 110%) reach the owner once per
-      // threshold per day so a busy workspace does not repeat the same alert.
-      const usagePercent =
-        planConfig.storageQuotaBytes > 0
-          ? (billedBytes / planConfig.storageQuotaBytes) * 100
-          : 0;
-      const thresholds: Array<{ percent: number; title: string; body: string }> =
-        [
-          {
-            percent: 110,
-            title: "Storage limit reached",
-            body: "Uploads are blocked until storage capacity is added or paid overage is enabled.",
-          },
-          {
-            percent: 100,
-            title: "Storage limit reached",
-            body: "The workspace is at its storage limit. Add capacity to keep uploading.",
-          },
-          {
-            percent: 80,
-            title: "Storage usage is high",
-            body: "The workspace has used 80% of its included storage.",
-          },
-        ];
-      const dayStamp = new Date().toISOString().slice(0, 10);
-      for (const threshold of thresholds) {
-        if (usagePercent < threshold.percent) continue;
-        await notifyWorkspaceOwners(workspaceId, {
-          type: "storage_alert",
-          title: threshold.title,
-          body: threshold.body,
-          linkUrl: "/billing",
-          dedupeKey: `storage-threshold:${threshold.percent}:${dayStamp}`,
-        });
-      }
+      const quotaState = computeStorageQuotaState({ ...planConfig, billedBytes: usage.billedBytes });
 
       return {
         planConfig,
         workspaceStatus: ws[0]?.status ?? "active",
-        billedBytes,
-        previewBytes,
+        billedBytes: usage.billedBytes,
+        previewBytes: usage.previewBytes,
         quotaState,
         snapshots,
         invoices,

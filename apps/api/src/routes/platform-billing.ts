@@ -4,7 +4,6 @@
  */
 import { requirePlatformAdmin, type AppAuth } from "@repo/auth";
 import { createRepository, desc, eq, workspaceInvoices, workspaces, type Database } from "@repo/db";
-import { sumBilledStorageByWorkspace } from "@repo/db/lookups";
 import { computeStorageQuotaState, createInvoiceSchema } from "@repo/shared";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
@@ -60,20 +59,14 @@ export function createPlatformBillingRoutes(deps: PlatformBillingRoutesDeps): Fa
   return async (app) => {
     app.get(base, { schema: { params } }, async (request) => {
       const { repo, workspace } = await open(request, request.params.workspaceId);
-      const [[usage], invoices] = await Promise.all([
-        sumBilledStorageByWorkspace(deps.db, workspace.id),
+      const [usage, invoices] = await Promise.all([
+        repo.storageUsage(),
         repo.select().from(workspaceInvoices).orderBy(desc(workspaceInvoices.createdAt)).limit(20),
       ]);
-      const billedBytes = usage?.billedBytes ?? 0;
       return {
         workspace,
-        billedBytes,
-        previewBytes: usage?.previewBytes ?? 0,
-        quotaState: computeStorageQuotaState({
-          billedBytes,
-          quotaBytes: workspace.planConfig.storageQuotaBytes,
-          overageEnabled: workspace.planConfig.overageEnabled,
-        }),
+        ...usage,
+        quotaState: computeStorageQuotaState({ ...workspace.planConfig, billedBytes: usage.billedBytes }),
         invoices,
       };
     });

@@ -524,11 +524,10 @@ export function StudioPuckDashboard({
           },
           defaultProps: { title: "Storage & Quota" },
           render: ({ title }: { title?: string }) => {
-            const usedGb =
-              (workload?.storage.usedBytes ?? 0) / BYTES_PER_GB;
-            const quotaGb =
-              (workload?.storage.quotaBytes ?? 500 * BYTES_PER_GB) /
-              BYTES_PER_GB;
+            // Sent to the owner only; nobody else gets a made-up number.
+            if (!workload?.storage) return <></>;
+            const usedGb = workload.storage.usedBytes / BYTES_PER_GB;
+            const quotaGb = workload.storage.quotaBytes / BYTES_PER_GB;
             return (
               <section className="rounded-md border border-border bg-card p-card">
                 <div className="mb-2 flex items-center justify-between text-xs">
@@ -806,10 +805,12 @@ export function StudioPuckDashboard({
             ? (partial ? 0 : pendingRequests.length) + overdueCount + inactiveEditors.length
             : overdueCount + inactiveEditors.length;
 
-          const usedGb = (workload?.storage.usedBytes ?? 0) / BYTES_PER_GB;
+          // Sent to the owner only.
+          const storage = workload?.storage;
+          const usedGb = (storage?.usedBytes ?? 0) / BYTES_PER_GB;
           const quotaGb = Math.max(
             1,
-            (workload?.storage.quotaBytes ?? BYTES_PER_GB) / BYTES_PER_GB,
+            (storage?.quotaBytes ?? BYTES_PER_GB) / BYTES_PER_GB,
           );
           const pct = Math.min(100, Math.round((usedGb / quotaGb) * 100));
 
@@ -929,27 +930,29 @@ export function StudioPuckDashboard({
                 </div>
               </div>
 
-              {/* Row 3: Storage | Activity */}
-              <div className="grid gap-4 md:grid-cols-2">
-                <section className="flex min-w-0 flex-col justify-between rounded-2xl border border-border bg-surface p-card">
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-medium text-foreground">
-                      Storage
-                    </h3>
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {pct}%
-                    </span>
-                  </div>
-                  <div className="space-y-2">
-                    <div className="font-mono text-2xl font-semibold text-foreground">
-                      {usedGb.toFixed(2)} GB
+              {/* Row 3: Storage (owner) | Activity */}
+              <div className={storage ? "grid gap-4 md:grid-cols-2" : "grid gap-4"}>
+                {storage ? (
+                  <section className="flex min-w-0 flex-col justify-between rounded-2xl border border-border bg-surface p-card">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-medium text-foreground">
+                        Storage
+                      </h3>
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {pct}%
+                      </span>
                     </div>
-                    <LevelMeter used={usedGb} total={quotaGb} unit="GB" />
-                    <p className="text-xs text-muted-foreground">
-                      of {quotaGb.toFixed(0)} GB plan quota
-                    </p>
-                  </div>
-                </section>
+                    <div className="space-y-2">
+                      <div className="font-mono text-2xl font-semibold text-foreground">
+                        {usedGb.toFixed(2)} GB
+                      </div>
+                      <LevelMeter used={usedGb} total={quotaGb} unit="GB" />
+                      <p className="text-xs text-muted-foreground">
+                        of {quotaGb.toFixed(0)} GB plan quota
+                      </p>
+                    </div>
+                  </section>
+                ) : null}
 
                 <DashboardListCard
                   title="Activity"

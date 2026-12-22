@@ -59,6 +59,7 @@ describe("routes", () => {
     expect(queues("review.requested")).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
     expect(queues("review.completed")).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
     expect(queues("review.reviewers_amended")).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
+    expect(queues("workspace.storage_level_raised")).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
     for (const type of ["review.decided", "review.cancelled", "review.superseded", "review.no_eligible_reviewers", "version.ready", "version.failed"] as const) {
       expect(queues(type)).toEqual([INBOX_QUEUE]);
     }
@@ -71,7 +72,7 @@ describe("routes", () => {
 
   it("lists the event types a queue receives, for replay", () => {
     expect(typesForQueue(REALTIME_ACCESS_QUEUE)).toEqual(["member.access_changed"]);
-    expect(typesForQueue(EMAIL_QUEUE)).toEqual(["review.requested", "review.completed", "review.reviewers_amended"]);
+    expect(typesForQueue(EMAIL_QUEUE)).toEqual(["review.requested", "review.completed", "review.reviewers_amended", "workspace.storage_level_raised"]);
   });
 
   it("gives every consumer job the same ids, and every event job the evt- id", () => {

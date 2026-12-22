@@ -519,7 +519,8 @@ export interface WorkloadResponse {
     dueAt: string | null;
     updatedAt: string;
   }>;
-  storage: {
+  /** Only for callers with `view_billing` (the owner). */
+  storage?: {
     usedBytes: number;
     quotaBytes: number;
     burstBytes: number;

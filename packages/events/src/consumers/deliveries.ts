@@ -22,6 +22,7 @@ import {
   users,
   versions,
   workspaceMembers,
+  workspaces,
   type ScopedRepository,
 } from "@repo/db";
 import type { NotificationType } from "@repo/shared";
@@ -35,10 +36,11 @@ export interface Delivery {
   readonly type: NotificationType;
   /** Also sent by email (subject to preferences). */
   readonly email: boolean;
-  readonly projectId: string;
+  /** Null for an item about the workspace itself. */
+  readonly projectId: string | null;
   /** Null for an item about a project rather than a version. */
   readonly versionId: string | null;
-  readonly targetType: "review_request" | "version" | "project_access_request";
+  readonly targetType: "review_request" | "version" | "project_access_request" | "workspace";
   readonly targetId: string;
   readonly groupKey: string;
   readonly text: (audience: Audience) => { title: string; body: string };
@@ -161,7 +163,7 @@ type Intent = Pick<Delivery, "userId" | "type" | "email" | "text">;
 async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<{
   readonly list: Intent[];
   readonly resource: ResourceRef;
-  readonly refs: Pick<Delivery, "projectId" | "targetType" | "targetId" | "groupKey"> & { readonly versionId: string };
+  readonly refs: Pick<Delivery, "targetType" | "targetId" | "groupKey"> & { readonly projectId: string; readonly versionId: string };
 } | null> {
   if (isEvent(event, "version.ready") || isEvent(event, "version.failed")) {
     const p = event.payload;
@@ -370,6 +372,55 @@ async function accessDeliveries(repo: ScopedRepository, event: AccessEvent): Pro
   return [delivery(userId, "project_access_decided", text, `/projects/${encodeURIComponent(projectId)}`)];
 }
 
+const STORAGE_TEXT = {
+  warning_80: () => ({ title: "Storage usage is high", body: "The workspace has used 80% of its included storage." }),
+  limit_100: () => ({
+    title: "Storage limit reached",
+    body: "The workspace has used all of its included storage. Add storage to keep uploading.",
+  }),
+  blocked_110: (overage: boolean) => ({
+    title: "Storage is full",
+    body: overage
+      ? "The workspace is past its storage limit. Uploads continue as paid overage."
+      : "Uploads are blocked until you add storage or free some space.",
+  }),
+} as const;
+
+/** Storage alerts (B7-PLAN §5.5): the owners, as long as they may still read billing. */
+async function storageDeliveries(
+  repo: ScopedRepository,
+  event: ConsumerEvent<"workspace.storage_level_raised">,
+): Promise<ResolvedDelivery[]> {
+  const [workspace] = await repo.select({ planConfig: workspaces.planConfig }).from(workspaces).limit(1);
+  if (!workspace) return [];
+  const text = STORAGE_TEXT[event.payload.level](workspace.planConfig.overageEnabled);
+  const resource: ResourceRef = { kind: "workspace", id: repo.workspaceId };
+  const owners = await repo
+    .select({ userId: workspaceMembers.userId })
+    .from(workspaceMembers)
+    .where(eq(workspaceMembers.role, "agency_owner"));
+  const out: ResolvedDelivery[] = [];
+  for (const { userId } of owners) {
+    const actor = await loadActor(repo, { userId });
+    if (!actor || !authorize(await loadPolicyContext(repo, actor), resource, "view_billing").allow) continue;
+    out.push({
+      userId,
+      type: "storage_alert",
+      email: true,
+      projectId: null,
+      versionId: null,
+      targetType: "workspace",
+      targetId: repo.workspaceId,
+      groupKey: `storage:${repo.workspaceId}`,
+      audience: "staff",
+      ...text,
+      text: () => text,
+      linkUrl: "/billing",
+    });
+  }
+  return out;
+}
+
 function refsFor(resource: ResourceRef) {
   if (resource.kind === "project") return { projectIds: [resource.id] };
   return resource.kind === "version" ? { versionIds: [resource.id] } : { requestIds: [resource.id] };
@@ -392,6 +443,7 @@ export async function resolveDeliveries(repo: ScopedRepository, event: ConsumerE
   if (isEvent(event, "project.access_requested") || isEvent(event, "project.access_decided")) {
     return accessDeliveries(repo, event);
   }
+  if (isEvent(event, "workspace.storage_level_raised")) return storageDeliveries(repo, event);
   const planned = await intents(repo, event);
   if (!planned) return [];
   const actorUserId = event.actor && (event.actor.kind === "member" || event.actor.kind === "client") ? event.actor.id : null;

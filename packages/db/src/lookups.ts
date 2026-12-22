@@ -4,19 +4,16 @@
  * returns the smallest result and always includes `workspaceId`, so that the
  * caller continues inside `scoped()` or `systemScope()`.
  */
-import { isDerivedPreviewKey } from "@repo/shared";
 import { and, asc, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { rawDatabase, type Database } from "./handle.js";
+import { sumBilledStorage } from "./repository/storage-usage.js";
 import {
   invitations,
   notificationPreferences,
   scripts,
   uploadSessions,
   shareLinks,
-  projectFiles as projectFilesTable,
-  versions as versionsTable,
   workspaceMembers,
-  workspaceResources,
   workspaces,
 } from "./schema/tables.js";
 
@@ -159,47 +156,16 @@ export async function findScriptWorkspace(
 }
 
 /**
- * Exempt: the platform billing console shows storage used per workspace, and
+ * Exempt: the platform billing console lists storage used per workspace, and
  * platform code may not read tenant content (D17). Returns totals only, of one
- * workspace or all. Versions, project files and workspace resources are billed; derived
- * preview files are counted apart.
+ * workspace or all; a workspace that stores nothing has no row. The same sum as
+ * `storageUsage()` of a scope, which everything that has a workspace uses.
  */
 export async function sumBilledStorageByWorkspace(
   db: Database,
   workspaceId?: string,
 ): Promise<{ workspaceId: string; billedBytes: number; previewBytes: number }[]> {
-  const raw = rawDatabase(db);
-  const [versions, resources, files] = await Promise.all([
-    raw
-      .select({
-        workspaceId: versionsTable.workspaceId,
-        sizeBytes: versionsTable.sizeBytes,
-        sourceKey: versionsTable.originalKey,
-      })
-      .from(versionsTable)
-      .where(workspaceId ? eq(versionsTable.workspaceId, workspaceId) : undefined),
-    raw
-      .select({ workspaceId: workspaceResources.workspaceId, sizeBytes: workspaceResources.sizeBytes })
-      .from(workspaceResources)
-      .where(workspaceId ? eq(workspaceResources.workspaceId, workspaceId) : undefined),
-    raw
-      .select({ workspaceId: projectFilesTable.workspaceId, sizeBytes: projectFilesTable.sizeBytes })
-      .from(projectFilesTable)
-      .where(workspaceId ? eq(projectFilesTable.workspaceId, workspaceId) : undefined),
-  ]);
-
-  const totals = new Map<string, { billedBytes: number; previewBytes: number }>();
-  const add = (id: string, size: number | null, preview: boolean) => {
-    const total = totals.get(id) ?? { billedBytes: 0, previewBytes: 0 };
-    total[preview ? "previewBytes" : "billedBytes"] += Number(size ?? 0);
-    totals.set(id, total);
-  };
-  for (const v of versions) {
-    add(v.workspaceId, v.sizeBytes, Boolean(v.sourceKey && isDerivedPreviewKey(v.sourceKey)));
-  }
-  for (const r of resources) add(r.workspaceId, r.sizeBytes, false);
-  for (const f of files) add(f.workspaceId, f.sizeBytes, false);
-  return Array.from(totals, ([id, total]) => ({ workspaceId: id, ...total }));
+  return sumBilledStorage(rawDatabase(db), workspaceId);
 }
 
 /** Exempt: the janitor walks every workspace's abandoned upload sessions, then works inside each one. */

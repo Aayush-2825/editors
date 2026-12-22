@@ -10,7 +10,6 @@ import {
   projectMemberAssignments,
   projects,
   tasks,
-  uploadReservations,
   users,
   deliverables,
   versions,
@@ -19,11 +18,11 @@ import {
   workspaceMembers,
   createRepository,
   type Database,
-  sumOrZero,
 } from "@repo/db";
 import {
   businessHoursBetween,
   DEFAULT_INACTIVITY_BUSINESS_HOURS,
+  storageHardStopBytes,
   toCsvString,
 } from "@repo/shared";
 import type { FastifyRequest } from "fastify";
@@ -55,6 +54,8 @@ export function createWorkloadRoutes(
     userId: string,
     /** `view_team_workload`: everyone's numbers, not only the caller's. */
     seesEveryone: boolean,
+    /** `view_billing`: storage totals are the owner's only (B7-PLAN §3). */
+    seesStorage: boolean,
     myProjectsOnly: boolean,
   ) {
     const repo = repository.scoped({ workspaceId });
@@ -288,30 +289,14 @@ export function createWorkloadRoutes(
         updatedAt: t.updatedAt.toISOString(),
       }));
 
-    const [billedRow] = await repo
-      .select({
-        total: sumOrZero(versions.sizeBytes),
-      })
-      .from(versions)
-      .where(eq(versions.workspaceId, workspaceId));
-
-    const [reservedRow] = await repo
-      .select({
-        total: sumOrZero(uploadReservations.reservedBytes),
-      })
-      .from(uploadReservations)
-      .where(
-        and(
-          eq(uploadReservations.workspaceId, workspaceId),
-          eq(uploadReservations.status, "reserved"),
-        ),
-      );
-
-    const usedBytes = Number(billedRow?.total ?? 0) + Number(reservedRow?.total ?? 0);
-    const quotaBytes = ws?.planConfig.storageQuotaBytes ?? 500_000_000_000;
-    const burstBytes = Math.floor(
-      quotaBytes * (1 + (ws?.planConfig.burstPercent ?? 10) / 100),
-    );
+    const storage =
+      seesStorage && ws
+        ? {
+            usedBytes: (await repo.storageUsage()).billedBytes,
+            quotaBytes: ws.planConfig.storageQuotaBytes,
+            burstBytes: storageHardStopBytes(ws.planConfig),
+          }
+        : undefined;
 
     return {
       summary,
@@ -321,11 +306,7 @@ export function createWorkloadRoutes(
         count,
       })),
       clipsNeedingRevision,
-      storage: {
-        usedBytes,
-        quotaBytes,
-        burstBytes,
-      },
+      ...(storage ? { storage } : {}),
     };
   }
 
@@ -358,7 +339,8 @@ export function createWorkloadRoutes(
         // Without it, only one's own projects.
         if (!request.query.myProjectsOnly) authz.assert(policy, ref, "view_team_workload");
 
-        return computeWorkloadData(ref.id, userId, seesEveryone, request.query.myProjectsOnly);
+        const seesStorage = authorize(policy, ref, "view_billing").allow;
+        return computeWorkloadData(ref.id, userId, seesEveryone, seesStorage, request.query.myProjectsOnly);
       },
     );
 
@@ -375,7 +357,7 @@ export function createWorkloadRoutes(
         const { authz, ref, policy, userId, seesEveryone } = await caller(request);
         authz.assert(policy, ref, "view_team_workload");
 
-        const data = await computeWorkloadData(ref.id, userId, seesEveryone, request.query.myProjectsOnly);
+        const data = await computeWorkloadData(ref.id, userId, seesEveryone, false, request.query.myProjectsOnly);
 
         const csv = toCsvString(
           [
