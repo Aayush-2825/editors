@@ -1,0 +1,86 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { cn } from "@/lib/cn";
+
+const TARGET = "[data-row-target]";
+
+export interface RowListProps {
+  "aria-label": string;
+  children: React.ReactNode;
+  className?: string;
+}
+
+/**
+ * Rows with a hairline between them, none above the first or below the last.
+ * Every row stays in the tab order; Up, Down, Home and End also move between them.
+ */
+export function RowList({ children, className, ...rest }: RowListProps) {
+  const onKeyDown = (event: React.KeyboardEvent<HTMLUListElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const targets = [...event.currentTarget.querySelectorAll<HTMLElement>(TARGET)];
+    // Minus one inside a trailing control, which keeps its own keys.
+    const from = targets.indexOf(event.target as HTMLElement);
+    if (from < 0) return;
+    const to = { ArrowDown: from + 1, ArrowUp: from - 1, Home: 0, End: targets.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    targets[to]?.focus();
+  };
+  return (
+    <ul aria-label={rest["aria-label"]} onKeyDown={onKeyDown} className={cn("divide-y divide-subtle", className)}>
+      {children}
+    </ul>
+  );
+}
+
+export type RowProps = {
+  title: React.ReactNode;
+  /** Secondary text at the right of the title. */
+  meta?: React.ReactNode;
+  /** A 16px icon or a small picture. */
+  leading?: React.ReactNode;
+  /** At most one control, always visible: usually a menu. */
+  trailing?: React.ReactNode;
+  /** The row that is open or chosen. */
+  current?: boolean;
+} & ({ href: string; onSelect?: never } | { onSelect: () => void; href?: never });
+
+/** One line, 36 or 44px by density and never below 44px on touch, with hover from edge to edge. */
+export function Row({ title, meta, leading, trailing, current = false, href, onSelect }: RowProps) {
+  const target = {
+    "data-row-target": "",
+    "aria-current": current || undefined,
+    className:
+      "flex min-h-row-flat min-w-0 flex-1 items-center gap-3 px-2 text-left text-body-sm -outline-offset-2 pointer-coarse:min-h-11",
+  };
+  const content = (
+    <>
+      {leading ? <span className="shrink-0 text-fg-secondary [&>svg]:size-4">{leading}</span> : null}
+      <span className={cn("min-w-0 flex-1 truncate", current ? "text-fg-strong" : "text-fg-primary")}>{title}</span>
+      {meta ? <span className="shrink-0 text-fg-secondary">{meta}</span> : null}
+    </>
+  );
+  return (
+    <li
+      className={cn(
+        "relative flex items-center",
+        current
+          ? "bg-selected before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-fg-strong"
+          : "hover:bg-raised",
+      )}
+    >
+      {href === undefined ? (
+        <button type="button" onClick={onSelect} {...target}>
+          {content}
+        </button>
+      ) : (
+        <Link href={href} {...target}>
+          {content}
+        </Link>
+      )}
+      {trailing}
+    </li>
+  );
+}
