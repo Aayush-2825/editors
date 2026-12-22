@@ -10,7 +10,8 @@ export interface InlineTextProps {
   /**
    * Called with trimmed text that is new and not empty. While the promise is open
    * the new text stays and cannot be edited; afterwards `value` shows again, so a
-   * refusal, which the caller explains, puts the old text back.
+   * refusal puts the old text back. A rejection ends here without a word: the caller
+   * says what went wrong, with a toast, before it rejects or instead of it.
    */
   onCommit: (value: string) => void | Promise<unknown>;
   maxLength?: number;
@@ -34,6 +35,8 @@ export function InlineText({ label, value, onCommit, maxLength, className }: Inl
     setSaving(true);
     try {
       await onCommit(next);
+    } catch {
+      // Explained by the caller; see `onCommit`.
     } finally {
       setDraft(null);
       setSaving(false);

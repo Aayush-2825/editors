@@ -17,6 +17,7 @@
   --bg-raised: #18181c;
   --bg-selected: #26262c;
   --border-subtle: #1f1f24;
+  --border-frame: #33333b;
   --border-control: #6b6b75;
   --overlay-scrim: rgb(0 0 0 / 0.6);
 
@@ -196,6 +197,7 @@
   --color-raised: var(--bg-raised);
   --color-selected: var(--bg-selected);
   --color-subtle: var(--border-subtle);
+  --color-frame: var(--border-frame);
   --color-control: var(--border-control);
   --color-scrim: var(--overlay-scrim);
 

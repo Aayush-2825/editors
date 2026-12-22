@@ -32,6 +32,7 @@ All values below are the **dark theme**. Components use semantic names only, nev
 | `--bg-raised` | `#18181C` | controls, hover of a row |
 | `--bg-selected` | `#26262C` | selected tab, segment, list row |
 | `--border-subtle` | `#1F1F24` | decorative separators only |
+| `--border-frame` | `#33333B` | the resting edge of a flat picture (about 1.6:1 on canvas), so that an empty or dark one still has an outline; nothing else |
 | `--border-control` | `#6B6B75` | input, button-outline and chip boundaries (at least 3:1 on surface and raised) |
 | `--overlay-scrim` | `rgba(0,0,0,0.6)` | dialog backdrop |
 
@@ -290,7 +291,7 @@ The reference is the calm of a professional review tool: the work is the only th
 3. A container inside a container.
 4. Pills for buttons, tabs, filters or navigation.
 5. An icon in a circle or a tinted square. A decorative icon beside a title.
-6. A fill to show a status in a list. A dot and a word do it.
+6. A fill to show a status in a list. An icon (or a dot) and a word do it.
 7. More than one hairline between two things, or a hairline where space is enough.
 
 ### 12.2 Instead
@@ -311,7 +312,7 @@ The reference is the calm of a professional review tool: the work is the only th
 
 ### 12.4 Pictures
 
-Video previews are the only large, colourful things on a page: radius 0, on `--bg-surface`, inside a 1px `--border-subtle` hairline that becomes `--border-control` on hover, so that an empty or dark picture still has an edge. Version and duration stand inside the picture, 8px from its edge, on `--overlay-scrim` with radius 2. A grid is pictures with 16px of space and two or three lines under them, aligned to the picture's left edge. What an item says about itself (status, editor, client) is separate pieces, not one string with dots; its actions open from one icon button at the right of the title. Selection is a 2px `--fg-strong` edge around the whole picture **and** a check, with `aria-selected`; the focus ring is a 2px outline around the whole item, 4px clear of it, so the two never look alike.
+Video previews are the only large, colourful things on a page: radius 0, on `--bg-surface`, inside a 1px `--border-frame` hairline that becomes `--border-control` on hover, so that an empty or dark picture still has an edge. Version and duration stand inside the picture, 8px from its edge, on `--overlay-scrim` with radius 2. A grid is pictures with 16px of space and two or three lines under them, aligned to the picture's left edge: the title 13px, the rest 12px `--fg-muted`. What an item says about itself (status, editor, client) is separate pieces, not one string with dots; its actions open from one icon button at the right of the title. Selection is a 2px `--fg-strong` edge around the whole picture **and** a check, with `aria-selected`; the focus ring is a 2px outline around the whole item, 4px clear of it, so the two never look alike.
 
 ### 12.5 Primitives (B1.3, built in P1-B, `apps/web/src/components/ui/`)
 
@@ -345,6 +346,6 @@ These rules outrank 12.1 to 12.6:
 - Text is never below 12px; contrast 4.5:1, control edges 3:1; the focus ring is always visible.
 - A touch target is 44px, even when the icon is 16px.
 - "Client can see" is always in words. The client-facing composer keeps its `--status-info` border: that line is a warning, not decoration.
-- Status is a dot **and** a word.
+- Status is an icon (or a dot) **and** a word.
 - An action used daily is visible, not hidden in a menu or behind hover alone.
 - Portal and guest screens keep 15px text and more space. They are flat too.

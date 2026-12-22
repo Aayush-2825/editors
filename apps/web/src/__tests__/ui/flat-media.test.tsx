@@ -1,7 +1,7 @@
 import * as React from "react";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { InlineLabel, MediaGrid, MediaItem, MenuItem, ThumbnailFrame, ViewToggle, type ViewMode } from "@/components/ui";
+import { InlineLabel, InlineSelect, MediaGrid, MediaItem, MenuItem, ThumbnailFrame, ViewToggle, type ViewMode } from "@/components/ui";
 import { renderWithTooltips } from "../render";
 
 beforeAll(() => {
@@ -99,6 +99,26 @@ describe("MediaGrid and MediaItem", () => {
     expect(meta.children).toHaveLength(2);
     expect(meta.textContent).not.toContain("·");
     expect(screen.getByRole("link", { name: /^Teaser/ }).textContent).not.toContain("In review");
+  });
+
+  it("starts the first piece where the title does, and keeps the whole gap between the others", () => {
+    const pick = (label: string) => (
+      <InlineSelect label={label} value="a" onChange={vi.fn()} options={[{ value: "a", label: "A" }]} />
+    );
+    renderWithTooltips(
+      <MediaGrid aria-label="Edited">
+        <MediaItem picture={null} title="Teaser" href="/a" meta={[pick("Status"), pick("Editor")]} />
+      </MediaGrid>,
+    );
+    const [first, second] = [...document.querySelector("[data-media-meta]")!.children];
+    expect(first!.className).toContain("-ml-1");
+    expect(second!.className).not.toContain("-ml-1");
+  });
+
+  it("steps the lines under the title down in size and colour", () => {
+    renderWithTooltips(grid());
+    const line = screen.getByText("Fifteen seconds for the launch");
+    expect(classes(line)).toEqual(expect.arrayContaining(["text-caption", "text-fg-muted"]));
   });
 
   it("keeps the focus ring clear of the text, all of it", () => {
@@ -228,7 +248,7 @@ describe("ThumbnailFrame, flat", () => {
     expect(classes(root)).toContain("bg-surface");
     expect(classes(root)).not.toContain("bg-media-stage");
     expect(classes(root.querySelector("[data-frame-edge]")!)).toEqual(
-      expect.arrayContaining(["absolute", "inset-0", "border", "border-subtle", "group-hover/media:border-control"]),
+      expect.arrayContaining(["absolute", "inset-0", "border", "border-frame", "group-hover/media:border-control"]),
     );
     expect(root.outerHTML).not.toMatch(/\b(shadow|ring)-|\brounded-(?!control)/);
   });
@@ -278,6 +298,13 @@ describe("ViewToggle", () => {
     renderWithTooltips(<Host />);
     expect(button("List").className).toContain("after:h-0.5");
     expect(button("Grid").className).not.toContain("after:h-0.5");
+  });
+
+  it("does not get darker under the pointer when it is on", () => {
+    renderWithTooltips(<ViewToggle value="grid" onChange={vi.fn()} />);
+    const on = classes(screen.getByRole("button", { name: "Grid" }));
+    expect(on).toContain("hover:bg-selected");
+    expect(on).not.toContain("hover:bg-raised");
   });
 
   it("says nothing when the active one is pressed again", () => {

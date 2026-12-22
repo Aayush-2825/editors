@@ -120,7 +120,7 @@ export function ThumbnailFrame({
         <span
           data-frame-edge=""
           className={cn(
-            "pointer-events-none absolute inset-0 border border-subtle group-hover/media:border-control",
+            "pointer-events-none absolute inset-0 border border-frame group-hover/media:border-control",
             "group-aria-selected/media:border-2 group-aria-selected/media:border-fg-strong",
           )}
         />

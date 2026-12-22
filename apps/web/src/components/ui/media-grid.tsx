@@ -138,7 +138,7 @@ export function MediaItem({
       <span className="flex min-w-0 flex-col pt-2">
         <span className="truncate text-body-sm font-semibold text-fg-primary">{title}</span>
         {lines.map((line, index) => (
-          <span key={index} className="truncate text-body-sm text-fg-secondary">
+          <span key={index} className="truncate text-caption text-fg-muted">
             {line}
           </span>
         ))}
@@ -198,10 +198,13 @@ export function MediaItem({
           )}
         >
           {meta.map((piece, index) => (
-            // A control's own padding is taken back, so that its text starts where the title does.
+            // The first control's own padding is taken back, so that its text starts where the title does.
             <div
               key={index}
-              className="flex min-h-control-flat max-w-full min-w-0 items-center has-[button]:-ml-1 has-[select]:-ml-1"
+              className={cn(
+                "flex min-h-control-flat max-w-full min-w-0 items-center",
+                index === 0 && "has-[button]:-ml-1 has-[select]:-ml-1",
+              )}
             >
               {piece}
             </div>

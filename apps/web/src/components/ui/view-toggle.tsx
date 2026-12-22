@@ -33,7 +33,7 @@ export function ViewToggle({ value, onChange }: ViewToggleProps) {
             }}
             className={
               active
-                ? "bg-selected text-fg-strong after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-fg-strong"
+                ? "bg-selected text-fg-strong hover:bg-selected after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-fg-strong"
                 : undefined
             }
           />

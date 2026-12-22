@@ -254,6 +254,21 @@ describe("InlineText", () => {
     expect(field().readOnly).toBe(false);
   });
 
+  it("puts the old text back when the save is rejected, and lets no error escape", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    renderWithTooltips(<InlineText label="Name" value="Reels" onCommit={() => Promise.reject(new Error("no"))} />);
+    type("Shorts");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    process.off("unhandledRejection", unhandled);
+    expect(field().value).toBe("Reels");
+    expect(field().readOnly).toBe(false);
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
   it("follows a value that changes from outside", () => {
     const { rerender } = renderWithTooltips(<InlineText label="Name" value="Reels" onCommit={vi.fn()} />);
     rerender(<InlineText label="Name" value="Shorts" onCommit={vi.fn()} />);
