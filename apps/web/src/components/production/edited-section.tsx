@@ -36,6 +36,7 @@ import { disabledCopy, errorCopy } from "@/lib/reason-copy";
 import { planDrop, readPicked, type Dropped } from "@/lib/folder-drop";
 import { locked, offers } from "@/lib/perm";
 import { pickFiles } from "@/lib/pick-files";
+import { saveFiles } from "@/lib/save-files";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { useFileDrop } from "@/lib/use-file-drop";
 import type { ProjectPanel } from "./project-page";
@@ -46,19 +47,6 @@ type Video = EditedVideo & { id: string };
 type Open = { action: "rename" | "group" | "versions" | "archive" | "delete"; video: Video } | { action: "new-group" };
 
 const videosOf = (page: { items: EditedVideo[] }): Video[] => page.items.map((item) => ({ ...item, id: item.deliverableId }));
-
-/** Starts them one after another, because a browser drops downloads that start together. */
-function saveAll(files: readonly { downloadUrl: string; fileName: string }[]) {
-  files.forEach((file, index) =>
-    setTimeout(() => {
-      const link = document.createElement("a");
-      Object.assign(link, { href: file.downloadUrl, download: file.fileName, target: "_blank", rel: "noopener noreferrer" });
-      document.body.append(link);
-      link.click();
-      link.remove();
-    }, index * 180),
-  );
-}
 
 export interface EditedSectionProps {
   projectId: string;
@@ -131,7 +119,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
   const downloadAll = async () => {
     try {
       const { files } = await api.getFolderDownloadUrls(projectId, group ? { folderName: group } : undefined);
-      if (files.length > 0) saveAll(files);
+      saveFiles(files.map(({ downloadUrl, fileName }) => ({ url: downloadUrl, fileName })));
       push({
         message: files.length === 0 ? "There is nothing to download here." : `Starting ${files.length === 1 ? "1 download" : `${files.length} downloads`}.`,
         tone: files.length === 0 ? "attention" : "success",

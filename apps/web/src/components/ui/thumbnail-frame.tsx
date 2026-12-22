@@ -87,6 +87,8 @@ export function ThumbnailFrame({
           src={src}
           alt=""
           loading="lazy"
+          // The item around it is what one drags; a dragged picture would arrive as a file from disk.
+          draggable={false}
           onError={() => setErroredSrc(src ?? null)}
           className="size-full object-contain"
         />

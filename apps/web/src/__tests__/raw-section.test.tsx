@@ -1,0 +1,337 @@
+/** Raw videos and assets of a project (FOLDERS-V2-AND-HIERARCHY-PLAN §8, §11, §13). */
+import * as React from "react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { NuqsTestingAdapter } from "nuqs/adapters/testing";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { RawSection } from "@/components/production/raw-section";
+import { UploadTray } from "@/components/uploads/upload-tray";
+import { UploadsProvider } from "@/components/uploads/uploads-provider";
+import { ApiClientError, type Perm } from "@/lib/api-client";
+import { file as diskFile, fromDisk } from "./disk";
+import { renderWithTooltips } from "./render";
+
+const mocks = vi.hoisted(() => ({
+  api: {
+    listRaw: vi.fn(),
+    listRawAssignees: vi.fn(),
+    createRawFolder: vi.fn(),
+    renameRaw: vi.fn(),
+    deleteRaw: vi.fn(),
+    moveRawFolder: vi.fn(),
+    moveRawFiles: vi.fn(),
+    assignRaw: vi.fn(),
+    getRawFileUrl: vi.fn(),
+  },
+  uploadFile: vi.fn(),
+  pickFiles: vi.fn(),
+  saveFiles: vi.fn(),
+  toast: vi.fn(),
+}));
+vi.mock("@/lib/api-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api-client")>();
+  return { ...actual, api: { ...actual.api, ...mocks.api } };
+});
+vi.mock("@/lib/video-upload", () => ({ uploadFile: mocks.uploadFile }));
+vi.mock("@/lib/pick-files", () => ({ pickFiles: mocks.pickFiles }));
+vi.mock("@/lib/save-files", () => ({ saveFiles: mocks.saveFiles }));
+vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ push: mocks.toast }) }));
+
+const ALL = ["view", "create_folder", "upload", "update", "delete", "download", "assign_raw"];
+const asha = { memberId: "m-asha", name: "Asha", role: "editor" };
+const ben = { memberId: "m-ben", name: "Ben", role: "editor" };
+const own = (extra: object = {}) => ({ owners: [], othersCount: 0, ownersFrom: null, rowVersion: 3, _perm: { actions: ALL }, ...extra });
+const folder = (id: string, name: string, extra: object = {}) => ({ id, name, counts: { folders: 1, files: 20 }, ...own(extra) });
+const clip = (id: string, name: string, extra: object = {}) => ({
+  id,
+  name,
+  kind: "raw",
+  mimeType: "video/mp4",
+  sizeBytes: 5 * 1024 * 1024,
+  createdAt: "2026-12-01T00:00:00Z",
+  isTaskFile: false,
+  media: { status: "none", posterUrl: null, durationMs: null },
+  ...own(extra),
+});
+const page = (extra = {}) => ({ path: [], folders: [], files: [], nextCursor: null, ...extra });
+
+const MANAGER: Perm = { actions: ["view", "upload", "create_folder", "assign_raw"] };
+const EDITOR: Perm = { actions: ["view", "upload", "create_folder"] };
+const TASK_ONLY: Perm = { actions: ["view"] };
+
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  Object.assign(Element.prototype, { hasPointerCapture: () => false, scrollIntoView: () => {} });
+});
+afterEach(cleanup);
+
+const day1 = folder("day1", "Day 1", { owners: [asha] });
+const files = [
+  clip("f1", "A001.mov", { media: { status: "ready", posterUrl: "http://s/poster.jpg", durationMs: 61_000 }, owners: [ben] }),
+  clip("f2", "IMG_1.HEIC"),
+];
+beforeEach(() => {
+  vi.resetAllMocks();
+  mocks.api.listRaw.mockImplementation((_project: string, { folderId }: { folderId?: string }) =>
+    Promise.resolve(
+      folderId === "day1"
+        ? page({ path: [{ id: "day1", name: "Day 1" }], folders: [folder("drone", "Drone", { owners: [ben] })] })
+        : page({ folders: [day1, folder("day2", "Day 2")], files }),
+    ),
+  );
+  mocks.api.listRawAssignees.mockResolvedValue({ assignees: [asha, ben] });
+  mocks.uploadFile.mockResolvedValue({ kind: "project_file" });
+});
+
+const view = (perm: Perm = MANAGER, search = "", limited = false) => {
+  const onUrlUpdate = vi.fn();
+  renderWithTooltips(
+    <NuqsTestingAdapter searchParams={search} onUrlUpdate={onUrlUpdate} hasMemory>
+      <UploadsProvider>
+        <RawSection projectId="p1" perm={perm} limited={limited} />
+        <UploadTray />
+      </UploadsProvider>
+    </NuqsTestingAdapter>,
+  );
+  return onUrlUpdate;
+};
+const section = () => screen.findByRole("region", { name: "Raw videos and assets" });
+const lastQuery = () => mocks.api.listRaw.mock.lastCall![1];
+async function choose(title: string, action: string) {
+  fireEvent.keyDown(await screen.findByRole("button", { name: `Actions for ${title}` }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: action }));
+}
+
+describe("what is shown", () => {
+  it("draws the poster of a clip and names what has none", async () => {
+    mocks.api.listRaw.mockResolvedValue(
+      page({
+        folders: [day1],
+        files: [
+          ...files,
+          clip("f3", "B001.mov", { media: { status: "processing", posterUrl: null, durationMs: null } }),
+          clip("f4", "C001.mov", { media: { status: "failed", posterUrl: null, durationMs: null } }),
+          clip("f5", "DSC_1.ARW", { media: { status: "unsupported", posterUrl: null, durationMs: null } }),
+          clip("f6", "Brief.pdf"),
+        ],
+      }),
+    );
+    view();
+    const grid = await screen.findByRole("grid", { name: "Raw files" });
+    expect(grid.querySelector("img")!.getAttribute("src")).toBe("http://s/poster.jpg");
+    for (const label of ["1 folder, 20 files", "HEIC", "Making a preview", "No preview", "ARW", "PDF"]) {
+      expect(within(grid).getByText(label)).toBeTruthy();
+    }
+  });
+
+  it("opens a folder, keeps it in the address and moves the focus to where one is", async () => {
+    const onUrlUpdate = view();
+    fireEvent.click(await screen.findByRole("button", { name: /^Day 1/ }));
+    const trail = await screen.findByRole("navigation", { name: "Raw folder" });
+    expect(await within(trail).findByText("Day 1")).toBeTruthy();
+    expect(onUrlUpdate.mock.lastCall![0]).toMatchObject({ queryString: "?folder=day1", options: { history: "push" } });
+    expect(document.activeElement).toBe(trail.parentElement);
+    fireEvent.click(within(trail).getByRole("button", { name: "Raw" }));
+    expect(await screen.findByRole("button", { name: /^Day 2/ })).toBeTruthy();
+  });
+
+  it("offers a way out of a folder that is gone", async () => {
+    mocks.api.listRaw.mockImplementation((_project, { folderId }) =>
+      folderId ? Promise.reject(new ApiClientError(404, "NOT_FOUND", "x")) : Promise.resolve(page({ files })),
+    );
+    view(MANAGER, "?folder=old");
+    fireEvent.click(await screen.findByRole("button", { name: "Back to all raw files" }));
+    expect(await screen.findByText("A001.mov")).toBeTruthy();
+  });
+
+  it("plays a file, and shows its type where a browser cannot", async () => {
+    mocks.api.getRawFileUrl.mockImplementation((_project, id) =>
+      id === "f1"
+        ? Promise.resolve({ url: "http://s/v.mp4", mimeType: "video/mp4" })
+        : Promise.reject(new ApiClientError(404, "MEDIA_UNAVAILABLE", "server words")),
+    );
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: /^A001/ }));
+    expect((await screen.findByLabelText("A001.mov", { selector: "video" })).getAttribute("src")).toBe("http://s/v.mp4");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^IMG_1/ }));
+    expect(await screen.findByText("There is no preview of this file.")).toBeTruthy();
+  });
+});
+
+describe("whose", () => {
+  it("lets a manager filter by person, in the address", async () => {
+    const onUrlUpdate = view();
+    const owner = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Owner" });
+    await waitFor(() => expect([...owner.options].map((option) => option.text)).toContain("Asha"));
+    expect(lastQuery()).not.toHaveProperty("owner");
+    fireEvent.change(owner, { target: { value: "m-asha" } });
+    await waitFor(() => expect(lastQuery()).toMatchObject({ owner: "m-asha" }));
+    expect(onUrlUpdate.mock.lastCall![0].queryString).toBe("?owner=m-asha");
+  });
+
+  it("starts an editor with what is assigned to them, and lets them see the rest", async () => {
+    view(EDITOR);
+    const owner = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Owner" });
+    await screen.findByText("A001.mov");
+    expect(owner.value).toBe("me");
+    expect(lastQuery()).toMatchObject({ owner: "me" });
+    expect(mocks.api.listRawAssignees).not.toHaveBeenCalled();
+    fireEvent.change(owner, { target: { value: "all" } });
+    await waitFor(() => expect(lastQuery()).not.toHaveProperty("owner"));
+  });
+
+  it("starts an editor with nothing assigned with everything", async () => {
+    mocks.api.listRaw.mockImplementation((_project, { owner }) => Promise.resolve(owner === "me" ? page() : page({ files })));
+    view(EDITOR);
+    expect(await screen.findByText("A001.mov")).toBeTruthy();
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Owner" }).value).toBe("all");
+  });
+
+  it("gives someone with only a task no filter, no upload and no name but their own", async () => {
+    mocks.api.listRaw.mockResolvedValue(
+      page({ files: [clip("f1", "A001.mov", { owners: [asha], othersCount: 2, _perm: { actions: ["view", "download"] } })] }),
+    );
+    view(TASK_ONLY, "?owner=m-ben", true);
+    expect(await screen.findByRole("img", { name: "Asha, Editor; 2 others" })).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Owner" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    for (const [, query] of mocks.api.listRaw.mock.calls) expect(query).not.toHaveProperty("owner");
+    fireEvent.drop(await section(), { dataTransfer: fromDisk({ Shoot: {} }) });
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ message: "You cannot add files to this project." })));
+    expect(mocks.api.createRawFolder).not.toHaveBeenCalled();
+  });
+
+  it("changes the owners of one item, and says where inherited ones come from", async () => {
+    mocks.api.listRaw.mockResolvedValue(page({ files: [clip("f1", "A001.mov", { owners: [asha], ownersFrom: { id: "day1", name: "Day 1" } })] }));
+    mocks.api.assignRaw.mockResolvedValue({});
+    view();
+    await choose("A001.mov", "Owners…");
+    expect(await screen.findByText("Now Asha, from Day 1. Whoever you choose here takes their place.")).toBeTruthy();
+    const box = await screen.findByRole("checkbox", { name: /Asha/ });
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Ben/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mocks.api.assignRaw).toHaveBeenCalledWith("p1", { targets: [{ kind: "file", id: "f1" }], add: ["m-ben"], remove: [] }),
+    );
+  });
+
+  it("changes several at once: a box is mixed when only some are that person's", async () => {
+    mocks.api.assignRaw.mockResolvedValue({});
+    view();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select Day 1" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select A001.mov" }));
+    expect(screen.getByRole("status").textContent).toBe("2 selected");
+    fireEvent.click(screen.getByRole("button", { name: "Owners…" }));
+    const box = await screen.findByRole("checkbox", { name: /Asha/ });
+    expect(box.getAttribute("aria-checked")).toBe("mixed");
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Ben/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Ben/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mocks.api.assignRaw).toHaveBeenCalledWith("p1", {
+        targets: [
+          { kind: "folder", id: "day1" },
+          { kind: "file", id: "f1" },
+        ],
+        add: ["m-asha"],
+        remove: ["m-ben"],
+      }),
+    );
+  });
+});
+
+describe("folders and files", () => {
+  it("makes, renames and deletes with the version it was shown", async () => {
+    for (const call of ["createRawFolder", "renameRaw", "deleteRaw"] as const) mocks.api[call].mockResolvedValue({});
+    view(MANAGER, "?folder=day1");
+    await choose("Raw", "New folder…");
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Night" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create folder" }));
+    await waitFor(() => expect(mocks.api.createRawFolder).toHaveBeenCalledWith("p1", { parentId: "day1", name: "Night" }, expect.any(String)));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await choose("Drone", "Rename");
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Air" } });
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await waitFor(() => expect(mocks.api.renameRaw).toHaveBeenCalledWith("p1", { kind: "folder", id: "drone" }, { name: "Air", expectedRowVersion: 3 }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await choose("Drone", "Delete");
+    expect(screen.getByText("What is in it is deleted too: 1 folder, 20 files.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(mocks.api.deleteRaw).toHaveBeenCalledWith("p1", { kind: "folder", id: "drone" }, 3));
+  });
+
+  it("moves by the picker, which leaves the folder itself out and says who can open it then", async () => {
+    mocks.api.moveRawFolder.mockResolvedValue({});
+    view();
+    await choose("Day 2", "Move to…");
+    const tree = await screen.findByRole("tree", { name: "Folders" });
+    fireEvent.click(await within(tree).findByText("Day 1"));
+    expect(within(tree).queryByText("Day 2")).toBeNull();
+    expect(screen.getByText("Asha has this folder and can open what you move here.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Move here" }));
+    await waitFor(() => expect(mocks.api.moveRawFolder).toHaveBeenCalledWith("p1", "day2", { parentId: "day1", expectedRowVersion: 3 }));
+  });
+
+  it("drags what is selected into a folder together", async () => {
+    mocks.api.moveRawFiles.mockResolvedValue({});
+    view(MANAGER, "?raw=list");
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select A001.mov" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select IMG_1.HEIC" }));
+    const row = (name: string) => screen.getByText(name).closest("li")!;
+    const dataTransfer = { types: [] };
+    fireEvent.dragStart(row("A001.mov"), { dataTransfer });
+    fireEvent.dragOver(row("Day 1"), { dataTransfer });
+    fireEvent.drop(row("Day 1"), { dataTransfer });
+    await waitFor(() =>
+      expect(mocks.api.moveRawFiles).toHaveBeenCalledWith(
+        "p1",
+        [
+          { id: "f1", expectedRowVersion: 3 },
+          { id: "f2", expectedRowVersion: 3 },
+        ],
+        "day1",
+      ),
+    );
+    expect(mocks.uploadFile).not.toHaveBeenCalled();
+  });
+
+  it("shows a read-only workspace why nothing can be added", async () => {
+    view({ actions: ["view"], denied: { create_folder: "read_only" } });
+    expect((await screen.findByRole("button", { name: "Upload" })).getAttribute("aria-disabled")).toBe("true");
+  });
+});
+
+it("takes a folder of three levels into the open folder, and retries the file that failed", async () => {
+  mocks.api.createRawFolder.mockImplementation((_project, { name }) => Promise.resolve({ folder: { id: `new-${name}`, name } }));
+  mocks.uploadFile.mockImplementation(({ file }: { file: File }) =>
+    file.name === "x.mov" && mocks.uploadFile.mock.calls.filter(([options]) => options.file.name === "x.mov").length === 1
+      ? Promise.reject(new ApiClientError(503, "STORAGE_UNAVAILABLE", "x"))
+      : Promise.resolve({ kind: "project_file" }),
+  );
+  view(MANAGER, "?folder=day1");
+  await screen.findByText("Drone");
+  fireEvent.drop(await section(), {
+    dataTransfer: fromDisk({ drone: { "Take 1": { Best: { "x.mov": diskFile("x.mov") } }, "y.wav": diskFile("y.wav") } }),
+  });
+  const targets = () => mocks.uploadFile.mock.calls.map(([{ file, target }]) => [file.name, target.rawFolderId, target.projectFileKind]);
+  await waitFor(() => expect(targets()).toHaveLength(2));
+  // The folder that is there is used, whatever its capitals.
+  expect(mocks.api.createRawFolder.mock.calls.map(([, input]) => input)).toEqual([
+    { parentId: "drone", name: "Take 1" },
+    { parentId: "new-Take 1", name: "Best" },
+  ]);
+  expect(targets()).toEqual(expect.arrayContaining([["x.mov", "new-Best", "raw"], ["y.wav", "drone", "music"]]));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry failed" }));
+  await waitFor(() => expect(screen.getByText("2 uploaded")).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "Show files" }));
+  expect(screen.getByText("Raw / Day 1 / drone / Take 1 / Best")).toBeTruthy();
+});

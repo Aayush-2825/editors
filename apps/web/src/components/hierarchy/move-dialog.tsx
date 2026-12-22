@@ -2,10 +2,10 @@
 
 import * as React from "react";
 import type { HierarchyCrumb } from "@repo/shared";
-import { Button, Dialog, DialogContent, Tree, type TreeNode } from "@/components/ui";
+import type { TreeNode } from "@/components/ui";
 import type { HierarchyContainerRow, HierarchyNodesResponse, HierarchyProjectRow } from "@/lib/api-client";
 import { fitsAt } from "@/lib/hierarchy";
-import { errorCopy } from "@/lib/reason-copy";
+import { MoveTreeDialog } from "./move-tree-dialog";
 import { placeOfKey, useLevels } from "./use-levels";
 
 export interface MoveDialogProps {
@@ -23,11 +23,7 @@ const keyOf = (crumb: HierarchyCrumb) => `${crumb.nodeType}:${crumb.id}`;
 export function MoveDialog({ node, path, onMove, onClose }: MoveDialogProps) {
   const [client] = path;
   const rootKey = keyOf(client!);
-  const here = keyOf(path.at(-1)!);
   const [open, setOpen] = React.useState<ReadonlySet<string>>(() => new Set(path.map(keyOf)));
-  const [target, setTarget] = React.useState(here);
-  const [moving, setMoving] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
   const levels = useLevels([...open].map(placeOfKey));
 
   const folders = (level: HierarchyNodesResponse | undefined, depth: number): TreeNode[] | undefined =>
@@ -43,66 +39,17 @@ export function MoveDialog({ node, path, onMove, onClose }: MoveDialogProps) {
           children: deeper ? (open.has(key) ? folders(levels.get(key), depth + 1) : undefined) : [],
         };
       });
-  const nodes: TreeNode[] = [
-    { id: rootKey, label: client!.name, hasChildren: true, children: folders(levels.get(rootKey), 1) },
-  ];
-
-  const move = async () => {
-    setMoving(true);
-    setError(null);
-    try {
-      await onMove(target === rootKey ? null : target.slice("container:".length));
-      onClose();
-    } catch (failure) {
-      setError(errorCopy(failure));
-      setMoving(false);
-    }
-  };
 
   return (
-    <Dialog open onOpenChange={(next) => (next ? undefined : onClose())}>
-      <DialogContent
-        flat
-        title={`Move ${node.name}`}
-        description="Choose a folder of the same client."
-        footer={
-          <>
-            <Button flat variant="ghost" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button
-              flat
-              variant="primary"
-              loading={moving}
-              disabledReason={target === here ? "It is already here." : undefined}
-              onClick={() => void move()}
-            >
-              Move here
-            </Button>
-          </>
-        }
-      >
-        <Tree
-          aria-label="Folders"
-          nodes={nodes}
-          expandedIds={open}
-          onToggle={(id, expanded) =>
-            setOpen((current) => {
-              const next = new Set(current);
-              if (expanded) next.add(id);
-              else next.delete(id);
-              return next;
-            })
-          }
-          selectedId={target}
-          onSelect={(chosen) => setTarget(chosen.id)}
-        />
-        {error === null ? null : (
-          <p role="alert" className="pt-3 text-body-sm text-status-urgent-fg">
-            {error}
-          </p>
-        )}
-      </DialogContent>
-    </Dialog>
+    <MoveTreeDialog
+      title={`Move ${node.name}`}
+      description="Choose a folder of the same client."
+      nodes={[{ id: rootKey, label: client!.name, hasChildren: true, children: folders(levels.get(rootKey), 1) }]}
+      open={open}
+      onOpenChange={setOpen}
+      here={keyOf(path.at(-1)!)}
+      onMove={(target) => onMove(target === rootKey ? null : target.slice("container:".length))}
+      onClose={onClose}
+    />
   );
 }

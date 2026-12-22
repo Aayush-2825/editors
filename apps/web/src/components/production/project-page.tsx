@@ -18,6 +18,7 @@ import { disabledCopy, errorCopy } from "@/lib/reason-copy";
 import { ArchivedVideosPanel } from "./archived-videos-panel";
 import { EditedSection } from "./edited-section";
 import { NewVideoDialog } from "./new-video-dialog";
+import { RawSection } from "./raw-section";
 
 export type ProjectPanel = { name: "members" | "shares" | "archived"; group?: string };
 
@@ -141,6 +142,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
           {sections.includes("edited") ? (
             <EditedSection projectId={projectId} perm={perm} canShare={canManageShares} onOpenPanel={setPanel} />
           ) : null}
+          {sections.includes("raw") ? <RawSection projectId={projectId} perm={perm} limited={path.length === 0} /> : null}
         </div>
       </div>
       {panel ? (

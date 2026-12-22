@@ -8,12 +8,14 @@ import { ActionMenu } from "./action-menu";
 import { Checkbox } from "./checkbox";
 
 const TARGET = "[data-media-target]";
-const Selectable = React.createContext(false);
+const Selectable = React.createContext({ selectable: false, selecting: false });
 
 export interface MediaGridProps {
   "aria-label": string;
   /** Items can be selected: it is a `grid` then, whose rows have `aria-selected`. */
   selectable?: boolean;
+  /** Something is selected, so every checkbox shows; before, only that of the item one points at. */
+  selecting?: boolean;
   children: React.ReactNode;
 }
 
@@ -52,7 +54,8 @@ function destination(key: string, from: number, targets: readonly HTMLElement[])
  * Pictures with 16px between them, in as many columns of at least 200px as fit.
  * Every item stays in the tab order; the arrows, Home and End also move between them.
  */
-export function MediaGrid({ selectable = false, children, ...rest }: MediaGridProps) {
+export function MediaGrid({ selectable = false, selecting = false, children, ...rest }: MediaGridProps) {
+  const mode = React.useMemo(() => ({ selectable, selecting }), [selectable, selecting]);
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const targets = [...event.currentTarget.querySelectorAll<HTMLElement>(TARGET)];
@@ -65,7 +68,7 @@ export function MediaGrid({ selectable = false, children, ...rest }: MediaGridPr
     targets[to]?.focus();
   };
   return (
-    <Selectable.Provider value={selectable}>
+    <Selectable.Provider value={mode}>
       <div
         role={selectable ? "grid" : "list"}
         aria-label={rest["aria-label"]}
@@ -118,7 +121,7 @@ export function MediaItem({
   selected,
   onSelectedChange,
 }: MediaItemProps) {
-  const selectable = React.useContext(Selectable);
+  const { selectable, selecting } = React.useContext(Selectable);
   const canSelect = selectable && onSelectedChange !== undefined;
   const cell = selectable ? "gridcell" : undefined;
   const target = {
@@ -167,7 +170,12 @@ export function MediaItem({
       {canSelect ? (
         <div
           role={cell}
-          className="relative z-10 col-span-2 col-start-1 row-start-1 m-2 self-start justify-self-end pointer-coarse:m-0"
+          className={cn(
+            "relative z-10 col-span-2 col-start-1 row-start-1 m-2 self-start justify-self-end pointer-coarse:m-0",
+            // Only out of sight, never out of reach: the keyboard finds it, and a finger always sees it.
+            !selecting &&
+              "pointer-fine:opacity-0 pointer-fine:group-focus-within/media:opacity-100 pointer-fine:group-hover/media:opacity-100",
+          )}
         >
           {/* A label, so that all of the 44px selects, not only the checkbox in it. */}
           <label className="flex items-center justify-center pointer-coarse:min-h-11 pointer-coarse:min-w-11">
