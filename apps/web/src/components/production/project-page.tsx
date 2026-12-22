@@ -79,6 +79,11 @@ export function ProjectPage({ projectId }: { projectId: string }) {
     }
     void queryClient.invalidateQueries({ queryKey: HIERARCHY_KEY });
   };
+  const onMembersChanged = () => {
+    void refetch();
+    // Who can be given raw items, and who still has them.
+    void queryClient.invalidateQueries({ queryKey: ["raw", projectId] });
+  };
 
   return (
     <div className="flex gap-6">
@@ -149,7 +154,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
       {panel ? (
         <PagePanel title={PANEL_TITLE[panel.name]} onClose={() => setPanel(null)}>
           {panel.name === "members" ? (
-            <ProjectMembersPanel projectId={projectId} perm={perm} onChanged={() => void refetch()} />
+            <ProjectMembersPanel projectId={projectId} perm={perm} onChanged={onMembersChanged} />
           ) : panel.name === "shares" ? (
             <ProjectSharesPanel key={panel.group ?? ""} projectId={projectId} forGroup={panel.group} />
           ) : (

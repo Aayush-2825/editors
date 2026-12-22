@@ -335,3 +335,18 @@ it("takes a folder of three levels into the open folder, and retries the file th
   fireEvent.click(screen.getByRole("button", { name: "Show files" }));
   expect(screen.getByText("Raw / Day 1 / drone / Take 1 / Best")).toBeTruthy();
 });
+
+it("shows the folders of a drop also when none of its files arrives", async () => {
+  mocks.uploadFile.mockRejectedValue(new Error("Network error"));
+  mocks.api.createRawFolder.mockImplementation((_project: string, { name }: { name: string }) => {
+    mocks.api.listRaw.mockResolvedValue(page({ folders: [folder("shoot", name)] }));
+    return Promise.resolve({ folder: folder("shoot", name) });
+  });
+  mocks.api.listRaw.mockResolvedValue(page());
+  view();
+  await screen.findByText("Nothing here yet. Drop files or folders here.");
+  fireEvent.drop(await section(), { dataTransfer: fromDisk({ Shoot: { "A001.mov": diskFile("A001.mov") } }) });
+
+  expect(await screen.findByText("0 uploaded, 1 failed")).toBeTruthy();
+  expect(await within(await section()).findByRole("button", { name: "Actions for Shoot" })).toBeTruthy();
+});

@@ -58,6 +58,7 @@ export const flatButtonVariants = cva(
         icon: "size-control-flat",
       },
     },
+    defaultVariants: { variant: "secondary", size: "md" },
   },
 );
 

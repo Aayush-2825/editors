@@ -26,6 +26,8 @@ const mocks = vi.hoisted(() => ({
     createProjectFolder: vi.fn(),
     deleteProjectFolder: vi.fn(),
     listProjectMembers: vi.fn(),
+    updateProjectMemberAssignment: vi.fn(),
+    listRaw: vi.fn(),
     listShareLinks: vi.fn(),
     listMembers: vi.fn(),
     updateVideoAsset: vi.fn(),
@@ -129,6 +131,7 @@ beforeEach(() => {
   });
   api.listProjectFolders.mockResolvedValue({ folders: [{ id: "g1", name: "Reels" }] });
   api.listProjectMembers.mockResolvedValue({ members: [], nextCursor: null });
+  api.listRaw.mockResolvedValue({ path: [], folders: [], files: [], nextCursor: null });
   api.listShareLinks.mockResolvedValue({ shareLinks: [], nextCursor: null, _perm: { actions: [] } });
   api.listMembers.mockResolvedValue({
     members: [
@@ -182,6 +185,22 @@ describe("the header", () => {
     view();
     fireEvent.change(await screen.findByRole("combobox", { name: "Project status" }), { target: { value: "on_hold" } });
     await waitFor(() => expect(mocks.api.updateProject).toHaveBeenCalledWith("p1", { status: "on_hold" }));
+  });
+
+  it("reads Raw and its owners again when someone joins the project", async () => {
+    mocks.api.listProjectMembers.mockResolvedValue({
+      members: [{ id: "m1", name: "Priya", role: "editor", email: null, isAssignedToProject: false, hasProjectAccess: false }],
+      nextCursor: null,
+    });
+    mocks.api.getProjectWorkspace.mockResolvedValue(header({ sections: ["edited", "raw"] }));
+    mocks.api.updateProjectMemberAssignment.mockResolvedValue({});
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: "Members" }));
+    const add = await screen.findByRole("button", { name: "Add Priya" });
+    await screen.findByText(/^Nothing here yet/);
+    mocks.api.listRaw.mockClear();
+    fireEvent.click(add);
+    await waitFor(() => expect(mocks.api.listRaw).toHaveBeenCalled());
   });
 
   it("opens Members and Shares beside the page, one at a time", async () => {

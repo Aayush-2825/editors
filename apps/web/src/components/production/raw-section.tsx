@@ -69,7 +69,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
   const { push } = useToast();
   const uploads = useUploadQueue();
   const { folder, owner, raw: mode, setUrl } = useRawPlace(projectId, perm, limited);
-  const { change, changeNow } = useRawChange(projectId);
+  const { change, changeNow, refresh } = useRawChange(projectId);
   const [open, setOpen] = React.useState<Open | null>(null);
   const place = `${folder ?? ""} ${owner ?? ""}`;
   const [selection, setSelection] = React.useState<{ place: string; keys: ReadonlySet<string> }>({ place, keys: new Set() });
@@ -142,6 +142,8 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
       }
       return;
     }
+    // They are there now, whether or not a file arrives.
+    if (plan.folders.length > 0) void made.then(refresh);
     const here = ["Raw", ...path.map((step) => step.name)];
     uploads?.add(
       plan.files.map(({ path: folderPath, file }) => ({

@@ -69,16 +69,17 @@ export async function assignEntries(projectId: string, entries: readonly RawEntr
 export function useRawChange(projectId: string) {
   const client = useQueryClient();
   const { push } = useToast();
+  const refresh = () => void client.invalidateQueries({ queryKey: ["raw", projectId] });
   const change = async (work: () => Promise<unknown>, done: string) => {
     try {
       await work();
       push({ message: done, tone: "success" });
     } finally {
-      void client.invalidateQueries({ queryKey: ["raw", projectId] });
+      refresh();
     }
   };
   /** For what has no dialog to show a refusal in. */
   const changeNow = (work: () => Promise<unknown>, done: string) =>
     change(work, done).catch((error: unknown) => push({ message: errorCopy(error), tone: "urgent" }));
-  return { change, changeNow };
+  return { change, changeNow, refresh };
 }
