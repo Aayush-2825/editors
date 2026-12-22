@@ -39,6 +39,26 @@ describe("flat forms", () => {
     expect(dialog.className).toContain("border-control");
   });
 
+  it("a dialog starts at its first field, or at itself, and never at Close", () => {
+    const { unmount } = renderWithTooltips(
+      <Dialog open>
+        <DialogContent flat title="New folder">
+          <Textarea aria-label="Notes" />
+        </DialogContent>
+      </Dialog>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole("textbox"));
+    unmount();
+    renderWithTooltips(
+      <Dialog open>
+        <DialogContent flat title="Delete it?">
+          Text
+        </DialogContent>
+      </Dialog>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole("dialog"));
+  });
+
   it("a select and a text area share the edge and the touch height of an input", () => {
     renderWithTooltips(
       <>
