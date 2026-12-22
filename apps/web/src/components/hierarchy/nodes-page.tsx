@@ -1,0 +1,126 @@
+"use client";
+
+import * as React from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ClapperboardIcon, FolderIcon } from "lucide-react";
+import { Button, EmptyState, LoadMore, PageHeader, SkeletonRows, useToast, ViewToggle } from "@/components/ui";
+import { api, type HierarchyNodesResponse, type HierarchyPlace } from "@/lib/api-client";
+import { crumbHref, dueText, HIERARCHY_KEY, insideOf, keyOfPlace, plural, PROJECT_STATUS } from "@/lib/hierarchy";
+import { ICON_STROKE } from "@/lib/icon-stroke";
+import { locked, offers } from "@/lib/perm";
+import { disabledCopy } from "@/lib/reason-copy";
+import { useCursorList } from "@/lib/use-cursor-list";
+import { LoadFailure } from "./not-available";
+import { NameDialog } from "./name-dialog";
+import { NewProjectDialog } from "./new-project-dialog";
+import { NodeCollection, type NodeItem } from "./node-collection";
+import { usePlace, useWorkspacePerm } from "./projects-shell";
+import { useLayoutMode } from "./use-layout-mode";
+import { containerOf, useNodeActions } from "./use-node-actions";
+
+const projectsOf = (page: HierarchyNodesResponse) => page.projects;
+
+/** What is directly under a client, or in a folder: folders by name, then projects by their last change. */
+export function NodesPage({ place }: { place: HierarchyPlace }) {
+  const { push } = useToast();
+  const queryClient = useQueryClient();
+  const perm = useWorkspacePerm();
+  const { mode, setMode, carry } = useLayoutMode();
+  const [creating, setCreating] = React.useState<"project" | "folder" | null>(null);
+  const { menuFor, dialog } = useNodeActions();
+  const list = useCursorList({
+    queryKey: [...HIERARCHY_KEY, "nodes", keyOfPlace(place)],
+    fetchPage: (cursor: string | undefined, signal: AbortSignal) => api.listHierarchyNodes({ ...place, cursor }, signal),
+    itemsOf: projectsOf,
+  });
+  const { first } = list;
+  const path = first?.path;
+  usePlace(React.useMemo(() => (path ? { path } : undefined), [path]));
+
+  // One per folder that is being made, so that a retry after a lost answer makes no second one.
+  const [folderKey, setFolderKey] = React.useState("");
+  const openFolder = () => {
+    setFolderKey(crypto.randomUUID());
+    setCreating("folder");
+  };
+
+  if (list.error && !first) return <LoadFailure error={list.error} onRetry={() => void list.reload()} />;
+  if (list.loading || !first || !path) return <SkeletonRows />;
+
+  const [client] = path;
+  const canCreate = offers(perm, "manage_projects");
+  const disabledReason = locked(perm, "manage_projects") ? disabledCopy("manage_projects", "read_only") : undefined;
+  const items: NodeItem[] = [
+    ...first.containers.map((folder) => ({
+      key: folder.id,
+      title: folder.name,
+      href: carry(crumbHref(folder)),
+      icon: <FolderIcon strokeWidth={ICON_STROKE} />,
+      inside: insideOf(folder.counts),
+      menu: menuFor(folder, path),
+    })),
+    ...list.items.map((project) => ({
+      key: project.id,
+      title: project.name,
+      href: crumbHref(project),
+      icon: <ClapperboardIcon strokeWidth={ICON_STROKE} />,
+      inside: plural(project.counts.videos, "video"),
+      status: PROJECT_STATUS[project.status],
+      due: dueText(project.dueAt),
+      menu: menuFor(project, path),
+    })),
+  ];
+  const newFolder = (
+    <Button flat onClick={openFolder} disabledReason={disabledReason}>
+      New folder
+    </Button>
+  );
+
+  return (
+    <div className="flex flex-col gap-6 pt-4">
+      <PageHeader
+        flat
+        title={path.at(-1)!.name}
+        primaryAction={canCreate ? { label: "New project", onClick: () => setCreating("project"), disabledReason } : undefined}
+        secondaryActions={canCreate && items.length > 0 ? [{ label: "New folder", onClick: openFolder, disabledReason }] : []}
+      />
+      {items.length === 0 ? (
+        <EmptyState
+          flat
+          icon={<FolderIcon strokeWidth={ICON_STROKE} />}
+          message="Nothing here yet."
+          action={canCreate ? newFolder : undefined}
+        />
+      ) : (
+        <div className="flex flex-col gap-3">
+          <div className="flex justify-end">
+            <ViewToggle value={mode} onChange={setMode} />
+          </div>
+          <NodeCollection label={`In ${path.at(-1)!.name}`} mode={mode} items={items} />
+          {list.hasMore ? <LoadMore flat loading={list.loadingMore} onClick={list.loadMore} /> : null}
+        </div>
+      )}
+      {creating === "folder" ? (
+        <NameDialog
+          title="New folder"
+          label="Folder name"
+          submitLabel="Create folder"
+          maxLength={140}
+          onClose={() => setCreating(null)}
+          onSubmit={async (name) => {
+            await api.createContainer({ ...place, name }, folderKey);
+            push({ message: "Folder created.", tone: "success" });
+            void queryClient.invalidateQueries({ queryKey: HIERARCHY_KEY });
+          }}
+        />
+      ) : null}
+      {creating === "project" ? (
+        <NewProjectDialog
+          place={{ client: { id: client!.id, name: client!.name }, containerId: containerOf(path) }}
+          onClose={() => setCreating(null)}
+        />
+      ) : null}
+      {dialog}
+    </div>
+  );
+}

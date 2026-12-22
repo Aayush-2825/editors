@@ -20,7 +20,6 @@
   "src/components/design-board/design-board-client.tsx": 16,
   "src/components/design/design-preview.tsx": 3,
   "src/components/home/workspace-home-client.tsx": 11,
-  "src/components/projects/access-requests-panel.tsx": 1,
   "src/components/projects/projects-directory-client.tsx": 3,
   "src/components/projects/request-access-state.tsx": 1,
   "src/components/review/comment-thread.tsx": 2,

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -14,7 +14,12 @@ const appDir = path.resolve(import.meta.dirname, "../../app");
 
 function routeFile(href: string): string {
   const clean = href.split(/[?#]/)[0] ?? href;
-  return path.join(appDir, clean === "/" ? "" : clean, "page.tsx");
+  const file = path.join(clean === "/" ? "" : clean, "page.tsx");
+  // A folder in brackets, such as `(tree)`, is not part of the address.
+  const page = readdirSync(appDir, { recursive: true, encoding: "utf8" }).find(
+    (name) => path.join("/", name.replace(/(^|[\\/])\([^)]+\)(?=[\\/])/g, "")) === path.join("/", file),
+  );
+  return path.join(appDir, page ?? file);
 }
 
 const PLACEHOLDER = /coming soon|soon|todo|tbd|lorem/i;

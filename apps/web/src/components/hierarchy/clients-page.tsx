@@ -1,0 +1,174 @@
+"use client";
+
+import * as React from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { BriefcaseIcon } from "lucide-react";
+import { parseAsStringLiteral, useQueryStates } from "nuqs";
+import { NO_CLIENT_ROOT } from "@repo/shared";
+import { AccessRequestsPanel } from "@/components/projects/access-requests-panel";
+import {
+  Button,
+  EmptyState,
+  Input,
+  LoadMore,
+  PageHeader,
+  SkeletonRows,
+  UnderlineTabs,
+  UnderlineTabsContent,
+  UnderlineTabsList,
+  UnderlineTabsTrigger,
+  ViewToggle,
+} from "@/components/ui";
+import { api, type HierarchyClientRow } from "@/lib/api-client";
+import { crumbHref, HIERARCHY_KEY, plural } from "@/lib/hierarchy";
+import { ICON_STROKE } from "@/lib/icon-stroke";
+import { locked, offers } from "@/lib/perm";
+import { disabledCopy } from "@/lib/reason-copy";
+import { useCursorList } from "@/lib/use-cursor-list";
+import { MyProjects } from "./my-projects";
+import { NewClientDialog } from "./new-client-dialog";
+import { NewProjectDialog } from "./new-project-dialog";
+import { NodeCollection, type NodeItem } from "./node-collection";
+import { LoadFailure } from "./not-available";
+import { usePlace, useWorkspacePerm } from "./projects-shell";
+import { useLayoutMode } from "./use-layout-mode";
+
+const clientsOf = (page: { clients: HierarchyClientRow[] }) => page.clients;
+/** `new=1` is the "+ New" of the rail. */
+const URL_STATE = { view: parseAsStringLiteral(["mine"]), new: parseAsStringLiteral(["1"]) };
+const MINE = { title: "My projects" };
+const ALL = { title: "Clients" };
+
+/**
+ * `/projects`: the clients, and My projects beside them. Someone with nothing in the tree
+ * who cannot fill it either, such as a person who works on single tasks, gets My projects
+ * alone, with no word of clients or folders.
+ */
+export function ClientsPage() {
+  const queryClient = useQueryClient();
+  const perm = useWorkspacePerm();
+  const [url, setUrl] = useQueryStates(URL_STATE);
+  const { mode, setMode, carry } = useLayoutMode();
+  const [search, setSearch] = React.useState("");
+  const [newClient, setNewClient] = React.useState(false);
+  const words = React.useDeferredValue(search.trim());
+  const list = useCursorList({
+    queryKey: [...HIERARCHY_KEY, "clients", words],
+    fetchPage: (cursor: string | undefined, signal: AbortSignal) =>
+      api.listHierarchyClients({ cursor, search: words || undefined }, signal),
+    itemsOf: clientsOf,
+  });
+  const { first } = list;
+
+  const canCreateProject = offers(perm, "manage_projects");
+  const canCreateClient = offers(perm, "manage_team");
+  const hasTree =
+    canCreateProject || words !== "" || list.items.length > 0 || Boolean(first?.unassigned);
+  const known = first !== undefined || list.error !== null;
+  const mine = known && !list.error && !hasTree;
+  usePlace(!known ? undefined : mine || url.view === "mine" ? MINE : ALL);
+
+  if (!known) return <SkeletonRows className="pt-4" />;
+  if (mine) {
+    return (
+      <div className="flex flex-col gap-6 pt-4">
+        <PageHeader flat title="My projects" />
+        <MyProjects />
+      </div>
+    );
+  }
+
+  const readOnly = (action: string) => (locked(perm, action) ? disabledCopy(action, "read_only") : undefined);
+  const items: NodeItem[] = [
+    ...list.items.map(({ id, name, counts }) => ({ id, name, counts })),
+    // It has no name to search for.
+    ...(first?.unassigned && words === "" ? [{ id: NO_CLIENT_ROOT, name: "No client", counts: first.unassigned.counts }] : []),
+  ].map(({ id, name, counts }) => ({
+    key: id,
+    title: name,
+    href: carry(crumbHref({ nodeType: "client", id })),
+    icon: <BriefcaseIcon strokeWidth={ICON_STROKE} />,
+    inside: counts.projects === 0 ? "No projects" : plural(counts.projects, "project"),
+  }));
+
+  return (
+    <div className="flex flex-col gap-6 pt-4">
+      <PageHeader
+        flat
+        title="Projects"
+        primaryAction={
+          canCreateClient && (items.length > 0 || words !== "")
+            ? { label: "New client", onClick: () => setNewClient(true), disabledReason: readOnly("manage_team") }
+            : undefined
+        }
+      />
+      {canCreateProject ? (
+        <AccessRequestsPanel
+          onApproved={() => {
+            void queryClient.invalidateQueries({ queryKey: HIERARCHY_KEY });
+            void queryClient.invalidateQueries({ queryKey: ["projects"] });
+          }}
+        />
+      ) : null}
+      <UnderlineTabs
+        value={url.view ?? "clients"}
+        onValueChange={(view) => void setUrl({ view: view === "mine" ? "mine" : null })}
+        className="flex flex-col gap-3"
+      >
+        <UnderlineTabsList aria-label="Projects">
+          <UnderlineTabsTrigger value="clients">Clients</UnderlineTabsTrigger>
+          <UnderlineTabsTrigger value="mine">My projects</UnderlineTabsTrigger>
+        </UnderlineTabsList>
+        <UnderlineTabsContent value="clients" className="flex flex-col gap-3">
+          {list.error && !first ? (
+            <LoadFailure error={list.error} onRetry={() => void list.reload()} />
+          ) : items.length === 0 && words === "" ? (
+            <EmptyState
+              flat
+              icon={<BriefcaseIcon strokeWidth={ICON_STROKE} />}
+              message="No clients yet."
+              action={
+                canCreateClient ? (
+                  <Button flat variant="primary" onClick={() => setNewClient(true)} disabledReason={readOnly("manage_team")}>
+                    New client
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-3">
+                <div className="w-full sm:w-64">
+                  <Input
+                    flat
+                    type="search"
+                    aria-label="Search clients"
+                    placeholder="Search clients"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                </div>
+                <ViewToggle value={mode} onChange={setMode} />
+              </div>
+              {items.length === 0 ? (
+                <p className="py-4 text-body-sm text-fg-secondary">
+                  {list.loading ? "Searching…" : "No clients match."}
+                </p>
+              ) : (
+                <NodeCollection label="Clients" mode={mode} items={items} />
+              )}
+              {list.hasMore ? <LoadMore flat loading={list.loadingMore} onClick={list.loadMore} /> : null}
+            </>
+          )}
+        </UnderlineTabsContent>
+        <UnderlineTabsContent value="mine">
+          <MyProjects />
+        </UnderlineTabsContent>
+      </UnderlineTabs>
+      {newClient ? <NewClientDialog onClose={() => setNewClient(false)} /> : null}
+      {url.new === "1" && perm?.actions.includes("manage_projects") ? (
+        <NewProjectDialog onClose={() => void setUrl({ new: null })} />
+      ) : null}
+    </div>
+  );
+}

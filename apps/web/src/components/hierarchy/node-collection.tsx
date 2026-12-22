@@ -1,0 +1,72 @@
+"use client";
+
+import * as React from "react";
+import {
+  ActionMenu,
+  MediaGrid,
+  MediaItem,
+  PlaceholderFrame,
+  Row,
+  RowList,
+  StatusLabel,
+  type StatusName,
+  type ViewMode,
+} from "@/components/ui";
+
+export interface NodeItem {
+  key: string;
+  title: string;
+  href: string;
+  icon: React.ReactNode;
+  /** What it holds, in words. */
+  inside: string;
+  status?: { label: string; status: StatusName };
+  due?: string | null;
+  /** `MenuItem`s, or nothing for someone who can do nothing with it. */
+  menu?: React.ReactNode;
+}
+
+/** Clients, folders or projects as rows or as frames. */
+export function NodeCollection({ label, mode, items }: { label: string; mode: ViewMode; items: readonly NodeItem[] }) {
+  if (mode === "grid") {
+    return (
+      <MediaGrid aria-label={label}>
+        {items.map(({ key, title, href, icon, inside, status, due, menu }) => (
+          <MediaItem
+            key={key}
+            title={title}
+            href={href}
+            lines={due ? [due] : []}
+            picture={<PlaceholderFrame icon={icon} label={inside} />}
+            menu={menu}
+            meta={status ? [<StatusLabel key="status" {...status} />] : []}
+          />
+        ))}
+      </MediaGrid>
+    );
+  }
+  return (
+    <RowList aria-label={label}>
+      {items.map(({ key, title, href, icon, inside, status, due, menu }) => (
+        <Row
+          key={key}
+          title={title}
+          href={href}
+          leading={icon}
+          meta={
+            <span className="flex items-center gap-4">
+              {status ? (
+                <>
+                  <StatusLabel {...status} className="md:w-24" />
+                  <span className="w-28 max-md:hidden">{due}</span>
+                </>
+              ) : null}
+              <span className={status ? "w-36 truncate text-right max-md:hidden" : "w-36 truncate text-right"}>{inside}</span>
+            </span>
+          }
+          trailing={menu ? <ActionMenu title={title}>{menu}</ActionMenu> : undefined}
+        />
+      ))}
+    </RowList>
+  );
+}

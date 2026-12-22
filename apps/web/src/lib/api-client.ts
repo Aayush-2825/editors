@@ -56,6 +56,9 @@ import type {
   ReviewStatus,
   ProjectAccessRequestView,
   FolderCounts,
+  HierarchyCrumb,
+  ProjectSection,
+  ProjectTab,
 } from "@repo/shared";
 import { announceSessionBoundary, onSessionBoundary } from "./session-boundary";
 import { getApiBaseUrl } from "./auth-client";
@@ -340,6 +343,61 @@ export interface BillingInvoiceRow {
   status: string;
   dueAt: string;
   paidAt: string | null;
+}
+
+/** Tree A (FOLDERS-V2-AND-HIERARCHY-PLAN §5): a client, or the "No client" root. */
+export interface HierarchyClientRow {
+  id: string;
+  name: string;
+  counts: { projects: number };
+  _perm: Perm;
+}
+
+export interface HierarchyContainerRow {
+  nodeType: "container";
+  id: string;
+  name: string;
+  counts: { containers: number; projects: number };
+  rowVersion: number;
+  _perm: Perm;
+}
+
+export interface HierarchyProjectRow {
+  nodeType: "production";
+  id: string;
+  name: string;
+  status: ProjectStatus;
+  dueAt: string | null;
+  counts: { videos: number };
+  _perm: Perm;
+}
+
+/** Where in the tree: a client id or `none`, or a container. */
+export type HierarchyPlace = { clientId: string; parentId?: never } | { parentId: string; clientId?: never };
+
+export interface HierarchyNodesResponse {
+  path: HierarchyCrumb[];
+  containers: HierarchyContainerRow[];
+  projects: HierarchyProjectRow[];
+  nextCursor: string | null;
+}
+
+/** The header of a project. Someone here only through a task gets no `path` and no people. */
+export interface ProjectWorkspaceResponse {
+  project: {
+    id: string;
+    name: string;
+    status: ProjectStatus;
+    dueAt: string | null;
+    client: { id: string; name: string } | null;
+    _perm: Perm;
+  };
+  path: HierarchyCrumb[];
+  people: { name: string; role: string }[];
+  peopleCount: number;
+  tabs: ProjectTab[];
+  sections: ProjectSection[];
+  canManageShares: boolean;
 }
 
 export interface PageParams {
@@ -982,6 +1040,45 @@ export const api = {
       `/api/v1/workspace/audit-logs?limit=${limit}&offset=${offset}`,
       { workspaceSlug: slug },
     ),
+
+  // Tree A: clients, folders and projects
+  listHierarchyClients: (query: PageParams & { search?: string } = {}, signal?: AbortSignal) =>
+    apiRequest<{
+      clients: HierarchyClientRow[];
+      unassigned: { counts: { projects: number } } | null;
+      nextCursor: string | null;
+    }>(`/api/v1/workspace/hierarchy/clients${queryString(query)}`, { signal }),
+  listHierarchyNodes: (query: PageParams & HierarchyPlace, signal?: AbortSignal) =>
+    apiRequest<HierarchyNodesResponse>(`/api/v1/workspace/hierarchy/nodes${queryString(query)}`, { signal }),
+  createContainer: (input: { clientId?: string; parentId?: string | null; name: string }, idempotencyKey: string) =>
+    apiRequest<{ container: { id: string; name: string } }>("/api/v1/workspace/hierarchy/containers", {
+      method: "POST",
+      body: JSON.stringify(input),
+      headers: { "Idempotency-Key": idempotencyKey },
+    }),
+  renameContainer: (containerId: string, input: { name: string; expectedRowVersion: number }) =>
+    apiRequest<unknown>(`/api/v1/workspace/hierarchy/containers/${encodeURIComponent(containerId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+  moveContainer: (containerId: string, input: { parentId: string | null; expectedRowVersion: number }) =>
+    apiRequest<unknown>(`/api/v1/workspace/hierarchy/containers/${encodeURIComponent(containerId)}/move`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  deleteContainer: (containerId: string, expectedRowVersion: number) =>
+    apiRequest<{ deleted: boolean }>(
+      `/api/v1/workspace/hierarchy/containers/${encodeURIComponent(containerId)}${queryString({ expectedRowVersion })}`,
+      { method: "DELETE" },
+    ),
+  /** `expectedContainerId` is where the person last saw it. */
+  placeProject: (projectId: string, input: { containerId: string | null; expectedContainerId: string | null }) =>
+    apiRequest<unknown>(`/api/v1/workspace/projects/${encodeURIComponent(projectId)}/placement`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  getProjectWorkspace: (projectId: string, signal?: AbortSignal) =>
+    apiRequest<ProjectWorkspaceResponse>(`/api/v1/workspace/projects/${encodeURIComponent(projectId)}/workspace`, { signal }),
 
   // Phase 2: Projects, Workflow Statuses & Flat Tasks
   listProjects: (slug?: string | null, page: PageParams = {}, signal?: AbortSignal) =>

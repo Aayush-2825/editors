@@ -2,12 +2,9 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { EllipsisIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { ICON_STROKE } from "@/lib/icon-stroke";
+import { ActionMenu } from "./action-menu";
 import { Checkbox } from "./checkbox";
-import { IconButton } from "./icon-button";
-import { Menu, MenuContent, MenuTrigger } from "./menu";
 
 const TARGET = "[data-media-target]";
 const Selectable = React.createContext(false);
@@ -179,12 +176,7 @@ export function MediaItem({
       ) : null}
       {menu ? (
         <div role={cell} className="col-start-2 row-start-2 self-start pt-1 pl-2">
-          <Menu>
-            <MenuTrigger asChild>
-              <IconButton label={`Actions for ${title}`} icon={<EllipsisIcon strokeWidth={ICON_STROKE} />} />
-            </MenuTrigger>
-            <MenuContent align="end">{menu}</MenuContent>
-          </Menu>
+          <ActionMenu title={title}>{menu}</ActionMenu>
         </div>
       ) : null}
       {meta.length > 0 ? (

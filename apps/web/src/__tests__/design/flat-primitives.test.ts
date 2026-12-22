@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
  * and ui/flat-media.
  */
 const FLAT_FILES = [
+  "action-menu",
   "breadcrumbs",
   "drawer",
   "hairline",

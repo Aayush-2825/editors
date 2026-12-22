@@ -1,4 +1,5 @@
 export * from "./action-button";
+export * from "./action-menu";
 export * from "./avatar";
 export * from "./breadcrumbs";
 export * from "./button";
