@@ -1,6 +1,7 @@
 /**
  * `loadPolicyContext` (ARCHITECTURE §5.4): everything `authorize` reads, for a
- * whole page of resources, in at most five queries (six with the actor's own).
+ * whole page of resources, in at most five queries (six with the actor's own),
+ * and one more when containers of the hierarchy are asked about.
  * Parent rows are reached with scoped subqueries, so no query waits for ids
  * from another and the number of queries never depends on the number of rows.
  */
@@ -40,6 +41,7 @@ import type {
 } from "../policy-context.js";
 import { cachedGrants, loadActor, NO_GRANTS, type Grants } from "./actor.js";
 import { among, anyOf, unique } from "./conditions.js";
+import { placedProjectCondition } from "./scope.js";
 
 /** The resources a request or list page is about. */
 export interface PolicyRefs {
@@ -55,6 +57,8 @@ export interface PolicyRefs {
   readonly payoutRequestIds?: readonly string[];
   /** `workspace_members.id`. */
   readonly memberIds?: readonly string[];
+  /** `project_containers.id`. */
+  readonly containerIds?: readonly string[];
 }
 
 /**
@@ -119,6 +123,7 @@ function emptyContext(actor: Actor, workspaceId: string): PolicyContext {
     shareLinks: new Map(),
     payoutRequests: new Map(),
     members: new Map(),
+    containers: new Map(),
   };
 }
 
@@ -355,6 +360,13 @@ export async function loadPolicyContext(
         .where(requestFilter)
     : [];
 
+  // 6. Containers asked for, and whether each leads to work of the actor's.
+  const containerIds = unique(refs.containerIds);
+  const containerRows =
+    containerIds.length > 0
+      ? await repo.containers.facts(containerIds, placedProjectCondition({ actor: current, memberProjectIds: grants.memberProjectIds }))
+      : [];
+
   const now = Date.now();
   const linkFacts = new Map<string, ShareLinkFacts>();
 
@@ -495,5 +507,6 @@ export async function loadPolicyContext(
     shareLinks: linkFacts,
     payoutRequests: payoutFacts,
     members,
+    containers: new Map(containerRows.map((row) => [row.id, row])),
   };
 }

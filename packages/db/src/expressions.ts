@@ -70,6 +70,16 @@ export function hasClientVisibleVersion(): SQL {
     and ${versions.deletedAt} is null and ${versions.processingStatus} <> 'trashed')`;
 }
 
+/**
+ * The outer `projects` row holds something a client may open: a live deliverable
+ * with a client-visible version. Archived ones count until B6h decides that rule.
+ */
+export function projectHasClientVisibleWork(): SQL {
+  return sql`exists (select 1 from ${deliverables} where ${deliverables.workspaceId} = ${projects.workspaceId}
+    and ${deliverables.projectId} = ${projects.id} and ${deliverables.deletedAt} is null
+    and ${hasClientVisibleVersion()})`;
+}
+
 /** The project of the outer `deliverables` row has no client, or is this client's. */
 export function deliverableProjectOpenToClient(clientId: string): SQL {
   return sql`exists (select 1 from ${projects} where ${projects.workspaceId} = ${deliverables.workspaceId}

@@ -113,13 +113,13 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "billing_purchase_storage":
       return allowRoles(actor, OWNER);
     case "update":
-      if (target.ref.kind === "project") return allowRoles(actor, MANAGERS);
+      if (target.ref.kind === "project" || target.ref.kind === "project_container") return allowRoles(actor, MANAGERS);
       // Content edits of a task or deliverable; status changes are domain commands.
       // Role first: `state` reaches only someone who could otherwise act.
       if (actor.kind !== "member") return deny("role");
       return target.ref.kind === "deliverable" && target.deliverable?.isArchived ? deny("state") : ALLOW;
     case "delete":
-      if (target.ref.kind === "project") return allowRoles(actor, MANAGERS);
+      if (target.ref.kind === "project" || target.ref.kind === "project_container") return allowRoles(actor, MANAGERS);
       return deleteTask(actor, target);
     case "delete_version":
       return deleteVersion(actor, target);

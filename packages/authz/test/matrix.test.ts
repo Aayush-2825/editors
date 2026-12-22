@@ -21,6 +21,8 @@ import {
 } from "../src/testing/fixtures.js";
 import {
   COMMENT_RULES,
+  CONTAINER_CASES,
+  CONTAINER_RULES,
   DELIVERABLE_RULES,
   PROFILES,
   TASK_CATEGORIES,
@@ -29,6 +31,7 @@ import {
   TASK_RULES,
   VERSION_RULES,
   WORKSPACE_RULES,
+  expectedContainer,
   expectedMember,
   expectedProject,
   expectedTaskAssign,
@@ -65,6 +68,19 @@ const LINKS: VersionState["link"][] = (["review", "presentation"] as const).flat
     BOOLS.flatMap((canApprove) => BOOLS.map((canDownload) => ({ mode, canComment, canApprove, canDownload }))),
   ),
 );
+
+/** The container `pc-1` as one of the cases of the spec describes it. */
+const containerWorld =
+  (below: (typeof CONTAINER_CASES)[number], workspace: VersionState["workspace"]) =>
+  (actor: Actor) =>
+  (w: World): void => {
+    w.workspace.status = workspace;
+    Object.assign(w.containers[0]!, { clientId: below.ownClient ? "c-1" : "c-2", leadsToWork: below.leadsToWork });
+    if ("tasked" in below && actor.kind === "member" && w.memberProjectIds !== null) {
+      w.memberProjectIds = [];
+      w.tasks[0]!.assigneeId = actor.userId;
+    }
+  };
 
 const isMember = (p: Profile) => p === "owner" || p === "pm" || p === "editor" || p === "scriptwriter";
 
@@ -427,6 +443,34 @@ describe("generated permission matrix", () => {
           }
         }
     report(mismatches, checked, 500);
+  });
+
+  it("containers of the hierarchy: every profile, whatever lies below", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const below of CONTAINER_CASES)
+        for (const workspace of WORKSPACES) {
+          const actor = actorFor(profile);
+          for (const action of Object.keys(CONTAINER_RULES) as (keyof typeof CONTAINER_RULES)[]) {
+            checked++;
+            check(
+              mismatches,
+              actor,
+              containerWorld(below, workspace)(actor),
+              { kind: "project_container", id: "pc-1" },
+              action,
+              expectedContainer(profile, action, below, workspace),
+              () => `${below.label} ${workspace}`,
+            );
+          }
+        }
+    report(mismatches, checked, 360);
+  });
+
+  it("a client's own client is checked again, whatever the loader says", () => {
+    const edit = (w: World) => void Object.assign(w.containers[0]!, { clientId: "c-2", leadsToWork: true });
+    expect(authorize(ctxFor(client(), edit), { kind: "project_container", id: "pc-1" }, "view")).toMatchObject({ status: 404 });
   });
 
   it("the workspace: every profile", () => {
@@ -947,6 +991,20 @@ it("permission-matrix.md matches the rules", async () => {
       Object.keys(PROJECT_RULES) as (keyof typeof PROJECT_RULES)[],
       { kind: "project", id: "p-1" },
       () => () => {},
+    ),
+    ...(["active", "read_only"] as const).map((workspace) =>
+      stateTable(
+        `Container of the hierarchy${workspace === "read_only" ? ": read-only workspace" : ""} (FH §3)`,
+        "What lies below it decides who sees it. Creating one is `manage_projects` on the workspace.",
+        CONTAINER_CASES.flatMap((below) =>
+          (Object.keys(CONTAINER_RULES) as (keyof typeof CONTAINER_RULES)[]).map((action) => ({
+            label: `${below.label}: ${action}`,
+            ref: { kind: "project_container", id: "pc-1" } as const,
+            action,
+            edit: containerWorld(below, workspace),
+          })),
+        ),
+      ),
     ),
     ...(["update_member", "remove_member"] as const).map((action) =>
       stateTable(

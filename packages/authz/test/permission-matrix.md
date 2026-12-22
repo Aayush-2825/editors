@@ -224,6 +224,50 @@ Editors and scriptwriters are assigned to the project; the client holds a grant.
 | create_closed_task | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | assign | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 
+### Container of the hierarchy (FH §3)
+
+What lies below it decides who sees it. Creating one is `manage_projects` on the workspace.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| their project below: view | ✅ | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND |
+| their project below: update | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| their project below: delete | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| only a project of one of their tasks below: view | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| only a project of one of their tasks below: update | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| only a project of one of their tasks below: delete | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| only hidden projects below: view | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| only hidden projects below: update | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| only hidden projects below: delete | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| empty: view | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| empty: update | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| empty: delete | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| another client's: view | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| another client's: update | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| another client's: delete | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+
+### Container of the hierarchy: read-only workspace (FH §3)
+
+What lies below it decides who sees it. Creating one is `manage_projects` on the workspace.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| their project below: view | ✅ | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND |
+| their project below: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| their project below: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| only a project of one of their tasks below: view | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| only a project of one of their tasks below: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| only a project of one of their tasks below: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| only hidden projects below: view | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| only hidden projects below: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| only hidden projects below: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| empty: view | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| empty: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| empty: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| another client's: view | ✅ | ✅ | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| another client's: update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| another client's: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | not_member → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+
 ### update_member
 
 Owner: anyone. PM: editors, scriptwriters and clients.

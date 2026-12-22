@@ -533,6 +533,39 @@ export function expectedProject(
   return readOnly(action, workspace, who.includes(profile) ? true : "role");
 }
 
+/** Tree A (FOLDERS-V2-AND-HIERARCHY-PLAN §3). Creating one is `manage_projects` on the workspace. */
+export const CONTAINER_RULES = {
+  view: EVERYONE,
+  update: MANAGERS,
+  delete: MANAGERS,
+} as const satisfies Record<string, readonly Profile[]>;
+
+/**
+ * What lies below the container, for the actor. Only a project they are assigned
+ * to (staff) or one with work they can open (client) shows the way to it.
+ */
+export const CONTAINER_CASES = [
+  { label: "their project below", leadsToWork: true, ownClient: true },
+  { label: "only a project of one of their tasks below", leadsToWork: false, ownClient: true, tasked: true },
+  { label: "only hidden projects below", leadsToWork: false, ownClient: true },
+  { label: "empty", leadsToWork: false, ownClient: true },
+  { label: "another client's", leadsToWork: false, ownClient: false },
+] as const;
+
+export function expectedContainer(
+  profile: Profile,
+  action: keyof typeof CONTAINER_RULES,
+  below: { readonly leadsToWork: boolean; readonly ownClient: boolean },
+  workspace: VersionState["workspace"],
+): Expected {
+  if (profile === "guest") return "visibility";
+  if (!MANAGERS.includes(profile) && !below.leadsToWork) return "not_member";
+  if (profile === "client" && !below.ownClient) return "not_member";
+  if (workspace === "suspended") return "read_only";
+  const who: readonly Profile[] = CONTAINER_RULES[action];
+  return readOnly(action, workspace, who.includes(profile) ? true : "role");
+}
+
 const OWNER_ONLY: readonly Profile[] = ["owner"];
 
 export const WORKSPACE_RULES = {

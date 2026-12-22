@@ -8,8 +8,11 @@ import {
   and,
   deliverableProjectOpenToClient,
   deliverables,
+  eq,
   hasClientVisibleVersion,
   inArray,
+  projectHasClientVisibleWork,
+  projects,
   tasks,
 } from "@repo/db";
 import type { PolicyContext } from "../policy-context.js";
@@ -20,6 +23,27 @@ export function visibleProjectIds(ctx: PolicyContext): string[] | null {
   if (ctx.actor.kind !== "member") return [];
   if (ctx.memberProjectIds === null) return null;
   return [...new Set([...ctx.memberProjectIds, ...ctx.taskProjectIds])];
+}
+
+/**
+ * A `projects` condition: those that give the actor a place in Tree A (FH §3).
+ * `undefined` is every project (owners and PMs).
+ *
+ * For staff these are the projects they are assigned to, NOT `visibleProjectIds`:
+ * that one also holds the projects of their tasks, and a task shows no container.
+ * For a client: granted projects of their own client with work they can open.
+ */
+export function placedProjectCondition(ctx: Pick<PolicyContext, "actor" | "memberProjectIds">) {
+  const none = inArray(projects.id, []);
+  if (ctx.actor.kind === "member") {
+    return ctx.memberProjectIds === null ? undefined : (among(projects.id, [...ctx.memberProjectIds]) ?? none);
+  }
+  if (ctx.actor.kind !== "client") return none;
+  return and(
+    among(projects.id, [...(ctx.memberProjectIds ?? [])]) ?? none,
+    eq(projects.clientId, ctx.actor.clientId),
+    projectHasClientVisibleWork(),
+  )!;
 }
 
 /** A `tasks` condition; `undefined` is every task (owners and PMs). */

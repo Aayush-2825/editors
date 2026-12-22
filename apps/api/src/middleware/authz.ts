@@ -68,6 +68,7 @@ const REF_KEYS = {
   share_link: "shareLinkIds",
   payout_request: "payoutRequestIds",
   member: "memberIds",
+  project_container: "containerIds",
   workspace: null, // Every context carries the workspace.
 } as const satisfies Record<ResourceKind, keyof PolicyRefs | null>;
 

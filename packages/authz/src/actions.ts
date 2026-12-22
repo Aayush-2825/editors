@@ -102,6 +102,7 @@ export const RESOURCE_KINDS = [
   "share_link",
   "payout_request",
   "member",
+  "project_container",
   "workspace",
 ] as const;
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -167,6 +168,8 @@ export const RESOURCE_ACTIONS = {
   payout_request: ["view", "payout_settle", "payout_reject"],
   /** A workspace member (`id` is `workspace_members.id`). */
   member: ["update_member", "remove_member"],
+  /** A folder of Tree A. It grants nothing; creating one is `manage_projects`. */
+  project_container: ["view", "update", "delete"],
   /**
    * The workspace itself (`id` is the workspace id): what a role may do that no
    * single row decides. `view` is any member or client.
