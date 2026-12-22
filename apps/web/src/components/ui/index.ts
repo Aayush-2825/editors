@@ -32,6 +32,7 @@ export * from "./timecode";
 export * from "./toast";
 export * from "./toolbar";
 export * from "./tooltip";
+export * from "./tree";
 export * from "./underline-tabs";
 export * from "./version-chip";
 export * from "./version-stack";
