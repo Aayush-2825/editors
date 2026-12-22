@@ -6,7 +6,19 @@
 import { ilike, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { TEXT_SORT_KEY_LENGTH, type EditedStatus } from "@repo/shared";
 import type { NamedSortKey } from "./pagination.js";
-import { clients, deliverables, projectFiles, projects, reviewRequests, tasks, versions, workflowStatuses } from "./schema/tables.js";
+import {
+  clients,
+  deliverables,
+  emailDeliveries,
+  guestIdentities,
+  guestSessions,
+  projectFiles,
+  projects,
+  reviewRequests,
+  tasks,
+  versions,
+  workflowStatuses,
+} from "./schema/tables.js";
 
 /**
  * When a deliverable in the review queue is due: its open request's date, else
@@ -123,3 +135,24 @@ export function deliverableProjectOpenToClient(clientId: string): SQL {
     and ${projects.id} = ${deliverables.projectId}
     and (${projects.clientId} is null or ${projects.clientId} = ${clientId}))`;
 }
+
+/** The outer `email_deliveries` row is the last mail to its recipient about its share link. */
+export function isLatestLinkMail(): SQL {
+  return sql`not exists (select 1 from ${emailDeliveries} later where later.workspace_id = ${emailDeliveries.workspaceId}
+    and later.share_link_id = ${emailDeliveries.shareLinkId} and later.recipient = ${emailDeliveries.recipient}
+    and (later.created_at, later.id) > (${emailDeliveries.createdAt}, ${emailDeliveries.id}))`;
+}
+
+const sessionsOfGuest = sql`from ${guestSessions} where ${guestSessions.workspaceId} = ${guestIdentities.workspaceId}
+  and ${guestSessions.shareLinkId} = ${guestIdentities.shareLinkId} and ${guestSessions.guestIdentityId} = ${guestIdentities.id}`;
+
+/** The outer `guest_identities` row proved its address in one of its sessions. */
+export const guestVerified: SQL<boolean> = sql<boolean>`exists (select 1 ${sessionsOfGuest} and ${guestSessions.verifiedAt} is not null)`;
+
+/**
+ * The name staff read for the outer `guest_identities` row: the one given where the
+ * address was proved, else the last one given. The identity's own is the first ever
+ * typed, by anyone, and stands in only for guests from before sessions.
+ */
+export const latestGuestName: SQL<string> = sql<string>`coalesce((select ${guestSessions.displayName} ${sessionsOfGuest}
+  order by ${guestSessions.verifiedAt} is not null desc, ${guestSessions.createdAt} desc limit 1), ${guestIdentities.displayName})`;

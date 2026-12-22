@@ -216,6 +216,18 @@ const ALLOWED = (who: Who, url: string, recorded: string): string => {
   return `200 ${JSON.stringify({ ...body, members: body.members.map((row) => ({ ...row, email: undefined })) })}`;
 };
 
+/** The registry's fields, which B6-PLAN §5.4 adds to the links' own; all of those stay as they were. */
+const REGISTRY = ["label", "target", "status", "createdBy", "lastOpenedAt", "guestCount", "undeliveredCount"];
+const withoutAdditions = (url: string, answer: string): string => {
+  if (!url.startsWith("/share-links") || !answer.startsWith("200 ")) return answer;
+  const body = JSON.parse(answer.slice(4)) as { shareLinks: object[] };
+  const shareLinks = body.shareLinks.map((row) => {
+    expect(Object.keys(row)).toEqual(expect.arrayContaining(REGISTRY));
+    return Object.fromEntries(Object.entries(row).filter(([key]) => !REGISTRY.includes(key)));
+  });
+  return `200 ${JSON.stringify({ ...body, shareLinks })}`;
+};
+
 async function read(who: Who, url: string): Promise<string> {
   const response = await call(who, "GET", url);
   const key = `${who} ${url}`;
@@ -223,7 +235,7 @@ async function read(who: Who, url: string): Promise<string> {
   if (commit) golden.reads[key] = answer;
   else {
     expect(Object.hasOwn(golden.reads, key), `recorded: ${key}`).toBe(true);
-    expect(answer, key).toBe(ALLOWED(who, url, golden.reads[key]!));
+    expect(withoutAdditions(url, answer), key).toBe(ALLOWED(who, url, golden.reads[key]!));
   }
   return golden.reads[key]!;
 }

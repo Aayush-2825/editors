@@ -10,6 +10,7 @@ import {
   hasClientVisibleVersion,
   inArray,
   isNull,
+  lt,
   or,
   shareLinks as shareLinksTable,
   type ScopedRepository,
@@ -18,6 +19,7 @@ import { shareLinkMachine, type Actor, type ShareLinkStatus } from "@repo/domain
 import type { WorkspaceStatus } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import { shareScopeWire } from "../lib/media-wire.js";
+import type { StoredPasscode } from "../lib/passcode.js";
 import { lockProjectsOf } from "./project-locks.js";
 import { assertFresh, assertWritableFor, versioned, type AuditSource } from "./support.js";
 
@@ -73,6 +75,17 @@ export interface RevokeShareLinkInput {
 }
 
 const notFound = () => new ApiHttpError(404, "SHARE_LINK_NOT_FOUND", "Share link not found.");
+
+/** Everyone who came in through the link has to enter it again. The caller holds the link. */
+async function endSessions(tx: ScopedRepository, shareLinkId: string, revokedAt: Date): Promise<void> {
+  const live = await tx
+    .select({ id: guestSessions.id })
+    .from(guestSessions)
+    .where(and(eq(guestSessions.shareLinkId, shareLinkId), isNull(guestSessions.revokedAt)))
+    .orderBy(guestSessions.id)
+    .for("update");
+  await tx.update(guestSessions).set({ revokedAt }).where(inArray(guestSessions.id, live.map((row) => row.id)));
+}
 
 /** What the link was to show was deleted since the caller was let in. */
 const scopeGone = () => new ApiHttpError(404, "NOT_FOUND", "What you wanted to share was not found.");
@@ -134,13 +147,7 @@ export async function revoke(
         set: { status: "revoked", revokedAt },
       }),
     );
-    const live = await tx
-      .select({ id: guestSessions.id })
-      .from(guestSessions)
-      .where(and(eq(guestSessions.shareLinkId, existing.id), isNull(guestSessions.revokedAt)))
-      .orderBy(guestSessions.id)
-      .for("update");
-    await tx.update(guestSessions).set({ revokedAt }).where(inArray(guestSessions.id, live.map((row) => row.id)));
+    await endSessions(tx, existing.id, revokedAt);
 
     await tx.insert(auditLogs).values({
       id: generateId(),
@@ -160,6 +167,55 @@ export async function revoke(
     });
 
     return toShareLinkView(updated);
+  });
+}
+
+export interface UpdateShareLink {
+  readonly shareLinkId: string;
+  readonly expectedRowVersion: number;
+  /** Only what the caller sent. `passcode` is the hash to store, or null to ask for none. */
+  readonly changes: Partial<Pick<ShareLinkRow, "label" | "expiresAt" | "canComment" | "canApprove" | "canDownload">> & {
+    readonly passcode?: StoredPasscode | null;
+  };
+  readonly audit: AuditSource;
+}
+
+/**
+ * `shareLinks.update` (B6-PLAN §5): the name, end, passcode and rights of a link,
+ * in force from the guests' next request. An expired link may be given a new end; a
+ * revoked one never comes back. A new passcode is asked of those already in, too.
+ * Locks: `share_links` FOR UPDATE, then with a new passcode its `guest_sessions`.
+ */
+export async function update(repo: ScopedRepository, input: UpdateShareLink): Promise<ShareLinkRow> {
+  return repo.transaction(async (tx) => {
+    const [existing] = await tx.select().from(shareLinksTable).where(eq(shareLinksTable.id, input.shareLinkId)).limit(1).for("update");
+    if (!existing) throw notFound();
+    assertFresh("share_link", existing, input.expectedRowVersion, toShareLinkView);
+    if (shareLinkStatus(existing) === "revoked") {
+      throw new ApiHttpError(409, "INVALID_TRANSITION", "A revoked link cannot be changed. Create a new one.");
+    }
+
+    const { passcode, ...columns } = input.changes;
+    const updated = await versioned("share_link", toShareLinkView, notFound, () =>
+      tx.updateVersioned(shareLinksTable, {
+        id: existing.id,
+        expectedRowVersion: input.expectedRowVersion,
+        set: { ...columns, ...(passcode === undefined ? {} : (passcode ?? { passcodeHash: null, passcodeAlgo: null })) },
+      }),
+    );
+    if (passcode) await endSessions(tx, existing.id, new Date());
+
+    await tx.insert(auditLogs).values({
+      id: generateId(),
+      actorUserId: input.audit.actorUserId,
+      action: "share_link.updated",
+      targetType: "share_link",
+      targetId: existing.id,
+      ipAddress: input.audit.ipAddress ?? null,
+      userAgent: input.audit.userAgent ?? null,
+      metadata: { changed: Object.keys(input.changes) },
+    });
+    return updated;
   });
 }
 
@@ -242,4 +298,21 @@ export async function create(repo: ScopedRepository, input: CreateShareLinkInput
   });
 }
 
-export const shareLinks = { revoke, create };
+const OPENED_EVERY_MS = 5 * 60 * 1000;
+
+/** Notes that someone saw what the link shows. Not a change of the link: `row_version` stays. */
+export async function noteOpened(repo: ScopedRepository, link: Pick<ShareLinkRow, "id" | "lastOpenedAt">): Promise<void> {
+  const now = Date.now();
+  if (link.lastOpenedAt && now - link.lastOpenedAt.getTime() < OPENED_EVERY_MS) return;
+  await repo
+    .update(shareLinksTable)
+    .set({ lastOpenedAt: new Date(now) })
+    .where(
+      and(
+        eq(shareLinksTable.id, link.id),
+        or(isNull(shareLinksTable.lastOpenedAt), lt(shareLinksTable.lastOpenedAt, new Date(now - OPENED_EVERY_MS))),
+      ),
+    );
+}
+
+export const shareLinks = { revoke, create, update };

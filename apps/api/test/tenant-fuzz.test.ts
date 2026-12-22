@@ -150,6 +150,9 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`POST ${WORKSPACE}/scripts/:scriptId/approve`]: { decision: "approved" },
   [`POST ${WORKSPACE}/scripts/:scriptId/convert-to-project`]: { idempotencyKey: "tenant-fuzz-key" },
   [`DELETE ${WORKSPACE}/share-links/:shareLinkId`]: { expectedRowVersion: 0 },
+  [`GET ${WORKSPACE}/share-links/:shareLinkId`]: undefined,
+  [`GET ${WORKSPACE}/share-links/:shareLinkId/url`]: undefined,
+  [`PATCH ${WORKSPACE}/share-links/:shareLinkId`]: { expectedRowVersion: 0, label: "x" },
   [`POST ${WORKSPACE}/videos/versions/:versionId/review-requests`]: {
     stage: "internal",
     reviewers: [{ userId: "user-a" }],

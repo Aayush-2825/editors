@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { pageQuerySchema } from "./pagination.js";
+import { SHARE_LINK_LABEL_LENGTH, SHARE_LINK_SCOPE_TYPES } from "./review.js";
 import { BYTES_PER_GB, expectedRowVersionSchema } from "./statuses.js";
 
 /** Maximum single video upload size (20 GB decimal, matching R2 billing). */
@@ -178,6 +180,27 @@ export const createShareLinkSchema = z.object({
   canApprove: z.boolean().default(false),
   canDownload: z.boolean().default(false),
 });
+
+/** `GET /share-links`: the registry's filters. */
+export const shareLinkListQuerySchema = pageQuerySchema.extend({
+  projectId: z.string().optional(),
+  status: z.enum(["active", "expired", "revoked"]).optional(),
+  scopeType: z.enum(SHARE_LINK_SCOPE_TYPES).optional(),
+});
+
+/** `PATCH /share-links/:id`. What a link shows and how never change: make another. Null takes away. */
+export const updateShareLinkSchema = z
+  .strictObject({
+    expectedRowVersion: expectedRowVersionSchema,
+    label: z.string().trim().min(1).max(SHARE_LINK_LABEL_LENGTH).nullable().optional(),
+    expiresAt: createShareLinkSchema.shape.expiresAt.refine((value) => value == null || Date.parse(value) > Date.now(), "Choose a time to come."),
+    passcode: z.string().trim().min(4).max(64).nullable().optional(),
+    canComment: z.boolean().optional(),
+    canApprove: z.boolean().optional(),
+    canDownload: z.boolean().optional(),
+  })
+  .refine(({ expectedRowVersion: _seen, ...changes }) => Object.values(changes).some((value) => value !== undefined), "Name something to change.");
+export type UpdateShareLinkInput = z.infer<typeof updateShareLinkSchema>;
 
 /** `DELETE /share-links/:id` body: revoking is a state change (§6.6). */
 export const revokeShareLinkSchema = z.object({

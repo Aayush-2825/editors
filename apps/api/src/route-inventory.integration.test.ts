@@ -134,6 +134,9 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`GET ${WORKSPACE}/review-queue`]: { url: "/review-queue?view=needs_review" },
   [`GET ${WORKSPACE}/share-links`]: { url: "/share-links" },
   [`POST ${WORKSPACE}/share-links`]: { url: "/share-links", payload: { scope: "video", assetId: "asset-a" } },
+  [`GET ${WORKSPACE}/share-links/:shareLinkId`]: { url: "/share-links/link-a" },
+  [`GET ${WORKSPACE}/share-links/:shareLinkId/url`]: { url: "/share-links/link-a/url" },
+  [`PATCH ${WORKSPACE}/share-links/:shareLinkId`]: { url: "/share-links/link-a", payload: { expectedRowVersion: 0, label: "x" } },
   [`DELETE ${WORKSPACE}/share-links/:shareLinkId`]: {
     url: "/share-links/link-a",
     payload: { expectedRowVersion: 0 },

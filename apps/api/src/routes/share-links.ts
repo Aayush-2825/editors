@@ -1,14 +1,21 @@
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, authorize, domainActorFor, toPerm, type ResourceAction } from "@repo/authz";
+import { actorUserId, authorize, domainActorFor, toPerm, type PolicyContext, type ResourceAction } from "@repo/authz";
 import type { ShareTokens } from "@repo/commands";
 import {
   and,
+  auditLogs,
   createRepository,
   deliverables,
   desc,
   eq,
+  generateId,
+  gt,
   inArray,
+  isNotNull,
   isNull,
+  lte,
+  not,
+  or,
   hasClientVisibleVersion,
   keyset,
   shareLinks,
@@ -26,6 +33,8 @@ import {
   guestCodeSchema,
   guestSessionSchema,
   revokeShareLinkSchema,
+  shareLinkListQuerySchema,
+  updateShareLinkSchema,
 } from "@repo/shared";
 import {
   getQuantizedPresignTtl,
@@ -40,7 +49,7 @@ import { createComment, refuseAnnotation } from "../commands/comments.js";
 import { confirmGuestCode, requestGuestCode, type SendGuestCode } from "../commands/guest-codes.js";
 import { enterShareLink, findGuestSession, type GuestSession } from "../commands/guests.js";
 import { shareLinks as shareLinkCommands } from "../commands/index.js";
-import { assertLinkOpen, hashShareToken } from "../commands/share-links.js";
+import { assertLinkOpen, hashShareToken, noteOpened } from "../commands/share-links.js";
 import { reviews } from "../commands/reviews.js";
 import { idempotently } from "../lib/idempotency.js";
 import { assertDecidable, authorizeDecisionAccess, externalStatus } from "./reviews.js";
@@ -49,13 +58,17 @@ import { ApiHttpError } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
 import { guestCookie, guestSessionRequired, readGuestToken } from "../lib/guest-cookie.js";
 import { shareScopeWire } from "../lib/media-wire.js";
+import { registryFacts, registryGuests } from "../lib/share-registry.js";
+import { shareLinkUrl } from "../lib/share-url.js";
 import { checkPasscode, hashPasscode } from "../lib/passcode.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
-import { assertAllowed, requireGuestAuthz, requireRequestAuthz } from "../middleware/authz.js";
+import { assertAllowed, requireGuestAuthz, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 import {
   rewriteMasterPlaylist,
   rewriteVariantPlaylist,
 } from "../services/hls-rewriter.js";
+
+type ShareLinkRow = typeof shareLinks.$inferSelect;
 
 export interface ShareLinkRoutesDeps {
   db: Database;
@@ -244,65 +257,143 @@ export function createShareLinkRoutes(
     const limitEntries = perLink("share-entry");
     const limitCodes = perLink("share-code");
 
-    app.get(
-      "/api/v1/workspace/share-links",
-      {
-        schema: {
-          querystring: pageQuerySchema.extend({ projectId: z.string().optional() }),
-        },
-      },
+    /** The registry is staff's; what one link needs beyond that is asked of its own scope. */
+    const openRegistry = async (request: FastifyRequest) => {
+      const authz = await requireRequestAuthz(deps, request);
+      await authz.authorize({ kind: "workspace", id: authz.repo.workspaceId }, "view_share_links");
+      return authz;
+    };
+    const linkParams = z.object({ shareLinkId: z.string().min(1) });
+    const loadLink = async (repo: ScopedRepository, id: string) => {
+      const [link] = await repo.select().from(shareLinks).where(eq(shareLinks.id, id)).limit(1);
+      if (!link) throw new ApiHttpError(404, "SHARE_LINK_NOT_FOUND", "Share link not found.");
+      return link;
+    };
+    const scopeOf = (link: ShareLinkRow) =>
+      link.deliverableId
+        ? ({ kind: "deliverable", id: link.deliverableId } as const)
+        : ({ kind: "project", id: link.projectId! } as const);
+    const registryItems = async (authz: RequestAuthz, policy: PolicyContext, links: readonly ShareLinkRow[]) => {
+      const facts = await registryFacts(authz.repo, links);
+      return links.map((l) => ({
+        id: l.id,
+        scope: shareScopeWire(l.scopeType),
+        mode: l.mode,
+        assetId: l.deliverableId,
+        projectId: l.projectId,
+        folderName: l.folderName,
+        hasPasscode: Boolean(l.passcodeHash),
+        expiresAt: l.expiresAt,
+        canComment: l.canComment,
+        canApprove: l.canApprove,
+        canDownload: l.canDownload,
+        revokedAt: l.revokedAt,
+        rowVersion: l.rowVersion,
+        createdAt: l.createdAt,
+        ...facts.get(l.id)!,
+        _perm: toPerm(authz.allowedActions(policy, { kind: "share_link", id: l.id }), l.rowVersion),
+      }));
+    };
+
+    app.get("/api/v1/workspace/share-links", { schema: { querystring: shareLinkListQuerySchema } }, async (request) => {
+      const authz = await openRegistry(request);
+      const { repo } = authz;
+      const { projectId, status, scopeType } = request.query;
+
+      const keys = keyset({
+        list: "share-links",
+        filters: { projectId, status, scopeType },
+        sortBy: shareLinks.createdAt,
+        id: shareLinks.id,
+        direction: "desc",
+        limit: request.query.limit,
+        cursor: request.query.cursor,
+      });
+      const revoked = or(eq(shareLinks.status, "revoked"), isNotNull(shareLinks.revokedAt))!;
+      const now = new Date();
+      // As `shareLinkStatus` reads one row.
+      const ofStatus = {
+        revoked,
+        expired: and(not(revoked), lte(shareLinks.expiresAt, now)),
+        active: and(not(revoked), or(isNull(shareLinks.expiresAt), gt(shareLinks.expiresAt, now))),
+      };
+      const rows = await repo
+        .select({ link: shareLinks, cursorKey: keys.key })
+        .from(shareLinks)
+        .where(
+          and(
+            projectId ? eq(shareLinks.projectId, projectId) : undefined,
+            status && ofStatus[status],
+            scopeType && eq(shareLinks.scopeType, scopeType),
+            keys.after,
+          ),
+        )
+        .orderBy(...keys.orderBy)
+        .limit(keys.fetch);
+      const { items, nextCursor } = keys.page(rows, (row) => row.link.id);
+      const links = items.map((row) => row.link);
+      const policy = await authz.load({
+        shareLinkIds: links.map((l) => l.id),
+        projectIds: projectId ? [projectId] : [],
+      });
+
+      return {
+        // Creating a link is decided on the project being listed.
+        ...(projectId ? { _perm: toPerm(authz.allowedActions(policy, { kind: "project", id: projectId })) } : {}),
+        nextCursor,
+        shareLinks: await registryItems(authz, policy, links),
+      };
+    });
+
+    app.get("/api/v1/workspace/share-links/:shareLinkId", { schema: { params: linkParams } }, async (request) => {
+      const authz = await openRegistry(request);
+      const link = await loadLink(authz.repo, request.params.shareLinkId);
+      const policy = await authz.load({ shareLinkIds: [link.id] });
+      const [item] = await registryItems(authz, policy, [link]);
+      return { shareLink: { ...item!, ...(await registryGuests(authz.repo, link.id)) } };
+    });
+
+    // Whoever may make a link to this work may have the address of one. It opens the link, so taking it is audited.
+    app.get("/api/v1/workspace/share-links/:shareLinkId/url", { schema: { params: linkParams } }, async (request) => {
+      const authz = await openRegistry(request);
+      const { repo } = authz;
+      const link = await loadLink(repo, request.params.shareLinkId);
+      await authz.authorize(scopeOf(link), "share_link_create");
+      const url = await shareLinkUrl(repo, deps, link);
+      await repo.insert(auditLogs).values({
+        id: generateId(),
+        actorUserId: actorUserId(authz.actor),
+        action: "share_link.url_copied",
+        targetType: "share_link",
+        targetId: link.id,
+        ipAddress: getClientIp(request),
+        userAgent: getUserAgent(request),
+        metadata: {},
+      });
+      return { url };
+    });
+
+    app.patch(
+      "/api/v1/workspace/share-links/:shareLinkId",
+      { schema: { params: linkParams, body: updateShareLinkSchema } },
       async (request) => {
-        const authz = await requireRequestAuthz(deps, request);
+        const authz = await openRegistry(request);
         const { repo } = authz;
-        await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "view_share_links");
-        const { projectId } = request.query;
-
-        const keys = keyset({
-          list: "share-links",
-          filters: { projectId },
-          sortBy: shareLinks.createdAt,
-          id: shareLinks.id,
-          direction: "desc",
-          limit: request.query.limit,
-          cursor: request.query.cursor,
+        const { id, ...link } = await loadLink(repo, request.params.shareLinkId);
+        await authz.authorize(scopeOf({ id, ...link }), "share_link_create");
+        const { expectedRowVersion, passcode, expiresAt, ...changes } = request.body;
+        const updated = await shareLinkCommands.update(repo, {
+          shareLinkId: id,
+          expectedRowVersion,
+          changes: {
+            ...changes,
+            ...(expiresAt === undefined ? {} : { expiresAt: expiresAt === null ? null : new Date(expiresAt) }),
+            ...(passcode === undefined ? {} : { passcode: passcode === null ? null : await hashPasscode(passcode) }),
+          },
+          audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
         });
-        const rows = await repo
-          .select({ link: shareLinks, cursorKey: keys.key })
-          .from(shareLinks)
-          .where(and(projectId ? eq(shareLinks.projectId, projectId) : undefined, keys.after))
-          .orderBy(...keys.orderBy)
-          .limit(keys.fetch);
-        const { items, nextCursor } = keys.page(rows, (row) => row.link.id);
-        const links = items.map((row) => row.link);
-        const policy = await authz.load({
-          shareLinkIds: links.map((l) => l.id),
-          projectIds: projectId ? [projectId] : [],
-        });
-
-        return {
-          // Creating a link is decided on the project being listed.
-          ...(projectId
-            ? { _perm: toPerm(authz.allowedActions(policy, { kind: "project", id: projectId })) }
-            : {}),
-          nextCursor,
-          shareLinks: links.map((l) => ({
-            id: l.id,
-            scope: shareScopeWire(l.scopeType),
-            mode: l.mode,
-            assetId: l.deliverableId,
-            projectId: l.projectId,
-            folderName: l.folderName,
-            hasPasscode: Boolean(l.passcodeHash),
-            expiresAt: l.expiresAt,
-            canComment: l.canComment,
-            canApprove: l.canApprove,
-            canDownload: l.canDownload,
-            revokedAt: l.revokedAt,
-            rowVersion: l.rowVersion,
-            createdAt: l.createdAt,
-            _perm: toPerm(authz.allowedActions(policy, { kind: "share_link", id: l.id }), l.rowVersion),
-          })),
-        };
+        const [item] = await registryItems(authz, await authz.load({ shareLinkIds: [id] }), [updated]);
+        return { shareLink: item };
       },
     );
 
@@ -445,6 +536,7 @@ export function createShareLinkRoutes(
           };
         }
 
+        await noteOpened(repo, link);
         const { assets, versions: shared, nextCursor } = await resolveShareAssetsAndVersions(repo, link, request.query);
         const authz = await shareAuthz(request, link, repo);
         const media = await externalMedia(
