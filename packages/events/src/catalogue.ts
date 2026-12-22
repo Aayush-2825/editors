@@ -8,6 +8,7 @@
  * A payload is checked when the command appends it and again when the relay
  * claims it; a stored payload that no longer parses is a poison event.
  */
+import { STORAGE_QUOTA_LEVELS } from "@repo/shared";
 import { z } from "zod";
 
 const id = z.string().min(1);
@@ -179,6 +180,11 @@ export const EVENT_CATALOGUE = {
       change: z.enum(["removed", "role_changed", "grant_removed", "assignment_removed"]),
       projectIds: z.array(id),
     }),
+  },
+  /** A daily snapshot stands at a higher level than the one before it (B7-PLAN §5.5). The aggregate is the snapshot. */
+  "workspace.storage_level_raised": {
+    aggregateType: "storage_snapshot",
+    payload: z.strictObject({ snapshotId: id, level: z.enum(STORAGE_QUOTA_LEVELS).exclude(["ok"]) }),
   },
 } as const satisfies Record<string, { aggregateType: string; payload: z.ZodType }>;
 

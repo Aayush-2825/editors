@@ -56,6 +56,10 @@ export type DecidedByKind = (typeof DECIDED_BY_KINDS)[number];
 export const SHARE_LINK_STORED_STATUSES = ["active", "revoked"] as const;
 export type ShareLinkStoredStatus = (typeof SHARE_LINK_STORED_STATUSES)[number];
 
+/** `share_links.passcode_algo`: `sha256` on links made before B6a, until the next right entry. */
+export const PASSCODE_ALGOS = ["sha256", "argon2id"] as const;
+export type PasscodeAlgo = (typeof PASSCODE_ALGOS)[number];
+
 /** `share_links.scope_type`; each type has its own typed columns (§7.1). */
 export const SHARE_LINK_SCOPE_TYPES = ["deliverable", "folder", "project"] as const;
 export type ShareLinkScopeType = (typeof SHARE_LINK_SCOPE_TYPES)[number];

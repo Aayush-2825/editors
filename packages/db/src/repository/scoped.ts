@@ -3,6 +3,7 @@ import type { PgTable } from "drizzle-orm/pg-core";
 import type { Database as RawDatabase } from "../client.js";
 import { rawDatabase, type Database } from "../handle.js";
 import { storeProjectAccessRequest, type StoreProjectAccessRequest } from "./project-access.js";
+import { storageUsage, type StorageUsage } from "./storage-usage.js";
 import { createQueries, type Executor, type Queries, type ScopePolicy } from "./queries.js";
 import { tenancyOf, tenantPredicate, TenantScopeError } from "./tenancy.js";
 import { createUpdateVersioned, type UpdateVersioned } from "./versioned.js";
@@ -21,6 +22,8 @@ export interface ScopedRepository extends Queries {
   updateVersioned: UpdateVersioned;
   /** See `storeProjectAccessRequest`; scoped to this workspace. */
   storeProjectAccessRequest: (input: StoreProjectAccessRequest) => Promise<boolean>;
+  /** What this workspace stores (B7-PLAN §5.4): the one number every reader shows. Sees the transaction it runs in. */
+  storageUsage: () => Promise<StorageUsage>;
   /** Runs `work` in one transaction with the same workspace scope. */
   transaction: <T>(work: (tx: ScopedRepository) => Promise<T>) => Promise<T>;
 }
@@ -73,6 +76,7 @@ function buildScope(
     ...queries,
     updateVersioned: createUpdateVersioned(queries),
     storeProjectAccessRequest: (input) => storeProjectAccessRequest(executor, workspaceId, input),
+    storageUsage: () => storageUsage(executor, workspaceId),
     transaction: (work) => executor.transaction((tx) => work(buildScope(tx, workspaceId))),
   };
 }

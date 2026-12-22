@@ -4,7 +4,6 @@ import type { WorkspaceRole } from "./roles.js";
 export const BYTES_PER_GB_DECIMAL = 1_000_000_000;
 export const STORAGE_WARN_PERCENT = 80;
 export const STORAGE_SOFT_LIMIT_PERCENT = 100;
-export const STORAGE_HARD_BLOCK_PERCENT = 110;
 export const GRACE_PERIOD_DAYS = 7;
 
 export const BILLING_PROVIDERS = ["stripe", "razorpay", "manual"] as const;
@@ -26,32 +25,46 @@ export type ResourceCategory = (typeof RESOURCE_CATEGORIES)[number];
 export const GUIDE_CATEGORIES = ["editing", "compliance", "onboarding"] as const;
 export type GuideCategory = (typeof GUIDE_CATEGORIES)[number];
 
-export type StorageQuotaLevel = "ok" | "warning_80" | "limit_100" | "blocked_110";
+/** From empty to full; a later level is a higher one. */
+export const STORAGE_QUOTA_LEVELS = ["ok", "warning_80", "limit_100", "blocked_110"] as const;
+export type StorageQuotaLevel = (typeof STORAGE_QUOTA_LEVELS)[number];
 
-export function computeStorageQuotaState(params: {
-  billedBytes: number;
-  quotaBytes: number;
-  overageEnabled: boolean;
-}): {
+/** The parts of a workspace's plan that decide how much it may store. */
+export interface StorageAllowance {
+  readonly storageQuotaBytes: number;
+  readonly burstPercent: number;
+}
+
+/**
+ * The one hard stop: the quota plus the plan's burst, `quota * (1 + burst / 100)`,
+ * in whole bytes. Without paid overage a workspace may hold this much and no
+ * more. Multiplied before dividing, so 15% of 100 is 15 and not 14.999….
+ */
+export function storageHardStopBytes({ storageQuotaBytes, burstPercent }: StorageAllowance): number {
+  return storageQuotaBytes + Math.floor((storageQuotaBytes * burstPercent) / 100);
+}
+
+/**
+ * How full a workspace is. Every level is judged in bytes; `percentUsed` is
+ * rounded for display only. `blocked_110` is the hard stop at whatever burst
+ * the plan has (110% is the default burst); the name is part of the API.
+ */
+export function computeStorageQuotaState(
+  params: StorageAllowance & { readonly billedBytes: number; readonly overageEnabled: boolean },
+): {
   percentUsed: number;
   level: StorageQuotaLevel;
   uploadsBlocked: boolean;
 } {
-  const safeQuota = Math.max(1, params.quotaBytes);
-  const percentUsed = Math.round((params.billedBytes / safeQuota) * 100);
-  if (percentUsed >= STORAGE_HARD_BLOCK_PERCENT) {
-    return {
-      percentUsed,
-      level: "blocked_110",
-      uploadsBlocked: !params.overageEnabled,
-    };
+  const { billedBytes, overageEnabled, burstPercent } = params;
+  const quota = Math.max(1, params.storageQuotaBytes);
+  const percentUsed = Math.round((billedBytes / quota) * 100);
+  const atLeast = (percent: number) => billedBytes * 100 >= quota * percent;
+  if (billedBytes >= storageHardStopBytes({ storageQuotaBytes: quota, burstPercent })) {
+    return { percentUsed, level: "blocked_110", uploadsBlocked: !overageEnabled };
   }
-  if (percentUsed >= STORAGE_SOFT_LIMIT_PERCENT) {
-    return { percentUsed, level: "limit_100", uploadsBlocked: false };
-  }
-  if (percentUsed >= STORAGE_WARN_PERCENT) {
-    return { percentUsed, level: "warning_80", uploadsBlocked: false };
-  }
+  if (atLeast(STORAGE_SOFT_LIMIT_PERCENT)) return { percentUsed, level: "limit_100", uploadsBlocked: false };
+  if (atLeast(STORAGE_WARN_PERCENT)) return { percentUsed, level: "warning_80", uploadsBlocked: false };
   return { percentUsed, level: "ok", uploadsBlocked: false };
 }
 

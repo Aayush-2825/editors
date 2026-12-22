@@ -62,3 +62,25 @@ describe("owner hero with more payout requests than one page", () => {
     expect(screen.getByRole("link", { name: "Review payouts" }).getAttribute("href")).toBe("/payouts");
   });
 });
+
+describe("the storage card", () => {
+  const load = async (storage: object | undefined, role: "agency_owner" | "project_manager") => {
+    mocks.getWorkload.mockResolvedValue({ ...workload, storage });
+    mocks.getDashboardLayout.mockResolvedValue({ layout: { root: {}, content: [] }, isCustom: false });
+    mocks.getPayoutSummary.mockResolvedValue({ editors: [], requests: [] });
+    render(<StudioPuckDashboard role={role} actorUserId="u" />);
+    await screen.findByText("Activity");
+  };
+
+  it("shows the owner what the server sent", async () => {
+    await load({ usedBytes: 2 * 1024 ** 3, quotaBytes: 8 * 1024 ** 3, burstBytes: 9 * 1024 ** 3 }, "agency_owner");
+    expect(screen.getByRole("heading", { name: "Storage" })).toBeDefined();
+    expect(screen.getByText("25%")).toBeDefined();
+  });
+
+  it("is absent, not zero, for someone the server sent no storage", async () => {
+    await load(undefined, "project_manager");
+    expect(screen.queryByRole("heading", { name: /storage/i })).toBeNull();
+    expect(screen.queryByText(/\bGB\b/)).toBeNull();
+  });
+});

@@ -271,11 +271,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
       return {
         workspaces: wsRows.map((ws) => {
           const billedBytes = usageByWorkspace.get(ws.id) ?? 0;
-          const quotaState = computeStorageQuotaState({
-            billedBytes,
-            quotaBytes: ws.planConfig.storageQuotaBytes,
-            overageEnabled: ws.planConfig.overageEnabled,
-          });
+          const quotaState = computeStorageQuotaState({ ...ws.planConfig, billedBytes });
           const invoices = invoicesByWorkspace.get(ws.id) ?? {
             dueCents: 0,
             currency: "USD",

@@ -1,105 +1,93 @@
-import { runGraceCheck, voidStaleStorageInvoices } from "@repo/commands";
+import { appendEvent, runGraceCheck, voidStaleStorageInvoices } from "@repo/commands";
 import {
-  and,
   createRepository,
+  desc,
   eq,
   generateId,
-  projectFiles,
+  lt,
   storageUsageSnapshots,
-  versions,
-  workspaceResources,
   workspaces,
   type Database,
 } from "@repo/db";
 import { listWorkspaceIds } from "@repo/db/lookups";
-import {
-  computeStorageQuotaState,
-  isDerivedPreviewKey,
-} from "@repo/shared";
+import { computeStorageQuotaState, STORAGE_QUOTA_LEVELS } from "@repo/shared";
 
-export async function computeWorkspaceStorageUsage(
-  db: Database,
-  workspaceId: string,
-) {
-  const repo = createRepository(db).systemScope(workspaceId, "storage metering");
-  const [ws] = await repo
-    .select({ id: workspaces.id, planConfig: workspaces.planConfig })
-    .from(workspaces)
-    .where(eq(workspaces.id, workspaceId))
-    .limit(1);
+/**
+ * The day's storage snapshot (B7-PLAN §5.4, §5.5): one row per workspace and
+ * UTC day, rewritten if the job runs again. When it stands at a higher level
+ * (80%, 100%, the hard stop) than the snapshot before it, the owners are told,
+ * through an event in the same transaction. "Before it" is today's own row on
+ * a second run, so a retry repeats nothing, and nothing else has to be stored.
+ *
+ * Both levels are judged against today's plan. The upsert holds today's row,
+ * so of two runs at once the second sees what the first stored.
+ */
+export async function computeWorkspaceStorageUsage(db: Database, workspaceId: string, now = new Date()) {
+  const snapshotDate = now.toISOString().slice(0, 10);
+  return createRepository(db)
+    .systemScope(workspaceId, "storage metering")
+    .transaction(async (tx) => {
+      const [ws] = await tx.select({ planConfig: workspaces.planConfig }).from(workspaces).limit(1);
+      if (!ws) return null;
+      const usage = await tx.storageUsage();
 
-  if (!ws) return null;
+      const id = generateId();
+      // On a conflict nothing changes yet: the row comes back as the last run left it, locked.
+      const [today] = await tx
+        .insert(storageUsageSnapshots)
+        .values({ id, ...usage, egressBytes: 0, snapshotDate })
+        .onConflictDoUpdate({
+          target: [storageUsageSnapshots.workspaceId, storageUsageSnapshots.snapshotDate],
+          set: { snapshotDate },
+        })
+        .returning({ id: storageUsageSnapshots.id, billedBytes: storageUsageSnapshots.billedBytes });
+      if (!today) throw new Error("the storage snapshot was not stored");
 
-  const [versionRows, resources, files] = await Promise.all([
-    repo
-      .select({
-        sizeBytes: versions.sizeBytes,
-        sourceKey: versions.originalKey,
-      })
-      .from(versions)
-      .where(eq(versions.workspaceId, workspaceId)),
-    repo
-      .select({ sizeBytes: workspaceResources.sizeBytes })
-      .from(workspaceResources)
-      .where(eq(workspaceResources.workspaceId, workspaceId)),
-    repo
-      .select({ sizeBytes: projectFiles.sizeBytes })
-      .from(projectFiles)
-      .where(eq(projectFiles.workspaceId, workspaceId)),
-  ]);
+      let before: { billedBytes: number } | undefined = today;
+      if (today.id === id) {
+        [before] = await tx
+          .select({ billedBytes: storageUsageSnapshots.billedBytes })
+          .from(storageUsageSnapshots)
+          .where(lt(storageUsageSnapshots.snapshotDate, snapshotDate))
+          .orderBy(desc(storageUsageSnapshots.snapshotDate))
+          .limit(1);
+      } else {
+        await tx.update(storageUsageSnapshots).set(usage).where(eq(storageUsageSnapshots.id, today.id));
+      }
 
-  let billedBytes = 0;
-  let previewBytes = 0;
-  for (const v of versionRows) {
-    const sz = Number(v.sizeBytes ?? 0);
-    if (v.sourceKey && isDerivedPreviewKey(v.sourceKey)) {
-      previewBytes += sz;
-    } else {
-      billedBytes += sz;
+      const stateAt = (billedBytes: number) => computeStorageQuotaState({ ...ws.planConfig, billedBytes });
+      const quotaState = stateAt(usage.billedBytes);
+      const { level } = quotaState;
+      const rank = STORAGE_QUOTA_LEVELS.indexOf(level);
+      if (level !== "ok" && rank > STORAGE_QUOTA_LEVELS.indexOf(stateAt(before?.billedBytes ?? 0).level)) {
+        await appendEvent(tx, {
+          type: "workspace.storage_level_raised",
+          // Snapshots have no `event_seq`; the level orders a day's events.
+          aggregate: { id: today.id, seq: rank },
+          actor: { kind: "system", id: "storage-snapshot" },
+          payload: { snapshotId: today.id, level },
+        });
+      }
+      return { ...usage, quotaState };
+    });
+}
+
+/**
+ * Daily: every workspace's snapshot. One that fails does not stop the rest; the
+ * job then fails, and its retry is safe. Returns how many were stored.
+ */
+export async function snapshotAllStorage(db: Database, now = new Date()): Promise<number> {
+  const failed: string[] = [];
+  let stored = 0;
+  for (const { workspaceId } of await listWorkspaceIds(db)) {
+    try {
+      if (await computeWorkspaceStorageUsage(db, workspaceId, now)) stored++;
+    } catch (error) {
+      failed.push(`${workspaceId}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  for (const r of resources) {
-    billedBytes += Number(r.sizeBytes ?? 0);
-  }
-  for (const f of files) {
-    billedBytes += Number(f.sizeBytes ?? 0);
-  }
-
-  const snapshotDate = new Date().toISOString().slice(0, 10);
-  const [existing] = await repo
-    .select({ id: storageUsageSnapshots.id })
-    .from(storageUsageSnapshots)
-    .where(
-      and(
-        eq(storageUsageSnapshots.workspaceId, workspaceId),
-        eq(storageUsageSnapshots.snapshotDate, snapshotDate),
-      ),
-    )
-    .limit(1);
-
-  if (existing) {
-    await repo
-      .update(storageUsageSnapshots)
-      .set({ billedBytes, previewBytes })
-      .where(eq(storageUsageSnapshots.id, existing.id));
-  } else {
-    await repo.insert(storageUsageSnapshots).values({
-      id: generateId(),
-      workspaceId,
-      billedBytes,
-      previewBytes,
-      egressBytes: 0,
-      snapshotDate,
-    });
-  }
-
-  const quotaState = computeStorageQuotaState({
-    billedBytes,
-    quotaBytes: ws.planConfig.storageQuotaBytes,
-    overageEnabled: ws.planConfig.overageEnabled,
-  });
-
-  return { billedBytes, previewBytes, quotaState };
+  if (failed.length > 0) throw new Error(`${failed.length} storage snapshot(s) failed, first ${failed[0]}`);
+  return stored;
 }
 
 /**
