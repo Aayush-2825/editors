@@ -234,6 +234,43 @@ describe("Edited", () => {
     expect(screen.getByText("Planned")).toBeTruthy();
   });
 
+  it("offers for a video and for the section only what the server allows", async () => {
+    const menu = async (title: string) => {
+      fireEvent.keyDown(await screen.findByRole("button", { name: `Actions for ${title}` }), { key: "Enter" });
+      const names = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+      return names.join();
+    };
+    mocks.api.getProjectWorkspace.mockResolvedValue(header({ project: { ...header().project, _perm: { actions: ["view"] } }, canManageShares: false }));
+    mocks.api.listEdited.mockResolvedValue({
+      items: [
+        video("d1", "Hero", { _perm: { actions: ["view", "archive"], rowVersion: 1 } }),
+        video("d3", "Trailer", { _perm: { actions: ["view"], rowVersion: 1 } }),
+      ],
+      nextCursor: null,
+    });
+    view();
+    const hero = await menu("Hero");
+    expect(hero).toContain("Archive");
+    for (const name of ["Rename", "Delete", "Change group", "Upload"]) expect(hero).not.toContain(name);
+    expect(await menu("Trailer")).not.toMatch(/Archive|Rename|Delete|Change group|Upload/);
+    expect(await menu("Edited")).not.toMatch(/New group|Remove group|Share/);
+    for (const name of ["New video", "Upload videos", "Upload"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  });
+
+  it("reads the next page when asked, and keeps the first", async () => {
+    mocks.api.listEdited.mockImplementation(async (_id: string, { cursor }: { cursor?: string }) =>
+      cursor ? { items: [video("d9", "Trailer")], nextCursor: null } : { items: [video("d1", "Hero")], nextCursor: "next" },
+    );
+    view();
+    await screen.findByRole("link", { name: /Hero/ });
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByRole("link", { name: /Trailer/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Hero/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+
   it("does not say the client again, which the header does", async () => {
     view();
     const grid = await screen.findByRole("list", { name: "Edited videos" });

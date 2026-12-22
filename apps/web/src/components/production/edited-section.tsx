@@ -30,7 +30,7 @@ import {
   ViewToggle,
 } from "@/components/ui";
 import { api, type EditedVideo, type Perm } from "@/lib/api-client";
-import { dueText } from "@/lib/hierarchy";
+import { dueText, taskHref } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { disabledCopy, errorCopy } from "@/lib/reason-copy";
 import { planDrop, readPicked, type Dropped } from "@/lib/folder-drop";
@@ -111,10 +111,9 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
   const drop = useFileDrop(upload);
 
   const project = encodeURIComponent(projectId);
-  const taskHref = (taskId: string | null) =>
-    taskId ? `/tasks?project=${project}&task=${encodeURIComponent(taskId)}` : `/tasks?project=${project}`;
+  const taskOf = ({ taskId }: Video) => (taskId ? taskHref(projectId, taskId) : `/tasks?project=${project}`);
   const hrefOf = (video: Video) =>
-    video.versionId ? `/projects/${project}/videos/${encodeURIComponent(video.versionId)}` : taskHref(video.taskId);
+    video.versionId ? `/projects/${project}/videos/${encodeURIComponent(video.versionId)}` : taskOf(video);
 
   const downloadAll = async () => {
     try {
@@ -155,7 +154,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
 
   const menuOf = (video: Video) =>
     permMenu(video._perm, [
-      video.taskId !== null && video.versionId !== null && { label: "Open task", onSelect: () => router.push(taskHref(video.taskId)) },
+      video.taskId !== null && video.versionId !== null && { label: "Open task", onSelect: () => router.push(taskOf(video)) },
       video.versionId !== null && { label: "Versions…", onSelect: () => setOpen({ action: "versions", video }) },
       {
         label: video.versionId === null ? "Upload first version…" : "Upload new version…",

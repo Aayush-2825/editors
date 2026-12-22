@@ -5,13 +5,13 @@ import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ProjectStatus } from "@repo/shared";
 import { useHierarchy, usePlace, type Place } from "@/components/hierarchy/hierarchy-context";
-import { LoadFailure } from "@/components/hierarchy/not-available";
+import { isHidden, LoadFailure } from "@/components/hierarchy/not-available";
 import { RequestAccessState } from "@/components/projects/request-access-state";
 import { ProjectMembersPanel } from "@/components/projects/project-members-panel";
 import { Button, InlineSelect, OwnerStack, PagePanel, SkeletonRows, StatusLabel, useToast } from "@/components/ui";
 import { flatButtonVariants } from "@/components/ui/button";
 import { ProjectSharesPanel } from "@/components/video/project-shares-panel";
-import { api, ApiClientError } from "@/lib/api-client";
+import { api } from "@/lib/api-client";
 import { crumbHref, dueText, HIERARCHY_KEY, PROJECT_STATUS } from "@/lib/hierarchy";
 import { locked, offers } from "@/lib/perm";
 import { disabledCopy, errorCopy } from "@/lib/reason-copy";
@@ -25,7 +25,6 @@ export type ProjectPanel = { name: "members" | "shares" | "archived"; group?: st
 
 const PANEL_TITLE = { members: "Members", shares: "Shares", archived: "Archived videos" };
 const STATUS_OPTIONS = Object.entries(PROJECT_STATUS).map(([value, option]) => ({ value: value as ProjectStatus, ...option }));
-const isRefused = (error: unknown) => error instanceof ApiClientError && (error.status === 404 || error.status === 403);
 
 /**
  * `/projects/[projectId]`: a header over one scrolling page, whose sections the server names.
@@ -42,7 +41,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
   const { data, error, refetch } = useQuery({
     queryKey: [...HIERARCHY_KEY, "project", projectId],
     queryFn: ({ signal }) => api.getProjectWorkspace(projectId, signal),
-    retry: (count, reason) => !isRefused(reason) && count < 1,
+    retry: (count, reason) => !isHidden(reason) && count < 1,
   });
   // The header's own answer has no description.
   const details = useQuery({
@@ -51,7 +50,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
     enabled: data !== undefined,
   });
 
-  const refused = isRefused(error);
+  const refused = isHidden(error);
   const place = React.useMemo((): Place | undefined => {
     if (refused) return { title: "Not available" };
     if (!data) return undefined;

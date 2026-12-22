@@ -58,3 +58,7 @@ export function dueText(dueAt: string | null): string | null {
   const year = date.getUTCFullYear() === new Date().getUTCFullYear() ? undefined : ("numeric" as const);
   return `Due ${date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year, timeZone: "UTC" })}`;
 }
+
+/** A task on `/tasks`, among those of its project. */
+export const taskHref = (projectId: string, taskId: string) =>
+  `/tasks?project=${encodeURIComponent(projectId)}&task=${encodeURIComponent(taskId)}`;

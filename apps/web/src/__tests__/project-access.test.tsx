@@ -3,17 +3,12 @@ import * as React from "react";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccessRequestsPanel } from "@/components/projects/access-requests-panel";
-import { ProjectWorkspaceClient } from "@/components/projects/project-workspace-client";
 import { RequestAccessState } from "@/components/projects/request-access-state";
 import { ApiClientError } from "@/lib/api-client";
 import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
   listProjects: vi.fn(),
-  getProject: vi.fn(),
-  getCurrentWorkspace: vi.fn(),
-  getKanbanBoard: vi.fn(),
-  listTasks: vi.fn(),
   requestProjectAccess: vi.fn(),
   listProjectAccessRequests: vi.fn(),
   decideProjectAccessRequest: vi.fn(),
@@ -82,17 +77,6 @@ describe("request access state", () => {
       expect(mocks.push).toHaveBeenCalledWith({ message: "This workspace is read-only until billing is settled.", tone: "urgent" }),
     );
     expect(screen.getByRole("button", ASK)).toBeTruthy();
-  });
-
-  it("is what a project link shows to someone without the project", async () => {
-    const missing = new ApiClientError(404, "NOT_FOUND", "raw");
-    mocks.getCurrentWorkspace.mockResolvedValue({ workspace: { name: "Starship", status: "active" } });
-    mocks.getProject.mockRejectedValue(missing);
-    mocks.getKanbanBoard.mockRejectedValue(missing);
-    mocks.listTasks.mockRejectedValue(missing);
-    renderWithTooltips(<ProjectWorkspaceClient projectId="p9" />);
-    expect(await screen.findByRole("button", ASK)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Members" })).toBeNull();
   });
 });
 

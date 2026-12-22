@@ -34,6 +34,7 @@ import {
   visibleNavEntries,
   visibleNewEntries,
 } from "@/lib/nav-registry";
+import { taskHref } from "@/lib/hierarchy";
 import { buildControlPlaneOrigin, buildWorkspaceOrigin } from "@/lib/tenant";
 
 export interface AppStudioFrameMembership {
@@ -323,7 +324,7 @@ export function AppStudioFrame({
                   {searchResults.tasks.map((t) => (
                     <Link
                       key={t.id}
-                      href={`/projects/${encodeURIComponent(t.projectId)}`}
+                      href={taskHref(t.projectId, t.id)}
                       onClick={() => setSearchOpen(false)}
                       className="block rounded-tile bg-raised px-3 py-2 text-foreground hover:bg-muted"
                     >

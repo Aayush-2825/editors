@@ -1,6 +1,7 @@
 /** A server message is never shown: the words come from the reason-copy map (DESIGN_SYSTEM 7). */
 import * as React from "react";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { NuqsTestingAdapter } from "nuqs/adapters/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiClientError } from "@/lib/api-client";
 import { CopyError, errorCopy, GENERIC_ERROR } from "@/lib/reason-copy";
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   listProjectVideos: vi.fn(),
   listProjectFolders: vi.fn(),
   createProjectFolder: vi.fn(),
+  listEdited: vi.fn(),
 }));
 
 vi.mock("@repo/ui", async (importOriginal) => {
@@ -38,7 +40,7 @@ vi.mock("@/components/studio/app-studio-frame", () => ({
 
 import PublicShareReviewPage from "@/app/share/[token]/page";
 import ReviewQueuePage from "@/app/review/page";
-import { ProjectVideosPanel } from "@/components/video/project-videos-panel";
+import { EditedSection } from "@/components/production/edited-section";
 import { ShareDialog } from "@/components/review/share-dialog";
 import { renderWithTooltips } from "./render";
 
@@ -83,14 +85,22 @@ describe("screens never show a server message", () => {
     await shownToast("That passcode is not right.");
   });
 
-  it("project videos panel: folder refusal", async () => {
-    mocks.listProjectVideos.mockResolvedValue({ assets: [], _perm: { actions: ["create_folder"] } });
+  it("project page: group refusal", async () => {
+    mocks.listProjectVideos.mockResolvedValue({ assets: [], nextCursor: null, folderCounts: { all: 0, unfiled: 0, archived: 0, folders: [] } });
     mocks.listProjectFolders.mockResolvedValue({ folders: [] });
+    mocks.listEdited.mockResolvedValue({ items: [], nextCursor: null });
     mocks.createProjectFolder.mockRejectedValue(refusal(500, "SOMETHING_NEW"));
-    renderWithTooltips(<ProjectVideosPanel projectId="p" />);
-    fireEvent.change(await screen.findByPlaceholderText("New folder name"), { target: { value: "Selects" } });
-    fireEvent.submit(screen.getByRole("button", { name: "Add folder" }).closest("form")!);
-    await shownToast("Could not create folder.");
+    renderWithTooltips(
+      <NuqsTestingAdapter>
+        <EditedSection projectId="p" perm={{ actions: ["create_folder"] }} canShare={false} onOpenPanel={() => {}} />
+      </NuqsTestingAdapter>,
+    );
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Actions for Edited" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New group…" }));
+    fireEvent.change(await screen.findByLabelText("Group name"), { target: { value: "Selects" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create group" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(GENERIC_ERROR);
+    expect(document.body.textContent).not.toContain(RAW);
   });
 
   it("review queue: load refusal", async () => {

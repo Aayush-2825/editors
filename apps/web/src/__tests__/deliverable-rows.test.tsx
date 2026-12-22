@@ -1,17 +1,14 @@
-/** Deliverable rows show versions and review status; the queue skips archived videos. */
+/** The review queue skips archived videos. */
 import * as React from "react";
-import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ReviewQueuePage from "@/app/review/page";
-import { ProjectVideosPanel } from "@/components/video/project-videos-panel";
 import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
   getCurrentWorkspace: vi.fn(),
   listProjects: vi.fn(),
   listProjectVideos: vi.fn(),
-  listProjectFolders: vi.fn(),
-  unarchiveVideoAsset: vi.fn(),
 }));
 
 vi.mock("@/lib/api-client", async (importOriginal) => {
@@ -50,7 +47,6 @@ beforeEach(() => {
     actor: { userId: "u1", role: "project_manager", name: "Maya", email: "m@x.test" },
   });
   mocks.listProjects.mockResolvedValue({ projects: [{ id: "p1", name: "Film" }] });
-  mocks.listProjectFolders.mockResolvedValue({ folders: [] });
   // The server does the archived filtering and the counting.
   mocks.listProjectVideos.mockImplementation(async (_projectId, _slug, query: { archived?: string }) => ({
     _perm: { actions: ["view"] },
@@ -62,33 +58,6 @@ beforeEach(() => {
   }));
 });
 afterEach(cleanup);
-
-describe("deliverable rows", () => {
-  it("shows the version stack and the latest review status", async () => {
-    renderWithTooltips(<ProjectVideosPanel projectId="p1" />);
-    const row = (await screen.findByText("Live cut")).closest("[data-deliverable]") as HTMLElement;
-    expect(within(row).getByRole("list", { name: "Versions" }).textContent).toMatch(/v2.*v1.*Superseded/);
-    const badge = within(row).getByText("Changes requested");
-    expect(badge.getAttribute("data-status")).toBe("urgent");
-  });
-});
-
-describe("archived filter", () => {
-  it("keeps archived videos out of the list until asked, and unarchives from there", async () => {
-    mocks.unarchiveVideoAsset.mockResolvedValue({ asset: {} });
-    renderWithTooltips(<ProjectVideosPanel projectId="p1" />);
-    await screen.findByText("Live cut");
-    expect(screen.queryByText("Old cut")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: /^Archived/ }));
-    const row = (await screen.findByText("Old cut")).closest("[data-deliverable]") as HTMLElement;
-    expect(screen.queryByText("Live cut")).toBeNull();
-    await act(async () => {
-      fireEvent.click(within(row).getByRole("button", { name: "Unarchive" }));
-    });
-    expect(mocks.unarchiveVideoAsset).toHaveBeenCalledWith("d2", 3);
-  });
-});
 
 describe("review queue", () => {
   it("does not list an archived deliverable", async () => {
