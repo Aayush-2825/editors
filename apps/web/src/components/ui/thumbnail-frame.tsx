@@ -3,6 +3,7 @@
 import * as React from "react";
 import { FilmIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { ICON_STROKE } from "@/lib/icon-stroke";
 import { Spinner } from "./spinner";
 import { formatTimecode } from "./timecode";
 import { VersionChip } from "./version-chip";
@@ -38,6 +39,8 @@ export interface ThumbnailFrameProps {
   timecodeMs?: number;
   /** Version display number; shown top left. */
   version?: number;
+  /** The flat look of DESIGN_SYSTEM section 12: no radius, plain badges. New and moved screens set it. */
+  flat?: boolean;
   className?: string;
 }
 
@@ -54,6 +57,7 @@ export function ThumbnailFrame({
   aspect = "16:9",
   timecodeMs,
   version,
+  flat = false,
   className,
 }: ThumbnailFrameProps) {
   const [erroredSrc, setErroredSrc] = React.useState<string | null>(null);
@@ -67,7 +71,8 @@ export function ThumbnailFrame({
     <div
       data-state={resolved}
       className={cn(
-        "relative w-full overflow-hidden rounded-tile bg-media-stage",
+        "relative w-full overflow-hidden bg-media-stage",
+        !flat && "rounded-tile",
         aspect === "16:9" ? "aspect-video" : "aspect-9/16",
         className,
       )}
@@ -86,16 +91,23 @@ export function ThumbnailFrame({
           {resolved === "processing" ? (
             <Spinner />
           ) : (
-            <FilmIcon aria-hidden="true" className="size-5" />
+            <FilmIcon aria-hidden="true" strokeWidth={flat ? ICON_STROKE : undefined} className={flat ? "size-4" : "size-5"} />
           )}
           <span className="text-caption">{STATE_LABEL[resolved as Exclude<ThumbnailState, "ready">]}</span>
         </div>
       )}
-      {version !== undefined ? (
+      {version === undefined ? null : flat ? (
+        <span className="absolute top-1 left-1 bg-scrim px-1 font-mono text-mono text-fg-strong">{`v${version}`}</span>
+      ) : (
         <VersionChip number={version} className="absolute top-1 left-1" />
-      ) : null}
+      )}
       {timecodeMs !== undefined ? (
-        <span className="absolute right-1 bottom-1 rounded-sm bg-scrim px-1.5 font-mono text-mono text-fg-strong">
+        <span
+          className={cn(
+            "absolute right-1 bottom-1 bg-scrim font-mono text-mono text-fg-strong",
+            flat ? "px-1" : "rounded-sm px-1.5",
+          )}
+        >
           {formatTimecode(timecodeMs)}
         </span>
       ) : null}
