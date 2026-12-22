@@ -3,7 +3,12 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   // A share token opens the share. The development server prints every request, the proxied API ones included.
-  logging: { incomingRequests: { ignore: [/\/share\//] } },
+  // Any letter may be percent-encoded, as in the API's own rule (`apps/api/src/lib/request-log.ts`).
+  logging: {
+    incomingRequests: {
+      ignore: [/(?:\/|%2f)(?:s|%73|%53)(?:h|%68|%48)(?:a|%61|%41)(?:r|%72|%52)(?:e|%65|%45)(?:\/|%2f)/i],
+    },
+  },
   output: "standalone",
   outputFileTracingRoot: path.join(import.meta.dirname, "../../"),
   transpilePackages: ["@repo/ui", "@repo/shared", "@repo/auth-client"],

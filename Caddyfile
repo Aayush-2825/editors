@@ -6,7 +6,7 @@
 	# unreachable, so the token is taken out of the address, and the Referer that repeats it is dropped.
 	log {
 		format filter {
-			request>uri regexp "(?i)(/share/+)[^/?#]+" "${1}[redacted]"
+			request>uri regexp "(?i)((?:\/|%2f)(?:s|%73|%53)(?:h|%68|%48)(?:a|%61|%41)(?:r|%72|%52)(?:e|%65|%45)(?:\/|%2f)+)[^/?#&]+" "${1}[redacted]"
 			request>headers>Referer delete
 		}
 	}

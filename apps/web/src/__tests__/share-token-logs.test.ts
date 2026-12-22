@@ -10,11 +10,23 @@ const isPrinted = (url: string) => {
 };
 
 describe("share tokens in the web server's log", () => {
-  it.each(["/share/tok_123", "/api/v1/share/tok_123", "/api/v1/share/tok_123/guest"])("does not print %s", (url) => {
+  it.each([
+    "/share/tok_123",
+    "/api/v1/share/tok_123",
+    "/api/v1/share/tok_123/guest",
+    "/api/v1/SHARE/tok_123",
+    "/api/v1/%73hare/tok_123",
+    "/api/v1/%53%48%41%52%45/tok_123",
+    "/api/v1/share%2ftok_123",
+    "/api/v1/share%2Ftok_123",
+    "/sign-in?redirect=/share/tok_123",
+    "/health?from=%2Fshare%2Ftok_123",
+    "/health?from=%2f%73hare%2ftok_123&x=1",
+  ])("does not print %s", (url) => {
     expect(isPrinted(url)).toBe(false);
   });
 
-  it.each(["/projects", "/api/v1/workspace/share-links"])("still prints %s", (url) => {
+  it.each(["/projects", "/api/v1/workspace/share-links", "/shared/1", "/projects?view=share", "/health?from=%2Fshares%2F1"])("still prints %s", (url) => {
     expect(isPrinted(url)).toBe(true);
   });
 });
