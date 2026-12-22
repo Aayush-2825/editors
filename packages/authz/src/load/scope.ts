@@ -46,6 +46,12 @@ export function placedProjectCondition(ctx: Pick<PolicyContext, "actor" | "membe
   )!;
 }
 
+/** Does this project give a staff member a place in Tree A? The same rule for one project. */
+export function hasPlaceInTree(ctx: PolicyContext, projectId: string): boolean {
+  if (ctx.actor.kind !== "member") return false;
+  return ctx.memberProjectIds === null || ctx.memberProjectIds.has(projectId);
+}
+
 /** A `tasks` condition; `undefined` is every task (owners and PMs). */
 export function visibleTaskCondition(ctx: PolicyContext) {
   const none = inArray(tasks.id, []);

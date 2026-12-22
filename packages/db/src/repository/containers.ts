@@ -8,10 +8,7 @@
  */
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { Database } from "../client.js";
-import { deliverables, projectContainers, projects } from "../schema/tables.js";
-
-/** `root_key` of the staff-only "No client" root. */
-export const NO_CLIENT_ROOT = "none";
+import { clients, deliverables, projectContainers, projects } from "../schema/tables.js";
 
 export interface ContainerFactRow {
   readonly id: string;
@@ -24,6 +21,7 @@ export interface ContainerCrumb {
   readonly id: string;
   readonly name: string;
   readonly clientId: string | null;
+  readonly clientName: string | null;
 }
 
 /** Counts are of everything below that the caller sees, at any depth. */
@@ -110,7 +108,7 @@ export function containerQueries(executor: Pick<Database, "execute">, workspaceI
     },
 
     path: async (id) => {
-      const { rows } = await executor.execute<{ id: string; name: string; client_id: string | null }>(sql`
+      const { rows } = await executor.execute<{ id: string; name: string; client_id: string | null; client_name: string | null }>(sql`
         WITH RECURSIVE up AS (
           SELECT id, name, client_id, parent_id, depth FROM ${projectContainers}
            WHERE ${inWorkspace} AND ${projectContainers.id} = ${id} AND ${projectContainers.deletedAt} IS NULL
@@ -118,44 +116,49 @@ export function containerQueries(executor: Pick<Database, "execute">, workspaceI
           SELECT c.id, c.name, c.client_id, c.parent_id, c.depth FROM ${projectContainers} c JOIN up ON c.id = up.parent_id
            WHERE c.workspace_id = ${workspaceId}
         )
-        SELECT id, name, client_id FROM up ORDER BY depth`);
-      return rows.map((row) => ({ id: row.id, name: row.name, clientId: row.client_id }));
+        SELECT up.id, up.name, up.client_id, client.name AS client_name
+          FROM up LEFT JOIN ${clients} client ON client.workspace_id = ${workspaceId} AND client.id = up.client_id
+         ORDER BY up.depth`);
+      return rows.map((row) => ({ id: row.id, name: row.name, clientId: row.client_id, clientName: row.client_name }));
     },
 
     children: async ({ rootKey, parentId, placed }) => {
-      // `visible`: the containers holding a placed project, and all above them. `climb`
-      // pairs each of those with every container it is in, itself included.
+      // The rows are the visible containers of this root, and only those: the climb is
+      // in SQL. Counting below each of them is done here, because the planner takes a
+      // second recursion for millions of rows; a root holds at most 500 live containers.
       const { rows } = await executor.execute<{
         id: string;
+        parent_id: string | null;
         name: string;
         row_version: number;
-        containers: number;
-        projects: number;
+        filed: number;
       }>(sql`
         WITH RECURSIVE filed (id, n) AS (
           SELECT ${projects.containerId}, count(*)::int FROM ${projects} WHERE ${filed(placed, rootKey)} GROUP BY 1
-        ), visible (id, parent_id) AS (
-          SELECT c.id, c.parent_id FROM ${projectContainers} c
-           WHERE c.workspace_id = ${workspaceId} AND c.root_key = ${rootKey} AND c.deleted_at IS NULL
-             AND ${placed === undefined ? sql`true` : sql`c.id IN (SELECT filed.id FROM filed)`}
+        ), above (id) AS (
+          SELECT filed.id FROM filed
           UNION
-          SELECT c.id, c.parent_id FROM ${projectContainers} c JOIN visible ON c.id = visible.parent_id
-           WHERE c.workspace_id = ${workspaceId}
-        ), climb (leaf, id) AS (
-          SELECT visible.id, visible.id FROM visible
-          UNION ALL
-          SELECT climb.leaf, visible.parent_id FROM climb JOIN visible ON visible.id = climb.id
-           WHERE visible.parent_id IS NOT NULL
+          SELECT c.parent_id FROM ${projectContainers} c JOIN above ON c.id = above.id
+           WHERE c.workspace_id = ${workspaceId} AND c.parent_id IS NOT NULL
         )
-        SELECT c.id, c.name, c.row_version, count(*)::int - 1 AS containers, coalesce(sum(filed.n), 0)::int AS projects
+        SELECT c.id, c.parent_id, c.name, c.row_version, coalesce(filed.n, 0) AS filed
           FROM ${projectContainers} c
-          JOIN climb ON climb.id = c.id
-          LEFT JOIN filed ON filed.id = climb.leaf
-         WHERE c.workspace_id = ${workspaceId} AND c.root_key = ${rootKey}
-           AND c.parent_id IS NOT DISTINCT FROM ${parentId}::text
-         GROUP BY c.id
+          LEFT JOIN filed ON filed.id = c.id
+         WHERE c.workspace_id = ${workspaceId} AND c.root_key = ${rootKey} AND c.deleted_at IS NULL
+           AND ${placed === undefined ? sql`true` : sql`c.id IN (SELECT above.id FROM above)`}
          ORDER BY lower(c.name) COLLATE "C", c.id`);
-      return rows.map(({ row_version: rowVersion, ...row }) => ({ ...row, rowVersion }));
+      const parentOf = new Map(rows.map((row) => [row.id, row.parent_id]));
+      const counts = new Map(rows.map((row) => [row.id, { containers: 0, projects: row.filed }]));
+      for (const row of rows) {
+        for (let at = row.parent_id; at !== null; at = parentOf.get(at) ?? null) {
+          const count = counts.get(at)!;
+          count.containers += 1;
+          count.projects += row.filed;
+        }
+      }
+      return rows
+        .filter((row) => row.parent_id === parentId)
+        .map((row) => ({ id: row.id, name: row.name, rowVersion: row.row_version, ...counts.get(row.id)! }));
     },
 
     placedTree: async (placed, videos) => {

@@ -201,6 +201,11 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   },
   [`GET ${WORKSPACE}/invitations`]: { url: "/invitations" },
   [`DELETE ${WORKSPACE}/invitations/:invitationId`]: { url: "/invitations/invite-a" },
+  // The hierarchy.
+  [`GET ${WORKSPACE}/hierarchy/clients`]: { url: "/hierarchy/clients" },
+  [`GET ${WORKSPACE}/hierarchy/nodes`]: { url: "/hierarchy/nodes?clientId=client-a" },
+  [`GET ${WORKSPACE}/projects/:projectId/workspace`]: { url: "/projects/project-a/workspace" },
+  [`GET ${WORKSPACE}/portal/hierarchy`]: { url: "/portal/hierarchy" },
   // Projects and tasks.
   [`GET ${WORKSPACE}/projects`]: { url: "/projects" },
   [`POST ${WORKSPACE}/projects`]: { url: "/projects", payload: { name: "New" } },

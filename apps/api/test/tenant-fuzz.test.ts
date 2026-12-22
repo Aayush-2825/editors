@@ -101,6 +101,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`GET ${WORKSPACE}/projects/:projectId/files`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/files/:fileId/download`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/members`]: undefined,
+  [`GET ${WORKSPACE}/projects/:projectId/workspace`]: undefined,
   [`PUT ${WORKSPACE}/projects/:projectId/member-assignments`]: {
     memberId: "member-a",
     assigned: true,
