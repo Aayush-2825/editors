@@ -25,6 +25,7 @@ import {
 } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
 import { errorCopy } from "@/lib/reason-copy";
+import type { LiveStatus } from "@/components/scripts/script-blocknote-editor";
 
 const ScriptBlockNoteEditor = dynamic(
   () =>
@@ -36,6 +37,16 @@ const ScriptBlockNoteEditor = dynamic(
     loading: () => <Skeleton className="h-130 w-full rounded-2xl" />,
   },
 );
+
+const LIVE_STATUS_LABEL: Record<LiveStatus, string> = {
+  opening: "Opening",
+  live: "Live",
+  offline: "Offline",
+  unreachable: "Offline",
+  refused: "Closed",
+  evicted: "Closed",
+  "too-large": "Not saving",
+};
 
 type ScriptDetail = Awaited<ReturnType<typeof api.getScript>>;
 
@@ -65,7 +76,8 @@ export default function ScriptEditorPage() {
     "comments",
   );
   const [inspectorOpen, setInspectorOpen] = React.useState(true);
-  const [yjsConnected, setYjsConnected] = React.useState(false);
+  const [liveStatus, setLiveStatus] = React.useState<LiveStatus>("opening");
+  const yjsConnected = liveStatus === "live";
 
   const snapshotGetterRef = React.useRef<
     (() => { sectionTitles: string[] }) | null
@@ -239,7 +251,7 @@ export default function ScriptEditorPage() {
       headerActions={
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant={yjsConnected ? "success" : "secondary"}>
-            {yjsConnected ? "Live Yjs" : "Syncing"}
+            {LIVE_STATUS_LABEL[liveStatus]}
           </Badge>
           {offers(perm, "write_script") ? (
             <Button size="sm" variant="outline" onClick={handleSave} disabled={saving || !editable}>
@@ -362,7 +374,7 @@ export default function ScriptEditorPage() {
                 editable={editable}
                 userName={current?.actor.name ?? "Studio Member"}
                 realtimeWsOrigin={getRealtimeWsOrigin()}
-                onConnectionChange={setYjsConnected}
+                onStatusChange={setLiveStatus}
                 onSelectedBlockChange={setSelectedBlockId}
                 onSnapshotReady={(getter) => {
                   snapshotGetterRef.current = getter;

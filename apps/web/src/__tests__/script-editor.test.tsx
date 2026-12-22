@@ -3,7 +3,7 @@
  * BlockNote editor runs here; only the network side of the provider is replaced.
  */
 import * as React from "react";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 
@@ -12,18 +12,30 @@ interface FakeProvider {
     name: string;
     document: Y.Doc;
     onSynced?: () => void;
-    onDisconnect?: () => void;
+    onClose?: (data: { event: { code: number; reason: string } }) => void;
+    onAuthenticated?: (data: { scope: "read-write" | "readonly" }) => void;
     onAuthenticationFailed?: (event: { reason: string }) => void;
   };
   destroyed: boolean;
+  /** How often it was told to connect now, and to stop. */
+  connects: number;
+  disconnects: number;
 }
 const providers = vi.hoisted(() => [] as unknown[]) as FakeProvider[];
 vi.mock("@hocuspocus/provider", () => ({
   HocuspocusProvider: class {
     destroyed = false;
+    connects = 0;
+    disconnects = 0;
     awareness = undefined;
     constructor(public configuration: FakeProvider["configuration"]) {
       providers.push(this as never);
+    }
+    connect() {
+      this.connects += 1;
+    }
+    disconnect() {
+      this.disconnects += 1;
     }
     destroy() {
       this.destroyed = true;
@@ -63,10 +75,14 @@ beforeAll(() => {
   };
 });
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   providers.length = 0;
+  statuses.mockClear();
 });
 
+const statuses = vi.fn();
+const close = (code: number) => act(() => live()[0]!.configuration.onClose?.({ event: { code, reason: "" } }));
 const open = (props: Partial<React.ComponentProps<typeof ScriptBlockNoteEditor>> = {}) =>
   render(
     <React.StrictMode>
@@ -75,6 +91,7 @@ const open = (props: Partial<React.ComponentProps<typeof ScriptBlockNoteEditor>>
         editable
         userName="Ada"
         realtimeWsOrigin="ws://live.test"
+        onStatusChange={statuses}
         {...props}
       />
     </React.StrictMode>,
@@ -135,6 +152,98 @@ describe("ScriptBlockNoteEditor", () => {
         expect(text).toContain("from Ben");
       }
     }
+  });
+
+  it("ignores a provider it has already replaced", async () => {
+    const { container, rerender } = open();
+    await settle();
+    const old = live()[0]!;
+    rerender(
+      <React.StrictMode>
+        <ScriptBlockNoteEditor scriptId="s2" editable userName="Ada" realtimeWsOrigin="ws://live.test" onStatusChange={statuses} />
+      </React.StrictMode>,
+    );
+    await settle();
+    expect(old.destroyed).toBe(true);
+    statuses.mockClear();
+    await sync(old, FILLED);
+    act(() => old.configuration.onClose?.({ event: { code: 4403, reason: "FORBIDDEN" } }));
+    expect(container.querySelector(".ProseMirror")).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("Opening the live script…");
+    expect(statuses).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the connection fails", () => close(1006)],
+    ["nothing answers in ten seconds", () => act(() => void vi.advanceTimersByTime(10_000))],
+  ])("says that the server cannot be reached when %s, and tries again on request", async (_name, fail) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { container } = open();
+    await settle();
+    const first = live()[0]!;
+    fail();
+    expect(screen.getByRole("status").textContent).toContain("The live server cannot be reached.");
+    expect(statuses).toHaveBeenLastCalledWith("unreachable");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await settle();
+    expect(first.destroyed).toBe(true);
+    expect(screen.getByRole("status").textContent).toContain("Opening the live script…");
+    await sync(live()[0]!, FILLED);
+    expect(container.querySelector('[contenteditable="true"]')?.textContent).toContain("First line");
+    act(() => void vi.advanceTimersByTime(10_000));
+    expect(statuses).toHaveBeenLastCalledWith("live");
+  });
+
+  it("keeps the text editable through a dropped connection, and says so until it is back", async () => {
+    const { container } = open();
+    await settle();
+    await sync(live()[0]!, FILLED);
+    close(1006);
+    expect(screen.getByRole("status").textContent).toContain("You are offline.");
+    expect(statuses).toHaveBeenLastCalledWith("offline");
+    write(container, "Typed offline");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    // The same provider: a new one would drop what was typed offline.
+    expect([live().length, live()[0]!.connects, live()[0]!.disconnects]).toEqual([1, 1, 0]);
+    await sync(live()[0]!, FILLED);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(container.querySelector('[contenteditable="true"]')?.textContent).toContain("Typed offline");
+  });
+
+  it("closes the script for good when the person's access changed (4403)", async () => {
+    const { container } = open();
+    await settle();
+    await sync(live()[0]!, FILLED);
+    close(4403);
+    expect(screen.getByRole("status").textContent).toBe("Your access to this script changed. Reload the page to continue.");
+    expect(container.querySelector(".ProseMirror")).toBeNull();
+    expect(live()[0]!.disconnects).toBe(1);
+    close(1006);
+    expect(statuses).toHaveBeenLastCalledWith("evicted");
+  });
+
+  it("stops at a script that is too large (4413), and leaves the text on screen to copy", async () => {
+    const { container } = open();
+    await settle();
+    await sync(live()[0]!, FILLED);
+    write(container, "The part that is not saved");
+    close(4413);
+    expect(screen.getByRole("status").textContent).toContain("This script is too large to save.");
+    expect(container.querySelector('[contenteditable="true"]')).toBeNull();
+    expect(container.querySelector(".ProseMirror")!.textContent).toContain("The part that is not saved");
+    expect(live()[0]!.disconnects).toBe(1);
+    close(1006);
+    expect(statuses).toHaveBeenLastCalledWith("too-large");
+  });
+
+  it("does not let someone type when the server says the script is read-only", async () => {
+    const { container } = open();
+    await settle();
+    act(() => live()[0]!.configuration.onAuthenticated?.({ scope: "readonly" }));
+    await sync(live()[0]!, FILLED);
+    expect(container.querySelector(".ProseMirror")!.textContent).toContain("First line");
+    expect(container.querySelector('[contenteditable="true"]')).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("You can read this script but not change it.");
   });
 
   it("says so when the live server refuses the script", async () => {

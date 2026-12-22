@@ -13,11 +13,12 @@ const mocks = vi.hoisted(() => ({
 }));
 /** The editor's side of the page. It offers its content, as it once did, to show that the page sends none of it. */
 interface EditorProps {
-  onConnectionChange?: (connected: boolean) => void;
+  onStatusChange?: (status: string) => void;
   onSnapshotReady?: (getter: () => object) => void;
 }
 const editor = vi.hoisted(() => ({ props: {} as object }));
-const connected = () => act(() => (editor.props as EditorProps).onConnectionChange?.(true));
+const become = (status: string) => act(() => (editor.props as EditorProps).onStatusChange?.(status));
+const connected = () => become("live");
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
   return { ...actual, api: { ...actual.api, ...mocks } };
@@ -67,6 +68,23 @@ describe("ScriptEditorPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /versions/i }));
     expect(await screen.findByText(/Approved cut/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /restore/i })).toBeNull();
+  });
+
+  it("names each state of the live script, and calls only a connected one live", async () => {
+    await open();
+    expect(screen.getByText("Opening")).toBeTruthy();
+    for (const [status, label] of [
+      ["live", "Live"],
+      ["offline", "Offline"],
+      ["unreachable", "Offline"],
+      ["evicted", "Closed"],
+      ["refused", "Closed"],
+      ["too-large", "Not saving"],
+    ] as const) {
+      become(status);
+      expect(screen.getByText(label), status).toBeTruthy();
+      expect(screen.queryByText("Syncing")).toBeNull();
+    }
   });
 
   it("saves the title and nothing of the text", async () => {
