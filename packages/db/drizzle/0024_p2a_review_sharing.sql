@@ -38,5 +38,6 @@ ALTER TABLE "comments" ADD CONSTRAINT "comments_guest_name_check" CHECK (CASE WH
 ALTER TABLE "email_deliveries" ADD CONSTRAINT "email_deliveries_event_check" CHECK ("email_deliveries"."event_id" IS NOT NULL OR "email_deliveries"."template" = 'guest_code');--> statement-breakpoint
 ALTER TABLE "guest_sessions" ADD CONSTRAINT "guest_sessions_otp_sends_check" CHECK ("guest_sessions"."otp_sends" >= 0);--> statement-breakpoint
 ALTER TABLE "notifications" ADD CONSTRAINT "notifications_not_into_itself" CHECK ("notifications"."grouped_into_id" <> "notifications"."id");--> statement-breakpoint
+ALTER TABLE "share_links" ADD CONSTRAINT "share_links_label_check" CHECK (char_length(btrim("share_links"."label")) BETWEEN 1 AND 120);--> statement-breakpoint
 ALTER TABLE "review_decisions" ADD CONSTRAINT "rd_guest_name_check" CHECK (CASE WHEN "review_decisions"."decided_by_kind" = 'guest' THEN "review_decisions"."guest_name" IS NOT NULL AND char_length("review_decisions"."guest_name") BETWEEN 1 AND 100
         ELSE "review_decisions"."guest_name" IS NULL END);

@@ -21,6 +21,7 @@ import {
   REVIEW_STATUSES,
   REVIEWER_STATES,
   PASSCODE_ALGOS,
+  SHARE_LINK_LABEL_LENGTH,
   SHARE_LINK_SCOPE_TYPES,
   SHARE_LINK_STORED_STATUSES,
   UPLOAD_SESSION_INTENTS,
@@ -1190,6 +1191,7 @@ export const shareLinks = pgTable(
       "share_links_scope_type_check",
       sql`${table.scopeType} IN (${oneOf(SHARE_LINK_SCOPE_TYPES)})`,
     ),
+    check("share_links_label_check", sql`char_length(btrim(${table.label})) BETWEEN 1 AND ${sql.raw(String(SHARE_LINK_LABEL_LENGTH))}`),
     check(
       "share_links_passcode_algo_check",
       sql`CASE WHEN ${table.passcodeHash} IS NULL THEN ${table.passcodeAlgo} IS NULL

@@ -1,5 +1,5 @@
 {
-  "id": "b14bf57f-1ff6-4008-b03e-4c5a2be323fd",
+  "id": "4a0091c5-a2ea-4c55-ac9f-a5bfb5f50a1c",
   "prevId": "1afd4451-9461-492a-a2e0-d86bcec1f2f3",
   "version": "7",
   "dialect": "postgresql",
@@ -8732,6 +8732,10 @@
         "share_links_scope_type_check": {
           "name": "share_links_scope_type_check",
           "value": "\"share_links\".\"scope_type\" IN ('deliverable', 'folder', 'project')"
+        },
+        "share_links_label_check": {
+          "name": "share_links_label_check",
+          "value": "char_length(btrim(\"share_links\".\"label\")) BETWEEN 1 AND 120"
         },
         "share_links_passcode_algo_check": {
           "name": "share_links_passcode_algo_check",
