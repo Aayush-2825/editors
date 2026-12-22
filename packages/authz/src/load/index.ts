@@ -7,6 +7,7 @@ export {
   placedProjectCondition,
   visibleDeliverableCondition,
   visibleProjectIds,
+  visibleRawCondition,
   visibleTaskCondition,
 } from "./scope.js";
 export { loadViewData, type ViewData, type ViewRefs } from "./view-data.js";

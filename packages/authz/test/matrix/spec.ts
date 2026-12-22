@@ -514,6 +514,7 @@ export const PROJECT_RULES = {
   create_task: STAFF,
   create_closed_task: MANAGERS,
   assign: MANAGERS,
+  assign_raw: MANAGERS,
 } as const satisfies Record<string, readonly Profile[]>;
 
 /**
@@ -565,6 +566,43 @@ export function expectedContainer(
   if (workspace === "suspended") return "read_only";
   const who: readonly Profile[] = CONTAINER_RULES[action];
   return readOnly(action, workspace, who.includes(profile) ? true : "role");
+}
+
+/** Tree B (FOLDERS-V2-AND-HIERARCHY-PLAN §9). `own`: what they created or uploaded themselves. */
+export const RAW_RULES = {
+  raw_folder: { view: STAFF, create_folder: STAFF, upload: STAFF, update: "own", delete: MANAGERS, assign_raw: MANAGERS },
+  project_file: { view: STAFF, download: STAFF, update: "own", delete: "own", assign_raw: MANAGERS },
+} as const satisfies Record<string, Record<string, readonly Profile[] | "own">>;
+
+/** `project`: how an editor or scriptwriter has the project; managers have every one. */
+export const RAW_CASES = [
+  { label: "in a project of theirs", project: "assigned", itemAssigned: false, own: false },
+  { label: "their own, in a project of theirs", project: "assigned", itemAssigned: false, own: true },
+  { label: "assigned to them, or below that, with only a task", project: "task", itemAssigned: true, own: false },
+  { label: "their own and assigned to them, with only a task", project: "task", itemAssigned: true, own: true },
+  { label: "a sibling or the parent, with only a task", project: "task", itemAssigned: false, own: false },
+  { label: "their own, not assigned, with only a task", project: "task", itemAssigned: false, own: true },
+  { label: "assigned to them, the task is gone", project: "none", itemAssigned: true, own: false },
+] as const;
+
+export function expectedRaw(
+  profile: Profile,
+  kind: keyof typeof RAW_RULES,
+  action: string,
+  item: Pick<(typeof RAW_CASES)[number], "project" | "itemAssigned" | "own">,
+  workspace: VersionState["workspace"],
+): Expected {
+  // Raw footage does not exist for a client or a guest, whatever they were granted.
+  if (profile === "client" || profile === "guest") return "not_found";
+  const manager = MANAGERS.includes(profile);
+  if (!manager && item.project === "none") return "not_found";
+  if (!manager && item.project === "task" && !item.itemAssigned) return "not_found";
+  if (workspace === "suspended") return "read_only";
+  const who = (RAW_RULES[kind] as Record<string, readonly Profile[] | "own">)[action]!;
+  let allowed = manager || (who === "own" ? item.own : who.includes(profile));
+  // An assignment opens the item and nothing more.
+  if (!manager && item.project === "task") allowed = action === "view" || action === "download";
+  return readOnly(action, workspace, allowed ? true : "role");
 }
 
 const OWNER_ONLY: readonly Profile[] = ["owner"];

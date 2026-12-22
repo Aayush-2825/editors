@@ -6,14 +6,18 @@
  */
 import {
   and,
+  assignedRaw,
   deliverableProjectOpenToClient,
   deliverables,
   eq,
   hasClientVisibleVersion,
   inArray,
   projectHasClientVisibleWork,
+  projectFiles,
   projects,
+  rawFolders,
   tasks,
+  type RawCondition,
 } from "@repo/db";
 import type { PolicyContext } from "../policy-context.js";
 import { among, anyOf } from "./conditions.js";
@@ -50,6 +54,18 @@ export function placedProjectCondition(ctx: Pick<PolicyContext, "actor" | "membe
 export function hasPlaceInTree(ctx: PolicyContext, projectId: string): boolean {
   if (ctx.actor.kind !== "member") return false;
   return ctx.memberProjectIds === null || ctx.memberProjectIds.has(projectId);
+}
+
+/**
+ * The raw folders and files of this project that the actor sees (FH §9), as a
+ * condition on each table; `undefined` is all of them. It also asks for the
+ * project: an assignment in a project the actor lost opens nothing.
+ */
+export function visibleRawCondition(ctx: PolicyContext, projectId: string): RawCondition | undefined {
+  const { actor } = ctx;
+  if (hasPlaceInTree(ctx, projectId)) return undefined;
+  if (actor.kind === "member" && ctx.taskProjectIds.has(projectId)) return assignedRaw(ctx.workspace.id, actor.userId);
+  return { folders: inArray(rawFolders.id, []), files: inArray(projectFiles.id, []) };
 }
 
 /** A `tasks` condition; `undefined` is every task (owners and PMs). */

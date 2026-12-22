@@ -11,6 +11,8 @@
  *   task; on a project it is naming one on a task created there.
  * - `view_project_files` lists and downloads a project's non-reviewable files; staff only, never a
  *   client or guest (A7b).
+ * - `assign_raw` says who raw folders and files belong to (FH §8); on a project it is asking whom
+ *   one may name there. It never grants the project.
  * - `manage_upload` finishes or aborts an upload someone else started. Whoever
  *   started it needs only `upload`.
  * - `set_payable_editor` changes who a deliverable's D6 earning goes to (A8).
@@ -60,6 +62,7 @@ export const ACTIONS = [
   "delete_folder",
   "create_task",
   "create_closed_task",
+  "assign_raw",
   // Members.
   "update_member",
   "remove_member",
@@ -103,6 +106,8 @@ export const RESOURCE_KINDS = [
   "payout_request",
   "member",
   "project_container",
+  "raw_folder",
+  "project_file",
   "workspace",
 ] as const;
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -129,6 +134,7 @@ export const RESOURCE_ACTIONS = {
     "create_task",
     "create_closed_task",
     "assign",
+    "assign_raw",
   ],
   task: ["view", "update", "delete", "deliver", "reopen", "archive", "assign"],
   deliverable: [
@@ -170,6 +176,9 @@ export const RESOURCE_ACTIONS = {
   member: ["update_member", "remove_member"],
   /** A folder of Tree A. It grants nothing; creating one is `manage_projects`. */
   project_container: ["view", "update", "delete"],
+  /** A folder of Tree B. `create_folder` and `upload` put something into it. */
+  raw_folder: ["view", "create_folder", "upload", "update", "delete", "assign_raw"],
+  project_file: ["view", "download", "update", "delete", "assign_raw"],
   /**
    * The workspace itself (`id` is the workspace id): what a role may do that no
    * single row decides. `view` is any member or client.

@@ -3,6 +3,7 @@ import type { PgTable } from "drizzle-orm/pg-core";
 import type { Database as RawDatabase } from "../client.js";
 import { rawDatabase, type Database } from "../handle.js";
 import { containerQueries, type ContainerQueries } from "./containers.js";
+import { rawQueries, type RawQueries } from "./raw.js";
 import { storeProjectAccessRequest, type StoreProjectAccessRequest } from "./project-access.js";
 import { storageUsage, type StorageUsage } from "./storage-usage.js";
 import { createQueries, type Executor, type Queries, type ScopePolicy } from "./queries.js";
@@ -27,6 +28,8 @@ export interface ScopedRepository extends Queries {
   storageUsage: () => Promise<StorageUsage>;
   /** Tree A: containers and what lies below them. Sees the transaction it runs in. */
   readonly containers: ContainerQueries;
+  /** Tree B: raw folders and files. Sees the transaction it runs in. */
+  readonly raw: RawQueries;
   /** Runs `work` in one transaction with the same workspace scope. */
   transaction: <T>(work: (tx: ScopedRepository) => Promise<T>) => Promise<T>;
 }
@@ -81,6 +84,7 @@ function buildScope(
     storeProjectAccessRequest: (input) => storeProjectAccessRequest(executor, workspaceId, input),
     storageUsage: () => storageUsage(executor, workspaceId),
     containers: containerQueries(executor, workspaceId),
+    raw: rawQueries(executor, workspaceId),
     transaction: (work) => executor.transaction((tx) => work(buildScope(tx, workspaceId))),
   };
 }

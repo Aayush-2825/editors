@@ -53,6 +53,9 @@ export interface PolicyContext {
   readonly members: ReadonlyMap<string, MemberFacts>;
   /** Live folders of Tree A asked about. */
   readonly containers: ReadonlyMap<string, ContainerFacts>;
+  /** Live folders and files of Tree B asked about. */
+  readonly rawFolders: ReadonlyMap<string, RawFolderFacts>;
+  readonly projectFiles: ReadonlyMap<string, ProjectFileFacts>;
 }
 
 export interface WorkspaceFacts {
@@ -183,6 +186,25 @@ export interface ContainerFacts {
    * (`placedProjectCondition`). Not asked for managers, who see every container.
    */
   readonly leadsToWork: boolean;
+}
+
+export interface RawFolderFacts {
+  readonly id: string;
+  readonly projectId: string;
+  readonly createdById: string | null;
+  /**
+   * Assigned to the actor, or below a folder that is (FH §8). Counts only while
+   * the project is theirs through a task; not asked for people of the project.
+   */
+  readonly assigned: boolean;
+}
+
+/** Its task is not a fact here: `project_files.task_id` grants nothing (FH §9). */
+export interface ProjectFileFacts {
+  readonly id: string;
+  readonly projectId: string;
+  readonly uploadedBy: string;
+  readonly assigned: boolean;
 }
 
 /** True when the actor's epoch is older than the stored one (§5.8): reload before deciding. */
