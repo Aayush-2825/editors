@@ -6,6 +6,7 @@ import { BottomTabBar } from "./bottom-tab-bar";
 import { Rail } from "./rail";
 import { Sidebar, SidebarToggle, useSidebar, type SidebarContent } from "./sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { UploadTray } from "@/components/uploads/upload-tray";
 import { TopBar, type AvatarMenuProps } from "./top-bar";
 import type { ShellCrumb, ShellNavItem } from "./types";
 import { usePersistedFlag } from "./use-persisted-flag";
@@ -93,6 +94,7 @@ export function AppShell({
           </main>
           {contextPanel}
         </div>
+        <UploadTray />
       </div>
       <BottomTabBar items={items} newEntries={newEntries} />
     </div>

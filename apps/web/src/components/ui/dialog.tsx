@@ -27,6 +27,7 @@ export function DialogContent({
   flat = false,
   className,
   children,
+  onOpenAutoFocus,
   ...props
 }: DialogContentProps) {
   return (
@@ -38,13 +39,14 @@ export function DialogContent({
         // Not on Close, where Radix would start: focus there opens a tooltip, and the
         // first Escape would then close the tooltip instead of the dialog.
         onOpenAutoFocus={
-          flat
+          onOpenAutoFocus ??
+          (flat
             ? (event) => {
                 event.preventDefault();
                 const dialog = event.currentTarget as HTMLElement;
                 (dialog.querySelector<HTMLElement>("input, select, textarea") ?? dialog).focus();
               }
-            : undefined
+            : undefined)
         }
         className={cn(
           "fixed top-1/2 left-1/2 z-50 flex max-h-dvh w-11/12 max-w-lg -translate-x-1/2 -translate-y-1/2",

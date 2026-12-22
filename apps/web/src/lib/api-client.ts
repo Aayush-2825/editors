@@ -59,6 +59,9 @@ import type {
   EditedItem,
   HierarchyCrumb,
   PlanVideoInput,
+  RawFileItem,
+  RawFolderItem,
+  RawOwner,
   ProjectSection,
   ProjectTab,
 } from "@repo/shared";
@@ -386,6 +389,29 @@ export interface HierarchyNodesResponse {
 
 /** `EditedItem` as it comes over the wire. */
 export type EditedVideo = Omit<EditedItem<Perm>, "dueAt"> & { dueAt: string | null };
+
+/** The raw items of a project as they come over the wire. */
+export type RawFolderRow = RawFolderItem<Perm>;
+export type RawFileRow = Omit<RawFileItem<Perm>, "createdAt"> & { createdAt: string };
+
+export interface RawListParams extends PageParams {
+  folderId?: string;
+  /** `me`, a member id, or `none`. */
+  owner?: string;
+}
+
+export interface RawListResponse {
+  /** From the first folder this person may know of. */
+  path: { id: string; name: string }[];
+  /** On the first page only. */
+  folders: RawFolderRow[];
+  files: RawFileRow[];
+  nextCursor: string | null;
+}
+
+export type RawTarget = { kind: "folder" | "file"; id: string };
+
+const rawPath = (projectId: string, rest = "") => `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/raw${rest}`;
 
 export interface EditedListParams extends PageParams {
   status?: WorkflowSystemCategory;
@@ -1098,6 +1124,38 @@ export const api = {
       `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/edited${queryString(query)}`,
       { signal },
     ),
+  listRaw: (projectId: string, query: RawListParams = {}, signal?: AbortSignal) =>
+    apiRequest<RawListResponse>(rawPath(projectId, queryString(query)), { signal }),
+  createRawFolder: (projectId: string, input: { parentId: string | null; name: string }, idempotencyKey: string) =>
+    apiRequest<{ folder: { id: string; name: string } }>(rawPath(projectId, "/folders"), {
+      method: "POST",
+      body: JSON.stringify(input),
+      headers: { "Idempotency-Key": idempotencyKey },
+    }),
+  renameRaw: (projectId: string, { kind, id }: RawTarget, input: { name: string; expectedRowVersion: number }) =>
+    apiRequest<unknown>(rawPath(projectId, `/${kind}s/${encodeURIComponent(id)}`), {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+  deleteRaw: (projectId: string, { kind, id }: RawTarget, expectedRowVersion: number) =>
+    apiRequest<unknown>(rawPath(projectId, `/${kind}s/${encodeURIComponent(id)}${queryString({ expectedRowVersion })}`), {
+      method: "DELETE",
+    }),
+  moveRawFolder: (projectId: string, folderId: string, input: { parentId: string | null; expectedRowVersion: number }) =>
+    apiRequest<unknown>(rawPath(projectId, `/folders/${encodeURIComponent(folderId)}/move`), {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  moveRawFiles: (projectId: string, files: { id: string; expectedRowVersion: number }[], folderId: string | null) =>
+    apiRequest<unknown>(rawPath(projectId, "/files/move"), { method: "POST", body: JSON.stringify({ files, folderId }) }),
+  /** The original to save, or what a browser can show of it. */
+  getRawFileUrl: (projectId: string, fileId: string, use: "download" | "playback", signal?: AbortSignal) =>
+    apiRequest<{ url: string; mimeType?: string }>(rawPath(projectId, `/files/${encodeURIComponent(fileId)}/${use}`), { signal }),
+  /** `workspace_members.id`s. */
+  assignRaw: (projectId: string, input: { targets: RawTarget[]; add: string[]; remove: string[] }) =>
+    apiRequest<unknown>(rawPath(projectId, "/assignments"), { method: "PUT", body: JSON.stringify(input) }),
+  listRawAssignees: (projectId: string, query: { q?: string } = {}, signal?: AbortSignal) =>
+    apiRequest<{ assignees: RawOwner[] }>(rawPath(projectId, `/assignees${queryString(query)}`), { signal }),
   planVideo: (projectId: string, input: PlanVideoInput, idempotencyKey: string) =>
     apiRequest<{ deliverableId: string; taskId: string }>(
       `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/videos/plan`,

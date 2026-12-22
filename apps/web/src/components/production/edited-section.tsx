@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ClapperboardIcon } from "lucide-react";
 import { MAX_PAGE_SIZE } from "@repo/shared";
 import { NameDialog } from "@/components/hierarchy/name-dialog";
+import { useUploadQueue } from "@/components/uploads/uploads-provider";
 import {
   ActionMenu,
   EmptyState,
@@ -31,8 +32,12 @@ import {
 import { api, type EditedVideo, type Perm } from "@/lib/api-client";
 import { dueText } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
-import { errorCopy } from "@/lib/reason-copy";
+import { disabledCopy, errorCopy } from "@/lib/reason-copy";
+import { planDrop, readPicked, type Dropped } from "@/lib/folder-drop";
+import { locked, offers } from "@/lib/perm";
+import { pickFiles } from "@/lib/pick-files";
 import { useCursorList } from "@/lib/use-cursor-list";
+import { useFileDrop } from "@/lib/use-file-drop";
 import type { ProjectPanel } from "./project-page";
 import { useEditedUrl, useVideoChange, useVideoGroups, VIDEO_STATUS, VIDEO_STATUSES } from "./use-edited";
 import { VersionsDialog } from "./versions-dialog";
@@ -85,6 +90,38 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
   });
   const close = () => setOpen(null);
 
+  const uploads = useUploadQueue();
+  /** Each file is a video of its own, in the group that is chosen. */
+  const upload = (dropped: Dropped) => {
+    const refusal = !offers(perm, "upload")
+      ? "You cannot upload videos to this project."
+      : locked(perm, "upload")
+        ? disabledCopy("upload", "read_only")
+        : null;
+    // The folders say nothing here, but the limits of one drop are the same.
+    const plan = refusal ? { refused: refusal } : planDrop({ folders: [], files: dropped.files.map(({ file }) => ({ path: [], file })) }, 0);
+    if ("refused" in plan) return push({ message: plan.refused, tone: "urgent" });
+    uploads?.add(
+      plan.files.map(({ file }) => ({
+        file,
+        place: group ? `Edited, ${group}` : "Edited",
+        target: () => ({
+          intent: "new_deliverable",
+          projectId,
+          newDeliverableName: file.name.replace(/\.[^.]+$/, "").slice(0, 200) || file.name,
+          folderName: group,
+        }),
+      })),
+    );
+  };
+  const uploadVersion = (video: Video) =>
+    pickFiles({ accept: "video/*" }, ([file]) =>
+      uploads?.add([
+        { file: file!, place: video.name, target: () => ({ intent: "new_version", projectId, targetDeliverableId: video.id }) },
+      ]),
+    );
+  const drop = useFileDrop(upload);
+
   const project = encodeURIComponent(projectId);
   const taskHref = (taskId: string | null) =>
     taskId ? `/tasks?project=${project}&task=${encodeURIComponent(taskId)}` : `/tasks?project=${project}`;
@@ -132,6 +169,11 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
     permMenu(video._perm, [
       video.taskId !== null && video.versionId !== null && { label: "Open task", onSelect: () => router.push(taskHref(video.taskId)) },
       video.versionId !== null && { label: "Versions…", onSelect: () => setOpen({ action: "versions", video }) },
+      {
+        label: video.versionId === null ? "Upload first version…" : "Upload new version…",
+        needs: "upload",
+        onSelect: () => uploadVersion(video),
+      },
       { label: "Rename", needs: "update", onSelect: () => setOpen({ action: "rename", video }) },
       { label: "Change group…", needs: "update", onSelect: () => setOpen({ action: "group", video }) },
       { label: "Archive", needs: "archive", onSelect: () => setOpen({ action: "archive", video }) },
@@ -153,7 +195,21 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
 
   const isFiltered = Object.keys(filter).length > 0;
   return (
-    <Section title="Edited" divided>
+    <Section
+      title="Edited"
+      divided
+      {...drop.props}
+      isDropTarget={drop.over}
+      action={
+        offers(perm, "upload")
+          ? {
+              label: "Upload",
+              onClick: () => pickFiles({ accept: "video/*", multiple: true }, (files) => upload(readPicked(files))),
+              disabledReason: locked(perm, "upload") ? disabledCopy("upload", "read_only") : undefined,
+            }
+          : undefined
+      }
+    >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <InlineSelect
           label="Status"

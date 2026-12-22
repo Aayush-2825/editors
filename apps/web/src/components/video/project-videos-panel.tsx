@@ -50,7 +50,8 @@ import {
   type VideoAssetRow,
   type VideoListParams,
 } from "@/lib/api-client";
-import { DuplicateDialog, type PendingDuplicate } from "@/components/video/duplicate-dialog";
+import { DuplicateDialog } from "@/components/video/duplicate-dialog";
+import type { PendingDuplicate } from "@/lib/upload-queue";
 import { ActionButton } from "@/components/ui/action-button";
 import { LoadMore } from "@/components/ui/data-table";
 import { StatusBadge } from "@/components/ui/status-badge";

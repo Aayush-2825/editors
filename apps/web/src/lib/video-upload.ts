@@ -6,13 +6,14 @@
  */
 import AwsS3 from "@uppy/aws-s3";
 import Uppy from "@uppy/core";
-import type { CreateUploadInput, DuplicateSuggestion, SignUploadRequest, UploadResult } from "@repo/shared";
+import type { CreateUploadInput, DuplicateSuggestion, ProjectFileKind, SignUploadRequest, UploadResult } from "@repo/shared";
 import { api, ApiClientError, type UploadSession } from "./api-client";
+import { patiently } from "./patiently";
 
 export type UploadTarget =
   | { intent: "new_deliverable"; projectId: string; newDeliverableName: string; folderName?: string | null; taskId?: string | null; isClientVisible?: boolean }
   | { intent: "new_version"; projectId: string; targetDeliverableId: string; isClientVisible?: boolean }
-  | { intent: "project_file"; projectId: string; taskId?: string | null; projectFileKind?: "reference" | "other" };
+  | { intent: "project_file"; projectId: string; taskId?: string | null; projectFileKind?: ProjectFileKind; rawFolderId?: string | null };
 
 export interface UploadFileOptions {
   file: File;
@@ -62,10 +63,10 @@ const COMPLETE_RETRIES = 6;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The API refuses with these when storage has not shown the finished object yet. */
-async function completeWithRetry(id: string): Promise<UploadResult> {
+async function completeWithRetry(id: string, signal?: AbortSignal): Promise<UploadResult> {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return (await api.completeUpload(id)).result;
+      return (await patiently(() => api.completeUpload(id), signal)).result;
     } catch (err) {
       const notYet = err instanceof ApiClientError && (err.code === "UPLOAD_NOT_FINALIZED" || err.code === "UPLOAD_COMPLETING");
       if (!notYet || attempt >= COMPLETE_RETRIES) throw err;
@@ -88,7 +89,7 @@ export async function uploadFile(options: UploadFileOptions): Promise<UploadResu
       mime: file.type,
       ...(partialHash ? { partialHash } : {}),
     }) as CreateUploadInput;
-  let session: UploadSession = await api.createUpload(bodyFor(target), idempotencyKey);
+  let session: UploadSession = await patiently(() => api.createUpload(bodyFor(target), idempotencyKey), signal);
 
   const suggestion = session.duplicateSuggestion;
   if (suggestion && options.onDuplicate) {
@@ -99,7 +100,8 @@ export async function uploadFile(options: UploadFileOptions): Promise<UploadResu
       const { projectId, isClientVisible } = target;
       target = { intent: "new_version", projectId, targetDeliverableId: suggestion.deliverableId, isClientVisible };
       // A different request, so a key of its own.
-      session = await api.createUpload(bodyFor(target), crypto.randomUUID());
+      const versionKey = crypto.randomUUID();
+      session = await patiently(() => api.createUpload(bodyFor(target), versionKey), signal);
     }
   }
 
@@ -108,6 +110,8 @@ export async function uploadFile(options: UploadFileOptions): Promise<UploadResu
   const cancel = () => uppy.cancelAll();
   signal?.addEventListener("abort", cancel);
   try {
+    // Cancelled while the session was made: the listener above came too late for it.
+    signal?.throwIfAborted();
     uppy.use(AwsS3, {
       shouldUseMultipart: () => true,
       getChunkSize: () => session.partSizeBytes,
@@ -115,17 +119,19 @@ export async function uploadFile(options: UploadFileOptions): Promise<UploadResu
       async signRequest(request: SignUploadRequest) {
         // The first request that carries a multipart id tells the API about it, once.
         if (request.uploadId && !started) {
-          await api.markUploadStarted(session.id, request.uploadId);
+          const { uploadId: startedId } = request;
+          await patiently(() => api.markUploadStarted(session.id, startedId), signal);
           started = true;
         }
         const { method, key, contentType, uploadId, partNumber } = request;
-        return api.signUpload(session.id, {
+        const toSign = {
           method,
           key,
           ...(contentType ? { contentType } : {}),
           ...(uploadId ? { uploadId } : {}),
           ...(partNumber ? { partNumber } : {}),
-        });
+        };
+        return patiently(() => api.signUpload(session.id, toSign), signal);
       },
     });
     uppy.on("progress", (percent) => onProgress?.(percent));
@@ -135,7 +141,7 @@ export async function uploadFile(options: UploadFileOptions): Promise<UploadResu
     if (signal?.aborted) throw new DOMException("Upload cancelled.", "AbortError");
     const failure = outcome?.failed?.[0];
     if (failure) throw new Error(failure.error ?? "Upload failed.");
-    return await completeWithRetry(session.id);
+    return await completeWithRetry(session.id, signal);
   } catch (err) {
     // Frees the reserved quota now; the janitor would do it within the day.
     await api.abortUpload(session.id).catch(() => undefined);

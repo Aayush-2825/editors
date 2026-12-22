@@ -5,7 +5,9 @@ import { NuqsTestingAdapter } from "nuqs/adapters/testing";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectsShell } from "@/components/hierarchy/projects-shell";
 import { ProjectPage } from "@/components/production/project-page";
+import { UploadsProvider } from "@/components/uploads/uploads-provider";
 import { ApiClientError } from "@/lib/api-client";
+import { file, fromDisk } from "./disk";
 import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
@@ -34,6 +36,8 @@ const mocks = vi.hoisted(() => ({
     getVideoVersionDetail: vi.fn(),
   },
   router: { push: vi.fn(), replace: vi.fn() },
+  uploadFile: vi.fn(),
+  pickFiles: vi.fn(),
   toast: vi.fn(),
 }));
 
@@ -41,6 +45,8 @@ vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
   return { ...actual, api: { ...actual.api, ...mocks.api } };
 });
+vi.mock("@/lib/video-upload", () => ({ uploadFile: mocks.uploadFile }));
+vi.mock("@/lib/pick-files", () => ({ pickFiles: mocks.pickFiles }));
 vi.mock("next/navigation", () => ({ useRouter: () => mocks.router, usePathname: () => "/projects/p1" }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ push: mocks.toast }) }));
 vi.mock("@/components/studio/app-studio-frame", () => ({
@@ -137,9 +143,11 @@ const view = (search = "") => {
   const onUrlUpdate = vi.fn();
   renderWithTooltips(
     <NuqsTestingAdapter searchParams={search} onUrlUpdate={onUrlUpdate} hasMemory>
-      <ProjectsShell>
-        <ProjectPage projectId="p1" />
-      </ProjectsShell>
+      <UploadsProvider>
+        <ProjectsShell>
+          <ProjectPage projectId="p1" />
+        </ProjectsShell>
+      </UploadsProvider>
     </NuqsTestingAdapter>,
   );
   return onUrlUpdate;
@@ -302,6 +310,43 @@ describe("Edited", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete version 2" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete version 2" }));
     await waitFor(() => expect(mocks.api.deleteVideoVersion).toHaveBeenCalledWith("v2"));
+  });
+
+  it("takes videos that are dropped, each as a video of the chosen group", async () => {
+    mocks.uploadFile.mockResolvedValue({ kind: "version" });
+    view("?group=Reels");
+    const section = await screen.findByRole("region", { name: "Edited" });
+    fireEvent.drop(section, { dataTransfer: fromDisk({ "Reel 9.mp4": file("Reel 9.mp4") }) });
+    await waitFor(() =>
+      expect(mocks.uploadFile.mock.lastCall![0].target).toEqual({
+        intent: "new_deliverable",
+        projectId: "p1",
+        newDeliverableName: "Reel 9",
+        folderName: "Reels",
+      }),
+    );
+  });
+
+  it("uploads the next version of a video, and the first of a planned one", async () => {
+    mocks.pickFiles.mockImplementation((_options, onPicked: (files: File[]) => void) => onPicked([file("cut.mp4")]));
+    mocks.uploadFile.mockResolvedValue({ kind: "version" });
+    view();
+    for (const [title, action, id] of [["Hero", "Upload new version…", "d1"], ["Teaser", "Upload first version…", "d2"]] as const) {
+      await choose(title, action);
+      await waitFor(() =>
+        expect(mocks.uploadFile.mock.lastCall![0].target).toEqual({ intent: "new_version", projectId: "p1", targetDeliverableId: id }),
+      );
+    }
+  });
+
+  it("refuses a drop from someone who may not upload here", async () => {
+    mocks.api.getProjectWorkspace.mockResolvedValue(header({ project: { ...header().project, _perm: { actions: ["view"] } } }));
+    view();
+    const section = await screen.findByRole("region", { name: "Edited" });
+    expect(within(section).queryByRole("button", { name: "Upload" })).toBeNull();
+    fireEvent.drop(section, { dataTransfer: fromDisk({ "a.mp4": file("a.mp4") }) });
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ message: "You cannot upload videos to this project." })));
+    expect(mocks.uploadFile).not.toHaveBeenCalled();
   });
 
   it("keeps groups: makes one, and removes the one that is chosen", async () => {
