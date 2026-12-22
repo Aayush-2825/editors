@@ -2346,7 +2346,10 @@ export const uploadSessions = pgTable(
     /** Stored, never trusted. */
     partialHash: text("partial_hash"),
     projectFileKind: text("project_file_kind").$type<ProjectFileKind>(),
-    /** No key: the folder is judged when the upload completes, and may be gone by then. */
+    /**
+     * No key: the folder is judged when the upload completes, and may be gone by then.
+     * Cleared once the file is in it; on a completed session it is the folder the file missed.
+     */
     rawFolderId: text("raw_folder_id"),
     failureCode: text("failure_code"),
     storageCleanedAt: timestamp("storage_cleaned_at", { withTimezone: true }),

@@ -134,6 +134,8 @@ export const createUploadSchema = z.discriminatedUnion("intent", [
     intent: z.literal("project_file"),
     taskId: z.string().trim().min(1).nullable().optional(),
     projectFileKind: z.enum(PROJECT_FILE_KINDS).default("other"),
+    /** Where in the raw tree; null or absent is its root. */
+    rawFolderId: z.string().trim().min(1).nullable().optional(),
   }),
 ]);
 export type CreateUploadInput = z.infer<typeof createUploadSchema>;
@@ -168,6 +170,8 @@ export interface UploadResult {
   deliverableId?: string;
   versionNumber?: number;
   projectFileId?: string;
+  /** Its folder was deleted during the upload: the file is at the raw root. */
+  relocated?: true;
 }
 
 /** `filename*` form (RFC 8187) next to an ASCII fallback, so a file name can never inject a header. */

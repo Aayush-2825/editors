@@ -339,6 +339,7 @@ describe("ids of workspace B in a query or a body", () => {
       ["POST", "/projects/project-a/raw/folders", { parentId: RAW_FOLDER_B, name: "Taken" }],
       ["POST", `/projects/project-a/raw/folders/${RAW_FOLDER_A}/move`, { parentId: RAW_FOLDER_B, expectedRowVersion: 0 }],
       ["POST", "/projects/project-a/raw/files/move", { files: [{ id: FILE_A, expectedRowVersion: 0 }], folderId: RAW_FOLDER_B }],
+      ["POST", "/uploads", { intent: "project_file", projectId: "project-a", fileName: "a.mov", size: 1, rawFolderId: RAW_FOLDER_B }],
       ["POST", "/projects/project-a/raw/files/move", { files: [{ id: FILE_B, expectedRowVersion: 0 }], folderId: null }],
       ["PUT", "/projects/project-a/raw/assignments", { targets: [{ kind: "folder", id: RAW_FOLDER_B }], add: ["member-a"] }],
       ["PUT", "/projects/project-a/raw/assignments", { targets: [{ kind: "file", id: FILE_B }], remove: ["member-b"] }],

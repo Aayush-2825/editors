@@ -322,11 +322,10 @@ describe("a read-only workspace", () => {
       const writes: [string, () => ReturnType<typeof as>][] = [
         ["create a folder at the root", () => as("pm", "POST", at("/folders"), { name: "New" })],
         ["create a folder in another", () => as("pm", "POST", at("/folders"), { parentId: box.id, name: "New" })],
-        [
-          "upload",
-          () =>
-            as("pm", "POST", "/uploads", { intent: "project_file", projectId, fileName: "a.mov", size: 1, projectFileKind: "raw" }),
-        ],
+        ...[undefined, box.id].map((rawFolderId): [string, () => ReturnType<typeof as>] => [
+          rawFolderId ? "upload into a folder" : "upload",
+          () => as("pm", "POST", "/uploads", { intent: "project_file", projectId, fileName: "a.mov", size: 1, projectFileKind: "raw", rawFolderId }),
+        ]),
         ["rename a folder", () => as("pm", "PATCH", at(`/folders/${box.id}`), { name: "x", expectedRowVersion: 0 })],
         ["rename a file", () => rename(id, "x.mov")],
         ["move a folder", () => as("pm", "POST", at(`/folders/${box.id}/move`), { parentId: other.id, expectedRowVersion: 0 })],
