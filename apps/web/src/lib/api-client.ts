@@ -1845,7 +1845,6 @@ export const api = {
         projectId: string | null;
         visibility: "workspace" | "project" | "restricted";
         approvalStatus: "draft" | "in_review" | "approved";
-        yjsState: string | null;
         plainText: string;
         allowedUserIds: string[];
         convertedProjectId: string | null;
@@ -1883,8 +1882,6 @@ export const api = {
       title?: string;
       visibility?: "workspace" | "project" | "restricted";
       allowedUserIds?: string[];
-      yjsState?: string;
-      plainText?: string;
     },
     slug?: string | null,
   ) =>
@@ -1905,15 +1902,6 @@ export const api = {
         body: JSON.stringify({ label, reason }),
         workspaceSlug: slug,
       },
-    ),
-  restoreScriptVersion: (
-    scriptId: string,
-    versionId: string,
-    slug?: string | null,
-  ) =>
-    apiRequest<{ script: { id: string; plainText: string; yjsState: string | null } }>(
-      `/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}/versions/${encodeURIComponent(versionId)}/restore`,
-      { method: "POST", body: "{}", workspaceSlug: slug },
     ),
   createScriptComment: (
     scriptId: string,

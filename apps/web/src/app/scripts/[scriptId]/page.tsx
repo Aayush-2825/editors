@@ -11,7 +11,6 @@ import {
   MessageSquareIcon,
   PanelRightCloseIcon,
   PanelRightOpenIcon,
-  RotateCcwIcon,
   SaveIcon,
   SparklesIcon,
 } from "lucide-react";
@@ -69,12 +68,7 @@ export default function ScriptEditorPage() {
   const [yjsConnected, setYjsConnected] = React.useState(false);
 
   const snapshotGetterRef = React.useRef<
-    | (() => {
-        plainText: string;
-        yjsState: string;
-        sectionTitles: string[];
-      })
-    | null
+    (() => { sectionTitles: string[] }) | null
   >(null);
 
   const loadDetail = React.useCallback(async () => {
@@ -110,42 +104,30 @@ export default function ScriptEditorPage() {
   const editable = Boolean(perm?.actions.includes("write_script"));
   const commentLocked = locked(perm, "comment_script");
 
-  // 5-minute automatic immutable version snapshot per ROADMAP.md
+  // 5-minute automatic immutable version snapshot per ROADMAP.md. A version copies what the live
+  // server stored, so none is made while this tab is cut off from it.
   React.useEffect(() => {
-    if (!scriptId || !editable) return;
+    if (!scriptId || !editable || !yjsConnected) return;
     const timer = setInterval(() => {
-      const snap = snapshotGetterRef.current?.();
-      if (!snap) return;
       void api
-        .updateScript(scriptId, {
-          plainText: snap.plainText,
-          yjsState: snap.yjsState,
-        })
-        .then(() =>
-          api.createScriptVersion(
-            scriptId,
-            `Auto-save ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
-            "auto",
-          ),
+        .createScriptVersion(
+          scriptId,
+          `Auto-save ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+          "auto",
         )
         .then(() => loadDetail())
         .catch(() => undefined);
     }, 300_000);
     return () => clearInterval(timer);
-  }, [scriptId, editable, loadDetail]);
+  }, [scriptId, editable, yjsConnected, loadDetail]);
 
   const handleSave = async () => {
     if (!scriptId || !editable) return;
     setSaving(true);
     try {
-      const snap = snapshotGetterRef.current?.();
-      await api.updateScript(scriptId, {
-        title: titleDraft.trim() || undefined,
-        plainText: snap?.plainText,
-        yjsState: snap?.yjsState,
-      });
+      await api.updateScript(scriptId, { title: titleDraft.trim() || undefined });
       await loadDetail();
-      toast.success("Script saved.");
+      toast.success("Title saved. The text saves as you type.");
     } catch (err) {
       toast.error(errorCopy(err, "Could not save."));
     } finally {
@@ -166,31 +148,14 @@ export default function ScriptEditorPage() {
 
   const handleCreateVersion = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!versionLabel.trim()) return;
+    if (!versionLabel.trim() || !yjsConnected) return;
     try {
-      const snap = snapshotGetterRef.current?.();
-      if (snap) {
-        await api.updateScript(scriptId, {
-          plainText: snap.plainText,
-          yjsState: snap.yjsState,
-        });
-      }
       await api.createScriptVersion(scriptId, versionLabel.trim(), "manual");
       setVersionLabel("");
       await loadDetail();
       toast.success("Snapshot saved.");
     } catch (err) {
       toast.error(errorCopy(err, "Snapshot failed."));
-    }
-  };
-
-  const handleRestoreVersion = async (versionId: string) => {
-    try {
-      await api.restoreScriptVersion(scriptId, versionId);
-      await loadDetail();
-      toast.success("Version restored.");
-    } catch (err) {
-      toast.error(errorCopy(err, "Restore failed."));
     }
   };
 
@@ -394,8 +359,6 @@ export default function ScriptEditorPage() {
             <section className={inspectorOpen ? "lg:col-span-8" : "lg:col-span-12"}>
               <ScriptBlockNoteEditor
                 scriptId={scriptId}
-                initialYjsState={detail.script.yjsState}
-                initialPlainText={detail.script.plainText}
                 editable={editable}
                 userName={current?.actor.name ?? "Studio Member"}
                 realtimeWsOrigin={getRealtimeWsOrigin()}
@@ -522,7 +485,7 @@ export default function ScriptEditorPage() {
                             placeholder="Snapshot label…"
                             className="h-8 text-xs"
                           />
-                          <Button type="submit" size="sm" disabled={!versionLabel.trim()}>
+                          <Button type="submit" size="sm" disabled={!versionLabel.trim() || !yjsConnected}>
                             Save
                           </Button>
                         </form>
@@ -547,16 +510,6 @@ export default function ScriptEditorPage() {
                                   {v.reason} · {new Date(v.createdAt).toLocaleString()}
                                 </p>
                               </div>
-                              {editable ? (
-                                <Button
-                                  size="icon-sm"
-                                  variant="ghost"
-                                  aria-label="Restore version"
-                                  onClick={() => void handleRestoreVersion(v.id)}
-                                >
-                                  <RotateCcwIcon className="size-3.5" />
-                                </Button>
-                              ) : null}
                             </div>
                           ))
                         )}

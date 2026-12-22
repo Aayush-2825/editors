@@ -8,6 +8,7 @@ import {
   insertOrUpdateBlockForSlashMenu,
   type BlockNoteEditor,
 } from "@blocknote/core";
+import { withCollaboration } from "@blocknote/core/yjs";
 import {
   SuggestionMenuController,
   createReactBlockSpec,
@@ -294,102 +295,108 @@ export type StudioBlockNoteEditor = typeof studioSchema.BlockNoteEditor;
 
 export interface ScriptBlockNoteEditorProps {
   scriptId: string;
-  initialYjsState: string | null;
-  initialPlainText: string;
   editable: boolean;
   userName: string;
   userColor?: string;
   realtimeWsOrigin: string;
+  /** True while this tab holds the live script: false before the first sync and while disconnected. */
   onConnectionChange?: (connected: boolean) => void;
   onSelectedBlockChange?: (blockId: string) => void;
-  onSnapshotReady?: (getter: () => {
-    plainText: string;
-    yjsState: string;
-    sectionTitles: string[];
-  }) => void;
+  onSnapshotReady?: (getter: () => { sectionTitles: string[] }) => void;
 }
 
+interface LiveScript {
+  provider: HocuspocusProvider;
+  ydoc: Y.Doc;
+  state: "opening" | "ready" | "refused";
+}
+
+/**
+ * The live document is the only source of the script (SV1b): nothing is shown or
+ * can be typed before the first sync, since words typed into a document that is
+ * still empty would compete with the script instead of joining it.
+ */
 export function ScriptBlockNoteEditor({
   scriptId,
-  initialYjsState,
-  initialPlainText,
-  editable,
-  userName,
-  userColor = collabColors.default,
   realtimeWsOrigin,
   onConnectionChange,
-  onSelectedBlockChange,
-  onSnapshotReady,
+  ...surface
 }: ScriptBlockNoteEditorProps) {
-  const ydoc = React.useMemo(() => {
-    const doc = new Y.Doc();
-    if (initialYjsState) {
-      try {
-        const bin = Uint8Array.from(atob(initialYjsState), (c) =>
-          c.charCodeAt(0),
-        );
-        Y.applyUpdate(doc, bin);
-      } catch {
-        // Fallback to empty Y.Doc
-      }
-    }
-    return doc;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scriptId]);
-
-  const provider = React.useMemo(
-    () =>
-      new HocuspocusProvider({
-        url: `${realtimeWsOrigin}/yjs`,
-        name: `script:${scriptId}`,
-        document: ydoc,
-        onConnect: () => onConnectionChange?.(true),
-        onDisconnect: () => onConnectionChange?.(false),
-      }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [scriptId, realtimeWsOrigin, ydoc],
-  );
-
+  const [live, setLive] = React.useState<LiveScript | null>(null);
+  const reportConnection = React.useRef(onConnectionChange);
   React.useEffect(() => {
+    reportConnection.current = onConnectionChange;
+  }, [onConnectionChange]);
+
+  // Made in the effect, so that the one it cleans up is never the one on screen.
+  React.useEffect(() => {
+    const ydoc = new Y.Doc();
+    const become = (state: LiveScript["state"]) => setLive({ provider, ydoc, state });
+    const provider = new HocuspocusProvider({
+      url: `${realtimeWsOrigin}/yjs`,
+      name: `script:${scriptId}`,
+      document: ydoc,
+      onSynced: () => {
+        become("ready");
+        reportConnection.current?.(true);
+      },
+      onDisconnect: () => reportConnection.current?.(false),
+      onAuthenticationFailed: () => {
+        become("refused");
+        reportConnection.current?.(false);
+      },
+    });
+    become("opening");
     return () => {
       provider.destroy();
       ydoc.destroy();
     };
-  }, [provider, ydoc]);
+  }, [scriptId, realtimeWsOrigin]);
 
+  if (live?.state !== "ready") {
+    return (
+      <div
+        role="status"
+        className="flex min-h-130 items-center justify-center rounded-2xl border border-border bg-surface p-4 text-sm text-muted-foreground sm:p-6"
+      >
+        {live?.state === "refused"
+          ? "This script could not be opened. Reload the page to try again."
+          : "Opening the live script…"}
+      </div>
+    );
+  }
+  return <ScriptSurface key={live.ydoc.guid} provider={live.provider} ydoc={live.ydoc} {...surface} />;
+}
+
+function ScriptSurface({
+  provider,
+  ydoc,
+  editable,
+  userName,
+  userColor = collabColors.default,
+  onSelectedBlockChange,
+  onSnapshotReady,
+}: Pick<LiveScript, "provider" | "ydoc"> &
+  Omit<ScriptBlockNoteEditorProps, "scriptId" | "realtimeWsOrigin" | "onConnectionChange">) {
   const editor = useCreateBlockNote(
-    {
+    // Without this wrapper BlockNote ignores `collaboration`, and what is typed stays in the tab.
+    withCollaboration({
       schema: studioSchema,
       collaboration: {
-        provider,
+        provider: { awareness: provider.awareness ?? undefined },
         fragment: ydoc.getXmlFragment("document-store"),
         user: {
           name: userName || "Studio Member",
           color: userColor,
         },
       },
-    },
+    }),
     [provider, ydoc, userName, userColor],
   );
-
-  // Seed initial plain text into BlockNote if the Y.Doc fragment is completely empty
-  React.useEffect(() => {
-    if (!initialYjsState && initialPlainText.trim()) {
-      const frag = ydoc.getXmlFragment("document-store");
-      if (frag.length === 0) {
-        const blocks = editor.tryParseMarkdownToBlocks(initialPlainText);
-        if (blocks.length > 0) {
-          editor.replaceBlocks(editor.document, blocks);
-        }
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor]);
 
   React.useEffect(() => {
     if (!onSnapshotReady) return;
     onSnapshotReady(() => {
-      const markdown = editor.blocksToMarkdownLossy(editor.document);
       const sectionTitles: string[] = [];
       for (const blk of editor.document) {
         if (blk.type === "scriptSection") {
@@ -403,18 +410,9 @@ export function ScriptBlockNoteEditor({
           if (text) sectionTitles.push(text);
         }
       }
-      const bytes = Y.encodeStateAsUpdate(ydoc);
-      let binary = "";
-      for (let i = 0; i < bytes.length; i += 1) {
-        binary += String.fromCharCode(bytes[i]!);
-      }
-      return {
-        plainText: markdown,
-        yjsState: btoa(binary),
-        sectionTitles,
-      };
+      return { sectionTitles };
     });
-  }, [editor, ydoc, onSnapshotReady]);
+  }, [editor, onSnapshotReady]);
 
   return (
     <div className="min-h-130 rounded-2xl border border-border bg-surface p-4 sm:p-6">
