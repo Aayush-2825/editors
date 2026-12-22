@@ -25,7 +25,7 @@ import WebSocket from "ws";
 import * as Y from "yjs";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createRealtimeServer } from "./index.js";
-import { scriptPlainText } from "./script-text.js";
+import { fillEmptyScript, scriptPlainText } from "./script-text.js";
 
 const SECRET = "realtime-sync-test-secret-0123456789abcdef";
 const REDIS_URL = process.env.REDIS_URL ?? "redis://127.0.0.1:6379";
@@ -455,6 +455,22 @@ describe("the live document is the only source of a script (SV1b)", () => {
       expect((await row()).plainText).toBe("First line\n\nThird line\nFourth line");
     }
   }, 30_000);
+
+  it("keeps the text of a script whose stored document is an empty skeleton", async () => {
+    const byEditor = new Y.Doc();
+    typeLine(byEditor, "");
+    const byServer = new Y.Doc();
+    fillEmptyScript(byServer, "");
+    for (const doc of [byEditor, byServer]) {
+      await setRow({ yjsState: Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64"), plainText: "The only copy\nof two lines" });
+      const a = connect(people.owner, ids.script);
+      await a.synced;
+      expect(scriptPlainText(a.doc)).toBe("The only copy\nof two lines");
+      typeLine(a.doc, "and one more");
+      await leave(a);
+      expect((await row()).plainText).toBe("The only copy\nof two lines\nand one more");
+    }
+  }, 20_000);
 
   it("accepts a browser, which sends its cookie and no token", async () => {
     const a = connect(people.owner, ids.script, { token: null });

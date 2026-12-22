@@ -29,8 +29,91 @@ describe("scriptPlainText", () => {
     expect(text).not.toContain("https://");
   });
 
+  it("keeps the spaces at the end of the last line, and drops only empty lines after it", () => {
+    expect(scriptPlainText(filled("One\nTwo  \n\n"))).toBe("One\nTwo  ");
+    expect(scriptPlainText(filled("Tab\t"))).toBe("Tab\t");
+  });
+
+  it("does not stall on a long run of empty lines", () => {
+    const text = `${"\n".repeat(200_000)}x`;
+    const doc = new Y.Doc();
+    const paragraph = new Y.XmlElement("paragraph");
+    paragraph.insert(0, [new Y.XmlText(text)]);
+    doc.getXmlFragment("document-store").insert(0, [paragraph]);
+    const started = performance.now();
+    expect(scriptPlainText(doc)).toHaveLength(200_001);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   it("drops the zero character, which Postgres refuses in text", () => {
     expect(scriptPlainText(filled("a\u0000b"))).toBe("ab");
+  });
+});
+
+/** What BlockNote leaves when nothing was typed: one paragraph with its default props. */
+const skeleton = (blocks: string[] = ["paragraph"]) => {
+  const doc = new Y.Doc();
+  const group = new Y.XmlElement("blockGroup");
+  doc.getXmlFragment("document-store").insert(0, [group]);
+  for (const name of blocks) {
+    const container = new Y.XmlElement("blockContainer");
+    container.setAttribute("id", `block-${name}`);
+    const block = new Y.XmlElement(name);
+    block.setAttribute("textColor", "default");
+    container.insert(0, [block]);
+    group.push([container]);
+  }
+  return doc;
+};
+const groupsIn = (doc: Y.Doc) => doc.getXmlFragment("document-store").length;
+
+describe("fillEmptyScript on a document with no words in it", () => {
+  it.each([
+    ["an editor's empty paragraph", () => skeleton()],
+    ["several empty paragraphs", () => skeleton(["paragraph", "paragraph"])],
+    ["the empty paragraph this function wrote itself", () => filled("")],
+  ])("puts the text in place of %s", (_name, make) => {
+    const doc = make();
+    fillEmptyScript(doc, "One\n\nTwo");
+    expect(scriptPlainText(doc)).toBe("One\n\nTwo");
+    // The editor's schema has one group at the top.
+    expect(groupsIn(doc)).toBe(1);
+  });
+
+  it("changes the document in one transaction", () => {
+    const doc = skeleton();
+    let transactions = 0;
+    doc.on("afterTransaction", (transaction: Y.Transaction) => {
+      if (transaction.changed.size > 0) transactions += 1;
+    });
+    fillEmptyScript(doc, "One");
+    expect([scriptPlainText(doc), transactions]).toEqual(["One", 1]);
+  });
+
+  it("does the same each time, so a tab from an earlier load does not double it", () => {
+    const stored = Y.encodeStateAsUpdate(skeleton());
+    const [first, second] = [new Y.Doc(), new Y.Doc()];
+    for (const doc of [first, second]) {
+      Y.applyUpdate(doc, stored);
+      fillEmptyScript(doc, "One\nTwo");
+    }
+    Y.applyUpdate(first, Y.encodeStateAsUpdate(second));
+    expect(scriptPlainText(first)).toBe("One\nTwo");
+  });
+
+  it("keeps a card that has no words, beside the text", () => {
+    const doc = skeleton(["taskReference", "paragraph"]);
+    fillEmptyScript(doc, "One");
+    expect(scriptPlainText(doc)).toBe("One");
+    expect(doc.getXmlFragment("document-store").toString()).toContain("taskreference");
+    expect(groupsIn(doc)).toBe(1);
+  });
+
+  it("leaves an emptied script empty", () => {
+    const doc = skeleton();
+    const before = stateOf(doc);
+    fillEmptyScript(doc, "");
+    expect(stateOf(doc)).toBe(before);
   });
 });
 

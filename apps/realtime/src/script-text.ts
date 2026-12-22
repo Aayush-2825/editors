@@ -56,31 +56,64 @@ export function scriptPlainText(doc: Y.Doc): string {
     }
   }
   // Postgres refuses the zero character in text, and would refuse the whole save with it.
-  return lines.join("\n").replaceAll("\0", "").trimEnd();
+  const text = lines.join("\n").replaceAll("\0", "");
+  // The editor keeps an empty paragraph at the end. A loop, since `/\n+$/` takes seconds on a long run of empty lines.
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "\n") end -= 1;
+  return text.slice(0, end);
 }
 
+/** True when nothing but empty paragraphs is left, which is what an editor makes of an empty script. */
+function isSkeleton(root: Y.XmlFragment): boolean {
+  const stack: Node[] = [];
+  pushChildren(stack, root);
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    if (!(node instanceof Y.XmlElement)) return false;
+    if (HOLDS_BLOCKS.has(node.nodeName)) pushChildren(stack, node);
+    else if (node.nodeName !== "paragraph") return false;
+  }
+  return true;
+}
+
+const paragraphsOf = (text: string) =>
+  text.split("\n").map((line, index) => {
+    const paragraph = new Y.XmlElement("paragraph");
+    if (line) paragraph.insert(0, [new Y.XmlText(line)]);
+    const container = new Y.XmlElement("blockContainer");
+    container.setAttribute("id", `line-${index + 1}`);
+    container.insert(0, [paragraph]);
+    return container;
+  });
+
 /**
- * Gives a script that has no document yet one paragraph per line of its text, or one
- * empty paragraph. Done here and not in the browser, so that two people who open it
- * together do not each add it; the fixed client and ids make a second load merge into the first.
+ * Gives a script whose document has no words one paragraph per line of its text, or one
+ * empty paragraph when there is no document at all. An emptied script has no text either
+ * (both are stored together), so it stays empty.
+ *
+ * Done here and not in the browser, so that two people who open it together do not each
+ * add it. The edit is made on a copy by a fixed client with fixed ids: every load of the
+ * same row makes the same update, and a tab that still holds an earlier one merges into it.
  */
 export function fillEmptyScript(doc: Y.Doc, text: string): void {
-  if (doc.getXmlFragment(FRAGMENT).length > 0) return;
+  if (doc.getXmlFragment(FRAGMENT).length > 0 && (!text || scriptPlainText(doc))) return;
+
   const filled = new Y.Doc();
+  Y.applyUpdate(filled, Y.encodeStateAsUpdate(doc));
   filled.clientID = FILL_CLIENT_ID;
-  const group = new Y.XmlElement("blockGroup");
-  group.insert(
-    0,
-    text.split("\n").map((line, index) => {
-      const paragraph = new Y.XmlElement("paragraph");
-      if (line) paragraph.insert(0, [new Y.XmlText(line)]);
-      const container = new Y.XmlElement("blockContainer");
-      container.setAttribute("id", `line-${index + 1}`);
-      container.insert(0, [paragraph]);
-      return container;
-    }),
-  );
-  filled.getXmlFragment(FRAGMENT).insert(0, [group]);
-  Y.applyUpdate(doc, Y.encodeStateAsUpdate(filled));
+
+  filled.transact(() => {
+    const root = filled.getXmlFragment(FRAGMENT);
+    const top = root.length > 0 ? root.get(0) : null;
+    if (top instanceof Y.XmlElement && top.nodeName === "blockGroup" && !isSkeleton(root)) {
+      // Cards without words: they stay, below the text.
+      top.insert(0, paragraphsOf(text));
+      return;
+    }
+    if (root.length > 0) root.delete(0, root.length);
+    const group = new Y.XmlElement("blockGroup");
+    group.insert(0, paragraphsOf(text));
+    root.insert(0, [group]);
+  });
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(filled, Y.encodeStateVector(doc)));
   filled.destroy();
 }
