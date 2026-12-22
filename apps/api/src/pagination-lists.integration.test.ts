@@ -320,6 +320,7 @@ beforeAll(async () => {
       objectKey: `workspaces/a/uploads/${randomUUID()}/original`,
       uploadedBy: userIds.pm,
       deletedAt: n % 7 === 3 ? new Date() : null,
+      purgeAfter: n % 7 === 3 ? new Date() : null,
     })),
   );
 
