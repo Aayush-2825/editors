@@ -33,7 +33,7 @@ import {
   toast,
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
-import { ProjectMembersDialog } from "@/components/projects/project-members-dialog";
+import { ProjectMembersPanel } from "@/components/projects/project-members-panel";
 import { RequestAccessState } from "@/components/projects/request-access-state";
 import { TaskInspectorPanel } from "@/components/projects/task-inspector-panel";
 import {
@@ -712,12 +712,12 @@ export function ProjectWorkspaceClient({ projectId }: { projectId: string }) {
           </form>
         </DialogContent>
       </Dialog>
-      <ProjectMembersDialog
-        projectId={projectId}
-        open={membersOpen}
-        onOpenChange={setMembersOpen}
-        canManage={projectActions.includes("manage_access")}
-      />
+      <Dialog open={membersOpen} onOpenChange={setMembersOpen}>
+        <DialogContent>
+          <DialogTitle>Members</DialogTitle>
+          <ProjectMembersPanel projectId={projectId} perm={project?._perm} />
+        </DialogContent>
+      </Dialog>
     </AppStudioFrame>
   );
 }
