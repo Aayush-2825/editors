@@ -7,8 +7,8 @@
  * a file that improves must have its number lowered (or its line removed), and
  * src/__tests__/design/flat-baseline.test.ts fails when a file is added.
  *
- * `rounded-full` is not covered: it is right for avatars, dots and count badges, and
- * a class name does not say which it is on. The review looks for pills.
+ * `rounded-full` is not covered: it is right for avatars and dots, and a class name
+ * does not say what it is on. The review looks for pills.
  */
 import path from "node:path";
 import { fileURLToPath } from "node:url";

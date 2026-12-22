@@ -101,7 +101,7 @@ Mono is only for timecodes, version labels (`v2`) and audit before/after values.
 ### 2.5 Spacing, radii, layout constants
 
 - Spacing scale: 4, 8, 12, 16, 20, 24, 32. `rail-w` 48, `topbar-h` 52, page gutter 16 (24 from 1440 up).
-- Radii: **0** for every part of the layout (sections, lists, rows, lanes, panels, pictures). `sm` **2** for controls and floating layers (buttons, inputs, menus, dialogs, drawers). `full` only for avatars, status dots and count badges.
+- Radii: **0** for every part of the layout (sections, lists, rows, lanes, panels, pictures). `sm` **2** for controls and floating layers (buttons, inputs, menus, dialogs, drawers). `full` only for avatars and status dots, not for count badges.
 - `tile`, `well` and `bento` are legacy. New and changed screens do not use them; the tokens go when their last user does. The concentric rule goes with them.
 - **Viewport layouts:** no `h-screen` single-viewport layouts except Review; tables scroll with the page, with sticky headers.
 
@@ -335,7 +335,7 @@ Video previews are the only large, colourful things on a page: radius 0, on `--m
 ### 12.6 How it is enforced
 
 - **Lint** (P1-B, in the design rules of `apps/web/eslint`): in files that P1-B and later PRs add or change, `rounded-tile`, `rounded-well`, `rounded-bento`, `rounded-lg` and larger, `shadow-*`, and an import of `Card` or `Well` are errors. Files not yet moved are on a list that may only get shorter.
-- **Token test**: `--radius-sm` is 2px; no layout primitive sets a radius.
+- **Token test**: `--radius-control` is 2px; no layout primitive sets a radius.
 - **Review question** for every screen: remove one line, one icon and one fill. If nothing is lost, they go.
 
 ### 12.7 What minimal does not mean
