@@ -17,7 +17,7 @@ import {
 } from "@repo/db";
 import { ApiHttpError } from "../lib/errors.js";
 import { GUEST_SESSION_SECONDS, guestSessionRequired, hashGuestToken, newGuestToken } from "../lib/guest-cookie.js";
-import type { StoredPasscode } from "../lib/passcode.js";
+import { checkPasscode, type StoredPasscode } from "../lib/passcode.js";
 import { assertLinkOpen } from "./share-links.js";
 
 /** A link admits this many new email addresses an hour. */
@@ -59,11 +59,15 @@ export async function guestIdentityFor(tx: ScopedRepository, workspaceId: string
   return (await identityOf(tx, guest))!;
 }
 
-/** Replaces an old passcode hash, unless the passcode changed since it was checked. */
-export interface PasscodeRehash {
-  readonly checkedHash: string;
-  readonly replacement: StoredPasscode;
+/** What was typed, and what it was checked against before the link was locked. */
+export interface CheckedPasscode {
+  readonly typed: string;
+  readonly checkedHash: string | null;
+  /** Replaces an old hash, unless the passcode changed since it was checked. */
+  readonly rehash?: StoredPasscode;
 }
+
+export const invalidPasscode = () => new ApiHttpError(403, "INVALID_PASSCODE", "Invalid share link passcode.");
 
 /**
  * Share entry: opens a session and returns its raw token, which only the cookie
@@ -75,17 +79,17 @@ export interface PasscodeRehash {
 export async function enterShareLink(
   repo: ScopedRepository,
   guest: Guest,
-  rehash?: PasscodeRehash,
+  passcode: CheckedPasscode,
 ): Promise<{ token: string }> {
   return repo.transaction(async (tx) => {
-    const identity = await enterAs(tx, guest);
+    const identity = await enterAs(tx, guest, passcode);
 
-    if (rehash) {
+    if (passcode.rehash && passcode.checkedHash) {
       // Not a state change: `row_version` stays, so an open edit does not go stale.
       await tx
         .update(shareLinks)
-        .set(rehash.replacement)
-        .where(and(eq(shareLinks.id, guest.shareLinkId), eq(shareLinks.passcodeHash, rehash.checkedHash)));
+        .set(passcode.rehash)
+        .where(and(eq(shareLinks.id, guest.shareLinkId), eq(shareLinks.passcodeHash, passcode.checkedHash)));
     }
 
     const token = newGuestToken();
@@ -179,11 +183,16 @@ export async function findGuestSession(
 }
 
 /** The identity of whoever is entering, within the link's hourly cap. */
-async function enterAs(tx: ScopedRepository, guest: Guest) {
+async function enterAs(tx: ScopedRepository, guest: Guest, passcode: CheckedPasscode) {
   // Entries to one link take turns, so the cap counts them all; and after a revoke
   // that came first nobody gets a session.
   const [link] = await tx.select().from(shareLinks).where(eq(shareLinks.id, guest.shareLinkId)).for("update");
   assertLinkOpen(link);
+  // A new passcode ended the sessions there were; this one must not start with the old. Another
+  // hash alone says nothing: a second entry at once finds the old hash replaced.
+  if (link!.passcodeHash !== null && link!.passcodeHash !== passcode.checkedHash) {
+    if (!(await checkPasscode(passcode.typed, { ...link!, passcodeHash: link!.passcodeHash })).ok) throw invalidPasscode();
+  }
 
   const known = await identityOf(tx, guest);
   if (known) {
@@ -218,6 +227,7 @@ async function enterAs(tx: ScopedRepository, guest: Guest) {
 /**
  * "Stop these emails", from a mail to a guest: that address gets no more of them
  * about that share link. Returns false when the mail was not one to a guest.
+ * Locks: `share_links` FOR KEY SHARE, which the new row needs anyway, then the identity.
  */
 export async function stopGuestEmails(repo: ScopedRepository, deliveryId: string): Promise<boolean> {
   return repo.transaction(async (tx) => {
@@ -227,6 +237,7 @@ export async function stopGuestEmails(repo: ScopedRepository, deliveryId: string
       .where(and(eq(emailDeliveries.id, deliveryId), eq(emailDeliveries.recipientKind, "email")))
       .limit(1);
     if (!mail?.shareLinkId) return false;
+    await tx.select({ id: shareLinks.id }).from(shareLinks).where(eq(shareLinks.id, mail.shareLinkId)).for("key share");
     const emailsStoppedAt = new Date();
     // They may never have opened the link; their own name comes with the session, if they do.
     await tx

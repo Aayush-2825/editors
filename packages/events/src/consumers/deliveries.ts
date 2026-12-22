@@ -526,6 +526,14 @@ export async function resolveGuestMails(repo: ScopedRepository, event: ConsumerE
   const opens = link && link.status === "active" && link.revokedAt === null && (link.expiresAt === null || link.expiresAt > new Date());
   if (!opens || link.tokenKeyId === null) return [];
   const { tokenKeyId } = link;
+  // The link of a suspended workspace opens nothing, and nothing is asked of an archived video.
+  const [place] = await repo
+    .select({ status: workspaces.status, isArchived: deliverables.isArchived })
+    .from(deliverables)
+    .innerJoin(workspaces, eq(workspaces.id, deliverables.workspaceId))
+    .where(eq(deliverables.id, deliverableId))
+    .limit(1);
+  if (!place || place.status === "suspended" || place.isArchived) return [];
   const facts = await loadFacts(repo, { requestId, deliverableId, versionId, taskId: null });
   if (!facts) return [];
   const seats = await repo

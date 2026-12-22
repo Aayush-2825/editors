@@ -213,6 +213,7 @@ async function projectClientIdOf(tx: ScopedRepository, projectId: string): Promi
 /** What `lockSeatContext` read under its locks; seats are judged on this and nothing newer. */
 interface SeatContext {
   readonly projectClientId: string | null;
+  readonly projectArchived: boolean;
   /** Seat holders with no live account (deleted or anonymised): never eligible. */
   readonly gone: ReadonlySet<string>;
 }
@@ -262,12 +263,12 @@ async function lockSeatContext(
     for (const id of userIds) if (!live.has(id)) gone.add(id);
   }
   const [project] = await tx
-    .select({ clientId: projects.clientId })
+    .select({ clientId: projects.clientId, status: projects.status })
     .from(projects)
     .where(eq(projects.id, input.projectId))
     .limit(1)
     .for("share");
-  return { projectClientId: project?.clientId ?? null, gone };
+  return { projectClientId: project?.clientId ?? null, projectArchived: project?.status === "archived", gone };
 }
 
 /** The deliverable's project cannot change while we hold its lock; if it did before, start again. */
@@ -352,7 +353,7 @@ export interface AroundRequest<Held, Extra extends object> {
   /** After the seat holders and the project, before the deliverable: locks that sort between them. */
   readonly before: (tx: ScopedRepository, video: { readonly projectId: string; readonly deliverableId: string }) => Promise<Held>;
   /** On the locked rows, before the caller's copy is judged. */
-  readonly check: (chain: ReviewChain) => void;
+  readonly check: (chain: ReviewChain, project: { readonly archived: boolean }) => void;
   /** With the request open. What it returns is added to the response. */
   readonly after: (tx: ScopedRepository, opened: { readonly chain: ReviewChain; readonly requestId: string; readonly held: Held }) => Promise<Extra>;
 }
@@ -398,7 +399,7 @@ export async function requestReview<Held = void, Extra extends object = object>(
       const chain = await lockReviewChain(tx, { versionId: input.versionId });
       const { version, deliverable } = chain;
       assertProjectUnchanged(deliverable.projectId, found.projectId);
-      around?.check(chain);
+      around?.check(chain, { archived: context.projectArchived });
       assertFresh("version", version, body.expectedRowVersion, versionRef);
 
       const move = versionReviewMachine.transition({

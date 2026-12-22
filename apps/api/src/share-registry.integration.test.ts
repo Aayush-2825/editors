@@ -5,10 +5,10 @@
 import { randomUUID } from "node:crypto";
 import { loadShareTokens } from "@repo/commands";
 import {
-  and, auditLogs, deliverables, emailDeliveries, eq, guestIdentities, guestSessions, outboxEvents, shareLinks, users, versions,
+  and, auditLogs, deliverables, emailDeliveries, eq, guestIdentities, guestSessions, outboxEvents, shareLinks, users, versions, workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { analyzeTestDatabase, handle } from "../test/fixtures.js";
+import { analyzeTestDatabase, app, handle } from "../test/fixtures.js";
 import { Browser, makeLink, sha256 } from "../test/guest-browser.js";
 import { inOrder } from "../test/in-order.js";
 import { queriesOf } from "../test/queries.js";
@@ -25,9 +25,13 @@ const patch = (who: Who, id: string, body: object) => as(who, "PATCH", `/share-l
 const audits = (id: string, action: string) =>
   handle.db.select().from(auditLogs).where(and(eq(auditLogs.targetId, id), eq(auditLogs.action, action)));
 
+const RACED = "0b8f2f0e-6a5e-4c39-9f0c-5d1f6f0f7a11";
+/** As links from before B6a store it. */
+const sha256Passcode = (passcode: string) => sha256(`${RACED}:${passcode}`);
+
 /** A link whose address can be written again. */
 async function made(over: Partial<typeof shareLinks.$inferInsert> = {}) {
-  const id = randomUUID();
+  const id = over.id ?? randomUUID();
   const token = loadShareTokens().token(id, keyId)!;
   await handle.db.insert(shareLinks).values({
     id, workspaceId: "a", tokenHash: sha256(token), tokenKeyId: keyId, scopeType: "project", projectId: "project-a", createdById: ids.pm, ...over,
@@ -191,6 +195,39 @@ describe("changing a link", () => {
     expect(JSON.stringify(audit!.metadata)).not.toMatch(/4321|argon2/);
   });
 
+  it.each<[string, Partial<typeof shareLinks.$inferInsert>, string | undefined]>([
+    ["the old passcode", { passcodeHash: sha256Passcode("1234"), passcodeAlgo: "sha256" }, "1234"],
+    ["none, when there was none", {}, undefined],
+  ])("a guest who was let in with %s while the passcode changed is asked again", async (_what, over, passcode) => {
+    const { id, token } = await made({ id: RACED, ...over });
+    const visitor = new Browser();
+    const enter = (typed?: string) => visitor.enter(token, { name: "Gina", email: "gina@client.test", passcode: typed });
+    const held = { table: "share_links", id } as const;
+    const [changed, entered] = await inOrder(held, () => patch("pm", id, { passcode: "4321" }), () => enter(passcode));
+    expect([changed.statusCode, ...codeOf(entered)], entered.body).toEqual([200, 403, "INVALID_PASSCODE"]);
+    expect(await handle.db.select().from(guestSessions).where(eq(guestSessions.shareLinkId, id))).toEqual([]);
+
+    // With the new passcode in hand before the change is saved, nobody is turned away.
+    const [again, early] = await inOrder(held, () => patch("pm", id, { expectedRowVersion: 1, passcode: null }), () => enter("4321"));
+    expect([again.statusCode, early.statusCode], early.body).toEqual([200, 200]);
+    await handle.db.delete(shareLinks).where(eq(shareLinks.id, id));
+  });
+
+  it.each([["the entry", true], ["stopping the mails", false]])("a guest's first entry and stopping their mails, %s first: both happen", async (_who, entryFirst) => {
+    const { id, token } = await made();
+    const deliveryId = randomUUID();
+    await handle.db.insert(emailDeliveries).values({
+      id: deliveryId, workspaceId: "a", shareLinkId: id, recipientKind: "email", recipient: "gina@client.test", template: "guest_code", status: "sent",
+    });
+    const enter = () => new Browser().enter(token, { name: "Gina", email: "gina@client.test" });
+    const stop = () => app.inject({ method: "POST", url: `/api/v1/notifications/unsubscribe/${loadShareTokens().stopEmailsToken(deliveryId)}` });
+    const held = { table: "share_links", id } as const;
+    const answers = await (entryFirst ? inOrder(held, enter, stop) : inOrder(held, stop, enter));
+    expect(answers.map((answer) => answer.statusCode), answers.map((answer) => answer.body).join()).toEqual([200, 200]);
+    const [identity] = await handle.db.select().from(guestIdentities).where(eq(guestIdentities.shareLinkId, id));
+    expect(identity).toMatchObject({ emailsStoppedAt: expect.any(Date), lastSeenAt: expect.any(Date) });
+  });
+
   it.each([["the change", true], ["the revoke", false]])("and its revoke, %s first: one of them is told", async (_who, changeFirst) => {
     const { id } = await made();
     const change = () => patch("pm", id, { label: "New" });
@@ -206,13 +243,28 @@ describe("who may", () => {
   it("owners and project managers of this workspace, nobody else", async () => {
     const { id } = await made();
     const { id: other } = await makeLink({ workspaceId: "b", deliverableId: null, scopeType: "project", projectId: "project-b" });
-    for (const who of ["editor", "client"] as const) {
+    for (const who of ["editor", "writer", "client"] as const) {
       for (const response of [await get(who), await get(who, `/${id}`), await get(who, `/${id}/url`), await patch(who, id, { label: "Mine" })]) {
         expect(response.statusCode, `${who} ${response.body}`).toBe(403);
       }
     }
     for (const response of [await get("pm", `/${other}`), await get("pm", `/${other}/url`), await patch("pm", other, { label: "x" })]) expect(response.statusCode).toBe(404);
     expect(await linkRow(id)).toMatchObject({ label: null, rowVersion: 0 });
+  });
+
+  it("a read-only workspace can be looked at, and hands out no address and takes no change", async () => {
+    const { id } = await made();
+    const status = (to: "active" | "read_only") => handle.db.update(workspaces).set({ status: to }).where(eq(workspaces.id, "a"));
+    await status("read_only");
+    try {
+      expect([(await get("pm")).statusCode, (await get("pm", `/${id}`)).statusCode]).toEqual([200, 200]);
+      for (const refused of [await get("pm", `/${id}/url`), await patch("pm", id, { label: "x" })]) {
+        expect([refused.statusCode, json(refused).reason]).toEqual([403, "read_only"]);
+      }
+    } finally {
+      await status("active");
+    }
+    expect([await linkRow(id), await audits(id, "share_link.url_copied")]).toMatchObject([{ rowVersion: 0 }, []]);
   });
 });
 

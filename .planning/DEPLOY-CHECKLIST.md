@@ -6,6 +6,7 @@ Checks that CI cannot make: they need real infrastructure (R2, SMTP, a second re
 
 - [ ] **R2 CORS** (before A7a deploys): the bucket's CORS rule allows `PUT`, `POST`, `DELETE`, `GET` and `HEAD` from the app origins, allows the `Content-Type` header, and exposes `ETag`. Multipart create and abort are `POST` and `DELETE`; without them uploads fail at the preflight.
 - [ ] **`BILLING_WEBHOOK_SECRET`** is set. The API refuses to start in production without it, and the webhook answers `401` to any delivery that is unsigned, badly signed or outside the ±5 minute timestamp window (A9).
+- [ ] **`SHARE_LINK_TOKEN_KEYS`** is set, the same for the API and the worker: `<id>:<secret of 32 or more characters>[,…]`, the current key first. Both refuse to start in production without it. A key that links were made with stays in the list (P2-A).
 - [ ] **`BETTER_AUTH_SECRET`** is at least 32 characters and differs from staging.
 - [ ] **`AUTH_RATE_LIMIT`** is unset or `on`. The API refuses to start in production with `off` (A9).
 - [ ] **Cookies**: `NODE_ENV=production`, so session cookies carry `Secure` and the `__Secure-` prefix. They are host-only (no `Domain=`): check in the browser that a session cookie set on the control plane is not sent to a workspace host.

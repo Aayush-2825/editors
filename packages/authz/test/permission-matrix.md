@@ -550,6 +550,15 @@ D7: a delivered deliverable refuses uploads until reopened.
 | archived | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | delivered, read_only | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 
+### send_to_client
+
+PM or owner, a version approved inside, of a video that is not archived.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| version internal_approved | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| version internal_approved, deliverable archived | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+
 ### deliver
 
 PM or owner, once approved (F8).

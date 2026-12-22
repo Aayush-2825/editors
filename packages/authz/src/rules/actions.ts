@@ -64,6 +64,7 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "request_review_client":
       return requestReview(ctx, target, "open_client_review");
     case "send_to_client": {
+      if (isManager(actor) && target.deliverable?.isArchived) return deny("state", "INVALID_TRANSITION");
       const reveal = actionRule(ctx, target, "set_client_visible");
       return reveal.allow ? requestReview(ctx, target, "open_client_review") : reveal;
     }

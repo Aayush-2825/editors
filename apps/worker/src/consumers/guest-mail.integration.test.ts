@@ -47,6 +47,6 @@ describe("the mail to a guest", () => {
   });
 
   it("is not sent by a worker that lacks the key", async () => {
-    await expect(deliver({ tokenKeyId: "k9" })).rejects.toThrow("no share link key k9");
+    await expect(deliver({ tokenKeyId: "k9" })).rejects.toThrow("the key of this share link is not configured");
   });
 });

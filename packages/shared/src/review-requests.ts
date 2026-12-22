@@ -28,8 +28,6 @@ export const createReviewRequestSchema = z.object({
   makeClientVisible: z.boolean().optional(),
 });
 
-const future = (value: string) => Date.parse(value) > Date.now();
-
 /** `POST /videos/versions/:versionId/send-to-client` (B6-PLAN §5.1). A link is made or reused only for guests. */
 export const sendToClientSchema = z.object({
   /** The version's `row_version` the caller saw. */
@@ -42,7 +40,7 @@ export const sendToClientSchema = z.object({
   link: z
     .object({
       passcode: z.string().trim().min(4).max(64).optional(),
-      expiresAt: z.string().datetime({ offset: true }).refine(future, "Choose a time to come.").optional(),
+      expiresAt: z.string().datetime({ offset: true }).optional(),
       canComment: z.boolean().default(true),
       canDownload: z.boolean().default(false),
     })

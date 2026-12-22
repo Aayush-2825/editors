@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { loadShareTokens } from "@repo/commands";
 import {
-  deliverables, emailDeliveries, eq, guestIdentities, projectMemberAssignments, outboxEvents, reviewRequestReviewers, shareLinks, versions, workspaceMembers,
+  deliverables, emailDeliveries, eq, guestIdentities, projectMemberAssignments, outboxEvents, reviewRequestReviewers, shareLinks, versions, workspaceMembers, workspaces,
 } from "@repo/db/testing";
 import type { OutgoingEmail } from "@repo/events/consumers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -87,6 +87,7 @@ describe("the mail that a version was sent", () => {
     ["the link was revoked", (s) => as("pm", "DELETE", `/share-links/${s.linkId}`, { expectedRowVersion: 0 })],
     ["the link expired", (s) => handle.db.update(shareLinks).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(shareLinks.id, s.linkId))],
     ["the review was cancelled", (s) => as("pm", "POST", `/review-requests/${s.requestId}/cancel`, { expectedRowVersion: s.rowVersion })],
+    ["the video was archived", (s) => handle.db.update(deliverables).set({ isArchived: true }).where(eq(deliverables.id, s.deliverableId))],
     ["the seat was taken back", (s) => handle.db.update(reviewRequestReviewers).set({ state: "ineligible" }).where(eq(reviewRequestReviewers.requestId, s.requestId))],
   ])("is not sent when %s before it went", async (_what, undo) => {
     const s = await sent({ clientUserIds: [] });
@@ -94,6 +95,16 @@ describe("the mail that a version was sent", () => {
     expect(await mailsOf(s.requestId)).toEqual([]);
     expect((await rowsOf(s.linkId)).filter((row) => row.status === "sent")).toEqual([]);
   });
+});
+
+it("no mail goes out of a suspended workspace, to a guest or a client", async () => {
+  const s = await sent();
+  await handle.db.update(workspaces).set({ status: "suspended" }).where(eq(workspaces.id, "a"));
+  try {
+    expect(await mailsOf(s.requestId)).toEqual([]);
+  } finally {
+    await handle.db.update(workspaces).set({ status: "active" }).where(eq(workspaces.id, "a"));
+  }
 });
 
 describe("stop these emails", () => {
@@ -109,11 +120,12 @@ describe("stop these emails", () => {
     expect(page.body).not.toContain(GINA);
     expect(await handle.db.select().from(guestIdentities).where(eq(guestIdentities.shareLinkId, s.linkId))).toEqual([]);
 
-    // What a mail program sends for List-Unsubscribe-Post, and what the page's button sends.
-    for (const headers of [{}, browser]) {
-      const stopped = await app.inject({
-        method: "POST", url: `${STOP}/${token}`, headers: { ...headers, "content-type": "application/x-www-form-urlencoded" }, payload: "List-Unsubscribe=One-Click",
-      });
+    // What mail programs send for List-Unsubscribe-Post, in either form, and what the page's button sends.
+    const form = { "content-type": "application/x-www-form-urlencoded" };
+    const multipart = { "content-type": "multipart/form-data; boundary=x" };
+    const part = '--x\r\nContent-Disposition: form-data; name="List-Unsubscribe"\r\n\r\nOne-Click\r\n--x--\r\n';
+    for (const [headers, payload] of [[form, "List-Unsubscribe=One-Click"], [multipart, part], [{ ...form, ...browser }, ""]] as const) {
+      const stopped = await app.inject({ method: "POST", url: `${STOP}/${token}`, headers, payload });
       expect(stopped.statusCode, stopped.body).toBe(200);
       if ("accept" in headers) expect(stopped.body).toContain("You will not get more emails");
       else expect(json(stopped)).toEqual({ unsubscribed: true });

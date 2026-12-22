@@ -46,3 +46,9 @@ describe("stop these emails", () => {
     for (const other of [...forged, createShareTokens(`k1:${B}`).stopEmailsToken(LINK)]) expect(tokens.readStopEmailsToken(other)).toBeNull();
   });
 });
+
+it("a passcode's mark says whether two are the same, and nothing without the key", () => {
+  const [one, other] = [createShareTokens(`k1:${A}`), createShareTokens(`k1:${B}`)];
+  expect(one.passcodeMark("4321")).toBe(one.passcodeMark("4321"));
+  expect(new Set([one.passcodeMark("4321"), one.passcodeMark("4322"), other.passcodeMark("4321"), one.token("4321", "k1")]).size).toBe(4);
+});

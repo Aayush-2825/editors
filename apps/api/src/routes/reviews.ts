@@ -191,8 +191,11 @@ export function createReviewRoutes(deps: ReviewRoutesDeps): FastifyPluginAsyncZo
             const { shareLink, ...sent } = stored as SentToClient;
             if (!shareLink) return { ...sent, shareLink };
             const { tokenKeyId, ...link } = shareLink;
-            return { ...sent, shareLink: { ...link, url: await shareLinkUrl(repo, deps, { id: link.id, tokenKeyId }) } };
+            // Null only on a retry, when the key was taken away since: the send itself stands.
+            const url = deps.shareTokens.token(link.id, tokenKeyId) === null ? null : await shareLinkUrl(repo, deps, { id: link.id, tokenKeyId });
+            return { ...sent, shareLink: { ...link, url } };
           },
+          body.link.passcode ? { ...body, link: { ...body.link, passcode: deps.shareTokens.passcodeMark(body.link.passcode) } } : body,
         );
       },
     );

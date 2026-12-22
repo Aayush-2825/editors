@@ -892,6 +892,12 @@ function actionTables(): string[] {
     edit,
   });
 
+  const sendVersion = on({ kind: "version", id: "v-1" }, "send_to_client");
+  const readyToSend = (isArchived: boolean) => () => (w: World) => {
+    w.requests = [];
+    Object.assign(w.versions[0]!, { reviewStatus: "internal_approved", isClientVisible: false });
+    Object.assign(w.deliverables[0]!, { status: "internal_approved", isArchived });
+  };
   const deliver = on(DELIVERABLE, "deliver");
   const deliverTask = on(TASK, "deliver");
   const reopen = on(DELIVERABLE, "reopen");
@@ -904,6 +910,10 @@ function actionTables(): string[] {
   const settle = on(PAYOUT, "payout_settle");
 
   return [
+    stateTable("send_to_client", "PM or owner, a version approved inside, of a video that is not archived.", [
+      sendVersion("version internal_approved", readyToSend(false)),
+      sendVersion("version internal_approved, deliverable archived", readyToSend(true)),
+    ]),
     stateTable("deliver", "PM or owner, once approved (F8).", [
       deliver("deliverable approved", deliverableWith(approved)),
       deliver("deliverable in_review", deliverableWith({ status: "in_review" })),

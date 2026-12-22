@@ -6,10 +6,10 @@ import { randomUUID } from "node:crypto";
 import { loadShareTokens, markVersionReady } from "@repo/commands";
 import { createRepository } from "@repo/db";
 import {
-  and, auditLogs, deliverables, eq, idempotencyKeys, outboxEvents, reviewRequestReviewers, reviewRequests, shareLinks, versions,
+  and, auditLogs, deliverables, eq, idempotencyKeys, outboxEvents, projects, reviewRequestReviewers, reviewRequests, shareLinks, versions, workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { handle } from "../test/fixtures.js";
+import { handle, ownerPool } from "../test/fixtures.js";
 import { Browser, makeLink, sha256 } from "../test/guest-browser.js";
 import { inOrder } from "../test/in-order.js";
 import { as, category, deliverableRow, ids, json, startReviewsHarness, stopHarness, versionRow, world, type Who } from "../test/reviews-harness.js";
@@ -126,6 +126,76 @@ describe("sending a version to the client", () => {
     expect((await send("pm", w.versionId, { guestEmails: Array.from({ length: 11 }, (_, n) => `g${n}@client.test`) })).statusCode).toBe(400);
   });
 
+  it("undoes everything when the last step fails", async () => {
+    const w = await approved();
+    const before = [await versionRow(w.versionId), await deliverableRow(w.deliverableId), await category(w.taskId)];
+    await ownerPool().query(`CREATE FUNCTION refuse_sent() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$;
+      CREATE TRIGGER refuse_sent BEFORE INSERT ON outbox_events FOR EACH ROW WHEN (NEW.type = 'delivery.sent_to_client') EXECUTE FUNCTION refuse_sent()`);
+    try {
+      expect((await send("pm", w.versionId, { clientUserIds: [ids.client], guestEmails: [GINA] })).statusCode).toBe(500);
+    } finally {
+      await ownerPool().query("DROP TRIGGER refuse_sent ON outbox_events; DROP FUNCTION refuse_sent()");
+    }
+    expect([await versionRow(w.versionId), await deliverableRow(w.deliverableId), await category(w.taskId)]).toEqual(before);
+    expect([await requestsOf(w.versionId), await linksOf(w.deliverableId)]).toEqual([[], []]);
+    expect(await handle.db.select().from(auditLogs).where(eq(auditLogs.targetId, w.versionId))).toEqual([]);
+    const events = await handle.db.select().from(outboxEvents);
+    expect(events.filter((event) => JSON.stringify(event.payload).includes(w.versionId))).toEqual([]);
+  });
+
+  it("answers a retry as before, though the link has ended or its key is gone since", async () => {
+    const w = await approved();
+    const key = randomUUID();
+    const body = { guestEmails: [GINA], expectedRowVersion: 0, link: { expiresAt: new Date(Date.now() + 2500).toISOString() } };
+    const first = await send("pm", w.versionId, body, key);
+    expect(first.statusCode, first.body).toBe(201);
+    await new Promise((resolve) => setTimeout(resolve, 2600));
+    const late = await send("pm", w.versionId, body, key);
+    expect([late.statusCode, json(late)]).toEqual([201, json(first)]);
+
+    const [stored] = await handle.db.select().from(idempotencyKeys).where(eq(idempotencyKeys.key, key));
+    const answer = stored!.responseBody as { shareLink: object };
+    await handle.db.update(idempotencyKeys).set({ responseBody: { ...answer, shareLink: { ...answer.shareLink, tokenKeyId: "retired" } } }).where(eq(idempotencyKeys.key, key));
+    const retired = await send("pm", w.versionId, body, key);
+    expect([retired.statusCode, json(retired).shareLink]).toEqual([201, { ...json(first).shareLink, url: null }]);
+  });
+
+  it("keeps no hash of the request that a passcode could be guessed from, and knows another passcode for another request", async () => {
+    const plainHash = (versionId: string, link: object) => {
+      const body = { clientUserIds: [], expectedRowVersion: 0, guestEmails: [GINA], link };
+      return sha256(JSON.stringify(["POST", "/api/v1/workspace/videos/versions/:versionId/send-to-client", { versionId }, body]));
+    };
+    const storedHash = async (key: string) => (await handle.db.select().from(idempotencyKeys).where(eq(idempotencyKeys.key, key)))[0]!.requestHash;
+    const rights = { canComment: true, canDownload: false };
+    const [open, closed] = [await approved(), await approved()];
+    const [openKey, closedKey] = [randomUUID(), randomUUID()];
+    await send("pm", open.versionId, { guestEmails: [GINA], expectedRowVersion: 0 }, openKey);
+    expect(await storedHash(openKey)).toBe(plainHash(open.versionId, rights));
+
+    const go = (passcode: string) => send("pm", closed.versionId, { guestEmails: [GINA], expectedRowVersion: 0, link: { passcode } }, closedKey);
+    const first = await go("4321");
+    expect(first.statusCode, first.body).toBe(201);
+    expect(await storedHash(closedKey)).not.toBe(plainHash(closed.versionId, { ...rights, passcode: "4321" }));
+    expect(json(await go("4321"))).toEqual(json(first));
+    expect(codeOf(await go("4322"))).toEqual([422, "IDEMPOTENCY_KEY_REUSED"]);
+  });
+
+  it("refuses an archived video, and one in an archived project", async () => {
+    const w = await approved();
+    await handle.db.update(deliverables).set({ isArchived: true }).where(eq(deliverables.id, w.deliverableId));
+    expect(codeOf(await send("pm", w.versionId, { guestEmails: [GINA] }))).toEqual([409, "DELIVERABLE_ARCHIVED"]);
+    await handle.db.update(deliverables).set({ isArchived: false }).where(eq(deliverables.id, w.deliverableId));
+    const [project] = await handle.db.select().from(projects).where(eq(projects.id, "project-a"));
+    await handle.db.update(projects).set({ status: "archived" }).where(eq(projects.id, "project-a"));
+    try {
+      const refused = await send("pm", w.versionId, { guestEmails: [GINA] });
+      expect([...codeOf(refused), json(refused).message]).toEqual([409, "INVALID_TRANSITION", "This project is archived."]);
+    } finally {
+      await handle.db.update(projects).set({ status: project!.status }).where(eq(projects.id, "project-a"));
+    }
+    expect([await requestsOf(w.versionId), await linksOf(w.deliverableId), (await versionRow(w.versionId)).isClientVisible]).toEqual([[], [], false]);
+  });
+
   it("undoes everything when one seat is refused", async () => {
     const w = await approved();
     const before = await versionRow(w.versionId);
@@ -140,6 +210,15 @@ describe("sending a version to the client", () => {
   it("is for owners and project managers", async () => {
     const w = await approved();
     expect(codeOf(await send("editor", w.versionId))).toEqual([403, "FORBIDDEN"]);
+    // A scriptwriter sees no video at all.
+    expect(codeOf(await send("writer", w.versionId))).toEqual([404, "NOT_FOUND"]);
+    await handle.db.update(workspaces).set({ status: "read_only" }).where(eq(workspaces.id, "a"));
+    try {
+      const refused = await send("pm", w.versionId);
+      expect([refused.statusCode, json(refused).reason]).toEqual([403, "read_only"]);
+    } finally {
+      await handle.db.update(workspaces).set({ status: "active" }).where(eq(workspaces.id, "a"));
+    }
     // The client cannot see it yet.
     expect((await send("client", w.versionId)).statusCode).toBe(404);
     expect(await requestsOf(w.versionId)).toEqual([]);
@@ -225,6 +304,35 @@ describe("races", () => {
     const [sent, revoked] = sendFirst ? await inOrder(held, again, revoke) : (await inOrder(held, revoke, again)).reverse();
     expect([sent!.statusCode, revoked!.statusCode], sent!.body).toEqual([201, 200]);
     expect(json(sent!).shareLink.reused).toBe(sendFirst);
+  });
+
+  it.each([["the send", true], ["the archive", false]])("a send and the archive of its video, %s first", async (_who, sendFirst) => {
+    const w = await approved();
+    const go = () => send("pm", w.versionId, { guestEmails: [GINA], expectedRowVersion: 0 });
+    const { rowVersion } = await deliverableRow(w.deliverableId);
+    const archive = () => as("pm", "POST", `/videos/assets/${w.deliverableId}/archive`, { expectedRowVersion: rowVersion });
+    const held = { table: "deliverables", id: w.deliverableId } as const;
+    if (sendFirst) {
+      const [sent, archived] = await inOrder(held, go, archive);
+      // The send changed the video, so the archive is told its copy is old.
+      expect([sent.statusCode, codeOf(archived)]).toEqual([201, [409, "STALE_RESOURCE"]]);
+    } else {
+      const [archived, sent] = await inOrder(held, archive, go);
+      expect([archived.statusCode, codeOf(sent)]).toEqual([200, [409, "DELIVERABLE_ARCHIVED"]]);
+      expect(await linksOf(w.deliverableId)).toEqual([]);
+    }
+  });
+
+  it.each([["the send", true], ["the delete", false]])("a send and the delete of its video, %s first", async (_who, sendFirst) => {
+    const w = await approved();
+    const go = () => send("pm", w.versionId, { guestEmails: [GINA], expectedRowVersion: 0 });
+    const remove = () => as("pm", "DELETE", `/videos/assets/${w.deliverableId}`);
+    const held = { table: "deliverables", id: w.deliverableId } as const;
+    const [sent, removed] = sendFirst ? await inOrder(held, go, remove) : (await inOrder(held, remove, go)).reverse();
+    expect([sent!.statusCode, removed!.statusCode], `${sent!.body} ${removed!.body}`).toEqual(sendFirst ? [201, 403] : [404, 200]);
+    // Reviewed work is archived, never deleted.
+    if (sendFirst) expect(json(removed!).reason).toBe("state");
+    expect(await linksOf(w.deliverableId)).toHaveLength(sendFirst ? 1 : 0);
   });
 
   it.each([["the send", true], ["the newer version", false]])("a send and a newer version that becomes current, %s first", async (_who, sendFirst) => {

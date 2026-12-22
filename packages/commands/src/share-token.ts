@@ -15,6 +15,8 @@ export interface ShareTokens {
   stopEmailsToken(deliveryId: string): string;
   /** The mail's id; null for anything this server did not write. */
   readStopEmailsToken(token: string): string | null;
+  /** Stands for a typed passcode where two requests are compared: without the key it cannot be guessed from. */
+  passcodeMark(passcode: string): string;
 }
 
 /** A short id: with it the longest token still fits a path segment of the API (100 characters). */
@@ -41,6 +43,7 @@ export function createShareTokens(configured: string): ShareTokens {
       const secret = keys.get(keyId);
       return secret === undefined ? null : mac(secret, shareLinkId);
     },
+    passcodeMark: (passcode) => mac(keys.get(currentKeyId)!, `passcode:${passcode}`),
     stopEmailsToken: (deliveryId) => [currentKeyId, deliveryId, stopMac(currentKeyId, deliveryId)].join("."),
     readStopEmailsToken(token) {
       const [keyId, deliveryId, given, ...rest] = token.split(".");

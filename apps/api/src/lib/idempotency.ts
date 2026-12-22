@@ -30,7 +30,9 @@ function canonical(value: unknown): string {
 /**
  * Answers `status` (201) with what `command` stored, running it at most once per
  * key. `present` turns the stored body into the answer, the first time and on every
- * replay: for a body that holds something which must not be stored.
+ * replay: for a body that holds something which must not be stored. `compared` is
+ * the request body as two requests are compared; its hash is stored, and is fast to
+ * guess from, so a short secret in it has to be replaced.
  */
 export async function idempotently(
   repo: ScopedRepository,
@@ -40,6 +42,7 @@ export async function idempotently(
   command: (complete: Complete) => Promise<object>,
   status = 201,
   present: (stored: object) => object | Promise<object> = (stored) => stored,
+  compared: unknown = request.body,
 ) {
   const parsed = keySchema.safeParse(request.headers["idempotency-key"]);
   if (!parsed.success) {
@@ -47,7 +50,7 @@ export async function idempotently(
   }
   const key = parsed.data;
   const requestHash = createHash("sha256")
-    .update(canonical([request.method, request.routeOptions.url, request.params, request.body]))
+    .update(canonical([request.method, request.routeOptions.url, request.params, compared]))
     .digest("hex");
   const mine = and(eq(idempotencyKeys.actorId, actorId), eq(idempotencyKeys.key, key));
 

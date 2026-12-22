@@ -47,7 +47,7 @@ import type { DomainConfig } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { createComment, refuseAnnotation } from "../commands/comments.js";
 import { confirmGuestCode, requestGuestCode, type SendGuestCode } from "../commands/guest-codes.js";
-import { enterShareLink, findGuestSession, type GuestSession } from "../commands/guests.js";
+import { enterShareLink, findGuestSession, invalidPasscode, type GuestSession } from "../commands/guests.js";
 import { shareLinks as shareLinkCommands } from "../commands/index.js";
 import { assertLinkOpen, hashShareToken, noteOpened } from "../commands/share-links.js";
 import { reviews } from "../commands/reviews.js";
@@ -578,18 +578,15 @@ export function createShareLinkRoutes(
 
         await limitEntries(request);
 
-        const checked = link.passcodeHash
-          ? await checkPasscode(request.body.passcode ?? "", { ...link, passcodeHash: link.passcodeHash })
-          : { ok: true };
-        if (!checked.ok) {
-          throw new ApiHttpError(403, "INVALID_PASSCODE", "Invalid share link passcode.");
-        }
+        const typed = request.body.passcode ?? "";
+        const checked = link.passcodeHash ? await checkPasscode(typed, { ...link, passcodeHash: link.passcodeHash }) : { ok: true };
+        if (!checked.ok) throw invalidPasscode();
 
         const { name, email } = request.body;
         const { token } = await enterShareLink(
           repo,
           { shareLinkId: link.id, email, name },
-          checked.rehash && { checkedHash: link.passcodeHash!, replacement: checked.rehash },
+          { typed, checkedHash: link.passcodeHash, rehash: checked.rehash },
         );
 
         reply.header(

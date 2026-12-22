@@ -1,4 +1,5 @@
 /** B6a: whoever reads the logs must not be able to open a share link with what is in them. */
+import { loadShareTokens } from "@repo/commands";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { app, asOwnerA, guestCodes, startHarnessWith, stopHarness } from "../test/fixtures.js";
 import { Browser, makeLink } from "../test/guest-browser.js";
@@ -50,6 +51,20 @@ describe("share tokens in the API's log", () => {
       "/api/v1/share/[redacted]/versions/none/download?part=1",
       "/api/v1/workspace/share-links?assetId=asset-a",
     ]);
+  });
+});
+
+describe("the token that stops mails", () => {
+  it.each([
+    ["the page", "GET", "/api/v1/notifications/unsubscribe/", 200],
+    ["the button", "POST", "/api/v1/notifications/unsubscribe/", 404],
+    ["an escaped letter", "GET", "/api/v1/notifications/%75nsubscribe/", 200],
+  ] as const)("is in no log line: %s", async (_name, method, path, status) => {
+    const stop = loadShareTokens().stopEmailsToken("9b1a4a3e-0000-4000-8000-000000000000");
+    expect((await app.inject({ method, url: `${path}${stop}` })).statusCode).toBe(status);
+    const log = lines.join("");
+    expect(log).toContain("[redacted]");
+    expect(log).not.toContain(stop);
   });
 });
 

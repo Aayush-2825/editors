@@ -232,7 +232,8 @@ export function createNotificationRoutes(
 
     // Mail programs post a form here (RFC 8058), so these two routes read one, and no other does.
     await app.register(async (open) => {
-      open.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string" }, (_request, _body, done) => done(null, {}));
+      const forms = ["application/x-www-form-urlencoded", "multipart/form-data"];
+      open.addContentTypeParser(forms, { parseAs: "string" }, (_request, _body, done) => done(null, {}));
       const schema = { params: z.object({ token: z.string().min(1) }) };
       // A public lookup by secret id or token (A9): 30 per minute per IP.
       const config = { rateLimit: { max: 30, timeWindow: 60_000 } };

@@ -70,7 +70,7 @@ export function createEmailDeliver(options: {
       const { shareLinkId, tokenKeyId, hasPasscode } = email.guest;
       const token = options.shareTokens.token(shareLinkId, tokenKeyId);
       // The worker runs without a key the API made this link with: failed, retried, and shown in the registry.
-      if (token === null) throw new Error(`no share link key ${tokenKeyId}`);
+      if (token === null) throw new Error("the key of this share link is not configured");
       const stopUrl = `${origin}/api/v1/notifications/unsubscribe/${options.shareTokens.stopEmailsToken(email.deliveryId)}`;
       const { to, subject, body } = email;
       return send(renderEmailTemplate({ type: "guest_notification", to, subject, body, hasPasscode, linkUrl: `${origin}/share/${token}`, stopUrl }), stopUrl);

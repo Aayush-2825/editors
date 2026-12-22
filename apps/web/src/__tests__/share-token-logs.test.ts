@@ -22,6 +22,8 @@ describe("share tokens in the web server's log", () => {
     "/sign-in?redirect=/share/tok_123",
     "/health?from=%2Fshare%2Ftok_123",
     "/health?from=%2f%73hare%2ftok_123&x=1",
+    "/api/v1/notifications/unsubscribe/tok_123",
+    "/api/v1/notifications/%75nsubscribe/tok_123",
   ])("does not print %s", (url) => {
     expect(isPrinted(url)).toBe(false);
   });
