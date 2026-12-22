@@ -337,6 +337,22 @@ describe("races (§10)", () => {
     expect(await fileRow(second.fixture.it)).toMatchObject({ rawFolderId: null, deletedAt: null });
   });
 
+  it("delete a file × delete its folder: each in its own deletion, or with the folder", async () => {
+    const [first, second] = await bothOrders(
+      () => fresh(async () => { const box = await folder(); return { box, it: await file(box.id) }; }),
+      ({ it }) => remove(it),
+      ({ box }) => removeFolder(box.id),
+    );
+    expect([first.a, first.b, second.a, second.b]).toEqual([200, 200, "404 NOT_FOUND", 200]);
+    const deletions = async ({ box, it }: { box: { id: string }; it: string }) => [(await fileRow(it)).deletionId, (await folderRow(box.id)).deletionId];
+    const [apart, together] = [await deletions(first.fixture), await deletions(second.fixture)];
+    expect(apart[0]).not.toBe(apart[1]);
+    expect(together[0]).toBe(together[1]);
+    // On its own it lets go of the folder; with it, it stays inside for a restore.
+    expect(await fileRow(first.fixture.it)).toMatchObject({ rawFolderId: null, deletedFromId: first.fixture.box.id });
+    expect((await fileRow(second.fixture.it)).rawFolderId).toBe(second.fixture.box.id);
+  });
+
   it("move × move, and rename × delete, of one file: the second is told", async () => {
     const moves = await bothOrders(
       () => fresh(async () => ({ x: await folder(), y: await folder(), it: await file() })),

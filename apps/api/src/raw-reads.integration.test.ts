@@ -203,6 +203,15 @@ describe("oracle: every folder, every role", () => {
   });
 });
 
+describe("a file by its id", () => {
+  it.each([...STAFF, "client"] as Who[])("opens for %s exactly where the lists show it", async (who) => {
+    const open = async (id: string) => (await as(who, "GET", `/projects/${projectId}/raw/files/${id}/download`)).statusCode;
+    await each([...files.values()], async (item) => {
+      expect(await open(item.id), item.name).toBe(who !== "client" && sees(who, item) ? 200 : 404);
+    });
+  });
+});
+
 describe("the list", () => {
   it("pages files by date or by name, once each, after the folders", async () => {
     const own = await makeProject({ clientId: null });
