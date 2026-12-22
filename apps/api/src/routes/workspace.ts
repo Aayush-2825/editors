@@ -2,7 +2,7 @@ import {
   type AppAuth,
   type SendAuthEmailFn,
 } from "@repo/auth";
-import { actorUserId, clientDeliverableCondition, toClientView, toPerm } from "@repo/authz";
+import { actorUserId, authorize, clientDeliverableCondition, toClientView, toPerm } from "@repo/authz";
 import {
   and,
   count,
@@ -89,8 +89,12 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
         throw new ApiHttpError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
       }
 
+      // The plan, the setup fee and why it is locked are billing (B7-PLAN §3): the owner's only.
+      const { planConfig, setupFeeStatus, lockSource, ...shared } = workspace;
+      const billing = authorize(policy, ref, "view_billing").allow ? { planConfig, setupFeeStatus, lockSource } : {};
+
       return {
-        workspace,
+        workspace: { ...shared, ...billing },
         actor: {
           userId: user.userId,
           email: user.email,
