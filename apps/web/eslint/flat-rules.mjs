@@ -62,11 +62,10 @@ export const noBoxedLayout = {
       if (BOXES.has(name)) found.push({ node, messageId: "component", data: { name } });
     };
     const text = (node, value) => {
-      for (const _ of value.matchAll(RADIUS)) found.push({ node, messageId: "radius" });
-      for (const _ of value.matchAll(SHADOW)) found.push({ node, messageId: "shadow" });
-      if (inClassList(node)) {
-        for (const _ of value.matchAll(BARE_SHADOW)) found.push({ node, messageId: "shadow" });
-      }
+      const add = (pattern, messageId) => value.match(pattern)?.forEach(() => found.push({ node, messageId }));
+      add(RADIUS, "radius");
+      add(SHADOW, "shadow");
+      if (inClassList(node)) add(BARE_SHADOW, "shadow");
     };
 
     return {
