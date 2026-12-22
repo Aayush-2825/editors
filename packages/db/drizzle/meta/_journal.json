@@ -155,6 +155,13 @@
       "when": 1797758170293,
       "tag": "0021_review_text_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797919353388,
+      "tag": "0022_b6a_guest_sessions",
+      "breakpoints": true
     }
   ]
 }

@@ -108,6 +108,7 @@ const D18_TABLES = [
   "project_access_requests",
   "email_deliveries",
   "guest_identities",
+  "guest_sessions",
   "project_files",
   "review_decisions",
   "review_request_reviewers",
