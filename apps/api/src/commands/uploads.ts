@@ -8,7 +8,7 @@
  * while a lock is held.
  */
 import { actorUserId, deny, authorize, type PolicyContext, type ResourceRef } from "@repo/authz";
-import { appendEvent, enqueueTranscodeIn, eventActorOf, lockTask, moveTaskAsSystem } from "@repo/commands";
+import { appendEvent, enqueueTranscodeIn, eventActorOf, lockTask, moveTaskAsSystem, requestPreviewIn } from "@repo/commands";
 import {
   and,
   auditLogs,
@@ -664,7 +664,7 @@ export async function completeUpload(
         if (!task) throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
       }
       const fileId = generateId();
-      await tx.insert(projectFiles).values({
+      const [file] = await tx.insert(projectFiles).values({
         id: fileId,
         workspaceId: repo.workspaceId,
         projectId: session.projectId,
@@ -675,7 +675,8 @@ export async function completeUpload(
         sizeBytes: actualBytes,
         objectKey: session.objectKey,
         uploadedBy: session.userId,
-      });
+      }).returning();
+      await requestPreviewIn(tx, file!);
       outcome = { kind: "project_file", projectFileId: fileId };
       await tx.update(uploadSessions).set({ status: "completed", resultProjectFileId: fileId, ...touched }).where(eq(uploadSessions.id, id));
       await tx.insert(auditLogs).values({

@@ -20,7 +20,7 @@ const version: VersionKeyRow = {
 const obj = (key: string) => ({ key, sizeBytes: 1 });
 
 describe("findOrphans", () => {
-  const refs = buildReferences([version], ["workspaces/ws-1/originals/asset-9/v1/uploading.mp4"]);
+  const refs = buildReferences([version], ["workspaces/ws-1/originals/asset-9/v1/uploading.mp4"], []);
 
   it("keeps legacy originals, previews and in-flight uploads", () => {
     const kept = [
@@ -36,6 +36,7 @@ describe("findOrphans", () => {
     const v13 = buildReferences(
       [{ ...version, originalKey: "workspaces/ws-1/uploads/sess-1/original" }],
       [],
+      [],
     );
     expect(
       findOrphans(
@@ -43,6 +44,13 @@ describe("findOrphans", () => {
         v13,
       ),
     ).toEqual([]);
+  });
+
+  it("keeps a project file and its preview, and not those of a file that is gone", () => {
+    const files = buildReferences([], [], [{ id: "file-1", objectKey: "workspaces/ws-1/uploads/sess-1/original" }]);
+    const gone = [obj("workspaces/ws-1/uploads/sess-2/original"), obj("workspaces/ws-1/derived/file-2/p1/poster.jpg")];
+    const kept = [obj("workspaces/ws-1/uploads/sess-1/original"), obj("workspaces/ws-1/derived/file-1/p1/poster.jpg"), obj("workspaces/ws-1/derived/file-1/p1/proxy.mp4")];
+    expect(findOrphans([...kept, ...gone], files)).toEqual(gone);
   });
 
   it("flags unreferenced objects in both layouts, including sibling versions", () => {

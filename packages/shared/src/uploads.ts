@@ -39,6 +39,15 @@ export const VIDEO_CONTENT_TYPES: Readonly<Record<string, string>> = {
   m2ts: "video/mp2t",
 };
 
+/** Pictures a project file gets a preview of. */
+const PICTURE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp"]);
+
+/** Judged by name, to know whether to ask; the worker looks at what the file is. */
+export function mayHavePreview(fileName: string): boolean {
+  const ext = fileExtension(fileName);
+  return PICTURE_EXTENSIONS.has(ext) || Object.hasOwn(VIDEO_CONTENT_TYPES, ext);
+}
+
 const GENERIC_TYPES = new Set(["", "application/octet-stream"]);
 
 /** Never longer than this, never a path, never a control character. */

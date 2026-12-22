@@ -6,12 +6,13 @@
  *  - legacy (until A7): `workspaces/{ws}/originals/{asset}/v{n}/{file}` and
  *    `workspaces/{ws}/previews/{asset}/v{n}/...`
  *  - v1.3 (F2/§9.3): `workspaces/{ws}/uploads/{sessionId}/original` and
- *    `workspaces/{ws}/derived/{versionId}/{pipelineVersion}/...`
+ *    `workspaces/{ws}/derived/{versionId or projectFileId}/{pipelineVersion}/...`
  */
 import { pathToFileURL } from "node:url";
 import {
   createDb,
   createRepository,
+  projectFiles as projectFilesTable,
   uploadReservations,
   versions as versionsTable,
   type Database,
@@ -33,8 +34,8 @@ export interface MediaReferences {
   exactKeys: ReadonlySet<string>;
   /** Prefixes whose whole subtree is referenced (legacy preview folders), without trailing slash. */
   prefixes: readonly string[];
-  /** Version ids that exist; any `workspaces/{ws}/derived/{versionId}/...` object is referenced. */
-  versionIds: ReadonlySet<string>;
+  /** Versions and project files that exist; any `workspaces/{ws}/derived/{id}/...` object is referenced. */
+  derivedIds: ReadonlySet<string>;
 }
 
 const DERIVED_KEY = /^workspaces\/[^/]+\/derived\/([^/]+)\//;
@@ -42,7 +43,7 @@ const DERIVED_KEY = /^workspaces\/[^/]+\/derived\/([^/]+)\//;
 export function isReferenced(key: string, refs: MediaReferences): boolean {
   if (refs.exactKeys.has(key)) return true;
   const derived = DERIVED_KEY.exec(key);
-  if (derived && refs.versionIds.has(derived[1]!)) return true;
+  if (derived && refs.derivedIds.has(derived[1]!)) return true;
   return refs.prefixes.some((prefix) => key.startsWith(`${prefix}/`));
 }
 
@@ -64,11 +65,17 @@ export interface VersionKeyRow {
   vttSpriteKey: string | null;
 }
 
+export interface ProjectFileKeyRow {
+  id: string;
+  objectKey: string;
+}
+
 export function buildReferences(
   versions: readonly VersionKeyRow[],
   reservationKeys: readonly string[],
+  projectFiles: readonly ProjectFileKeyRow[],
 ): MediaReferences {
-  const exactKeys = new Set<string>(reservationKeys);
+  const exactKeys = new Set<string>([...reservationKeys, ...projectFiles.map((file) => file.objectKey)]);
   const prefixes = new Set<string>();
   for (const v of versions) {
     for (const key of [v.originalKey, v.hlsMasterKey, v.posterKey, v.vttSpriteKey]) {
@@ -79,7 +86,7 @@ export function buildReferences(
       prefixes.add(v.hlsMasterKey.slice(0, v.hlsMasterKey.lastIndexOf("/")));
     }
   }
-  return { exactKeys, prefixes: [...prefixes], versionIds: new Set(versions.map((v) => v.id)) };
+  return { exactKeys, prefixes: [...prefixes], derivedIds: new Set([...versions, ...projectFiles].map((row) => row.id)) };
 }
 
 export function assertPurgeTarget(input: {
@@ -118,12 +125,13 @@ function formatBytes(bytes: number): string {
 /** Every object key any workspace's rows point at. Anything else gets deleted. */
 export async function loadMediaRows(
   db: Database,
-): Promise<{ versions: VersionKeyRow[]; reservationKeys: string[] }> {
+): Promise<{ versions: VersionKeyRow[]; reservationKeys: string[]; projectFiles: ProjectFileKeyRow[] }> {
   const repository = createRepository(db);
   const owners = await listWorkspaceIds(db);
 
   const versions: VersionKeyRow[] = [];
   const reservationKeys: string[] = [];
+  const projectFiles: ProjectFileKeyRow[] = [];
   for (const { workspaceId } of owners) {
     const repo = repository.systemScope(workspaceId, "find referenced media");
     versions.push(
@@ -144,8 +152,11 @@ export async function loadMediaRows(
       .select({ objectKey: uploadReservations.objectKey })
       .from(uploadReservations);
     reservationKeys.push(...reservations.map((r) => r.objectKey));
+    projectFiles.push(
+      ...(await repo.select({ id: projectFilesTable.id, objectKey: projectFilesTable.objectKey }).from(projectFilesTable)),
+    );
   }
-  return { versions, reservationKeys };
+  return { versions, reservationKeys, projectFiles };
 }
 
 async function main(): Promise<void> {
@@ -168,10 +179,10 @@ async function main(): Promise<void> {
   const handle = createDb(env.databaseUrl);
 
   try {
-    const { versions, reservationKeys } = await loadMediaRows(handle.db);
+    const { versions, reservationKeys, projectFiles } = await loadMediaRows(handle.db);
 
     const objects = await collectObjects(storage);
-    const refs = buildReferences(versions, reservationKeys);
+    const refs = buildReferences(versions, reservationKeys, projectFiles);
     const orphans = findOrphans(objects, refs);
     const orphanBytes = orphans.reduce((sum, o) => sum + o.sizeBytes, 0);
     const totalBytes = objects.reduce((sum, o) => sum + o.sizeBytes, 0);

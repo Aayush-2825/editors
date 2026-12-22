@@ -1,5 +1,5 @@
 /**
- * `pnpm events:replay --consumer <inbox|email|realtime-access|transcode> --from <ISO>
+ * `pnpm events:replay --consumer <inbox|email|realtime-access|transcode|preview> --from <ISO>
  *   [--to <ISO>] [--workspace <id|slug>] [--include-dead] [--dry-run]`
  *
  * Redelivers published outbox events to one consumer's queue (§6.5): events
@@ -15,6 +15,7 @@ import {
   CONSUMER_QUEUE_JOB_OPTIONS,
   EMAIL_QUEUE,
   INBOX_QUEUE,
+  PREVIEW_QUEUE,
   REALTIME_ACCESS_QUEUE,
   replayEvents,
   TRANSCODE_QUEUE,
@@ -29,6 +30,7 @@ export const REPLAY_CONSUMERS = {
   email: { queue: EMAIL_QUEUE, processedBy: "email" },
   "realtime-access": { queue: REALTIME_ACCESS_QUEUE, processedBy: undefined },
   transcode: { queue: TRANSCODE_QUEUE, processedBy: undefined },
+  preview: { queue: PREVIEW_QUEUE, processedBy: undefined },
 } as const;
 export type ReplayConsumer = keyof typeof REPLAY_CONSUMERS;
 
@@ -42,7 +44,7 @@ export interface ReplayArgs {
 }
 
 const USAGE =
-  "Usage: pnpm events:replay --consumer <inbox|email|realtime-access|transcode> --from <ISO date> [--to <ISO date>] [--workspace <id|slug>] [--include-dead] [--dry-run]";
+  "Usage: pnpm events:replay --consumer <inbox|email|realtime-access|transcode|preview> --from <ISO date> [--to <ISO date>] [--workspace <id|slug>] [--include-dead] [--dry-run]";
 
 export function parseReplayArgs(argv: readonly string[]): ReplayArgs {
   const { values } = parseArgs({

@@ -117,6 +117,10 @@ export const EVENT_CATALOGUE = {
       previewPrefix: id,
     }),
   },
+  "project_file.preview_requested": {
+    aggregateType: "project_file",
+    payload: z.strictObject({ workspaceId: id, projectFileId: id }),
+  },
   "version.ready": {
     aggregateType: "version",
     payload: z.strictObject({

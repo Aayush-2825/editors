@@ -12,6 +12,7 @@ import {
   workspaceResources,
   eq,
   outboxEvents,
+  projectFileMedia,
   projectFiles,
   uploadReservations,
   uploadSessions,
@@ -81,6 +82,14 @@ const finalize = (s: Started, over = {}) =>
 /** The A8 outbox row asking for a version's transcode. */
 const transcodeEventOf = (versionId: string) =>
   and(eq(outboxEvents.type, "version.transcode_requested"), eq(outboxEvents.aggregateId, versionId));
+
+const previewOf = async (fileId: string) => ({
+  media: await handle.db.select().from(projectFileMedia).where(eq(projectFileMedia.projectFileId, fileId)),
+  events: await handle.db
+    .select()
+    .from(outboxEvents)
+    .where(and(eq(outboxEvents.type, "project_file.preview_requested"), eq(outboxEvents.aggregateId, fileId))),
+});
 
 describe("initiate", () => {
   it("writes a session and a reservation, and nothing else", async () => {
@@ -308,6 +317,24 @@ describe("complete", () => {
     const [file] = await handle.db.select().from(projectFiles).where(eq(projectFiles.id, projectFileId));
     expect(file).toMatchObject({ objectKey: s.objectKey, sizeBytes: 1000 });
     expect((await handle.db.select().from(outboxEvents).where(eq(outboxEvents.type, "version.transcode_requested"))).every((e) => !JSON.stringify(e.payload).includes(s.objectKey))).toBe(true);
+    // Nothing to show of a document, so nobody is asked.
+    expect(await previewOf(projectFileId)).toMatchObject({ media: [{ status: "unsupported" }], events: [] });
+  });
+
+  it.each([["clip.MOV", "video/quicktime"], ["still.jpg", "image/jpeg"]])("asks once for the preview of %s, in the transaction that makes the file", async (fileName, mime) => {
+    const s = await start({ intent: "project_file", fileName, mime, projectFileKind: "raw", newDeliverableName: undefined });
+    finalize(s);
+    const first = await complete(s);
+    expect(first.statusCode, first.body).toBe(200);
+    expect((await complete(s)).json()).toEqual(first.json());
+    const { projectFileId } = first.json().result as { projectFileId: string };
+    const { media, events } = await previewOf(projectFileId);
+    expect(media).toMatchObject([{ workspaceId: "a", status: "pending", attempts: 0, sizeBytes: 0 }]);
+    // Ids alone: the worker reads the key from the file's own row.
+    expect(events).toMatchObject([
+      { workspaceId: "a", aggregateType: "project_file", actor: { kind: "system" }, payload: { workspaceId: "a", projectFileId } },
+    ]);
+    expect(Object.keys(events[0]!.payload).sort()).toEqual(["projectFileId", "workspaceId"]);
   });
 });
 

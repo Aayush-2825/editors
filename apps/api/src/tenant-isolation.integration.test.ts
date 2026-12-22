@@ -3,6 +3,7 @@ import {
   deliverables,
   eq,
   invitations,
+  projectFiles,
   projects,
   reviewRequests,
   users,
@@ -377,7 +378,11 @@ describe("billing, payouts and platform routes", () => {
 
 describe("orphan purge references", () => {
   it("collects the media of every workspace, so none of it is deleted", async () => {
-    const { versions, reservationKeys } = await loadMediaRows(handle.db);
+    const { versions, reservationKeys, projectFiles: files } = await loadMediaRows(handle.db);
+    expect(files.map((file) => file.objectKey).sort()).toEqual(
+      (await handle.db.select({ objectKey: projectFiles.objectKey }).from(projectFiles)).map((file) => file.objectKey).sort(),
+    );
+    expect(files.length).toBeGreaterThan(1);
     expect(versions.map((v) => v.id).sort()).toEqual(["version-a", "version-b"]);
     expect(reservationKeys.sort()).toEqual([
       "workspaces/a/uploads/00000000-0000-4000-8000-0000000000a1/original",
