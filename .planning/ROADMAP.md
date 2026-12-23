@@ -6,7 +6,7 @@
 
 | Below | Now |
 |---|---|
-| Milestones B3 to B9 as single PRs | C0 (B6a, B7d), P2 and P3 (P3-A1, P3-A2, P3-B); Gate 1 is at the end of P3 |
+| Milestones B3 to B9 as single PRs | C0 (B6a, B7d), P2 and P3 (P3-A1, P3-A2, P3-B1, P3-B2, then RD1); Gate 1 is at the end of P3-B2 |
 | "Phase 5 Chat", "Phase 5.5", "Phase 6 Docs & Scripts", "Phase 7" | P6 chat, P7 comparison and drawings, P4 scripts, P7 billing and hardening. **Order: scripts, then storyboards and canvas, then chat** |
 | Phases without a canvas, or a canvas after Gate 2 | the canvas is in P5, before Gate 2 |
 | B5 "tabs from the registry" on the project page | `Normal` and `Canvas` only |
@@ -96,7 +96,7 @@ Phases 0–4 are built but defective. Phase 4.5 is a **blocking stabilization**:
   - Action-required Inbox kinds (such as `send_to_client_ready`) do not skip the acting user; the generic actor exclusion stays for the other kinds. The assigned PM is added to the owners as recipients, not substituted for them. Turns the `it.fails` of §12.1 step 7 green.
   - The editor's `isClientVisible` upload flag is ignored today; it becomes `403` or is removed (only PM or owner make a version client-visible).
   - F8 Deliver (approved → delivered, "Final files ready" to the client, `asset.download_authorized` audited) is built here; the §12.1 step 10 `it.todo` waits for it.
-- B8 also (from the Gate 1 scenario test, PR #47): writes by the system (upload completion, the worker, recomputes) carry an explicit system actor, not a null `actor_user_id`; `review_request.decided` records the status before→after. Turns the `it.fails` of §12.1 step 12 green. **Server done in P3-A1** (the actor of such a write is in `metadata.actor`); the pane and the tab are P3-B.
+- B8 also (from the Gate 1 scenario test, PR #47): writes by the system (upload completion, the worker, recomputes) carry an explicit system actor, not a null `actor_user_id`; `review_request.decided` records the status before→after. Turns the `it.fails` of §12.1 step 12 green. **Server done in P3-A1** (the actor of such a write is in `metadata.actor`); the pane and the tab are P3-B1.
 - Later: per-workspace `requireInternalReview` setting (D2 is locked to required, so a one-person workspace cannot reach the client stage today).
 - Later: `Idempotency-Key` on `POST /share-links`. A replayed 201 would have to store the raw token in `idempotency_keys`, and only its hash is kept at rest; needs a derived-token design first (A6 made the create atomic with its audit row instead).
 - Later: `Idempotency-Key` on comment create (approved in A6 Q7, not built). The response differs for staff, clients and guests and is composed after the transaction, so the stored replay body needs a per-audience projection inside the transaction. The frame range check (422 FRAME_OUT_OF_RANGE) did ship.

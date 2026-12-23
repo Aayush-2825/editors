@@ -13,7 +13,7 @@
 | §2.1 preference scopes | the list in MASTER, P3-A2 |
 | §2.4 and `FOLDERS-V2-PLAN.md`, a file that never landed | `FOLDERS-V2-AND-HIERARCHY-PLAN.md`; the deliverables' `folderName` stays a flat group |
 | §7.3 limits of a folder drop (6 levels) | 8 levels; files go into the raw tree |
-| §9 PR split | P1 (HUB1, HUB2a, HUB2c); P3-A2 server and P3-B web (HUB2b, HUB3, K1, K2) |
+| §9 PR split | P1 (HUB1, HUB2a, HUB2c); P3-A2 server and P3-B2 web (HUB2b, HUB3, K1, K2) |
 
 **Still valid:** Kanban contracts and races (§4, §5.3), soft delete, restore and purge (§2.2) with "B7d before HUB3a" (B7d is in C0 now), task comments, §2.3a position keys, the rules for bulk actions, and the leak and mutation tests of §8. Soft delete now also covers projects and folders.
 

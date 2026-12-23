@@ -2,7 +2,7 @@
 
 ## Reconciliation addendum (22 Dec 2026)
 
-`MASTER-EXECUTION-PLAN.md` decides phases, PR grouping, branches, migration numbers and, in its §5, the lock order. **Where the text below disagrees with it, it wins.** The import stays an **L-Should lane** beside the phases: earliest after P3, only after IM0, not counted in the fifteen PRs.
+`MASTER-EXECUTION-PLAN.md` decides phases, PR grouping, branches, migration numbers and, in its §5, the lock order. **Where the text below disagrees with it, it wins.** The import stays an **L-Should lane** beside the phases: earliest after P3, only after IM0, not counted in the seventeen PRs.
 
 | Below | Now |
 |---|---|

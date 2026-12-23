@@ -6,7 +6,7 @@
 
 | Below | Now |
 |---|---|
-| §9, "with C4 (B8b)": D1, D2, D3 | server in **P3-A2** (slot `0026`, with `workspaces.time_zone`), web in **P3-B** |
+| §9, "with C4 (B8b)": D1, D2, D3 | server in **P3-A2** (slot `0026`, with `workspaces.time_zone`), web in **P3-B2** |
 | D4 to D9 | **P7-A** (slot `0031`) |
 | D10, time tracking | not at launch |
 | lock order | MASTER §5; dashboard and branding settings stay outside it |
