@@ -142,6 +142,57 @@ describe("a file", () => {
     // Nor through a project it is not in.
     expect((await as("pm", "GET", `/projects/project-a/raw/files/${id}/download`)).statusCode).toBe(404);
   });
+
+  // What an upload of anything but a video is stored as.
+  const UNTYPED = "application/octet-stream";
+  const playUntyped = async (name: string) => {
+    const id = await makeRawFile({ projectId, name, mimeType: UNTYPED });
+    return { id, response: await as("editor", "GET", at(`/files/${id}/playback`)) };
+  };
+
+  it.each([
+    ["still.jpg", "image/jpeg"],
+    ["still.jpeg", "image/jpeg"],
+    ["STILL.JPG", "image/jpeg"],
+    ["still.png", "image/png"],
+    ["still.webp", "image/webp"],
+    ["loop.gif", "image/gif"],
+    ["song.mp3", "audio/mpeg"],
+    ["song.wav", "audio/wav"],
+    ["song.m4a", "audio/mp4"],
+    ["song.ogg", "audio/ogg"],
+    ["page.html.png", "image/png"],
+  ])("without a stored type, %s is shown in place as %s", async (name, mimeType) => {
+    const { id, response } = await playUntyped(name);
+    expect(response.statusCode, response.body).toBe(200);
+    const { url, ...rest } = response.json() as { url: string };
+    expect(rest).toEqual({ id, source: "original", mimeType, expiresInSeconds: 900 });
+    const signed = new URL(url).searchParams;
+    expect(signed.get("key")).toBe(`workspaces/a/uploads/${id}/original`);
+    expect(signed.get("inline")).toBe(mimeType);
+    expect(signed.get("name")).toBeNull();
+  });
+
+  it.each([
+    ...["logo.svg", "page.html", "page.htm", "feed.xml", "code.js", "page.xhtml", "still.png.html", "logo.SVG"],
+    ...["still.heic", "still.heif", "still.dng", "still.cr2", "still.cr3", "still.nef", "still.arw", "still.raf", "still.orf", "still.rw2"],
+    ...["brief.pdf", "archive.zip", "png", ".png", "still.png.", "constructor", "x.constructor", "x.__proto__"],
+  ])("without a stored type, %s is only ever downloaded", async (name) => {
+    const { id, response } = await playUntyped(name);
+    expect(outcome(response)).toBe("404 MEDIA_UNAVAILABLE");
+    expect(response.json()).not.toHaveProperty("url");
+    expect((await as("editor", "GET", at(`/files/${id}/download`))).statusCode).toBe(200);
+  });
+
+  it("goes by the name only without a stored type, and hides an untyped picture from who may not see it", async () => {
+    const page = await makeRawFile({ projectId, name: "page.png", mimeType: "text/html" });
+    expect(outcome(await as("pm", "GET", at(`/files/${page}/playback`)))).toBe("404 MEDIA_UNAVAILABLE");
+    const picture = await makeRawFile({ projectId, name: "still.png", mimeType: UNTYPED });
+    const play = async (who: Who) => (await as(who, "GET", at(`/files/${picture}/playback`))).statusCode;
+    expect([await play("tasked"), await play("client")]).toEqual([404, 404]);
+    await giveRaw("tasked", projectId, { file: picture });
+    expect(await play("tasked")).toBe(200);
+  });
 });
 
 describe("who may touch a file", () => {

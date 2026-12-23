@@ -31,6 +31,7 @@ import {
   assignRawSchema,
   createRawFolderSchema,
   deleteRawQuerySchema,
+  fileExtension,
   moveRawFilesSchema,
   moveRawFolderSchema,
   RAW_FOLDERS_SHOWN,
@@ -42,7 +43,7 @@ import {
   type RawFolderItem,
   type RawOwner,
 } from "@repo/shared";
-import { isWorkspaceObjectKey, type StorageClient } from "@repo/storage";
+import { isWorkspaceObjectKey, type InlineAs, type StorageClient } from "@repo/storage";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -67,6 +68,20 @@ const RAW_URL_TTL_SECONDS = 900;
 const ASSIGNEES_SHOWN = 50;
 /** What a player shows. Anything else is only ever downloaded: a page or an SVG could run a script. */
 const PLAYABLE = /^(video|audio)\/|^image\/(?!svg)/i;
+/** What an upload is stored as unless it is a video (`canonicalContentType`). */
+const UNTYPED = "application/octet-stream";
+/** What a browser draws or plays and never runs, by extension: the only names that stand in for a stored type. */
+const PLAYABLE_EXTENSIONS: ReadonlyMap<string, string> = new Map([
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["png", "image/png"],
+  ["webp", "image/webp"],
+  ["gif", "image/gif"],
+  ["mp3", "audio/mpeg"],
+  ["wav", "audio/wav"],
+  ["m4a", "audio/mp4"],
+  ["ogg", "audio/ogg"],
+]);
 const projectParams = z.object({ projectId: z.string().min(1) });
 const folderParams = projectParams.extend({ folderId: z.string().min(1) });
 const fileParams = projectParams.extend({ fileId: z.string().min(1) });
@@ -360,9 +375,9 @@ export function createRawRoutes(deps: RawRoutesDeps): FastifyPluginAsyncZod {
         .limit(1);
       if (!file) throw notFound();
       /** A stored key is data: never sign one that leaves this workspace. */
-      const sign = async (key: string, fileName?: string) => {
+      const sign = async (key: string, as?: string | InlineAs) => {
         if (!isWorkspaceObjectKey(key, repo.workspaceId)) throw unavailable();
-        return { url: await storage.presignGetObject(key, RAW_URL_TTL_SECONDS, fileName), expiresInSeconds: RAW_URL_TTL_SECONDS };
+        return { url: await storage.presignGetObject(key, RAW_URL_TTL_SECONDS, as), expiresInSeconds: RAW_URL_TTL_SECONDS };
       };
       return { file, sign };
     }
@@ -383,6 +398,11 @@ export function createRawRoutes(deps: RawRoutesDeps): FastifyPluginAsyncZod {
         const { file, sign } = await mediaOf(request, request.params, "view");
         if (file.status === "ready" && file.proxyKey !== null) {
           return { id: file.id, source: "preview", mimeType: "video/mp4", ...(await sign(file.proxyKey)) };
+        }
+        if (file.mimeType === UNTYPED) {
+          const mimeType = PLAYABLE_EXTENSIONS.get(fileExtension(file.name));
+          if (mimeType === undefined) throw unavailable();
+          return { id: file.id, source: "original", mimeType, ...(await sign(file.objectKey, { inlineAs: mimeType })) };
         }
         if (!PLAYABLE.test(file.mimeType)) throw unavailable();
         return { id: file.id, source: "original", mimeType: file.mimeType, ...(await sign(file.objectKey)) };
