@@ -8,6 +8,7 @@ import {
   auditLogs,
   DEFAULT_PLAN_CONFIG,
   eq,
+  notificationPreferences,
   notifications,
   users,
   waitForLockWaits,
@@ -155,19 +156,42 @@ describe("what the owners are told", () => {
     expect([event!.payload, more]).toEqual([{ invoiceId: "grace-mail", kind: "three_days_left" }, []]);
     const mails: OutgoingEmail[] = [];
     // The mail is sent once, however often its job is tried.
-    const send = () => consumeEmail({ db: handle.db, deliver: async (mail) => (mails.push(mail), {}) }, consumerEventOf(event!));
+    const send = (row = event) => consumeEmail({ db: handle.db, deliver: async (mail) => (mails.push(mail), {}) }, consumerEventOf(row!));
     await send();
     await send();
     const day = new Date(Date.now() + 2 * DAY).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
     expect(mails).toMatchObject([{ to: "maya@starship.test", subject: "Pay soon to keep the workspace writable", body: expect.stringContaining(day) }]);
     expect(await titles("grace-mail")).toEqual(["Pay soon to keep the workspace writable"]);
+    // Locked before it was delivered: another notice says so, and this one would be wrong.
+    await planInvoice("grace-locked", "overdue", 1);
+    await runGrace();
+    const [stale] = await eventRows(handle, ["grace-locked"]);
+    expect(stale!.payload).toEqual({ invoiceId: "grace-locked", kind: "overdue" });
+    await handle.db.update(workspaces).set({ status: "read_only", lockSource: "overdue" }).where(eq(workspaces.id, "a"));
+    mails.length = 0;
+    await send(stale);
+    expect([mails, await titles("grace-locked")]).toEqual([[], []]);
+    await handle.db.update(workspaces).set({ status: "active", lockSource: null }).where(eq(workspaces.id, "a"));
+    // At night too: each reminder is written once, so one that quiet hours kept back would never go (Q2b).
+    await planInvoice("grace-night", "overdue", 1);
+    await runGrace();
+    const [night] = await eventRows(handle, ["grace-night"]);
+    const [owner] = await handle.db.select().from(users).where(eq(users.email, "maya@starship.test"));
+    const hour = new Date().getUTCHours();
+    const quiet = { quietHoursStart: hour, quietHoursEnd: (hour + 2) % 24 };
+    await handle.db
+      .insert(notificationPreferences)
+      .values({ id: "quiet", workspaceId: "a", userId: owner!.id, unsubscribeToken: "quiet", ...quiet })
+      .onConflictDoUpdate({ target: [notificationPreferences.workspaceId, notificationPreferences.userId], set: quiet });
+    await send(night);
+    expect(mails).toMatchObject([{ subject: "Payment overdue — grace period running" }]);
     // Paid before the mail went: nobody is chased.
     await planInvoice("grace-paid", "overdue", 1);
     await runGrace();
     const [late] = await eventRows(handle, ["grace-paid"]);
     await pay("grace-paid");
     mails.length = 0;
-    await consumeEmail({ db: handle.db, deliver: async (mail) => (mails.push(mail), {}) }, consumerEventOf(late!));
+    await send(late);
     expect(mails).toEqual([]);
   });
 

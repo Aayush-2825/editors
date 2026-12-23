@@ -149,6 +149,16 @@ describe("record a payment", () => {
     expect(await invoice(id)).toMatchObject({ status: "paid", paymentMethod: "provider", paymentReference: null, recordedById: null });
   });
 
+  it("money that comes twice is noted, and changes nothing", async () => {
+    const id = await add({ storageGb: 2 });
+    expect((await record(id)).statusCode).toBe(200);
+    const [before, quota] = [await invoice(id), (await workspaceA()).planConfig.storageQuotaBytes];
+    expect((await pay(id)).statusCode).toBe(200);
+    expect(await invoice(id)).toEqual(before);
+    expect((await workspaceA()).planConfig.storageQuotaBytes).toBe(quota);
+    expect(await audits("billing.payment_duplicate", id)).toMatchObject([{ actorUserId: null, metadata: { amountCents: 9900, currency: "INR", paidBy: "bank_transfer" } }]);
+  });
+
   it("never lifts a platform admin's lock", async () => {
     const id = await add({ status: "overdue" });
     await setWorkspace({ status: "read_only", lockSource: "admin" });
@@ -220,18 +230,43 @@ describe("extend the grace of an invoice", () => {
     expect(answer(await extend(id, at(30)))).toEqual([400, "GRACE_NOT_LATER"]);
   });
 
+  it("never to a day that is past, though it is later than the one it had", async () => {
+    const id = await add({ status: "overdue", dueAt: at(-9) });
+    expect(answer(await extend(id, at(-1)))).toEqual([400, "GRACE_NOT_LATER"]);
+    expect(await invoice(id)).toMatchObject({ graceUntil: null });
+  });
+
+  it("opens no workspace that is locked, and does not say it did", async () => {
+    const id = await add({ status: "overdue", dueAt: at(-9) });
+    await setWorkspace({ status: "read_only", lockSource: "overdue" });
+    expect((await extend(id)).statusCode).toBe(200);
+    expect(await workspaceA()).toMatchObject({ status: "read_only", lockSource: "overdue" });
+    expect(await titles(id)).toEqual(["More time to pay"]);
+    const [notice] = await handle.db.select().from(notifications).where(eq(notifications.workspaceId, "a"));
+    expect(notice!.body).toContain("still read-only");
+    expect(notice!.body).not.toContain("writable");
+  });
+
   it("not of an invoice that is paid, void or for storage, which no grace is about", async () => {
     for (const set of [{ status: "paid" }, { status: "void", voidedAt: at(0) }, { storageGb: 1 }] as const) {
       expect(answer(await extend(await add(set)))).toEqual([409, "INVOICE_NOT_PAYABLE"]);
     }
   });
 
-  it("counts for a payment of another invoice too: one that is not due to lock keeps nothing locked", async () => {
-    const [paid, extended] = [await add({ status: "overdue", dueAt: at(-9) }), await add({ status: "open", dueAt: at(-9), graceUntil: at(9) })];
+  // An invoice that has been through a lock is `overdue`.
+  it.each<["open" | "overdue", number | null, string]>([
+    ["open", 9, "active"],
+    ["overdue", 9, "active"],
+    ["open", -0.01, "read_only"],
+    ["overdue", -0.01, "read_only"],
+    // A failed payment nobody gave more time (F11).
+    ["overdue", null, "read_only"],
+  ])("counts when another invoice is paid: one that is %s with grace of %s days leaves the workspace %s", async (status, grace, then) => {
+    const paid = await add({ status: "overdue", dueAt: at(-9) });
+    await add({ status, dueAt: grace === null ? at(-1) : at(-9), graceUntil: grace === null ? null : at(grace) });
     await setWorkspace({ status: "read_only", lockSource: "overdue" });
     expect((await record(paid)).statusCode).toBe(200);
-    expect(await workspaceA()).toMatchObject({ status: "active" });
-    expect(await invoice(extended)).toMatchObject({ status: "open" });
+    expect(await workspaceA()).toMatchObject({ status: then });
   });
 });
 
@@ -250,6 +285,44 @@ describe("the setup fee", () => {
     expect(rows).toMatchObject([{ metadata: { from: "pending", to: "paid", reference: REFERENCE } }]);
     expect((await fee("pending", before.rowVersion + 1)).statusCode).toBe(400);
   });
+
+  it("does not write over what the workspace settings changed meanwhile", async () => {
+    const { rowVersion } = await workspaceA();
+    const patched = await app.inject({
+      method: "PATCH",
+      url: "/api/v1/platform/workspaces/a/settings",
+      headers: { cookie },
+      payload: { setupFeeStatus: "waived" },
+    });
+    expect(patched.statusCode, patched.body).toBe(200);
+    expect(patched.json()).toMatchObject({ workspace: { setupFeeStatus: "waived", rowVersion: rowVersion + 1 } });
+    expect(answer(await fee("paid", rowVersion))).toEqual([409, "STALE_RESOURCE"]);
+    expect(await workspaceA()).toMatchObject({ setupFeeStatus: "waived" });
+  });
+});
+
+describe("a request sent again", () => {
+  it("gets the first answer and does nothing more; with another body it is refused", async () => {
+    const { rowVersion } = await workspaceA();
+    const [paid, gone, extended] = [await add(), await add(), await add()];
+    const until = at(30).toISOString();
+    const cases: [string, object, object, string, string][] = [
+      ["setup-fee", { status: "paid", expectedRowVersion: rowVersion }, { status: "waived", expectedRowVersion: rowVersion }, "workspace.setup_fee_recorded", "a"],
+      [`billing/invoices/${paid}/record-payment`, { method: "cash" }, { method: "other" }, "billing.payment_recorded", paid],
+      [`billing/invoices/${gone}/void`, { reason: "one" }, { reason: "two" }, "billing.invoice_voided", gone],
+      [`billing/invoices/${extended}/extend-grace`, { until }, { until: at(31).toISOString() }, "billing.grace_extended", extended],
+    ];
+    for (const [path, body, other, action, target] of cases) {
+      const key = randomUUID();
+      const audited = (await audits(action, target)).length;
+      const first = await command(path, body, { key });
+      expect([path, first.statusCode]).toEqual([path, 200]);
+      const again = await command(path, body, { key });
+      expect([path, again.statusCode, again.json()]).toEqual([path, 200, first.json()]);
+      expect([path, (await command(path, other, { key })).statusCode]).toEqual([path, 422]);
+      expect([path, (await audits(action, target)).length]).toEqual([path, audited + 1]);
+    }
+  });
 });
 
 describe("what the owner reads of it", () => {
@@ -265,6 +338,17 @@ describe("what the owner reads of it", () => {
       expect(response.body).not.toMatch(/voidReason|paymentReference|recordedById/);
       expect(response.body).not.toContain(REFERENCE);
       expect(response.body).not.toContain(REASON);
+    }
+    await setWorkspace({ planConfig: { ...DEFAULT_PLAN_CONFIG, priceCents: 9900, currency: "INR", storagePricePerGbCents: 100 } });
+    for (const [url, payload] of [["/billing/invoices", {}], ["/billing/storage", { gigabytes: 1 }]] as const) {
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/v1/workspace${url}`,
+        headers: { cookie, "x-workspace-slug": "studio-a", "idempotency-key": randomUUID() },
+        payload,
+      });
+      expect(response.statusCode, response.body).toBe(201);
+      expect(response.body).not.toMatch(/voidReason|paymentReference|recordedById/);
     }
   });
 });

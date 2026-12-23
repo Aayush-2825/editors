@@ -338,6 +338,11 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
         const updated = await repository
           .systemScope(workspaceId, "platform workspace settings")
           .transaction(async (tx) => {
+            const [current] = await tx
+              .select({ rowVersion: workspaces.rowVersion })
+              .from(workspaces)
+              .where(eq(workspaces.id, workspaceId))
+              .for("no key update");
             if (priceCents !== undefined || storagePricePerGbCents !== undefined) {
               await mergePlanConfig(tx, {
                 ...(priceCents !== undefined
@@ -346,9 +351,11 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
                 ...(storagePricePerGbCents !== undefined ? { storagePricePerGbCents } : {}),
               });
             }
-            const [row] = await tx
-              .update(workspaces)
-              .set({
+            // Versioned, so that whoever saw the old settings is told (`recordSetupFee`, a status change).
+            const row = await tx.updateVersioned(workspaces, {
+              id: workspaceId,
+              expectedRowVersion: current!.rowVersion,
+              set: {
                 ...(request.body.setupFeeStatus !== undefined
                   ? { setupFeeStatus: request.body.setupFeeStatus }
                   : {}),
@@ -356,9 +363,8 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
                   ? { payoutsEnabled: request.body.payoutsEnabled }
                   : {}),
                 updatedAt: new Date(),
-              })
-              .where(eq(workspaces.id, workspaceId))
-              .returning();
+              },
+            });
             await tx.insert(auditLogs).values({
               id: generateId(),
               workspaceId,

@@ -296,7 +296,11 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
       })
       .where(and(eq(workspaceInvoices.id, invoice.id), not(eq(workspaceInvoices.status, "paid"))))
       .returning();
-    if (!paid) return { outcome: "already_paid" };
+    if (!paid) {
+      // Paid by bank transfer and at the provider too, say: someone has to give one of them back.
+      await audit("billing.payment_duplicate", { amountCents: event.amountCents, currency: event.currency, paidBy: invoice.paymentMethod });
+      return { outcome: "already_paid" };
+    }
     if (paid.storageGb) await addStorageQuota(tx, paid.storageGb * BYTES_PER_GB_DECIMAL);
     // Real money for an order the stale-invoice job voided is honoured (B7 Q3); the one audit row says so.
     await audit(recorded ? "billing.payment_recorded" : "billing.invoice_paid", {
@@ -313,8 +317,9 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
         and(
           isNull(workspaceInvoices.storageGb),
           or(
-            eq(workspaceInvoices.status, "overdue"),
-            and(eq(workspaceInvoices.status, "open"), lt(invoiceLocksAt(), new Date())),
+            // One whose payment failed counts at once (F11), unless a platform admin gave it more time.
+            and(eq(workspaceInvoices.status, "overdue"), isNull(workspaceInvoices.graceUntil)),
+            and(inArray(workspaceInvoices.status, ["open", "overdue"]), lt(invoiceLocksAt(), new Date())),
           ),
         ),
       )

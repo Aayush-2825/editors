@@ -44,7 +44,7 @@ import {
   workspaces,
   type ScopedRepository,
 } from "@repo/db";
-import { GRACE_PERIOD_DAYS, type InboxTargetType, type NotificationType } from "@repo/shared";
+import { GRACE_PERIOD_DAYS, isWorkspaceWritable, type InboxTargetType, type NotificationType } from "@repo/shared";
 import type { EventPayload, EventType } from "../catalogue.js";
 import { isEvent, type ConsumerEvent } from "./envelope.js";
 
@@ -649,8 +649,9 @@ async function billingDeliveries(repo: ScopedRepository, event: BillingEvent): P
   }
   // Nobody is chased for what was paid or voided meanwhile.
   const [owed] = await repo
-    .select({ locksAt: invoiceLocksAt() })
+    .select({ locksAt: invoiceLocksAt(), status: workspaces.status })
     .from(workspaceInvoices)
+    .innerJoin(workspaces, eq(workspaces.id, workspaceInvoices.workspaceId))
     .where(and(eq(workspaceInvoices.id, invoiceId), inArray(workspaceInvoices.status, ["open", "overdue"])))
     .limit(1);
   if (!owed) return [];
@@ -659,10 +660,13 @@ async function billingDeliveries(repo: ScopedRepository, event: BillingEvent): P
     return ownerDeliveries(repo, [{ type: "payment_overdue", title: "Payment failed", body, groupKey }]);
   }
   if (isEvent(event, "billing.grace_extended")) {
-    const body = `Invoice ${invoiceId} is still unpaid. The workspace stays writable until ${onDay(event.payload.until)}.`;
+    const locks = `Invoice ${invoiceId} is still unpaid, and does not make the workspace read-only before ${onDay(event.payload.until)}.`;
+    const body = isWorkspaceWritable(owed.status) ? locks : `${locks} The workspace is still read-only: contact support to have it opened.`;
     return ownerDeliveries(repo, [{ type: "billing", title: "More time to pay", body, groupKey }]);
   }
   if (isEvent(event, "billing.grace_reminder")) {
+    // Delivered late: `workspace.grace_ended` tells of the lock.
+    if (!isWorkspaceWritable(owed.status) || new Date(owed.locksAt) <= new Date()) return [];
     const title = event.payload.kind === "overdue" ? "Payment overdue — grace period running" : "Pay soon to keep the workspace writable";
     const body = `Invoice ${invoiceId} is overdue. If it is still unpaid on ${onDay(owed.locksAt)}, the workspace becomes read-only until the payment is confirmed.`;
     return ownerDeliveries(repo, [{ type: "payment_overdue", title, body, groupKey, email: true }]);

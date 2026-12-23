@@ -96,8 +96,8 @@ export const extendGrace = (repo: ScopedRepository, invoiceId: string, input: Ex
     // Storage is optional: its invoice never locks anyone, so there is no day to move.
     if (!unpaid || storageGb !== null) throw notPayable();
     const until = new Date(input.until);
-    if (until <= locksAt) {
-      throw new ApiHttpError(400, "GRACE_NOT_LATER", `The grace period already runs until ${locksAt.toISOString()}. Choose a later date.`);
+    if (until <= locksAt || until <= new Date()) {
+      throw new ApiHttpError(400, "GRACE_NOT_LATER", `Choose a date that is still to come and later than ${locksAt.toISOString()}, when the grace period ends now.`);
     }
     await tx.update(workspaceInvoices).set({ graceUntil: until }).where(eq(workspaceInvoices.id, invoiceId));
     const dates = { from: locksAt.toISOString(), until: until.toISOString() };

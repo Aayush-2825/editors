@@ -82,8 +82,10 @@ export async function sendInvitation<T>(repo: ScopedRepository, { invitation, au
 
 /**
  * The console's second chance for a workspace whose first owner never came: the
- * same address, a new link, seven more days. The mail is queued inside the
- * transaction, so an answer that says "sent" is never stored for a mail that was not.
+ * same address, a new link, seven more days. The mail is queued as the last step
+ * of the transaction, so an answer that says "sent" is never stored for a mail that
+ * was not. A commit that then fails leaves a mail with a dead link; the request
+ * answers an error, and sending again mails a good one.
  */
 export async function resendOwnerInvitation(
   repo: ScopedRepository,

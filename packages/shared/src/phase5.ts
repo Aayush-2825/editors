@@ -120,7 +120,8 @@ export interface EmailPreferenceRow {
 /**
  * The one email policy, shared by the API's direct sends and the worker's
  * email consumer so they cannot drift apart: the type is emailable, the
- * preference for it is on (a missing row means on), and it is not quiet hours.
+ * preference for it is on (a missing row means on), and it is not quiet hours,
+ * which hold back everything but an overdue payment.
  */
 export const emailAllowedByPreferences = (
   type: NotificationType,
@@ -128,7 +129,8 @@ export const emailAllowedByPreferences = (
   now: Date,
 ): boolean => {
   if (!isEmailableNotificationType(type)) return false;
-  if (prefs && isWithinQuietHours(prefs.quietHoursStart, prefs.quietHoursEnd, now)) return false;
+  // A lock does not wait for the morning, and each of these mails is written only once.
+  if (type !== "payment_overdue" && prefs && isWithinQuietHours(prefs.quietHoursStart, prefs.quietHoursEnd, now)) return false;
   switch (emailPreferenceForType(type)) {
     case "approvals":
       return prefs?.emailApprovals !== false;
