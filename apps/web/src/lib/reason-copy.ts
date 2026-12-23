@@ -54,6 +54,7 @@ const BY_CODE: Record<string, string> = {
   RATE_LIMITED: "Too many attempts. Try again in a few minutes.",
   AUTH_TEMPORARILY_UNAVAILABLE: "Sign-in is briefly unavailable. Try again in a minute.",
   EMAIL_NOT_VERIFIED: "Verify your email first.",
+  EMAIL_UNVERIFIED: "Confirm your email first: open the link we sent you, then accept the invitation.",
   INVITE_REQUIRED: "Sign-up needs a valid invitation.",
   INVITE_ONLY: "Sign-up needs a valid invitation.",
   INVALID_NAME: "Use a name of 1 to 100 characters without links or special characters.",

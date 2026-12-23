@@ -17,6 +17,7 @@ import { useToast } from "@/components/ui/toast";
 import { api, ApiClientError, getApiBaseUrl, type VideoCommentRow } from "@/lib/api-client";
 import { fetchAllComments } from "@/lib/use-cursor-list";
 import { ICON_STROKE } from "@/lib/icon-stroke";
+import { offers } from "@/lib/perm";
 import { errorCopy } from "@/lib/reason-copy";
 import { CLIENT_REVIEW_STATUS, REVIEW_STATUS, STAGE_LABEL } from "@/lib/review-status";
 import { onSessionBoundary } from "@/lib/session-boundary";
@@ -108,6 +109,8 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
     // Only what has been delivered can be reopened.
     const isDelivered = reviewStatus === "approved" && asset._perm.actions.includes("reopen");
     const word = reviewStatus ? REVIEW_STATUS[reviewStatus] : null;
+    // Deliver is then the one primary action; read-only, what would ask again shows disabled beside it.
+    const delivers = reviewStatus === "approved" && offers(asset._perm, "deliver");
     const status = isDelivered
       ? CLIENT_REVIEW_STATUS.delivered
       : word && { tone: word.tone, label: request ? `${word.label} · ${STAGE_LABEL[request.stage]}` : word.label };
@@ -209,11 +212,12 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
                   />
                 ) : null}
                 {reviewStatus === "approved" ? <DeliverActions asset={asset} version={detail.version} refresh={refresh} /> : null}
-                <RequestReview version={detail.version} available={canAsk} refresh={refresh} />
+                <RequestReview version={detail.version} available={canAsk} hasPrimary={delivers} refresh={refresh} />
                 <SendToClient
                   version={detail.version}
                   available={canAsk}
                   canInvite={asset._perm.actions.includes("share_link_create")}
+                  hasPrimary={delivers}
                   refresh={refresh}
                 />
               </ReviewBar>
