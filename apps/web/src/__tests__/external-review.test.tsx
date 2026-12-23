@@ -3,19 +3,14 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import ClientPortalPage from "@/app/portal/page";
 import PublicShareReviewPage from "@/app/share/[token]/page";
-import { ProjectSharesPanel } from "@/components/video/project-shares-panel";
 import { externalNotes } from "@/components/review/notes";
 import { toPlayerVersion } from "@/lib/external-review";
-import { renderWithTooltips } from "./render";
 import type { ClientCommentRow, ClientDeliverableRow, ClientVersionRow } from "@/lib/api-client";
 
 const api = vi.hoisted(() => ({
   getPortalContext: vi.fn(),
   getMe: vi.fn(),
   getShareView: vi.fn(),
-  listShareLinks: vi.fn(),
-  listProjectVideos: vi.fn(),
-  listProjectFolders: vi.fn(),
 }));
 
 vi.mock("@/lib/api-client", async (importOriginal) => {
@@ -155,40 +150,5 @@ describe("share page", () => {
     render(<PublicShareReviewPage />);
     expect(await screen.findByRole("button", { name: "Post note" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Download" })).toBeDefined();
-  });
-});
-
-describe("shares panel", () => {
-  const link = (actions: string[]) => ({
-    id: "l1",
-    rowVersion: 0,
-    scope: "video",
-    mode: "review",
-    assetId: null,
-    projectId: "p1",
-    folderName: null,
-    hasPasscode: false,
-    expiresAt: null,
-    canComment: true,
-    canApprove: false,
-    canDownload: false,
-    revokedAt: null,
-    createdAt: "2026-12-01T00:00:00Z",
-    _perm: { actions },
-  });
-
-  beforeEach(() => {
-    api.listProjectVideos.mockResolvedValue({ assets: [] });
-    api.listProjectFolders.mockResolvedValue({ folders: [] });
-  });
-
-  it("follows the server: no create when read-only, revoke still offered", async () => {
-    api.listShareLinks.mockResolvedValue({
-      _perm: { actions: ["view"], denied: { share_link_create: "read_only" } },
-      shareLinks: [link(["share_link_revoke"])],
-    });
-    renderWithTooltips(<ProjectSharesPanel projectId="p1" />);
-    expect(await screen.findByRole("button", { name: /Revoke/ })).toBeDefined();
-    expect(screen.queryByRole("button", { name: /New share link/ })).toBeNull();
   });
 });

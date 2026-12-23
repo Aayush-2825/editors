@@ -147,9 +147,11 @@ it("share links load more", async () => {
     id: `l${n}`,
     scope: "folder",
     mode: "review",
-    folderName: `Folder ${n}`,
-    assetId: null,
-    revokedAt: null,
+    target: { type: "folder", name: `Folder ${n}`, projectId: "p1", projectName: "Film" },
+    label: null,
+    status: "active",
+    guestCount: 0,
+    undeliveredCount: 0,
     rowVersion: 0,
     _perm: { actions: [] },
   });
@@ -158,9 +160,9 @@ it("share links load more", async () => {
   api.listProjectVideos.mockResolvedValue({ assets: [], nextCursor: null });
   api.listProjectFolders.mockResolvedValue({ folders: [] });
   renderWithTooltips(<ProjectSharesPanel projectId="p1" />);
-  await screen.findByText("Folder: Folder 1");
+  await screen.findByText("Folder 1");
   await more();
-  expect(await screen.findByText("Folder: Folder 2")).toBeDefined();
+  expect(await screen.findByText("Folder 2")).toBeDefined();
 });
 
 it("billing invoices load more", async () => {

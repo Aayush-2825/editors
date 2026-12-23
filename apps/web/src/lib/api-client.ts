@@ -38,6 +38,7 @@ import type {
   RoleUpdateInput,
   SignUploadRequest,
   UploadResult,
+  SendToClientBody,
   SetupFeeStatus,
   ShareLinkMode,
   ShareLinkScope,
@@ -46,6 +47,7 @@ import type {
   TaskPriority,
   TenantRole,
   UpdateProjectInput,
+  UpdateShareLinkInput,
   UpdateTaskInput,
   UpdateWorkflowStatusInput,
   UpdateNotificationPreferencesInput,
@@ -583,7 +585,26 @@ export interface ShareLinkRow {
   canDownload: boolean;
   revokedAt: string | null;
   createdAt: string;
+  label: string | null;
+  target: {
+    type: "deliverable" | "folder" | "project";
+    name: string | null;
+    projectId: string | null;
+    projectName: string | null;
+  };
+  status: "active" | "expired" | "revoked";
+  createdBy: string | null;
+  lastOpenedAt: string | null;
+  /** Everyone who has come through it. */
+  guestCount: number;
+  undeliveredCount: number;
   _perm: Perm;
+}
+
+export interface ShareLinkDetail extends ShareLinkRow {
+  guests: { name: string | null; email: string; verified: boolean; lastSeenAt: string | null }[];
+  /** Addresses whose last mail about this link did not arrive. */
+  undelivered: string[];
 }
 
 export interface WorkloadEditorRow {
@@ -1490,6 +1511,16 @@ export const api = {
       body: JSON.stringify(input),
       headers: { "Idempotency-Key": idempotencyKey },
     }),
+  sendToClient: (versionId: string, input: SendToClientBody, idempotencyKey: string) =>
+    apiRequest<{ shareLink: { id: string; reused: boolean; url: string | null } | null }>(
+      `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/send-to-client`,
+      { method: "POST", body: JSON.stringify(input), headers: { "Idempotency-Key": idempotencyKey } },
+    ),
+  deliverVideo: (assetId: string, expectedRowVersion: number) =>
+    apiRequest<unknown>(`/api/v1/workspace/deliverables/${encodeURIComponent(assetId)}/deliver`, {
+      method: "POST",
+      body: JSON.stringify({ expectedRowVersion }),
+    }),
   cancelReviewRequest: (requestId: string, input: CancelReviewRequestInput) =>
     apiRequest<unknown>(`/api/v1/workspace/review-requests/${encodeURIComponent(requestId)}/cancel`, {
       method: "POST",
@@ -1539,6 +1570,16 @@ export const api = {
       `/api/v1/workspace/share-links${queryString({ projectId, ...page })}`,
       { workspaceSlug: slug, signal },
     ),
+  getShareLink: (shareLinkId: string) =>
+    apiRequest<{ shareLink: ShareLinkDetail }>(`/api/v1/workspace/share-links/${encodeURIComponent(shareLinkId)}`),
+  /** The address opens the link, and taking it is recorded: ask only when someone wants to copy it. */
+  getShareLinkUrl: (shareLinkId: string) =>
+    apiRequest<{ url: string }>(`/api/v1/workspace/share-links/${encodeURIComponent(shareLinkId)}/url`),
+  updateShareLink: (shareLinkId: string, input: UpdateShareLinkInput) =>
+    apiRequest<{ shareLink: ShareLinkRow }>(`/api/v1/workspace/share-links/${encodeURIComponent(shareLinkId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
   revokeShareLink: (shareLinkId: string, expectedRowVersion: number, slug?: string | null) =>
     apiRequest<{ revoked: boolean; shareLinkId: string }>(
       `/api/v1/workspace/share-links/${encodeURIComponent(shareLinkId)}`,

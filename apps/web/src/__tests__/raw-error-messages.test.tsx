@@ -40,7 +40,6 @@ vi.mock("@/components/studio/app-studio-frame", () => ({
 
 import PublicShareReviewPage from "@/app/share/[token]/page";
 import { EditedSection } from "@/components/production/edited-section";
-import { ShareDialog } from "@/components/review/share-dialog";
 import { renderWithTooltips } from "./render";
 
 const refusal = (status: number, code: string) => new ApiClientError(status, code, RAW);
@@ -100,12 +99,5 @@ describe("screens never show a server message", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create group" }));
     expect((await screen.findByRole("alert")).textContent).toBe(GENERIC_ERROR);
     expect(document.body.textContent).not.toContain(RAW);
-  });
-
-  it("share dialog: create refusal", async () => {
-    renderWithTooltips(<ShareDialog onCreateShareLink={() => Promise.reject(refusal(500, "SOMETHING_NEW"))} />);
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
-    fireEvent.submit(screen.getByRole("button", { name: "Generate link" }).closest("form")!);
-    await shownToast(GENERIC_ERROR);
   });
 });

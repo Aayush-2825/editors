@@ -47,6 +47,8 @@ export const sendToClientSchema = z.object({
     .default({ canComment: true, canDownload: false }),
 });
 export type SendToClientInput = z.infer<typeof sendToClientSchema>;
+/** As it is sent: what has a default may be left out. */
+export type SendToClientBody = z.input<typeof sendToClientSchema>;
 
 /** `GET /videos/versions/:versionId/reviewer-candidates`. */
 export const reviewerCandidatesQuerySchema = z.object({ stage: z.enum(REVIEW_STAGES) });

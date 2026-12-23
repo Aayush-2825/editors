@@ -3,10 +3,13 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FolderIcon, LinkIcon, VideoIcon } from "lucide-react";
-import type { ShareLinkMode, ShareLinkScope } from "@repo/shared";
+import { SHARE_LINK_LABEL_LENGTH, type UpdateShareLinkInput } from "@repo/shared";
+import { LinkDialog, useCopyLink } from "@/components/share/link-dialog";
+import { CheckField, isPasscodeOk, LinkSettings, type LinkSettingsValue } from "@/components/share/link-settings";
+import { ShareDialog } from "@/components/share/share-dialog";
 import {
+  ActionMenu,
   Button,
-  Checkbox,
   Dialog,
   DialogContent,
   EmptyState,
@@ -15,27 +18,54 @@ import {
   FormDialog,
   Input,
   LoadMore,
-  Select,
+  permMenu,
   SkeletonRows,
+  StatusLabel,
   useToast,
+  type StatusName,
 } from "@/components/ui";
-import { api, type ShareLinkRow } from "@/lib/api-client";
-import { endOfDay } from "@/lib/hierarchy";
+import { api, type Perm, type ShareLinkRow } from "@/lib/api-client";
+import { endOfDay, plural, today } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { errorCopy } from "@/lib/reason-copy";
-import { fetchAll, PICKER_CAP, useCursorList } from "@/lib/use-cursor-list";
+import { since } from "@/lib/since";
+import { useCursorList } from "@/lib/use-cursor-list";
 
 const linksOf = (page: { shareLinks: ShareLinkRow[] }) => page.shareLinks;
-const ALL_CUTS = "All client-visible cuts";
 
-/** Every video of the project for the picker, up to its cap, and its groups. */
-async function pickable(projectId: string) {
-  const [videos, { folders }] = await Promise.all([
-    fetchAll((page) => api.listProjectVideos(projectId, undefined, page), (page) => page.assets),
-    api.listProjectFolders(projectId),
-  ]);
-  return { videos: videos.items, cut: videos.truncated, groups: folders.map((folder) => folder.name) };
-}
+const STATUS: Record<ShareLinkRow["status"], { label: string; tone: StatusName }> = {
+  active: { label: "Active", tone: "success" },
+  expired: { label: "Ended", tone: "neutral" },
+  revoked: { label: "Revoked", tone: "urgent" },
+};
+
+const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** What it shows, by the name of the thing. */
+const targetOf = ({ target }: ShareLinkRow) =>
+  target.type === "project" ? "Everything the client can see" : (target.name ?? (target.type === "folder" ? "A group" : "A video"));
+const nameOf = (link: ShareLinkRow) => link.label ?? targetOf(link);
+
+const factsOf = (link: ShareLinkRow) =>
+  [
+    link.label ? targetOf(link) : null,
+    link.mode === "presentation" ? "To watch only" : null,
+    link.canComment ? "Comments" : null,
+    link.canApprove ? "Approvals" : null,
+    link.canDownload ? "Downloads" : null,
+    link.hasPasscode ? "Passcode" : null,
+  ].filter(Boolean);
+const historyOf = (link: ShareLinkRow) =>
+  [
+    link.lastOpenedAt ? `Opened ${since(link.lastOpenedAt)} ago` : "Never opened",
+    link.expiresAt ? `${link.status === "expired" ? "Ended" : "Ends"} ${day(link.expiresAt)}` : null,
+    link.createdBy ? `By ${link.createdBy}` : null,
+  ].filter(Boolean);
+
+type Open =
+  | { what: "new" }
+  | { what: "edit" | "guests" | "revoke"; link: ShareLinkRow }
+  | { what: "url"; link: ShareLinkRow; url: string };
 
 export interface ProjectSharesPanelProps {
   projectId: string;
@@ -46,31 +76,47 @@ export interface ProjectSharesPanelProps {
 /** The links that show videos of a project to people without an account. */
 export function ProjectSharesPanel({ projectId, forGroup }: ProjectSharesPanelProps) {
   const { push } = useToast();
-  const [creating, setCreating] = React.useState(forGroup !== undefined);
-  const [url, setUrl] = React.useState<string | null>(null);
+  const copy = useCopyLink();
+  const [open, setOpen] = React.useState<Open | null>(forGroup === undefined ? null : { what: "new" });
+  const close = () => setOpen(null);
   const list = useCursorList({
     queryKey: ["share-links", projectId],
     fetchPage: (cursor: string | undefined, signal: AbortSignal) => api.listShareLinks(projectId, undefined, { cursor }, signal),
     itemsOf: linksOf,
   });
-  const choices = useQuery({ queryKey: ["share-choices", projectId], queryFn: () => pickable(projectId) });
   const { items: links, reload } = list;
-  const canCreate = Boolean(list.first?._perm?.actions.includes("share_link_create"));
+  // Who may make a link to this work may also change one and take its address.
+  const perm: Perm | undefined = list.first?._perm;
 
   const readAgain = () =>
-    reload().catch((error: unknown) =>
-      push({ message: errorCopy(error, "Could not load share links."), tone: "urgent" }),
-    );
+    reload().catch((error: unknown) => push({ message: errorCopy(error, "Could not load share links."), tone: "urgent" }));
 
-  const revoke = async (link: ShareLinkRow) => {
+  const copyUrl = async (link: ShareLinkRow) => {
     try {
-      await api.revokeShareLink(link.id, link.rowVersion);
-      push({ message: "Share link revoked.", tone: "success" });
+      const { url } = await api.getShareLinkUrl(link.id);
+      // Some browsers allow it only right after a press; then it is shown to be copied.
+      if (!(await copy(url))) setOpen({ what: "url", link, url });
     } catch (error) {
-      push({ message: errorCopy(error, "Could not revoke share link."), tone: "urgent" });
+      push({ message: errorCopy(error, "Could not copy the link."), tone: "urgent" });
     }
-    await readAgain();
   };
+
+  const menuOf = (link: ShareLinkRow) =>
+    permMenu(
+      // The one of the link names Revoke; what comes from the project is added to it.
+      { actions: [...(perm?.actions ?? []), ...link._perm.actions], denied: { ...link._perm.denied, ...perm?.denied } },
+      [
+        link.status === "active" && { label: "Copy link", needs: "share_link_create", onSelect: () => void copyUrl(link) },
+        link.status !== "revoked" && { label: "Edit…", needs: "share_link_create", onSelect: () => setOpen({ what: "edit", link }) },
+        (link.guestCount > 0 || link.undeliveredCount > 0) && { label: "Guests…", onSelect: () => setOpen({ what: "guests", link }) },
+        link.status !== "revoked" && {
+          label: "Revoke…",
+          needs: "share_link_revoke",
+          destructive: true,
+          onSelect: () => setOpen({ what: "revoke", link }),
+        },
+      ],
+    );
 
   if (list.error && !list.first) {
     return <ErrorState flat message={errorCopy(list.error, "Could not load share links.")} onRetry={() => void reload()} />;
@@ -80,9 +126,9 @@ export function ProjectSharesPanel({ projectId, forGroup }: ProjectSharesPanelPr
   return (
     <div className="flex flex-col gap-3">
       <p className="text-body-sm text-fg-secondary">A link shows a video, or a group of them, to someone without an account.</p>
-      {canCreate ? (
+      {perm?.actions.includes("share_link_create") ? (
         <div>
-          <Button flat size="sm" onClick={() => setCreating(true)}>
+          <Button flat size="sm" onClick={() => setOpen({ what: "new" })}>
             New share link
           </Button>
         </div>
@@ -92,219 +138,171 @@ export function ProjectSharesPanel({ projectId, forGroup }: ProjectSharesPanelPr
       ) : (
         <ul aria-label="Share links" className="divide-y divide-subtle">
           {links.map((link) => {
-            const isRevoked = Boolean(link.revokedAt);
-            const Icon = link.scope === "folder" ? FolderIcon : VideoIcon;
-            const title =
-              link.scope === "folder"
-                ? `Folder: ${link.folderName ?? ALL_CUTS}`
-                : (choices.data?.videos.find((video) => video.id === link.assetId)?.title ?? "Video cut");
+            const Icon = link.target.type === "deliverable" ? VideoIcon : FolderIcon;
+            const menu = menuOf(link);
             return (
-              <li key={link.id} className="flex items-center gap-3 py-2">
-                <Icon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-4 shrink-0 text-fg-secondary" />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-body-sm text-fg-primary">{title}</p>
-                  <p className="flex flex-wrap gap-x-3 text-caption text-fg-muted">
-                    <span>{link.mode === "presentation" ? "Presentation" : "Review"}</span>
-                    {link.canComment ? <span>Comments</span> : null}
-                    {link.canApprove ? <span>Approvals</span> : null}
-                    {link.canDownload ? <span>Download</span> : null}
-                    {link.hasPasscode ? <span>Passcode</span> : null}
-                    {isRevoked ? <span className="text-status-urgent-fg">Revoked</span> : null}
-                  </p>
+              <li key={link.id} className="flex items-start gap-3 py-2">
+                <Icon aria-hidden="true" strokeWidth={ICON_STROKE} className="mt-1 size-4 shrink-0 text-fg-secondary" />
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-caption text-fg-secondary">
+                  <p className="truncate text-body-sm text-fg-primary">{nameOf(link)}</p>
+                  <StatusLabel status={STATUS[link.status].tone} label={STATUS[link.status].label} />
+                  {factsOf(link).length ? <p>{factsOf(link).join(" · ")}</p> : null}
+                  <p>{historyOf(link).join(" · ")}</p>
+                  {link.guestCount > 0 ? <p>{plural(link.guestCount, "guest")}</p> : null}
+                  {link.undeliveredCount > 0 ? <StatusLabel status="urgent" label="Email not delivered" /> : null}
                 </div>
-                {link._perm.actions.includes("share_link_revoke") && !isRevoked ? (
-                  <Button flat size="sm" variant="ghost" aria-label={`Revoke ${title}`} onClick={() => void revoke(link)}>
-                    Revoke
-                  </Button>
-                ) : null}
+                {menu ? <ActionMenu title={nameOf(link)}>{menu}</ActionMenu> : null}
               </li>
             );
           })}
         </ul>
       )}
       {list.hasMore ? <LoadMore flat loading={list.loadingMore} onClick={list.loadMore} /> : null}
-      {creating && canCreate ? (
-        <NewShareLinkDialog
-          projectId={projectId}
-          forGroup={forGroup}
-          choices={choices.data}
-          onClose={() => setCreating(false)}
-          onCreated={(token) => {
-            setUrl(`${window.location.origin}/share/${token}`);
-            void readAgain();
+      {open?.what === "new" ? (
+        <ShareDialog target={{ kind: "project", projectId, group: forGroup }} onCreated={() => void readAgain()} onClose={close} />
+      ) : open?.what === "url" ? (
+        <LinkDialog title={nameOf(open.link)} url={open.url} onClose={close} />
+      ) : open?.what === "guests" ? (
+        <GuestsDialog link={open.link} onClose={close} />
+      ) : open?.what === "edit" ? (
+        <EditLinkDialog link={open.link} readAgain={readAgain} onClose={close} />
+      ) : open?.what === "revoke" ? (
+        <FormDialog
+          title={`Revoke ${nameOf(open.link)}?`}
+          description={`${
+            open.link.guestCount === 0
+              ? "Nobody has opened this link yet."
+              : `${plural(open.link.guestCount, "guest")} ${open.link.guestCount === 1 ? "loses" : "lose"} access at once.`
+          } Reviews that are open stay open. This cannot be undone.`}
+          submitLabel="Revoke"
+          destructive
+          failure="Could not revoke the link. Try again."
+          onClose={close}
+          onSubmit={async () => {
+            try {
+              await api.revokeShareLink(open.link.id, open.link.rowVersion);
+              push({ message: "Share link revoked.", tone: "success" });
+            } finally {
+              await readAgain();
+            }
           }}
         />
       ) : null}
-      {url ? <ShareUrlDialog url={url} onClose={() => setUrl(null)} /> : null}
     </div>
   );
 }
 
-/** The link is shown this once: the server keeps only its hash. */
-function ShareUrlDialog({ url, onClose }: { url: string; onClose: () => void }) {
-  const { push } = useToast();
-  return (
-    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
-      <DialogContent
-        flat
-        title="Share link created"
-        description="Copy it now. It is not shown again."
-        footer={
-          <>
-            <Button flat variant="ghost" onClick={onClose}>
-              Done
-            </Button>
-            <Button
-              flat
-              variant="primary"
-              onClick={() =>
-                navigator.clipboard.writeText(url).then(
-                  () => push({ message: "Copied share link.", tone: "success" }),
-                  () => push({ message: "Could not copy. Select the link and copy it.", tone: "urgent" }),
-                )
-              }
-            >
-              Copy
-            </Button>
-          </>
-        }
-      >
-        <Input flat readOnly aria-label="Share link" value={url} onFocus={(event) => event.target.select()} />
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-const PERMISSIONS = [
-  { key: "canComment", label: "Allow comments", reviewOnly: true },
-  { key: "canApprove", label: "Allow approvals", reviewOnly: true },
-  { key: "canDownload", label: "Allow downloads", reviewOnly: false },
-] as const;
-
-function NewShareLinkDialog({
-  projectId,
-  forGroup,
-  choices,
+/** Label, last day, passcode and what it allows. What it shows never changes: that is another link. */
+function EditLinkDialog({
+  link,
+  readAgain,
   onClose,
-  onCreated,
 }: {
-  projectId: string;
-  forGroup: string | undefined;
-  choices: Awaited<ReturnType<typeof pickable>> | undefined;
+  link: ShareLinkRow;
+  readAgain: () => Promise<unknown>;
   onClose: () => void;
-  onCreated: (token: string) => void;
 }) {
-  const [scope, setScope] = React.useState<ShareLinkScope>(forGroup === undefined ? "video" : "folder");
-  const [mode, setMode] = React.useState<ShareLinkMode>("review");
-  const [chosenVideo, setVideo] = React.useState<string | null>(null);
-  const [group, setGroup] = React.useState(forGroup ?? "");
-  // Approvals are off unless asked for: a guest cannot decide before B6, so the box would promise too much.
-  const [allowed, setAllowed] = React.useState({ canComment: true, canApprove: false, canDownload: false });
-  const [passcode, setPasscode] = React.useState("");
-  const [expires, setExpires] = React.useState("");
-  const video = chosenVideo ?? choices?.videos[0]?.id;
-  const isReview = mode === "review";
+  const { push } = useToast();
+  const start: LinkSettingsValue = {
+    canComment: link.canComment,
+    canApprove: link.canApprove,
+    canDownload: link.canDownload,
+    passcode: "",
+    expires: link.expiresAt?.slice(0, 10) ?? "",
+  };
+  const [label, setLabel] = React.useState(link.label ?? "");
+  const [value, setValue] = React.useState(start);
+  const [isOpened, setIsOpened] = React.useState(false);
+  const passcode = value.passcode.trim();
+  const changes: Omit<UpdateShareLinkInput, "expectedRowVersion"> = {
+    ...(label.trim() === (link.label ?? "") ? {} : { label: label.trim() || null }),
+    ...(value.expires === start.expires ? {} : { expiresAt: endOfDay(value.expires) }),
+    ...(isOpened ? { passcode: null } : passcode ? { passcode } : {}),
+    ...(value.canComment === start.canComment ? {} : { canComment: value.canComment }),
+    ...(value.canApprove === start.canApprove ? {} : { canApprove: value.canApprove }),
+    ...(value.canDownload === start.canDownload ? {} : { canDownload: value.canDownload }),
+  };
+  const isLate = value.expires !== start.expires && value.expires !== "" && value.expires < today();
 
   return (
     <FormDialog
-      title="New share link"
-      submitLabel="Create link"
-      ready={scope === "folder" || video !== undefined}
-      failure="Could not create share link."
+      title={`Edit ${nameOf(link)}`}
+      submitLabel="Save"
+      ready={Object.keys(changes).length > 0 && isPasscodeOk(value.passcode) && !isLate}
+      failure="Could not change the link. Try again."
       onClose={onClose}
       onSubmit={async () => {
-        const { token } = await api.createShareLink({
-          scope,
-          mode,
-          projectId,
-          ...(scope === "video" ? { assetId: video } : group ? { folderName: group } : {}),
-          canComment: isReview && allowed.canComment,
-          canApprove: isReview && allowed.canApprove,
-          canDownload: allowed.canDownload,
-          ...(passcode.trim() ? { passcode: passcode.trim() } : {}),
-          ...(expires ? { expiresAt: endOfDay(expires) } : {}),
-        });
-        onCreated(token);
+        try {
+          await api.updateShareLink(link.id, { ...changes, expectedRowVersion: link.rowVersion });
+          push({ message: "Share link changed.", tone: "success" });
+        } finally {
+          await readAgain();
+        }
       }}
     >
-      <div className="grid grid-cols-2 gap-4">
-        <Field label="Shows">
-          {(id) => (
-            <Select id={id} value={scope} onChange={(event) => setScope(event.target.value as ShareLinkScope)}>
-              <option value="video">One video</option>
-              <option value="folder">A group of videos</option>
-            </Select>
-          )}
-        </Field>
-        <Field label="Mode">
-          {(id) => (
-            <Select id={id} value={mode} onChange={(event) => setMode(event.target.value as ShareLinkMode)}>
-              <option value="review">Review</option>
-              <option value="presentation">Presentation</option>
-            </Select>
-          )}
-        </Field>
-      </div>
-      {scope === "video" ? (
-        <Field label="Video">
-          {(id) => (
-            <Select id={id} value={video ?? ""} onChange={(event) => setVideo(event.target.value)}>
-              {choices?.videos.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.title}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-      ) : (
-        <Field label="Group">
-          {(id) => (
-            <Select id={id} value={group} onChange={(event) => setGroup(event.target.value)}>
-              <option value="">{ALL_CUTS}</option>
-              {[...new Set([...(forGroup ? [forGroup] : []), ...(choices?.groups ?? [])])].map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-      )}
-      {scope === "video" && choices?.cut ? (
-        <p className="text-caption text-fg-muted">{`Only the first ${PICKER_CAP} videos are listed.`}</p>
+      <Field label="Label (optional)">
+        {(id) => <Input flat id={id} maxLength={SHARE_LINK_LABEL_LENGTH} autoComplete="off" value={label} onChange={(event) => setLabel(event.target.value)} />}
+      </Field>
+      <LinkSettings
+        value={value}
+        onChange={(change) => setValue((current) => ({ ...current, ...change }))}
+        permissions={link.mode === "review" ? ["canComment", "canApprove", "canDownload"] : ["canDownload"]}
+        passcodeLabel={link.hasPasscode ? "New passcode (optional)" : undefined}
+      />
+      {link.hasPasscode ? (
+        <CheckField checked={isOpened} onChange={setIsOpened}>
+          Remove the passcode
+        </CheckField>
       ) : null}
-      <div className="flex flex-col">
-        {PERMISSIONS.filter(({ reviewOnly }) => isReview || !reviewOnly).map(({ key, label }) => (
-          <label
-            key={key}
-            className="flex min-h-control-flat items-center gap-2 text-body-sm text-fg-primary pointer-coarse:min-h-11"
-          >
-            <Checkbox
-              checked={allowed[key]}
-              onCheckedChange={(checked) => setAllowed((current) => ({ ...current, [key]: checked === true }))}
-            />
-            {label}
-          </label>
-        ))}
-      </div>
-      <div className="grid grid-cols-2 gap-4">
-        <Field label="Passcode (optional)">
-          {(id) => (
-            <Input
-              flat
-              id={id}
-              type="password"
-              autoComplete="new-password"
-              value={passcode}
-              onChange={(event) => setPasscode(event.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="Expires (optional)">
-          {(id) => <Input flat id={id} type="date" value={expires} onChange={(event) => setExpires(event.target.value)} />}
-        </Field>
-      </div>
+      {passcode && !isOpened && link.guestCount > 0 ? (
+        <p className="text-body-sm text-fg-secondary">Everyone who has opened the link has to enter the new passcode.</p>
+      ) : null}
     </FormDialog>
+  );
+}
+
+/** Who came through the link, and whose mail about it did not arrive. */
+function GuestsDialog({ link, onClose }: { link: ShareLinkRow; onClose: () => void }) {
+  const query = useQuery({ queryKey: ["share-links", "one", link.id], queryFn: () => api.getShareLink(link.id), staleTime: 0 });
+  const { guests, undelivered } = query.data?.shareLink ?? {};
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogContent flat title={`Guests of ${nameOf(link)}`}>
+        {query.error ? (
+          <ErrorState flat message={errorCopy(query.error, "Could not load the guests.")} onRetry={() => void query.refetch()} />
+        ) : !guests || !undelivered ? (
+          <SkeletonRows rows={3} />
+        ) : (
+          <div className="flex flex-col gap-4 text-body-sm">
+            {undelivered.length ? (
+              <div>
+                <StatusLabel status="urgent" label="Email not delivered" />
+                <p className="break-words text-fg-primary">{undelivered.join(", ")}</p>
+              </div>
+            ) : null}
+            {guests.length === 0 ? (
+              <p className="text-fg-secondary">Nobody has opened this link yet.</p>
+            ) : (
+              <ul aria-label="Guests" className="divide-y divide-subtle">
+                {guests.map((guest) => (
+                  <li key={guest.email} className="flex flex-col py-2">
+                    <span className="truncate text-fg-primary">{guest.name ?? guest.email}</span>
+                    <span className="truncate text-caption text-fg-secondary">
+                      {[
+                        guest.name ? guest.email : null,
+                        guest.verified ? "Address confirmed" : "Address not confirmed",
+                        guest.lastSeenAt ? `Seen ${since(guest.lastSeenAt)} ago` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

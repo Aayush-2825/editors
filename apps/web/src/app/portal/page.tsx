@@ -17,10 +17,10 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-  DashboardListCard,
   PriorityHeroCard,
   Skeleton,
 } from "@repo/ui";
+import { FinalFiles } from "@/components/portal/final-files";
 import { ClientPortalShell } from "@/components/shell/client-portal-shell";
 import {
   api,
@@ -325,30 +325,10 @@ export default function ClientPortalPage() {
                 )}
               </section>
 
-              <DashboardListCard
-                title="Approved and delivered"
-                count={approvedDeliverables.length}
-                emptyTitle="No approved deliverables yet"
-                emptyDescription="Deliverables you approve will be listed here."
-                items={approvedDeliverables.map((item) => {
-                  const proj = portal.projects.find(
-                    (p) => p.id === item.projectId,
-                  );
-                  return {
-                    id: item.id,
-                    title: item.name,
-                    subtitle: `${proj?.name ?? "Project"}${
-                      item.deliveredAt
-                        ? ` · ${new Date(item.deliveredAt).toLocaleDateString(
-                            "en-US",
-                            { month: "short", day: "numeric" },
-                          )}`
-                        : ""
-                    }`,
-                    badgeLabel: item.status === "delivered" ? "Delivered" : "Approved",
-                    badgeTone: "green" as const,
-                  };
-                })}
+              <FinalFiles
+                deliverables={approvedDeliverables}
+                versions={portal.versions}
+                projectName={(id) => portal.projects.find((p) => p.id === id)?.name ?? "Project"}
               />
             </>
           );

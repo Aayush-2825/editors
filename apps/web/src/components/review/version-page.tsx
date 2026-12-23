@@ -4,11 +4,13 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArchiveIcon, ArchiveRestoreIcon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, Share2Icon } from "lucide-react";
 import { parseAsInteger, parseAsString, useQueryStates } from "nuqs";
 import { RequestAccessState } from "@/components/projects/request-access-state";
+import { ShareDialog } from "@/components/share/share-dialog";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { ActionButton } from "@/components/ui/action-button";
+import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { PlayerSkeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
@@ -16,9 +18,10 @@ import { api, ApiClientError, getApiBaseUrl, type VideoCommentRow } from "@/lib/
 import { fetchAllComments } from "@/lib/use-cursor-list";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { errorCopy } from "@/lib/reason-copy";
-import { REVIEW_STATUS, STAGE_LABEL } from "@/lib/review-status";
+import { CLIENT_REVIEW_STATUS, REVIEW_STATUS, STAGE_LABEL } from "@/lib/review-status";
 import { onSessionBoundary } from "@/lib/session-boundary";
 import { DecideActions } from "./decide-actions";
+import { DeliverActions } from "./deliver-actions";
 import { DetailsSection } from "./details-section";
 import { commentAccess, staffNotes } from "./notes";
 import { OpenRequestActions, RequestReview } from "./request-review";
@@ -26,7 +29,7 @@ import { RequestStrip } from "./request-strip";
 import { ReviewBar } from "./review-bar";
 import { ReviewHeader } from "./review-header";
 import { ReviewSurface } from "./review-surface";
-import { ShareDialog } from "./share-dialog";
+import { SendToClient } from "./send-to-client";
 import { VersionsSection } from "./versions-section";
 
 const URL_STATE = {
@@ -38,6 +41,7 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
   const router = useRouter();
   const queryClient = useQueryClient();
   const { push: say } = useToast();
+  const [sharing, setSharing] = React.useState(false);
   const [url, setUrl] = useQueryStates(URL_STATE);
 
   const workspace = useQuery({ queryKey: ["review-workspace"], queryFn: () => api.getCurrentWorkspace() });
@@ -100,6 +104,13 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
     const { asset, openRequest: request } = detail;
     const perm = detail.version._perm;
     const { reviewStatus, isClientVisible, id } = detail.version;
+    const canAsk = !request && detail.version.transcodeStatus === "ready" && !asset.isArchived;
+    // Only what has been delivered can be reopened.
+    const isDelivered = reviewStatus === "approved" && asset._perm.actions.includes("reopen");
+    const word = reviewStatus ? REVIEW_STATUS[reviewStatus] : null;
+    const status = isDelivered
+      ? CLIENT_REVIEW_STATUS.delivered
+      : word && { tone: word.tone, label: request ? `${word.label} · ${STAGE_LABEL[request.stage]}` : word.label };
     body = (
       <>
         <ReviewHeader
@@ -123,12 +134,10 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
             {isClientVisible ? "Client can see" : "Internal only"}
           </ActionButton>
           {asset._perm.actions.includes("share_link_create") ? (
-            <ShareDialog
-              onCreateShareLink={async (input) => {
-                const res = await api.createShareLink({ scope: "video", assetId: asset.id, projectId, ...input });
-                return `${window.location.origin}/share/${res.token}`;
-              }}
-            />
+            <Button flat size="sm" onClick={() => setSharing(true)}>
+              <Share2Icon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-3.5" />
+              Share
+            </Button>
           ) : null}
           {asset.isArchived ? (
             <ActionButton
@@ -155,6 +164,12 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
             </ActionButton>
           )}
         </ReviewHeader>
+        {sharing ? (
+          <ShareDialog
+            target={{ kind: "video", projectId, assetId: asset.id, name: asset.title }}
+            onClose={() => setSharing(false)}
+          />
+        ) : null}
         <ReviewSurface
           src={`${apiBase}/api/v1/workspace/videos/versions/${encodeURIComponent(id)}/hls/master.m3u8`}
           version={detail.version}
@@ -182,14 +197,7 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
                 versions={detail.versions}
                 currentId={id}
                 onSelectVersion={openVersion}
-                status={
-                  reviewStatus
-                    ? {
-                        tone: REVIEW_STATUS[reviewStatus].tone,
-                        label: `${REVIEW_STATUS[reviewStatus].label}${request ? ` · ${STAGE_LABEL[request.stage]}` : ""}`,
-                      }
-                    : null
-                }
+                status={status}
               >
                 {request ? (
                   <DecideActions
@@ -200,9 +208,12 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
                     refresh={refresh}
                   />
                 ) : null}
-                <RequestReview
+                {reviewStatus === "approved" ? <DeliverActions asset={asset} version={detail.version} refresh={refresh} /> : null}
+                <RequestReview version={detail.version} available={canAsk} refresh={refresh} />
+                <SendToClient
                   version={detail.version}
-                  available={!request && detail.version.transcodeStatus === "ready" && !asset.isArchived}
+                  available={canAsk}
+                  canInvite={asset._perm.actions.includes("share_link_create")}
                   refresh={refresh}
                 />
               </ReviewBar>

@@ -1,0 +1,193 @@
+"use client";
+
+import * as React from "react";
+import { LinkDialog } from "@/components/share/link-dialog";
+import { isPasscodeOk, LinkSettings, type LinkSettingsValue } from "@/components/share/link-settings";
+import { ActionButton } from "@/components/ui/action-button";
+import { Field, FormDialog } from "@/components/ui/form-dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/components/ui/toast";
+import { api, type Perm } from "@/lib/api-client";
+import { endOfDay, today } from "@/lib/hierarchy";
+import { offers } from "@/lib/perm";
+import { useIntent } from "@/lib/use-intent";
+import { asPerson, PeoplePicker, useCandidates } from "./people-picker";
+
+const NOBODY: ReadonlySet<string> = new Set();
+const MAX_EMAILS = 10;
+const ADDRESS = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+/** Addresses as people type or paste them: by commas, spaces or lines. */
+export const splitEmails = (text: string) => [
+  ...new Set(
+    text
+      .split(/[\s,;]+/)
+      .filter(Boolean)
+      .map((email) => email.toLowerCase()),
+  ),
+];
+
+const listed = (names: readonly string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+export interface SendToClientProps {
+  version: { id: string; versionNumber: number; _perm: Perm };
+  /** False while a review is open, the file is not ready or the video is archived. */
+  available: boolean;
+  /** Whether links may be made to this video: an address gets one. */
+  canInvite: boolean;
+  refresh: () => Promise<unknown>;
+}
+
+/** "Send to client": shows the version to the client and asks for their review, in one step. */
+export function SendToClient({ version, available, canInvite, refresh }: SendToClientProps) {
+  const [asking, setAsking] = React.useState(false);
+  const [sent, setSent] = React.useState<{ to: string; url: string } | null>(null);
+  return (
+    <>
+      {available && offers(version._perm, "send_to_client") ? (
+        <ActionButton flat action="send_to_client" perm={version._perm} variant="primary" onPress={() => setAsking(true)}>
+          Send to client
+        </ActionButton>
+      ) : null}
+      {asking ? (
+        <SendDialog version={version} canInvite={canInvite} refresh={refresh} onSent={setSent} onClose={() => setAsking(false)} />
+      ) : null}
+      {sent ? <LinkDialog title="Sent to the client" description={sent.to} url={sent.url} onClose={() => setSent(null)} /> : null}
+    </>
+  );
+}
+
+function SendDialog({
+  version,
+  canInvite,
+  refresh,
+  onSent,
+  onClose,
+}: Omit<SendToClientProps, "available"> & { onSent: (sent: { to: string; url: string }) => void; onClose: () => void }) {
+  const { push } = useToast();
+  const intent = useIntent();
+  const contacts = useCandidates(version.id, "client");
+  const [chosen, setChosen] = React.useState(NOBODY);
+  const [addresses, setAddresses] = React.useState("");
+  const [message, setMessage] = React.useState("");
+  const [due, setDue] = React.useState("");
+  const [link, setLink] = React.useState<LinkSettingsValue>({
+    canComment: true,
+    canApprove: true,
+    canDownload: false,
+    passcode: "",
+    expires: "",
+  });
+  const emails = splitEmails(addresses);
+  const wrong = emails.filter((email) => !ADDRESS.test(email));
+  const isLate = (day: string) => day !== "" && day < today();
+  const hasLink = emails.length > 0;
+
+  return (
+    <FormDialog
+      title={`Send v${version.versionNumber} to the client`}
+      description={`The client will see v${version.versionNumber}. It stays visible after a cancel.`}
+      submitLabel="Send to client"
+      ready={
+        chosen.size + emails.length > 0 &&
+        wrong.length === 0 &&
+        emails.length <= MAX_EMAILS &&
+        !isLate(due) &&
+        (!hasLink || (isPasscodeOk(link.passcode) && !isLate(link.expires)))
+      }
+      failure="It could not be sent. Try again."
+      onClose={onClose}
+      onSubmit={async () => {
+        const words = message.trim();
+        const dueAt = endOfDay(due);
+        const expiresAt = endOfDay(link.expires);
+        const passcode = link.passcode.trim();
+        try {
+          const { shareLink } = await intent(
+            {
+              expectedRowVersion: version._perm.rowVersion!,
+              clientUserIds: [...chosen],
+              guestEmails: emails,
+              ...(words ? { message: words } : {}),
+              ...(dueAt ? { dueAt } : {}),
+              ...(hasLink
+                ? {
+                    link: {
+                      canComment: link.canComment,
+                      canDownload: link.canDownload,
+                      ...(passcode ? { passcode } : {}),
+                      ...(expiresAt ? { expiresAt } : {}),
+                    },
+                  }
+                : {}),
+            },
+            (body, key) => api.sendToClient(version.id, body, key),
+          );
+          const names = contacts.data?.filter(({ userId }) => chosen.has(userId)).map(({ name }) => name) ?? [];
+          const to = `${listed([...names, ...emails])} will get an email.`;
+          if (shareLink?.url) onSent({ to, url: shareLink.url });
+          else push({ message: `Sent. ${to}`, tone: "success" });
+        } finally {
+          await refresh().catch(() => undefined);
+        }
+      }}
+    >
+      <PeoplePicker
+        label="Client contacts"
+        people={contacts.data?.map(asPerson)}
+        error={contacts.error}
+        onRetry={() => void contacts.refetch()}
+        chosen={chosen}
+        onChange={setChosen}
+        empty={
+          canInvite
+            ? "No client contact has access to this project. Add an email address below."
+            : "Nobody can review this yet. Give a client contact access to the project."
+        }
+      />
+      {canInvite ? (
+        <Field label="Email addresses (optional)">
+          {(id) => (
+            <Textarea
+              id={id}
+              rows={2}
+              inputMode="email"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={addresses}
+              onChange={(event) => setAddresses(event.target.value)}
+            />
+          )}
+        </Field>
+      ) : null}
+      {wrong.length ? <p className="text-body-sm break-words text-status-urgent-fg">{`Not an email address: ${wrong.join(", ")}`}</p> : null}
+      {emails.length > MAX_EMAILS ? (
+        <p className="text-body-sm text-status-urgent-fg">{`Send to ${MAX_EMAILS} addresses at most.`}</p>
+      ) : null}
+      {hasLink ? (
+        <details>
+          <summary className="flex min-h-control-flat cursor-pointer items-center text-body-sm font-semibold text-fg-primary pointer-coarse:min-h-11">
+            Link settings
+          </summary>
+          <div className="flex flex-col gap-4 pt-2">
+            <LinkSettings
+              value={link}
+              onChange={(change) => setLink((current) => ({ ...current, ...change }))}
+              permissions={["canComment", "canDownload"]}
+            />
+          </div>
+        </details>
+      ) : null}
+      <Field label="Due date (optional)">
+        {(id) => <Input flat id={id} type="date" min={today()} value={due} onChange={(event) => setDue(event.target.value)} />}
+      </Field>
+      {isLate(due) ? <p className="text-body-sm text-status-urgent-fg">Choose today or a later day.</p> : null}
+      <Field label="Message (optional)">
+        {(id) => <Textarea id={id} rows={3} maxLength={2000} value={message} onChange={(event) => setMessage(event.target.value)} />}
+      </Field>
+    </FormDialog>
+  );
+}

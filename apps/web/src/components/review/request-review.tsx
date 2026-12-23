@@ -3,21 +3,18 @@
 import * as React from "react";
 import { APPROVAL_RULE_LABEL, APPROVAL_RULES, type ApprovalRuleValue, type ReviewStatus } from "@repo/shared";
 import { ActionButton } from "@/components/ui/action-button";
-import { Checkbox } from "@/components/ui/checkbox";
+import { CheckField } from "@/components/share/link-settings";
 import { Field, FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import { api, type OpenReviewRequest, type Perm } from "@/lib/api-client";
-import { endOfDay } from "@/lib/hierarchy";
+import { endOfDay, today } from "@/lib/hierarchy";
 import { offers } from "@/lib/perm";
 import { errorCopy } from "@/lib/reason-copy";
 import { useIntent } from "@/lib/use-intent";
 import { asPerson, PeoplePicker, useCandidates, type PickedPerson } from "./people-picker";
-
-/** Today as a date field writes it, in the zone a deadline is stored in. */
-export const today = () => new Date().toISOString().slice(0, 10);
 
 const RULES = APPROVAL_RULES.map((value) => ({ value, label: APPROVAL_RULE_LABEL[value] }));
 const NOBODY: ReadonlySet<string> = new Set();
@@ -77,7 +74,6 @@ function RequestReviewDialog({
   const [isFinal, setIsFinal] = React.useState(false);
   const [due, setDue] = React.useState("");
   const [message, setMessage] = React.useState("");
-  const finalId = React.useId();
   // The rule and the final word are a manager's; so is showing a version to the client.
   const decidesHow = offers(version._perm, "set_client_visible");
   const isLate = due !== "" && due < today();
@@ -123,10 +119,9 @@ function RequestReviewDialog({
       {decidesHow ? (
         <>
           <SegmentedControl aria-label="Approval rule" options={RULES} value={rule} onChange={setRule} className="self-start" />
-          <label htmlFor={finalId} className="flex items-center gap-3 text-body-sm text-fg-primary pointer-coarse:min-h-11">
-            <Checkbox id={finalId} checked={isFinal} onCheckedChange={(checked) => setIsFinal(checked === true)} />
+          <CheckField checked={isFinal} onChange={setIsFinal}>
             This approval is final
-          </label>
+          </CheckField>
         </>
       ) : null}
       <Field label="Due date (optional)">
