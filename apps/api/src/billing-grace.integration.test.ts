@@ -101,6 +101,27 @@ describe("the grace check takes the workspace lock first", () => {
   });
 });
 
+describe("a payment", () => {
+  it("does not wait for a tenant's insert, which holds the workspace FOR KEY SHARE", async () => {
+    await planInvoice("lock-mode", "overdue", 1);
+    await handle.db.update(workspaces).set({ status: "past_due" }).where(eq(workspaces.id, "a"));
+    const insert = await handle.pool.connect();
+    let paid: ReturnType<typeof pay> | undefined;
+    try {
+      await insert.query("BEGIN");
+      await insert.query("SELECT id FROM workspaces WHERE id = 'a' FOR KEY SHARE");
+      paid = Promise.resolve(pay("lock-mode")) as unknown as ReturnType<typeof pay>;
+      const waited = new Promise((resolve) => setTimeout(resolve, 10_000, "waited for the insert"));
+      expect(await Promise.race([paid.then((response) => response.statusCode), waited])).toBe(200);
+      expect(await workspaceA()).toMatchObject({ status: "active" });
+    } finally {
+      await insert.query("ROLLBACK");
+      insert.release();
+      await paid;
+    }
+  });
+});
+
 describe("what the owners are told", () => {
   const titles = async (...aggregates: string[]) => {
     await handle.db.delete(notifications).where(eq(notifications.workspaceId, "a"));

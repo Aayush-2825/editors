@@ -166,7 +166,7 @@ B6a ──────────────────────┴→ P2-
 7. **Outside the order:** `channels`, `messages`, `import_*`, view preferences, dashboard and branding settings. No transaction holds one of these together with a row of the line.
 8. `comments` is last: a command takes a comment row after everything else, or only that row. A hard delete of a comment, if one is ever added, locks the `canvas_items` that reference it **before** the comment.
 
-**Debt in today's code.** `runSystemBillingCommands` in `apps/api/src/commands/workspaces.ts` (line 119, through `loadWorkspace` at line 62) locks `workspaces` `FOR UPDATE`, against rule 2. **P3-A1, W1,** changes it to `FOR NO KEY UPDATE`.
+**No debt left in rule 2.** `runSystemBillingCommands` locked `workspaces` `FOR UPDATE` until P3-A1 (W1), which made it `FOR NO KEY UPDATE`.
 
 **New positions and why**
 
