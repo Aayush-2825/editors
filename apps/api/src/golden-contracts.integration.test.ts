@@ -235,7 +235,16 @@ const ALLOWED = (who: Who, url: string, recorded: string): string => {
 
 /** The registry's fields, which B6-PLAN §5.4 adds to the links' own; all of those stay as they were. */
 const REGISTRY = ["label", "target", "status", "createdBy", "lastOpenedAt", "guestCount", "undeliveredCount"];
+/** Always the last two of the share page (P3-A1): what the link offers its visitor. */
+const VISITOR = /,"canComment":(true|false),"canDecide":false\}$/;
+/** On each invoice (B7-PLAN §2, P3-A1); none of the recorded ones is paid or extended. */
+const INVOICE = /("dueAt":"[^"]*"),"graceUntil":null(,"paidAt":null),"paymentMethod":null/g;
 const withoutAdditions = (url: string, answer: string): string => {
+  if (url.startsWith("/share/") && answer.startsWith("200 ")) {
+    expect(answer).toMatch(VISITOR);
+    return answer.replace(VISITOR, "}");
+  }
+  if (url.startsWith("/billing/invoices") && answer.startsWith("200 ")) return answer.replace(INVOICE, "$1$2");
   if (!url.startsWith("/share-links") || !answer.startsWith("200 ")) return answer;
   const body = JSON.parse(answer.slice(4)) as { shareLinks: object[] };
   const shareLinks = body.shareLinks.map((row) => {
@@ -301,7 +310,7 @@ async function sameButArchived(who: Who, url: string, cursor: string, next: stri
   };
   const recorded = await pagesOf((page) => golden.reads[`${who} ${page}`]!);
   if (!JSON.stringify(recorded).includes(ARCHIVED) && !JSON.stringify(recorded).includes('"archived":1')) return 0;
-  const now = await pagesOf(async (page) => call(who, "GET", page).then((response) => `${response.statusCode} ${response.body}`));
+  const now = await pagesOf(async (page) => call(who, "GET", page).then((response) => withoutAdditions(page, `${response.statusCode} ${response.body}`)));
   expect(JSON.stringify(now), `${who} ${url}`).not.toContain(ARCHIVED);
   expect(JSON.stringify(whole(now)), `${who} ${url}`).toBe(JSON.stringify(onTheTable(whole(recorded))));
   return now.length;
