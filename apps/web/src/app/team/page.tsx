@@ -107,7 +107,9 @@ import {
 import { buildControlPlaneOrigin } from "@/lib/tenant";
 
 import { ICON_STROKE } from "@/lib/icon-stroke";
-import { errorCopy, CopyError } from "@/lib/reason-copy";
+import { errorCopy, READ_ONLY, CopyError } from "@/lib/reason-copy";
+import { Button as FlatButton } from "@/components/ui/button";
+import { useWorkspaceSession } from "@/components/providers";
 function formatDayHeading(iso: string): string {
   const d = new Date(iso);
   const now = new Date();
@@ -144,6 +146,8 @@ const membersOf = (page: { members: WorkspaceMemberRow[] }) => page.members;
 const invitationsOf = (page: { invitations: WorkspaceInvitationRow[] }) => page.invitations;
 
 export default function TeamManagementPage() {
+  // Read again while the page is open, so a lock reaches the controls without a reload.
+  const liveStatus = useWorkspaceSession()?.currentWorkspace?.workspace.status;
   const [current, setCurrent] = React.useState<WorkspaceCurrentResponse | null>(
     null,
   );
@@ -269,7 +273,7 @@ export default function TeamManagementPage() {
 
   const listError = memberList.error ?? invitationList.error ?? clientQuery.error;
   const actor = current?.actor;
-  const isReadOnly = current?.workspace.status === "read_only";
+  const isReadOnly = (liveStatus ?? current?.workspace.status) === "read_only";
   const clientNameMap = new Map(clients.map((c) => [c.id, c.name]));
 
   const allowedInviteRoles = TENANT_ROLES.filter((roleOption) =>
@@ -542,17 +546,18 @@ export default function TeamManagementPage() {
               <span className="text-caption text-muted-foreground">
                 Client scope
               </span>
-              <Button
-                variant="outline"
+              <FlatButton
+                flat
+                variant="secondary"
                 size="sm"
-                disabled={isReadOnly}
+                disabledReason={isReadOnly ? READ_ONLY : undefined}
                 onClick={() => {
                   setAccessTarget(member);
                   setAccessProjectInput(member.projectIds.join(", "));
                 }}
               >
                 Edit scope
-              </Button>
+              </FlatButton>
             </div>
             <p className="font-mono text-caption text-muted-foreground">
               {member.projectIds.length > 0
@@ -667,10 +672,11 @@ export default function TeamManagementPage() {
             <div className="flex flex-wrap gap-2">
               <Dialog open={clientOpen} onOpenChange={setClientOpen}>
                 <DialogTrigger asChild>
-                  <Button variant="outline" disabled={isReadOnly}>
+                  <FlatButton
+                flat variant="secondary" disabledReason={isReadOnly ? READ_ONLY : undefined}>
                     <BuildingIcon data-icon="inline-start" />
                     New client
-                  </Button>
+                  </FlatButton>
                 </DialogTrigger>
                 <DialogContent>
                   <DialogHeader>
@@ -743,10 +749,11 @@ export default function TeamManagementPage() {
 
               <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
                 <DialogTrigger asChild>
-                  <Button disabled={isReadOnly} variant="brand">
+                  <FlatButton
+                flat disabledReason={isReadOnly ? READ_ONLY : undefined} variant="primary">
                     <UserPlusIcon data-icon="inline-start" />
                     Invite member
-                  </Button>
+                  </FlatButton>
                 </DialogTrigger>
                 <DialogContent>
                   <DialogHeader>
@@ -930,14 +937,15 @@ export default function TeamManagementPage() {
                     <EmptyTitle>No members yet</EmptyTitle>
                   </EmptyHeader>
                   <EmptyContent>
-                    <Button
-                      variant="brand"
-                      disabled={isReadOnly}
+                    <FlatButton
+                flat
+                      variant="primary"
+                      disabledReason={isReadOnly ? READ_ONLY : undefined}
                       onClick={() => setInviteOpen(true)}
                     >
                       <UserPlusIcon data-icon="inline-start" />
                       Invite member
-                    </Button>
+                    </FlatButton>
                   </EmptyContent>
                 </Empty>
               ) : (
@@ -1121,14 +1129,15 @@ export default function TeamManagementPage() {
                     <EmptyTitle>No invitations yet</EmptyTitle>
                   </EmptyHeader>
                   <EmptyContent>
-                    <Button
-                      variant="brand"
-                      disabled={isReadOnly}
+                    <FlatButton
+                flat
+                      variant="primary"
+                      disabledReason={isReadOnly ? READ_ONLY : undefined}
                       onClick={() => setInviteOpen(true)}
                     >
                       <UserPlusIcon data-icon="inline-start" />
                       Invite member
-                    </Button>
+                    </FlatButton>
                   </EmptyContent>
                 </Empty>
               ) : (

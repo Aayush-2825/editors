@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { GuestFrame } from "@/components/guest/guest-frame";
 import { GuestReview } from "@/components/guest/guest-review";
 import { ApiClientError, type ShareViewResponse } from "@/lib/api-client";
+import { STATE_POLL_MS } from "@/lib/state-poll";
 import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
@@ -366,5 +367,22 @@ describe("deciding", () => {
     await press("Confirm approval");
     expect(await screen.findByText("This link is not available.")).toBeDefined();
     expect(document.querySelector("video")).toBeNull();
+  });
+});
+
+describe("a studio locked while the link is open", () => {
+  it("is said within seconds, and deciding goes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await mount(verified(), unverified(LOCKED));
+      expect(deciding().length).toBeGreaterThan(0);
+      expect(screen.queryByText(READ_ONLY)).toBeNull();
+
+      await act(() => vi.advanceTimersByTimeAsync(STATE_POLL_MS + 100));
+      expect(screen.getByText(READ_ONLY)).toBeDefined();
+      expect(deciding()).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

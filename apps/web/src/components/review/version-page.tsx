@@ -17,8 +17,8 @@ import { useToast } from "@/components/ui/toast";
 import { api, ApiClientError, getApiBaseUrl, type VideoCommentRow } from "@/lib/api-client";
 import { fetchAllComments } from "@/lib/use-cursor-list";
 import { ICON_STROKE } from "@/lib/icon-stroke";
-import { offers } from "@/lib/perm";
-import { errorCopy } from "@/lib/reason-copy";
+import { locked, offers } from "@/lib/perm";
+import { disabledCopy, errorCopy } from "@/lib/reason-copy";
 import { CLIENT_REVIEW_STATUS, REVIEW_STATUS, STAGE_LABEL } from "@/lib/review-status";
 import { onSessionBoundary } from "@/lib/session-boundary";
 import { DecideActions } from "./decide-actions";
@@ -136,8 +136,13 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
           >
             {isClientVisible ? "Client can see" : "Internal only"}
           </ActionButton>
-          {asset._perm.actions.includes("share_link_create") ? (
-            <Button flat size="sm" onClick={() => setSharing(true)}>
+          {offers(asset._perm, "share_link_create") ? (
+            <Button
+              flat
+              size="sm"
+              disabledReason={locked(asset._perm, "share_link_create") ? disabledCopy("share_link_create", "read_only") : undefined}
+              onClick={() => setSharing(true)}
+            >
               <Share2Icon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-3.5" />
               Share
             </Button>

@@ -340,7 +340,7 @@ export function DesignPreview() {
               <Skeleton className="size-10 rounded-full" />
               <div className="w-full"><SkeletonRows rows={2} /></div>
             </Row2>
-            <ReadOnlyBanner reason="The grace period is over until the plan is paid." billingHref="/billing" />
+            <ReadOnlyBanner message="This workspace is read-only until the unpaid invoice is settled." billingHref="/settings/billing" />
           </Section>
 
           <Section title="Avatar and AvatarStack">

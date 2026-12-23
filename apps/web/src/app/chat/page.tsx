@@ -43,7 +43,9 @@ import {
   type WorkspaceProjectRow,
 } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
-import { errorCopy } from "@/lib/reason-copy";
+import { errorCopy, READ_ONLY } from "@/lib/reason-copy";
+import { Button as FlatButton } from "@/components/ui/button";
+import { useWorkspaceSession } from "@/components/providers";
 import { fetchAllMembers, fetchAllProjects, MEMBERS_CUT, PROJECTS_CUT } from "@/lib/use-cursor-list";
 
 type ChatChannel = Awaited<ReturnType<typeof api.listChannels>>["channels"][number];
@@ -130,6 +132,14 @@ export default function ChatPage() {
     setChannels(chRes.channels);
     setPerm(chRes._perm);
   }, []);
+
+  // A lock or its lifting changes what may be done here: ask again when the session says so.
+  const liveStatus = useWorkspaceSession()?.currentWorkspace?.workspace.status;
+  const knownStatus = React.useRef(liveStatus);
+  React.useEffect(() => {
+    if (knownStatus.current && liveStatus !== knownStatus.current) void refreshChannels().catch(() => undefined);
+    knownStatus.current = liveStatus;
+  }, [liveStatus, refreshChannels]);
 
   const refreshMessages = React.useCallback(
     async (channelId: string) => {
@@ -618,15 +628,16 @@ export default function ChatPage() {
             </div>
             <div className="flex items-center gap-1.5">
               {canCreateCh ? (
-                <Button
-                  size="icon-sm"
+                <FlatButton
+                flat
+                  size="icon"
                   variant="ghost"
                   aria-label="Create channel"
-                  disabled={locked(perm, "manage_channels")}
+                  disabledReason={locked(perm, "manage_channels") ? READ_ONLY : undefined}
                   onClick={() => setCreateOpen(true)}
                 >
                   <PlusIcon className="size-4" />
-                </Button>
+                </FlatButton>
               ) : null}
             </div>
           </div>
@@ -759,14 +770,16 @@ export default function ChatPage() {
                     </option>
                   ))}
               </select>
-              <Button
+              <FlatButton
+                flat
                 size="sm"
-                variant="outline"
+                variant="secondary"
                 onClick={() => void handleStartDm()}
-                disabled={!dmUserId || sendLocked}
+                inert={!dmUserId}
+                disabledReason={sendLocked ? READ_ONLY : undefined}
               >
                 DM
-              </Button>
+              </FlatButton>
             </div>
             {membersCut ? <p className="text-xs text-muted-foreground">{MEMBERS_CUT}</p> : null}
           </div>
@@ -972,11 +985,12 @@ export default function ChatPage() {
                       </div>
 
                       <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100">
-                        <Button
-                          size="icon-sm"
+                        <FlatButton
+                flat
+                          size="icon"
                           variant="ghost"
                           aria-label="Add reaction"
-                          disabled={sendLocked}
+                          disabledReason={sendLocked ? READ_ONLY : undefined}
                           onClick={() =>
                             setReactPickerMsgId((cur) =>
                               cur === msg.id ? null : msg.id,
@@ -984,7 +998,7 @@ export default function ChatPage() {
                           }
                         >
                           <SmilePlusIcon className="size-3.5" />
-                        </Button>
+                        </FlatButton>
                         <Button
                           size="icon-sm"
                           variant="ghost"
@@ -994,40 +1008,43 @@ export default function ChatPage() {
                           <ReplyIcon className="size-3.5" />
                         </Button>
                         {canPin ? (
-                          <Button
-                            size="icon-sm"
+                          <FlatButton
+                flat
+                            size="icon"
                             variant="ghost"
                             aria-label={msg.isPinned ? "Unpin message" : "Pin message"}
-                            disabled={locked(perm, "moderate_messages")}
+                            disabledReason={locked(perm, "moderate_messages") ? READ_ONLY : undefined}
                             onClick={() => void handleTogglePin(msg)}
                           >
                             <PinIcon className="size-3.5" />
-                          </Button>
+                          </FlatButton>
                         ) : null}
                         {isAuthor ? (
-                          <Button
-                            size="icon-sm"
+                          <FlatButton
+                flat
+                            size="icon"
                             variant="ghost"
                             aria-label="Edit message"
-                            disabled={sendLocked}
+                            disabledReason={sendLocked ? READ_ONLY : undefined}
                             onClick={() => {
                               setEditingId(msg.id);
                               setEditingBody(msg.body);
                             }}
                           >
                             <Edit2Icon className="size-3.5" />
-                          </Button>
+                          </FlatButton>
                         ) : null}
                         {canDelete ? (
-                          <Button
-                            size="icon-sm"
+                          <FlatButton
+                flat
+                            size="icon"
                             variant="ghost"
                             aria-label="Delete message"
-                            disabled={deleteLocked}
+                            disabledReason={deleteLocked ? READ_ONLY : undefined}
                             onClick={() => void handleDeleteMessage(msg.id)}
                           >
                             <Trash2Icon className="size-3.5" />
-                          </Button>
+                          </FlatButton>
                         ) : null}
                       </div>
                     </div>
@@ -1176,13 +1193,16 @@ export default function ChatPage() {
                 disabled={!activeChannelId || sending || sendLocked}
                 className="min-w-0 flex-1"
               />
-              <Button
+              <FlatButton
+                flat
                 type="submit"
-                disabled={!activeChannelId || !draft.trim() || sending || sendLocked}
+                variant="primary"
+                inert={!activeChannelId || !draft.trim() || sending}
+                disabledReason={sendLocked ? READ_ONLY : undefined}
               >
                 <SendIcon className="size-4" />
                 <span>Send</span>
-              </Button>
+              </FlatButton>
             </form>
           </div>
         </section>
@@ -1234,9 +1254,10 @@ export default function ChatPage() {
                 placeholder={sendLocked ? "This workspace is read-only." : "Reply in thread…"}
                 disabled={sending || sendLocked}
               />
-              <Button type="submit" size="sm" disabled={!threadDraft.trim() || sending || sendLocked}>
+              <FlatButton
+                flat type="submit" size="sm" inert={!threadDraft.trim() || sending} disabledReason={sendLocked ? READ_ONLY : undefined}>
                 Reply
-              </Button>
+              </FlatButton>
             </form>
           </aside>
         ) : null}

@@ -8,7 +8,7 @@ import { ApiClientError } from "@/lib/api-client";
 
 export const GENERIC_ERROR = "Something went wrong. Try again.";
 
-const READ_ONLY = "This workspace is read-only until billing is settled.";
+export const READ_ONLY = "This workspace is read-only until billing is settled.";
 /** For clients and guests: why is the studio's own business. */
 export const OUTSIDE_READ_ONLY = "This workspace is read-only right now. You can still watch.";
 

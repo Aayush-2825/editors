@@ -9,6 +9,7 @@ import { PlayerSkeleton } from "@/components/ui/skeleton";
 import { ApiClientError, type ShareViewResponse } from "@/lib/api-client";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { errorCopy } from "@/lib/reason-copy";
+import { STATE_POLL_MS } from "@/lib/state-poll";
 import { GuestShareProvider, readShare } from "@/lib/use-guest-share";
 
 const isGone = (error: unknown) => error instanceof ApiClientError && [403, 404, 410].includes(error.status);
@@ -45,6 +46,21 @@ export function GuestFrame({ token, children }: { token: string; children: React
     }
   }, [token]);
   const value = React.useMemo(() => share && { token, share, reload }, [token, share, reload]);
+
+  // The studio can be locked or opened while the link is open. Only that is taken from
+  // the new read, so that nothing else moves under a viewer.
+  const isOpen = share !== null && !error;
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      readShare(token).then(
+        (read) => setShare((now) => (now && now.workspaceStatus === read.workspaceStatus ? now : read)),
+        (reason: unknown) => isGone(reason) && setError(reason),
+      );
+    }, STATE_POLL_MS);
+    return () => clearInterval(timer);
+  }, [isOpen, token]);
 
   return (
     <GuestShell

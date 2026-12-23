@@ -261,7 +261,7 @@ describe("the Shares panel", () => {
 
   it("in a read-only workspace makes and copies nothing, but still revokes", async () => {
     await mount([link()], { actions: ["view"], denied: { share_link_create: "read_only" } });
-    expect(screen.queryByRole("button", { name: "New share link" })).toBeNull();
+    expect(screen.getByRole("button", { name: "New share link" }).getAttribute("aria-disabled")).toBe("true");
     await menu();
     expect(screen.getByRole("menuitem", { name: "Copy link" }).getAttribute("aria-disabled")).toBe("true");
     expect(screen.getByRole("menuitem", { name: "Revoke…" }).getAttribute("aria-disabled")).toBeNull();
