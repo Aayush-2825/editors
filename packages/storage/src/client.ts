@@ -63,6 +63,11 @@ export interface MultipartSignInput {
   expiresInSeconds: number;
 }
 
+/** Has storage answer with this type, whatever the object is stored as, to be shown in place. */
+export interface InlineAs {
+  inlineAs: string;
+}
+
 export interface StorageClient {
   readonly bucket: string;
   /** Presigns CreateMultipartUpload, UploadPart, ListParts, CompleteMultipartUpload or AbortMultipartUpload; null for any other shape. */
@@ -90,10 +95,11 @@ export interface StorageClient {
     parts: readonly CompletedPartInput[],
   ): Promise<{ eTag: string | null }>;
   abortMultipartUpload(objectKey: string, uploadId: string): Promise<void>;
+  /** `as`: a file name to download it under, or the type to show it in place as. */
   presignGetObject(
     objectKey: string,
     expiresInSeconds?: number,
-    downloadFileName?: string,
+    as?: string | InlineAs,
   ): Promise<string>;
   getObjectText(objectKey: string): Promise<string>;
   getObjectToFile(objectKey: string, destPath: string): Promise<void>;
@@ -341,18 +347,18 @@ export function createStorageClient(config: StorageConfig): StorageClient {
     async presignGetObject(
       objectKey,
       expiresInSeconds = 900,
-      downloadFileName,
+      as,
     ) {
       return getSignedUrl(
         s3,
         new GetObjectCommand({
           Bucket: config.bucket,
           Key: objectKey,
-          ...(downloadFileName
-            ? {
-                ResponseContentDisposition: contentDisposition(downloadFileName),
-              }
-            : {}),
+          ...(typeof as === "object"
+            ? { ResponseContentDisposition: "inline", ResponseContentType: as.inlineAs }
+            : as
+              ? { ResponseContentDisposition: contentDisposition(as) }
+              : {}),
         }),
         { expiresIn: Math.min(900, Math.max(60, expiresInSeconds)) },
       );

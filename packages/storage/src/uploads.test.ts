@@ -79,3 +79,23 @@ describe("presignMultipartRequest", () => {
     expect(await sign({ method: "PUT", uploadId: "u", partNumber: 1 })).not.toBeNull();
   });
 });
+
+describe("presignGetObject", () => {
+  const client = createStorageClient({ endpoint: "http://localhost:9000", region: "auto", bucket: "b", accessKeyId: "k", secretAccessKey: "s" });
+  const key = buildUploadObjectKey(WS, SID);
+  const signed = async (as?: Parameters<typeof client.presignGetObject>[2]) => new URL(await client.presignGetObject(key, 900, as)).searchParams;
+
+  it("has storage answer with the type it is given, to be shown in place", async () => {
+    const query = await signed({ inlineAs: "image/png" });
+    expect(query.get("response-content-type")).toBe("image/png");
+    expect(query.get("response-content-disposition")).toBe("inline");
+    expect(query.get("X-Amz-Signature")).toBeTruthy();
+  });
+  it("leaves the stored type alone for a download and for neither", async () => {
+    const download = await signed("a.png");
+    expect(download.get("response-content-disposition")).toMatch(/^attachment; filename="a\.png"/);
+    expect(download.get("response-content-type")).toBeNull();
+    const plain = await signed();
+    expect([plain.get("response-content-disposition"), plain.get("response-content-type")]).toEqual([null, null]);
+  });
+});

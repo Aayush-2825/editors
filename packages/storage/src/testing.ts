@@ -82,8 +82,9 @@ export function createFakeStorage(): FakeStorage {
       if (!o) throw new Error("NotFound");
       return { contentLength: o.contentLength };
     },
-    async presignGetObject(key, _ttl, name) {
-      return `https://storage.test/get?key=${encodeURIComponent(key)}${name ? `&name=${encodeURIComponent(name)}` : ""}`;
+    async presignGetObject(key, _ttl, as) {
+      const how = typeof as === "object" ? `&inline=${encodeURIComponent(as.inlineAs)}` : as ? `&name=${encodeURIComponent(as)}` : "";
+      return `https://storage.test/get?key=${encodeURIComponent(key)}${how}`;
     },
     async getObjectText(key) {
       return objects.get(key)?.body ?? "";
