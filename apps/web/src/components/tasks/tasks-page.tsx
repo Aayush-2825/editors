@@ -202,7 +202,7 @@ function Tasks() {
               />
             ) : null}
             <a href={api.getTasksCsvUrl(project ?? undefined)} className={flatButtonVariants({ variant: "ghost" })}>
-              <DownloadIcon aria-hidden="true" strokeWidth={ICON_STROKE} />
+              <DownloadIcon aria-hidden="true" className="size-4" strokeWidth={ICON_STROKE} />
               Export CSV
             </a>
           </div>

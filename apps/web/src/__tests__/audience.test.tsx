@@ -140,7 +140,7 @@ describe("someone here only through a task", () => {
       _perm: { actions: ["view", "update"] },
     };
     const statuses = [{ id: "todo", label: "To do", color: "#888888", systemCategory: "todo", isDefault: true }];
-    const project = { id: "p1", name: "Brand film", status: "active", dueAt: null, _perm: { actions: ["view"] } };
+    const project = { id: "p1", name: "Brand film", status: "active", dueAt: null, _perm: { actions: ["view", "view_members"] } };
     answers = {
       getCurrentWorkspace: studio(["view_studio", "request_project_access"]),
       listHierarchyClients: { clients: [], unassigned: null, nextCursor: null },

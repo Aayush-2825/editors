@@ -10,6 +10,8 @@ import { roleLabel } from "@/lib/role-label";
 import { useCursorList } from "@/lib/use-cursor-list";
 
 const membersOf = (page: { members: ProjectMemberRow[] }) => page.members;
+const isInProject = (member: ProjectMemberRow) =>
+  member.role === "client_reviewer" ? member.hasProjectAccess : member.isAssignedToProject;
 
 export interface ProjectMembersPanelProps {
   projectId: string;
@@ -37,9 +39,12 @@ export function ProjectMembersPanel({ projectId, perm, onChanged }: ProjectMembe
   const canManage = offers(perm, "manage_access");
   const disabledReason = locked(perm, "manage_access") ? disabledCopy("manage_access", "read_only") : undefined;
 
+  // The answer has the whole studio in it, which is for whoever can add someone.
+  const shown = canManage ? list.items : list.items.filter(isInProject);
+
   const toggle = async (member: ProjectMemberRow) => {
     const isClient = member.role === "client_reviewer";
-    const isIn = isClient ? member.hasProjectAccess : member.isAssignedToProject;
+    const isIn = isInProject(member);
     setSaving(member.id);
     try {
       if (isClient) await api.updateProjectClientAccess(projectId, member.id, !isIn);
@@ -59,9 +64,10 @@ export function ProjectMembersPanel({ projectId, perm, onChanged }: ProjectMembe
 
   return (
     <>
+      {shown.length === 0 && !list.hasMore ? <p className="text-body-sm text-fg-muted">Nobody has been added yet.</p> : null}
       <ul aria-label="Members" className="divide-y divide-subtle">
-        {list.items.map((member) => {
-          const isIn = member.role === "client_reviewer" ? member.hasProjectAccess : member.isAssignedToProject;
+        {shown.map((member) => {
+          const isIn = isInProject(member);
           return (
             <li key={member.id} className="flex items-center gap-3 py-2">
               <Initial name={member.name} />

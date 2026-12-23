@@ -203,6 +203,26 @@ describe("the header", () => {
     await waitFor(() => expect(mocks.api.listRaw).toHaveBeenCalled());
   });
 
+  it("lists only who is in the project to someone who cannot change that", async () => {
+    const person = (id: string, name: string, extra = {}) => ({ id, name, role: "editor", isAssignedToProject: false, hasProjectAccess: false, ...extra });
+    mocks.api.listProjectMembers.mockResolvedValue({
+      members: [
+        person("m1", "Priya", { isAssignedToProject: true }),
+        person("m2", "Ben"),
+        person("m3", "Sofia", { role: "client_reviewer" }),
+      ],
+      nextCursor: null,
+    });
+    mocks.api.getProjectWorkspace.mockResolvedValue(
+      header({ project: { ...header().project, _perm: { actions: ["view", "view_members"] } } }),
+    );
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: "Members" }));
+    const list = await screen.findByRole("list", { name: "Members" });
+    expect(list.textContent).toContain("Priya");
+    expect(list.textContent).not.toMatch(/Ben|Sofia/);
+  });
+
   it("opens Members and Shares beside the page, one at a time", async () => {
     view();
     fireEvent.click(await screen.findByRole("button", { name: "Members" }));
@@ -218,7 +238,7 @@ describe("someone here only through a task", () => {
   beforeEach(() => {
     mocks.api.getCurrentWorkspace.mockResolvedValue(studio(["view_studio"]));
     mocks.api.getProjectWorkspace.mockResolvedValue(
-      header({ path: [], people: [], peopleCount: 0, canManageShares: false, project: { ...header().project, _perm: { actions: ["view", "upload"] } } }),
+      header({ path: [], people: [], peopleCount: 0, canManageShares: false, project: { ...header().project, _perm: { actions: ["view", "upload", "view_members"] } } }),
     );
     mocks.api.listEdited.mockResolvedValue({ items: [video("d1", "Hero", { _perm: { actions: ["view", "upload"], rowVersion: 1 } })], nextCursor: null });
   });

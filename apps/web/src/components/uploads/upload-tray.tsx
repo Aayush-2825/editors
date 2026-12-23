@@ -22,6 +22,7 @@ function Tray({ queue }: { queue: UploadQueue }) {
   const { rows, notes, duplicate } = React.useSyncExternalStore(queue.subscribe, queue.getSnapshot, queue.getSnapshot);
   const [isShown, setShown] = React.useState(false);
   const listId = React.useId();
+  const toggle = React.useRef<HTMLButtonElement>(null);
   if (rows.length === 0) return null;
 
   const count = (state: UploadRow["state"]) => rows.filter((row) => row.state === state).length;
@@ -35,6 +36,11 @@ function Tray({ queue }: { queue: UploadQueue }) {
     ...(count("cancelled") > 0 ? [`${count("cancelled")} cancelled`] : []),
   ].join(", ");
   const summary = open > 0 ? `Uploading ${Math.min(over + 1, wanted)} of ${wanted}` : outcome;
+  /** For a button that goes away once pressed: the keyboard stays in the tray. */
+  const leaving = (act: () => void) => () => {
+    toggle.current?.focus();
+    act();
+  };
   const sorted = [...rows].sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.id - b.id);
 
   return (
@@ -51,6 +57,7 @@ function Tray({ queue }: { queue: UploadQueue }) {
         </span>
         <div className="flex items-center gap-1">
           <Button
+            ref={toggle}
             flat
             size="sm"
             variant="ghost"
@@ -61,7 +68,7 @@ function Tray({ queue }: { queue: UploadQueue }) {
             {isShown ? "Hide files" : "Show files"}
           </Button>
           {rows.some((row) => row.state === "failed" && row.canRetry) ? (
-            <Button flat size="sm" variant="ghost" onClick={() => queue.retry()}>
+            <Button flat size="sm" variant="ghost" onClick={leaving(() => queue.retry())}>
               Retry failed
             </Button>
           ) : null}
@@ -85,7 +92,12 @@ function Tray({ queue }: { queue: UploadQueue }) {
           ))}
           <ul aria-label="Files" className="divide-y divide-subtle">
             {sorted.slice(0, SHOWN).map((row) => (
-              <TrayRow key={row.id} row={row} queue={queue} />
+              <TrayRow
+                key={row.id}
+                row={row}
+                onCancel={leaving(() => queue.cancel(row.id))}
+                onRetry={leaving(() => queue.retry(row.id))}
+              />
             ))}
           </ul>
           {rows.length > SHOWN ? (
@@ -98,8 +110,8 @@ function Tray({ queue }: { queue: UploadQueue }) {
   );
 }
 
-function TrayRow({ row, queue }: { row: UploadRow; queue: UploadQueue }) {
-  const { id, name, place, state, percent, note } = row;
+function TrayRow({ row, onCancel, onRetry }: { row: UploadRow; onCancel: () => void; onRetry: () => void }) {
+  const { name, place, state, percent, note } = row;
   return (
     <li className="flex min-h-row-flat items-center gap-x-4 text-body-sm">
       <div className="min-w-0 flex-1 py-1">
@@ -127,11 +139,11 @@ function TrayRow({ row, queue }: { row: UploadRow; queue: UploadQueue }) {
       )}
       <span className="flex w-20 shrink-0 justify-end">
         {isOpen(row) ? (
-          <Button flat size="sm" variant="ghost" aria-label={`Cancel ${name}`} onClick={() => queue.cancel(id)}>
+          <Button flat size="sm" variant="ghost" aria-label={`Cancel ${name}`} onClick={onCancel}>
             Cancel
           </Button>
         ) : state === "failed" && row.canRetry ? (
-          <Button flat size="sm" variant="ghost" aria-label={`Retry ${name}`} onClick={() => queue.retry(id)}>
+          <Button flat size="sm" variant="ghost" aria-label={`Retry ${name}`} onClick={onRetry}>
             Retry
           </Button>
         ) : null}

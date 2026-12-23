@@ -350,3 +350,16 @@ it("shows the folders of a drop also when none of its files arrives", async () =
   expect(await screen.findByText("0 uploaded, 1 failed")).toBeTruthy();
   expect(await within(await section()).findByRole("button", { name: "Actions for Shoot" })).toBeTruthy();
 });
+
+it.each(["Retry failed", "Retry A001.mov"])("keeps the keyboard in the tray after %s, which goes away", async (name) => {
+  mocks.uploadFile.mockRejectedValueOnce(new Error("Network error"));
+  view();
+  fireEvent.drop(await section(), { dataTransfer: fromDisk({ "A001.mov": diskFile("A001.mov") }) });
+  fireEvent.click(await screen.findByRole("button", { name: "Show files" }));
+  const retry = await screen.findByRole("button", { name });
+  retry.focus();
+  fireEvent.click(retry);
+  expect(await screen.findByText("1 uploaded")).toBeTruthy();
+  expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Hide files" }));
+});

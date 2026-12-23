@@ -65,6 +65,8 @@ export function ProjectPage({ projectId }: { projectId: string }) {
   if (!data) return <SkeletonRows className="pt-4" />;
 
   const { project, path, people, peopleCount, sections, canManageShares } = data;
+  // Someone here only through a task gets no place, and is shown nobody else (FH §13).
+  const limited = path.length === 0;
   const perm = project._perm;
   const readOnly = (action: string) => (locked(perm, action) ? disabledCopy(action, "read_only") : undefined);
   const due = dueText(project.dueAt);
@@ -123,7 +125,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {offers(perm, "view_members") ? (
+            {!limited && offers(perm, "view_members") ? (
               <Button flat variant="ghost" aria-expanded={panel?.name === "members"} onClick={() => toggle("members")}>
                 Members
               </Button>
@@ -147,7 +149,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
           {sections.includes("edited") ? (
             <EditedSection projectId={projectId} perm={perm} canShare={canManageShares} onOpenPanel={setPanel} />
           ) : null}
-          {sections.includes("raw") ? <RawSection projectId={projectId} perm={perm} limited={path.length === 0} /> : null}
+          {sections.includes("raw") ? <RawSection projectId={projectId} perm={perm} limited={limited} /> : null}
           {sections.includes("script") ? <ScriptSection projectId={projectId} /> : null}
         </div>
       </div>

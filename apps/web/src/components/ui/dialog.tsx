@@ -5,6 +5,7 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 import { XIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { ICON_STROKE } from "@/lib/icon-stroke";
+import { useReturnFocus } from "@/lib/use-return-focus";
 import { IconButton } from "./icon-button";
 
 export const Dialog = DialogPrimitive.Root;
@@ -28,8 +29,10 @@ export function DialogContent({
   className,
   children,
   onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: DialogContentProps) {
+  const { remember, giveBack } = useReturnFocus();
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-scrim" />
@@ -38,16 +41,17 @@ export function DialogContent({
         {...(description ? {} : { "aria-describedby": undefined })}
         // Not on Close, where Radix would start: focus there opens a tooltip, and the
         // first Escape would then close the tooltip instead of the dialog.
-        onOpenAutoFocus={
-          onOpenAutoFocus ??
-          (flat
-            ? (event) => {
-                event.preventDefault();
-                const dialog = event.currentTarget as HTMLElement;
-                (dialog.querySelector<HTMLElement>("input, select, textarea") ?? dialog).focus();
-              }
-            : undefined)
-        }
+        onOpenAutoFocus={(event) => {
+          remember();
+          if (onOpenAutoFocus || !flat) return onOpenAutoFocus?.(event);
+          event.preventDefault();
+          const dialog = event.currentTarget as HTMLElement;
+          (dialog.querySelector<HTMLElement>("input, select, textarea") ?? dialog).focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event);
+          giveBack(event);
+        }}
         className={cn(
           "fixed top-1/2 left-1/2 z-50 flex max-h-dvh w-11/12 max-w-lg -translate-x-1/2 -translate-y-1/2",
           "flex-col gap-4 bg-surface",
