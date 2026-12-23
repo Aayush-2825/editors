@@ -21,6 +21,7 @@ import { ApiHttpError } from "../lib/errors.js";
 import type { Complete } from "../lib/idempotency.js";
 import { orderKeyAtEnd } from "../lib/order-keys.js";
 import type { AuditSource } from "./support.js";
+import { announceAssignee } from "./tasks.js";
 
 export async function planVideo(
   repo: ScopedRepository,
@@ -46,7 +47,7 @@ export async function planVideo(
     if (!project) throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
 
     const planned = { deliverableId: generateId(), taskId: generateId() };
-    await tx.insert(tasks).values({
+    const [task] = await tx.insert(tasks).values({
       id: planned.taskId,
       workspaceId: tx.workspaceId,
       projectId,
@@ -57,7 +58,7 @@ export async function planVideo(
       description: video.description ?? null,
       dueAt: video.dueAt ? new Date(video.dueAt) : null,
       position: await orderKeyAtEnd(tx, statusId),
-    });
+    }).returning();
     await tx.insert(deliverables).values({
       id: planned.deliverableId,
       workspaceId: tx.workspaceId,
@@ -78,6 +79,7 @@ export async function planVideo(
       targetId: planned.deliverableId,
       metadata: { projectId, taskId: planned.taskId, assigneeId },
     });
+    await announceAssignee(tx, task!, audit);
     await complete(tx, planned);
     return planned;
   });

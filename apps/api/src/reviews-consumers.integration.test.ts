@@ -215,8 +215,8 @@ describe("A8b: duplicate delivery", () => {
   });
 
   const sink = () => {
-    const sent: { deliveryId: string; userId: string }[] = [];
-    return { sent, deliver: async (mail: { deliveryId: string; userId: string }) => (sent.push(mail), { messageId: mail.deliveryId }) };
+    const sent: { deliveryId: string; userId: string | null }[] = [];
+    return { sent, deliver: async (mail: { deliveryId: string; userId: string | null }) => (sent.push(mail), { messageId: mail.deliveryId }) };
   };
   const deliveriesOf = (requestId: string) =>
     eventRows(handle, [requestId]).then(async (rows) =>

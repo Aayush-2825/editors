@@ -62,6 +62,8 @@ export type PasscodeAlgo = (typeof PASSCODE_ALGOS)[number];
 
 /** `share_links.scope_type`; each type has its own typed columns (§7.1). */
 export const SHARE_LINK_SCOPE_TYPES = ["deliverable", "folder", "project"] as const;
+/** Characters of the name staff give a link in the registry. */
+export const SHARE_LINK_LABEL_LENGTH = 120;
 export type ShareLinkScopeType = (typeof SHARE_LINK_SCOPE_TYPES)[number];
 
 /** `comments.audience` (D9). The API still names it `visibility` on the wire. */

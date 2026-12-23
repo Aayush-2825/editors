@@ -1,7 +1,11 @@
 /** The guest session cookie: one per share link, holding only an opaque token. */
 import { createHash, randomBytes } from "node:crypto";
+import { ApiHttpError } from "./errors.js";
 
 export const GUEST_SESSION_SECONDS = 7 * 24 * 60 * 60;
+
+export const guestSessionRequired = () =>
+  new ApiHttpError(401, "GUEST_SESSION_REQUIRED", "Enter your name and email to review or comment on this share link.");
 
 const cookieName = (shareLinkId: string) => `cs_guest_${shareLinkId}`;
 

@@ -1,5 +1,6 @@
 import os from "node:os";
 import path from "node:path";
+import { loadShareTokens } from "@repo/commands";
 
 export interface WorkerEnv {
   nodeEnv: string;
@@ -44,6 +45,9 @@ export function validateWorkerEnv(source: NodeJS.ProcessEnv = process.env): void
       `Worker startup configuration is incomplete. Missing required environment variables: ${missing.join(", ")}. Load the repository .env file (pnpm dev does this automatically).`,
     );
   }
+
+  // The same keys as the API's: a mail to a guest writes the share link again.
+  loadShareTokens(source);
 
   for (const key of ["DATABASE_URL", "REDIS_URL", "S3_ENDPOINT"] as const) {
     try {

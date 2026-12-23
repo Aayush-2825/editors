@@ -1,16 +1,22 @@
-import { createHash, randomBytes } from "node:crypto";
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, authorize, domainActorFor, toPerm, type ResourceAction } from "@repo/authz";
+import { actorUserId, authorize, domainActorFor, toPerm, type PolicyContext, type ResourceAction } from "@repo/authz";
+import type { ShareTokens } from "@repo/commands";
 import {
   and,
+  auditLogs,
   createRepository,
   deliverables,
   desc,
   eq,
   generateId,
+  gt,
   inArray,
+  isNotNull,
   isNull,
-  hasClientVisibleVersion,
+  lte,
+  not,
+  or,
+  shownToClients,
   keyset,
   shareLinks,
   versions,
@@ -24,8 +30,11 @@ import {
   pageQuerySchema,
   createVideoCommentSchema,
   decideReviewRequestSchema,
+  guestCodeSchema,
   guestSessionSchema,
   revokeShareLinkSchema,
+  shareLinkListQuerySchema,
+  updateShareLinkSchema,
 } from "@repo/shared";
 import {
   getQuantizedPresignTtl,
@@ -37,33 +46,38 @@ import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { createComment, refuseAnnotation } from "../commands/comments.js";
-import { enterShareLink, findGuestSession, type GuestSession } from "../commands/guests.js";
+import { confirmGuestCode, requestGuestCode, type SendGuestCode } from "../commands/guest-codes.js";
+import { enterShareLink, findGuestSession, invalidPasscode, type GuestSession } from "../commands/guests.js";
 import { shareLinks as shareLinkCommands } from "../commands/index.js";
+import { assertLinkOpen, hashShareToken, noteOpened } from "../commands/share-links.js";
 import { reviews } from "../commands/reviews.js";
 import { idempotently } from "../lib/idempotency.js";
 import { assertDecidable, authorizeDecisionAccess, externalStatus } from "./reviews.js";
 import { requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
+import { auditDownloads, originalTtl } from "../lib/original-downloads.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
-import { guestCookie, readGuestToken } from "../lib/guest-cookie.js";
+import { guestCookie, guestSessionRequired, readGuestToken } from "../lib/guest-cookie.js";
 import { shareScopeWire } from "../lib/media-wire.js";
+import { registryFacts, registryGuests } from "../lib/share-registry.js";
+import { shareLinkUrl } from "../lib/share-url.js";
 import { checkPasscode, hashPasscode } from "../lib/passcode.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
-import { assertAllowed, requireGuestAuthz, requireRequestAuthz } from "../middleware/authz.js";
+import { assertAllowed, requireGuestAuthz, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 import {
   rewriteMasterPlaylist,
   rewriteVariantPlaylist,
 } from "../services/hls-rewriter.js";
+
+type ShareLinkRow = typeof shareLinks.$inferSelect;
 
 export interface ShareLinkRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
   storage?: StorageClient;
-}
-
-export function hashShareToken(rawToken: string): string {
-  return createHash("sha256").update(rawToken).digest("hex");
+  sendGuestCode?: SendGuestCode;
+  shareTokens: ShareTokens;
 }
 
 export function createShareLinkRoutes(
@@ -81,20 +95,8 @@ export function createShareLinkRoutes(
       ? await repo.select().from(shareLinks).where(eq(shareLinks.id, found!.id)).limit(1)
       : [];
 
-    if (!repo || !link || link.status === "revoked" || link.revokedAt !== null) {
-      throw new ApiHttpError(
-        404,
-        "SHARE_LINK_NOT_FOUND",
-        "Share link is invalid or has been revoked.",
-      );
-    }
-    if (link.expiresAt && link.expiresAt.getTime() < Date.now()) {
-      throw new ApiHttpError(
-        410,
-        "SHARE_LINK_EXPIRED",
-        "This share link has expired.",
-      );
-    }
+    assertLinkOpen(link);
+    if (!repo || !link) throw new Error("an open share link has a row");
 
     const [workspace] = await repo
       .select({
@@ -155,7 +157,7 @@ export function createShareLinkRoutes(
           eq(deliverables.workspaceId, link.workspaceId),
           isNull(deliverables.deletedAt),
           ...scope,
-          hasClientVisibleVersion(),
+          shownToClients(),
           keys.after,
         ),
       )
@@ -175,7 +177,7 @@ export function createShareLinkRoutes(
           isNull(versions.deletedAt),
         ),
       )
-      .orderBy(desc(versions.versionNumber));
+      .orderBy(desc(versions.versionNumber), versions.id);
 
     return { assets, versions: shared, nextCursor };
   }
@@ -196,13 +198,7 @@ export function createShareLinkRoutes(
     repo: ScopedRepository,
   ): Promise<GuestSession> {
     const guest = await guestOf(request, link, repo);
-    if (!guest) {
-      throw new ApiHttpError(
-        401,
-        "GUEST_SESSION_REQUIRED",
-        "Enter your name and email to review or comment on this share link.",
-      );
-    }
+    if (!guest) throw guestSessionRequired();
     return guest;
   }
 
@@ -216,7 +212,7 @@ export function createShareLinkRoutes(
     return requireGuestAuthz(deps.db, request, {
       workspaceId: link.workspaceId,
       shareLinkId: link.id,
-      guestId: guest?.guestId ?? null,
+      sessionId: guest?.sessionId ?? null,
     });
   }
 
@@ -238,77 +234,167 @@ export function createShareLinkRoutes(
     if (!version) {
       throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video not found.");
     }
-    return version;
+    return { version, actor: authz.actor };
   }
 
   return async (app) => {
     // Share entry is limited per IP (route config) and per link, so rotating
     // addresses cannot guess a passcode or flood one link.
-    const linkEntryLimit = app.createRateLimit({
-      max: 30,
-      timeWindow: 60_000,
-      keyGenerator: (request) => `share-entry:${(request.params as { token: string }).token}`,
+    const perLink = (what: string) => {
+      const count = app.createRateLimit({
+        max: 30,
+        timeWindow: 60_000,
+        keyGenerator: (request) => `${what}:${(request.params as { token: string }).token}`,
+      });
+      return async (request: FastifyRequest) => {
+        const limit = await count(request);
+        if (!limit.isAllowed && limit.isExceeded) {
+          throw new ApiHttpError(429, "RATE_LIMITED", "Too many attempts. Try again in a minute.", {
+            "Retry-After": String(limit.ttlInSeconds),
+          });
+        }
+      };
+    };
+    const limitEntries = perLink("share-entry");
+    const limitCodes = perLink("share-code");
+
+    /** The registry is staff's; what one link needs beyond that is asked of its own scope. */
+    const openRegistry = async (request: FastifyRequest) => {
+      const authz = await requireRequestAuthz(deps, request);
+      await authz.authorize({ kind: "workspace", id: authz.repo.workspaceId }, "view_share_links");
+      return authz;
+    };
+    const linkParams = z.object({ shareLinkId: z.string().min(1) });
+    const loadLink = async (repo: ScopedRepository, id: string) => {
+      const [link] = await repo.select().from(shareLinks).where(eq(shareLinks.id, id)).limit(1);
+      if (!link) throw new ApiHttpError(404, "SHARE_LINK_NOT_FOUND", "Share link not found.");
+      return link;
+    };
+    const scopeOf = (link: ShareLinkRow) =>
+      link.deliverableId
+        ? ({ kind: "deliverable", id: link.deliverableId } as const)
+        : ({ kind: "project", id: link.projectId! } as const);
+    const registryItems = async (authz: RequestAuthz, policy: PolicyContext, links: readonly ShareLinkRow[]) => {
+      const facts = await registryFacts(authz.repo, links);
+      return links.map((l) => ({
+        id: l.id,
+        scope: shareScopeWire(l.scopeType),
+        mode: l.mode,
+        assetId: l.deliverableId,
+        projectId: l.projectId,
+        folderName: l.folderName,
+        hasPasscode: Boolean(l.passcodeHash),
+        expiresAt: l.expiresAt,
+        canComment: l.canComment,
+        canApprove: l.canApprove,
+        canDownload: l.canDownload,
+        revokedAt: l.revokedAt,
+        rowVersion: l.rowVersion,
+        createdAt: l.createdAt,
+        ...facts.get(l.id)!,
+        _perm: toPerm(authz.allowedActions(policy, { kind: "share_link", id: l.id }), l.rowVersion),
+      }));
+    };
+
+    app.get("/api/v1/workspace/share-links", { schema: { querystring: shareLinkListQuerySchema } }, async (request) => {
+      const authz = await openRegistry(request);
+      const { repo } = authz;
+      const { projectId, status, scopeType } = request.query;
+
+      const keys = keyset({
+        list: "share-links",
+        filters: { projectId, status, scopeType },
+        sortBy: shareLinks.createdAt,
+        id: shareLinks.id,
+        direction: "desc",
+        limit: request.query.limit,
+        cursor: request.query.cursor,
+      });
+      const revoked = or(eq(shareLinks.status, "revoked"), isNotNull(shareLinks.revokedAt))!;
+      const now = new Date();
+      // As `shareLinkStatus` reads one row.
+      const ofStatus = {
+        revoked,
+        expired: and(not(revoked), lte(shareLinks.expiresAt, now)),
+        active: and(not(revoked), or(isNull(shareLinks.expiresAt), gt(shareLinks.expiresAt, now))),
+      };
+      const rows = await repo
+        .select({ link: shareLinks, cursorKey: keys.key })
+        .from(shareLinks)
+        .where(
+          and(
+            projectId ? eq(shareLinks.projectId, projectId) : undefined,
+            status && ofStatus[status],
+            scopeType && eq(shareLinks.scopeType, scopeType),
+            keys.after,
+          ),
+        )
+        .orderBy(...keys.orderBy)
+        .limit(keys.fetch);
+      const { items, nextCursor } = keys.page(rows, (row) => row.link.id);
+      const links = items.map((row) => row.link);
+      const policy = await authz.load({
+        shareLinkIds: links.map((l) => l.id),
+        projectIds: projectId ? [projectId] : [],
+      });
+
+      return {
+        // Creating a link is decided on the project being listed.
+        ...(projectId ? { _perm: toPerm(authz.allowedActions(policy, { kind: "project", id: projectId })) } : {}),
+        nextCursor,
+        shareLinks: await registryItems(authz, policy, links),
+      };
     });
 
-    app.get(
-      "/api/v1/workspace/share-links",
-      {
-        schema: {
-          querystring: pageQuerySchema.extend({ projectId: z.string().optional() }),
-        },
-      },
+    app.get("/api/v1/workspace/share-links/:shareLinkId", { schema: { params: linkParams } }, async (request) => {
+      const authz = await openRegistry(request);
+      const link = await loadLink(authz.repo, request.params.shareLinkId);
+      const policy = await authz.load({ shareLinkIds: [link.id] });
+      const [item] = await registryItems(authz, policy, [link]);
+      return { shareLink: { ...item!, ...(await registryGuests(authz.repo, link.id)) } };
+    });
+
+    // Whoever may make a link to this work may have the address of one. It opens the link, so taking it is audited.
+    app.get("/api/v1/workspace/share-links/:shareLinkId/url", { schema: { params: linkParams } }, async (request) => {
+      const authz = await openRegistry(request);
+      const { repo } = authz;
+      const link = await loadLink(repo, request.params.shareLinkId);
+      await authz.authorize(scopeOf(link), "share_link_create");
+      const url = await shareLinkUrl(repo, deps, link);
+      await repo.insert(auditLogs).values({
+        id: generateId(),
+        actorUserId: actorUserId(authz.actor),
+        action: "share_link.url_copied",
+        targetType: "share_link",
+        targetId: link.id,
+        ipAddress: getClientIp(request),
+        userAgent: getUserAgent(request),
+        metadata: {},
+      });
+      return { url };
+    });
+
+    app.patch(
+      "/api/v1/workspace/share-links/:shareLinkId",
+      { schema: { params: linkParams, body: updateShareLinkSchema } },
       async (request) => {
-        const authz = await requireRequestAuthz(deps, request);
+        const authz = await openRegistry(request);
         const { repo } = authz;
-        await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "view_share_links");
-        const { projectId } = request.query;
-
-        const keys = keyset({
-          list: "share-links",
-          filters: { projectId },
-          sortBy: shareLinks.createdAt,
-          id: shareLinks.id,
-          direction: "desc",
-          limit: request.query.limit,
-          cursor: request.query.cursor,
+        const { id, ...link } = await loadLink(repo, request.params.shareLinkId);
+        await authz.authorize(scopeOf({ id, ...link }), "share_link_create");
+        const { expectedRowVersion, passcode, expiresAt, ...changes } = request.body;
+        const updated = await shareLinkCommands.update(repo, {
+          shareLinkId: id,
+          expectedRowVersion,
+          changes: {
+            ...changes,
+            ...(expiresAt === undefined ? {} : { expiresAt: expiresAt === null ? null : new Date(expiresAt) }),
+            ...(passcode === undefined ? {} : { passcode: passcode === null ? null : await hashPasscode(passcode) }),
+          },
+          audit: { actorUserId: actorUserId(authz.actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
         });
-        const rows = await repo
-          .select({ link: shareLinks, cursorKey: keys.key })
-          .from(shareLinks)
-          .where(and(projectId ? eq(shareLinks.projectId, projectId) : undefined, keys.after))
-          .orderBy(...keys.orderBy)
-          .limit(keys.fetch);
-        const { items, nextCursor } = keys.page(rows, (row) => row.link.id);
-        const links = items.map((row) => row.link);
-        const policy = await authz.load({
-          shareLinkIds: links.map((l) => l.id),
-          projectIds: projectId ? [projectId] : [],
-        });
-
-        return {
-          // Creating a link is decided on the project being listed.
-          ...(projectId
-            ? { _perm: toPerm(authz.allowedActions(policy, { kind: "project", id: projectId })) }
-            : {}),
-          nextCursor,
-          shareLinks: links.map((l) => ({
-            id: l.id,
-            scope: shareScopeWire(l.scopeType),
-            mode: l.mode,
-            assetId: l.deliverableId,
-            projectId: l.projectId,
-            folderName: l.folderName,
-            hasPasscode: Boolean(l.passcodeHash),
-            expiresAt: l.expiresAt,
-            canComment: l.canComment,
-            canApprove: l.canApprove,
-            canDownload: l.canDownload,
-            revokedAt: l.revokedAt,
-            rowVersion: l.rowVersion,
-            createdAt: l.createdAt,
-            _perm: toPerm(authz.allowedActions(policy, { kind: "share_link", id: l.id }), l.rowVersion),
-          })),
-        };
+        const [item] = await registryItems(authz, await authz.load({ shareLinkIds: [id] }), [updated]);
+        return { shareLink: item };
       },
     );
 
@@ -347,18 +433,13 @@ export function createShareLinkRoutes(
           scopeType === "deliverable"
             ? policy.deliverables.get(body.assetId!)!.projectId
             : body.projectId!;
-        const rawToken = randomBytes(24).toString("base64url");
-        const tokenHash = hashShareToken(rawToken);
-        const id = generateId();
         const passcode = body.passcode
           ? await hashPasscode(body.passcode)
           : { passcodeHash: null, passcodeAlgo: null };
 
-        const created = await shareLinkCommands.create(repo, {
+        const { link: created, token } = await shareLinkCommands.create(repo, {
+          tokens: deps.shareTokens,
           values: {
-            id,
-            workspaceId: repo.workspaceId,
-            tokenHash,
             scopeType,
             mode: body.mode,
             deliverableId: scopeType === "deliverable" ? body.assetId! : null,
@@ -386,7 +467,7 @@ export function createShareLinkRoutes(
             expiresAt: created.expiresAt,
             rowVersion: created.rowVersion,
           },
-          token: rawToken,
+          token,
         });
       },
     );
@@ -456,6 +537,7 @@ export function createShareLinkRoutes(
           };
         }
 
+        await noteOpened(repo, link);
         const { assets, versions: shared, nextCursor } = await resolveShareAssetsAndVersions(repo, link, request.query);
         const authz = await shareAuthz(request, link, repo);
         const media = await externalMedia(
@@ -473,6 +555,8 @@ export function createShareLinkRoutes(
           requiresPasscode: false,
           requiresGuestEntry: !guest,
           guest: guest ? { name: guest.name, email: guest.email } : null,
+          // About the caller's own session alone (B6-PLAN §5.2).
+          ...(guest ? { verification: { email: guest.email, verified: guest.verified } } : {}),
           deliverables: media.deliverables,
           versions: media.versions,
           comments: media.comments,
@@ -493,25 +577,17 @@ export function createShareLinkRoutes(
       async (request, reply) => {
         const { link, repo } = await resolveActiveShareLink(request.params.token);
 
-        const limit = await linkEntryLimit(request);
-        if (!limit.isAllowed && limit.isExceeded) {
-          throw new ApiHttpError(429, "RATE_LIMITED", "Too many attempts. Try again in a minute.", {
-            "Retry-After": String(limit.ttlInSeconds),
-          });
-        }
+        await limitEntries(request);
 
-        const checked = link.passcodeHash
-          ? await checkPasscode(request.body.passcode ?? "", { ...link, passcodeHash: link.passcodeHash })
-          : { ok: true };
-        if (!checked.ok) {
-          throw new ApiHttpError(403, "INVALID_PASSCODE", "Invalid share link passcode.");
-        }
+        const typed = request.body.passcode ?? "";
+        const checked = link.passcodeHash ? await checkPasscode(typed, { ...link, passcodeHash: link.passcodeHash }) : { ok: true };
+        if (!checked.ok) throw invalidPasscode();
 
         const { name, email } = request.body;
         const { token } = await enterShareLink(
           repo,
           { shareLinkId: link.id, email, name },
-          checked.rehash && { checkedHash: link.passcodeHash!, replacement: checked.rehash },
+          { typed, checkedHash: link.passcodeHash, rehash: checked.rehash },
         );
 
         reply.header(
@@ -524,6 +600,40 @@ export function createShareLinkRoutes(
           }),
         );
         return { authenticated: true, guest: { name, email } };
+      },
+    );
+
+    const codeLimits = {
+      config: { rateLimit: { max: 10, timeWindow: 60_000 } },
+    } as const;
+
+    // The answer never depends on whether the address has a seat.
+    app.post(
+      "/api/v1/share/:token/verification",
+      { schema: { params: z.object({ token: z.string().min(1) }) }, ...codeLimits },
+      async (request, reply) => {
+        const { link, workspace, repo } = await resolveActiveShareLink(request.params.token);
+        const { sessionId } = await requireGuestSession(request, link, repo);
+        await limitCodes(request);
+        await requestGuestCode(repo, { shareLinkId: link.id, sessionId, workspaceName: workspace.name }, deps.sendGuestCode);
+        return reply.status(202).send({ sent: true });
+      },
+    );
+
+    app.post(
+      "/api/v1/share/:token/verification/confirm",
+      { schema: { params: z.object({ token: z.string().min(1) }), body: guestCodeSchema }, ...codeLimits },
+      async (request) => {
+        const { link, repo } = await resolveActiveShareLink(request.params.token);
+        const { sessionId, email } = await requireGuestSession(request, link, repo);
+        await limitCodes(request);
+        await confirmGuestCode(repo, {
+          shareLinkId: link.id,
+          sessionId,
+          code: request.body.code,
+          audit: { actorUserId: null, ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+        });
+        return { verification: { email, verified: true } };
       },
     );
 
@@ -546,7 +656,7 @@ export function createShareLinkRoutes(
           throw new ApiHttpError(503, "STORAGE_UNAVAILABLE", "Storage not configured.");
         }
 
-        const version = await sharedVersion(request, link, repo, request.params.versionId, "view");
+        const { version } = await sharedVersion(request, link, repo, request.params.versionId, "view");
         if (!version.hlsMasterKey) {
           throw new ApiHttpError(404, "HLS_NOT_READY", "HLS preview not available.");
         }
@@ -586,7 +696,7 @@ export function createShareLinkRoutes(
           throw new ApiHttpError(503, "STORAGE_UNAVAILABLE", "Storage not configured.");
         }
 
-        const version = await sharedVersion(request, link, repo, request.params.versionId, "view");
+        const { version } = await sharedVersion(request, link, repo, request.params.versionId, "view");
 
         const prefix = requireDerivedFolder(version.hlsMasterKey, link.workspaceId);
         const rawVariant = await storage.getObjectText(
@@ -617,11 +727,11 @@ export function createShareLinkRoutes(
       async (request, reply) => {
         const { link, repo } = await resolveActiveShareLink(request.params.token);
         const guest = await requireGuestSession(request, link, repo);
-        const version = await sharedVersion(request, link, repo, request.params.versionId, "comment");
+        const { version } = await sharedVersion(request, link, repo, request.params.versionId, "comment");
         refuseAnnotation(request.body);
 
         const { comment } = await createComment(repo, {
-          version,
+          subject: { kind: "version", id: version.id, durationFrames: version.durationFrames },
           author: { kind: "guest", shareLinkId: link.id, email: guest.email, name: guest.name },
           body: request.body.body,
           frame: request.body.frame,
@@ -639,8 +749,8 @@ export function createShareLinkRoutes(
       },
     );
 
-    // A guest decides only after the session-bound OTP (D10, B6): until then
-    // `authorize` refuses every guest here, before any command runs.
+    // A guest decides only after the code was entered in this session (D10). `authorize`
+    // says so first, and the command reads the link and the session again under its locks.
     app.post(
       "/api/v1/share/:token/review-requests/:requestId/decisions",
       {
@@ -657,7 +767,7 @@ export function createShareLinkRoutes(
         const project = (full: Awaited<ReturnType<typeof reviews.decide>>): object => ({
           version: { id: full.version.id, reviewStatus: externalStatus(full.reviewRequest.status, full.version.reviewStatus) },
         });
-        return idempotently(repo, request, reply, guest.guestId, async (complete) => {
+        return idempotently(repo, request, reply, guest.sessionId, async (complete) => {
           assertDecidable(authz, policy, request.params.requestId, request.body.decision);
           const full = await reviews.decide(repo, {
             requestId: request.params.requestId,
@@ -665,6 +775,7 @@ export function createShareLinkRoutes(
             reason: request.body.reason,
             expectedRowVersion: request.body.expectedRowVersion,
             actor: authz.actor,
+            guestSessionId: guest.sessionId,
             workspaceStatus: policy.workspace.status,
             audit: { actorUserId: null, ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
             complete: (tx, body) => complete(tx, project(body as Awaited<ReturnType<typeof reviews.decide>>)),
@@ -689,7 +800,7 @@ export function createShareLinkRoutes(
         if (link.passcodeHash) {
           await requireGuestSession(request, link, repo);
         }
-        const version = await sharedVersion(request, link, repo, request.params.versionId, "download");
+        const { version, actor } = await sharedVersion(request, link, repo, request.params.versionId, "download");
         if (!deps.storage) {
           throw new ApiHttpError(
             503,
@@ -708,9 +819,11 @@ export function createShareLinkRoutes(
           `${asset!.name.replace(/[^a-zA-Z0-9._-]+/g, "-")}-v${version.versionNumber}.mp4`;
         const downloadUrl = await deps.storage.presignGetObject(
           requireOwnObjectKey(version.originalKey, link.workspaceId),
-          900,
+          originalTtl(actor),
           safeFileName,
         );
+        const source = { actorUserId: null, ipAddress: getClientIp(request), userAgent: getUserAgent(request) };
+        await auditDownloads(repo, actor, source, "share_link", [version]);
         return { downloadUrl };
       },
     );

@@ -100,6 +100,8 @@ beforeAll(async () => {
       parentId: "c-client",
       audience: "client",
       guestIdentityId: UUID.guest,
+      // Not the identity's: that is whoever used the address first.
+      guestName: "Gina This Time",
       body: {},
       plainText: "Looks good",
     },
@@ -130,7 +132,7 @@ async function load(actor: Actor) {
 }
 
 const userActor = async (userId: string) => (await loadActor(repo, { userId }))!;
-const guestActor = async () => (await loadGuestActor(repo, { guestId: UUID.guest, shareLinkId: "l-1" }))!;
+const guestActor = async () => (await loadGuestActor(repo, { sessionId: UUID.guestSession, shareLinkId: "l-1" }))!;
 
 /** Every view an audience can be given from the whole workspace. */
 function everything(views: typeof toClientView | typeof toGuestView, { ctx, data }: Awaited<ReturnType<typeof load>>) {
@@ -198,7 +200,7 @@ describe.each([
       author: { kind: "client", name: "Carla", role: "client_reviewer" },
       annotations: [{ id: "an-client", frame: 12 }],
     });
-    expect(out.comments[2]).toMatchObject({ author: { kind: "guest", name: "Gina", role: null } });
+    expect(out.comments[2]).toMatchObject({ author: { kind: "guest", name: "Gina This Time", role: null } });
   });
 });
 

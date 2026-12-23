@@ -2,12 +2,13 @@
 import type { FastifyServerOptions } from "fastify";
 
 /** Each letter as it is or percent-encoded: the router decodes a path before it matches. */
-const SHARE = [..."share"].map((letter) => `(?:${letter}|%${letter.charCodeAt(0).toString(16)}|%${letter.toUpperCase().charCodeAt(0).toString(16)})`).join("");
+const word = (text: string) =>
+  [...text].map((letter) => `(?:${letter}|%${letter.charCodeAt(0).toString(16)}|%${letter.toUpperCase().charCodeAt(0).toString(16)})`).join("");
 const SLASH = "(?:\\/|%2f)";
-/** `/share/<token>`, also doubled, percent-encoded, or inside another address. */
-const SHARE_TOKEN = new RegExp(`(${SLASH}${SHARE}${SLASH}+)[^/?#&"\\\\\\s]+`, "gi");
+/** `/share/<token>` and `/unsubscribe/<token>`, also doubled, percent-encoded, or inside another address. */
+const SHARE_TOKEN = new RegExp(`(${SLASH}(?:${word("share")}|${word("unsubscribe")})${SLASH}+)[^/?#&"\\\\\\s]+`, "gi");
 
-/** The token opens the share, so it is a secret wherever an address is written. */
+/** The one token opens the share, the other stops a person's mails, so it is a secret wherever an address is written. */
 export const redactShareTokens = (text: string) => text.replace(SHARE_TOKEN, "$1[redacted]");
 
 /**

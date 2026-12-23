@@ -29,7 +29,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
-import { hashShareToken } from "./routes/share-links.js";
+import { hashShareToken } from "./commands/share-links.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
 import { createWorkspaceSlugCache } from "./services/workspace-cache.js";
 
@@ -339,14 +339,14 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
     expect(reviewerBlocked.statusCode).toBe(404);
 
     // Visibility changes only once a version is ready.
-    await dbHandle.db.update(versions).set({ processingStatus: "ready" }).where(eq(versions.id, initBody.versionId));
+    const [ready] = await dbHandle.db.update(versions).set({ processingStatus: "ready" }).where(eq(versions.id, initBody.versionId)).returning();
 
     // Toggle client visibility ON
     const visRes = await app.inject({
       method: "PATCH",
       url: `/api/v1/workspace/videos/versions/${initBody.versionId}/visibility`,
       headers: ownerHeaders,
-      payload: { isClientVisible: true },
+      payload: { isClientVisible: true, expectedRowVersion: ready!.rowVersion },
     });
     expect(visRes.statusCode).toBe(200);
 

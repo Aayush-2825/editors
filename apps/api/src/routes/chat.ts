@@ -1,4 +1,5 @@
 import type { AppAuth } from "@repo/auth";
+import { appendEvent } from "@repo/commands";
 import {
   and,
   asc,
@@ -20,7 +21,6 @@ import {
   workspaceMembers,
   canUserAccessChatChannel,
   filterAccessibleChatChannels,
-  filterUsersWhoCanAccessChatChannel,
   type ChatChannelAccessTarget,
   type Database,
   type ScopedRepository,
@@ -45,14 +45,12 @@ import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { requireWorkspaceAuthz } from "../middleware/authz.js";
-import type { NotificationService } from "../services/notifications.js";
 
 export interface ChatRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
   publishChatEvent?: (event: ChatServerEvent) => void | Promise<void>;
-  notificationService?: NotificationService;
 }
 
 type ChatViewer = { userId: string; role: WorkspaceRole };
@@ -69,6 +67,18 @@ export const mentionsPerson = (body: string, name: string): boolean => {
   return options.some((option) =>
     new RegExp(`(?<![\\p{L}\\p{N}_])@${escapeRegExp(option)}(?![\\p{L}\\p{N}_])`, "iu").test(body),
   );
+};
+
+/** Who of the team a message names; who of them may open the channel is asked when they are told (CV0). */
+const staffNamedIn = async (repo: ScopedRepository, body: string, authorId: string): Promise<string[]> => {
+  const members = await repo
+    .select({ userId: workspaceMembers.userId, role: workspaceMembers.role, name: users.name })
+    .from(workspaceMembers)
+    .innerJoin(users, eq(workspaceMembers.userId, users.id));
+  return members
+    .filter((member) => member.userId !== authorId && canAccessWorkspaceChat(member.role) && mentionsPerson(body, member.name))
+    .map((member) => member.userId)
+    .sort();
 };
 
 const requireChatChannelAccess = async (
@@ -618,77 +628,32 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           }
         }
 
-        const [created] = await repo
-          .insert(messages)
-          .values({
-            id: generateId(),
-            workspaceId,
-            channelId: chan.id,
-            authorUserId: userId,
-            threadParentId: request.body.threadParentId ?? null,
-            body: request.body.body,
-            attachments: request.body.attachments ?? [],
-          })
-          .returning();
+        const mentioned = chan.kind === "dm" || !request.body.body.includes("@") ? [] : await staffNamedIn(repo, request.body.body, userId);
+        const created = await repo.transaction(async (tx) => {
+          const [row] = await tx
+            .insert(messages)
+            .values({
+              id: generateId(),
+              workspaceId,
+              channelId: chan.id,
+              authorUserId: userId,
+              threadParentId: request.body.threadParentId ?? null,
+              body: request.body.body,
+              attachments: request.body.attachments ?? [],
+            })
+            .returning();
+          if (row && (chan.kind === "dm" || mentioned.length > 0)) {
+            await appendEvent(tx, {
+              type: "chat.message_created",
+              aggregate: { id: row.id, seq: 0 },
+              actor: { kind: "member", id: userId },
+              payload: { messageId: row.id, channelId: chan.id, mentionedUserIds: mentioned },
+            });
+          }
+          return row;
+        });
         if (!created) {
           throw new ApiHttpError(500, "MESSAGE_CREATE_FAILED", "Could not send message.");
-        }
-
-        // Notify DM recipients or @mentioned workspace members
-        if (chan.kind === "dm") {
-          const peers = await repo
-            .select({
-              userId: channelMembers.userId,
-              email: users.email,
-              name: users.name,
-            })
-            .from(channelMembers)
-            .innerJoin(users, eq(channelMembers.userId, users.id))
-            .where(eq(channelMembers.channelId, chan.id));
-          for (const peer of peers) {
-            if (peer.userId === userId) continue;
-            await deps.notificationService?.notify({
-              workspaceId,
-              userId: peer.userId,
-              type: "dm",
-              title: `New message from ${name}`,
-              body: request.body.body.slice(0, 140),
-              linkUrl: `/chat?channelId=${encodeURIComponent(chan.id)}`,
-              recipientEmail: peer.email,
-              recipientName: peer.name,
-              dedupeKey: undefined,
-            });
-          }
-        } else if (request.body.body.includes("@")) {
-          const members = await repo
-            .select({
-              userId: workspaceMembers.userId,
-              role: workspaceMembers.role,
-              name: users.name,
-              email: users.email,
-            })
-            .from(workspaceMembers)
-            .innerJoin(users, eq(workspaceMembers.userId, users.id))
-            .where(eq(workspaceMembers.workspaceId, workspaceId));
-
-          // Only people who can open this channel are notified (CV0), and a
-          // name matches whole: "@Samantha" is not a mention of Sam.
-          const named = members.filter(
-            (mem) => mem.userId !== userId && canAccessWorkspaceChat(mem.role) && mentionsPerson(request.body.body, mem.name),
-          );
-          const readers = await filterUsersWhoCanAccessChatChannel(repo, chan, named);
-          for (const mem of readers) {
-            await deps.notificationService?.notify({
-              workspaceId,
-              userId: mem.userId,
-              type: "mention",
-              title: `${name} mentioned you in #${chan.name}`,
-              body: request.body.body.slice(0, 140),
-              linkUrl: `/chat?channelId=${encodeURIComponent(chan.id)}`,
-              recipientEmail: mem.email,
-              recipientName: mem.name,
-            });
-          }
         }
 
         const responseMessage = {

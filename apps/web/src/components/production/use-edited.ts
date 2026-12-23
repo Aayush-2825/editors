@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
-import { MAX_PAGE_SIZE, WORKFLOW_SYSTEM_CATEGORIES, type WorkflowSystemCategory } from "@repo/shared";
+import { EDITED_STATUSES, MAX_PAGE_SIZE, type EditedStatus, type WorkflowSystemCategory } from "@repo/shared";
 import { useToast, type StatusName } from "@/components/ui";
 import { api, ApiClientError, type EditedVideo, type WorkspaceTaskRow } from "@/lib/api-client";
 import { offers } from "@/lib/perm";
@@ -11,13 +11,14 @@ import { errorCopy } from "@/lib/reason-copy";
 import { PICKER_CAP } from "@/lib/use-cursor-list";
 
 /** Archived videos are not in the list of `/edited`, so there is nothing to filter for. */
-export const VIDEO_STATUSES = WORKFLOW_SYSTEM_CATEGORIES.filter((status) => status !== "archived");
+export const VIDEO_STATUSES = EDITED_STATUSES.filter((status) => status !== "archived");
 
-export const VIDEO_STATUS: Record<WorkflowSystemCategory, { label: string; status: StatusName }> = {
+export const VIDEO_STATUS: Record<EditedStatus, { label: string; status: StatusName }> = {
   backlog: { label: "Backlog", status: "neutral" },
   in_progress: { label: "In progress", status: "progress" },
   in_review: { label: "In review", status: "attention" },
   changes_requested: { label: "Changes requested", status: "urgent" },
+  ready_to_send: { label: "Ready to send", status: "attention" },
   approved: { label: "Approved", status: "success" },
   delivered: { label: "Delivered", status: "success" },
   archived: { label: "Archived", status: "neutral" },

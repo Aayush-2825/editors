@@ -7,8 +7,11 @@ import {
   and,
   clientProjectAccess,
   eq,
+  gt,
   guestIdentities,
+  guestSessions,
   inArray,
+  isNull,
   projectMemberAssignments,
   tasks,
   workspaceMembers,
@@ -123,16 +126,24 @@ export function anonymousGuest(repo: ScopedRepository, shareLinkId: string): Gue
  */
 export async function loadGuestActor(
   repo: ScopedRepository,
-  session: { readonly guestId: string; readonly shareLinkId: string },
+  session: { readonly sessionId: string; readonly shareLinkId: string },
 ): Promise<GuestActor | null> {
   const [identity] = await repo
-    .select({ email: guestIdentities.email, verifiedAt: guestIdentities.verifiedAt })
-    .from(guestIdentities)
-    .where(and(eq(guestIdentities.id, session.guestId), eq(guestIdentities.shareLinkId, session.shareLinkId)));
+    .select({ guestId: guestIdentities.id, email: guestIdentities.email, verifiedAt: guestSessions.verifiedAt })
+    .from(guestSessions)
+    .innerJoin(guestIdentities, eq(guestIdentities.id, guestSessions.guestIdentityId))
+    .where(
+      and(
+        eq(guestSessions.id, session.sessionId),
+        eq(guestSessions.shareLinkId, session.shareLinkId),
+        isNull(guestSessions.revokedAt),
+        gt(guestSessions.expiresAt, new Date()),
+      ),
+    );
   if (!identity) return null;
   return {
     kind: "guest",
-    guestId: session.guestId,
+    guestId: identity.guestId,
     shareLinkId: session.shareLinkId,
     workspaceId: repo.workspaceId,
     email: identity.email,

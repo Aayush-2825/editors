@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  findEmailDeliveryById,
   findInvitationById,
   findNotificationPreferencesByToken,
   findPendingInvitationByEmail,
@@ -100,6 +101,7 @@ describe("lookups used before the workspace is known", () => {
     expect(await findShareLinkByTokenHash(db, "nope")).toBeNull();
     expect(await findInvitationById(db, "nope")).toBeNull();
     expect(await findNotificationPreferencesByToken(db, "nope")).toBeNull();
+    expect(await findEmailDeliveryById(db, "nope")).toBeNull();
   });
 
   it("builds a tenant context only for a member of the named workspace", async () => {

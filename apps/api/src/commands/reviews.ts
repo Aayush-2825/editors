@@ -6,7 +6,7 @@
  * runs the `@repo/domain` machines, writes through `updateVersioned` and
  * audits, all in one transaction. The shared engine lives in `@repo/commands`.
  */
-import { cachedGrants, deny, domainActorFor, loadActor, loadSeatCandidates, seatEligible, type Actor } from "@repo/authz";
+import { cachedGrants, deny, domainActorFor, inLinkScope, loadActor, loadSeatCandidates, seatEligible, type Actor, type GuestActor } from "@repo/authz";
 import {
   appendEvent,
   closeRequestUndecided,
@@ -31,7 +31,6 @@ import {
   deliverables,
   eq,
   generateId,
-  guestIdentities,
   inArray,
   isNotNull,
   isNull,
@@ -58,7 +57,10 @@ import type {
   WorkspaceStatus,
 } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
+import { guestSessionRequired } from "../lib/guest-cookie.js";
 import { AuthzDeniedError } from "../middleware/authz.js";
+import { lockGuestSession } from "./guests.js";
+import { lockProjectsOf } from "./project-locks.js";
 import { assertFresh, assertWritableFor, type AuditSource } from "./support.js";
 
 type Complete = (tx: ScopedRepository, body: object) => Promise<void>;
@@ -136,7 +138,7 @@ export async function loadRequestView(tx: ScopedRepository, requestId: string): 
 
 /** Every decision of every request of a version, oldest first, as staff see it. One query. */
 export async function loadDecisions(tx: ScopedRepository, versionId: string): Promise<StaffReviewDecisionView[]> {
-  // Members and clients decide as users, guests as their link identity.
+  // Members and clients decide as users; a guest's name is kept on the decision.
   const signedIn = inArray(reviewDecisions.decidedByKind, ["member", "client"]);
   const rows = await tx
     .select({
@@ -144,24 +146,19 @@ export async function loadDecisions(tx: ScopedRepository, versionId: string): Pr
       stage: reviewRequests.stage,
       userName: users.name,
       role: workspaceMembers.role,
-      guestName: guestIdentities.displayName,
     })
     .from(reviewDecisions)
     .innerJoin(reviewRequests, eq(reviewRequests.id, reviewDecisions.requestId))
     .leftJoin(users, and(eq(users.id, reviewDecisions.decidedById), signedIn))
     .leftJoin(workspaceMembers, and(eq(workspaceMembers.userId, reviewDecisions.decidedById), signedIn))
-    .leftJoin(
-      guestIdentities,
-      and(eq(guestIdentities.id, reviewDecisions.decidedById), eq(reviewDecisions.decidedByKind, "guest")),
-    )
     .where(eq(reviewRequests.versionId, versionId))
     .orderBy(reviewDecisions.createdAt, reviewDecisions.id);
-  return rows.map(({ decision, stage, userName, role, guestName }) => ({
+  return rows.map(({ decision, stage, userName, role }) => ({
     requestId: decision.requestId,
     stage,
     decision: decision.decision,
     reason: decision.reason,
-    by: { name: userName ?? guestName ?? "Reviewer", role: role ?? null, kind: decision.decidedByKind },
+    by: { name: userName ?? decision.guestName ?? "Reviewer", role: role ?? null, kind: decision.decidedByKind },
     createdAt: decision.createdAt.toISOString(),
   }));
 }
@@ -216,6 +213,7 @@ async function projectClientIdOf(tx: ScopedRepository, projectId: string): Promi
 /** What `lockSeatContext` read under its locks; seats are judged on this and nothing newer. */
 interface SeatContext {
   readonly projectClientId: string | null;
+  readonly projectArchived: boolean;
   /** Seat holders with no live account (deleted or anonymised): never eligible. */
   readonly gone: ReadonlySet<string>;
 }
@@ -265,12 +263,12 @@ async function lockSeatContext(
     for (const id of userIds) if (!live.has(id)) gone.add(id);
   }
   const [project] = await tx
-    .select({ clientId: projects.clientId })
+    .select({ clientId: projects.clientId, status: projects.status })
     .from(projects)
     .where(eq(projects.id, input.projectId))
     .limit(1)
     .for("share");
-  return { projectClientId: project?.clientId ?? null, gone };
+  return { projectClientId: project?.clientId ?? null, projectArchived: project?.status === "archived", gone };
 }
 
 /** The deliverable's project cannot change while we hold its lock; if it did before, start again. */
@@ -350,8 +348,22 @@ export interface RequestReviewInput {
   readonly complete?: Complete;
 }
 
+/** What a command that opens a review as one of its steps adds to the same transaction. */
+export interface AroundRequest<Held, Extra extends object> {
+  /** After the seat holders and the project, before the deliverable: locks that sort between them. */
+  readonly before: (tx: ScopedRepository, video: { readonly projectId: string; readonly deliverableId: string }) => Promise<Held>;
+  /** On the locked rows, before anything else is judged. */
+  readonly check: (chain: ReviewChain) => void;
+  /** With the request open. What it returns is added to the response. */
+  readonly after: (tx: ScopedRepository, opened: { readonly chain: ReviewChain; readonly requestId: string; readonly held: Held }) => Promise<Extra>;
+}
+
 /** `reviews.request` (§4.2): opens a request, moves the version, deliverable and task. */
-export async function requestReview(repo: ScopedRepository, input: RequestReviewInput) {
+export async function requestReview<Held = void, Extra extends object = object>(
+  repo: ScopedRepository,
+  input: RequestReviewInput,
+  around?: AroundRequest<Held, Extra>,
+) {
   const { body, actor } = input;
   if (actor.kind !== "member") throw new AuthzDeniedError(deny("role"));
   const command = body.stage === "internal" ? "open_internal_review" : "open_client_review";
@@ -376,16 +388,21 @@ export async function requestReview(repo: ScopedRepository, input: RequestReview
     repo.transaction(async (tx) => {
       // Lock order (§6.6): seat users and project first, then the deliverable chain.
       const [found] = await tx
-        .select({ projectId: deliverables.projectId })
+        .select({ projectId: deliverables.projectId, deliverableId: deliverables.id })
         .from(versions)
         .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
         .where(eq(versions.id, input.versionId))
         .limit(1);
       if (!found) throw new ReviewNotFoundError("version");
       const context = await lockSeatContext(tx, { projectId: found.projectId, userIds: userIdsOf(body.reviewers) });
+      const held = await around?.before(tx, found);
       const chain = await lockReviewChain(tx, { versionId: input.versionId });
       const { version, deliverable } = chain;
       assertProjectUnchanged(deliverable.projectId, found.projectId);
+      around?.check(chain);
+      // Archived work is off the table: whoever were asked could not open it.
+      if (deliverable.isArchived) throw new ApiHttpError(409, "DELIVERABLE_ARCHIVED", "This video asset is archived.");
+      if (context.projectArchived) throw new ApiHttpError(409, "INVALID_TRANSITION", "This project is archived.");
       assertFresh("version", version, body.expectedRowVersion, versionRef);
 
       const move = versionReviewMachine.transition({
@@ -474,10 +491,12 @@ export async function requestReview(repo: ScopedRepository, input: RequestReview
         },
       });
 
+      const extra = await around?.after(tx, { chain, requestId, held: held as Held });
       const response = {
         reviewRequest: await loadRequestView(tx, requestId),
         version: versionRef(updated),
         task: await taskSnapshot(tx, deliverable.taskId),
+        ...(extra as Extra),
       };
       await input.complete?.(tx, response);
       return response;
@@ -492,9 +511,25 @@ export interface DecideInput {
   /** Checked only when sent (ARCHITECTURE §6.6, A6). */
   readonly expectedRowVersion?: number;
   readonly actor: Actor;
+  /** The session a guest decides in; read again here, with its link, under locks. */
+  readonly guestSessionId?: string;
   readonly workspaceStatus: WorkspaceStatus;
   readonly audit: AuditSource;
   readonly complete?: Complete;
+}
+
+/**
+ * What let a guest in may have ended since: the link revoked, expired or no longer
+ * allowed to approve, the session ended. Held FOR SHARE until the decision commits,
+ * ahead of the review chain (B6-PLAN §4). Returns the link, whose scope is checked once
+ * the video is locked, and the name typed in the session.
+ */
+async function assertGuestMayDecide(tx: ScopedRepository, actor: GuestActor, sessionId = "") {
+  const { link, session } = await lockGuestSession(tx, { shareLinkId: actor.shareLinkId, sessionId }, "share");
+  if (session.guestIdentityId !== actor.guestId) throw guestSessionRequired();
+  if (link.mode !== "review" || !link.canApprove) throw new AuthzDeniedError(deny("link_permission"));
+  if (session.verifiedAt === null) throw new AuthzDeniedError(deny("email_unverified"));
+  return { link, name: session.displayName };
 }
 
 /** `reviews.decide` (§4.2): records the decision, then the rule decides whether the request closes. */
@@ -510,9 +545,13 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
 
   return translated("Review request", () =>
     repo.transaction(async (tx) => {
+      await lockProjectsOf(tx, { requestId: input.requestId });
+      const guest = actor.kind === "guest" ? await assertGuestMayDecide(tx, actor, input.guestSessionId) : null;
       const chain = await lockReviewChain(tx, { requestId: input.requestId });
       const { request, version, deliverable } = chain;
       if (!request) throw notFound("Review request");
+      // The video may have left the link's folder since the request was let in.
+      if (guest && !inLinkScope(guest.link, deliverable)) throw new AuthzDeniedError(deny("visibility"));
       // Read-only workspaces refuse this earlier, in `authorize`; this is the backstop.
       assertWritableFor(null, null, input.workspaceStatus);
 
@@ -543,6 +582,8 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
               eq(comments.versionId, version.id),
               isNull(comments.deletedAt),
               isNull(comments.resolvedAt),
+              // By address, not by session: a comment does not keep its session. Whoever else
+              // typed the address can only spare the reviewer from giving a reason.
               actor.kind === "guest"
                 ? eq(comments.guestIdentityId, actor.guestId)
                 : eq(comments.authorUserId, actor.userId),
@@ -569,6 +610,7 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
           reason,
           decidedByKind: decidedBy.kind,
           decidedById: decidedBy.id,
+          guestName: guest?.name ?? null,
         })
         .onConflictDoNothing()
         .returning();
@@ -868,6 +910,7 @@ export async function reconcile(
   const first = await heldBy();
   const deliverableIds = [...new Set(first.map((row) => row.deliverableId))].sort();
   if (deliverableIds.length === 0) return;
+  await lockProjectsOf(tx, { deliverableIds });
   await tx
     .select({ id: deliverables.id })
     .from(deliverables)

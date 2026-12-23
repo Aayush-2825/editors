@@ -2,16 +2,14 @@
  * B2c: unarchive, and archive on the same locked command (§6.6), with the task
  * recomputed; delete decides from rows read under the same locks.
  */
-import { auditLogs, deliverables, eq, generateId, shareLinks, versions, workspaces } from "@repo/db/testing";
-import { createHash, randomUUID } from "node:crypto";
+import { auditLogs, deliverables, eq, generateId, versions, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { app, handle } from "../test/fixtures.js";
+import { handle } from "../test/fixtures.js";
 import { inOrder } from "../test/in-order.js";
 import {
   as,
   category,
   deliverableRow,
-  HEADERS,
   ids,
   json,
   open,
@@ -46,7 +44,7 @@ describe("unarchive", () => {
     expect((await call("unarchive", "writer", w.deliverableId, w.rowVersion)).statusCode).toBe(404);
     expect((await call("unarchive", "editor2", w.deliverableId, w.rowVersion)).statusCode).toBe(404);
     expect((await call("unarchive", "client2", w.deliverableId, w.rowVersion)).statusCode).toBe(404);
-    expect((await call("unarchive", "client", w.deliverableId, w.rowVersion)).statusCode).toBe(403);
+    expect((await call("unarchive", "client", w.deliverableId, w.rowVersion)).statusCode).toBe(404);
     expect((await call("unarchive", "pm", "asset-b", 0)).statusCode).toBe(404);
 
     const detail = await as("pm", "GET", `/videos/versions/${w.versionId}`);
@@ -209,29 +207,3 @@ describe("delete reads under the locks", () => {
     expect(await handle.db.select().from(versions).where(eq(versions.deliverableId, w.deliverableId))).toHaveLength(1);
   });
 });
-
-describe("archived video as clients and guests see it", () => {
-  // Pins today's behaviour; B6 decides the sharing rule for archived work.
-  it("a client and a share-link guest still see it", async () => {
-    const w = await archived();
-    const client = await as("client", "GET", `/videos/versions/${w.versionId}`);
-    expect(client.statusCode, client.body).toBe(200);
-    const portal = await as("client", "GET", "/portal");
-    expect(portal.statusCode).toBe(200);
-    expect(portal.body).toContain(w.deliverableId);
-
-    const token = `t-${randomUUID()}`;
-    await handle.db.insert(shareLinks).values({
-      id: generateId(),
-      workspaceId: "a",
-      tokenHash: createHash("sha256").update(token).digest("hex"),
-      scopeType: "deliverable",
-      mode: "review",
-      deliverableId: w.deliverableId,
-    });
-    const guest = await app.inject({ method: "GET", url: `/api/v1/share/${token}`, headers: HEADERS });
-    expect(guest.statusCode, guest.body).toBe(200);
-    expect(guest.body).toContain(w.versionId);
-  });
-});
-

@@ -18,6 +18,7 @@ import {
   workspaces,
 } from "@repo/db/testing";
 import { createFakeStorage } from "@repo/storage/testing";
+import { makeLink } from "../test/guest-browser.js";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { app, handle, inviteUser, stopHarness } from "../test/fixtures.js";
 import {
@@ -33,6 +34,7 @@ import {
   WORK,
   type Who,
 } from "../test/hierarchy-harness.js";
+import { deliverAll } from "../test/consume.js";
 import { queriesOf } from "../test/queries.js";
 import { bothOrders, lastAudit, outcome } from "../test/raw-tree.js";
 
@@ -155,8 +157,10 @@ describe("planning a video", () => {
   });
 
   it("tells the assignee once, and never the person who planned it", async () => {
-    const told = async (taskId: string) =>
-      (await handle.db.select().from(notifications).where(eq(notifications.type, "task_assigned"))).filter((row) => row.linkUrl?.includes(projectId) && row.title.includes(taskId));
+    const told = async (taskId: string) => {
+      await deliverAll(handle, "a");
+      return (await handle.db.select().from(notifications).where(eq(notifications.type, "task_assigned"))).filter((row) => row.linkUrl?.includes(projectId) && row.title.includes(taskId));
+    };
     const name = randomUUID();
     const headers = { "idempotency-key": randomUUID() };
     for (let i = 0; i < 2; i++) expect((await plan({ name, assigneeId: userIds.editor }, "pm", projectId, headers)).statusCode).toBe(201);
@@ -409,7 +413,7 @@ describe("the edited list", () => {
       "Backlog": {},
       "In Progress": { status: "draft" },
       "In Review": { status: "in_review" },
-      "In Review ": { status: "internal_approved" },
+      "Ready to send": { status: "internal_approved" },
       "Changes Requested": { status: "changes_requested" },
       "Approved": { status: "approved" },
       "Delivered": { status: "approved", deliveredAt: new Date() },
@@ -430,14 +434,14 @@ describe("the edited list", () => {
       "Backlog": { source: "review", key: "backlog", label: "Backlog" },
       "In Progress": { source: "review", key: "in_progress", label: "In Progress" },
       "In Review": { source: "review", key: "in_review", label: "In Review" },
-      "In Review ": { source: "review", key: "in_review", label: "In Review" },
+      "Ready to send": { source: "review", key: "ready_to_send", label: "Ready to send" },
       "Changes Requested": { source: "review", key: "changes_requested", label: "Changes Requested" },
       "Approved": { source: "review", key: "approved", label: "Approved" },
       "Delivered": { source: "review", key: "delivered", label: "Delivered" },
       "With a task": { source: "task", key: "in_progress", label: "Colour pass" },
     });
     // The filter gives exactly the rows that show that status.
-    for (const key of ["backlog", "in_progress", "in_review", "changes_requested", "approved", "delivered", "archived"]) {
+    for (const key of ["backlog", "in_progress", "in_review", "ready_to_send", "changes_requested", "approved", "delivered", "archived"]) {
       expect(names(await edited("pm", `status=${key}`)).sort(), key).toEqual(
         items.filter((item) => item.status.key === key).map((item) => item.name).sort(),
       );
@@ -624,11 +628,11 @@ describe("nowhere else before its first version", () => {
     expect(await hidden(made.deliverableId)).toEqual(await hidden(await addVideo(projectId, "internal")));
   });
 
-  it("a link to the planned video itself shows a guest an empty page", async () => {
+  it("a link to the planned video itself cannot be made, and one from before shows a guest an empty page", async () => {
     await plant();
-    const link = await as("pm", "POST", "/share-links", { scope: "video", mode: "review", assetId: made.deliverableId });
-    expect(link.statusCode, link.body).toBe(201);
-    shareUrl = `/api/v1/share/${(link.json() as { token: string }).token}`;
+    const refused = await as("pm", "POST", "/share-links", { scope: "video", mode: "review", assetId: made.deliverableId });
+    expect([refused.statusCode, (refused.json() as { code: string }).code]).toEqual([422, "EMPTY_SCOPE"]);
+    shareUrl = `/api/v1/share/${(await makeLink({ deliverableId: made.deliverableId })).token}`;
     const body = await guest();
     expect(JSON.parse(body)).toMatchObject({ deliverables: [], versions: [] });
     expect(body).not.toContain(MARK);

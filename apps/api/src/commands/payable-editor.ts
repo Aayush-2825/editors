@@ -29,6 +29,7 @@ import {
 } from "@repo/db";
 import type { EarningOutcome } from "@repo/commands";
 import { ApiHttpError } from "../lib/errors.js";
+import { lockProjectsOf } from "./project-locks.js";
 import { assertFresh, versioned, type AuditSource } from "./support.js";
 
 export interface SetPayableEditorInput {
@@ -82,7 +83,8 @@ export async function setPayableEditor(repo: ScopedRepository, input: SetPayable
       payeeMemberId = member.id;
     }
 
-    // Every review command locks the deliverable first, so this serializes with a final approval.
+    await lockProjectsOf(tx, { deliverableIds: [input.deliverableId] });
+    // Every review command locks the deliverable before its request, so this serializes with a final approval.
     const [deliverable] = await tx
       .select()
       .from(deliverables)

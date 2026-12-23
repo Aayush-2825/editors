@@ -5,6 +5,7 @@
  */
 import type { AppAuth } from "@repo/auth";
 import { actorUserId, authorize, deny, isManager } from "@repo/authz";
+import type { ShareTokens } from "@repo/commands";
 import type { Database } from "@repo/db";
 import {
   amendReviewersSchema,
@@ -12,13 +13,18 @@ import {
   createReviewRequestSchema,
   decideReviewRequestSchema,
   reviewerCandidatesQuerySchema,
+  sendToClientSchema,
   type ReviewDecisionValue,
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { reviews } from "../commands/reviews.js";
+import { sendToClient, type SentToClient } from "../commands/send-to-client.js";
 import type { DomainConfig } from "../lib/domain.js";
+import { ApiHttpError } from "../lib/errors.js";
 import { idempotently } from "../lib/idempotency.js";
+import { hashPasscode } from "../lib/passcode.js";
+import { shareLinkUrl } from "../lib/share-url.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import {
   assertAllowed,
@@ -31,6 +37,7 @@ export interface ReviewRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
+  shareTokens: ShareTokens;
 }
 
 /**
@@ -93,7 +100,9 @@ export function createReviewRoutes(deps: ReviewRoutesDeps): FastifyPluginAsyncZo
         const policy = await authz.load({ versionIds: [ref.id] });
         authz.assert(policy, ref, "view");
         const mayRequest = authorize(policy, ref, stage === "internal" ? "request_review_internal" : "request_review_client");
-        if (!mayRequest.allow) {
+        // Nobody can be asked about archived work: the command answers 404.
+        const archived = policy.deliverables.get(policy.versions.get(ref.id)!.deliverableId)!.isArchived;
+        if (!mayRequest.allow && !(mayRequest.reason === "state" && archived)) {
           const open = policy.openRequestByVersion.get(ref.id);
           // The stages must match: an internal requester never reads the client's people.
           if (open?.stage !== stage) assertAllowed(mayRequest);
@@ -139,6 +148,56 @@ export function createReviewRoutes(deps: ReviewRoutesDeps): FastifyPluginAsyncZo
             audit: { actorUserId: actorUserId(actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
             complete,
           }),
+        );
+      },
+    );
+
+    app.post(
+      "/api/v1/workspace/videos/versions/:versionId/send-to-client",
+      { schema: { params: z.object({ versionId: z.string().min(1) }), body: sendToClientSchema } },
+      async (request, reply) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo, actor } = authz;
+        const { body } = request;
+        const ref = { kind: "version", id: request.params.versionId } as const;
+        const policy = await authz.load({ versionIds: [ref.id] });
+        const decision = authorize(policy, ref, "send_to_client");
+        // As above: a wrong state is the command's to answer, with the current row.
+        if (!decision.allow && decision.reason !== "state") assertAllowed(decision);
+        if (body.guestEmails.length > 0) {
+          authz.assert(policy, { kind: "deliverable", id: policy.versions.get(ref.id)!.deliverableId }, "share_link_create");
+        }
+        if (body.clientUserIds.length + body.guestEmails.length === 0) {
+          throw new ApiHttpError(422, "CLIENT_RECIPIENT_REQUIRED", "Choose a client contact or add an email address.");
+        }
+
+        return idempotently(
+          repo,
+          request,
+          reply,
+          actorUserId(actor)!,
+          async (complete) =>
+            sendToClient(repo, {
+              versionId: ref.id,
+              body,
+              passcode: body.link.passcode && body.guestEmails.length > 0 ? await hashPasscode(body.link.passcode) : null,
+              tokens: deps.shareTokens,
+              actor,
+              workspaceStatus: policy.workspace.status,
+              audit: { actorUserId: actorUserId(actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+              complete,
+            }),
+          201,
+          // The address opens the link, so the stored answer names only the key it is written with.
+          async (stored) => {
+            const { shareLink, ...sent } = stored as SentToClient;
+            if (!shareLink) return { ...sent, shareLink };
+            const { tokenKeyId, ...link } = shareLink;
+            // Null only on a retry, when the key was taken away since: the send itself stands.
+            const url = deps.shareTokens.token(link.id, tokenKeyId) === null ? null : await shareLinkUrl(repo, deps, { id: link.id, tokenKeyId });
+            return { ...sent, shareLink: { ...link, url } };
+          },
+          body.link.passcode ? { ...body, link: { ...body.link, passcode: deps.shareTokens.passcodeMark(body.link.passcode) } } : body,
         );
       },
     );

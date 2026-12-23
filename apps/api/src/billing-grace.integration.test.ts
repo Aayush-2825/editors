@@ -8,13 +8,15 @@ import {
   auditLogs,
   DEFAULT_PLAN_CONFIG,
   eq,
+  notifications,
   users,
   workspaceInvoices,
   workspaces,
 } from "@repo/db/testing";
-import { voidStaleStorageInvoices } from "@repo/commands";
+import { runGraceCheck as sharedGraceCheck, voidStaleStorageInvoices } from "@repo/commands";
 import { createRepository } from "@repo/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { eventRows, runInbox } from "../test/consume.js";
 import { app, cookie, handle, signedWebhook, startHarness, stopHarness } from "../test/fixtures.js";
 import { inOrder } from "../test/in-order.js";
 
@@ -101,6 +103,41 @@ describe("the grace check takes the workspace lock first", () => {
       await holder.query("ROLLBACK");
       holder.release();
     }
+  });
+});
+
+describe("what the owners are told", () => {
+  const titles = async (...aggregates: string[]) => {
+    await handle.db.delete(notifications).where(eq(notifications.workspaceId, "a"));
+    await runInbox(handle, aggregates);
+    return (await handle.db.select().from(notifications).where(eq(notifications.workspaceId, "a"))).map((row) => row.title).sort();
+  };
+
+  it("an open invoice, once a day however many checks run at once; never a storage one", async () => {
+    await planInvoice("remind", "open", -3);
+    await planInvoice("remind-late", "open", 1);
+    await handle.db.insert(workspaceInvoices).values({ id: "remind-storage", workspaceId: "a", amountCents: 1, storageGb: 5, status: "open", dueAt: new Date() });
+    const [a, b] = await inOrder(WORKSPACE_A, runGrace, runGrace);
+    expect([a.statusCode, b.statusCode, (await runGrace()).statusCode]).toEqual([200, 200, 200]);
+    expect((await eventRows(handle, ["remind", "remind-late", "remind-storage"])).map((row) => row.payload)).toEqual([
+      { invoiceId: "remind", daysLeft: 3 },
+      { invoiceId: "remind-late", daysLeft: 0 },
+    ]);
+    // The next day is another reminder.
+    await handle.db.update(workspaceInvoices).set({ dueAt: new Date(Date.now() + 2 * DAY) }).where(eq(workspaceInvoices.id, "remind"));
+    await runGrace();
+    expect(await eventRows(handle, ["remind"])).toHaveLength(2);
+    // Two reminders of one invoice fold; both are still rows.
+    expect(await titles("remind", "remind-late")).toEqual(["Invoice due in 2 days", "Invoice due in 3 days", "Payment overdue — grace period running"]);
+  });
+
+  it("the end of the grace period, by whichever check found it", async () => {
+    await planInvoice("ended", "overdue", 9);
+    // What the worker's hourly job runs.
+    await sharedGraceCheck(createRepository(handle.db).systemScope("a", "test"), { actorUserId: null });
+    const [event] = (await eventRows(handle, ["a"], ["workspace.grace_ended"])).slice(-1);
+    expect(event!.payload).toEqual({ invoiceIds: ["ended"] });
+    expect(await titles("a")).toContain("Workspace is now read-only");
   });
 });
 

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { pageQuerySchema } from "./pagination.js";
+import { SHARE_LINK_LABEL_LENGTH, SHARE_LINK_SCOPE_TYPES } from "./review.js";
 import { BYTES_PER_GB, expectedRowVersionSchema } from "./statuses.js";
 
 /** Maximum single video upload size (20 GB decimal, matching R2 billing). */
@@ -130,8 +132,25 @@ export function denormalizeExcalidrawElements(
   }));
 }
 
+/** To the client, a first note takes the replies named with it; the others stay with the team. */
+export const changeCommentAudienceSchema = z
+  .object({
+    audience: z.enum(["internal", "client"]),
+    replyIds: z.array(z.string().min(1)).max(200).optional(),
+  })
+  .refine((body) => body.audience === "client" || body.replyIds === undefined, {
+    path: ["replyIds"],
+    message: "Every reply goes back to the team with its note.",
+  });
+
+/** The switches of a version for clients; each is made on the copy its maker saw. */
 export const updateVideoVisibilitySchema = z.object({
   isClientVisible: z.boolean(),
+  expectedRowVersion: z.number().int().min(0),
+});
+export const updateDownloadAccessSchema = z.object({
+  clientDownloadEnabled: z.boolean(),
+  expectedRowVersion: z.number().int().min(0),
 });
 
 export const updateVideoAssetSchema = z.object({
@@ -165,6 +184,12 @@ export const createVideoCommentSchema = z.object({
   annotation: z.unknown().optional(),
 });
 
+/** A comment on a task: always the team's, so neither a frame nor an audience (P2-A). */
+export const createTaskCommentSchema = z.strictObject({
+  body: createVideoCommentSchema.shape.body,
+  parentId: createVideoCommentSchema.shape.parentId,
+});
+
 export const createShareLinkSchema = z.object({
   scope: shareLinkScopeSchema,
   mode: shareLinkModeSchema.default("review"),
@@ -179,10 +204,37 @@ export const createShareLinkSchema = z.object({
   canDownload: z.boolean().default(false),
 });
 
+/** `GET /share-links`: the registry's filters. */
+export const shareLinkListQuerySchema = pageQuerySchema.extend({
+  projectId: z.string().optional(),
+  status: z.enum(["active", "expired", "revoked"]).optional(),
+  scopeType: z.enum(SHARE_LINK_SCOPE_TYPES).optional(),
+});
+
+/** `PATCH /share-links/:id`. What a link shows and how never change: make another. Null takes away. */
+export const updateShareLinkSchema = z
+  .strictObject({
+    expectedRowVersion: expectedRowVersionSchema,
+    label: z.string().trim().min(1).max(SHARE_LINK_LABEL_LENGTH).nullable().optional(),
+    expiresAt: createShareLinkSchema.shape.expiresAt.refine((value) => value == null || Date.parse(value) > Date.now(), "Choose a time to come."),
+    passcode: z.string().trim().min(4).max(64).nullable().optional(),
+    canComment: z.boolean().optional(),
+    canApprove: z.boolean().optional(),
+    canDownload: z.boolean().optional(),
+  })
+  .refine(
+    (body) => Object.entries(body).some(([key, value]) => key !== "expectedRowVersion" && value !== undefined),
+    "Name something to change.",
+  );
+export type UpdateShareLinkInput = z.infer<typeof updateShareLinkSchema>;
+
 /** `DELETE /share-links/:id` body: revoking is a state change (§6.6). */
 export const revokeShareLinkSchema = z.object({
   expectedRowVersion: expectedRowVersionSchema,
 });
+
+/** `POST /share/:token/verification/confirm`. */
+export const guestCodeSchema = z.object({ code: z.string().trim().regex(/^[0-9]{6}$/, "Enter the six digits of the code.") });
 
 export const guestSessionSchema = z.object({
   name: z.string().trim().min(1).max(100),

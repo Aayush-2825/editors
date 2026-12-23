@@ -6,13 +6,16 @@
  * - `comment` posts a comment. On a version it is a top-level comment (staff
  *   top-level comments are internal unless the author may `change_audience`,
  *   D9); on a comment it is a reply, which inherits the parent's audience.
- * - `comment_internal` posts an internal-audience comment.
+ * - `comment_internal` posts an internal-audience comment; on a task it is the only way to write
+ *   one, and nobody changes the audience of a comment on a task (P2-A).
  * - `assign` names or changes a task's assignee, which grants access to the
  *   task; on a project it is naming one on a task created there.
  * - `view_project_files` lists and downloads a project's non-reviewable files; staff only, never a
  *   client or guest (A7b).
  * - `assign_raw` says who raw folders and files belong to (FH §8); on a project it is asking whom
  *   one may name there. It never grants the project.
+ * - `send_to_client` shows a version to the client and asks for their review in one step; it is
+ *   checked together with the actions it stands for (B6-PLAN §3.4).
  * - `manage_upload` finishes or aborts an upload someone else started. Whoever
  *   started it needs only `upload`.
  * - `set_payable_editor` changes who a deliverable's D6 earning goes to (A8).
@@ -30,6 +33,7 @@ export const ACTIONS = [
   "upload",
   "request_review_internal",
   "request_review_client",
+  "send_to_client",
   "cancel_request",
   "amend_reviewers",
   "approve",
@@ -136,7 +140,7 @@ export const RESOURCE_ACTIONS = {
     "assign",
     "assign_raw",
   ],
-  task: ["view", "update", "delete", "deliver", "reopen", "archive", "assign"],
+  task: ["view", "comment_internal", "update", "delete", "deliver", "reopen", "archive", "assign"],
   deliverable: [
     "view",
     "upload",
@@ -161,6 +165,7 @@ export const RESOURCE_ACTIONS = {
     "set_client_visible",
     "request_review_internal",
     "request_review_client",
+    "send_to_client",
     "cancel_request",
     "amend_reviewers",
     "approve",

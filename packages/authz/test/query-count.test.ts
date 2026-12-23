@@ -8,6 +8,7 @@ import {
   createRepository,
   deliverables,
   guestIdentities,
+  guestSessions,
   reviewRequestReviewers,
   reviewRequests,
   shareLinks,
@@ -121,6 +122,15 @@ beforeAll(async () => {
     email: "page@client.example",
     displayName: "Page guest",
   });
+  await seed.insert(guestSessions).values({
+    id: uuid(3, 1),
+    shareLinkId: "l-guest-page",
+    guestIdentityId: uuid(3, 0),
+    displayName: "Page guest",
+    tokenHash: "hash-page-session",
+    lastSeenAt: new Date(),
+    expiresAt: new Date(Date.now() + 3_600_000),
+  });
 }, 120_000);
 
 afterAll(async () => {
@@ -189,7 +199,7 @@ const PROFILES: [string, () => Promise<Actor | null>][] = [
   ["pm", () => loadActor(repo, { userId: IDS.pm })],
   ["task-scoped editor", () => loadActor(repo, { userId: IDS.otherEditor })],
   ["client", () => loadActor(repo, { userId: IDS.client })],
-  ["guest", () => loadGuestActor(repo, { guestId: uuid(3, 0), shareLinkId: "l-guest-page" })],
+  ["guest", () => loadGuestActor(repo, { sessionId: uuid(3, 1), shareLinkId: "l-guest-page" })],
 ];
 
 /** Workspace, deliverables, projects, versions (and requests); then the page content. */

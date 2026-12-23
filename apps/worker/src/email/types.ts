@@ -50,6 +50,28 @@ export type EmailJobPayload =
       expiresInMinutes?: number;
     }
   | {
+      /** A share link guest's code; `email_deliveries.id` keeps whether it was sent. */
+      type: "guest_code";
+      to: string;
+      workspaceId: string;
+      workspaceName: string;
+      deliveryId: string;
+      code: string;
+      expiresAt: string;
+    }
+  | {
+      /** To someone without an account, about a share link; every one can be stopped. */
+      type: "guest_notification";
+      to: string;
+      subject: string;
+      body: string;
+      hasPasscode: boolean;
+      /** What the button says. */
+      action: string;
+      linkUrl: string;
+      stopUrl: string;
+    }
+  | {
       type: "raw";
       to: string;
       subject: string;

@@ -2,18 +2,29 @@
  * F4 comment/annotate. The audience is decided here and nowhere else (D9):
  * staff top level is internal unless a PM or owner picks otherwise, clients and
  * guests write to the client audience, and replies inherit their parent's.
- * Replies are one level deep.
+ * Replies are one level deep. A comment is about a subject: a version, or a task,
+ * whose comments are the team's own and always internal (0024).
  */
 import {
   and,
   auditLogs,
   comments,
+  deliverables,
   eq,
   generateId,
+  inArray,
   isNotNull,
   isNull,
+  or,
+  tasks,
+  versionOpenedNow,
+  versionOpenedSinceComment,
+  versionOpeningDue,
+  versions,
+  workspaceMembers,
   type ScopedRepository,
 } from "@repo/db";
+import { appendEvent } from "@repo/commands";
 import type { CommentAudience } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import { guestIdentityFor } from "./guests.js";
@@ -24,20 +35,44 @@ export type CommentAuthor =
   | { kind: "client"; userId: string }
   | { kind: "guest"; shareLinkId: string; email: string; name: string };
 
-export interface CreateCommentInput {
-  readonly version: {
-    id: string;
-    workspaceId: string;
+interface CommentText {
+  readonly body: string;
+  readonly parentId?: string | null;
+}
+
+export interface VersionComment extends CommentText {
+  readonly subject: {
+    readonly kind: "version";
+    readonly id: string;
     /** Known once the file is probed; a frame past it is refused (F4). */
-    durationFrames?: number | null;
+    readonly durationFrames?: number | null;
   };
   readonly author: CommentAuthor;
-  readonly body: string;
   /** Stored as sent: the source frame the client saw, or `null` for a general note. */
   readonly frame: number | null;
-  readonly parentId?: string | null;
   /** Honoured only for a top-level comment by a PM or owner. */
   readonly requestedAudience?: CommentAudience;
+  /** Seeded history tells nobody. */
+  readonly silent?: boolean;
+}
+
+export interface TaskComment extends CommentText {
+  readonly subject: { readonly kind: "task"; readonly id: string };
+  readonly author: Extract<CommentAuthor, { kind: "staff" }>;
+}
+
+export type CreateCommentInput = VersionComment | TaskComment;
+
+/** What only a comment on a version has: a frame, and an audience to choose. */
+function placeOf(input: CreateCommentInput): { frame: number | null; audience: CommentAudience } {
+  if (input.subject.kind === "task") return { frame: null, audience: "internal" };
+  const { subject, author, frame, requestedAudience } = input as VersionComment;
+  const last = subject.durationFrames;
+  if (frame !== null && last !== undefined && last !== null && frame > last) {
+    throw new ApiHttpError(422, "FRAME_OUT_OF_RANGE", `Frame ${frame} is past the end of the video.`);
+  }
+  if (author.kind !== "staff") return { frame, audience: "client" };
+  return { frame, audience: (author.mayChooseAudience ? requestedAudience : undefined) ?? "internal" };
 }
 
 /** Gate 1 creates no drawings (§6.4); a request carrying one is refused whole. */
@@ -54,27 +89,32 @@ const toRichText = (text: string) => ({
 });
 
 export async function createComment(repo: ScopedRepository, input: CreateCommentInput) {
-  const { version, author, frame } = input;
+  const { subject, author } = input;
   const authorUserId = author.kind === "guest" ? null : author.userId;
-  const lastFrame = version.durationFrames;
-  if (frame !== null && lastFrame !== undefined && lastFrame !== null && frame > lastFrame) {
-    throw new ApiHttpError(422, "FRAME_OUT_OF_RANGE", `Frame ${frame} is past the end of the video.`);
-  }
+  const place = placeOf(input);
 
   return repo.transaction(async (tx) => {
+    // Locks (MASTER §5): guest identity → version or task → the parent, whose audience a manager may be changing.
+    const guest = author.kind === "guest" ? await guestIdentityFor(tx, tx.workspaceId, author) : null;
     let inherited: CommentAudience | undefined;
+    if (subject.kind === "task") {
+      const [task] = await tx.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, subject.id)).for("key share");
+      if (!task) throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
+    }
     if (input.parentId) {
+      if (subject.kind === "version") await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("key share");
       const [parent] = await tx
         .select({ audience: comments.audience, parentId: comments.parentId })
         .from(comments)
         .where(
           and(
             eq(comments.id, input.parentId),
-            eq(comments.versionId, version.id),
+            eq(subject.kind === "version" ? comments.versionId : comments.taskId, subject.id),
             isNull(comments.deletedAt),
           ),
         )
-        .limit(1);
+        .limit(1)
+        .for("share");
       // Clients and guests cannot see internal comments, so cannot reply to one.
       if (!parent || (author.kind !== "staff" && parent.audience !== "client")) {
         throw new ApiHttpError(404, "COMMENT_NOT_FOUND", "Parent comment not found.");
@@ -85,35 +125,148 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       inherited = parent.audience;
     }
 
-    const audience: CommentAudience =
-      inherited ??
-      (author.kind !== "staff"
-        ? "client"
-        : author.mayChooseAudience
-          ? (input.requestedAudience ?? "internal")
-          : "internal");
-
-    const guest =
-      author.kind === "guest" ? await guestIdentityFor(tx, version.workspaceId, author) : null;
-
     const [comment] = await tx
       .insert(comments)
       .values({
         id: generateId(),
-        workspaceId: version.workspaceId,
-        versionId: version.id,
+        workspaceId: tx.workspaceId,
+        versionId: subject.kind === "version" ? subject.id : null,
+        taskId: subject.kind === "task" ? subject.id : null,
         parentId: input.parentId ?? null,
         authorUserId,
         guestIdentityId: guest?.id ?? null,
-        frame,
+        guestName: author.kind === "guest" ? author.name : null,
+        frame: place.frame,
         body: toRichText(input.body),
         plainText: input.body,
-        audience,
+        audience: inherited ?? place.audience,
       })
       .returning();
 
-    return { comment: comment!, guestName: guest?.name ?? null };
+    if (subject.kind === "version" && !(input as VersionComment).silent) await announce(tx, comment!, author);
+    return { comment: comment! };
   });
+}
+
+/** Tells the outbox. A guest's comment and one on a task notify nobody yet, so they have no event. */
+async function announce(tx: ScopedRepository, comment: typeof comments.$inferSelect, author: CommentAuthor): Promise<void> {
+  if (author.kind === "guest" || comment.versionId === null) return;
+  const [video] = await tx
+    .select({ id: deliverables.id, projectId: deliverables.projectId })
+    .from(versions)
+    .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
+    .where(eq(versions.id, comment.versionId))
+    .limit(1);
+  await appendEvent(tx, {
+    type: "comment.created",
+    aggregate: { id: comment.id, seq: 0 },
+    actor: { kind: author.kind === "client" ? "client" : "member", id: author.userId },
+    payload: {
+      commentId: comment.id,
+      versionId: comment.versionId,
+      deliverableId: video!.id,
+      projectId: video!.projectId,
+      audience: comment.audience,
+      parentId: comment.parentId,
+    },
+  });
+}
+
+/**
+ * Notes, before a client or guest is shown them, that these versions were opened
+ * outside. Not a change of a version: `row_version` stays. Locks the deliverables
+ * first, as every command on a version does (MASTER §5).
+ */
+export async function noteVersionsOpened(repo: ScopedRepository, versionIds: readonly string[]): Promise<void> {
+  if (versionIds.length === 0) return;
+  const due = and(inArray(versions.id, [...versionIds]), eq(versions.isClientVisible, true), versionOpeningDue());
+  const stale = await repo.select({ id: versions.id, deliverableId: versions.deliverableId }).from(versions).where(due);
+  if (stale.length === 0) return;
+  await repo.transaction(async (tx) => {
+    const above = stale.map((row) => row.deliverableId);
+    await tx.select({ id: deliverables.id }).from(deliverables).where(inArray(deliverables.id, above)).orderBy(deliverables.id).for("key share");
+    const locked = await tx.select({ id: versions.id }).from(versions).where(due).orderBy(versions.id).for("no key update");
+    if (locked.length === 0) return;
+    await tx.update(versions).set({ externalOpenedAt: versionOpenedNow() }).where(inArray(versions.id, locked.map((row) => row.id)));
+  });
+}
+
+const commentNotFound = () => new ApiHttpError(404, "COMMENT_NOT_FOUND", "Comment not found.");
+
+/**
+ * Moves a note between the team and the client (Q7). To the client: the note and
+ * the replies named with it; a reply alone only under a note the client reads.
+ * Back: the note with every reply, unless someone outside wrote one of them or has
+ * opened the version since. Setting what is set changes nothing.
+ *
+ * Locks (MASTER §5): version FOR SHARE, which an opening waits for → the first note
+ * of the thread → its replies.
+ */
+export async function changeCommentAudience(
+  repo: ScopedRepository,
+  input: { commentId: string; audience: CommentAudience; replyIds: readonly string[]; audit: AuditSource },
+): Promise<void> {
+  const { commentId, audience, audit } = input;
+  await repo.transaction(async (tx) => {
+    const [found] = await tx.select({ versionId: comments.versionId, parentId: comments.parentId }).from(comments).where(eq(comments.id, commentId)).limit(1);
+    if (!found || found.versionId === null) throw commentNotFound();
+    const { versionId } = found;
+    await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, versionId)).for("share");
+    const lock = (where: ReturnType<typeof eq>) => tx.select().from(comments).where(where).orderBy(comments.id).for("update");
+    const [first] = await lock(eq(comments.id, found.parentId ?? commentId));
+    const replies = await lock(found.parentId === null ? eq(comments.parentId, commentId) : eq(comments.id, commentId));
+    const note = found.parentId === null ? first : replies[0];
+    if (!first || !note || note.deletedAt !== null) throw commentNotFound();
+
+    const named = new Set(input.replyIds);
+    const chosen = replies.filter((row) => named.has(row.id) && row.deletedAt === null);
+    if (chosen.length !== named.size) throw commentNotFound();
+    if (audience === "client" && note !== first && first.audience !== "client") {
+      throw new ApiHttpError(409, "THREAD_INTERNAL", "Share the first note of this thread before its reply.");
+    }
+    const going = note !== first ? [note] : [note, ...(audience === "client" ? chosen : replies)];
+    const changed = going.filter((row) => row.audience !== audience);
+    if (changed.length === 0) return;
+    const ids = changed.map((row) => row.id);
+    if (audience === "internal" && (await seenOutside(tx, versionId, ids))) {
+      throw new ApiHttpError(409, "COMMENT_SEEN", "A client or guest has opened this version since the note was written.");
+    }
+
+    await tx.update(comments).set({ audience, updatedAt: new Date() }).where(inArray(comments.id, ids));
+    await tx.insert(auditLogs).values({
+      id: generateId(),
+      workspaceId: tx.workspaceId,
+      actorUserId: audit.actorUserId,
+      ipAddress: audit.ipAddress ?? null,
+      userAgent: audit.userAgent ?? null,
+      action: "comment.audience_changed",
+      targetType: "comment",
+      targetId: commentId,
+      metadata: { versionId, to: audience, commentIds: ids },
+    });
+  });
+}
+
+/** Whether someone outside wrote one of these, or opened the version after one was written. */
+async function seenOutside(tx: ScopedRepository, versionId: string, commentIds: readonly string[]): Promise<boolean> {
+  const [seen] = await tx
+    .select({ id: comments.id })
+    .from(comments)
+    .innerJoin(versions, eq(versions.id, comments.versionId))
+    .leftJoin(workspaceMembers, eq(workspaceMembers.userId, comments.authorUserId))
+    .where(
+      and(
+        eq(comments.versionId, versionId),
+        inArray(comments.id, [...commentIds]),
+        or(
+          isNotNull(comments.guestIdentityId),
+          eq(workspaceMembers.role, "client_reviewer"),
+          versionOpenedSinceComment(),
+        ),
+      ),
+    )
+    .limit(1);
+  return seen !== undefined;
 }
 
 /**
@@ -137,7 +290,7 @@ export async function setCommentResolved(
           isNull(comments.deletedAt),
         ),
       )
-      .returning({ versionId: comments.versionId });
+      .returning({ versionId: comments.versionId, taskId: comments.taskId });
     if (!changed) return;
     await tx.insert(auditLogs).values({
       id: generateId(),
@@ -148,7 +301,7 @@ export async function setCommentResolved(
       action: resolved ? "comment.resolved" : "comment.reopened",
       targetType: "comment",
       targetId: commentId,
-      metadata: { versionId: changed.versionId },
+      metadata: changed.versionId !== null ? { versionId: changed.versionId } : { taskId: changed.taskId },
     });
   });
 }

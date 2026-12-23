@@ -1,5 +1,6 @@
 import type { AppAuth } from "@repo/auth";
 import { actorUserId, toPerm } from "@repo/authz";
+import type { ShareTokens } from "@repo/commands";
 import {
   and,
   auditLogs,
@@ -12,11 +13,12 @@ import {
   type Database,
   createRepository,
 } from "@repo/db";
-import { findNotificationPreferencesByToken } from "@repo/db/lookups";
+import { findEmailDeliveryById, findNotificationPreferencesByToken } from "@repo/db/lookups";
 import { updateNotificationPreferencesSchema } from "@repo/shared";
 import type { FastifyRequest } from "fastify";
-import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import type { FastifyPluginAsyncZod, ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { stopGuestEmails } from "../commands/guests.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
@@ -25,6 +27,7 @@ export interface NotificationRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
+  shareTokens: ShareTokens;
 }
 
 /** The wire shape keeps `isRead`; storage has only `read_at`. */
@@ -32,8 +35,14 @@ const toNotificationWire = <Row extends { readAt: Date | null }>(row: Row) => ({
   ...row,
   // A8b Inbox rows carry the outbox event id as a bigint, which JSON cannot hold.
   sourceEventId: undefined,
+  // This route's answer is frozen; `GET /inbox` is the one that groups.
+  groupedIntoId: undefined,
   isRead: row.readAt !== null,
 });
+
+/** No script, no address and no name: whoever holds the mail may forward it. */
+const stopEmailsPage = (body: string) =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Emails from Codec Studio</title></head><body><main><h1>Emails from Codec Studio</h1>${body}</main></body></html>`;
 
 export function createNotificationRoutes(
   deps: NotificationRoutesDeps,
@@ -53,6 +62,24 @@ export function createNotificationRoutes(
       _perm: toPerm(authz.allowedActions(policy, ref)),
     };
   };
+
+  /** A guest's mails about one link, or every kind of mail to a member; false for a token nobody was given. */
+  async function unsubscribe(token: string): Promise<boolean> {
+    const deliveryId = deps.shareTokens.readStopEmailsToken(token);
+    if (deliveryId !== null) {
+      const mail = await findEmailDeliveryById(deps.db, deliveryId);
+      return mail !== null && stopGuestEmails(repository.systemScope(mail.workspaceId, "stop guest mails"), deliveryId);
+    }
+    const found = await findNotificationPreferencesByToken(deps.db, token);
+    if (!found) return false;
+    const updated = await repository
+      .systemScope(found.workspaceId, "unsubscribe by token")
+      .update(notificationPreferences)
+      .set({ emailApprovals: false, emailMentions: false, emailDailyDigest: false, updatedAt: new Date() })
+      .where(eq(notificationPreferences.unsubscribeToken, token))
+      .returning({ id: notificationPreferences.id });
+    return updated.length > 0;
+  }
 
   return async (app) => {
     app.get("/api/v1/workspace/notifications", async (request) => {
@@ -203,46 +230,28 @@ export function createNotificationRoutes(
       },
     );
 
-    // RFC 8058 1-click email unsubscribe
-    app.post(
-      "/api/v1/notifications/unsubscribe/:token",
-      {
-        // A public lookup by secret id or token (A9): 30 per minute per IP.
-        config: { rateLimit: { max: 30, timeWindow: 60_000 } },
-        schema: {
-          params: z.object({ token: z.string().min(1) }),
-        },
-      },
-      async (request) => {
-        const found = await findNotificationPreferencesByToken(
-          deps.db,
-          request.params.token,
-        );
-        const [updated] = found
-          ? await repository
-              .systemScope(found.workspaceId, "unsubscribe by token")
-              .update(notificationPreferences)
-              .set({
-                emailApprovals: false,
-                emailMentions: false,
-                emailDailyDigest: false,
-                updatedAt: new Date(),
-              })
-              .where(eq(notificationPreferences.unsubscribeToken, request.params.token))
-              .returning()
-          : [];
+    // Mail programs post a form here (RFC 8058), so these two routes read one, and no other does.
+    await app.register(async (open) => {
+      const forms = ["application/x-www-form-urlencoded", "multipart/form-data"];
+      open.addContentTypeParser(forms, { parseAs: "string" }, (_request, _body, done) => done(null, {}));
+      const schema = { params: z.object({ token: z.string().min(1) }) };
+      // A public lookup by secret id or token (A9): 30 per minute per IP.
+      const config = { rateLimit: { max: 30, timeWindow: 60_000 } };
+      const typed = open.withTypeProvider<ZodTypeProvider>();
 
-        if (!updated) {
-          throw new ApiHttpError(
-            404,
-            "INVALID_UNSUBSCRIBE_TOKEN",
-            "Unsubscribe token not found.",
-          );
+      // Opening the link changes nothing: mail scanners open every link they see.
+      typed.get("/api/v1/notifications/unsubscribe/:token", { config, schema }, async (_request, reply) =>
+        reply.type("text/html; charset=utf-8").send(stopEmailsPage('<form method="post"><button>Stop these emails</button></form>')),
+      );
+
+      typed.post("/api/v1/notifications/unsubscribe/:token", { config, schema }, async (request, reply) => {
+        if (!(await unsubscribe(request.params.token))) {
+          throw new ApiHttpError(404, "INVALID_UNSUBSCRIBE_TOKEN", "Unsubscribe token not found.");
         }
-
-        return { unsubscribed: true };
-      },
-    );
+        if (!request.headers.accept?.includes("text/html")) return { unsubscribed: true };
+        return reply.type("text/html; charset=utf-8").send(stopEmailsPage("<p>Done. You will not get more emails like the one you came from.</p>"));
+      });
+    });
 
     app.get("/api/v1/workspace/activity", async (request) => {
       const authz = await requireRequestAuthz(deps, request);

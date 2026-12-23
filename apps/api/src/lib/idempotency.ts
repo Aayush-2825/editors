@@ -27,7 +27,13 @@ function canonical(value: unknown): string {
   return JSON.stringify(value ?? null);
 }
 
-/** Answers `status` (201) with what `command` stored, running it at most once per key. */
+/**
+ * Answers `status` (201) with what `command` stored, running it at most once per
+ * key. `present` turns the stored body into the answer, the first time and on every
+ * replay: for a body that holds something which must not be stored. `compared` is
+ * the request body as two requests are compared; its hash is stored, and is fast to
+ * guess from, so a short secret in it has to be replaced.
+ */
 export async function idempotently(
   repo: ScopedRepository,
   request: FastifyRequest,
@@ -35,6 +41,8 @@ export async function idempotently(
   actorId: string,
   command: (complete: Complete) => Promise<object>,
   status = 201,
+  present: (stored: object) => object | Promise<object> = (stored) => stored,
+  compared: unknown = request.body,
 ) {
   const parsed = keySchema.safeParse(request.headers["idempotency-key"]);
   if (!parsed.success) {
@@ -42,7 +50,7 @@ export async function idempotently(
   }
   const key = parsed.data;
   const requestHash = createHash("sha256")
-    .update(canonical([request.method, request.routeOptions.url, request.params, request.body]))
+    .update(canonical([request.method, request.routeOptions.url, request.params, compared]))
     .digest("hex");
   const mine = and(eq(idempotencyKeys.actorId, actorId), eq(idempotencyKeys.key, key));
 
@@ -71,23 +79,24 @@ export async function idempotently(
       throw new ApiHttpError(422, "IDEMPOTENCY_KEY_REUSED", "This key was used for a different request.");
     }
     if (existing?.status === "completed") {
-      return reply.status(existing.responseStatus!).send(existing.responseBody);
+      return reply.status(existing.responseStatus!).send(await present(existing.responseBody as object));
     }
     throw new ApiHttpError(409, "IDEMPOTENCY_IN_PROGRESS", "This request is already being processed.", {
       "Retry-After": "2",
     });
   }
 
+  let body: object;
   try {
-    const body = await command(async (tx, response) => {
+    body = await command(async (tx, response) => {
       await tx
         .update(idempotencyKeys)
         .set({ status: "completed", responseStatus: status, responseBody: response })
         .where(mine);
     });
-    return reply.status(status).send(body);
   } catch (error) {
     await repo.delete(idempotencyKeys).where(and(mine, eq(idempotencyKeys.status, "in_progress")));
     throw error;
   }
+  return reply.status(status).send(await present(body));
 }

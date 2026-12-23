@@ -3,10 +3,10 @@
  * with a fresh timestamp, and a refused one changes nothing.
  */
 import { signBillingWebhook } from "@repo/billing";
-import { and, auditLogs, billingWebhookEvents, eq, sql, workspaceInvoices, workspaces } from "@repo/db/testing";
+import { and, auditLogs, billingWebhookEvents, eq, notifications, sql, workspaceInvoices, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { app, handle, signedWebhook, startHarnessWith, stopHarness, WEBHOOK_SECRET } from "../test/fixtures.js";
-import type { NotificationInput } from "./services/notifications.js";
+import { eventRows, runInbox } from "../test/consume.js";
+import { app, handle, signedWebhook, startHarness, stopHarness, WEBHOOK_SECRET } from "../test/fixtures.js";
 
 const INVOICE = "webhook-invoice";
 let n = 0;
@@ -39,16 +39,8 @@ function expectRefused(response: { statusCode: number; json: () => unknown }) {
   expect(response.json()).toEqual({ code: "INVALID_SIGNATURE", message: "Webhook signature invalid." });
 }
 
-/** Every notification the server tried to deliver, in order. */
-const notified: NotificationInput[] = [];
-
 beforeAll(async () => {
-  await startHarnessWith(undefined, undefined, undefined, {
-    notificationService: {
-      notify: async (input) => void notified.push(input),
-      notifyMany: async (inputs) => void notified.push(...inputs),
-    },
-  });
+  await startHarness();
   await handle.db.insert(workspaceInvoices).values({
     id: INVOICE,
     workspaceId: "a",
@@ -204,8 +196,39 @@ describe("each event is applied once", () => {
   });
 });
 
-describe("notification dedupe keys", () => {
-  it("name the provider: the same event id from two providers is two notifications", async () => {
+describe("what the owners are told", () => {
+  const invoice = (id: string, over: Partial<typeof workspaceInvoices.$inferInsert> = {}) =>
+    handle.db.insert(workspaceInvoices).values({ id, workspaceId: "a", amountCents: 9900, currency: "usd", status: "open", dueAt: new Date(Date.now() + 86_400_000), ...over });
+  const told = async (invoiceId: string) => {
+    await handle.db.delete(notifications).where(eq(notifications.workspaceId, "a"));
+    await runInbox(handle, [invoiceId]);
+    const rows = await handle.db.select().from(notifications).where(eq(notifications.workspaceId, "a"));
+    return rows.map(({ type, title, body, linkUrl }) => ({ type, title, body, linkUrl })).sort((a, b) => (a.type < b.type ? -1 : 1));
+  };
+
+  it("a payment, and the storage it bought, once however often it is delivered", async () => {
+    await invoice("told-paid", { storageGb: 50 });
+    const event = { ...paid(), invoiceId: "told-paid" };
+    for (let i = 0; i < 2; i++) expect((await signedWebhook("manual", event)).statusCode).toBe(200);
+    await signedWebhook("stripe", { ...event, eventId: `${event.eventId}-again` });
+    expect(await told("told-paid")).toEqual([
+      { type: "billing", title: "Payment confirmed", body: "The invoice was paid and recorded on your workspace account.", linkUrl: "/billing" },
+      { type: "storage_alert", title: "Storage capacity added", body: "50 GB was added to the workspace storage entitlement.", linkUrl: "/billing" },
+    ]);
+  });
+
+  it("nothing of a payment that does not match, and nothing of a failure paid since", async () => {
+    await invoice("told-wrong");
+    await signedWebhook("manual", { ...paid(), invoiceId: "told-wrong", amountCents: 1 });
+    expect(await eventRows(handle, ["told-wrong"])).toEqual([]);
+    const failure = { eventId: `evt-failure-${++n}`, eventType: "invoice.payment_failed", workspaceId: "a", invoiceId: "told-wrong" };
+    await signedWebhook("manual", failure);
+    await handle.db.update(workspaceInvoices).set({ status: "paid" }).where(eq(workspaceInvoices.id, "told-wrong"));
+    expect(await told("told-wrong")).toEqual([]);
+    await handle.db.update(workspaces).set({ status: "active", lockSource: null }).where(eq(workspaces.id, "a"));
+  });
+
+  it("the provider's name does not matter: the same event id from two providers is two notifications", async () => {
     const eventId = `evt-shared-${++n}`;
     const open = async (id: string) =>
       handle.db.insert(workspaceInvoices).values({
@@ -219,11 +242,9 @@ describe("notification dedupe keys", () => {
     await open(`${eventId}-m`);
     await open(`${eventId}-s`);
     const failed = (invoiceId: string) => ({ eventId, eventType: "invoice.payment_failed", workspaceId: "a", invoiceId });
-    notified.length = 0;
     expect((await signedWebhook("manual", failed(`${eventId}-m`))).json()).toMatchObject({ deduplicated: false, applied: true });
     expect((await signedWebhook("stripe", failed(`${eventId}-s`))).json()).toMatchObject({ deduplicated: false, applied: true });
-    const keys = [...new Set(notified.map((input) => input.dedupeKey))].sort();
-    expect(keys).toEqual([`billing-failed:manual:${eventId}`, `billing-failed:stripe:${eventId}`]);
+    for (const id of [`${eventId}-m`, `${eventId}-s`]) expect(await told(id)).toMatchObject([{ type: "payment_overdue", title: "Payment failed", linkUrl: "/billing" }]);
   });
 });
 

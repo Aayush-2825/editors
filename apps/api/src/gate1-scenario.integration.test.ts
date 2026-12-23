@@ -32,7 +32,8 @@ import {
 import { createFakeStorage } from "@repo/storage/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runInbox } from "../test/consume.js";
-import { analyzeTestDatabase, app, handle, inviteUser, PASSWORD, startHarnessWith, stopHarness } from "../test/fixtures.js";
+import { analyzeTestDatabase, app, guestCodes, handle, inviteUser, PASSWORD, startHarnessWith, stopHarness } from "../test/fixtures.js";
+import { Browser, makeLink } from "../test/guest-browser.js";
 
 const fake = createFakeStorage();
 const ORIGIN = { origin: "http://localhost:3000", "x-workspace-slug": "studio-a" };
@@ -142,7 +143,7 @@ beforeAll(async () => {
   ids.owner = (await one(db.select().from(users).where(eq(users.email, "maya@starship.test")))).id;
   memberIds.owner = "member-a";
 
-  const categories = ["in_progress", "in_review", "changes_requested", "approved"] as const;
+  const categories = ["in_progress", "in_review", "changes_requested", "approved", "delivered"] as const;
   await db.insert(workflowStatuses).values(
     categories.map((systemCategory, position) => ({
       id: `status-gate-${systemCategory}`,
@@ -187,7 +188,10 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
     const mine = await as("editor", "GET", `/tasks?assigneeId=${ids.editor}`);
     expect(mine.statusCode, mine.body).toBe(200);
     expect(json(mine).tasks.map((t: { id: string }) => t.id)).toContain(s.taskId);
+    await runInbox(handle, [s.taskId]);
     expect((await inbox("editor")).map((n) => n.type)).toContain("task_assigned");
+    const assigned = await as("editor", "GET", "/inbox?tab=assigned");
+    expect(json(assigned).items).toMatchObject([{ type: "task_assigned", title: expect.stringContaining("Hero film 60s"), available: true, isRead: false }]);
   });
 
   it("§12.1 step 2: Editor uploads hero_v1.mov as a new deliverable; v1 is processing, then ready; no reviewer is notified", async () => {
@@ -293,19 +297,14 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
     expect(await requestRow(s.internalRequest2)).toMatchObject({ status: "approved", isFinal: false });
   });
 
-  // The scenario is right and the Inbox is wrong (decided on PR #47). Today the consumers leave out
-  // the person who acted (deliveries.ts: "minus the actor"), and an assigned PM replaces the owners
-  // as recipients, so when the PM both approves and manages the project, no one is told. B6 makes
-  // action-required kinds keep the actor and adds the PM to the owners. `it.fails` turns red when
-  // that lands; switch it to `it` then.
-  it.fails("§12.1 step 7 (Inbox, B6): the PM who approved the internal request has 'Send to client' in their Inbox", async () => {
+  it("§12.1 step 7 (Inbox, B6): the PM who approved the internal request has 'Send to client' in their Inbox", async () => {
     await runInbox(handle, aggregates());
     expect((await inbox("pm")).map((n) => n.type)).toContain("send_to_client_ready");
   });
 
   it("§12.1 step 8: PM sends v2 to Sofia (portal) and to the Guest email (link); both see only v2", async () => {
     // Today "Send to client" is three PM calls (B6 makes it one command): make v2 visible, open the client request, share the link.
-    const visible = await as("pm", "PATCH", `/videos/versions/${s.v2}/visibility`, { isClientVisible: true });
+    const visible = await as("pm", "PATCH", `/videos/versions/${s.v2}/visibility`, { isClientVisible: true, expectedRowVersion: (await versionRow(s.v2)).rowVersion });
     expect(visible.statusCode, visible.body).toBe(200);
     const link = await as("pm", "POST", "/share-links", { scope: "video", assetId: s.deliverableId, mode: "review", canApprove: true, canComment: true }, null);
     expect(link.statusCode, link.body).toBe(201);
@@ -359,7 +358,34 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
     expect((await requestRow(s.clientRequest)).status).toBe("open");
   });
 
-  it.todo("§12.1 step 9 (guest-OTP variant, B6): the Guest verifies by OTP, then approves → request approved. Waits for B6 (guest OTP, session-bound verification)");
+  it("§12.1 step 9 (guest-OTP variant, B6): the Guest enters the code sent to them, then approves → request approved", async () => {
+    // Another cut of its own: Sofia decides the scenario's one below.
+    const [deliverableId, versionId] = [randomUUID(), randomUUID()];
+    await handle.db.insert(deliverables).values({ id: deliverableId, workspaceId: "a", projectId: s.projectId, name: "Teaser" });
+    await handle.db.insert(versions).values({
+      id: versionId, workspaceId: "a", deliverableId, versionNumber: 1, originalKey: "a/teaser.mp4", uploadedBy: ids.editor,
+      processingStatus: "ready", isClientVisible: true, reviewStatus: "internal_approved",
+    });
+    await handle.db.update(deliverables).set({ currentVersionId: versionId }).where(eq(deliverables.id, deliverableId));
+    const email = "gate-guest@client.test";
+    const requested = await as("pm", "POST", `/videos/versions/${versionId}/review-requests`, {
+      stage: "client", isFinal: true, reviewers: [{ guestEmail: email }], expectedRowVersion: 0,
+    });
+    expect(requested.statusCode, requested.body).toBe(201);
+    const requestId: string = json(requested).reviewRequest.id;
+    const link = await makeLink({ deliverableId, canApprove: true });
+    const guest = new Browser();
+    expect((await guest.enter(link.token, { name: "Gina", email })).statusCode).toBe(200);
+
+    const share = `/api/v1/share/${link.token}`;
+    expect((await guest.send("POST", `${share}/verification`, {})).statusCode).toBe(202);
+    const { code } = guestCodes.find((mail) => mail.to === email)!;
+    expect((await guest.send("POST", `${share}/verification/confirm`, { code })).statusCode).toBe(200);
+    const approved = await guest.send("POST", `${share}/review-requests/${requestId}/decisions`, { decision: "approve" }, { "idempotency-key": randomUUID() });
+    expect(approved.statusCode, approved.body).toBe(201);
+    expect(await requestRow(requestId)).toMatchObject({ status: "approved", isFinal: true });
+    expect((await versionRow(versionId)).reviewStatus).toBe("approved");
+  });
 
   it("§12.1 steps 9 to 11 (Client variant): Sofia approves over HTTP → request approved, task approved, exactly one earning", async () => {
     const approved = await as("sofia", "POST", `/review-requests/${s.clientRequest}/decisions`, { decision: "approve" });
@@ -374,7 +400,30 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
     expect(paid[0]).toMatchObject({ editorUserId: ids.editor, amountCents: PAY_CENTS, reviewRequestId: s.clientRequest });
   });
 
-  it.todo("§12.1 step 10 (deliver and audited download, B6): PM delivers → Client notified; download authorized and audited as asset.download_authorized. Waits for B6 (F8 Deliver)");
+  it("§12.1 step 10: PM delivers → Client notified; download authorized and audited as asset.download_authorized", async () => {
+    const { rowVersion } = await one(handle.db.select().from(deliverables).where(eq(deliverables.id, s.deliverableId)));
+    const delivered = await as("pm", "POST", `/deliverables/${s.deliverableId}/deliver`, { expectedRowVersion: rowVersion });
+    expect(delivered.statusCode, delivered.body).toBe(200);
+    expect(json(delivered).asset.deliveredAt).toEqual(expect.any(String));
+    expect(await taskCategory()).toBe("delivered");
+    await runInbox(handle, [...aggregates(), s.deliverableId]);
+    expect((await inbox("sofia")).map((n) => n.type)).toContain("delivered");
+
+    // The original is Sofia's once the PM turns its download on.
+    const download = () => as("sofia", "GET", `/videos/versions/${s.v2}/download`);
+    const audited = () =>
+      handle.db.select().from(auditLogs).where(and(eq(auditLogs.action, "asset.download_authorized"), eq(auditLogs.targetId, s.v2)));
+    expect((await download()).statusCode).toBe(403);
+    expect(await audited()).toEqual([]);
+    const enabled = await as("pm", "PATCH", `/videos/versions/${s.v2}/download-access`, {
+      clientDownloadEnabled: true,
+      expectedRowVersion: (await versionRow(s.v2)).rowVersion,
+    });
+    expect(enabled.statusCode, enabled.body).toBe(200);
+    const authorized = await download();
+    expect(authorized.statusCode, authorized.body).toBe(200);
+    expect(await audited()).toMatchObject([{ actorUserId: ids.sofia, targetType: "version", metadata: { deliverableId: s.deliverableId } }]);
+  });
 
   it("§12.1 step 11: a retry of Sofia's decision replays, and a second tab gets REQUEST_CLOSED; no second earning appears", async () => {
     // Step 9's call is the "first tab". A retry sends its key again; a second tab has its own key.

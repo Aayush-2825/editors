@@ -148,8 +148,8 @@ describe("who and where the flag is allowed", () => {
 
 describe("hiding a version that is in a review", () => {
   const COPY = "This version is in a client review. Cancel or finish the request before hiding it.";
-  const hide = (versionId: string, who: Who = "owner") =>
-    as(who, "PATCH", `/videos/versions/${versionId}/visibility`, { isClientVisible: false });
+  const hide = async (versionId: string, who: Who = "owner") =>
+    as(who, "PATCH", `/videos/versions/${versionId}/visibility`, { isClientVisible: false, expectedRowVersion: (await versionRow(versionId)).rowVersion });
 
   it("is refused with 409 REVIEW_OPEN while a client-stage request is open, and changes nothing", async () => {
     const w = await approved(true);
@@ -205,9 +205,10 @@ describe("hiding a version that is in a review", () => {
   it("does not stop showing the version or the download switch", async () => {
     const w = await approved(true);
     expect((await ask(w)).statusCode).toBe(201);
-    const shown = await as("owner", "PATCH", `/videos/versions/${w.versionId}/visibility`, { isClientVisible: true });
+    const { rowVersion } = await versionRow(w.versionId);
+    const shown = await as("owner", "PATCH", `/videos/versions/${w.versionId}/visibility`, { isClientVisible: true, expectedRowVersion: rowVersion });
     expect(shown.statusCode, shown.body).toBe(200);
-    const download = await as("owner", "PATCH", `/videos/versions/${w.versionId}/download-access`, { clientDownloadEnabled: true });
+    const download = await as("owner", "PATCH", `/videos/versions/${w.versionId}/download-access`, { clientDownloadEnabled: true, expectedRowVersion: rowVersion });
     expect(download.statusCode, download.body).toBe(200);
   });
 });

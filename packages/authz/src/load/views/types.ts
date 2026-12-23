@@ -111,7 +111,8 @@ export interface StaffVersionView {
 
 export interface StaffCommentView {
   id: string;
-  versionId: string;
+  /** Null for a comment on a task. */
+  versionId: string | null;
   parentId: string | null;
   audience: CommentAudience;
   frame: number | null;

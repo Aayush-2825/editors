@@ -1,4 +1,5 @@
 import type { SetupFeeStatus } from "@repo/billing";
+import { loadShareTokens } from "@repo/commands";
 import { createDb } from "@repo/db";
 import { createStorageClient, type SignedUrlOptions } from "@repo/storage";
 import { Redis } from "ioredis";
@@ -52,14 +53,15 @@ void mailTransport
     );
   });
 
+const dbHandle = createDb(env.databaseUrl);
+
 const emailWorker = createEmailWorker({
   connection: redis,
+  db: dbHandle.db,
   transport: mailTransport,
   fromAddress: env.emailFrom,
   concurrency: env.emailConcurrency,
 });
-
-const dbHandle = createDb(env.databaseUrl);
 
 const digestWorker = createDigestWorker({
   connection: redis,
@@ -171,6 +173,7 @@ const consumerWorkers = createConsumerWorkers({
     fromAddress: env.emailFrom,
     appUrl: env.appUrl,
     rootDomain: env.rootDomain,
+    shareTokens: loadShareTokens(),
   }),
 });
 for (const worker of consumerWorkers) {

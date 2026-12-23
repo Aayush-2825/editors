@@ -41,14 +41,17 @@ const PUBLIC = [
   ...each("/api/auth/*", ...AUTH_METHODS),
   "GET /api/v1/auth/handoff/consume",
   "POST /api/v1/public/access-requests",
+  "GET /api/v1/notifications/unsubscribe/:token",
   "POST /api/v1/notifications/unsubscribe/:token",
   "GET /api/v1/invitations/:invitationId",
   `GET ${SHARE}`,
   `POST ${SHARE}/guest`,
+  `POST ${SHARE}/verification`,
+  `POST ${SHARE}/verification/confirm`,
   `GET ${SHARE}/hls/:versionId/master.m3u8`,
   `GET ${SHARE}/hls/:versionId/:variantName`,
   `POST ${SHARE}/versions/:versionId/comments`,
-  // A guest decision: refused by `authorize` until the session OTP ships (B6).
+  // A guest decision needs the code entered in this session (D10).
   `POST ${SHARE}/review-requests/:requestId/decisions`,
   `GET ${SHARE}/versions/:versionId/download`,
   "POST /api/v1/webhooks/billing/:provider",
@@ -100,17 +103,22 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   },
   [`POST ${WORKSPACE}/comments/:commentId/resolve`]: { url: "/comments/comment-a-client/resolve", payload: {} },
   [`POST ${WORKSPACE}/comments/:commentId/reopen`]: { url: "/comments/comment-a-client/reopen", payload: {} },
+  [`PATCH ${WORKSPACE}/comments/:commentId/audience`]: { url: "/comments/comment-a-client/audience", payload: { audience: "internal" } },
   [`PATCH ${VERSION}/visibility`]: {
     url: "/videos/versions/version-a/visibility",
-    payload: { isClientVisible: false },
+    payload: { isClientVisible: false, expectedRowVersion: 0 },
   },
   [`PATCH ${VERSION}/download-access`]: {
     url: "/videos/versions/version-a/download-access",
-    payload: { clientDownloadEnabled: true },
+    payload: { clientDownloadEnabled: true, expectedRowVersion: 0 },
   },
   [`POST ${VERSION}/review-requests`]: {
     url: "/videos/versions/version-a/review-requests",
     payload: { stage: "internal", reviewers: [{ userId: "user-a" }], expectedRowVersion: 0 },
+  },
+  [`POST ${VERSION}/send-to-client`]: {
+    url: "/videos/versions/version-a/send-to-client",
+    payload: { expectedRowVersion: 0, guestEmails: ["guest@client.test"] },
   },
   [`POST ${WORKSPACE}/review-requests/:requestId/decisions`]: {
     url: "/review-requests/request-a/decisions",
@@ -127,6 +135,9 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`GET ${WORKSPACE}/review-queue`]: { url: "/review-queue?view=needs_review" },
   [`GET ${WORKSPACE}/share-links`]: { url: "/share-links" },
   [`POST ${WORKSPACE}/share-links`]: { url: "/share-links", payload: { scope: "video", assetId: "asset-a" } },
+  [`GET ${WORKSPACE}/share-links/:shareLinkId`]: { url: "/share-links/link-a" },
+  [`GET ${WORKSPACE}/share-links/:shareLinkId/url`]: { url: "/share-links/link-a/url" },
+  [`PATCH ${WORKSPACE}/share-links/:shareLinkId`]: { url: "/share-links/link-a", payload: { expectedRowVersion: 0, label: "x" } },
   [`DELETE ${WORKSPACE}/share-links/:shareLinkId`]: {
     url: "/share-links/link-a",
     payload: { expectedRowVersion: 0 },
@@ -155,6 +166,10 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`POST ${WORKSPACE}/uploads/:id/abort`]: { url: `/uploads/${UPLOAD_A}/abort` },
   [`PATCH ${WORKSPACE}/videos/assets/:assetId`]: { url: "/videos/assets/asset-a", payload: { title: "Taken" } },
   [`DELETE ${WORKSPACE}/videos/assets/:assetId`]: { url: "/videos/assets/asset-a" },
+  [`POST ${WORKSPACE}/deliverables/:deliverableId/deliver`]: {
+    url: "/deliverables/asset-a/deliver",
+    payload: { expectedRowVersion: 0 },
+  },
   [`PUT ${WORKSPACE}/deliverables/:deliverableId/payable-editor`]: {
     url: "/deliverables/asset-a/payable-editor",
     payload: { userId: null, expectedRowVersion: 0 },
@@ -185,6 +200,8 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     payload: { memberId: "member-a", granted: true },
   },
   [`POST ${WORKSPACE}/tasks`]: { url: "/tasks", payload: { projectId: "project-a", title: "New" } },
+  [`GET ${WORKSPACE}/tasks/:taskId/comments`]: { url: "/tasks/task-a/comments" },
+  [`POST ${WORKSPACE}/tasks/:taskId/comments`]: { url: "/tasks/task-a/comments", payload: { body: "Note" } },
   [`PATCH ${WORKSPACE}/tasks/:taskId`]: { url: "/tasks/task-a", payload: { title: "Taken", expectedRowVersion: 0 } },
   [`POST ${WORKSPACE}/invitations`]: {
     url: "/invitations",
@@ -317,6 +334,10 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     payload: { status: "approved", expectedRowVersion: 0 },
   },
   // Notifications, search and the studio.
+  [`GET ${WORKSPACE}/inbox`]: { url: "/inbox?tab=updates" },
+  [`GET ${WORKSPACE}/inbox/count`]: { url: "/inbox/count" },
+  [`POST ${WORKSPACE}/inbox/:notificationId/read`]: { url: "/inbox/notification-a/read", payload: { read: true } },
+  [`POST ${WORKSPACE}/inbox/:notificationId/archive`]: { url: "/inbox/notification-a/archive" },
   [`GET ${WORKSPACE}/notifications`]: { url: "/notifications" },
   [`POST ${WORKSPACE}/notifications/:notificationId/read`]: { url: "/notifications/notification-a/read" },
   [`POST ${WORKSPACE}/notifications/read-all`]: { url: "/notifications/read-all" },

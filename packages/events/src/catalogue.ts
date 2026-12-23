@@ -8,7 +8,7 @@
  * A payload is checked when the command appends it and again when the relay
  * claims it; a stored payload that no longer parses is a poison event.
  */
-import { STORAGE_QUOTA_LEVELS } from "@repo/shared";
+import { COMMENT_AUDIENCES, STORAGE_QUOTA_LEVELS } from "@repo/shared";
 import { z } from "zod";
 
 const id = z.string().min(1);
@@ -95,6 +95,18 @@ export const EVENT_CATALOGUE = {
     aggregateType: "review_request",
     payload: z.strictObject({ ...reviewRef, cause: z.string().min(1) }),
   },
+  /** A version was sent to the client (B6-PLAN §5.1). Client seats also have their `review.requested`. */
+  "delivery.sent_to_client": {
+    aggregateType: "review_request",
+    payload: z.strictObject({
+      requestId: id,
+      versionId: id,
+      deliverableId: id,
+      projectId: id,
+      shareLinkId: nullableId,
+      guestSeatIds: z.array(id),
+    }),
+  },
   "version.upload_completed": {
     aggregateType: "version",
     payload: z.strictObject({
@@ -158,6 +170,11 @@ export const EVENT_CATALOGUE = {
     aggregateType: "share_link",
     payload: z.strictObject({ shareLinkId: id, projectId: nullableId }),
   },
+  /** The final files were handed over (F8). */
+  "deliverable.delivered": {
+    aggregateType: "deliverable",
+    payload: z.strictObject({ deliverableId: id, projectId: id }),
+  },
   "deliverable.payable_editor_changed": {
     aggregateType: "deliverable",
     payload: z.strictObject({
@@ -189,6 +206,51 @@ export const EVENT_CATALOGUE = {
   "workspace.storage_level_raised": {
     aggregateType: "storage_snapshot",
     payload: z.strictObject({ snapshotId: id, level: z.enum(STORAGE_QUOTA_LEVELS).exclude(["ok"]) }),
+  },
+  /** A task was made for someone. */
+  "task.assigned": {
+    aggregateType: "task",
+    payload: z.strictObject({ taskId: id, projectId: id, assigneeId: id }),
+  },
+  /** A member or a client commented on a version (F4). */
+  "comment.created": {
+    aggregateType: "comment",
+    payload: z.strictObject({
+      commentId: id,
+      versionId: id,
+      deliverableId: id,
+      projectId: id,
+      audience: z.enum(COMMENT_AUDIENCES),
+      parentId: nullableId,
+    }),
+  },
+  /** A direct message, or one that names people. */
+  "chat.message_created": {
+    aggregateType: "message",
+    payload: z.strictObject({ messageId: id, channelId: id, mentionedUserIds: z.array(id) }),
+  },
+  /** One person was given raw folders and files; one event each (FOLDERS-V2-AND-HIERARCHY-PLAN §11). */
+  "raw.assigned": {
+    aggregateType: "project",
+    payload: z.strictObject({ projectId: id, memberId: id, folderIds: z.array(id), fileIds: z.array(id) }),
+  },
+  "billing.payment_confirmed": {
+    aggregateType: "invoice",
+    payload: z.strictObject({ invoiceId: id, storageGb: z.number().int().positive().nullable(), restored: z.boolean() }),
+  },
+  "billing.payment_failed": {
+    aggregateType: "invoice",
+    payload: z.strictObject({ invoiceId: id }),
+  },
+  /** An unpaid invoice, once for each number of days left. */
+  "billing.payment_due": {
+    aggregateType: "invoice",
+    payload: z.strictObject({ invoiceId: id, daysLeft: z.number().int().nonnegative() }),
+  },
+  /** The grace period ended and the workspace became read-only. */
+  "workspace.grace_ended": {
+    aggregateType: "workspace",
+    payload: z.strictObject({ invoiceIds: z.array(id) }),
   },
 } as const satisfies Record<string, { aggregateType: string; payload: z.ZodType }>;
 

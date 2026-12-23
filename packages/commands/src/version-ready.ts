@@ -50,11 +50,13 @@ export async function markVersionReadyIn(
     .select()
     .from(reviewRequests)
     .where(and(eq(reviewRequests.deliverableId, deliverable.id), eq(reviewRequests.status, "open")))
+    .orderBy(reviewRequests.id)
     .for("update");
   const all = await tx
     .select()
     .from(versions)
     .where(and(eq(versions.deliverableId, deliverable.id), isNull(versions.deletedAt)))
+    .orderBy(versions.id)
     .for("update");
   if (deliverable.taskId) await lockTask(tx, deliverable.taskId);
 

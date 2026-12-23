@@ -15,8 +15,13 @@ export interface AllowedActions<A extends string> {
   denied: Partial<Record<A, DenyReason>>;
 }
 
-/** Actions left out of `_perm`: the `_perm` of a project is a frozen answer (#67). */
-const UNLISTED: { readonly [K in ResourceKind]?: readonly ResourceAction<K>[] } = { project: ["assign_raw"] };
+/** Actions left out of `_perm`: the `_perm` of a project, a task and a version are frozen answers (#67, #73). */
+const UNLISTED: { readonly [K in ResourceKind]?: readonly ResourceAction<K>[] } = {
+  project: ["assign_raw"],
+  task: ["comment_internal"],
+  // Allowed exactly when `request_review_client` and `set_client_visible` both are.
+  version: ["send_to_client"],
+};
 
 /** `authorize` over every action of the resource's kind (§5.4). Pure. */
 export function allowedActions<K extends ResourceKind>(

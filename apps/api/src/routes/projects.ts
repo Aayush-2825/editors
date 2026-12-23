@@ -31,6 +31,7 @@ import { toProjectWire } from "../lib/media-wire.js";
 import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
 import { assertPlaceFor, lockRoots } from "../commands/containers.js";
 import { lockMemberRows } from "../commands/member-locks.js";
+import { lockLinksOf } from "../commands/share-links.js";
 import { reviewSeats } from "../commands/reviews.js";
 import { ApiHttpError, isForeignKeyViolation, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
@@ -519,7 +520,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         const deleted = await repo
           .transaction(async (tx) => {
             // Lock order (§6.6): the members holding a grant or assignment here (the delete
-            // cascades to those rows), then project, deliverables, tasks.
+            // cascades to those rows), then project, share links, deliverables, tasks.
             const holders = await Promise.all([
               tx.select({ id: clientProjectAccess.memberId }).from(clientProjectAccess).where(eq(clientProjectAccess.projectId, request.params.projectId)),
               tx.select({ id: projectMemberAssignments.memberId }).from(projectMemberAssignments).where(eq(projectMemberAssignments.projectId, request.params.projectId)),
@@ -530,6 +531,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
               .from(projects)
               .where(eq(projects.id, request.params.projectId))
               .for("update");
+            await lockLinksOf(tx, { projectId: request.params.projectId });
             const work = await tx
               .select({ status: deliverables.status, deliveredAt: deliverables.deliveredAt })
               .from(deliverables)

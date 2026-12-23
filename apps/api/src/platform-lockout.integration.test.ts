@@ -24,6 +24,7 @@ const PARAMS: Record<string, string> = {
   projectId: "project",
   reservationId: "reservation",
   scriptId: "script",
+  taskId: "task",
   versionId: "version",
 };
 
@@ -39,6 +40,7 @@ const tenantReads = (ws: "a" | "b") =>
     .map((url) => (url.endsWith("/search") ? `${url}?q=note` : url))
     .map((url) => (url.endsWith("/hierarchy/nodes") ? `${url}?clientId=client-${ws}` : url))
     .map((url) => (url.endsWith("/reviewer-candidates") ? `${url}?stage=internal` : url))
+    .map((url) => (url.endsWith("/inbox") ? `${url}?tab=updates` : url))
     .sort();
 
 const request = (method: "GET" | "POST" | "PATCH" | "DELETE", url: string, slug: string, payload?: object) =>

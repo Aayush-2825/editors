@@ -45,7 +45,7 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "resolve":
       return resolve(actor, target);
     case "change_audience":
-      if (!isManager(actor)) return deny("role");
+      if (!isManager(actor) || target.comment?.versionId === null) return deny("role");
       return target.comment?.deleted ? deny("state") : ALLOW;
     case "set_client_visible":
       if (!isManager(actor)) return deny("role");
@@ -63,6 +63,10 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
       return requestReview(ctx, target, "open_internal_review");
     case "request_review_client":
       return requestReview(ctx, target, "open_client_review");
+    case "send_to_client": {
+      const reveal = actionRule(ctx, target, "set_client_visible");
+      return reveal.allow ? requestReview(ctx, target, "open_client_review") : reveal;
+    }
     case "cancel_request":
       return requestCommand(actor, target, "cancel");
     case "amend_reviewers":
@@ -302,6 +306,8 @@ function requestReview(
     allowed = version.uploadedBy === actor.userId || target.task?.assigneeId === actor.userId;
   }
   if (!allowed) return deny("role");
+  // Whoever were asked could not open archived work.
+  if (target.deliverable?.isArchived) return deny("state", "INVALID_TRANSITION");
   // One open request per version: the version is `in_review`, which the table does not open again.
   if (target.request) return deny("state", "INVALID_TRANSITION");
   const context = {
@@ -343,6 +349,8 @@ function decide(ctx: PolicyContext, target: Target): Decision {
     const link = ctx.shareLinks.get(actor.shareLinkId);
     // The link is a ceiling: it never grants more than the assignment (§5.6).
     if (!link || link.mode !== "review" || !link.canApprove) return deny("link_permission");
+    // Before the seat: whoever only typed an address must not learn that it has one.
+    if (!actor.emailVerified) return deny("email_unverified");
   } else if (version.uploadedBy === actor.userId) {
     return deny("separation_of_duties"); // §5.5 #1
   }
@@ -351,7 +359,6 @@ function decide(ctx: PolicyContext, target: Target): Decision {
   if (actor.kind !== "member" && request.stage !== "client") return deny("not_assigned_reviewer");
   const seat = findSeat(actor, request);
   if (!seat || seat.state === "ineligible") return deny("not_assigned_reviewer");
-  if (actor.kind === "guest" && !actor.emailVerified) return deny("email_unverified");
   // A closed request answers REQUEST_CLOSED (409) whatever the seat says (§6.6, A6).
   if (request.status !== "open") return deny("state", "REQUEST_CLOSED");
   return seat.state === "pending" ? ALLOW : deny("state", "ALREADY_DECIDED");

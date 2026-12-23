@@ -740,6 +740,8 @@ describe("query count", () => {
   }, 60_000);
 
   async function cost(who: Who, list: List, limit: number) {
+    // Every opening from outside is one to write down (at most every 15 seconds): both sides pay for it.
+    await handle.db.update(versions).set({ externalOpenedAt: null });
     const before = queries;
     const got = await page(who, list, limit);
     expect(got.rows).toHaveLength(limit);

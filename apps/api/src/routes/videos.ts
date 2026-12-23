@@ -3,6 +3,7 @@ import {
   actorUserId,
   authorize,
   clientDeliverableCondition,
+  domainActorFor,
   loadViewData,
   toClientView,
   toPerm,
@@ -16,19 +17,15 @@ import {
 import {
   and,
   asc,
-  auditLogs,
   comments,
   count,
   deliverables,
   desc,
   eq,
-  generateId,
   hasVersion,
-  guestIdentities,
   inArray,
   isNull,
   keyset,
-  reviewRequests,
   users,
   versions,
   videoAnnotations,
@@ -37,13 +34,13 @@ import {
   type ScopedRepository,
 } from "@repo/db";
 import {
+  changeCommentAudienceSchema,
   createVideoCommentSchema,
   setPayableEditorSchema,
+  updateDownloadAccessSchema,
   updateVideoVisibilitySchema,
   videoListQuerySchema,
   commentPageQuerySchema,
-  REVIEW_OPEN_CODE,
-  REVIEW_OPEN_REASON,
   type FolderCounts,
 } from "@repo/shared";
 import {
@@ -55,13 +52,15 @@ import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
-import { createComment, refuseAnnotation, setCommentResolved } from "../commands/comments.js";
+import { changeCommentAudience, createComment, refuseAnnotation, setCommentResolved } from "../commands/comments.js";
 import { reviews } from "../commands/reviews.js";
-import { deleteDeliverable, deleteVersion, setDeliverableArchived } from "../commands/deliverables.js";
+import { deliver } from "../commands/deliver.js";
+import { deleteDeliverable, deleteVersion, setDeliverableArchived, setVersionSwitch } from "../commands/deliverables.js";
 import { setPayableEditor } from "../commands/payable-editor.js";
 import { derivedKeyOrNull, ownObjectKeyOrNull, requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
 import { externalMedia } from "../lib/external-media.js";
 import { ApiHttpError } from "../lib/errors.js";
+import { auditDownloads, originalTtl } from "../lib/original-downloads.js";
 import { toAssetWire, toCommentWire, toVersionWire } from "../lib/media-wire.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { assertAllowed, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
@@ -71,7 +70,6 @@ import {
   rewriteVttSprite,
 } from "../services/hls-rewriter.js";
 import type { VideoQueueHandle } from "../services/video-queue.js";
-import type { NotificationService } from "../services/notifications.js";
 
 export interface VideoRoutesDeps {
   db: Database;
@@ -79,7 +77,6 @@ export interface VideoRoutesDeps {
   domainConfig: DomainConfig;
   storage?: StorageClient;
   videoQueue?: VideoQueueHandle;
-  notificationService?: NotificationService;
 }
 
 
@@ -132,75 +129,38 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
     return { authz, ...(await versionRow(authz.repo, versionId)) };
   }
 
-  /**
-   * One client-facing switch of a version. The row is locked so that `before` is
-   * what this change replaced, and the audit row commits with it or not at all.
-   * Hiding a version also takes the locks of a review command, in the order of
-   * ARCHITECTURE §6.6 (deliverable, open requests, version), and is refused while
-   * a client-stage request is open on it: that request names people who could no
-   * longer open it. An internal request does not block it: no client can see one.
-   */
-  async function toggleVersion(
-    request: FastifyRequest,
-    authz: RequestAuthz,
-    versionId: string,
-    change: {
-      column: "isClientVisible" | "clientDownloadEnabled";
-      value: boolean;
-      action: "version.client_visibility_changed" | "version.download_access_changed";
-    },
-  ) {
-    return authz.repo.transaction(async (tx) => {
-      const live = and(eq(versions.id, versionId), isNull(versions.deletedAt));
-      if (change.column === "isClientVisible" && !change.value) {
-        const [found] = await tx
-          .select({ deliverableId: versions.deliverableId })
-          .from(versions)
-          .where(live)
-          .limit(1);
-        if (!found) throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
-        const [deliverable] = await tx
-          .select({ deletedAt: deliverables.deletedAt })
-          .from(deliverables)
-          .where(eq(deliverables.id, found.deliverableId))
-          .limit(1)
-          .for("update");
-        if (!deliverable || deliverable.deletedAt !== null) {
-          throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
-        }
-        const open = await tx
-          .select({ stage: reviewRequests.stage })
-          .from(reviewRequests)
-          .where(and(eq(reviewRequests.versionId, versionId), eq(reviewRequests.status, "open")))
-          .orderBy(reviewRequests.id)
-          .for("update");
-        if (open.some((row) => row.stage === "client")) {
-          throw new ApiHttpError(409, REVIEW_OPEN_CODE, REVIEW_OPEN_REASON);
-        }
-      }
-      const [current] = await tx.select().from(versions).where(live).for("update");
-      if (!current) throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
-      const before = current[change.column];
-      const [updated] = await tx
-        .update(versions)
-        .set({ [change.column]: change.value, updatedAt: new Date() })
-        .where(live)
-        .returning();
-      if (before !== change.value) {
-        await tx.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: tx.workspaceId,
-          actorUserId: actorUserId(authz.actor),
-          action: change.action,
-          targetType: "version",
-          targetId: versionId,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: { before, after: change.value },
-        });
-      }
-      return updated!;
+  const versionedWire = (row: typeof versions.$inferSelect) => ({ ...toVersionWire(row), rowVersion: row.rowVersion });
+
+  /** Read after a change, so a repeat answers with the current comment. */
+  async function commentNow(authz: RequestAuthz, id: string) {
+    const refs = { commentIds: [id] };
+    const [policy, data] = await Promise.all([authz.load(refs), loadViewData(authz.repo, refs)]);
+    return (authz.actor.kind === "client" ? toClientView : toStaffView).comment(policy, data, id);
+  }
+
+  /** The row of a video as the studio sees it after a command on it. */
+  async function assetWireOf(repo: ScopedRepository, id: string) {
+    const [shared] = await repo
+      .select({ id: versions.id })
+      .from(versions)
+      .where(and(eq(versions.deliverableId, id), eq(versions.isClientVisible, true), isNull(versions.deletedAt)))
+      .limit(1);
+    return (row: typeof deliverables.$inferSelect) => ({
+      ...toAssetWire(row, { isClientVisible: Boolean(shared) }),
+      isArchived: row.isArchived,
+      rowVersion: row.rowVersion,
     });
+  }
+
+  /** Flips one client-facing switch of a version the caller may flip. */
+  async function flip(
+    request: FastifyRequest,
+    action: "set_client_visible" | "set_download_access",
+    input: Pick<Parameters<typeof setVersionSwitch>[1], "versionId" | "column" | "value" | "expectedRowVersion">,
+  ) {
+    const { authz } = await versionFor(request, input.versionId, action);
+    const updated = await setVersionSwitch(authz.repo, { ...input, project: versionedWire, audit: auditSource(request, authz) });
+    return { version: versionedWire(updated) };
   }
 
   /**
@@ -440,6 +400,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           fileName: string;
           downloadUrl: string;
         }> = [];
+        const handed: (typeof media.versions)[number][] = [];
 
         for (const asset of [...media.assets].sort((a, b) => a.name.localeCompare(b.name))) {
           const latest = latestByAsset.get(asset.id);
@@ -449,7 +410,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           const originalKey = ownObjectKeyOrNull(latest.originalKey, authz.repo.workspaceId);
           if (!originalKey) continue;
           const fileName = latest.originalFileName ?? (originalKey.split("/").pop() || asset.name);
-          const downloadUrl = await storage.presignGetObject(originalKey, 900, fileName);
+          const downloadUrl = await storage.presignGetObject(originalKey, originalTtl(authz.actor), fileName);
+          handed.push(latest);
           files.push({
             assetId: asset.id,
             versionId: latest.id,
@@ -459,6 +421,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           });
         }
 
+        await auditDownloads(authz.repo, authz.actor, auditSource(request, authz), "folder", handed);
         return { files };
       },
     );
@@ -471,16 +434,13 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           body: updateVideoVisibilitySchema,
         },
       },
-      async (request) => {
-        const { authz, version } = await versionFor(request, request.params.versionId, "set_client_visible");
-        const updated = await toggleVersion(request, authz, version.id, {
+      async (request) =>
+        flip(request, "set_client_visible", {
+          versionId: request.params.versionId,
           column: "isClientVisible",
           value: request.body.isClientVisible,
-          action: "version.client_visibility_changed",
-        });
-
-        return { version: toVersionWire(updated) };
-      },
+          expectedRowVersion: request.body.expectedRowVersion,
+        }),
     );
 
     app.get(
@@ -511,6 +471,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             {
               deliverableIds: [row.asset.id],
               versionIds: allVersions.map((v) => v.id),
+              opens: [ref.id],
             },
             deps.storage,
           );
@@ -602,11 +563,9 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           ...request.query,
         });
         const rows = await repo
-          .select({ comment: comments, authorName: users.name, guestName: guestIdentities.displayName, cursorKey: keys.key })
+          .select({ comment: comments, authorName: users.name, cursorKey: keys.key })
           .from(comments)
           .leftJoin(users, eq(comments.authorUserId, users.id))
-          // Joined, so a guest note costs no extra query.
-          .leftJoin(guestIdentities, eq(guestIdentities.id, comments.guestIdentityId))
           .where(
             and(
               eq(comments.versionId, ref.id),
@@ -621,7 +580,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const commentIds = items.map((row) => row.comment.id);
 
         if (actor.kind === "client") {
-          const media = await externalMedia(authz, { deliverableIds: [], versionIds: [], commentIds });
+          const media = await externalMedia(authz, { deliverableIds: [], versionIds: [], commentIds, opens: [ref.id] });
           return { comments: media.comments, nextCursor };
         }
 
@@ -631,10 +590,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         return {
           comments: items
             .filter(({ comment }) => may(comment.id))
-            .map(({ comment, authorName, guestName }) => ({
-              ...toCommentWire(comment, row.version, guestName),
+            .map(({ comment, authorName }) => ({
+              ...toCommentWire(comment, row.version),
               authorName,
-              authorDisplayName: authorName ?? guestName ?? "Reviewer",
+              authorDisplayName: authorName ?? comment.guestName ?? "Reviewer",
               _perm: toPerm(authz.allowedActions(policy, { kind: "comment", id: comment.id })),
             })),
           nextCursor,
@@ -660,9 +619,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           `${row.asset.name}-v${row.version.versionNumber}.mp4`;
         const downloadUrl = await storage.presignGetObject(
           originalKey,
-          900,
+          originalTtl(row.authz.actor),
           origName,
         );
+        await auditDownloads(row.authz.repo, row.authz.actor, auditSource(request, row.authz), "version", [row.version]);
         return { downloadUrl };
       },
     );
@@ -672,19 +632,16 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
       {
         schema: {
           params: z.object({ versionId: z.string().min(1) }),
-          body: z.object({ clientDownloadEnabled: z.boolean() }),
+          body: updateDownloadAccessSchema,
         },
       },
-      async (request) => {
-        const { authz, version } = await versionFor(request, request.params.versionId, "set_download_access");
-        const updated = await toggleVersion(request, authz, version.id, {
+      async (request) =>
+        flip(request, "set_download_access", {
+          versionId: request.params.versionId,
           column: "clientDownloadEnabled",
           value: request.body.clientDownloadEnabled,
-          action: "version.download_access_changed",
-        });
-
-        return { version: toVersionWire(updated) };
-      },
+          expectedRowVersion: request.body.expectedRowVersion,
+        }),
     );
 
     app.get(
@@ -790,7 +747,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const row = await versionRow(repo, ref.id);
         const userId = actorUserId(actor)!;
         const { comment } = await createComment(repo, {
-          version: row.version,
+          subject: { kind: "version", id: ref.id, durationFrames: row.version.durationFrames },
           author:
             actor.kind === "client"
               ? { kind: "client", userId }
@@ -805,43 +762,6 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           requestedAudience: request.body.visibility,
         });
         const commentId = comment.id;
-        const [author] = await repo
-          .select({ name: users.name })
-          .from(workspaceMembers)
-          .innerJoin(users, eq(users.id, workspaceMembers.userId))
-          .where(eq(workspaceMembers.userId, userId))
-          .limit(1);
-
-        // The uploader and the project team need to know that feedback landed.
-        const reviewerRecipients = new Set<string>();
-        if (row.version.uploadedBy !== userId) {
-          reviewerRecipients.add(row.version.uploadedBy);
-        }
-        if (row.asset.createdById && row.asset.createdById !== userId) {
-          reviewerRecipients.add(row.asset.createdById);
-        }
-        for (const recipientId of reviewerRecipients) {
-          // users is global, so read it through the asset that named this person.
-          const [recipient] = await repo
-            .select({ id: users.id, name: users.name, email: users.email })
-            .from(deliverables)
-            .innerJoin(users, eq(users.id, recipientId))
-            .where(eq(deliverables.id, row.asset.id))
-            .limit(1);
-          if (!recipient) continue;
-          await deps.notificationService?.notify({
-            workspaceId: repo.workspaceId,
-            userId: recipient.id,
-            type: "video_comment",
-            title: `${author?.name ?? "Someone"} commented on ${row.asset.name}`,
-            body: request.body.body.slice(0, 140),
-            linkUrl: `/projects/${encodeURIComponent(row.asset.projectId)}/videos/${encodeURIComponent(row.version.id)}`,
-            recipientEmail: recipient.email,
-            recipientName: recipient.name,
-            dedupeKey: `video-comment:${commentId}:${recipient.id}`,
-          });
-        }
-
         if (actor.kind === "client") {
           const media = await externalMedia(authz, {
             deliverableIds: [row.asset.id],
@@ -869,14 +789,28 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           await authz.authorize({ kind: "comment", id }, "resolve");
           await setCommentResolved(authz.repo, { commentId: id, resolved, audit: auditSource(request, authz) });
 
-          // Read after the change, so a repeat answers with the current comment.
-          const refs = { commentIds: [id] };
-          const [policy, data] = await Promise.all([authz.load(refs), loadViewData(authz.repo, refs)]);
-          const view = authz.actor.kind === "client" ? toClientView : toStaffView;
-          return { comment: view.comment(policy, data, id) };
+          return { comment: await commentNow(authz, id) };
         },
       );
     }
+
+    app.patch(
+      "/api/v1/workspace/comments/:commentId/audience",
+      {
+        schema: {
+          params: z.object({ commentId: z.string().min(1) }),
+          body: changeCommentAudienceSchema,
+        },
+      },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const id = request.params.commentId;
+        await authz.authorize({ kind: "comment", id }, "change_audience");
+        const { audience, replyIds = [] } = request.body;
+        await changeCommentAudience(authz.repo, { commentId: id, audience, replyIds, audit: auditSource(request, authz) });
+        return { comment: await commentNow(authz, id) };
+      },
+    );
 
     for (const [verb, archived] of [["archive", true], ["unarchive", false]] as const) {
       app.post(
@@ -897,16 +831,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           // caller's copy first and answers with the current row (§6.6).
           if (!decision.allow && decision.reason !== "state") assertAllowed(decision);
 
-          const [shared] = await repo
-            .select({ id: versions.id })
-            .from(versions)
-            .where(and(eq(versions.deliverableId, id), eq(versions.isClientVisible, true), isNull(versions.deletedAt)))
-            .limit(1);
-          const wire = (row: typeof deliverables.$inferSelect) => ({
-            ...toAssetWire(row, { isClientVisible: Boolean(shared) }),
-            isArchived: row.isArchived,
-            rowVersion: row.rowVersion,
-          });
+          const wire = await assetWireOf(repo, id);
 
           const updated = await setDeliverableArchived(repo, {
             deliverableId: id,
@@ -920,6 +845,36 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       );
     }
+
+    app.post(
+      "/api/v1/workspace/deliverables/:deliverableId/deliver",
+      {
+        schema: {
+          params: z.object({ deliverableId: z.string().min(1) }),
+          body: z.object({ expectedRowVersion: z.number().int().min(0) }),
+        },
+      },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const id = request.params.deliverableId;
+        const policy = await authz.load({ deliverableIds: [id] });
+        const decision = authorize(policy, { kind: "deliverable", id }, "deliver");
+        // As archive: a wrong state is the command's to answer, after the caller's copy (§6.6).
+        if (!decision.allow && decision.reason !== "state") assertAllowed(decision);
+        const asset = await assetWireOf(authz.repo, id);
+        const wire = (row: typeof deliverables.$inferSelect) => ({ ...asset(row), deliveredAt: row.deliveredAt?.toISOString() ?? null });
+        const { deliverable, task } = await deliver(authz.repo, {
+          deliverableId: id,
+          expectedRowVersion: request.body.expectedRowVersion,
+          project: wire,
+          notFound: () => new ApiHttpError(404, "ASSET_NOT_FOUND", "Asset not found."),
+          actor: domainActorFor(authz.actor)!,
+          workspaceStatus: policy.workspace.status,
+          audit: auditSource(request, authz),
+        });
+        return { asset: wire(deliverable), task };
+      },
+    );
 
     // D6 (A8): who the deliverable's earning goes to. Owner or PM.
     app.put(

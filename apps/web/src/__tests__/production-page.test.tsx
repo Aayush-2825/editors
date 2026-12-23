@@ -396,6 +396,16 @@ describe("Edited", () => {
     expect(within(grid).getAllByText("Acme")).toHaveLength(2);
   });
 
+  it("says that an internally approved video is ready to send, and finds those", async () => {
+    const ready = video("d9", "Approved cut", { taskId: null, status: { source: "review", key: "ready_to_send", label: "Ready to send" } });
+    mocks.api.listEdited.mockResolvedValue({ items: [ready], nextCursor: null });
+    view();
+    const grid = await screen.findByRole("list", { name: "Edited videos" });
+    expect(within(grid).getByText("Ready to send")).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox", { name: "Status" }), { target: { value: "ready_to_send" } });
+    await waitFor(() => expect(mocks.api.listEdited.mock.lastCall![1]).toMatchObject({ status: "ready_to_send" }));
+  });
+
   it("asks the server for a filter, keeps it in the address and has none for archived ones", async () => {
     const onUrlUpdate = view();
     const status = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Status" });

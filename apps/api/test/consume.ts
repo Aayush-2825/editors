@@ -60,6 +60,17 @@ export async function runInbox(
   return results;
 }
 
+/** Delivers every event of a workspace, to the Inbox and by mail; what was delivered before is not again. */
+export async function deliverAll(handle: DbClientHandle, workspaceId: string, deliver: (email: OutgoingEmail) => void = () => undefined) {
+  const rows = await handle.db.select().from(outboxEvents).where(eq(outboxEvents.workspaceId, workspaceId)).orderBy(outboxEvents.id);
+  const [inbox, email] = [typesForQueue(INBOX_QUEUE) as string[], typesForQueue(EMAIL_QUEUE) as string[]];
+  for (const row of rows) {
+    if (inbox.includes(row.type)) await consumeInbox({ db: handle.db }, consumerEventOf(row));
+    if (!email.includes(row.type)) continue;
+    await consumeEmail({ db: handle.db, deliver: async (mail) => (deliver(mail), {}), log: () => undefined }, consumerEventOf(row));
+  }
+}
+
 export const inboxOf = (handle: DbClientHandle, userId: string, type?: string) =>
   handle.db
     .select()

@@ -104,7 +104,7 @@ const LIVE = Object.keys(C).filter((name) => name !== "deleted" && name !== "for
 async function seenBy(who: string) {
   const actor =
     who === "guest"
-      ? await loadGuestActor(repo, { guestId: UUID.guest, shareLinkId: "l-1" })
+      ? await loadGuestActor(repo, { sessionId: UUID.guestSession, shareLinkId: "l-1" })
       : await loadActor(repo, { userId: who });
   const ctx = await loadPolicyContext(repo, actor!, { containerIds: Object.values(C) });
   const may = (action: "view" | "update" | "delete") =>

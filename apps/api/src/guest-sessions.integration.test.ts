@@ -2,11 +2,11 @@
  * B6a: a guest session is a row behind a per-link cookie, and passcodes are
  * argon2id. Old SHA-256 passcodes work once more and are then rehashed.
  */
-import { createHash, createHmac, randomUUID } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { eq, guestSessions, shareLinks } from "@repo/db/testing";
-import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { app, asOwnerA, handle, startHarness, stopHarness } from "../test/fixtures.js";
+import { asOwnerA, handle, startHarness, stopHarness } from "../test/fixtures.js";
+import { Browser, makeLink, sha256 } from "../test/guest-browser.js";
 import { inOrder } from "../test/in-order.js";
 import { guestCookie } from "./lib/guest-cookie.js";
 
@@ -14,64 +14,6 @@ beforeAll(startHarness, 60_000);
 afterAll(stopHarness);
 
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
-const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
-
-/** Keeps cookies as a browser does: by name and path, sent only under that path. */
-class Browser {
-  private readonly jar = new Map<string, { path: string; pair: string }>();
-  static addresses = 0;
-
-  constructor(private readonly ip = `10.1.0.${++Browser.addresses}`) {}
-
-  async send(method: "GET" | "POST", url: string, payload?: object): Promise<LightMyRequestResponse> {
-    const cookie = [...this.jar.values()]
-      .filter(({ path }) => path === "/" || url === path || url.startsWith(`${path}/`))
-      .map(({ pair }) => pair)
-      .join("; ");
-    const response = await app.inject({
-      method,
-      url,
-      headers: { "x-forwarded-for": this.ip, ...(cookie ? { cookie } : {}) },
-      ...(payload ? { payload } : {}),
-    });
-    for (const header of [response.headers["set-cookie"] ?? []].flat()) this.keep(header);
-    return response;
-  }
-
-  keep(header: string) {
-    const [pair, ...attributes] = header.split(";").map((part) => part.trim());
-    const path = attributes.find((a) => a.startsWith("Path="))?.slice(5) ?? "/";
-    this.jar.set(`${pair!.split("=")[0]}|${path}`, { path, pair: pair! });
-  }
-
-  enter(token: string, body: { name: string; email: string; passcode?: string }) {
-    return this.send("POST", `/api/v1/share/${token}/guest`, body);
-  }
-
-  view(token: string) {
-    return this.send("GET", `/api/v1/share/${token}`);
-  }
-
-  comment(token: string) {
-    return this.send("POST", `/api/v1/share/${token}/versions/version-a/comments`, { body: "Trim it", frame: 0 });
-  }
-}
-
-async function makeLink(over: Partial<typeof shareLinks.$inferInsert> = {}) {
-  const id = randomUUID();
-  const token = `token-${id}`;
-  await handle.db.insert(shareLinks).values({
-    id,
-    workspaceId: "a",
-    tokenHash: sha256(token),
-    scopeType: "deliverable",
-    mode: "review",
-    deliverableId: "asset-a",
-    canComment: true,
-    ...over,
-  });
-  return { id, token };
-}
 
 const sessionsOf = (shareLinkId: string) =>
   handle.db.select().from(guestSessions).where(eq(guestSessions.shareLinkId, shareLinkId));

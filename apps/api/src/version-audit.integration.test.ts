@@ -1,11 +1,12 @@
 /**
- * B2c: changing what a client may see or download leaves an audit row, written in
- * the same transaction as the change.
+ * What a client may see or download: each change leaves an audit row, written in
+ * the same transaction (B2c), and is made on the copy its maker saw (B6h).
  */
 import { auditLogs, eq, versions, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { handle, ownerPool } from "../test/fixtures.js";
-import { as, ids, startReviewsHarness, stopHarness } from "../test/reviews-harness.js";
+import { inOrder } from "../test/in-order.js";
+import { as, ids, json, startReviewsHarness, stopHarness } from "../test/reviews-harness.js";
 
 beforeAll(async () => {
   await startReviewsHarness();
@@ -28,8 +29,8 @@ const TOGGLES = [
   ["download-access", "clientDownloadEnabled", "version.download_access_changed"],
 ] as const;
 
-const patch = (route: string, field: string, value: boolean) =>
-  as("pm", "PATCH", `/videos/versions/version-a/${route}`, { [field]: value });
+const patch = async (route: string, field: string, value: boolean, expectedRowVersion?: number) =>
+  as("pm", "PATCH", `/videos/versions/version-a/${route}`, { [field]: value, expectedRowVersion: expectedRowVersion ?? (await stored()).rowVersion });
 const all = () => handle.db.select().from(auditLogs).where(eq(auditLogs.targetId, "version-a"));
 let seen = new Set<string>();
 const rows = async () => (await all()).filter((row) => !seen.has(row.id));
@@ -52,6 +53,41 @@ describe.each(TOGGLES)("PATCH %s", (route, field, action) => {
         { before: true, after: false },
       ]),
     );
+  });
+
+  it("needs the version of the copy it was decided on", async () => {
+    const response = await as("pm", "PATCH", `/videos/versions/version-a/${route}`, { [field]: true });
+    expect([response.statusCode, json(response).code], response.body).toEqual([400, "VALIDATION_ERROR"]);
+    expect((await stored())[field]).toBe(false);
+  });
+
+  it("answers the new version, and does not move it for a change that is none", async () => {
+    const { rowVersion } = await stored();
+    const changed = await patch(route, field, true, rowVersion);
+    expect(json(changed).version).toMatchObject({ [field]: true, rowVersion: rowVersion + 1 });
+    const none = await patch(route, field, true, rowVersion + 1);
+    expect(json(none).version).toMatchObject({ [field]: true, rowVersion: rowVersion + 1 });
+    expect((await stored()).rowVersion).toBe(rowVersion + 1);
+  });
+
+  it("refuses an old copy, with the current one", async () => {
+    const { rowVersion } = await stored();
+    await patch(route, field, true, rowVersion);
+    for (const value of [true, false]) {
+      const stale = await patch(route, field, value, rowVersion);
+      expect([stale.statusCode, json(stale).code], stale.body).toEqual([409, "STALE_RESOURCE"]);
+      expect(json(stale).current).toMatchObject({ id: "version-a", [field]: true, rowVersion: rowVersion + 1 });
+    }
+    expect(await rows()).toHaveLength(1);
+  });
+
+  it.each([["on", true], ["off", false]])("two people switching from one copy, %s first: only the first applies", async (_first, value) => {
+    await handle.db.update(versions).set({ [field]: !value }).where(eq(versions.id, "version-a"));
+    const { rowVersion } = await stored();
+    const [first, second] = await inOrder({ table: "versions", id: "version-a" }, () => patch(route, field, value, rowVersion), () => patch(route, field, !value, rowVersion));
+    expect([first.statusCode, second.statusCode, json(second).code]).toEqual([200, 409, "STALE_RESOURCE"]);
+    expect((await stored())[field]).toBe(value);
+    expect(await rows()).toHaveLength(1);
   });
 
   it("changes nothing when the row cannot be written", async () => {

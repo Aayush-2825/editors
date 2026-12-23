@@ -65,6 +65,9 @@ export const ROUTES: Partial<Record<EventType, readonly Destination[]>> = {
     },
   ],
   "review.requested": [inbox, email],
+  // Guests only: a client contact is told by their seat, through `review.requested`.
+  "delivery.sent_to_client": [email],
+  "deliverable.delivered": [inbox, email],
   "review.decided": [inbox],
   "review.completed": [inbox, email],
   "review.cancelled": [inbox],
@@ -76,6 +79,14 @@ export const ROUTES: Partial<Record<EventType, readonly Destination[]>> = {
   "project.access_requested": [inbox],
   "project.access_decided": [inbox],
   "workspace.storage_level_raised": [inbox, email],
+  "task.assigned": [inbox, email],
+  "comment.created": [inbox, email],
+  "chat.message_created": [inbox, email],
+  "raw.assigned": [inbox],
+  "billing.payment_confirmed": [inbox],
+  "billing.payment_failed": [inbox],
+  "billing.payment_due": [inbox],
+  "workspace.grace_ended": [inbox],
   "member.access_changed": [toQueue(REALTIME_ACCESS_QUEUE, "access")],
 };
 

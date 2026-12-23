@@ -83,6 +83,7 @@ describe("production configuration of the limiter", () => {
     S3_SECRET_ACCESS_KEY: "secret",
     BILLING_WEBHOOK_SECRET: "whsec",
     TRUST_PROXY: "172.30.0.10,172.30.0.11",
+    SHARE_LINK_TOKEN_KEYS: `k1:${Buffer.alloc(32, 1).toString("base64")}`,
   };
 
   it("starts with the proxy hops named", () => {

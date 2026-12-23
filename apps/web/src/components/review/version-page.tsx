@@ -97,7 +97,7 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
             onPress={async () => {
               const next = !detail.version.isClientVisible;
               try {
-                await api.toggleVideoVisibility(detail.version.id, next);
+                await api.toggleVideoVisibility(detail.version.id, next, perm.rowVersion!);
                 toast.success(next ? "Shared with client portal." : "Marked internal only.");
               } catch (error) {
                 toast.error(errorCopy(error));

@@ -84,7 +84,7 @@ beforeAll(async () => {
       const [work, archived] = [random() < 0.5 ? "shared" : pick(WORK), random() < 0.2];
       await addVideo(id, work, archived);
       if (work !== "deletedVideo" && !archived) project.videos++;
-      if (work === "shared") project.shared++;
+      if (work === "shared" && !archived) project.shared++;
     }
     const part = random();
     if (part < 0.15) await assign("editor", id).then(() => assigned.editor.add(id));

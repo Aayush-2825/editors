@@ -57,10 +57,9 @@ export function reviewers(data: ViewData, request: RequestRow, showGuestEmail: b
 export function commentContent(data: ViewData, row: CommentRow) {
   const deleted = row.deletedAt !== null;
   const who = row.authorUserId !== null ? person(data, row.authorUserId) : null;
-  const guestName = row.guestIdentityId !== null ? (data.guests.get(row.guestIdentityId) ?? null) : null;
   const author: AuthorView = {
     kind: row.guestIdentityId !== null ? "guest" : who?.role === "client_reviewer" ? "client" : "member",
-    name: deleted ? null : (who?.name ?? guestName),
+    name: deleted ? null : (who?.name ?? row.guestName),
     role: deleted ? null : (who?.role ?? null),
   };
   const annotations: AnnotationView[] = deleted

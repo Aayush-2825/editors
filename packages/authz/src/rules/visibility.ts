@@ -71,8 +71,8 @@ function memberVisibility(ctx: PolicyContext, actor: MemberActor, target: Target
 /**
  * An editor or scriptwriter assigned a task, without project membership,
  * sees that task's project (the project itself, not its other content), the
- * task, and the deliverables under it with their versions, requests and
- * comments. Share links are visible when they share one of those deliverables.
+ * task and its comments, and the deliverables under it with their versions,
+ * requests and comments. Share links are visible when they share one of those deliverables.
  */
 function taskScoped(ctx: PolicyContext, target: Target): boolean {
   switch (target.ref.kind) {
@@ -81,7 +81,7 @@ function taskScoped(ctx: PolicyContext, target: Target): boolean {
     case "task":
       return target.task !== undefined && ctx.assignedTaskIds.has(target.task.id);
     default: {
-      const taskId = target.deliverable?.taskId ?? null;
+      const taskId = target.deliverable?.taskId ?? target.comment?.taskId ?? null;
       return taskId !== null && ctx.assignedTaskIds.has(taskId);
     }
   }
@@ -121,17 +121,25 @@ function guestVisibility(ctx: PolicyContext, actor: GuestActor, target: Target):
 
 /** The client-visible slice of a deliverable, version, request or comment. */
 function clientContentVisibility(target: Target): Decision {
+  // Archived work is off the table for them, with everything on it (B6-PLAN Q4).
+  if (target.deliverable?.isArchived) return deny("visibility");
   if (target.deliverable && !target.deliverable.hasClientVisibleVersion) return deny("visibility");
   if (target.version && !target.version.isClientVisible) return deny("visibility");
   if (target.ref.kind === "review_request" && target.request?.stage !== "client") {
     return deny("visibility");
   }
-  if (target.comment && target.comment.audience !== "client") return deny("visibility");
+  // A comment on a task is the team's, whatever its row says.
+  if (target.comment && (target.comment.audience !== "client" || target.comment.versionId === null)) {
+    return deny("visibility");
+  }
   return ALLOW;
 }
 
 /** Is a deliverable inside a share link's scope (deliverable, folder or project)? */
-export function inLinkScope(link: ShareLinkFacts, deliverable: DeliverableFacts): boolean {
+export function inLinkScope(
+  link: Pick<ShareLinkFacts, "scopeType" | "deliverableId" | "projectId" | "folderName">,
+  deliverable: Pick<DeliverableFacts, "id" | "projectId" | "folderName">,
+): boolean {
   switch (link.scopeType) {
     case "deliverable":
       return link.deliverableId === deliverable.id;

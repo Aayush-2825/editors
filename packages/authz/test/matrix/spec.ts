@@ -13,8 +13,8 @@
  *
  * Precedence of reasons (same for every action):
  *   not_found → visibility / not_member → read_only (suspended)
- *   → role / link_permission → separation_of_duties → not_assigned_reviewer
- *   → email_unverified → state → read_only (read-only lock; outranks state).
+ *   → role / link_permission → email_unverified → separation_of_duties
+ *   → not_assigned_reviewer → state → read_only (read-only lock; outranks state).
  */
 import type { DenyReason } from "../../src/actions.js";
 
@@ -134,6 +134,7 @@ export const VERSION_RULES = {
     state: opensInternal,
   },
   request_review_client: { who: MANAGERS, state: opensClient },
+  send_to_client: { who: MANAGERS, state: opensClient },
   cancel_request: {
     who: MANAGERS,
     when: { editor: (s) => s.requester, scriptwriter: (s) => s.requester, client: (s) => s.requester },
@@ -179,13 +180,14 @@ function expectedDecide(profile: Profile, s: VersionState): Expected {
   if (profile === "editor" || profile === "scriptwriter") return "role";
   if (profile === "guest") {
     if (s.link.mode !== "review" || !s.link.canApprove) return "link_permission";
+    // Ahead of the seat (B6-PLAN §3): an address that was only typed learns nothing about seats.
+    if (!s.verified) return "email_unverified";
   } else if (s.uploader) {
     return "separation_of_duties";
   }
   // Clients and guests decide only at the client stage (D10, A5.1 Q2).
   if ((profile === "client" || profile === "guest") && s.request !== "client") return "not_assigned_reviewer";
   if (s.seat === "none" || s.seat === "ineligible") return "not_assigned_reviewer";
-  if (profile === "guest" && !s.verified) return "email_unverified";
   if (s.seat !== "pending") return "state";
   return true;
 }
@@ -273,7 +275,8 @@ export function expectedDeliverable(
   action: keyof typeof DELIVERABLE_RULES,
   s: DeliverableState,
 ): Expected {
-  if ((profile === "client" || profile === "guest") && !s.clientVisible) return "visibility";
+  // Archived work is off the table outside the studio (B6 Q4).
+  if ((profile === "client" || profile === "guest") && (!s.clientVisible || s.archived)) return "visibility";
   if (s.workspace === "suspended") return "read_only";
   const rule: {
     who: readonly Profile[];
@@ -392,6 +395,41 @@ export interface RequestState {
   /** The actor requested it. */
   readonly requester: boolean;
   readonly workspace: VersionState["workspace"];
+}
+
+/* ------------------------------------------------------------------ */
+/* Comments on a task (HUB-PLAN §2.5, MASTER P2-A): the team only       */
+/* ------------------------------------------------------------------ */
+
+export interface TaskCommentState {
+  readonly deleted: boolean;
+  readonly workspace: VersionState["workspace"];
+  /** How an editor or scriptwriter reaches the task; the others are not asked. */
+  readonly access: "project" | "task" | "none";
+}
+
+/** On the task: `comment_internal` writes one. On the comment: the rest. Nobody changes its audience. */
+export const TASK_COMMENT_RULES = {
+  comment_internal: { who: STAFF },
+  view: { who: STAFF },
+  comment: { who: STAFF, live: true },
+  resolve: { who: ["owner", "pm", "editor"], live: true },
+  change_audience: { who: [] },
+} as const;
+
+export function expectedTaskComment(
+  profile: Profile,
+  action: keyof typeof TASK_COMMENT_RULES,
+  s: TaskCommentState,
+): Expected {
+  if (profile === "client" || profile === "guest") return "visibility";
+  if (!MANAGERS.includes(profile) && s.access === "none") return "not_member";
+  if (s.workspace === "suspended") return "read_only";
+  const rule: { who: readonly Profile[]; live?: boolean } = TASK_COMMENT_RULES[action];
+  let verdict: Expected = true;
+  if (!rule.who.includes(profile)) verdict = "role";
+  else if (rule.live && s.deleted) verdict = "state";
+  return readOnly(action, s.workspace, verdict);
 }
 
 export function expectedRequest(

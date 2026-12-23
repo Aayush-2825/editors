@@ -20,13 +20,18 @@ export async function inOrder<A, B>(
   held: {
     table:
       | "clients"
+      | "comments"
       | "deliverables"
+      | "guest_identities"
+      | "guest_sessions"
+      | "notifications"
       | "projects"
       | "workspace_members"
       | "project_access_requests"
       | "project_files"
       | "share_links"
       | "tasks"
+      | "versions"
       | "workspaces";
     id: string;
     /** Defaults to `FOR UPDATE`. A workspace or a client is held `FOR NO KEY UPDATE`, as the commands hold it (§6.6). */

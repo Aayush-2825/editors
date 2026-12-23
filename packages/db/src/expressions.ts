@@ -4,9 +4,22 @@
  * Values are always bound as parameters.
  */
 import { ilike, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
-import { TEXT_SORT_KEY_LENGTH, type WorkflowSystemCategory } from "@repo/shared";
+import { TEXT_SORT_KEY_LENGTH, type EditedStatus } from "@repo/shared";
 import type { NamedSortKey } from "./pagination.js";
-import { clients, deliverables, projectFiles, projects, reviewRequests, tasks, versions, workflowStatuses } from "./schema/tables.js";
+import {
+  clients,
+  comments,
+  deliverables,
+  emailDeliveries,
+  guestIdentities,
+  guestSessions,
+  projectFiles,
+  projects,
+  reviewRequests,
+  tasks,
+  versions,
+  workflowStatuses,
+} from "./schema/tables.js";
 
 /**
  * When a deliverable in the review queue is due: its open request's date, else
@@ -37,6 +50,11 @@ export function countWhere(condition: SQL): SQL<number> {
 /** The first `length` characters; null stays null. */
 export function startOf(column: AnyColumn, length: number): SQL<string | null> {
   return sql<string | null>`left(${column}, ${length}::int)`;
+}
+
+/** The time already there, else now: a second mark keeps the first. */
+export function coalesceNow(column: AnyColumn): SQL {
+  return sql`coalesce(${column}, now())`;
 }
 
 /** Sum of a column, 0 when there are no rows. */
@@ -78,23 +96,21 @@ export function matchesText(input: {
 }
 
 /**
- * The outer `deliverables` row has a version clients and guests may see: live,
- * client-visible and not trashed (the loader's `hasClientVisibleVersion`).
+ * Clients and guests may see the outer `deliverables` row, by what it is: it is not
+ * archived, and has a version for them, live, client-visible and not trashed. The
+ * same rule as `clientContentVisibility` in `@repo/authz`.
  */
-export function hasClientVisibleVersion(): SQL {
-  return sql`exists (select 1 from ${versions} where ${versions.workspaceId} = ${deliverables.workspaceId}
+export function shownToClients(): SQL {
+  return sql`(not ${deliverables.isArchived} and exists (select 1 from ${versions} where ${versions.workspaceId} = ${deliverables.workspaceId}
     and ${versions.deliverableId} = ${deliverables.id} and ${versions.isClientVisible}
-    and ${versions.deletedAt} is null and ${versions.processingStatus} <> 'trashed')`;
+    and ${versions.deletedAt} is null and ${versions.processingStatus} <> 'trashed'))`;
 }
 
-/**
- * The outer `projects` row holds something a client may open: a live deliverable
- * with a client-visible version. Archived ones count until B6h decides that rule.
- */
+/** The outer `projects` row holds something a client may open: a live deliverable that is `shownToClients`. */
 export function projectHasClientVisibleWork(): SQL {
   return sql`exists (select 1 from ${deliverables} where ${deliverables.workspaceId} = ${projects.workspaceId}
     and ${deliverables.projectId} = ${projects.id} and ${deliverables.deletedAt} is null
-    and ${hasClientVisibleVersion()})`;
+    and ${shownToClients()})`;
 }
 
 /**
@@ -107,15 +123,15 @@ export function hasVersion(): SQL {
 }
 
 /**
- * Where a video stands: its task's category or, without a task, its review in the
- * same words. The query left-joins `tasks` and `workflow_statuses`.
+ * Where a video stands: approved inside and not sent to the client yet; else its
+ * task's category or, without a task, its review in the same words. The query
+ * left-joins `tasks` and `workflow_statuses`.
  */
-export const videoStatus: SQL<WorkflowSystemCategory> = sql<WorkflowSystemCategory>`coalesce(${workflowStatuses.systemCategory}, case
+export const videoStatus: SQL<EditedStatus> = sql<EditedStatus>`case when ${deliverables.status} = 'internal_approved' then 'ready_to_send' else coalesce(${workflowStatuses.systemCategory}, case
   when ${deliverables.deliveredAt} is not null then 'delivered'
-  when ${deliverables.status} in ('in_review', 'internal_approved') then 'in_review'
-  when ${deliverables.status} in ('approved', 'changes_requested') then ${deliverables.status}
+  when ${deliverables.status} in ('in_review', 'approved', 'changes_requested') then ${deliverables.status}
   when ${hasVersion()} then 'in_progress'
-  else 'backlog' end)`;
+  else 'backlog' end) end`;
 
 /** The project of the outer `deliverables` row has no client, or is this client's. */
 export function deliverableProjectOpenToClient(clientId: string): SQL {
@@ -123,3 +139,43 @@ export function deliverableProjectOpenToClient(clientId: string): SQL {
     and ${projects.id} = ${deliverables.projectId}
     and (${projects.clientId} is null or ${projects.clientId} = ${clientId}))`;
 }
+
+/** The outer `email_deliveries` row is the last mail to its recipient about its share link. */
+export function isLatestLinkMail(): SQL {
+  return sql`not exists (select 1 from ${emailDeliveries} later where later.workspace_id = ${emailDeliveries.workspaceId}
+    and later.share_link_id = ${emailDeliveries.shareLinkId} and later.recipient = ${emailDeliveries.recipient}
+    and (later.created_at, later.id) > (${emailDeliveries.createdAt}, ${emailDeliveries.id}))`;
+}
+
+const sessionsOfGuest = sql`from ${guestSessions} where ${guestSessions.workspaceId} = ${guestIdentities.workspaceId}
+  and ${guestSessions.shareLinkId} = ${guestIdentities.shareLinkId} and ${guestSessions.guestIdentityId} = ${guestIdentities.id}`;
+
+/** The outer `guest_identities` row proved its address in one of its sessions. */
+export const guestVerified: SQL<boolean> = sql<boolean>`exists (select 1 ${sessionsOfGuest} and ${guestSessions.verifiedAt} is not null)`;
+
+/**
+ * The name staff read for the outer `guest_identities` row: the one given where the
+ * address was proved, else the last one given. The identity's own is the first ever
+ * typed, by anyone, and stands in only for guests from before sessions.
+ */
+export const latestGuestName: SQL<string> = sql<string>`coalesce((select ${guestSessions.displayName} ${sessionsOfGuest}
+  order by ${guestSessions.verifiedAt} is not null desc, ${guestSessions.createdAt} desc limit 1), ${guestIdentities.displayName})`;
+
+/** How long an opening of a version by someone outside stands before the next is written down. */
+export const VERSION_OPENED_EVERY_SECONDS = 15;
+/**
+ * An opening counts against a note written up to this much later: it may be the
+ * last one written down, and its reader reads a little after it. More than the above.
+ */
+const OPENED_MARGIN_SECONDS = 30;
+
+/** `versions.external_opened_at` as written down now; by the clock, as the transaction may have waited. */
+export const versionOpenedNow = () => sql<Date>`clock_timestamp()`;
+
+/** A version whose opening now is to be written down. */
+export const versionOpeningDue = () =>
+  sql`(${versions.externalOpenedAt} is null or ${versions.externalOpenedAt} < now() - ${VERSION_OPENED_EVERY_SECONDS} * interval '1 second')`;
+
+/** The version was opened by someone outside after this comment on it was written, or may have been. */
+export const versionOpenedSinceComment = () =>
+  sql`(${versions.externalOpenedAt} is not null and ${versions.externalOpenedAt} > ${comments.createdAt} - ${OPENED_MARGIN_SECONDS} * interval '1 second')`;

@@ -9,6 +9,7 @@ import {
   type AppAuth,
   type SendAuthEmailFn,
 } from "@repo/auth";
+import { loadShareTokens, type ShareTokens } from "@repo/commands";
 import { InvalidCursorError, pingDatabase, type Database } from "@repo/db";
 import { isInvitationOpenForEmail } from "@repo/db/lookups";
 import type { AuthMethodsSummary } from "@repo/shared";
@@ -47,6 +48,7 @@ import { createHealthRoutes } from "./routes/health.js";
 import { createInvitationRoutes } from "./routes/invitations.js";
 import { createLibraryRoutes } from "./routes/library.js";
 import { createMeRoutes } from "./routes/me.js";
+import { createInboxRoutes } from "./routes/inbox.js";
 import { createNotificationRoutes } from "./routes/notifications.js";
 import { createOnboardingRoutes } from "./routes/onboarding.js";
 import { createPayoutRoutes } from "./routes/payouts.js";
@@ -63,6 +65,7 @@ import { createReviewRoutes } from "./routes/reviews.js";
 import { createScriptRoutes } from "./routes/scripts.js";
 import { createSearchRoutes } from "./routes/search.js";
 import { createShareLinkRoutes } from "./routes/share-links.js";
+import type { SendGuestCode } from "./commands/guest-codes.js";
 import { createTaskRoutes } from "./routes/tasks.js";
 import { createUploadRoutes } from "./routes/uploads.js";
 import { createVideoRoutes } from "./routes/videos.js";
@@ -70,7 +73,6 @@ import { createWorkflowRoutes } from "./routes/workflow.js";
 import { createWorkloadRoutes } from "./routes/workload.js";
 import { createWorkspaceRoutes } from "./routes/workspace.js";
 import type { VideoQueueHandle } from "./services/video-queue.js";
-import { createNotificationService, type NotificationService } from "./services/notifications.js";
 import {
   createWorkspaceSlugCache,
   type WorkspaceSlugCache,
@@ -81,6 +83,10 @@ export interface BuildApiServerDeps {
   auth: AppAuth | (Pick<AppAuth, "api"> & BetterAuthHandlerLike);
   domainConfig: DomainConfig;
   sendEmail: SendAuthEmailFn;
+  /** Mails a guest their code. Without it asking for one answers 503. */
+  sendGuestCode?: SendGuestCode;
+  /** Writes share link tokens. Defaults to `SHARE_LINK_TOKEN_KEYS`. */
+  shareTokens?: ShareTokens;
   redis?: Redis;
   workspaceCache?: WorkspaceSlugCache;
   checkPostgres?: () => Promise<void>;
@@ -103,7 +109,6 @@ export interface BuildApiServerDeps {
   logger?: Parameters<typeof loggerOptions>[0];
   storage?: StorageClient;
   videoQueue?: VideoQueueHandle;
-  notificationService?: NotificationService;
   publishChatEvent?: (event: import("@repo/shared").ChatServerEvent) => void | Promise<void>;
   /** Sees every route as it is registered; the tenant fuzz suite collects them. */
   onRoute?: (route: { method: string | string[]; url: string }) => void;
@@ -148,13 +153,6 @@ export async function buildApiServer(
   const workspaceCache =
     deps.workspaceCache ?? createWorkspaceSlugCache(deps.db, deps.redis);
 
-  const notificationService =
-    deps.notificationService ??
-    createNotificationService({
-      db: deps.db,
-      redis: deps.redis,
-    });
-
   await app.register(helmet, {
     contentSecurityPolicy: false,
   });
@@ -191,6 +189,8 @@ export async function buildApiServer(
     // Every limiter answers the same 429 (`RATE_LIMITED` + `Retry-After`).
     errorResponseBuilder: (_request, context) => rateLimited(context.ttl / 1000),
   });
+
+  const shareTokens = deps.shareTokens ?? loadShareTokens();
 
   const limiter: RateLimiter = createRateLimiter({
     enabled: deps.authRateLimit ?? false,
@@ -315,7 +315,6 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
-      notificationService,
     }),
   );
 
@@ -395,7 +394,6 @@ export async function buildApiServer(
       auth: deps.auth,
       domainConfig: deps.domainConfig,
       storage: deps.storage,
-      notificationService,
     }),
   );
 
@@ -421,7 +419,6 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
-      notificationService,
     }),
   );
 
@@ -432,7 +429,6 @@ export async function buildApiServer(
       domainConfig: deps.domainConfig,
       storage: deps.storage,
       videoQueue: deps.videoQueue,
-      notificationService,
     }),
   );
 
@@ -459,6 +455,7 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
+      shareTokens,
     }),
   );
 
@@ -468,6 +465,8 @@ export async function buildApiServer(
       auth: deps.auth,
       domainConfig: deps.domainConfig,
       storage: deps.storage,
+      sendGuestCode: deps.sendGuestCode,
+      shareTokens,
     }),
   );
 
@@ -504,7 +503,6 @@ export async function buildApiServer(
         if (!deps.redis) return;
         await deps.redis.publish(CHAT_EVENTS_CHANNEL, JSON.stringify(event));
       }),
-      notificationService,
     }),
   );
 
@@ -521,8 +519,11 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
+      shareTokens,
     }),
   );
+
+  await app.register(createInboxRoutes({ db: deps.db, auth: deps.auth, domainConfig: deps.domainConfig }));
 
   await app.register(
     createSearchRoutes({
@@ -546,7 +547,6 @@ export async function buildApiServer(
       auth: deps.auth,
       domainConfig: deps.domainConfig,
       webhookSecret: deps.billingWebhookSecret ?? process.env.BILLING_WEBHOOK_SECRET,
-      notificationService,
     }),
   );
 

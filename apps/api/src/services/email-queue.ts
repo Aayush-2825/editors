@@ -4,7 +4,19 @@ import { Queue, type ConnectionOptions } from "bullmq";
 
 export const EMAIL_QUEUE_NAME = "emails" as const;
 
+/** Goes from the API to the worker over the queue and nowhere else: never into the outbox, a row or a log. */
+export interface GuestCodeMail {
+  /** `email_deliveries.id`, which keeps whether it was sent. */
+  deliveryId: string;
+  workspaceId: string;
+  workspaceName: string;
+  to: string;
+  code: string;
+  expiresAt: string;
+}
+
 export type WorkerEmailJobPayload =
+  | ({ type: "guest_code" } & GuestCodeMail)
   | {
       type: "workspace_invite";
       to: string;
@@ -59,17 +71,6 @@ export type WorkerEmailJobPayload =
       subject: string;
       html: string;
       text?: string;
-    }
-  | {
-      type: "notification_email";
-      to: string;
-      recipientName?: string;
-      subject: string;
-      body: string;
-      linkUrl?: string;
-      notificationType: string;
-      workspaceId: string;
-      userId: string;
     };
 
 export function mapAuthEmailToWorkerJob(payload: AuthEmailPayload): WorkerEmailJobPayload {
@@ -134,17 +135,8 @@ export function mapAuthEmailToWorkerJob(payload: AuthEmailPayload): WorkerEmailJ
 
 export interface EmailQueueHandle {
   sendEmail: SendAuthEmailFn;
-  /** Enqueue a notification email for asynchronous, deduplicated delivery. */
-  sendNotificationEmail: (job: {
-    to: string;
-    recipientName?: string;
-    subject: string;
-    body: string;
-    linkUrl?: string;
-    notificationType: string;
-    workspaceId: string;
-    userId: string;
-  }) => Promise<void>;
+  /** A guest's code (B6b). */
+  sendGuestCode: (mail: GuestCodeMail) => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -167,27 +159,9 @@ export function createBullmqEmailQueue(connection: ConnectionOptions): EmailQueu
       const jobPayload = mapAuthEmailToWorkerJob(payload);
       await queue.add(jobPayload.type, jobPayload);
     },
-    sendNotificationEmail: async (job) => {
-      const jobPayload: WorkerEmailJobPayload = {
-        type: "notification_email",
-        ...job,
-      };
-      // BullMQ rejects ":" inside custom job ids, so the id is normalised.
-      const jobId = [
-        "notification",
-        job.workspaceId,
-        job.userId,
-        job.notificationType,
-        job.subject,
-      ]
-        .join("-")
-        .replace(/[^a-zA-Z0-9_-]/g, "-")
-        .slice(0, 180);
-      await queue.add("notification_email", jobPayload, {
-        // One in-flight delivery per notification type and recipient keeps
-        // retries from sending the same alert twice.
-        jobId,
-      });
+    sendGuestCode: async (mail) => {
+      // Not kept in Redis once it is done or given up: the job holds the code.
+      await queue.add("guest_code", { type: "guest_code", ...mail }, { removeOnComplete: true, removeOnFail: true });
     },
     close: async () => {
       await queue.close();

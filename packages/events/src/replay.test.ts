@@ -49,7 +49,7 @@ describe("replayEvents", () => {
     const f = fakes([]);
     await replayEvents({ ...base, ...f, queueName: EMAIL_QUEUE, processedBy: "email", workspaceId: "w", to: new Date("2026-02-01") });
     expect(f.queries[0]).toMatchObject({
-      types: ["review.requested", "review.completed", "review.reviewers_amended", "workspace.storage_level_raised"],
+      types: ["review.requested", "delivery.sent_to_client", "deliverable.delivered", "review.completed", "review.reviewers_amended", "workspace.storage_level_raised", "task.assigned", "comment.created", "chat.message_created"],
       processedBy: "email",
       workspaceId: "w",
       includeDead: false,

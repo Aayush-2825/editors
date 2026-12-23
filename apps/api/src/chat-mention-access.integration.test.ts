@@ -24,11 +24,11 @@ import {
   testDatabaseUrls,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { deliverAll } from "../test/consume.js";
 import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
-import { createNotificationService } from "./services/notifications.js";
 
 type Role = "agency_owner" | "project_manager" | "editor" | "scriptwriter";
 
@@ -69,13 +69,19 @@ describe("CV0: chat mentions respect channel access", () => {
   let projectChannelId = "";
   let workspaceChannelId = "";
 
-  const post = (as: Key, channelId: string, body: string) =>
-    app.inject({
+  /** Sends a message, and delivers what it tells. */
+  const post = async (as: Key, channelId: string, body: string) => {
+    const response = await app.inject({
       method: "POST",
       url: `/api/v1/workspace/channels/${channelId}/messages`,
       headers: { cookie: ids[as].cookie, "x-workspace-slug": workspaceSlug },
       payload: { body },
     });
+    await deliverAll(dbHandle, workspaceId, (mail) => {
+      if (mail.userId !== null) queuedEmails.push({ to: mail.to, userId: mail.userId, subject: mail.subject, body: mail.body });
+    });
+    return response;
+  };
   const mentionRows = (who: Key) =>
     dbHandle.db
       .select({ id: notifications.id, title: notifications.title, body: notifications.body })
@@ -101,13 +107,6 @@ describe("CV0: chat mentions respect channel access", () => {
       redis,
       rateLimitMax: 500,
       publishChatEvent: async () => undefined,
-      notificationService: createNotificationService({
-        db: dbHandle.db,
-        redis,
-        enqueueEmail: async (job) => {
-          queuedEmails.push({ to: job.to, userId: job.userId, subject: job.subject, body: job.body });
-        },
-      }),
     });
 
     await dbHandle.db.insert(workspaces).values({

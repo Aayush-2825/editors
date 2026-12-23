@@ -9,24 +9,42 @@
  * the recipient's audience: a client never sees internal review states, and
  * people appear as a name only (D1).
  */
-import { authorize, loadActor, loadPolicyContext, type ResourceRef } from "@repo/authz";
+import { anonymousGuest, authorize, loadActor, loadPolicyContext, type ResourceRef } from "@repo/authz";
 import {
+  and,
+  channelMembers,
+  channels,
+  clientProjectAccess,
+  comments,
   deliverables,
+  desc,
   eq,
+  filterUsersWhoCanAccessChatChannel,
   inArray,
+  isNotNull,
+  isNull,
+  messages,
+  or,
+  projectFiles,
   projectMemberAssignments,
+  guestIdentities,
   projects,
+  rawAssignments,
+  rawFolders,
+  reviewDecisions,
   reviewRequestReviewers,
   reviewRequests,
+  shareLinks,
   tasks,
   users,
   versions,
+  workspaceInvoices,
   workspaceMembers,
   workspaces,
   type ScopedRepository,
 } from "@repo/db";
-import type { NotificationType } from "@repo/shared";
-import type { EventPayload } from "../catalogue.js";
+import { GRACE_PERIOD_DAYS, type InboxTargetType, type NotificationType } from "@repo/shared";
+import type { EventPayload, EventType } from "../catalogue.js";
 import { isEvent, type ConsumerEvent } from "./envelope.js";
 
 export type Audience = "staff" | "client";
@@ -40,7 +58,7 @@ export interface Delivery {
   readonly projectId: string | null;
   /** Null for an item about a project rather than a version. */
   readonly versionId: string | null;
-  readonly targetType: "review_request" | "version" | "project_access_request" | "workspace";
+  readonly targetType: InboxTargetType;
   readonly targetId: string;
   readonly groupKey: string;
   readonly text: (audience: Audience) => { title: string; body: string };
@@ -54,10 +72,26 @@ export interface ResolvedDelivery extends Delivery {
   readonly linkUrl: string;
 }
 
-const linkFor = (audience: Audience, d: { projectId: string; versionId: string }) =>
-  audience === "client"
-    ? `/portal/videos/${encodeURIComponent(d.versionId)}`
-    : `/projects/${encodeURIComponent(d.projectId)}/videos/${encodeURIComponent(d.versionId)}`;
+/** The start of what was written, as a notification shows it. */
+const excerpt = (text: string) => text.slice(0, 140);
+
+/**
+ * The conversation an event belongs to, null when it is none. Its items fold
+ * together, and it mails a person once in ten minutes (`email.ts`).
+ */
+export function conversationOf(event: { readonly type: string; readonly payload: Record<string, unknown> }): string | null {
+  if (event.type === ("comment.created" satisfies EventType)) return `comments:${String(event.payload.versionId)}`;
+  if (event.type === ("chat.message_created" satisfies EventType)) return `chat:${String(event.payload.channelId)}`;
+  return null;
+}
+
+/** A version's page; without a version, the project's (only staff hear of those). */
+const linkFor = (audience: Audience, { projectId, versionId }: { projectId: string; versionId: string | null }) => {
+  if (versionId === null) return `/projects/${encodeURIComponent(projectId)}`;
+  return audience === "client"
+    ? `/portal/videos/${encodeURIComponent(versionId)}`
+    : `/projects/${encodeURIComponent(projectId)}/videos/${encodeURIComponent(versionId)}`;
+};
 
 interface ReviewFacts {
   readonly name: string;
@@ -119,6 +153,30 @@ async function userName(repo: ScopedRepository, userId: string | null): Promise<
   return row?.name ?? "Someone";
 }
 
+/** The name a guest gave when they decided, which only staff read. */
+async function guestName(repo: ScopedRepository, decisionId: string): Promise<string> {
+  const [row] = await repo.select({ name: reviewDecisions.guestName }).from(reviewDecisions).where(eq(reviewDecisions.id, decisionId)).limit(1);
+  return row?.name ?? "A guest";
+}
+
+/** Every owner, and the project managers assigned to the project. */
+async function ownersAndPms(repo: ScopedRepository, projectId: string): Promise<string[]> {
+  const rows = await repo
+    .select({ userId: workspaceMembers.userId })
+    .from(workspaceMembers)
+    .leftJoin(
+      projectMemberAssignments,
+      and(eq(projectMemberAssignments.memberId, workspaceMembers.id), eq(projectMemberAssignments.projectId, projectId)),
+    )
+    .where(
+      or(
+        eq(workspaceMembers.role, "agency_owner"),
+        and(eq(workspaceMembers.role, "project_manager"), isNotNull(projectMemberAssignments.id)),
+      ),
+    );
+  return rows.map((row) => row.userId);
+}
+
 /**
  * "The PM" of a PM item (A8 plan Q4): the requester if they are an owner or PM;
  * otherwise the project managers assigned to the project; otherwise every owner.
@@ -157,14 +215,105 @@ async function seatUsers(repo: ScopedRepository, requestId: string, filter: { se
 
 const unique = <T>(values: readonly (T | null | undefined)[]): T[] => [...new Set(values.filter((v): v is T => v != null))];
 
-type Intent = Pick<Delivery, "userId" | "type" | "email" | "text">;
+type Intent = Pick<Delivery, "userId" | "type" | "email" | "text"> & {
+  /** Someone has to act on it, so it also goes to the person whose act raised it. */
+  readonly alsoToActor?: boolean;
+};
+
+const finalFiles = (name: string) => ({ title: `Final files ready: ${name}`, body: `The final files of ${name} are ready.` });
+
+/** The version that was handed over, while it still is: reopening takes it back. */
+async function deliveredVersion(repo: ScopedRepository, deliverableId: string): Promise<string | null> {
+  const [row] = await repo
+    .select({ versionId: deliverables.currentVersionId })
+    .from(deliverables)
+    .where(and(eq(deliverables.id, deliverableId), isNotNull(deliverables.deliveredAt)))
+    .limit(1);
+  return row?.versionId ?? null;
+}
+
+interface Plan {
+  readonly list: Intent[];
+  /** What a recipient must still be able to see. */
+  readonly resource: ResourceRef;
+  /** With a version the link is to it; without one, to the project. */
+  readonly refs: Pick<Delivery, "targetType" | "targetId" | "groupKey" | "versionId"> & { readonly projectId: string };
+}
+
+const counted = (count: number, thing: string) => (count === 0 ? [] : [`${count} ${thing}${count === 1 ? "" : "s"}`]);
+
+/** A task that is still theirs. */
+async function taskAssigned(repo: ScopedRepository, { payload, actor }: ConsumerEvent<"task.assigned">): Promise<Plan | null> {
+  const { taskId, projectId, assigneeId } = payload;
+  const [task] = await repo
+    .select({ title: tasks.title, description: tasks.description })
+    .from(tasks)
+    .where(and(eq(tasks.id, taskId), eq(tasks.assigneeId, assigneeId)))
+    .limit(1);
+  if (!task) return null;
+  const title = `${await userName(repo, actor?.id ?? null)} assigned you "${task.title}"`;
+  const body = excerpt(task.description || "A new task is waiting for you.");
+  return {
+    resource: { kind: "task", id: taskId },
+    refs: { projectId, versionId: null, targetType: "task", targetId: taskId, groupKey: `task:${taskId}` },
+    list: [{ userId: assigneeId, type: "task_assigned", email: true, text: () => ({ title, body }) }],
+  };
+}
+
+/** The version's uploader and whoever made the video hear what is said about it. */
+async function commentCreated(repo: ScopedRepository, event: ConsumerEvent<"comment.created">): Promise<Plan | null> {
+  const { commentId, versionId, projectId } = event.payload;
+  const [row] = await repo
+    .select({ text: comments.plainText, authorId: comments.authorUserId, name: deliverables.name, uploadedBy: versions.uploadedBy, createdById: deliverables.createdById })
+    .from(comments)
+    .innerJoin(versions, eq(versions.id, comments.versionId))
+    .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
+    .where(and(eq(comments.id, commentId), isNull(comments.deletedAt)))
+    .limit(1);
+  if (!row) return null;
+  const text = { title: `${await userName(repo, row.authorId)} commented on ${row.name}`, body: excerpt(row.text) };
+  return {
+    resource: { kind: "comment", id: commentId },
+    refs: { projectId, versionId, targetType: "comment", targetId: commentId, groupKey: conversationOf(event)! },
+    list: unique([row.uploadedBy, row.createdById]).map((userId) => ({ userId, type: "video_comment", email: true, text: () => text })),
+  };
+}
+
+/** Footage that is still theirs and still there. */
+async function rawAssigned(repo: ScopedRepository, { payload, actor }: ConsumerEvent<"raw.assigned">): Promise<Plan | null> {
+  const { projectId, memberId, folderIds, fileIds } = payload;
+  const [to] = await repo
+    .select({ userId: workspaceMembers.userId, project: projects.name })
+    .from(workspaceMembers)
+    .innerJoin(projects, eq(projects.id, projectId))
+    .where(eq(workspaceMembers.id, memberId))
+    .limit(1);
+  if (!to) return null;
+  const folders = await repo
+    .select({ id: rawFolders.id })
+    .from(rawAssignments)
+    .innerJoin(rawFolders, and(eq(rawFolders.id, rawAssignments.rawFolderId), isNull(rawFolders.deletedAt)))
+    .where(and(eq(rawAssignments.memberId, memberId), inArray(rawAssignments.rawFolderId, folderIds)));
+  const files = await repo
+    .select({ id: projectFiles.id })
+    .from(rawAssignments)
+    .innerJoin(projectFiles, and(eq(projectFiles.id, rawAssignments.projectFileId), isNull(projectFiles.deletedAt)))
+    .where(and(eq(rawAssignments.memberId, memberId), inArray(rawAssignments.projectFileId, fileIds)));
+  const what = [...counted(folders.length, "folder"), ...counted(files.length, "file")];
+  if (what.length === 0) return null;
+  const text = { title: `${await userName(repo, actor?.id ?? null)} assigned you footage in ${to.project}`, body: `${what.join(" and ")}.` };
+  return {
+    resource: { kind: "project", id: projectId },
+    refs: { projectId, versionId: null, targetType: "project", targetId: projectId, groupKey: `raw:${projectId}` },
+    list: [{ userId: to.userId, type: "raw_assigned", email: false, text: () => text }],
+  };
+}
 
 /** The deliveries an event intends, before the access check and the actor exclusion. */
-async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<{
-  readonly list: Intent[];
-  readonly resource: ResourceRef;
-  readonly refs: Pick<Delivery, "targetType" | "targetId" | "groupKey"> & { readonly projectId: string; readonly versionId: string };
-} | null> {
+async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<Plan | null> {
+  if (isEvent(event, "task.assigned")) return taskAssigned(repo, event);
+  if (isEvent(event, "comment.created")) return commentCreated(repo, event);
+  if (isEvent(event, "raw.assigned")) return rawAssigned(repo, event);
   if (isEvent(event, "version.ready") || isEvent(event, "version.failed")) {
     const p = event.payload;
     const facts = await loadFacts(repo, p);
@@ -184,6 +333,23 @@ async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<{
               : { title: `Version ${p.versionNumber} failed to process`, body: `${facts.name} could not be processed. Upload it again.` },
         },
       ],
+    };
+  }
+
+  if (isEvent(event, "deliverable.delivered")) {
+    const { projectId, deliverableId } = event.payload;
+    const versionId = await deliveredVersion(repo, deliverableId);
+    const facts = versionId && (await loadFacts(repo, { deliverableId, versionId, taskId: null }));
+    if (!facts) return null;
+    const contacts = await repo
+      .select({ userId: workspaceMembers.userId })
+      .from(clientProjectAccess)
+      .innerJoin(workspaceMembers, eq(workspaceMembers.id, clientProjectAccess.memberId))
+      .where(eq(clientProjectAccess.projectId, projectId));
+    return {
+      resource: { kind: "version", id: versionId },
+      refs: { projectId, versionId, targetType: "version", targetId: versionId, groupKey: `version:${versionId}` },
+      list: contacts.map(({ userId }) => ({ userId, type: "delivered", email: true, text: () => finalFiles(facts.name) })),
     };
   }
 
@@ -239,7 +405,7 @@ async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<{
         .where(eq(reviewRequestReviewers.requestId, p.requestId));
       const counted = seats.filter((s) => s.state !== "ineligible");
       const approved = counted.filter((s) => s.state === "approved").length;
-      const decider = d.decidedBy.kind === "guest" ? "A guest" : await userName(repo, d.decidedBy.id);
+      const decider = d.decidedBy.kind === "guest" ? await guestName(repo, d.decisionId) : await userName(repo, d.decidedBy.id);
       list.push({
         userId: facts.requestedBy,
         type: "review_decided",
@@ -262,11 +428,13 @@ async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<{
         list.push({ userId, type, email: true, text });
       }
       if (c.outcome === "approved" && c.stage === "internal" && !c.isFinal) {
-        for (const userId of await pmRecipients(repo, { projectId: p.projectId, requestedBy: facts.requestedBy })) {
+        const requester = await pmRecipients(repo, { projectId: p.projectId, requestedBy: facts.requestedBy });
+        for (const userId of unique([...requester, ...(await ownersAndPms(repo, p.projectId))])) {
           list.push({
             userId,
             type: "send_to_client_ready",
             email: false,
+            alsoToActor: true,
             text: () => ({ title: `Ready to send to the client: ${facts.name}`, body: `${label} passed internal review.` }),
           });
         }
@@ -341,7 +509,7 @@ async function accessDeliveries(repo: ScopedRepository, event: AccessEvent): Pro
     groupKey: `access:${requestId}`,
     audience: "staff" as const,
   };
-  const delivery = (to: string, type: NotificationType, text: { title: string; body: string }, linkUrl: string) => ({
+  const delivery = (to: string, type: NotificationType, text: { title: string; body: string }, linkUrl: string): ResolvedDelivery => ({
     ...base,
     userId: to,
     type,
@@ -365,7 +533,8 @@ async function accessDeliveries(repo: ScopedRepository, event: AccessEvent): Pro
   if (!actor || actor.kind !== "member") return [];
   if (event.payload.decision === "decline") {
     const text = { title: "Access request declined", body: "Ask your project manager if you still need it." };
-    return [delivery(userId, "project_access_decided", text, "/projects")];
+    // Without the project: they may not see it, and the item must stay readable.
+    return [{ ...delivery(userId, "project_access_decided", text, "/projects"), projectId: null }];
   }
   if (!(await audienceOf(repo, userId, { kind: "project", id: projectId }))) return [];
   const text = { title: `Access granted: ${project.name}`, body: "You can open the project now." };
@@ -386,14 +555,11 @@ const STORAGE_TEXT = {
   }),
 } as const;
 
-/** Storage alerts (B7-PLAN §5.5): the owners, as long as they may still read billing. */
-async function storageDeliveries(
+/** To the owners, as long as they may still read billing. */
+async function ownerDeliveries(
   repo: ScopedRepository,
-  event: ConsumerEvent<"workspace.storage_level_raised">,
+  items: readonly { type: "storage_alert" | "billing" | "payment_overdue"; title: string; body: string; groupKey: string; email?: boolean }[],
 ): Promise<ResolvedDelivery[]> {
-  const [workspace] = await repo.select({ planConfig: workspaces.planConfig }).from(workspaces).limit(1);
-  if (!workspace) return [];
-  const text = STORAGE_TEXT[event.payload.level](workspace.planConfig.overageEnabled);
   const resource: ResourceRef = { kind: "workspace", id: repo.workspaceId };
   const owners = await repo
     .select({ userId: workspaceMembers.userId })
@@ -403,27 +569,142 @@ async function storageDeliveries(
   for (const { userId } of owners) {
     const actor = await loadActor(repo, { userId });
     if (!actor || !authorize(await loadPolicyContext(repo, actor), resource, "view_billing").allow) continue;
-    out.push({
-      userId,
-      type: "storage_alert",
-      email: true,
-      projectId: null,
-      versionId: null,
-      targetType: "workspace",
-      targetId: repo.workspaceId,
-      groupKey: `storage:${repo.workspaceId}`,
-      audience: "staff",
-      ...text,
-      text: () => text,
-      linkUrl: "/billing",
-    });
+    for (const { email = false, ...item } of items) {
+      out.push({
+        ...item,
+        email,
+        userId,
+        projectId: null,
+        versionId: null,
+        targetType: "workspace",
+        targetId: repo.workspaceId,
+        audience: "staff",
+        text: () => item,
+        linkUrl: "/billing",
+      });
+    }
   }
   return out;
 }
 
-function refsFor(resource: ResourceRef) {
-  if (resource.kind === "project") return { projectIds: [resource.id] };
-  return resource.kind === "version" ? { versionIds: [resource.id] } : { requestIds: [resource.id] };
+/** Storage alerts (B7-PLAN §5.5). */
+async function storageDeliveries(
+  repo: ScopedRepository,
+  event: ConsumerEvent<"workspace.storage_level_raised">,
+): Promise<ResolvedDelivery[]> {
+  const [workspace] = await repo.select({ planConfig: workspaces.planConfig }).from(workspaces).limit(1);
+  if (!workspace) return [];
+  const text = STORAGE_TEXT[event.payload.level](workspace.planConfig.overageEnabled);
+  return ownerDeliveries(repo, [{ type: "storage_alert", ...text, groupKey: `storage:${repo.workspaceId}`, email: true }]);
+}
+
+type BillingEvent =
+  | ConsumerEvent<"billing.payment_confirmed">
+  | ConsumerEvent<"billing.payment_failed">
+  | ConsumerEvent<"billing.payment_due">
+  | ConsumerEvent<"workspace.grace_ended">;
+
+/** What the owners hear about their invoices: in the Inbox only, as before. */
+async function billingDeliveries(repo: ScopedRepository, event: BillingEvent): Promise<ResolvedDelivery[]> {
+  if (isEvent(event, "workspace.grace_ended")) {
+    const [unpaid] = counted(event.payload.invoiceIds.length, "unpaid invoice");
+    const body = `The grace period of ${GRACE_PERIOD_DAYS} days ended with ${unpaid}. Uploads, edits and comments are paused until the payment is confirmed. Existing files and playback stay available.`;
+    return ownerDeliveries(repo, [{ type: "payment_overdue", title: "Workspace is now read-only", body, groupKey: `billing:${repo.workspaceId}` }]);
+  }
+  const { invoiceId } = event.payload;
+  const groupKey = `billing:${invoiceId}`;
+  if (isEvent(event, "billing.payment_confirmed")) {
+    const { restored, storageGb } = event.payload;
+    return ownerDeliveries(repo, [
+      {
+        type: "billing",
+        title: restored ? "Payment confirmed — workspace access restored" : "Payment confirmed",
+        body: restored
+          ? "The outstanding invoice was paid. Uploads, edits and comments are available again."
+          : "The invoice was paid and recorded on your workspace account.",
+        groupKey,
+      },
+      ...(storageGb === null
+        ? []
+        : [
+            {
+              type: "storage_alert" as const,
+              title: "Storage capacity added",
+              body: `${storageGb} GB was added to the workspace storage entitlement.`,
+              groupKey: `storage:${repo.workspaceId}`,
+            },
+          ]),
+    ]);
+  }
+  // Nobody is chased for what was paid or voided meanwhile.
+  const [owed] = await repo
+    .select({ id: workspaceInvoices.id })
+    .from(workspaceInvoices)
+    .where(and(eq(workspaceInvoices.id, invoiceId), inArray(workspaceInvoices.status, ["open", "overdue"])))
+    .limit(1);
+  if (!owed) return [];
+  if (isEvent(event, "billing.payment_failed")) {
+    const body = `The payment for invoice ${invoiceId} did not go through. Update the payment method to keep the workspace writable during the grace period.`;
+    return ownerDeliveries(repo, [{ type: "payment_overdue", title: "Payment failed", body, groupKey }]);
+  }
+  const [due] = counted(event.payload.daysLeft, "day");
+  return ownerDeliveries(repo, [
+    {
+      type: "payment_overdue",
+      title: due ? `Invoice due in ${due}` : "Payment overdue — grace period running",
+      body: due
+        ? `Payment for invoice ${invoiceId} is due in ${due}. The workspace stays writable until the grace period ends.`
+        : `Payment for invoice ${invoiceId} is overdue. After ${GRACE_PERIOD_DAYS} days the workspace becomes read-only until the payment is confirmed.`,
+      groupKey,
+    },
+  ]);
+}
+
+/**
+ * Chat: a direct message tells the others in it, any other the people it names;
+ * each only while they may open the channel (CV0).
+ */
+async function chatDeliveries(repo: ScopedRepository, event: ConsumerEvent<"chat.message_created">): Promise<ResolvedDelivery[]> {
+  const { messageId, mentionedUserIds } = event.payload;
+  const [row] = await repo
+    .select({ body: messages.body, authorId: messages.authorUserId, channel: channels })
+    .from(messages)
+    .innerJoin(channels, eq(channels.id, messages.channelId))
+    .where(and(eq(messages.id, messageId), isNull(messages.deletedAt)))
+    .limit(1);
+  if (!row) return [];
+  const { channel, authorId } = row;
+  const dm = channel.kind === "dm";
+  const peers = dm ? await repo.select({ userId: channelMembers.userId }).from(channelMembers).where(eq(channelMembers.channelId, channel.id)) : [];
+  const meant = (dm ? peers.map((peer) => peer.userId) : mentionedUserIds).filter((userId) => userId !== authorId);
+  const people = await repo
+    .select({ userId: workspaceMembers.userId, role: workspaceMembers.role })
+    .from(workspaceMembers)
+    .where(inArray(workspaceMembers.userId, meant));
+  const readers = await filterUsersWhoCanAccessChatChannel(repo, channel, people);
+  const author = await userName(repo, authorId);
+  const text = { title: dm ? `New message from ${author}` : `${author} mentioned you in #${channel.name}`, body: excerpt(row.body) };
+  return readers.map(({ userId }) => ({
+    userId,
+    type: dm ? "dm" : "mention",
+    email: true,
+    projectId: channel.projectId,
+    versionId: null,
+    targetType: "channel",
+    targetId: channel.id,
+    groupKey: conversationOf(event)!,
+    audience: "staff",
+    ...text,
+    text: () => text,
+    linkUrl: `/chat?channelId=${encodeURIComponent(channel.id)}`,
+  }));
+}
+
+function refsFor({ kind, id }: ResourceRef) {
+  if (kind === "project") return { projectIds: [id] };
+  if (kind === "task") return { taskIds: [id] };
+  if (kind === "comment") return { commentIds: [id] };
+  return kind === "version" ? { versionIds: [id] } : { requestIds: [id] };
 }
 
 /** Who may see the target now, and as what; null when they may not. */
@@ -444,6 +725,15 @@ export async function resolveDeliveries(repo: ScopedRepository, event: ConsumerE
     return accessDeliveries(repo, event);
   }
   if (isEvent(event, "workspace.storage_level_raised")) return storageDeliveries(repo, event);
+  if (isEvent(event, "chat.message_created")) return chatDeliveries(repo, event);
+  if (
+    isEvent(event, "billing.payment_confirmed") ||
+    isEvent(event, "billing.payment_failed") ||
+    isEvent(event, "billing.payment_due") ||
+    isEvent(event, "workspace.grace_ended")
+  ) {
+    return billingDeliveries(repo, event);
+  }
   const planned = await intents(repo, event);
   if (!planned) return [];
   const actorUserId = event.actor && (event.actor.kind === "member" || event.actor.kind === "client") ? event.actor.id : null;
@@ -451,16 +741,118 @@ export async function resolveDeliveries(repo: ScopedRepository, event: ConsumerE
   const seen = new Set<string>();
   const out: ResolvedDelivery[] = [];
   for (const intent of planned.list) {
-    if (intent.userId === actorUserId) continue;
+    if (intent.userId === actorUserId && !intent.alsoToActor) continue;
     const key = `${intent.userId}:${intent.type}`;
     if (seen.has(key)) continue;
     seen.add(key);
     if (!audiences.has(intent.userId)) audiences.set(intent.userId, await audienceOf(repo, intent.userId, planned.resource));
     const audience = audiences.get(intent.userId);
     if (!audience) continue;
-    const delivery: Delivery = { ...intent, ...planned.refs };
+    const { userId, type, email, text } = intent;
+    const delivery: Delivery = { userId, type, email, text, ...planned.refs };
     out.push({ ...delivery, audience, ...intent.text(audience), linkUrl: linkFor(audience, planned.refs) });
   }
   return out;
 }
 
+/** A mail to someone without an account, about the share link they were given. */
+export interface GuestMail {
+  readonly email: string;
+  readonly type: NotificationType;
+  readonly shareLinkId: string;
+  readonly tokenKeyId: string;
+  readonly hasPasscode: boolean;
+  readonly title: string;
+  readonly body: string;
+  /** They asked to get no more mails about this link. */
+  readonly stopped: boolean;
+}
+
+/**
+ * The guests an event writes to (B6-PLAN §6). As with members, what it is about is
+ * read again now: a closed review, a seat taken back or a link that no longer
+ * opens gives nothing.
+ */
+export async function resolveGuestMails(repo: ScopedRepository, event: ConsumerEvent): Promise<GuestMail[]> {
+  if (isEvent(event, "deliverable.delivered")) return deliveredGuestMails(repo, event.payload.deliverableId);
+  if (!isEvent(event, "delivery.sent_to_client")) return [];
+  const { requestId, shareLinkId, guestSeatIds, deliverableId, versionId } = event.payload;
+  if (shareLinkId === null || guestSeatIds.length === 0) return [];
+  const [link] = await repo.select().from(shareLinks).where(eq(shareLinks.id, shareLinkId)).limit(1);
+  const opens = link && link.status === "active" && link.revokedAt === null && (link.expiresAt === null || link.expiresAt > new Date());
+  if (!opens || link.tokenKeyId === null) return [];
+  const { tokenKeyId } = link;
+  // The link of a suspended workspace opens nothing, and nothing is asked of an archived video.
+  const [place] = await repo
+    .select({ status: workspaces.status, isArchived: deliverables.isArchived })
+    .from(deliverables)
+    .innerJoin(workspaces, eq(workspaces.id, deliverables.workspaceId))
+    .where(eq(deliverables.id, deliverableId))
+    .limit(1);
+  if (!place || place.status === "suspended" || place.isArchived) return [];
+  const facts = await loadFacts(repo, { requestId, deliverableId, versionId, taskId: null });
+  if (!facts) return [];
+  const seats = await repo
+    .select({ email: reviewRequestReviewers.guestEmail, stoppedAt: guestIdentities.emailsStoppedAt })
+    .from(reviewRequestReviewers)
+    .innerJoin(reviewRequests, eq(reviewRequests.id, reviewRequestReviewers.requestId))
+    .leftJoin(guestIdentities, and(eq(guestIdentities.shareLinkId, shareLinkId), eq(guestIdentities.email, reviewRequestReviewers.guestEmail)))
+    .where(
+      and(
+        inArray(reviewRequestReviewers.id, [...guestSeatIds]),
+        eq(reviewRequestReviewers.state, "pending"),
+        isNotNull(reviewRequestReviewers.guestEmail),
+        eq(reviewRequests.status, "open"),
+      ),
+    )
+    .orderBy(reviewRequestReviewers.id);
+  const sender = await userName(repo, facts.requestedBy);
+  return seats.map((seat) => ({
+    email: seat.email!,
+    type: "review_requested",
+    shareLinkId,
+    tokenKeyId,
+    hasPasscode: link.passcodeHash !== null,
+    title: `Review requested: ${facts.name}`,
+    body: `${sender} asked you to review ${facts.name} v${facts.versionNumber}.`,
+    stopped: seat.stoppedAt !== null,
+  }));
+}
+
+/**
+ * Whoever decided on the video as a guest hears once that it was delivered, by the
+ * newest of their links that still shows it. Stopping the mails of that link does
+ * not send them by an older one.
+ */
+async function deliveredGuestMails(repo: ScopedRepository, deliverableId: string): Promise<GuestMail[]> {
+  const versionId = await deliveredVersion(repo, deliverableId);
+  const facts = versionId && (await loadFacts(repo, { deliverableId, versionId, taskId: null }));
+  if (!facts) return [];
+  const deciders = await repo
+    .select({
+      email: guestIdentities.email,
+      stoppedAt: guestIdentities.emailsStoppedAt,
+      shareLinkId: shareLinks.id,
+      tokenKeyId: shareLinks.tokenKeyId,
+      passcodeHash: shareLinks.passcodeHash,
+    })
+    .from(reviewDecisions)
+    .innerJoin(reviewRequests, eq(reviewRequests.id, reviewDecisions.requestId))
+    .innerJoin(guestIdentities, eq(guestIdentities.id, reviewDecisions.decidedById))
+    .innerJoin(shareLinks, eq(shareLinks.id, guestIdentities.shareLinkId))
+    .where(and(eq(reviewRequests.deliverableId, deliverableId), eq(reviewDecisions.decidedByKind, "guest"), isNotNull(shareLinks.tokenKeyId)))
+    .orderBy(desc(reviewDecisions.createdAt), desc(reviewDecisions.id));
+  const shows = new Map<string, boolean>();
+  const mails = new Map<string, GuestMail>();
+  for (const { email, stoppedAt, shareLinkId, tokenKeyId, passcodeHash } of deciders) {
+    if (mails.has(email)) continue;
+    if (!shows.has(shareLinkId)) {
+      const ctx = await loadPolicyContext(repo, anonymousGuest(repo, shareLinkId), { versionIds: [versionId] });
+      shows.set(shareLinkId, authorize(ctx, { kind: "version", id: versionId }, "view").allow);
+    }
+    if (!shows.get(shareLinkId)) continue;
+    const mail = { email, type: "delivered", shareLinkId, tokenKeyId: tokenKeyId!, hasPasscode: passcodeHash !== null, stopped: stoppedAt !== null } as const;
+    mails.set(email, { ...mail, ...finalFiles(facts.name) });
+  }
+  return [...mails.values()];
+}

@@ -200,9 +200,9 @@ export async function prepareUpload(ctx: InitiateContext): Promise<UploadPlan> {
   if (taskCategory === "delivered" || taskCategory === "archived") {
     throw new ApiHttpError(409, "TASK_CLOSED", "This task is delivered or archived; reopen it before adding a video.");
   }
-  // Sharing at upload time is a visibility change (§5.5 #2): others' requests are ignored.
-  const isClientVisible =
-    body.intent !== "project_file" && body.isClientVisible && authorize(policy, ref, "upload_client_visible").allow;
+  // Sharing at upload time is a visibility change (§5.5 #2), so asking for it needs that right.
+  const isClientVisible = body.intent !== "project_file" && body.isClientVisible;
+  if (isClientVisible) authz.assert(policy, ref, "upload_client_visible");
 
   const duplicateSuggestion = body.intent === "new_deliverable" ? await findDuplicate(authz, body) : null;
 
