@@ -275,7 +275,8 @@ export function expectedDeliverable(
   action: keyof typeof DELIVERABLE_RULES,
   s: DeliverableState,
 ): Expected {
-  if ((profile === "client" || profile === "guest") && !s.clientVisible) return "visibility";
+  // Archived work is off the table outside the studio (B6 Q4).
+  if ((profile === "client" || profile === "guest") && (!s.clientVisible || s.archived)) return "visibility";
   if (s.workspace === "suspended") return "read_only";
   const rule: {
     who: readonly Profile[];

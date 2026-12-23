@@ -101,10 +101,8 @@ export async function sendToClient(repo: ScopedRepository, input: SendToClient) 
     {
       before: async (tx, { deliverableId }) => (forGuests ? reusableLink(tx, deliverableId, input) : null),
       // Before the copy is judged: a second send is told that the first went, not that its page is old.
-      check: ({ request, deliverable }, project) => {
+      check: ({ request }) => {
         if (request) throw new ApiHttpError(409, "REQUEST_ALREADY_OPEN", "This version already has an open review.");
-        if (deliverable.isArchived) throw new ApiHttpError(409, "DELIVERABLE_ARCHIVED", "This video asset is archived.");
-        if (project.archived) throw new ApiHttpError(409, "INVALID_TRANSITION", "This project is archived.");
       },
       after: async (tx, { chain: { version, deliverable }, requestId, held }) => {
         let shareLink: { id: string; reused: boolean; tokenKeyId: string } | null = null;

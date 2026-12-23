@@ -121,6 +121,8 @@ function guestVisibility(ctx: PolicyContext, actor: GuestActor, target: Target):
 
 /** The client-visible slice of a deliverable, version, request or comment. */
 function clientContentVisibility(target: Target): Decision {
+  // Archived work is off the table for them, with everything on it (B6-PLAN Q4).
+  if (target.deliverable?.isArchived) return deny("visibility");
   if (target.deliverable && !target.deliverable.hasClientVisibleVersion) return deny("visibility");
   if (target.version && !target.version.isClientVisible) return deny("visibility");
   if (target.ref.kind === "review_request" && target.request?.stage !== "client") {

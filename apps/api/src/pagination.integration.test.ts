@@ -454,22 +454,25 @@ describe("query count", () => {
   });
 });
 
-/**
- * Today's rule, pinned: archiving does not hide a deliverable from clients or
- * share-link guests. B6 decides the rule with the registry; change this then.
- */
-describe("archived deliverables stay visible outside", () => {
-  it("to a client, in the paged list", async () => {
-    const archived = await oracle("client", "deliverable", deliverablesSql("is_archived"));
-    expect(archived.length).toBeGreaterThan(0);
-    expect((await walk("client", videos, "assets", 3)).ids).toEqual(expect.arrayContaining(archived));
+/** B6h: archived work is off the table outside the studio, however a list is paged. */
+describe("archived deliverables are hidden outside", () => {
+  it("from a client, whose pages stay full", async () => {
+    const { rows } = await handle.pool.query<{ id: string }>(
+      `select distinct d.id from deliverables d join versions v on v.deliverable_id = d.id
+        where d.project_id = '${P}' and d.is_archived and d.deleted_at is null and v.is_client_visible and v.deleted_at is null`,
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    const { ids, bodies } = await walk("client", videos, "assets", 3);
+    expect(ids.filter((id) => rows.some((row) => row.id === id))).toEqual([]);
+    const sizes = bodies.map((body) => (JSON.parse(body) as { assets: unknown[] }).assets.length);
+    expect(sizes.slice(0, -1)).toEqual(sizes.slice(0, -1).map(() => 3));
   });
 
-  it("to a share-link guest", async () => {
+  it("from a share-link guest", async () => {
     await handle.db.update(deliverables).set({ isArchived: true }).where(eq(deliverables.id, "asset-a"));
     await handle.db.update(versions).set({ isClientVisible: true }).where(eq(versions.id, "version-a"));
     const response = await app.inject({ method: "GET", url: "/api/v1/share/token-a" });
     expect(response.statusCode, response.body).toBe(200);
-    expect(response.body).toContain("asset-a");
+    expect(response.body).not.toContain("asset-a");
   });
 });

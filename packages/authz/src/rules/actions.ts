@@ -64,7 +64,6 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "request_review_client":
       return requestReview(ctx, target, "open_client_review");
     case "send_to_client": {
-      if (isManager(actor) && target.deliverable?.isArchived) return deny("state", "INVALID_TRANSITION");
       const reveal = actionRule(ctx, target, "set_client_visible");
       return reveal.allow ? requestReview(ctx, target, "open_client_review") : reveal;
     }
@@ -307,6 +306,8 @@ function requestReview(
     allowed = version.uploadedBy === actor.userId || target.task?.assigneeId === actor.userId;
   }
   if (!allowed) return deny("role");
+  // Whoever were asked could not open archived work.
+  if (target.deliverable?.isArchived) return deny("state", "INVALID_TRANSITION");
   // One open request per version: the version is `in_review`, which the table does not open again.
   if (target.request) return deny("state", "INVALID_TRANSITION");
   const context = {

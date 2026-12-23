@@ -352,8 +352,8 @@ export interface RequestReviewInput {
 export interface AroundRequest<Held, Extra extends object> {
   /** After the seat holders and the project, before the deliverable: locks that sort between them. */
   readonly before: (tx: ScopedRepository, video: { readonly projectId: string; readonly deliverableId: string }) => Promise<Held>;
-  /** On the locked rows, before the caller's copy is judged. */
-  readonly check: (chain: ReviewChain, project: { readonly archived: boolean }) => void;
+  /** On the locked rows, before anything else is judged. */
+  readonly check: (chain: ReviewChain) => void;
   /** With the request open. What it returns is added to the response. */
   readonly after: (tx: ScopedRepository, opened: { readonly chain: ReviewChain; readonly requestId: string; readonly held: Held }) => Promise<Extra>;
 }
@@ -399,7 +399,10 @@ export async function requestReview<Held = void, Extra extends object = object>(
       const chain = await lockReviewChain(tx, { versionId: input.versionId });
       const { version, deliverable } = chain;
       assertProjectUnchanged(deliverable.projectId, found.projectId);
-      around?.check(chain, { archived: context.projectArchived });
+      around?.check(chain);
+      // Archived work is off the table: whoever were asked could not open it.
+      if (deliverable.isArchived) throw new ApiHttpError(409, "DELIVERABLE_ARCHIVED", "This video asset is archived.");
+      if (context.projectArchived) throw new ApiHttpError(409, "INVALID_TRANSITION", "This project is archived.");
       assertFresh("version", version, body.expectedRowVersion, versionRef);
 
       const move = versionReviewMachine.transition({

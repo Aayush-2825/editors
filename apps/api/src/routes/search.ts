@@ -20,11 +20,11 @@ import {
   projects,
   tasks,
   deliverables,
-  versions,
   type Database,
   type ScopedRepository,
   matchesText,
   hasVersion,
+  shownToClients,
   ilike,
 } from "@repo/db";
 import { searchQuerySchema } from "@repo/shared";
@@ -79,16 +79,10 @@ async function clientSearch(
         isNull(deliverables.deletedAt),
         ilike(deliverables.name, likePattern),
         inArray(deliverables.projectId, repo.select({ id: projects.id }).from(projects).where(theirs)),
-        inArray(
-          deliverables.id,
-          repo
-            .select({ id: versions.deliverableId })
-            .from(versions)
-            .where(and(eq(versions.isClientVisible, true), isNull(versions.deletedAt))),
-        ),
+        shownToClients(),
       ),
     )
-    .orderBy(desc(deliverables.updatedAt))
+    .orderBy(desc(deliverables.updatedAt), desc(deliverables.id))
     .limit(limit);
 
   const projectIds = projectRows.map((row) => row.id);

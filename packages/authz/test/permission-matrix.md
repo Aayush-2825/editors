@@ -547,8 +547,19 @@ D7: a delivered deliverable refuses uploads until reopened.
 |---|---|---|---|---|---|---|
 | open | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | delivered | state → 409 DELIVERABLE_DELIVERED | state → 409 DELIVERABLE_DELIVERED | state → 409 DELIVERABLE_DELIVERED | state → 409 DELIVERABLE_DELIVERED | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
-| archived | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| archived | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
 | delivered, read_only | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+
+### request_review_*
+
+Nothing is asked of an archived video, by either route.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| version draft | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| version draft, deliverable archived | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| version internal_approved | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
+| version internal_approved, deliverable archived | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
 
 ### send_to_client
 
@@ -568,7 +579,7 @@ PM or owner, once approved (F8).
 | deliverable approved | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | deliverable in_review | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | deliverable delivered | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
-| deliverable archived | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| deliverable archived | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
 | deliverable approved, read_only | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | task backlog | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
 | task in_progress | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
@@ -602,7 +613,7 @@ PM or owner, from anything not yet archived.
 | State | owner | pm | editor | scriptwriter | client | guest |
 |---|---|---|---|---|---|---|
 | deliverable active | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
-| deliverable archived | state → falls through to the command: 409 INVALID_TRANSITION | state → falls through to the command: 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| deliverable archived | state → falls through to the command: 409 INVALID_TRANSITION | state → falls through to the command: 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
 | deliverable active, read_only | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | task backlog | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
 | task in_progress | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
@@ -618,9 +629,9 @@ PM or owner, only an archived deliverable.
 
 | State | owner | pm | editor | scriptwriter | client | guest |
 |---|---|---|---|---|---|---|
-| deliverable archived | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| deliverable archived | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
 | deliverable active | state → falls through to the command: 409 INVALID_TRANSITION | state → falls through to the command: 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
-| deliverable archived, read_only | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| deliverable archived, read_only | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
 
 ### delete_deliverable
 

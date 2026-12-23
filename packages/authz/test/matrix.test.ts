@@ -669,6 +669,43 @@ describe("named cases, as HTTP answers", () => {
     }
   });
 
+  it("everything of an archived video is 404 for clients and guests, whatever is asked", () => {
+    const refs = [DELIVERABLE, version, { kind: "review_request", id: "r-1" }, { kind: "comment", id: "c-x" }] as const;
+    const at = (isArchived: boolean) => (actor: Actor) => (w: World) => {
+      scenario({ review: "in_review", request: "client", seat: "pending", clientVisible: true })(actor)(w);
+      w.comments = [{ id: "c-x", versionId: "v-1", taskId: null, audience: "client", authorUserId: SOMEONE, guestIdentityId: null, deleted: false }];
+      w.deliverables[0]!.isArchived = isArchived;
+    };
+    for (const profile of ["client", "guest"] as const) {
+      for (const ref of refs) {
+        expect(answer(profile, at(false), ref, "view"), `${profile} ${ref.kind}`).toBe("allowed");
+        expect(answer(profile, at(true), ref, "view"), `${profile} ${ref.kind}`).toEqual({ status: 404, code: "NOT_FOUND", reason: "visibility" });
+      }
+      for (const action of ["download", "comment", "approve", "request_changes"] as const) {
+        expect(answer(profile, at(true), version, action), `${profile} ${action}`).toMatchObject({ status: 404 });
+      }
+    }
+  });
+
+  it("a review of an archived video is refused by its state, for whoever may ask", () => {
+    const asks = [
+      ["request_review_internal", "draft", ["owner", "pm"]],
+      ["request_review_client", "internal_approved", ["owner", "pm"]],
+      ["send_to_client", "internal_approved", ["owner", "pm"]],
+    ] as const;
+    for (const [action, status, who] of asks) {
+      for (const isArchived of BOOLS) {
+        const edit = () => (w: World) => {
+          w.requests = [];
+          Object.assign(w.versions[0]!, { reviewStatus: status });
+          Object.assign(w.deliverables[0]!, { status, isArchived });
+        };
+        const expected = isArchived ? { status: 409, code: "INVALID_TRANSITION", reason: "state" } : "allowed";
+        for (const profile of who) expect(answer(profile, edit, version, action), `${action} ${profile}`).toEqual(expected);
+      }
+    }
+  });
+
   it("a version that is not client-visible is 404 for clients and guests", () => {
     for (const profile of ["client", "guest"] as const) {
       expect(answer(profile, internalVersion, version, "view")).toEqual({
@@ -898,6 +935,13 @@ function actionTables(): string[] {
     Object.assign(w.versions[0]!, { reviewStatus: "internal_approved", isClientVisible: false });
     Object.assign(w.deliverables[0]!, { status: "internal_approved", isArchived });
   };
+  const askInside = on({ kind: "version", id: "v-1" }, "request_review_internal");
+  const askClient = on({ kind: "version", id: "v-1" }, "request_review_client");
+  const readyToAsk = (isArchived: boolean) => () => (w: World) => {
+    w.requests = [];
+    Object.assign(w.versions[0]!, { reviewStatus: "draft" });
+    Object.assign(w.deliverables[0]!, { status: "draft", isArchived });
+  };
   const deliver = on(DELIVERABLE, "deliver");
   const deliverTask = on(TASK, "deliver");
   const reopen = on(DELIVERABLE, "reopen");
@@ -910,6 +954,12 @@ function actionTables(): string[] {
   const settle = on(PAYOUT, "payout_settle");
 
   return [
+    stateTable("request_review_*", "Nothing is asked of an archived video, by either route.", [
+      askInside("version draft", readyToAsk(false)),
+      askInside("version draft, deliverable archived", readyToAsk(true)),
+      askClient("version internal_approved", readyToSend(false)),
+      askClient("version internal_approved, deliverable archived", readyToSend(true)),
+    ]),
     stateTable("send_to_client", "PM or owner, a version approved inside, of a video that is not archived.", [
       sendVersion("version internal_approved", readyToSend(false)),
       sendVersion("version internal_approved, deliverable archived", readyToSend(true)),

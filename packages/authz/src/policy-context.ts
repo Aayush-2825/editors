@@ -107,7 +107,7 @@ export interface DeliverableFacts {
   readonly hasLedgerEntries?: boolean;
   /** `deliverables.current_version_id`. */
   readonly currentVersionId: string | null;
-  /** At least one live version is client-visible: clients and guests may see the deliverable. */
+  /** At least one live version is client-visible: clients and guests may see the deliverable, unless archived. */
   readonly hasClientVisibleVersion: boolean;
 }
 

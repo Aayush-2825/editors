@@ -16,7 +16,7 @@ import {
   lte,
   not,
   or,
-  hasClientVisibleVersion,
+  shownToClients,
   keyset,
   shareLinks,
   versions,
@@ -156,7 +156,7 @@ export function createShareLinkRoutes(
           eq(deliverables.workspaceId, link.workspaceId),
           isNull(deliverables.deletedAt),
           ...scope,
-          hasClientVisibleVersion(),
+          shownToClients(),
           keys.after,
         ),
       )

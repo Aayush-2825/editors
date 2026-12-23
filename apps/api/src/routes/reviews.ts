@@ -100,7 +100,9 @@ export function createReviewRoutes(deps: ReviewRoutesDeps): FastifyPluginAsyncZo
         const policy = await authz.load({ versionIds: [ref.id] });
         authz.assert(policy, ref, "view");
         const mayRequest = authorize(policy, ref, stage === "internal" ? "request_review_internal" : "request_review_client");
-        if (!mayRequest.allow) {
+        // Nobody can be asked about archived work: the command answers 404.
+        const archived = policy.deliverables.get(policy.versions.get(ref.id)!.deliverableId)!.isArchived;
+        if (!mayRequest.allow && !(mayRequest.reason === "state" && archived)) {
           const open = policy.openRequestByVersion.get(ref.id);
           // The stages must match: an internal requester never reads the client's people.
           if (open?.stage !== stage) assertAllowed(mayRequest);

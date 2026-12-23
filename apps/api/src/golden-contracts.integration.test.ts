@@ -207,9 +207,26 @@ const SINGLES = [
   `${P}/files/${id("file", 1)}/download`,
 ];
 
+/** Archived work: nothing is asked of it, and nobody outside finds it (B6-PLAN Q4, B6h). */
+const ARCHIVED = id("video", 12);
+type Rights = { actions: string[]; denied?: Record<string, string> };
+type Assets = { assets: { id: string; versions: { _perm: Rights }[] }[] };
+/** On its versions, for the studio: a review may no longer be asked for. */
+const notAsked = (recorded: string): string => {
+  const body = JSON.parse(recorded.slice(4)) as Assets;
+  const moved = "request_review_internal";
+  for (const version of body.assets.find((row) => row.id === ARCHIVED)?.versions ?? []) {
+    if (!version._perm.actions.includes(moved)) continue;
+    const { actions, denied, ...rest } = version._perm;
+    version._perm = { actions: actions.filter((action) => action !== moved), denied: { [moved]: "state", ...denied }, ...rest };
+  }
+  return `200 ${JSON.stringify(body)}`;
+};
+
 type Members = { members: { email?: string }[] };
-/** The one change of an answer `main` already gives (MASTER §2, FH §15): an address goes to whoever may see the team. */
+/** The changes of an answer `main` already gives: the above, and an address goes to whoever may see the team (MASTER §2, FH §15). */
 const ALLOWED = (who: Who, url: string, recorded: string): string => {
+  if (url.startsWith(`${P}/videos`) && recorded.startsWith("200 ")) return notAsked(recorded);
   if (!url.startsWith(`${P}/members`) || who === "owner" || who === "pm" || !recorded.startsWith("200 ")) return recorded;
   const body = JSON.parse(recorded.slice(4)) as Members;
   expect(body.members.every((row) => typeof row.email === "string")).toBe(true);
@@ -240,10 +257,66 @@ async function read(who: Who, url: string): Promise<string> {
   return golden.reads[key]!;
 }
 
+type Page = Record<string, unknown>;
+const isRow = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+const ofArchived = (row: unknown) =>
+  isRow(row) && (row.id === ARCHIVED || row.deliverableId === ARCHIVED || row.assetId === ARCHIVED || row.versionId === current(12));
+/** The pages of a list as one, each row once. The versions of a page follow its videos, so theirs is no order of the list. */
+function whole(pages: Page[]): Page {
+  const all: Page = {};
+  for (const page of pages) {
+    for (const [key, value] of Object.entries(page)) {
+      if (!Array.isArray(value)) all[key] ??= value;
+      else {
+        const rows = (all[key] ??= []) as unknown[];
+        const known = new Set(rows.map((row) => JSON.stringify(row)));
+        rows.push(...value.filter((row) => !known.has(JSON.stringify(row))));
+      }
+    }
+  }
+  if (Array.isArray(all.versions)) (all.versions as { id: string }[]).sort((a, b) => (a.id < b.id ? -1 : 1));
+  return all;
+}
+/** What was recorded, without the archived video. */
+function onTheTable(recorded: Page): Page {
+  const kept = Object.entries(recorded).map(([key, value]) => {
+    if (Array.isArray(value)) return [key, value.filter((row) => !ofArchived(row))];
+    return [key, key === "folderCounts" ? { ...(value as object), archived: 0 } : value];
+  });
+  return Object.fromEntries(kept) as Page;
+}
+/** Pages of a list of a client or a guest that held it, 0 for another list. Its place is taken by the next row, so whole lists are compared and not pages. */
+async function sameButArchived(who: Who, url: string, cursor: string, next: string): Promise<number> {
+  const pagesOf = async (answerTo: (url: string) => Promise<string> | string) => {
+    const pages: Page[] = [];
+    let at: string | null = null;
+    do {
+      const answer = await answerTo(`${url}${url.includes("?") ? "&" : "?"}limit=3${at === null ? "" : `&${cursor}=${encodeURIComponent(at)}`}`);
+      if (!answer.startsWith("200 {")) return [];
+      const { [next]: following, ...page } = JSON.parse(answer.slice(4)) as Page;
+      pages.push(page);
+      at = (following as string | null | undefined) ?? null;
+    } while (at !== null && pages.length < 50);
+    return pages;
+  };
+  const recorded = await pagesOf((page) => golden.reads[`${who} ${page}`]!);
+  if (!JSON.stringify(recorded).includes(ARCHIVED) && !JSON.stringify(recorded).includes('"archived":1')) return 0;
+  const now = await pagesOf(async (page) => call(who, "GET", page).then((response) => `${response.statusCode} ${response.body}`));
+  expect(JSON.stringify(now), `${who} ${url}`).not.toContain(ARCHIVED);
+  expect(JSON.stringify(whole(now)), `${who} ${url}`).toBe(JSON.stringify(onTheTable(whole(recorded))));
+  return now.length;
+}
+const withoutArchived: string[] = [];
+
 const compared: string[] = [];
 async function readList(who: Who, url: string, cursor = "cursor", next = "nextCursor"): Promise<number> {
   let at: string | null = null;
   let pages = 0;
+  const held = !commit && (who === "client" || who === "guest") ? await sameButArchived(who, url, cursor, next) : 0;
+  if (held > 0) {
+    withoutArchived.push(`${who} ${url}`);
+    return held;
+  }
   do {
     const query = `${url.includes("?") ? "&" : "?"}limit=3${at === null ? "" : `&${cursor}=${encodeURIComponent(at)}`}`;
     const recorded = await read(who, `${url}${query}`);
@@ -262,11 +335,34 @@ describe("the frozen reads", () => {
   });
 
   it.each(SINGLES)("%s", async (url) => {
-    for (const who of WHO) await read(who, url);
+    for (const who of WHO) {
+      const held = !commit && who === "client" && golden.reads[`${who} ${url}`]!.includes(ARCHIVED);
+      if (!held) await read(who, url);
+      else {
+        const [answer, recorded] = [(await call(who, "GET", url)).body, golden.reads[`${who} ${url}`]!.slice(4)];
+        expect(answer, `${who} ${url}`).toBe(JSON.stringify(onTheTable(JSON.parse(recorded) as Page)));
+        withoutArchived.push(`${who} ${url}`);
+      }
+    }
   });
 
   it("the share page, by link and by page", async () => {
     for (const n of range(3)) expect(await readList("guest", `/share/golden-${n}`)).toBeGreaterThan(0);
+  });
+
+  it("a client and a guest no longer find the archived video in the lists that held it", () => {
+    expect([...withoutArchived].sort()).toMatchInlineSnapshot(`
+      [
+        "client /portal",
+        "client /projects/00000000-0000-4000-9003-000000000000/folders/download",
+        "client /projects/00000000-0000-4000-9003-000000000000/videos",
+        "client /projects/00000000-0000-4000-9003-000000000000/videos?archived=true",
+        "client /projects/00000000-0000-4000-9003-000000000000/videos?folderName=Reels",
+        "client /projects/00000000-0000-4000-9003-000000000000/videos?unfiled=true",
+        "client /search?q=cut",
+        "guest /share/golden-0",
+      ]
+    `);
   });
 
   it("were recorded for every role, with cursors", () => {

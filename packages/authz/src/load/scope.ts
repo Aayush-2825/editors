@@ -10,7 +10,7 @@ import {
   deliverableProjectOpenToClient,
   deliverables,
   eq,
-  hasClientVisibleVersion,
+  shownToClients,
   inArray,
   projectHasClientVisibleWork,
   projectFiles,
@@ -93,8 +93,7 @@ export function visibleDeliverableCondition(ctx: PolicyContext) {
 
 /**
  * A `deliverables` condition for a client: in a granted project of their own
- * client, with a version they may see (Invariant 13). Archived ones included;
- * B6 decides that rule.
+ * client, on the table and with a version they may see (Invariant 13).
  */
 export function clientDeliverableCondition(ctx: PolicyContext) {
   const none = inArray(deliverables.id, []);
@@ -102,6 +101,6 @@ export function clientDeliverableCondition(ctx: PolicyContext) {
   return and(
     among(deliverables.projectId, [...(ctx.memberProjectIds ?? [])]) ?? none,
     deliverableProjectOpenToClient(ctx.actor.clientId),
-    hasClientVisibleVersion(),
+    shownToClients(),
   )!;
 }

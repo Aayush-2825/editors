@@ -90,23 +90,21 @@ export function matchesText(input: {
 }
 
 /**
- * The outer `deliverables` row has a version clients and guests may see: live,
- * client-visible and not trashed (the loader's `hasClientVisibleVersion`).
+ * Clients and guests may see the outer `deliverables` row, by what it is: it is not
+ * archived, and has a version for them, live, client-visible and not trashed. The
+ * same rule as `clientContentVisibility` in `@repo/authz`.
  */
-export function hasClientVisibleVersion(): SQL {
-  return sql`exists (select 1 from ${versions} where ${versions.workspaceId} = ${deliverables.workspaceId}
+export function shownToClients(): SQL {
+  return sql`(not ${deliverables.isArchived} and exists (select 1 from ${versions} where ${versions.workspaceId} = ${deliverables.workspaceId}
     and ${versions.deliverableId} = ${deliverables.id} and ${versions.isClientVisible}
-    and ${versions.deletedAt} is null and ${versions.processingStatus} <> 'trashed')`;
+    and ${versions.deletedAt} is null and ${versions.processingStatus} <> 'trashed'))`;
 }
 
-/**
- * The outer `projects` row holds something a client may open: a live deliverable
- * with a client-visible version. Archived ones count until B6h decides that rule.
- */
+/** The outer `projects` row holds something a client may open: a live deliverable that is `shownToClients`. */
 export function projectHasClientVisibleWork(): SQL {
   return sql`exists (select 1 from ${deliverables} where ${deliverables.workspaceId} = ${projects.workspaceId}
     and ${deliverables.projectId} = ${projects.id} and ${deliverables.deletedAt} is null
-    and ${hasClientVisibleVersion()})`;
+    and ${shownToClients()})`;
 }
 
 /**

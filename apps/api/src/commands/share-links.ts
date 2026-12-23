@@ -7,7 +7,7 @@ import {
   eq,
   generateId,
   guestSessions,
-  hasClientVisibleVersion,
+  shownToClients,
   inArray,
   isNull,
   lt,
@@ -271,7 +271,7 @@ async function assertSomethingToShow(tx: ScopedRepository, scope: CreateShareLin
         scope.deliverableId ? eq(deliverables.id, scope.deliverableId) : eq(deliverables.projectId, scope.projectId!),
         scope.folderName ? eq(deliverables.folderName, scope.folderName) : undefined,
         isNull(deliverables.deletedAt),
-        hasClientVisibleVersion(),
+        shownToClients(),
       ),
     )
     .limit(1);
