@@ -10,6 +10,7 @@ import {
   eq,
   notifications,
   users,
+  waitForLockWaits,
   workspaceInvoices,
   workspaces,
 } from "@repo/db/testing";
@@ -79,13 +80,7 @@ describe("the grace check takes the workspace lock first", () => {
       await holder.query("BEGIN");
       await holder.query("SELECT id FROM workspaces WHERE id = 'a' FOR NO KEY UPDATE");
       const grace = Promise.resolve(runGrace());
-      for (let tries = 0; tries < 200; tries++) {
-        const { rows } = await handle.pool.query(
-          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-        );
-        if (rows[0].n >= 1) break;
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
+      await waitForLockWaits(handle.pool, 1);
       // A payment locks the workspace and then this invoice. If the check already holds the invoice, the two deadlock.
       const probe = await handle.pool.connect();
       try {

@@ -3,7 +3,7 @@
  * the access check when it is opened, and reading and archiving a whole group.
  */
 import { consumeInbox } from "@repo/events/consumers";
-import { clients, deliverables, eq, generateId, notifications, projectMemberAssignments, projects, versions, workspaces } from "@repo/db/testing";
+import { clients, deliverables, eq, generateId, notifications, projectMemberAssignments, projects, versions, waitForLockWaits, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { consumerEventOf, eventRows, inboxOf, runInbox } from "../test/consume.js";
 import { analyzeTestDatabase, handle } from "../test/fixtures.js";
@@ -123,11 +123,7 @@ describe("reading and archiving", () => {
       await arrival.query("BEGIN");
       await arrival.query("SELECT id FROM notifications WHERE id = $1 FOR UPDATE", [item.id]);
       const archive = Promise.resolve(act("editor", item.id, "archive"));
-      for (let tries = 0; tries < 200; tries++) {
-        const { rows: waits } = await handle.pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
-        if (waits.length > 0) break;
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
+      await waitForLockWaits(handle.pool, 1);
       await expect(arrival.query("SELECT id FROM notifications WHERE id = $1 FOR UPDATE NOWAIT", [older.id])).resolves.toBeTruthy();
       await arrival.query("COMMIT");
       expect((await archive).statusCode).toBe(200);

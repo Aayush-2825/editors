@@ -7,6 +7,7 @@
 import {
   createTestDatabase,
   eq,
+  waitForLockWaits,
   workspaceInvoices,
   workspaces,
   type DbClientHandle,
@@ -64,13 +65,7 @@ describe("the hourly grace job", () => {
       await holder.query("BEGIN");
       await holder.query("SELECT id FROM workspaces WHERE id = 'w-open' FOR NO KEY UPDATE");
       const job = enforceOverdueGracePeriods(handle.db);
-      for (let tries = 0; tries < 200; tries++) {
-        const { rows } = await handle.pool.query(
-          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-        );
-        if (rows[0].n >= 1) break;
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
+      await waitForLockWaits(handle.pool, 1);
       // A payment locks the workspace and then the invoice; if the job already holds the invoice they deadlock.
       await probe.query("BEGIN");
       await expect(probe.query("SELECT id FROM workspace_invoices WHERE id = 'i-open' FOR UPDATE NOWAIT")).resolves.toBeTruthy();

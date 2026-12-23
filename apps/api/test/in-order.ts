@@ -3,18 +3,8 @@
  * each is started and seen to wait, then released. Postgres serves the waiters in
  * the order they arrived, so `first` commits first.
  */
+import { waitForLockWaits } from "@repo/db/testing";
 import { handle } from "./fixtures.js";
-
-async function waiting(count: number) {
-  for (let tries = 0; tries < 200; tries++) {
-    const { rows } = await handle.pool.query(
-      "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-    );
-    if (rows[0].n >= count) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error(`expected ${count} requests waiting on a lock`);
-}
 
 export async function inOrder<A, B>(
   held: {
@@ -45,9 +35,9 @@ export async function inOrder<A, B>(
     await client.query("BEGIN");
     await client.query(`SELECT id FROM ${held.table} WHERE id = $1 ${held.lock ?? "FOR UPDATE"}`, [held.id]);
     const a = Promise.resolve(first());
-    await waiting(1);
+    await waitForLockWaits(handle.pool, 1);
     const b = Promise.resolve(second());
-    await waiting(2);
+    await waitForLockWaits(handle.pool, 2);
     await client.query("COMMIT");
     return await Promise.all([a, b]);
   } finally {
