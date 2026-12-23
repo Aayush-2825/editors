@@ -1,4 +1,6 @@
 /** The platform console (B7-PLAN §7.1, §8): money commands are confirmed by name and amount. */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import * as React from "react";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -144,5 +146,18 @@ describe("a workspace", () => {
     await press("Resend owner invitation");
     await press("Confirm: mail the owner of Acme Post");
     expect(api.resendOwnerInvitation).toHaveBeenCalledExactlyOnceWith("w1", expect.any(String));
+  });
+});
+
+describe("44px in the console, whatever is inside it", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/styles/theme.css"), "utf8");
+  const rule = (selector: string) => css.slice(css.indexOf(`${selector} {`)).split("}")[0]!;
+
+  it("holds inside a table that names its own density, such as its Load more", () => {
+    expect(rule('[data-density="console"] [data-density]')).toContain("--control-h-flat: 44px");
+  });
+
+  it("holds for the close button of a toast, which is drawn outside it", () => {
+    expect(rule('body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::after')).toContain("inset: -6px -19px -20px -7px");
   });
 });

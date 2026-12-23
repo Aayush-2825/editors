@@ -26,7 +26,7 @@ export function SearchPill({ onOpen }: { onOpen: () => void }) {
       type="button"
       onClick={onOpen}
       aria-label="Search, Command K"
-      className="flex h-control min-h-9 items-center gap-2 rounded-full border border-control bg-raised px-3 text-body-sm text-fg-secondary hover:bg-selected md:min-w-56"
+      className="flex h-control min-h-9 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center items-center gap-2 rounded-full border border-control bg-raised px-3 text-body-sm text-fg-secondary hover:bg-selected md:min-w-56"
     >
       <SearchIcon aria-hidden="true" className="size-4 shrink-0" />
       <span className="hidden flex-1 text-left md:inline">Search or Cmd+K</span>
