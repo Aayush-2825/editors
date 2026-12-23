@@ -5,7 +5,7 @@
  * nothing. The unique `(workspace, user, source_event, type)` index backs that
  * up if `processed_events` ever misses. The badge update goes out after commit.
  */
-import { and, eq, generateId, gt, inArray, isNull, notifications, or, type Database, type ScopedRepository } from "@repo/db";
+import { and, asc, eq, generateId, gt, inArray, isNull, not, notifications, or, reviewRequests, versions, type Database, type ScopedRepository } from "@repo/db";
 import { runConsumer } from "@repo/db/outbox";
 import { NOTIFICATIONS_CHANNEL } from "@repo/shared";
 import type { ConsumerEvent } from "./envelope.js";
@@ -53,13 +53,31 @@ async function standing(repo: ScopedRepository, d: ResolvedDelivery, now: Date):
   return rows.map((row) => row.id);
 }
 
+/**
+ * The versions of these "ready to send" items that have gone to the client since.
+ * The version is held while this is asked, so a send either has committed and is
+ * seen here, or waits and puts away the items written now.
+ */
+async function sentSince(repo: ScopedRepository, deliveries: readonly ResolvedDelivery[]): Promise<Set<string>> {
+  const ids = [...new Set(deliveries.flatMap((d) => (d.type === "send_to_client_ready" && d.versionId ? [d.versionId] : [])))];
+  if (ids.length === 0) return new Set();
+  await repo.select({ id: versions.id }).from(versions).where(inArray(versions.id, ids)).orderBy(asc(versions.id)).for("share");
+  const sent = await repo
+    .select({ versionId: reviewRequests.versionId })
+    .from(reviewRequests)
+    .where(and(inArray(reviewRequests.versionId, ids), eq(reviewRequests.stage, "client"), not(eq(reviewRequests.status, "cancelled"))));
+  return new Set(sent.map((row) => row.versionId));
+}
+
 export async function consumeInbox(deps: InboxDeps, event: ConsumerEvent): Promise<InboxResult> {
   const run = await runConsumer(deps.db, INBOX_CONSUMER, { id: event.eventId, workspaceId: event.workspaceId }, async (repo) => {
     const deliveries = await resolveDeliveries(repo, event);
     // Two events about one thing take turns, or each would miss the other's item.
     await lockRecipients(repo, deliveries.map((d) => d.userId));
     const stored: { userId: string; payload: Record<string, unknown> }[] = [];
+    const sent = await sentSince(repo, deliveries);
     for (const d of deliveries) {
+      if (d.type === "send_to_client_ready" && sent.has(d.versionId!)) continue;
       const id = generateId();
       const createdAt = new Date();
       const older = await standing(repo, d, createdAt);
