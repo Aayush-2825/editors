@@ -460,7 +460,7 @@
   height: calc(100dvh - var(--topbar-h));
 }
 
-/* Pictures in as many columns as fit, 200px at least (12.5). */
+/* Pictures in as many columns as fit, 130px at least (12.5). */
 @utility grid-cols-media {
   grid-template-columns: repeat(auto-fill, minmax(min(130px, 100%), 1fr));
 }

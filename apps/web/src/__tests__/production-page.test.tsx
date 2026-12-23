@@ -1,10 +1,12 @@
 /** A project: its header, and Edited (FOLDERS-V2-AND-HIERARCHY-PLAN §13). */
 import * as React from "react";
+import { QueryClient } from "@tanstack/react-query";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { NuqsTestingAdapter } from "nuqs/adapters/testing";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectsShell } from "@/components/hierarchy/projects-shell";
 import { ProjectPage } from "@/components/production/project-page";
+import { blockedMove } from "@/components/production/use-edited";
 import { UploadsProvider } from "@/components/uploads/uploads-provider";
 import { ApiClientError } from "@/lib/api-client";
 import { file, fromDisk } from "./disk";
@@ -302,6 +304,59 @@ describe("the status, editor and client of a video", () => {
     expect(options.filter((option) => !option.disabled).map((option) => option.textContent)).toEqual(open);
     for (const option of options.filter((each) => each.disabled)) expect(option.textContent).toMatch(/ \(.+\)$/);
     expect(options.map((option) => option.value)).not.toContain("s6");
+  });
+
+  it("can be changed again when the lists could not be read after a change", async () => {
+    mocks.api.listTasks.mockResolvedValue({ tasks: [task("t-d2", 0)], nextCursor: null });
+    mocks.api.updateTask.mockResolvedValue({});
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries").mockRejectedValue(new Error("offline"));
+    try {
+      view();
+      fireEvent.change(await pick(), { target: { value: "s2" } });
+      await waitFor(() => expect(invalidate).toHaveBeenCalled());
+      // What the server last said, not the choice for ever.
+      await waitFor(async () => expect((await pick()).value).toBe("s1"));
+      fireEvent.change(await pick(), { target: { value: "s2" } });
+      await waitFor(() => expect(mocks.api.updateTask).toHaveBeenCalledTimes(2));
+    } finally {
+      invalidate.mockRestore();
+    }
+  });
+
+  it("offers an archived task its way back only to a manager", () => {
+    const archived = (perm: object) => blockedMove(task("t", 5, { _perm: perm }) as never, "backlog");
+    expect(archived({ actions: ["view", "update"] })).toBe("by a manager");
+    expect(archived({ actions: ["view", "update"], denied: { archive: "state" } })).toBeUndefined();
+  });
+
+  it.each([
+    ["in_review", 2],
+    ["approved", 3],
+    ["delivered", 4],
+    ["archived", 5],
+  ] as const)("offers another status of %s only to a manager", (category, status) => {
+    const other = (perm: object) => blockedMove(task("t", status, { _perm: perm }) as never, category);
+    expect(other({ actions: ["view", "update"] })).toBe("by a manager");
+    expect(other({ actions: ["view", "update"], denied: { archive: "state" } })).toBeUndefined();
+    expect(other({ actions: ["view", "update", "archive"] })).toBeUndefined();
+  });
+
+  it.each([
+    ["backlog", 0],
+    ["in_progress", 1],
+  ] as const)("offers another status of %s to anyone who may change the task", (category, status) => {
+    expect(blockedMove(task("t", status) as never, category)).toBeUndefined();
+  });
+
+  it.each(["grid", "list"])("says Ready to send in the %s, whatever the task says", async (mode) => {
+    const ready = video("d1", "Hero", { status: { source: "review", key: "ready_to_send", label: "Ready to send" } });
+    mocks.api.listEdited.mockResolvedValue({ items: [ready, planned], nextCursor: null });
+    mocks.api.listTasks.mockResolvedValue({ tasks: [task("t-d1", 1), task("t-d2", 0)], nextCursor: null });
+    view(`?edited=${mode}`);
+    await pick();
+    const list = screen.getByRole("list", { name: "Edited videos" });
+    expect(within(list).getByText("Ready to send")).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Status of Hero" })).toBeNull();
   });
 
   it("is a word, not a control, for someone who may not change the task or when there is none", async () => {
