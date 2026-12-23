@@ -324,7 +324,7 @@ A project with an approved or delivered deliverable is not deleted (`409`); it i
 
 ### 5.7 Read-only workspace (billing lock)
 
-Blocked: uploads (presign refused), creating/editing projects, tasks, comments, decisions, share links, payouts.
+Blocked: starting an upload (one that had started may finish or be cancelled, B7 Q5), creating/editing projects, tasks, comments, decisions, share links, payouts.
 Reading stays allowed, including studio, team, payout and billing pages (A5.3b).
 **Allowed (allowlist):** sign-in/out, session revoke, 2FA/security settings, revoke share links, revoke members, mark notifications read/archive, billing page + the owner paying the plan or buying storage (`billing_pay`, `billing_purchase_storage`) + provider portal + webhooks, data export, viewing and playback, existing share-link viewing.
 

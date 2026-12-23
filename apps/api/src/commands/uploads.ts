@@ -33,6 +33,7 @@ import {
 } from "@repo/db";
 import {
   canonicalContentType,
+  isWorkspaceWritable,
   MAX_OPEN_UPLOADS_PER_USER,
   sanitizeFileName,
   storageHardStopBytes,
@@ -226,12 +227,14 @@ export async function reserveUpload(
     // First in the lock order: serialises the quota sum. NO KEY UPDATE, never FOR UPDATE,
     // which would conflict with the key-share lock of every tenant insert.
     const [ws] = await tx
-      .select({ planConfig: workspaces.planConfig })
+      .select({ planConfig: workspaces.planConfig, status: workspaces.status })
       .from(workspaces)
       .where(eq(workspaces.id, workspaceId))
       .limit(1)
       .for("no key update");
     if (!ws) throw new ApiHttpError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
+    // Locked since `authorize` said yes.
+    if (!isWorkspaceWritable(ws.status)) assertAllowed(deny("read_only"));
 
     if (targetDeliverableId) {
       // Re-check under the lock: a delivery or archive since `authorize` must not slip through.
@@ -345,19 +348,23 @@ async function loadSession(authz: RequestAuthz, id: string): Promise<Session> {
 /**
  * Who may continue a session. The starter needs `upload`; someone else needs
  * `manage_upload` on its deliverable (project-level sessions are the starter's alone).
- * `lenient` (abort, and a replay of a finished upload) tolerates the denials a delivery,
- * archive or read-only lock causes after the start; `state` (complete) tolerates the first
- * three only, because the commit re-checks the deliverable and answers 409.
+ *
+ * A read-only lock does not count here: no session starts in a locked workspace, so this one
+ * is from before, and may finish (B7 Q5). `anyState` tolerates what a delivery or an archive
+ * denies since the start: abort, reading it, and complete, whose commit re-checks the
+ * deliverable and answers 409.
  */
-type AccessMode = "strict" | "state" | "lenient";
+type AccessMode = "strict" | "anyState";
 
 async function sessionAccess(authz: RequestAuthz, session: Session, mode: AccessMode = "strict") {
   const own = session.userId === actorUserId(authz.actor);
   const deliverableId = session.targetDeliverableId;
-  const policy: PolicyContext = await authz.load({
+  const loaded = await authz.load({
     projectIds: [session.projectId],
     deliverableIds: deliverableId ? [deliverableId] : [],
   });
+  const policy: PolicyContext =
+    loaded.workspace.status === "read_only" ? { ...loaded, workspace: { ...loaded.workspace, status: "active" } } : loaded;
   if (!own) {
     if (!deliverableId) throw UPLOAD_NOT_FOUND();
     authz.assert(policy, { kind: "deliverable", id: deliverableId }, "manage_upload");
@@ -366,12 +373,8 @@ async function sessionAccess(authz: RequestAuthz, session: Session, mode: Access
     ? { kind: "deliverable", id: deliverableId }
     : { kind: "project", id: session.projectId };
   const decision = authorize(policy, ref, "upload");
-  if (decision.allow) return;
-  const tolerated =
-    mode === "lenient"
-      ? decision.reason === "state" || decision.reason === "read_only"
-      : mode === "state" && decision.reason === "state";
-  if (!tolerated) assertAllowed(decision);
+  if (decision.allow || (mode === "anyState" && decision.reason === "state")) return;
+  assertAllowed(decision);
 }
 
 // -------------------------------------------------------------------- sign
@@ -488,7 +491,7 @@ async function resultOf(repo: ScopedRepository, session: Session): Promise<(Uplo
 
 export async function getUpload(authz: RequestAuthz, storage: StorageClient | undefined, id: string) {
   const session = await loadSession(authz, id);
-  await sessionAccess(authz, session, "lenient");
+  await sessionAccess(authz, session, "anyState");
   let parts: Array<{ partNumber: number; sizeBytes: number; eTag: string }> = [];
   if (storage && session.status === "open" && session.s3UploadId) {
     try {
@@ -580,7 +583,7 @@ export async function completeUpload(
 ): Promise<{ status: "completed"; actualBytes: number; result: UploadResult }> {
   const { repo } = authz;
   let session = await loadSession(authz, id);
-  await sessionAccess(authz, session, session.status === "completed" ? "lenient" : "state");
+  await sessionAccess(authz, session, "anyState");
 
   // 1. Claim (short transaction).
   const claim = await repo.transaction(async (tx) => {
@@ -864,7 +867,7 @@ export async function completeUpload(
 export async function abortUpload(authz: RequestAuthz, storage: StorageClient | undefined, id: string, audit: AuditSource) {
   const { repo } = authz;
   const session = await loadSession(authz, id);
-  await sessionAccess(authz, session, "lenient"); // allowed in a read-only workspace
+  await sessionAccess(authz, session, "anyState");
   const aborted = await repo.transaction(async (tx) => {
     const [row] = await tx.select().from(uploadSessions).where(eq(uploadSessions.id, id)).limit(1).for("update");
     if (!row) throw UPLOAD_NOT_FOUND();
