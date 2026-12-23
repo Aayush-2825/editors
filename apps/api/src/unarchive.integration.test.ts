@@ -2,7 +2,7 @@
  * B2c: unarchive, and archive on the same locked command (§6.6), with the task
  * recomputed; delete decides from rows read under the same locks.
  */
-import { auditLogs, deliverables, eq, generateId, versions, workspaces } from "@repo/db/testing";
+import { auditLogs, deliverables, eq, generateId, versions, waitForLockWaits, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { handle } from "../test/fixtures.js";
 import { inOrder } from "../test/in-order.js";
@@ -161,7 +161,7 @@ describe("unarchive races", () => {
         settled = true;
         return response;
       }) as ReturnType<typeof call>;
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await waitForLockWaits(handle.pool, 1);
       const early = await newVersion(w.deliverableId);
       expect(early.statusCode, early.body).toBe(403);
       expect(settled, "the unarchive must still be waiting").toBe(false);
@@ -189,7 +189,7 @@ describe("delete reads under the locks", () => {
         settled = true;
         return response;
       });
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      await waitForLockWaits(handle.pool, 1);
       expect(settled, "the delete must wait on the deliverable row").toBe(false);
       await client.query("COMMIT");
       return await pending;

@@ -1,4 +1,4 @@
-/** The daily jobs run at a fixed UTC time, whatever time zone the server is in. */
+/** The storage snapshot and the digest run at a fixed UTC time, whatever time zone the server is in. */
 import { describe, expect, it, vi } from "vitest";
 
 const { upserts } = vi.hoisted(() => ({ upserts: [] as { id: string; repeat: Record<string, unknown> }[] }));
