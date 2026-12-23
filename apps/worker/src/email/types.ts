@@ -66,6 +66,8 @@ export type EmailJobPayload =
       subject: string;
       body: string;
       hasPasscode: boolean;
+      /** What the button says. */
+      action: string;
       linkUrl: string;
       stopUrl: string;
     }

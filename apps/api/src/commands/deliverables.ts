@@ -24,10 +24,10 @@ function refuseHistoryDelete(error: unknown): never {
   throw error;
 }
 
-type Deliverable = typeof deliverables.$inferSelect;
+export type Deliverable = typeof deliverables.$inferSelect;
 type Version = typeof versions.$inferSelect;
 
-async function record(
+export async function record(
   tx: ScopedRepository,
   audit: AuditSource,
   entry: { action: string; targetType: string; targetId: string; metadata: Record<string, unknown> },
@@ -48,7 +48,7 @@ async function record(
  * here: the caller's copies may be older than a version that became ready, or an
  * approval, that committed while this waited. Null when the deliverable is gone.
  */
-async function lockDeliverable(tx: ScopedRepository, id: string) {
+export async function lockDeliverable(tx: ScopedRepository, id: string) {
   const [deliverable] = await tx.select().from(deliverables).where(eq(deliverables.id, id)).limit(1).for("update");
   if (!deliverable || deliverable.deletedAt !== null) return null;
   await tx
@@ -65,6 +65,26 @@ async function lockDeliverable(tx: ScopedRepository, id: string) {
     .for("update");
   if (deliverable.taskId) await lockTask(tx, deliverable.taskId);
   return { deliverable, versions: versionRows };
+}
+
+/**
+ * What reopening a task takes back (§7.2 `delivered_at`). The videos are locked
+ * before the task's own row; `reopened` runs once that has moved.
+ */
+export async function lockDelivered(tx: ScopedRepository, taskId: string) {
+  const locked = await tx.select().from(deliverables).where(eq(deliverables.taskId, taskId)).orderBy(deliverables.id).for("update");
+  return async function reopened(audit: AuditSource, reason: string | undefined) {
+    for (const row of locked) {
+      if (row.deliveredAt === null) continue;
+      await tx.updateVersioned(deliverables, { id: row.id, expectedRowVersion: row.rowVersion, set: { deliveredAt: null, updatedAt: new Date() } });
+      await record(tx, audit, {
+        action: "deliverable.reopened",
+        targetType: "deliverable",
+        targetId: row.id,
+        metadata: { taskId, reason: reason ?? null, deliveredAt: row.deliveredAt.toISOString() },
+      });
+    }
+  };
 }
 
 /** Archive and unarchive: one command, so both lock, version, recompute and audit alike. */

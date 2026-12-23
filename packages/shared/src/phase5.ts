@@ -31,6 +31,8 @@ export const NOTIFICATION_TYPES = [
   // B2c: asking for, and deciding, access to a project.
   "project_access_requested",
   "project_access_decided",
+  // F8: the final files were handed over.
+  "delivered",
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
@@ -52,6 +54,7 @@ export const EMAILABLE_NOTIFICATION_TYPES = [
   "billing",
   "review_requested",
   "review_decided",
+  "delivered",
 ] as const satisfies readonly NotificationType[];
 
 export type EmailableNotificationType =
@@ -74,6 +77,7 @@ export const emailPreferenceForType = (type: NotificationType): EmailPreferenceK
     case "video_comment":
     case "client_change_request":
     case "task_assigned":
+    case "delivered":
       return "approvals";
     case "mention":
     case "dm":

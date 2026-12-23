@@ -106,6 +106,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`PATCH ${WORKSPACE}/videos/assets/:assetId`]: { title: "Taken" },
   [`POST ${WORKSPACE}/videos/assets/:assetId/archive`]: { expectedRowVersion: 0 },
   [`POST ${WORKSPACE}/videos/assets/:assetId/unarchive`]: { expectedRowVersion: 0 },
+  [`POST ${WORKSPACE}/deliverables/:deliverableId/deliver`]: { expectedRowVersion: 0 },
   [`PUT ${WORKSPACE}/deliverables/:deliverableId/payable-editor`]: { userId: null, expectedRowVersion: 0 },
   [`GET ${WORKSPACE}/projects/:projectId/files`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/files/:fileId/download`]: undefined,

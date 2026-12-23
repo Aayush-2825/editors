@@ -3,6 +3,7 @@ import {
   actorUserId,
   authorize,
   clientDeliverableCondition,
+  domainActorFor,
   loadViewData,
   toClientView,
   toPerm,
@@ -52,6 +53,7 @@ import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { createComment, refuseAnnotation, setCommentResolved } from "../commands/comments.js";
 import { reviews } from "../commands/reviews.js";
+import { deliver } from "../commands/deliver.js";
 import { deleteDeliverable, deleteVersion, setDeliverableArchived, setVersionSwitch } from "../commands/deliverables.js";
 import { setPayableEditor } from "../commands/payable-editor.js";
 import { derivedKeyOrNull, ownObjectKeyOrNull, requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
@@ -128,6 +130,20 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
   }
 
   const versionedWire = (row: typeof versions.$inferSelect) => ({ ...toVersionWire(row), rowVersion: row.rowVersion });
+
+  /** The row of a video as the studio sees it after a command on it. */
+  async function assetWireOf(repo: ScopedRepository, id: string) {
+    const [shared] = await repo
+      .select({ id: versions.id })
+      .from(versions)
+      .where(and(eq(versions.deliverableId, id), eq(versions.isClientVisible, true), isNull(versions.deletedAt)))
+      .limit(1);
+    return (row: typeof deliverables.$inferSelect) => ({
+      ...toAssetWire(row, { isClientVisible: Boolean(shared) }),
+      isArchived: row.isArchived,
+      rowVersion: row.rowVersion,
+    });
+  }
 
   /** Flips one client-facing switch of a version the caller may flip. */
   async function flip(
@@ -826,16 +842,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           // caller's copy first and answers with the current row (§6.6).
           if (!decision.allow && decision.reason !== "state") assertAllowed(decision);
 
-          const [shared] = await repo
-            .select({ id: versions.id })
-            .from(versions)
-            .where(and(eq(versions.deliverableId, id), eq(versions.isClientVisible, true), isNull(versions.deletedAt)))
-            .limit(1);
-          const wire = (row: typeof deliverables.$inferSelect) => ({
-            ...toAssetWire(row, { isClientVisible: Boolean(shared) }),
-            isArchived: row.isArchived,
-            rowVersion: row.rowVersion,
-          });
+          const wire = await assetWireOf(repo, id);
 
           const updated = await setDeliverableArchived(repo, {
             deliverableId: id,
@@ -849,6 +856,36 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         },
       );
     }
+
+    app.post(
+      "/api/v1/workspace/deliverables/:deliverableId/deliver",
+      {
+        schema: {
+          params: z.object({ deliverableId: z.string().min(1) }),
+          body: z.object({ expectedRowVersion: z.number().int().min(0) }),
+        },
+      },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const id = request.params.deliverableId;
+        const policy = await authz.load({ deliverableIds: [id] });
+        const decision = authorize(policy, { kind: "deliverable", id }, "deliver");
+        // As archive: a wrong state is the command's to answer, after the caller's copy (§6.6).
+        if (!decision.allow && decision.reason !== "state") assertAllowed(decision);
+        const asset = await assetWireOf(authz.repo, id);
+        const wire = (row: typeof deliverables.$inferSelect) => ({ ...asset(row), deliveredAt: row.deliveredAt?.toISOString() ?? null });
+        const { deliverable, task } = await deliver(authz.repo, {
+          deliverableId: id,
+          expectedRowVersion: request.body.expectedRowVersion,
+          project: wire,
+          notFound: () => new ApiHttpError(404, "ASSET_NOT_FOUND", "Asset not found."),
+          actor: domainActorFor(authz.actor)!,
+          workspaceStatus: policy.workspace.status,
+          audit: auditSource(request, authz),
+        });
+        return { asset: wire(deliverable), task };
+      },
+    );
 
     // D6 (A8): who the deliverable's earning goes to. Owner or PM.
     app.put(

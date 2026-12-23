@@ -9,10 +9,12 @@
  * the recipient's audience: a client never sees internal review states, and
  * people appear as a name only (D1).
  */
-import { authorize, loadActor, loadPolicyContext, type ResourceRef } from "@repo/authz";
+import { anonymousGuest, authorize, loadActor, loadPolicyContext, type ResourceRef } from "@repo/authz";
 import {
   and,
+  clientProjectAccess,
   deliverables,
+  desc,
   eq,
   inArray,
   isNotNull,
@@ -192,6 +194,18 @@ type Intent = Pick<Delivery, "userId" | "type" | "email" | "text"> & {
   readonly alsoToActor?: boolean;
 };
 
+const finalFiles = (name: string) => ({ title: `Final files ready: ${name}`, body: `The final files of ${name} are ready.` });
+
+/** The version that was handed over, while it still is: reopening takes it back. */
+async function deliveredVersion(repo: ScopedRepository, deliverableId: string): Promise<string | null> {
+  const [row] = await repo
+    .select({ versionId: deliverables.currentVersionId })
+    .from(deliverables)
+    .where(and(eq(deliverables.id, deliverableId), isNotNull(deliverables.deliveredAt)))
+    .limit(1);
+  return row?.versionId ?? null;
+}
+
 /** The deliveries an event intends, before the access check and the actor exclusion. */
 async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<{
   readonly list: Intent[];
@@ -217,6 +231,23 @@ async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<{
               : { title: `Version ${p.versionNumber} failed to process`, body: `${facts.name} could not be processed. Upload it again.` },
         },
       ],
+    };
+  }
+
+  if (isEvent(event, "deliverable.delivered")) {
+    const { projectId, deliverableId } = event.payload;
+    const versionId = await deliveredVersion(repo, deliverableId);
+    const facts = versionId && (await loadFacts(repo, { deliverableId, versionId, taskId: null }));
+    if (!facts) return null;
+    const contacts = await repo
+      .select({ userId: workspaceMembers.userId })
+      .from(clientProjectAccess)
+      .innerJoin(workspaceMembers, eq(workspaceMembers.id, clientProjectAccess.memberId))
+      .where(eq(clientProjectAccess.projectId, projectId));
+    return {
+      resource: { kind: "version", id: versionId },
+      refs: { projectId, versionId, targetType: "version", targetId: versionId, groupKey: `version:${versionId}` },
+      list: contacts.map(({ userId }) => ({ userId, type: "delivered", email: true, text: () => finalFiles(facts.name) })),
     };
   }
 
@@ -519,6 +550,7 @@ export interface GuestMail {
  * opens gives nothing.
  */
 export async function resolveGuestMails(repo: ScopedRepository, event: ConsumerEvent): Promise<GuestMail[]> {
+  if (isEvent(event, "deliverable.delivered")) return deliveredGuestMails(repo, event.payload.deliverableId);
   if (!isEvent(event, "delivery.sent_to_client")) return [];
   const { requestId, shareLinkId, guestSeatIds, deliverableId, versionId } = event.payload;
   if (shareLinkId === null || guestSeatIds.length === 0) return [];
@@ -561,4 +593,42 @@ export async function resolveGuestMails(repo: ScopedRepository, event: ConsumerE
     body: `${sender} asked you to review ${facts.name} v${facts.versionNumber}.`,
     stopped: seat.stoppedAt !== null,
   }));
+}
+
+/**
+ * Whoever decided on the video as a guest hears once that it was delivered, by the
+ * newest of their links that still shows it. Stopping the mails of that link does
+ * not send them by an older one.
+ */
+async function deliveredGuestMails(repo: ScopedRepository, deliverableId: string): Promise<GuestMail[]> {
+  const versionId = await deliveredVersion(repo, deliverableId);
+  const facts = versionId && (await loadFacts(repo, { deliverableId, versionId, taskId: null }));
+  if (!facts) return [];
+  const deciders = await repo
+    .select({
+      email: guestIdentities.email,
+      stoppedAt: guestIdentities.emailsStoppedAt,
+      shareLinkId: shareLinks.id,
+      tokenKeyId: shareLinks.tokenKeyId,
+      passcodeHash: shareLinks.passcodeHash,
+    })
+    .from(reviewDecisions)
+    .innerJoin(reviewRequests, eq(reviewRequests.id, reviewDecisions.requestId))
+    .innerJoin(guestIdentities, eq(guestIdentities.id, reviewDecisions.decidedById))
+    .innerJoin(shareLinks, eq(shareLinks.id, guestIdentities.shareLinkId))
+    .where(and(eq(reviewRequests.deliverableId, deliverableId), eq(reviewDecisions.decidedByKind, "guest"), isNotNull(shareLinks.tokenKeyId)))
+    .orderBy(desc(reviewDecisions.createdAt), desc(reviewDecisions.id));
+  const shows = new Map<string, boolean>();
+  const mails = new Map<string, GuestMail>();
+  for (const { email, stoppedAt, shareLinkId, tokenKeyId, passcodeHash } of deciders) {
+    if (mails.has(email)) continue;
+    if (!shows.has(shareLinkId)) {
+      const ctx = await loadPolicyContext(repo, anonymousGuest(repo, shareLinkId), { versionIds: [versionId] });
+      shows.set(shareLinkId, authorize(ctx, { kind: "version", id: versionId }, "view").allow);
+    }
+    if (!shows.get(shareLinkId)) continue;
+    const mail = { email, type: "delivered", shareLinkId, tokenKeyId: tokenKeyId!, hasPasscode: passcodeHash !== null, stopped: stoppedAt !== null } as const;
+    mails.set(email, { ...mail, ...finalFiles(facts.name) });
+  }
+  return [...mails.values()];
 }

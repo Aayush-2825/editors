@@ -70,6 +70,7 @@ describe("routes", () => {
     expect(queues("review.completed")).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
     expect(queues("review.reviewers_amended")).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
     expect(queues("delivery.sent_to_client")).toEqual([EMAIL_QUEUE]);
+    expect(queues("deliverable.delivered")).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
     expect(queues("workspace.storage_level_raised")).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
     for (const type of ["review.decided", "review.cancelled", "review.superseded", "review.no_eligible_reviewers", "version.ready", "version.failed"] as const) {
       expect(queues(type)).toEqual([INBOX_QUEUE]);
@@ -84,7 +85,7 @@ describe("routes", () => {
   it("lists the event types a queue receives, for replay", () => {
     expect(typesForQueue(REALTIME_ACCESS_QUEUE)).toEqual(["member.access_changed"]);
     expect(typesForQueue(EMAIL_QUEUE)).toEqual([
-      "review.requested", "delivery.sent_to_client", "review.completed", "review.reviewers_amended", "workspace.storage_level_raised",
+      "review.requested", "delivery.sent_to_client", "deliverable.delivered", "review.completed", "review.reviewers_amended", "workspace.storage_level_raised",
     ]);
   });
 

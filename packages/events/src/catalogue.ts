@@ -170,6 +170,11 @@ export const EVENT_CATALOGUE = {
     aggregateType: "share_link",
     payload: z.strictObject({ shareLinkId: id, projectId: nullableId }),
   },
+  /** The final files were handed over (F8). */
+  "deliverable.delivered": {
+    aggregateType: "deliverable",
+    payload: z.strictObject({ deliverableId: id, projectId: id }),
+  },
   "deliverable.payable_editor_changed": {
     aggregateType: "deliverable",
     payload: z.strictObject({

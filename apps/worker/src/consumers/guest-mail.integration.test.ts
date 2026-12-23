@@ -16,7 +16,7 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(() => database?.drop());
 
-async function deliver(over: Partial<Extract<OutgoingEmail, { userId: null }>["guest"]> = {}) {
+async function deliver(over: Partial<Extract<OutgoingEmail, { userId: null }>["guest"]> = {}, notificationType: OutgoingEmail["notificationType"] = "review_requested") {
   const sent: SendMailInput[] = [];
   const send = createEmailDeliver({
     db: database.runtime.db, transport: { sendMail: async (mail) => (sent.push(mail), { messageId: "m" }) }, fromAddress: "studio@codec.test",
@@ -24,7 +24,7 @@ async function deliver(over: Partial<Extract<OutgoingEmail, { userId: null }>["g
   });
   await send({
     deliveryId: LINK.replace("a", "d"), workspaceId: "w", userId: null, guest: { shareLinkId: LINK, tokenKeyId: "k1", hasPasscode: false, ...over },
-    to: "gina@client.test", recipientName: "", subject: "Review requested: <Hero>", body: "Maya asked you to review <Hero> v2.", notificationType: "review_requested",
+    to: "gina@client.test", recipientName: "", subject: "Review requested: <Hero>", body: "Maya asked you to review <Hero> v2.", notificationType,
   });
   return sent[0]!;
 }
@@ -40,6 +40,13 @@ describe("the mail to a guest", () => {
     expect(mail.text).not.toMatch(/passcode|notification type/i);
     // The API takes a path segment of 100 characters.
     expect(stop.split("/").at(-1)!.length).toBeLessThanOrEqual(100);
+  });
+
+  it("names what the link opens", async () => {
+    const asked = await deliver();
+    for (const body of [asked.html, asked.text]) expect(body).toContain("Open the review");
+    const delivered = await deliver({}, "delivered");
+    for (const body of [delivered.html, delivered.text]) expect(body).toContain("Open the video");
   });
 
   it("says when the link asks for a passcode", async () => {

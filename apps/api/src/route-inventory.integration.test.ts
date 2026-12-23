@@ -165,6 +165,10 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`POST ${WORKSPACE}/uploads/:id/abort`]: { url: `/uploads/${UPLOAD_A}/abort` },
   [`PATCH ${WORKSPACE}/videos/assets/:assetId`]: { url: "/videos/assets/asset-a", payload: { title: "Taken" } },
   [`DELETE ${WORKSPACE}/videos/assets/:assetId`]: { url: "/videos/assets/asset-a" },
+  [`POST ${WORKSPACE}/deliverables/:deliverableId/deliver`]: {
+    url: "/deliverables/asset-a/deliver",
+    payload: { expectedRowVersion: 0 },
+  },
   [`PUT ${WORKSPACE}/deliverables/:deliverableId/payable-editor`]: {
     url: "/deliverables/asset-a/payable-editor",
     payload: { userId: null, expectedRowVersion: 0 },

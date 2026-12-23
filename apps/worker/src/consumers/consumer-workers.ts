@@ -73,7 +73,8 @@ export function createEmailDeliver(options: {
       if (token === null) throw new Error("the key of this share link is not configured");
       const stopUrl = `${origin}/api/v1/notifications/unsubscribe/${options.shareTokens.stopEmailsToken(email.deliveryId)}`;
       const { to, subject, body } = email;
-      return send(renderEmailTemplate({ type: "guest_notification", to, subject, body, hasPasscode, linkUrl: `${origin}/share/${token}`, stopUrl }), stopUrl);
+      const action = email.notificationType === "delivered" ? "Open the video" : "Open the review";
+      return send(renderEmailTemplate({ type: "guest_notification", to, subject, body, hasPasscode, action, linkUrl: `${origin}/share/${token}`, stopUrl }), stopUrl);
     }
 
     return send(

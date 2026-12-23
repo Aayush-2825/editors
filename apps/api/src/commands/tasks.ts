@@ -17,6 +17,7 @@ import {
 import type { WorkspaceStatus } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import { orderKeyAtIndex } from "../lib/order-keys.js";
+import { lockDelivered } from "./deliverables.js";
 import { assertFresh, assertWritableFor, versioned, type AuditSource } from "./support.js";
 
 export type TaskRow = typeof tasksTable.$inferSelect;
@@ -61,6 +62,8 @@ const project = (row: TaskRow) => row;
  *   manager-only category it needs a PM or owner (`assertSameCategoryMove`).
  * - Another category: the task machine decides (`transitionTo`); a person
  *   asking for a system move gets `SYSTEM_TRANSITION`.
+ * - Reopening a delivered task takes back the delivery of its videos, which are
+ *   locked first (MASTER §5).
  * Audited in the same transaction. Never writes ledger entries (D6).
  */
 export async function transition(
@@ -132,6 +135,8 @@ export async function transition(
       }).command;
     }
 
+    const reopened = command === "reopen" ? await lockDelivered(tx, task.id) : null;
+
     const updated = await versioned("task", project, taskNotFound, () =>
       tx.updateVersioned(tasksTable, {
         id: task.id,
@@ -164,6 +169,8 @@ export async function transition(
         ...input.audit.metadata,
       },
     });
+
+    await reopened?.(input.audit, input.reason);
 
     return { task: updated, command, changed: true };
   });

@@ -307,11 +307,11 @@ export function renderEmailTemplate(payload: EmailJobPayload): RenderedEmail {
         [
           `<p style="margin:0 0 12px;line-height:1.6;color:#d4d4d8;">${escapeHtml(payload.body)}</p>`,
           passcode && `<p style="margin:0 0 12px;line-height:1.6;color:#d4d4d8;">${passcode}</p>`,
-          renderActionButton("Open the review", link),
+          renderActionButton(payload.action, link),
           `<p style="margin:0;font-size:12px;color:#A1A1AA;"><a href="${escapeHtml(stop)}" style="color:#A1A1AA;">Stop these emails</a></p>`,
         ].join(""),
       );
-      const text = [payload.body, passcode, `Open the review: ${link}`, `Stop these emails: ${stop}`].filter(Boolean).join("\n\n");
+      const text = [payload.body, passcode, `${payload.action}: ${link}`, `Stop these emails: ${stop}`].filter(Boolean).join("\n\n");
       return { subject: payload.subject, html, text };
     }
 
