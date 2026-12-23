@@ -5,7 +5,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { FolderIcon } from "lucide-react";
 import { RAW_FOLDER_LIMITS } from "@repo/shared";
 import { MoveTreeDialog } from "@/components/hierarchy/move-tree-dialog";
-import { Button, Checkbox, Dialog, DialogContent, ErrorState, Field, FormDialog, Input, SkeletonRows, type TreeNode } from "@/components/ui";
+import { Button, Checkbox, Dialog, DialogContent, ErrorState, Field, FormDialog, Input, Skeleton, SkeletonRows, type TreeNode } from "@/components/ui";
 import { api, ApiClientError, type RawFileRow, type RawFolderRow } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { fileSize } from "@/lib/file-size";
@@ -13,7 +13,7 @@ import { ICON_STROKE } from "@/lib/icon-stroke";
 import { offers } from "@/lib/perm";
 import { errorCopy } from "@/lib/reason-copy";
 import { roleLabel } from "@/lib/role-label";
-import { isPicture, RawFilePicture } from "./raw-file-look";
+import { isPicture, mayPlay, playerOf, RawFilePicture } from "./raw-file-look";
 import { nameOf, type RawEntry } from "./use-raw";
 
 const ROOT = "root";
@@ -240,26 +240,47 @@ function RawFileView({ projectId, file }: { projectId: string; file: RawFileRow 
   // The one it was opened with: the list signs a new address each time it is read.
   const [poster, setPoster] = React.useState(isPicture(file.name) ? file.media.posterUrl : null);
   const [wantsOriginal, setWantsOriginal] = React.useState(poster === null);
-  const [original, setOriginal] = React.useState<"loading" | "loaded" | "broken">("loading");
-  const playback = useQuery({
+  // Of an address, not of the file: a new address starts afresh.
+  const [loadedUrl, setLoadedUrl] = React.useState<string | null>(null);
+  const [brokenUrl, setBrokenUrl] = React.useState<string | null>(null);
+  const [hasRetried, setHasRetried] = React.useState(false);
+  const [isRetrying, setIsRetrying] = React.useState(false);
+  const isPlayable = mayPlay(file);
+  const { data, error, isFetching, refetch } = useQuery({
     queryKey: ["raw", projectId, "playback", file.id],
     queryFn: ({ signal }) => api.getRawFileUrl(projectId, file.id, "playback", signal),
-    enabled: wantsOriginal,
+    enabled: wantsOriginal && isPlayable,
     // The address is signed for a quarter of an hour. A new one would start a player again.
     staleTime: 10 * 60_000,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
   });
-  const url = wantsOriginal && original !== "broken" ? playback.data?.url : undefined;
-  const { mimeType = "" } = playback.data ?? {};
-  const onBroken = () => setOriginal("broken");
-  const isRefused = playback.error instanceof ApiClientError && playback.error.code === "MEDIA_UNAVAILABLE";
+  const player = playerOf(data?.mimeType);
+  const isBroken = data !== undefined && data.url === brokenUrl;
+  const url = wantsOriginal && player && !isBroken ? data?.url : undefined;
+  const isWaiting = wantsOriginal && isPlayable && !url && (isRetrying || (!data && !error) || (isBroken && isFetching));
+  const isRefused = error instanceof ApiClientError && error.code === "MEDIA_UNAVAILABLE";
+
+  const retry = async () => {
+    setIsRetrying(true);
+    const { isSuccess } = await refetch();
+    // The same address again is worth another try too.
+    if (isSuccess) setBrokenUrl(null);
+    setIsRetrying(false);
+  };
+  /** Most likely the address has expired, so a new one is asked for, once. */
+  const onBroken = () => {
+    setBrokenUrl(url ?? null);
+    if (hasRetried || isFetching) return;
+    setHasRetried(true);
+    void retry();
+  };
 
   let shown: React.ReactNode;
-  if (url && mimeType.startsWith("video/")) {
+  if (url && player === "video") {
     shown = <video src={url} controls aria-label={file.name} onError={onBroken} className={STAGE} />;
-  } else if (url && mimeType.startsWith("audio/")) {
+  } else if (url && player === "audio") {
     shown = (
       <>
         <RawFilePicture file={file} />
@@ -267,7 +288,7 @@ function RawFileView({ projectId, file }: { projectId: string; file: RawFileRow 
       </>
     );
   } else if (url || poster) {
-    const isCovered = poster !== null && original !== "loaded";
+    const isCovered = poster !== null && loadedUrl !== url;
     shown = (
       <>
         {poster && (isCovered || !url) ? (
@@ -287,12 +308,19 @@ function RawFileView({ projectId, file }: { projectId: string; file: RawFileRow 
           <img
             src={url}
             alt={file.name}
-            onLoad={() => setOriginal("loaded")}
+            onLoad={() => setLoadedUrl(url)}
             onError={onBroken}
             className={cn(STAGE, isCovered && "hidden")}
           />
         ) : null}
       </>
+    );
+  } else if (isWaiting && (isPicture(file.name) || !file.media.posterUrl)) {
+    shown = (
+      <div aria-busy="true">
+        <Skeleton className="aspect-video w-full" />
+        <span className="sr-only">Loading</span>
+      </div>
     );
   } else {
     shown = <RawFilePicture file={file} />;
@@ -301,25 +329,23 @@ function RawFileView({ projectId, file }: { projectId: string; file: RawFileRow 
   return (
     <>
       {shown}
-      {!wantsOriginal ? null : original === "broken" ? (
-        <p className="pt-3 text-body-sm text-fg-secondary">This browser cannot show this file.</p>
-      ) : isRefused ? (
-        <p className="pt-3 text-body-sm text-fg-secondary">{errorCopy(playback.error)}</p>
-      ) : playback.error ? (
-        <ErrorState flat message={errorCopy(playback.error, "Could not load this file.")} onRetry={() => void playback.refetch()} />
-      ) : null}
+      {!wantsOriginal || url || isWaiting ? null : !isPlayable || isRefused || (data && !player) ? (
+        <p className="pt-3 text-body-sm text-fg-secondary">
+          {poster ? "The original cannot be shown here." : "There is no preview of this file."}
+        </p>
+      ) : (
+        <ErrorState
+          flat
+          message={error ? errorCopy(error, "Could not load this file.") : "This file could not be shown."}
+          onRetry={() => void retry()}
+        />
+      )}
       {poster ? (
         <div className="flex items-center gap-3 pt-3">
-          <Button
-            flat
-            onClick={() => {
-              setOriginal("loading");
-              setWantsOriginal(!wantsOriginal);
-            }}
-          >
+          <Button flat onClick={() => setWantsOriginal(!wantsOriginal)}>
             {wantsOriginal ? "View preview" : "View original"}
           </Button>
-          {wantsOriginal && original === "loading" && !playback.error ? (
+          {isWaiting || (url && loadedUrl !== url) ? (
             <p className="text-body-sm text-fg-secondary">Loading the original</p>
           ) : null}
         </div>
