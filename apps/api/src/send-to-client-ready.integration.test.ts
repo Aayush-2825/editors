@@ -9,7 +9,7 @@ import { consumeInbox } from "@repo/events/consumers";
 import { consumerEventOf, eventRows, runInbox } from "../test/consume.js";
 import { inOrder } from "../test/in-order.js";
 import { handle } from "../test/fixtures.js";
-import { as, decide, ids, json, open, startReviewsHarness, stopHarness, versionRow, world } from "../test/reviews-harness.js";
+import { as, decide, ids, open, startReviewsHarness, stopHarness, versionRow, world } from "../test/reviews-harness.js";
 
 beforeAll(async () => {
   await startReviewsHarness();
