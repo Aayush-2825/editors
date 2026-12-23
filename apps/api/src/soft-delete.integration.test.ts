@@ -37,7 +37,8 @@ import {
   userIds,
   type Who,
 } from "../test/hierarchy-harness.js";
-import { handle, stopHarness } from "../test/fixtures.js";
+import { analyzeTestDatabase, handle, stopHarness } from "../test/fixtures.js";
+import { queriesOf } from "../test/queries.js";
 
 const storage = createFakeStorage();
 beforeAll(async () => {
@@ -392,6 +393,36 @@ describe("past its purge date", () => {
     await handle.db.update(deliverables).set({ purgeAfter: new Date(Date.now() - 1000) }).where(eq(deliverables.id, it_.id));
     expect((await as("pm", "POST", `/videos/assets/${it_.id}/restore`)).statusCode).toBe(404);
     expect(body(await as("pm", "GET", `/projects/${projectId}/deleted`)).items).toEqual([]);
+  });
+});
+
+describe("query counts", () => {
+  it("1 or 50 deleted items take the same number of queries, in a project and in the workspace", async () => {
+    const gone = () => ({ deletedAt: new Date(), purgeAfter: new Date(Date.now() + 30 * DAY), deletedById: userIds.editor });
+    const [one, many] = [await staffed(), await staffed()];
+    for (const [projectId, count] of [[one, 1], [many, 50]] as const) {
+      await handle.db.insert(deliverables).values(
+        Array.from({ length: count }, (_, n) => ({ id: `${projectId}-${n}`, workspaceId: "a", projectId, name: `V${n}`, ...gone() })),
+      );
+    }
+    await analyzeTestDatabase();
+    const counted = (url: string, rows: (length: number) => void) =>
+      queriesOf(async () => {
+        const response = await as("pm", "GET", url);
+        ok(response);
+        rows((body(response).items as unknown[]).length);
+      });
+    const few = await counted(`/projects/${one}/deleted`, (length) => expect(length).toBe(1));
+    expect(few).toBeGreaterThan(0);
+    expect(await counted(`/projects/${many}/deleted`, (length) => expect(length).toBe(50))).toBe(few);
+
+    // The workspace list holds projects: one, then many more of them.
+    await handle.db.update(projects).set(gone()).where(eq(projects.id, one));
+    let held = 0;
+    const first = await counted("/deleted", (length) => (held = length));
+    await handle.db.insert(projects).values(Array.from({ length: 50 }, (_, n) => ({ id: `${one}-p${n}`, workspaceId: "a", name: `P${n}`, ...gone() })));
+    await analyzeTestDatabase();
+    expect(await counted("/deleted", (length) => expect(length).toBe(held + 50))).toBe(first);
   });
 });
 
