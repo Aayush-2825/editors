@@ -41,8 +41,11 @@ const deliverable = (id: string, name: string, versionId: string) => ({
 const share = (extra = {}) =>
   ({
     workspaceName: "Studio", scope: "video", mode: "review", requiresPasscode: false, requiresGuestEntry: true, guest: null,
-    deliverables: [deliverable("d1", "Teaser", "v3")], versions: [version()], comments: [], nextCursor: null, ...extra,
+    deliverables: [deliverable("d1", "Teaser", "v3")], versions: [version()], comments: [], nextCursor: null,
+    canComment: true, canDecide: true, workspaceStatus: "active", ...extra,
   }) as unknown as ShareViewResponse;
+const READ_ONLY = "This workspace is read-only right now. You can still watch.";
+const LOCKED = { workspaceStatus: "read_only", canComment: false, canDecide: false };
 const GALE = { requiresGuestEntry: false, guest: { name: "Gale", email: "g@x.test" } };
 const unverified = (extra = {}) =>
   share({ ...GALE, verification: { email: "g@x.test", verified: false }, versions: [version({ _perm: { actions: ["view", "comment"] } })], ...extra });
@@ -163,11 +166,45 @@ describe("watching and commenting", () => {
     expect(screen.queryByText("Is the end right?")).toBeNull();
   });
 
-  it("says that a read-only studio takes no notes, without a word on why", async () => {
-    await mount(share({ ...GALE, versions: [version({ _perm: { actions: ["view"], denied: { comment: "read_only" } } })] }));
-    expect(document.body.textContent).not.toMatch(/billing/i);
-    fireEvent.focus(screen.getByRole("button", { name: "Post note" }));
-    expect((await screen.findAllByText("This workspace is read-only right now. You can still watch.")).length).toBeGreaterThan(0);
+  it("offers nothing that writes where the studio is read-only, and says so once without why", async () => {
+    await mount(share({ ...LOCKED, ...GALE, versions: [version({ _perm: { actions: ["view"], denied: { comment: "read_only" } } })] }));
+    expect(screen.getByRole("status", { name: "" }).textContent).toBe(READ_ONLY);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(deciding()).toEqual([]);
+    expect(document.querySelector("video")).not.toBeNull();
+  });
+
+  it("asks nobody for a name where the studio is read-only", async () => {
+    await mount(share({ ...LOCKED }));
+    expect(screen.getByText(READ_ONLY)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Add your name to comment" })).toBeNull();
+    expect(deciding()).toEqual([]);
+  });
+
+  it("asks nobody for a name where the link takes no notes", async () => {
+    await mount(share({ canComment: false }));
+    expect(screen.queryByRole("button", { name: "Add your name to comment" })).toBeNull();
+    expect(screen.queryByText(READ_ONLY)).toBeNull();
+  });
+
+  it("says before the passcode that the studio is read-only", async () => {
+    await mount(share({ ...LOCKED, requiresPasscode: true, deliverables: [], versions: [] }));
+    expect(screen.getByText(READ_ONLY)).toBeDefined();
+    expect(screen.getByRole("button", { name: "Open the review" })).toBeDefined();
+  });
+
+  it("finds the studio read-only when a note is refused, and takes the composer away", async () => {
+    await mount(
+      unverified(),
+      unverified({ ...LOCKED, versions: [version({ _perm: { actions: ["view"], denied: { comment: "read_only" } } })] }),
+    );
+    api.postShareComment.mockRejectedValueOnce(refusal(403, "WORKSPACE_READ_ONLY"));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Too dark" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Post note" }));
+    });
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    expect(screen.getByText(READ_ONLY)).toBeDefined();
   });
 
   it("lets one of several videos be chosen", async () => {
@@ -275,19 +312,13 @@ describe("deciding", () => {
   });
 
   it.each([
-    ["approve", { approve: "read_only", request_changes: "read_only" }],
-    // What the server says today: an address that is not confirmed gets no word on approving.
-    ["comment", { comment: "read_only" }],
-  ])("asks for no name and no code where the studio is read-only (%s)", async (_name, denied) => {
-    await mount(unverified({ versions: [version({ _perm: { actions: ["view"], denied } })] }));
-    for (const name of ["Request changes", "Approve v3"]) {
-      await press(name);
-      expect(screen.getByRole("button", { name }).getAttribute("aria-disabled")).toBe("true");
-    }
-    expect(screen.queryByRole("dialog")).toBeNull();
+    ["the link takes no decision", unverified({ canDecide: false })],
+    ["the studio is read-only", unverified({ ...LOCKED })],
+    ["a confirmed guest may no longer decide", verified(undefined, {})],
+  ])("offers no decision where %s", async (_name, answer) => {
+    await mount({ ...answer, canDecide: false });
+    expect(deciding()).toEqual([]);
     expect(api.sendGuestCode).not.toHaveBeenCalled();
-    fireEvent.focus(screen.getByRole("button", { name: "Approve v3" }));
-    expect((await screen.findAllByText("This workspace is read-only right now. You can still watch.")).length).toBeGreaterThan(0);
   });
 
   it("says that the review closed while the code was typed, with where it stands", async () => {

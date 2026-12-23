@@ -8,7 +8,6 @@ import { Field, FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { api, type ClientVersionRow } from "@/lib/api-client";
-import { isLocked } from "@/lib/perm";
 import { useCopy } from "@/lib/use-copy";
 import { useGuestShare } from "@/lib/use-guest-share";
 import { useIntent } from "@/lib/use-intent";
@@ -17,14 +16,15 @@ import { EntryDialog } from "./guest-entry";
 type Wish = DecideReviewRequestInput["decision"];
 
 /**
- * Approve and Request changes for a guest. They are there while a review is open; the
+ * Approve and Request changes for a guest, on a link that takes decisions (`canDecide`, so
+ * never where the studio is read-only). They are there while a review is open; the
  * first press asks who it is, then for the code, and then does what was pressed. Once
  * the address is confirmed only the version's `_perm` decides.
  */
 export function GuestDecide({ version }: { version: ClientVersionRow }) {
   const { token, share, reload } = useGuestShare();
   const { push } = useToast();
-  const { errorCopy, disabledCopy } = useCopy();
+  const { errorCopy } = useCopy();
   const intent = useIntent();
   const [wish, setWish] = React.useState<Wish>("approve");
   const [step, setStep] = React.useState<"who" | "code" | null>(null);
@@ -35,12 +35,6 @@ export function GuestDecide({ version }: { version: ClientVersionRow }) {
 
   const request = version.openRequest;
   const isVerified = share.verification?.verified === true;
-
-  /**
-   * Nobody is asked for a name or a code that leads nowhere. Someone who has not given a
-   * name is told nothing of the lock yet: the share view does not say it (P3-A1).
-   */
-  const reasonNotToAsk = isLocked(version._perm) ? disabledCopy("approve", "read_only") : undefined;
 
   const sendCode = async () => {
     setNotice(null);
@@ -96,10 +90,10 @@ export function GuestDecide({ version }: { version: ClientVersionRow }) {
         />
       ) : (
         <>
-          <Button flat disabledReason={reasonNotToAsk} onClick={() => press("request_changes")}>
+          <Button flat onClick={() => press("request_changes")}>
             Request changes
           </Button>
-          <Button flat variant="primary" disabledReason={reasonNotToAsk} onClick={() => press("approve")}>
+          <Button flat variant="primary" onClick={() => press("approve")}>
             {`Approve v${version.versionNumber}`}
           </Button>
         </>

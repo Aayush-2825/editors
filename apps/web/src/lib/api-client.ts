@@ -744,6 +744,10 @@ export interface ShareViewResponse {
   versions: ClientVersionRow[];
   comments: ClientCommentRow[];
   nextCursor: string | null;
+  /** What the link and the workspace allow this visitor, so that nothing is offered that cannot work. */
+  canComment: boolean;
+  canDecide: boolean;
+  workspaceStatus: "active" | "read_only";
 }
 
 export interface KanbanBoardResponse {

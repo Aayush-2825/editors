@@ -47,7 +47,11 @@ export function GuestFrame({ token, children }: { token: string; children: React
   const value = React.useMemo(() => share && { token, share, reload }, [token, share, reload]);
 
   return (
-    <GuestShell workspaceName={error ? undefined : share?.workspaceName} reviewerName={error ? null : share?.guest?.name}>
+    <GuestShell
+      workspaceName={error ? undefined : share?.workspaceName}
+      reviewerName={error ? null : share?.guest?.name}
+      readOnly={!error && share?.workspaceStatus === "read_only"}
+    >
       {error ? (
         isGone(error) ? (
           <EmptyState
