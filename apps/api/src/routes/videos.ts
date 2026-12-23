@@ -45,7 +45,6 @@ import {
 } from "@repo/shared";
 import {
   getQuantizedPresignTtl,
-  isWorkspaceDerivedKey,
   type StorageClient,
 } from "@repo/storage";
 import type { FastifyRequest } from "fastify";
@@ -288,22 +287,6 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
       folderCounts,
       nextCursor,
     };
-  }
-
-  async function deleteStoredFiles(rows: (typeof versions.$inferSelect)[]) {
-    const keys = rows
-      .flatMap((v) => [
-        // A poisoned key must never make this delete another workspace's object.
-        ownObjectKeyOrNull(v.originalKey, v.workspaceId),
-        ...[v.hlsMasterKey, v.posterKey, v.vttSpriteKey].filter((key) => isWorkspaceDerivedKey(key, v.workspaceId)),
-      ])
-      .filter((key): key is string => Boolean(key));
-    if (!deps.storage || keys.length === 0) return;
-    try {
-      await deps.storage.deleteObjects(keys);
-    } catch {
-      // The rows are already gone; the orphan purge picks up what is left.
-    }
   }
 
   return async (app) => {
@@ -910,14 +893,12 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const id = request.params.assetId;
         await authz.authorize({ kind: "deliverable", id }, "delete_deliverable");
 
-        const removed = await deleteDeliverable(repo, {
+        // The files stay until the worker purges the row (HUB-PLAN §2.2).
+        await deleteDeliverable(repo, {
           deliverableId: id,
           notFound: () => new ApiHttpError(404, "ASSET_NOT_FOUND", "Asset not found."),
           audit: auditSource(request, authz),
         });
-        // Only once the rows are gone: a refused delete must keep its files.
-        await deleteStoredFiles(removed);
-
         return { deleted: true, assetId: id };
       },
     );
@@ -945,7 +926,6 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             authz.assert(policy, { kind: "deliverable", id: row.asset.id }, "delete_deliverable"),
           audit: auditSource(request, authz),
         });
-        await deleteStoredFiles([row.version]);
 
         return { deleted: true, versionId: row.version.id, assetDeleted };
       },

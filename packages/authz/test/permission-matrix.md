@@ -439,6 +439,34 @@ How the person has the project, and whether the item is theirs or assigned to th
 | file assigned to them, the task is gone: delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
 | file assigned to them, the task is gone: assign_raw | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
 
+### Restore (MASTER P3-A2)
+
+Owners, PMs, and whoever deleted it while they still see where it was.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| a video in a project of theirs, deleted by them | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| a video in a project of theirs, deleted by someone else | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| a version of the video of their task, deleted by them | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| a video of another task, deleted by them | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| a raw file, deleted by them, with only a task left | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| a video, deleted by them, the project no longer theirs | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| a folder of Tree A | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Restore: read-only workspace (MASTER P3-A2)
+
+Owners, PMs, and whoever deleted it while they still see where it was.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| a video in a project of theirs, deleted by them | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| a video in a project of theirs, deleted by someone else | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| a version of the video of their task, deleted by them | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| a video of another task, deleted by them | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| a raw file, deleted by them, with only a task left | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| a video, deleted by them, the project no longer theirs | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| a folder of Tree A | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
 ### update_member
 
 Owner: anyone. PM: editors, scriptwriters and clients.

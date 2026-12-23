@@ -162,6 +162,12 @@ export interface RawQueries {
    * project's lock.
    */
   remove: (input: RawDeletion) => Promise<{ folders: number; files: number }>;
+  /**
+   * Brings one whole deletion back: the folder that was deleted goes under
+   * `parentId`, `shift` levels down from the top, and everything that went with it
+   * follows. The caller holds the project and these rows.
+   */
+  restore: (input: { deletionId: string; rootId: string; parentId: string | null; shift: number }) => Promise<{ folders: number; files: number }>;
 }
 
 /** The live folder and everything live below it, as `below`. */
@@ -449,6 +455,21 @@ export function rawQueries(executor: Pick<Database, "execute">, workspaceId: str
          WHERE file.workspace_id = ${workspaceId} AND file.deleted_at IS NULL
            AND file.raw_folder_id IN (SELECT ${rawFolders.id} FROM ${rawFolders}
                 WHERE ${rawFolders.workspaceId} = ${workspaceId} AND ${rawFolders.deletionId} = ${deletionId})`);
+      return { folders: Math.max(0, (folders.rowCount ?? 0) - 1), files: files.rowCount ?? 0 };
+    },
+
+    restore: async ({ deletionId, rootId, parentId, shift }) => {
+      const live = sql`deleted_at = NULL, deleted_by_id = NULL, purge_after = NULL, deletion_id = NULL, deleted_from_id = NULL, updated_at = now()`;
+      const folders = await executor.execute(sql`
+        UPDATE ${rawFolders} AS f SET ${live},
+          depth = f.depth + ${shift}::int,
+          parent_id = CASE WHEN f.id = ${rootId} THEN ${parentId}::text ELSE f.parent_id END,
+          row_version = f.row_version + 1, event_seq = f.event_seq + 1
+         WHERE f.workspace_id = ${workspaceId} AND f.deletion_id = ${deletionId}`);
+      const files = await executor.execute(sql`
+        UPDATE ${projectFiles} AS file SET ${live},
+          row_version = file.row_version + 1, event_seq = file.event_seq + 1
+         WHERE file.workspace_id = ${workspaceId} AND file.deletion_id = ${deletionId}`);
       return { folders: Math.max(0, (folders.rowCount ?? 0) - 1), files: files.rowCount ?? 0 };
     },
   };

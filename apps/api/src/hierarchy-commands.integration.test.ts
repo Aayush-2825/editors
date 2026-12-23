@@ -393,7 +393,7 @@ describe("races (§4)", () => {
     );
     expect([first.a, first.b]).toEqual([200, 200]);
     expect([second.a, second.b]).toEqual(["404 PROJECT_NOT_FOUND", 200]);
-    for (const { fixture } of [first, second]) expect(await projectOf(fixture.project)).toBeUndefined();
+    for (const { fixture } of [first, second]) expect((await projectOf(fixture.project))!.deletedAt).not.toBeNull();
   });
 
   it("a grant removed × a client reading the tree: never a name without a project under it", async () => {

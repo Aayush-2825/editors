@@ -130,6 +130,10 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
       return deleteTask(actor, target);
     case "delete_version":
       return deleteVersion(actor, target);
+    // Owners and PMs, or whoever deleted it (visibility has asked that they still see it).
+    case "restore":
+      if (actor.kind !== "member") return deny("role");
+      return isManager(actor) || target.deleted?.deletedById === actor.userId ? ALLOW : deny("role");
     case "set_download_access":
     case "upload_client_visible":
     case "manage_upload":

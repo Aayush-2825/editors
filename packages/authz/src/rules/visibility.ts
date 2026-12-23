@@ -1,6 +1,6 @@
 import { ALLOW, deny, type Decision } from "../actions.js";
 import { isManager, type ClientActor, type GuestActor, type MemberActor } from "../actor.js";
-import type { DeliverableFacts, PolicyContext, ShareLinkFacts } from "../policy-context.js";
+import type { DeletedFacts, DeliverableFacts, PolicyContext, ShareLinkFacts } from "../policy-context.js";
 import type { Target } from "./target.js";
 
 /**
@@ -34,6 +34,9 @@ export function visibility(ctx: PolicyContext, target: Target): Decision {
   if (actor.workspaceId !== ctx.workspace.id) return deny("not_found");
   if (target.version?.processingStatus === "trashed") return deny("not_found");
 
+  // Recently deleted is the team's: managers, and staff with a way into the item.
+  if (target.deleted) return deletedVisibility(ctx, target.deleted);
+
   // Members and clients know their workspace exists; what they may do there is a role rule.
   if (target.ref.kind === "workspace") return actor.kind === "guest" ? deny("visibility") : ALLOW;
 
@@ -45,6 +48,21 @@ export function visibility(ctx: PolicyContext, target: Target): Decision {
     case "guest":
       return guestVisibility(ctx, actor, target);
   }
+}
+
+/**
+ * Staff see a deleted item while they are on its project, or hold the task of the
+ * video; a raw item deleted by someone with only a task there stays theirs.
+ */
+function deletedVisibility(ctx: PolicyContext, item: DeletedFacts): Decision {
+  const { actor } = ctx;
+  if (actor.kind !== "member") return deny("not_found");
+  if (isManager(actor) || ctx.memberProjectIds === null) return ALLOW;
+  if (item.projectId === null) return deny("not_found");
+  if (ctx.memberProjectIds.has(item.projectId)) return ALLOW;
+  if (item.taskId !== null && ctx.assignedTaskIds.has(item.taskId)) return ALLOW;
+  const ownRaw = (item.kind === "project_file" || item.kind === "raw_folder") && item.deletedById === actor.userId;
+  return ownRaw && ctx.taskProjectIds.has(item.projectId) ? ALLOW : deny("not_found");
 }
 
 function memberVisibility(ctx: PolicyContext, actor: MemberActor, target: Target): Decision {

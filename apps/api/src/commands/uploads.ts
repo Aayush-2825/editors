@@ -666,12 +666,12 @@ export async function completeUpload(
       if (denial) throw denial;
     } else {
       const [project] = await tx
-        .select({ id: projects.id })
+        .select({ deletedAt: projects.deletedAt })
         .from(projects)
         .where(eq(projects.id, session.projectId))
         .limit(1)
         .for("share");
-      if (!project) throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
+      if (!project || project.deletedAt !== null) throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
       if (session.rawFolderId) {
         // No folder is deleted while the project is held, so this answer lasts until the commit.
         [folder] = await tx

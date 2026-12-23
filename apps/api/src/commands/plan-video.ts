@@ -43,8 +43,8 @@ export async function planVideo(
         throw new ApiHttpError(400, "INVALID_ASSIGNEE", "Client reviewers cannot be assigned internal tasks.");
       }
     }
-    const [project] = await tx.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).limit(1).for("share");
-    if (!project) throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
+    const [project] = await tx.select({ deletedAt: projects.deletedAt }).from(projects).where(eq(projects.id, projectId)).limit(1).for("share");
+    if (!project || project.deletedAt !== null) throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
 
     const planned = { deliverableId: generateId(), taskId: generateId() };
     const [task] = await tx.insert(tasks).values({

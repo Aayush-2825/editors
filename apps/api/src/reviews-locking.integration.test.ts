@@ -2,7 +2,7 @@
  * A6: demotion races, concurrent review work, and lock ordering (ARCHITECTURE §6.6).
  */
 import { markVersionReady } from "@repo/commands";
-import { createRepository } from "@repo/db";
+import { isNull, and, createRepository } from "@repo/db";
 import {
   clientProjectAccess,
   clients,
@@ -504,7 +504,7 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
       const [deleted, asked] = await Promise.all([as("owner", "DELETE", `/projects/${projectId}`, undefined, null), askClient(versionId)]);
       if (deleted.statusCode === 200) {
         expect([asked.statusCode, json(asked).code], asked.body).toEqual([404, "NOT_FOUND"]);
-        expect(await handle.db.select().from(projects).where(eq(projects.id, projectId))).toHaveLength(0);
+        expect(await handle.db.select().from(projects).where(and(eq(projects.id, projectId), isNull(projects.deletedAt)))).toHaveLength(0);
       } else {
         // A request that opened first is permanent history: the project is kept.
         expect([deleted.statusCode, asked.statusCode], `${deleted.body} ${asked.body}`).toEqual([409, 201]);
@@ -637,7 +637,7 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
       expect(readied).toBe("ready");
       const current = (await deliverableRow(w.deliverableId)).currentVersionId;
       expect(current).toBe(v2);
-      expect(await handle.db.select().from(versions).where(eq(versions.id, w.versionId))).toHaveLength(0);
+      expect((await versionRow(w.versionId)).deletedAt).not.toBeNull();
     }
   });
 });

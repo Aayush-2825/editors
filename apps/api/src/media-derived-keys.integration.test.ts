@@ -173,7 +173,7 @@ describe("original key validation", () => {
     expect(fake.deleted.filter((key) => key.startsWith("workspaces/b/"))).toEqual([]);
   });
 
-  it("still deletes this workspace's own files", async () => {
+  it("keeps the files of a deleted version for the purge", async () => {
     const owner = (await handle.db.select().from(users).where(eq(users.email, "maya@starship.test")))[0]!;
     await handle.db.insert(deliverables).values({ id: "asset-own", workspaceId: "a", projectId: "project-a", name: "Own", createdById: owner.id });
     await handle.db.insert(versions).values({
@@ -194,6 +194,7 @@ describe("original key validation", () => {
       headers: { ...HEADERS, cookie },
     });
     expect(del.statusCode, del.body).toBe(200);
-    expect(fake.deleted).toEqual(expect.arrayContaining([OWN_ORIGINAL, `${OWN}/master.m3u8`]));
+    // The worker removes them with the row, after thirty days.
+    expect(fake.deleted).toEqual([]);
   });
 });

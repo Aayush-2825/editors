@@ -71,7 +71,7 @@ const ROUTE_IDS: Record<string, Record<string, { a: string; b: string }>> = {
   [`${WORKSPACE}/payouts/profiles/:userId`]: { userId: { a: "", b: "" } },
 };
 
-for (const url of ["", "/move"]) {
+for (const url of ["", "/move", "/restore"]) {
   ROUTE_IDS[`${WORKSPACE}/projects/:projectId/raw/folders/:folderId${url}`] = { folderId: { a: RAW_FOLDER_A, b: RAW_FOLDER_B } };
 }
 ROUTE_IDS[`${WORKSPACE}/access-requests/:requestId/decision`] = { requestId: { a: ACCESS_A, b: ACCESS_B } };
@@ -201,6 +201,13 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`POST ${WORKSPACE}/comments/:commentId/reopen`]: {},
   [`PATCH ${WORKSPACE}/comments/:commentId/audience`]: { audience: "internal" },
   [`DELETE ${WORKSPACE}/videos/assets/:assetId`]: undefined,
+  [`GET ${WORKSPACE}/projects/:projectId/deleted`]: undefined,
+  [`POST ${WORKSPACE}/videos/assets/:assetId/restore`]: undefined,
+  [`POST ${WORKSPACE}/videos/versions/:versionId/restore`]: undefined,
+  [`POST ${WORKSPACE}/projects/:projectId/raw/files/:fileId/restore`]: undefined,
+  [`POST ${WORKSPACE}/projects/:projectId/raw/folders/:folderId/restore`]: undefined,
+  [`POST ${WORKSPACE}/hierarchy/containers/:containerId/restore`]: undefined,
+  [`POST ${WORKSPACE}/projects/:projectId/restore`]: undefined,
   [`DELETE ${WORKSPACE}/videos/versions/:versionId`]: undefined,
   [`PATCH ${WORKSPACE}/workflow-statuses/:statusId`]: { label: "Taken" },
   [`DELETE ${WORKSPACE}/invitations/:invitationId`]: undefined,

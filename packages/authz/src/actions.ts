@@ -54,6 +54,7 @@ export const ACTIONS = [
   "update",
   "delete",
   "delete_version",
+  "restore",
   "set_download_access",
   "upload_client_visible",
   "manage_upload",
@@ -112,6 +113,7 @@ export const RESOURCE_KINDS = [
   "project_container",
   "raw_folder",
   "project_file",
+  "deleted_item",
   "workspace",
 ] as const;
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -184,6 +186,12 @@ export const RESOURCE_ACTIONS = {
   /** A folder of Tree B. `create_folder` and `upload` put something into it. */
   raw_folder: ["view", "create_folder", "upload", "update", "delete", "assign_raw"],
   project_file: ["view", "download", "update", "delete", "assign_raw"],
+  /**
+   * Something soft-deleted and still in its 30 days (`id` is `<kind>:<id>`). A
+   * kind of its own: every other action treats a deleted row as gone, and no
+   * `_perm` of a live row speaks of restoring.
+   */
+  deleted_item: ["restore"],
   /**
    * The workspace itself (`id` is the workspace id): what a role may do that no
    * single row decides. `view` is any member or client.

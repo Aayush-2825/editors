@@ -2,6 +2,7 @@ import type { ResourceRef } from "../actions.js";
 import type {
   CommentFacts,
   ContainerFacts,
+  DeletedFacts,
   DeliverableFacts,
   MemberFacts,
   PayoutRequestFacts,
@@ -33,6 +34,7 @@ export interface Target {
   readonly container?: ContainerFacts;
   /** A raw folder or file. Its project's id is a fact of its own. */
   readonly raw?: RawFolderFacts | ProjectFileFacts;
+  readonly deleted?: DeletedFacts;
 }
 
 /** Resolves the chain; `null` when any row of it is missing (`not_found`). */
@@ -82,6 +84,10 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
     case "project_file": {
       const raw = ref.kind === "raw_folder" ? ctx.rawFolders.get(ref.id) : ctx.projectFiles.get(ref.id);
       return raw ? { ref, raw } : null;
+    }
+    case "deleted_item": {
+      const deleted = ctx.deleted.get(ref.id);
+      return deleted ? { ref, deleted } : null;
     }
     case "workspace":
       return ref.id === ctx.workspace.id ? { ref } : null;

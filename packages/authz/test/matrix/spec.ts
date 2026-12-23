@@ -643,6 +643,34 @@ export function expectedRaw(
   return readOnly(action, workspace, allowed ? true : "role");
 }
 
+/**
+ * Something in its 30 days (MASTER P3-A2). `project`: how an editor or
+ * scriptwriter has the project now; `onTask`: the item is the video of their
+ * task, or a raw item; `own`: they deleted it.
+ */
+export const DELETED_CASES = [
+  { label: "a video in a project of theirs, deleted by them", kind: "deliverable", project: "assigned", onTask: false, own: true },
+  { label: "a video in a project of theirs, deleted by someone else", kind: "deliverable", project: "assigned", onTask: false, own: false },
+  { label: "a version of the video of their task, deleted by them", kind: "version", project: "task", onTask: true, own: true },
+  { label: "a video of another task, deleted by them", kind: "deliverable", project: "task", onTask: false, own: true },
+  { label: "a raw file, deleted by them, with only a task left", kind: "project_file", project: "task", onTask: false, own: true },
+  { label: "a video, deleted by them, the project no longer theirs", kind: "deliverable", project: "none", onTask: false, own: true },
+  { label: "a folder of Tree A", kind: "project_container", project: "none", onTask: false, own: false },
+] as const;
+
+export function expectedRestore(
+  profile: Profile,
+  item: (typeof DELETED_CASES)[number],
+  workspace: VersionState["workspace"],
+): Expected {
+  if (profile === "client" || profile === "guest") return "not_found";
+  const manager = MANAGERS.includes(profile);
+  const sees = item.project === "assigned" || item.onTask || (item.kind === "project_file" && item.own && item.project === "task");
+  if (!manager && !sees) return "not_found";
+  if (workspace === "suspended") return "read_only";
+  return readOnly("restore", workspace, manager || item.own ? true : "role");
+}
+
 const OWNER_ONLY: readonly Profile[] = ["owner"];
 
 export const WORKSPACE_RULES = {

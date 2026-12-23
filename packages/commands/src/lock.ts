@@ -10,6 +10,7 @@ import {
   and,
   deliverables,
   eq,
+  projects,
   reviewRequests,
   tasks,
   versions,
@@ -75,6 +76,9 @@ export async function lockReviewChain(tx: ScopedRepository, key: ChainKey): Prom
     .for("update");
   // Re-validate under the lock: what the unlocked read found may have been deleted since.
   if (!deliverable || deliverable.deletedAt !== null) throw new ReviewNotFoundError("deliverable");
+  // A project delete holds its deliverables too, so this read is current.
+  const [project] = await tx.select({ deletedAt: projects.deletedAt }).from(projects).where(eq(projects.id, deliverable.projectId)).limit(1);
+  if (project?.deletedAt !== null) throw new ReviewNotFoundError("deliverable");
 
   const [request] = await tx
     .select()

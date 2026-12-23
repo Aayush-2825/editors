@@ -99,6 +99,8 @@ describe("a new share link, and a delete of the project", () => {
     const held = { table: "projects", id: projectId } as const;
     const [linked, deleted] = linkFirst ? await inOrder(held, link, remove) : (await inOrder(held, remove, link)).reverse();
     expect([linked!.statusCode, deleted!.statusCode], linked!.body + deleted!.body).toEqual([linkFirst ? 201 : 404, 200]);
-    expect(await handle.db.select().from(shareLinks).where(eq(shareLinks.projectId, projectId))).toEqual([]);
+    // The delete marks the project: a link made first stays for a restore, one made after never is.
+    const links = await handle.db.select().from(shareLinks).where(eq(shareLinks.deliverableId, deliverableId));
+    expect(links).toHaveLength(linkFirst ? 1 : 0);
   });
 });

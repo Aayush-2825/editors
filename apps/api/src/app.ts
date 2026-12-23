@@ -43,6 +43,7 @@ import { createBillingRoutes } from "./routes/billing.js";
 import { createChatRoutes } from "./routes/chat.js";
 import { createDashboardRoutes } from "./routes/dashboards.js";
 import { createHierarchyRoutes } from "./routes/hierarchy.js";
+import { createRecentlyDeletedRoutes } from "./routes/recently-deleted.js";
 import { createGuideRoutes } from "./routes/guides.js";
 import { createHealthRoutes } from "./routes/health.js";
 import { createInvitationRoutes } from "./routes/invitations.js";
@@ -362,6 +363,8 @@ export async function buildApiServer(
       domainConfig: deps.domainConfig,
     }),
   );
+
+  await app.register(createRecentlyDeletedRoutes({ db: deps.db, auth: deps.auth, domainConfig: deps.domainConfig }));
 
   await app.register(
     createProjectAccessRoutes({

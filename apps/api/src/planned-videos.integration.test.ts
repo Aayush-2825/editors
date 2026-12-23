@@ -324,8 +324,9 @@ describe("races", () => {
       (fixture) => ({ table: "projects", id: fixture.projectId }),
     );
     expect([first.a, first.b, second.a, second.b]).toEqual([201, 200, "404 PROJECT_NOT_FOUND", 200]);
-    for (const { fixture } of [first, second]) {
-      expect(await handle.db.select().from(tasks).where(eq(tasks.projectId, fixture.projectId))).toEqual([]);
+    // The delete marks the project: a plan made first stays under it, one made after never is.
+    for (const [{ fixture }, made] of [[first, 1], [second, 0]] as const) {
+      expect(await handle.db.select().from(tasks).where(eq(tasks.projectId, fixture.projectId))).toHaveLength(made);
     }
   });
 });
