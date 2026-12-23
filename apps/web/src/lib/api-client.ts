@@ -2374,20 +2374,6 @@ export const api = {
       }>;
       invoices: BillingInvoiceRow[];
     }>("/api/v1/workspace/billing", { workspaceSlug: slug }),
-  createBillingInvoice: (
-    input: { provider: "stripe" | "razorpay" | "manual" },
-    idempotencyKey: string,
-    slug?: string | null,
-  ) =>
-    apiRequest<{ invoice: { id: string }; checkoutUrl: string }>(
-      "/api/v1/workspace/billing/invoices",
-      {
-        method: "POST",
-        body: JSON.stringify(input),
-        headers: { "Idempotency-Key": idempotencyKey },
-        workspaceSlug: slug,
-      },
-    ),
   purchaseStorage: (
     input: { gigabytes: number; provider?: "stripe" | "razorpay" | "manual" },
     idempotencyKey: string,

@@ -1,5 +1,5 @@
 /** B7e: the Settings list by role, the storage meter and the states that take paying away. */
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltips } from "./render";
 import BillingPage from "@/app/billing/page";
@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   getCurrentWorkspace: vi.fn(),
   getWorkspaceBilling: vi.fn(),
   listBillingInvoices: vi.fn(),
+  purchaseStorage: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
@@ -93,22 +94,37 @@ describe("billing pane", () => {
     expect(screen.queryByText(`Storage is ${percent}% full.`) !== null).toBe(percent >= 85);
   });
 
-  it("offers no way to pay out of a lock support made", async () => {
+  it("says a lock by support is one", async () => {
     workspace("read_only", "admin");
     billing({ status: "read_only" });
     renderWithTooltips(<BillingSettings />);
     expect(await screen.findByText(/^Locked by support/)).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Pay with Stripe" })).toBeNull();
   });
 
-  it("offers paying for a lock over an unpaid invoice", async () => {
-    workspace("read_only", "overdue");
-    billing({ status: "read_only" });
+  // The providers are stand-ins: a press would make one more plan invoice nobody can pay, and that locks.
+  it.each(["active", "past_due", "read_only"])("has no Pay button while %s, and says how to pay what is owed", async (status) => {
+    workspace(status, status === "read_only" ? "overdue" : null);
+    billing({ status });
+    mocks.listBillingInvoices.mockResolvedValue({
+      invoices: [{ id: "i1", provider: "manual", status: "open", amountCents: 9900, currency: "USD", dueAt: "2027-01-01T00:00:00.000Z" }],
+      nextCursor: null,
+    });
     renderWithTooltips(<BillingSettings />);
-    expect(await screen.findByRole("button", { name: "Pay with Stripe" })).toBeDefined();
+    expect(await screen.findByText("Online payment is not set up yet. Contact support to pay an invoice.")).toBeDefined();
+    expect(screen.queryAllByRole("button", { name: /pay/i })).toHaveLength(0);
   });
 
-  it("has no Pay for a plan without a price, and says why", async () => {
+  it("opens no page after ordering storage", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    mocks.purchaseStorage.mockResolvedValue({ checkoutUrl: "http://starship.localhost/billing" });
+    renderWithTooltips(<BillingSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add storage" }));
+    await waitFor(() => expect(mocks.purchaseStorage).toHaveBeenCalledTimes(1));
+    expect(open).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
+  it("says why a plan without a price has nothing to pay", async () => {
     billing({ priceCents: undefined });
     mocks.getWorkspaceBilling.mockResolvedValue({
       ...(await mocks.getWorkspaceBilling()),
@@ -116,6 +132,5 @@ describe("billing pane", () => {
     });
     renderWithTooltips(<BillingSettings />);
     expect(await screen.findByText("Your plan has no price yet. Contact support.")).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Pay with Stripe" })).toBeNull();
   });
 });

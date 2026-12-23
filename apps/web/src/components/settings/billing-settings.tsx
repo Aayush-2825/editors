@@ -3,6 +3,9 @@
 /**
  * Billing and storage (B7-PLAN §7.2), the owner's alone: amounts and storage are asked
  * for only once the workspace says this person may see them.
+ *
+ * There is no Pay button: the payment providers are stand-ins, so a press would make one
+ * more plan invoice that nobody can pay, and an unpaid plan invoice locks the workspace.
  */
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -87,15 +90,14 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
   const gb = Number(gigabytes);
   const isGbRight = Number.isInteger(gb) && gb >= 1 && gb <= 1000;
   const pricePerGb = planConfig.storagePricePerGbCents;
-  const mayPay = can("billing_pay") && !lockedBySupport && planConfig.priceCents !== undefined;
+  const isOwing = status !== "active" || invoices.items.some(({ status }) => status === "open" || status === "overdue");
 
-  /** Makes the invoice once, then opens the provider's page. Payment is confirmed by the provider alone. */
-  const order = async <B,>(body: B, send: (body: B, key: string) => Promise<{ checkoutUrl: string }>, done: string) => {
+  /** A request: the space is added when support records the payment. */
+  const orderStorage = async () => {
     setBusy(true);
     try {
-      const { checkoutUrl } = await intent(body, send);
-      push({ message: done, tone: "success" });
-      if (checkoutUrl) window.open(checkoutUrl, "_blank", "noopener,noreferrer");
+      await intent({ gigabytes: gb, provider: "manual" as const }, (body, key) => api.purchaseStorage(body, key));
+      push({ message: `Invoice created for ${gb} GB.`, tone: "success" });
     } catch (error) {
       push({ message: errorCopy(error, "The invoice could not be made. Try again."), tone: "urgent" });
     }
@@ -103,8 +105,6 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
     await invoices.reload();
     setBusy(false);
   };
-  const pay = (provider: "stripe" | "razorpay") =>
-    order({ provider }, (body, key) => api.createBillingInvoice(body, key), "Invoice created.");
 
   return (
     <div className="flex max-w-2xl flex-col">
@@ -117,7 +117,7 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
               : status === "read_only"
                 ? "This workspace is read-only until the unpaid invoice is settled. Files and playback stay available."
                 : status === "past_due"
-                  ? "A payment is overdue. Pay it to keep the workspace open."
+                  ? "A payment is overdue. Settle it to keep the workspace open."
                   : "This workspace is suspended."}
         </p>
       ) : null}
@@ -138,15 +138,8 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
         {planConfig.priceCents === undefined ? (
           <p className="text-body-sm text-fg-secondary">Your plan has no price yet. Contact support.</p>
         ) : null}
-        {mayPay ? (
-          <div className="flex flex-wrap gap-2">
-            <Button flat variant={status === "active" ? "secondary" : "primary"} loading={busy} onClick={() => void pay("stripe")}>
-              Pay with Stripe
-            </Button>
-            <Button flat loading={busy} onClick={() => void pay("razorpay")}>
-              Pay with Razorpay
-            </Button>
-          </div>
+        {isOwing && !lockedBySupport ? (
+          <p className="text-body-sm text-fg-secondary">Online payment is not set up yet. Contact support to pay an invoice.</p>
         ) : null}
       </Section>
 
@@ -174,20 +167,14 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
             <p className="text-caption text-fg-muted">
               {pricePerGb === undefined
                 ? "Extra storage has no price yet. Contact support to add it."
-                : `${money(pricePerGb, currency)} per GB. The space is added once the payment is confirmed.`}
+                : `${money(pricePerGb, currency)} per GB. The space is added once support confirms the payment.`}
             </p>
             <Button
               flat
               className="self-start"
               loading={busy}
               inert={!isGbRight || pricePerGb === undefined}
-              onClick={() =>
-                void order(
-                  { gigabytes: gb, provider: "manual" as const },
-                  (body, key) => api.purchaseStorage(body, key),
-                  `Invoice created for ${gb} GB.`,
-                )
-              }
+              onClick={() => void orderStorage()}
             >
               Add storage
             </Button>

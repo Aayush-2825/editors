@@ -114,14 +114,15 @@ describe("billing page", () => {
     return screen.findByText(/Invoices/);
   };
 
-  it("hides paying and buying storage without the actions", async () => {
+  it("hides buying storage without the action", async () => {
     await billing(["view_billing"]);
-    for (const name of ["Pay with Stripe", "Pay with Razorpay", "Add storage"]) expect(button(name)).toBeNull();
+    expect(button("Add storage")).toBeNull();
   });
 
   it("shows them with the actions", async () => {
     await billing(["view_billing", "billing_pay", "billing_purchase_storage"]);
-    for (const name of ["Pay with Stripe", "Pay with Razorpay", "Add storage"]) expect(button(name)).not.toBeNull();
+    expect(button("Add storage")).not.toBeNull();
+    for (const name of ["Pay with Stripe", "Pay with Razorpay"]) expect(button(name)).toBeNull();
   });
 
   it("asks for no amount and no storage number for someone who may not see them", async () => {
