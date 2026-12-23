@@ -20,7 +20,7 @@ export async function scheduleStorageSnapshot(connection: ConnectionOptions): Pr
   const queue = new Queue(STORAGE_SNAPSHOT_QUEUE_NAME, { connection });
   await queue.upsertJobScheduler(
     "storage-snapshot",
-    { pattern: "5 8 * * *" },
+    { pattern: "5 8 * * *", tz: "UTC" },
     {
       name: "storage-snapshot",
       opts: { attempts: 5, backoff: { type: "exponential", delay: 60_000 }, removeOnComplete: 20, removeOnFail: 50 },
