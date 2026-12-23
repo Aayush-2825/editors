@@ -9,10 +9,18 @@ import {
   and,
   auditLogs,
   comments,
+  deliverables,
   eq,
   generateId,
+  inArray,
   isNotNull,
   isNull,
+  or,
+  versionOpenedNow,
+  versionOpenedSinceComment,
+  versionOpeningDue,
+  versions,
+  workspaceMembers,
   type ScopedRepository,
 } from "@repo/db";
 import type { CommentAudience } from "@repo/shared";
@@ -82,8 +90,11 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
   const place = placeOf(input);
 
   return repo.transaction(async (tx) => {
+    // Locks (MASTER §5): guest identity → version → the parent, whose audience a manager may be changing.
+    const guest = author.kind === "guest" ? await guestIdentityFor(tx, tx.workspaceId, author) : null;
     let inherited: CommentAudience | undefined;
     if (input.parentId) {
+      if (subject.kind === "version") await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("key share");
       const [parent] = await tx
         .select({ audience: comments.audience, parentId: comments.parentId })
         .from(comments)
@@ -94,7 +105,8 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
             isNull(comments.deletedAt),
           ),
         )
-        .limit(1);
+        .limit(1)
+        .for("share");
       // Clients and guests cannot see internal comments, so cannot reply to one.
       if (!parent || (author.kind !== "staff" && parent.audience !== "client")) {
         throw new ApiHttpError(404, "COMMENT_NOT_FOUND", "Parent comment not found.");
@@ -104,8 +116,6 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       }
       inherited = parent.audience;
     }
-
-    const guest = author.kind === "guest" ? await guestIdentityFor(tx, tx.workspaceId, author) : null;
 
     const [comment] = await tx
       .insert(comments)
@@ -127,6 +137,103 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
 
     return { comment: comment! };
   });
+}
+
+/**
+ * Notes, before a client or guest is shown them, that these versions were opened
+ * outside. Not a change of a version: `row_version` stays. Locks the deliverables
+ * first, as every command on a version does (MASTER §5).
+ */
+export async function noteVersionsOpened(repo: ScopedRepository, versionIds: readonly string[]): Promise<void> {
+  if (versionIds.length === 0) return;
+  const due = and(inArray(versions.id, [...versionIds]), eq(versions.isClientVisible, true), versionOpeningDue());
+  const stale = await repo.select({ id: versions.id, deliverableId: versions.deliverableId }).from(versions).where(due);
+  if (stale.length === 0) return;
+  await repo.transaction(async (tx) => {
+    const above = stale.map((row) => row.deliverableId);
+    await tx.select({ id: deliverables.id }).from(deliverables).where(inArray(deliverables.id, above)).orderBy(deliverables.id).for("key share");
+    const locked = await tx.select({ id: versions.id }).from(versions).where(due).orderBy(versions.id).for("no key update");
+    if (locked.length === 0) return;
+    await tx.update(versions).set({ externalOpenedAt: versionOpenedNow() }).where(inArray(versions.id, locked.map((row) => row.id)));
+  });
+}
+
+const commentNotFound = () => new ApiHttpError(404, "COMMENT_NOT_FOUND", "Comment not found.");
+
+/**
+ * Moves a note between the team and the client (Q7). To the client: the note and
+ * the replies named with it; a reply alone only under a note the client reads.
+ * Back: the note with every reply, unless someone outside wrote one of them or has
+ * opened the version since. Setting what is set changes nothing.
+ *
+ * Locks (MASTER §5): version FOR SHARE, which an opening waits for → the first note
+ * of the thread → its replies.
+ */
+export async function changeCommentAudience(
+  repo: ScopedRepository,
+  input: { commentId: string; audience: CommentAudience; replyIds: readonly string[]; audit: AuditSource },
+): Promise<void> {
+  const { commentId, audience, audit } = input;
+  await repo.transaction(async (tx) => {
+    const [found] = await tx.select({ versionId: comments.versionId, parentId: comments.parentId }).from(comments).where(eq(comments.id, commentId)).limit(1);
+    if (!found || found.versionId === null) throw commentNotFound();
+    const { versionId } = found;
+    await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, versionId)).for("share");
+    const lock = (where: ReturnType<typeof eq>) => tx.select().from(comments).where(where).orderBy(comments.id).for("update");
+    const [first] = await lock(eq(comments.id, found.parentId ?? commentId));
+    const replies = await lock(found.parentId === null ? eq(comments.parentId, commentId) : eq(comments.id, commentId));
+    const note = found.parentId === null ? first : replies[0];
+    if (!first || !note || note.deletedAt !== null) throw commentNotFound();
+
+    const named = new Set(input.replyIds);
+    const chosen = replies.filter((row) => named.has(row.id) && row.deletedAt === null);
+    if (chosen.length !== named.size) throw commentNotFound();
+    if (audience === "client" && note !== first && first.audience !== "client") {
+      throw new ApiHttpError(409, "THREAD_INTERNAL", "Share the first note of this thread before its reply.");
+    }
+    const going = note !== first ? [note] : [note, ...(audience === "client" ? chosen : replies)];
+    const changed = going.filter((row) => row.audience !== audience);
+    if (changed.length === 0) return;
+    const ids = changed.map((row) => row.id);
+    if (audience === "internal" && (await seenOutside(tx, versionId, ids))) {
+      throw new ApiHttpError(409, "COMMENT_SEEN", "A client or guest has opened this version since the note was written.");
+    }
+
+    await tx.update(comments).set({ audience, updatedAt: new Date() }).where(inArray(comments.id, ids));
+    await tx.insert(auditLogs).values({
+      id: generateId(),
+      workspaceId: tx.workspaceId,
+      actorUserId: audit.actorUserId,
+      ipAddress: audit.ipAddress ?? null,
+      userAgent: audit.userAgent ?? null,
+      action: "comment.audience_changed",
+      targetType: "comment",
+      targetId: commentId,
+      metadata: { versionId, to: audience, commentIds: ids },
+    });
+  });
+}
+
+/** Whether someone outside wrote one of these, or opened the version after one was written. */
+async function seenOutside(tx: ScopedRepository, versionId: string, commentIds: readonly string[]): Promise<boolean> {
+  const [seen] = await tx
+    .select({ id: comments.id })
+    .from(comments)
+    .innerJoin(versions, eq(versions.id, comments.versionId))
+    .leftJoin(workspaceMembers, eq(workspaceMembers.userId, comments.authorUserId))
+    .where(
+      and(
+        eq(comments.versionId, versionId),
+        inArray(comments.id, [...commentIds]),
+        or(
+          isNotNull(comments.guestIdentityId),
+          eq(workspaceMembers.role, "client_reviewer"),
+          versionOpenedSinceComment(),
+        ),
+      ),
+    )
+    .limit(1);
+  return seen !== undefined;
 }
 
 /**

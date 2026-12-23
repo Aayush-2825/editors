@@ -143,7 +143,7 @@ beforeAll(async () => {
   ids.owner = (await one(db.select().from(users).where(eq(users.email, "maya@starship.test")))).id;
   memberIds.owner = "member-a";
 
-  const categories = ["in_progress", "in_review", "changes_requested", "approved"] as const;
+  const categories = ["in_progress", "in_review", "changes_requested", "approved", "delivered"] as const;
   await db.insert(workflowStatuses).values(
     categories.map((systemCategory, position) => ({
       id: `status-gate-${systemCategory}`,
@@ -397,7 +397,30 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
     expect(paid[0]).toMatchObject({ editorUserId: ids.editor, amountCents: PAY_CENTS, reviewRequestId: s.clientRequest });
   });
 
-  it.todo("§12.1 step 10 (deliver and audited download, B6): PM delivers → Client notified; download authorized and audited as asset.download_authorized. Waits for B6 (F8 Deliver)");
+  it("§12.1 step 10: PM delivers → Client notified; download authorized and audited as asset.download_authorized", async () => {
+    const { rowVersion } = await one(handle.db.select().from(deliverables).where(eq(deliverables.id, s.deliverableId)));
+    const delivered = await as("pm", "POST", `/deliverables/${s.deliverableId}/deliver`, { expectedRowVersion: rowVersion });
+    expect(delivered.statusCode, delivered.body).toBe(200);
+    expect(json(delivered).asset.deliveredAt).toEqual(expect.any(String));
+    expect(await taskCategory()).toBe("delivered");
+    await runInbox(handle, [...aggregates(), s.deliverableId]);
+    expect((await inbox("sofia")).map((n) => n.type)).toContain("delivered");
+
+    // The original is Sofia's once the PM turns its download on.
+    const download = () => as("sofia", "GET", `/videos/versions/${s.v2}/download`);
+    const audited = () =>
+      handle.db.select().from(auditLogs).where(and(eq(auditLogs.action, "asset.download_authorized"), eq(auditLogs.targetId, s.v2)));
+    expect((await download()).statusCode).toBe(403);
+    expect(await audited()).toEqual([]);
+    const enabled = await as("pm", "PATCH", `/videos/versions/${s.v2}/download-access`, {
+      clientDownloadEnabled: true,
+      expectedRowVersion: (await versionRow(s.v2)).rowVersion,
+    });
+    expect(enabled.statusCode, enabled.body).toBe(200);
+    const authorized = await download();
+    expect(authorized.statusCode, authorized.body).toBe(200);
+    expect(await audited()).toMatchObject([{ actorUserId: ids.sofia, targetType: "version", metadata: { deliverableId: s.deliverableId } }]);
+  });
 
   it("§12.1 step 11: a retry of Sofia's decision replays, and a second tab gets REQUEST_CLOSED; no second earning appears", async () => {
     // Step 9's call is the "first tab". A retry sends its key again; a second tab has its own key.

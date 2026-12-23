@@ -8,6 +8,7 @@ import { TEXT_SORT_KEY_LENGTH, type EditedStatus } from "@repo/shared";
 import type { NamedSortKey } from "./pagination.js";
 import {
   clients,
+  comments,
   deliverables,
   emailDeliveries,
   guestIdentities,
@@ -154,3 +155,22 @@ export const guestVerified: SQL<boolean> = sql<boolean>`exists (select 1 ${sessi
  */
 export const latestGuestName: SQL<string> = sql<string>`coalesce((select ${guestSessions.displayName} ${sessionsOfGuest}
   order by ${guestSessions.verifiedAt} is not null desc, ${guestSessions.createdAt} desc limit 1), ${guestIdentities.displayName})`;
+
+/** How long an opening of a version by someone outside stands before the next is written down. */
+export const VERSION_OPENED_EVERY_SECONDS = 15;
+/**
+ * An opening counts against a note written up to this much later: it may be the
+ * last one written down, and its reader reads a little after it. More than the above.
+ */
+const OPENED_MARGIN_SECONDS = 30;
+
+/** `versions.external_opened_at` as written down now; by the clock, as the transaction may have waited. */
+export const versionOpenedNow = () => sql<Date>`clock_timestamp()`;
+
+/** A version whose opening now is to be written down. */
+export const versionOpeningDue = () =>
+  sql`(${versions.externalOpenedAt} is null or ${versions.externalOpenedAt} < now() - ${VERSION_OPENED_EVERY_SECONDS} * interval '1 second')`;
+
+/** The version was opened by someone outside after this comment on it was written, or may have been. */
+export const versionOpenedSinceComment = () =>
+  sql`(${versions.externalOpenedAt} is not null and ${versions.externalOpenedAt} > ${comments.createdAt} - ${OPENED_MARGIN_SECONDS} * interval '1 second')`;

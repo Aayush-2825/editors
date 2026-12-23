@@ -103,6 +103,7 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   },
   [`POST ${WORKSPACE}/comments/:commentId/resolve`]: { url: "/comments/comment-a-client/resolve", payload: {} },
   [`POST ${WORKSPACE}/comments/:commentId/reopen`]: { url: "/comments/comment-a-client/reopen", payload: {} },
+  [`PATCH ${WORKSPACE}/comments/:commentId/audience`]: { url: "/comments/comment-a-client/audience", payload: { audience: "internal" } },
   [`PATCH ${VERSION}/visibility`]: {
     url: "/videos/versions/version-a/visibility",
     payload: { isClientVisible: false, expectedRowVersion: 0 },

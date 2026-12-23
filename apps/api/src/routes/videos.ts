@@ -34,6 +34,7 @@ import {
   type ScopedRepository,
 } from "@repo/db";
 import {
+  changeCommentAudienceSchema,
   createVideoCommentSchema,
   setPayableEditorSchema,
   updateDownloadAccessSchema,
@@ -51,7 +52,7 @@ import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
-import { createComment, refuseAnnotation, setCommentResolved } from "../commands/comments.js";
+import { changeCommentAudience, createComment, refuseAnnotation, setCommentResolved } from "../commands/comments.js";
 import { reviews } from "../commands/reviews.js";
 import { deliver } from "../commands/deliver.js";
 import { deleteDeliverable, deleteVersion, setDeliverableArchived, setVersionSwitch } from "../commands/deliverables.js";
@@ -131,6 +132,13 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
   }
 
   const versionedWire = (row: typeof versions.$inferSelect) => ({ ...toVersionWire(row), rowVersion: row.rowVersion });
+
+  /** Read after a change, so a repeat answers with the current comment. */
+  async function commentNow(authz: RequestAuthz, id: string) {
+    const refs = { commentIds: [id] };
+    const [policy, data] = await Promise.all([authz.load(refs), loadViewData(authz.repo, refs)]);
+    return (authz.actor.kind === "client" ? toClientView : toStaffView).comment(policy, data, id);
+  }
 
   /** The row of a video as the studio sees it after a command on it. */
   async function assetWireOf(repo: ScopedRepository, id: string) {
@@ -465,6 +473,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             {
               deliverableIds: [row.asset.id],
               versionIds: allVersions.map((v) => v.id),
+              opens: [ref.id],
             },
             deps.storage,
           );
@@ -573,7 +582,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const commentIds = items.map((row) => row.comment.id);
 
         if (actor.kind === "client") {
-          const media = await externalMedia(authz, { deliverableIds: [], versionIds: [], commentIds });
+          const media = await externalMedia(authz, { deliverableIds: [], versionIds: [], commentIds, opens: [ref.id] });
           return { comments: media.comments, nextCursor };
         }
 
@@ -819,14 +828,28 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           await authz.authorize({ kind: "comment", id }, "resolve");
           await setCommentResolved(authz.repo, { commentId: id, resolved, audit: auditSource(request, authz) });
 
-          // Read after the change, so a repeat answers with the current comment.
-          const refs = { commentIds: [id] };
-          const [policy, data] = await Promise.all([authz.load(refs), loadViewData(authz.repo, refs)]);
-          const view = authz.actor.kind === "client" ? toClientView : toStaffView;
-          return { comment: view.comment(policy, data, id) };
+          return { comment: await commentNow(authz, id) };
         },
       );
     }
+
+    app.patch(
+      "/api/v1/workspace/comments/:commentId/audience",
+      {
+        schema: {
+          params: z.object({ commentId: z.string().min(1) }),
+          body: changeCommentAudienceSchema,
+        },
+      },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const id = request.params.commentId;
+        await authz.authorize({ kind: "comment", id }, "change_audience");
+        const { audience, replyIds = [] } = request.body;
+        await changeCommentAudience(authz.repo, { commentId: id, audience, replyIds, audit: auditSource(request, authz) });
+        return { comment: await commentNow(authz, id) };
+      },
+    );
 
     for (const [verb, archived] of [["archive", true], ["unarchive", false]] as const) {
       app.post(

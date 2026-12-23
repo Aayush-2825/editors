@@ -17,16 +17,19 @@ import {
   type ViewData,
 } from "@repo/authz";
 import { getQuantizedPresignTtl, type StorageClient } from "@repo/storage";
+import { noteVersionsOpened } from "../commands/comments.js";
 import type { RequestAuthz } from "../middleware/authz.js";
 
 export interface ExternalRefs {
   readonly projectIds?: readonly string[];
   readonly deliverableIds: readonly string[];
   readonly versionIds: readonly string[];
-  /** Also load the comments of these versions. */
+  /** Also load the comments of these versions, which opens them. */
   readonly withComments?: boolean;
-  /** One page of comments, in this order; their replies are counted wherever they are. */
+  /** One page of comments, in this order; their replies are counted wherever they are. Needs `opens`. */
   readonly commentIds?: readonly string[];
+  /** The versions this answer shows on their own page. */
+  readonly opens?: readonly string[];
 }
 
 const present = <T>(value: T | null): value is T => value !== null;
@@ -48,6 +51,10 @@ export async function externalMedia(
   if (actor.kind !== "client" && actor.kind !== "guest") {
     throw new Error(`External views were asked for a ${actor.kind}.`);
   }
+  const opens = refs.opens ?? (refs.withComments ? refs.versionIds : []);
+  if (refs.commentIds && opens.length === 0) throw new Error("Comments were asked for without the version they open.");
+  // Before anything of it is read: a note may go back to the team only if this did not happen (Q7).
+  await noteVersionsOpened(authz.repo, opens);
   const page = {
     projectIds: refs.projectIds,
     deliverableIds: refs.deliverableIds,

@@ -177,7 +177,7 @@ export function createShareLinkRoutes(
           isNull(versions.deletedAt),
         ),
       )
-      .orderBy(desc(versions.versionNumber));
+      .orderBy(desc(versions.versionNumber), versions.id);
 
     return { assets, versions: shared, nextCursor };
   }

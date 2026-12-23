@@ -60,6 +60,8 @@ describe("cross-tenant access", () => {
     ["PATCH", "/videos/versions/version-b/visibility", { isClientVisible: false, expectedRowVersion: 0 }],
     ["POST", "/comments/comment-b-client/resolve", {}],
     ["POST", "/comments/comment-b-internal/reopen", {}],
+    ["PATCH", "/comments/comment-b-client/audience", { audience: "internal" }],
+    ["POST", "/deliverables/asset-b/deliver", { expectedRowVersion: 0 }],
     ["DELETE", "/videos/assets/asset-b"],
     ["DELETE", "/videos/versions/version-b"],
     [

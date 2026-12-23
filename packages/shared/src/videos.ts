@@ -132,6 +132,17 @@ export function denormalizeExcalidrawElements(
   }));
 }
 
+/** To the client, a first note takes the replies named with it; the others stay with the team. */
+export const changeCommentAudienceSchema = z
+  .object({
+    audience: z.enum(["internal", "client"]),
+    replyIds: z.array(z.string().min(1)).max(200).optional(),
+  })
+  .refine((body) => body.audience === "client" || body.replyIds === undefined, {
+    path: ["replyIds"],
+    message: "Every reply goes back to the team with its note.",
+  });
+
 /** The switches of a version for clients; each is made on the copy its maker saw. */
 export const updateVideoVisibilitySchema = z.object({
   isClientVisible: z.boolean(),
