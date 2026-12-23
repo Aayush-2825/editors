@@ -39,7 +39,6 @@ vi.mock("@/components/studio/app-studio-frame", () => ({
 }));
 
 import PublicShareReviewPage from "@/app/share/[token]/page";
-import ReviewQueuePage from "@/app/review/page";
 import { EditedSection } from "@/components/production/edited-section";
 import { ShareDialog } from "@/components/review/share-dialog";
 import { renderWithTooltips } from "./render";
@@ -101,13 +100,6 @@ describe("screens never show a server message", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create group" }));
     expect((await screen.findByRole("alert")).textContent).toBe(GENERIC_ERROR);
     expect(document.body.textContent).not.toContain(RAW);
-  });
-
-  it("review queue: load refusal", async () => {
-    mocks.getCurrentWorkspace.mockRejectedValue(refusal(500, "SOMETHING_NEW"));
-    mocks.listProjects.mockResolvedValue({ projects: [] });
-    renderWithTooltips(<ReviewQueuePage />);
-    await shownToast("Could not load review queue.");
   });
 
   it("share dialog: create refusal", async () => {

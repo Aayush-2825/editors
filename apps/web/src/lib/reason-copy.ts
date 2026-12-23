@@ -16,6 +16,9 @@ const DISABLED_BY_ACTION: Record<string, string> = {
   "resolve:state": "This note was deleted.",
   "comment:state": "Notes can no longer be added here.",
   "approve:state": "You have already decided on this review.",
+  "request_review_internal:state": "Upload a new version to ask for another review.",
+  "amend_reviewers:state": "This review has closed.",
+  "cancel_request:state": "This review has closed.",
   "request_changes:state": "You have already decided on this review.",
 };
 
@@ -68,6 +71,7 @@ const BY_CODE: Record<string, string> = {
   REVIEWER_NOT_ELIGIBLE: "Those reviewers cannot be assigned to this review.",
   REVIEW_OPEN: REVIEW_OPEN_REASON,
   REVIEW_OPTION_NOT_ALLOWED: "That approval rule is not allowed here.",
+  REQUEST_ALREADY_OPEN: "This version already has an open review.",
   REASON_REQUIRED: "Say why, or leave a note on this version, before requesting changes.",
   REQUEST_CLOSED: "This review has already closed. Showing the latest.",
   ALREADY_DECIDED: "You have already decided on this review.",

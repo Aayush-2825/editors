@@ -21,6 +21,7 @@ import { onSessionBoundary } from "@/lib/session-boundary";
 import { DecideActions } from "./decide-actions";
 import { DetailsSection } from "./details-section";
 import { commentAccess, staffNotes } from "./notes";
+import { OpenRequestActions, RequestReview } from "./request-review";
 import { RequestStrip } from "./request-strip";
 import { ReviewBar } from "./review-bar";
 import { ReviewHeader } from "./review-header";
@@ -199,8 +200,17 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
                     refresh={refresh}
                   />
                 ) : null}
+                <RequestReview
+                  version={detail.version}
+                  available={!request && detail.version.transcodeStatus === "ready" && !asset.isArchived}
+                  refresh={refresh}
+                />
               </ReviewBar>
-              {request ? <RequestStrip request={request} seats={request.reviewers} /> : null}
+              {request ? (
+                <RequestStrip request={request} staff={request}>
+                  <OpenRequestActions request={request} refresh={refresh} />
+                </RequestStrip>
+              ) : null}
             </>
           }
           sections={[

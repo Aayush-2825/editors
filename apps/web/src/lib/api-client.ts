@@ -3,8 +3,10 @@ import type {
   AccessRequestSource,
   AccessRequestStatus,
   AccessRequestTeamSize,
+  AmendReviewersInput,
   AuditLogEntry,
   AuthMethodsSummary,
+  CancelReviewRequestInput,
   CommentVisibility,
   ConsentRecordInput,
   ConsentType,
@@ -13,6 +15,7 @@ import type {
   CreateLedgerAdjustmentInput,
   CreatePayoutRequestInput,
   CreateProjectInput,
+  CreateReviewRequestInput,
   CreateTaskInput,
   CreateUploadInput,
   CreateWorkflowStatusInput,
@@ -56,6 +59,10 @@ import type {
   WorkspaceStatus,
   WorkspaceSummary,
   DuplicateSuggestion,
+  ReviewerCandidate,
+  ReviewQueueQuery,
+  ReviewQueueResponse,
+  ReviewStageValue,
   ReviewStatus,
   ProjectAccessRequestView,
   FolderCounts,
@@ -1471,6 +1478,28 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
+  getReviewQueue: (query: Partial<ReviewQueueQuery>, signal?: AbortSignal) =>
+    apiRequest<ReviewQueueResponse>(`/api/v1/workspace/review-queue${queryString(query)}`, { signal }),
+  listReviewerCandidates: (versionId: string, stage: ReviewStageValue) =>
+    apiRequest<{ candidates: ReviewerCandidate[] }>(
+      `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/reviewer-candidates?stage=${stage}`,
+    ),
+  requestReview: (versionId: string, input: CreateReviewRequestInput, idempotencyKey: string) =>
+    apiRequest<unknown>(`/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/review-requests`, {
+      method: "POST",
+      body: JSON.stringify(input),
+      headers: { "Idempotency-Key": idempotencyKey },
+    }),
+  cancelReviewRequest: (requestId: string, input: CancelReviewRequestInput) =>
+    apiRequest<unknown>(`/api/v1/workspace/review-requests/${encodeURIComponent(requestId)}/cancel`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  amendReviewers: (requestId: string, input: AmendReviewersInput) =>
+    apiRequest<unknown>(`/api/v1/workspace/review-requests/${encodeURIComponent(requestId)}/reviewers`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
   decideReviewRequest: (requestId: string, input: DecideReviewRequestInput, idempotencyKey: string) =>
     apiRequest<unknown>(`/api/v1/workspace/review-requests/${encodeURIComponent(requestId)}/decisions`, {
       method: "POST",
