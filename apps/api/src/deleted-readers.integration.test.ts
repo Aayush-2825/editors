@@ -203,6 +203,16 @@ describe.each(READERS)("%s", (_name, who, url, holds) => {
   });
 });
 
+describe("a page", () => {
+  // The projection would drop them anyway, and leave the page short.
+  it("of the portal gives deleted work no slot", async () => {
+    const newest = new Date(Date.now() + 86_400_000);
+    for (const id of [ids.goneVideo, ids.inGoneProject]) await handle.db.update(deliverables).set({ updatedAt: newest }).where(eq(deliverables.id, id));
+    const page = (await as("client", "GET", "/portal?limit=1")).json() as { deliverables: { id: string }[] };
+    expect(page.deliverables.map((row) => row.id)).toEqual([ids.video]);
+  });
+});
+
 describe("the counts beside the lists", () => {
   it.each(EVERY)("the Inbox badge of %s counts no deleted project", async (who) => {
     const response = await as(who, "GET", "/inbox/count");

@@ -142,7 +142,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
       const candidates = await repo
         .select({ id: projects.id })
         .from(projects)
-        .where(or(eq(projects.clientId, actor.clientId), isNull(projects.clientId)))
+        .where(and(isNull(projects.deletedAt), or(eq(projects.clientId, actor.clientId), isNull(projects.clientId))))
         .orderBy(desc(projects.updatedAt));
       const projectIds = candidates.map((p) => p.id);
 
