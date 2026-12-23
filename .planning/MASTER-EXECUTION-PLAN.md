@@ -433,6 +433,8 @@ Detail: HUB-PLAN (K1, K2, HUB2b, HUB3), B7-PLAN, DASHBOARDS-PLAN D1 to D3, ROADM
 
 #### P3-B `phase-3/operations-web`, no migration, base `main` with P3-A2
 
+**P3-B1 `phase-3/operations-web-1`** (web only; base `main` with P3-A1, P2-B and P1-B; built beside P3-A2): P2-B review lows, the guest page's share rights, platform console (B7c), Billing and Storage settings (B7e), read-only in every shell (B7f web), audit log (B8), sign-in screens B1c-b to B1c-d.
+
 Board with drag and keyboard (K1b, `@dnd-kit`), task inspector with comments and attachments (K2), Recently deleted (HUB3b), saved view choices, platform console (B7c), settings shell with Billing and Storage (B7e), read-only banner and reasons (B7f), audit log (B8), team page (B8a), Home for owner, manager and editor and the team dashboard (B8b, D2, D3; Puck removed), the remaining sign-in screens (B1c-b, B1c-c, B1c-d), and the **Gate 1 run** (B9).
 
 > **Demo 3 and Gate 1.** An owner sees who is late and what is waiting. A manager drags a task. A deleted video comes back. An unpaid workspace turns read-only everywhere within seconds. ARCHITECTURE §12 is green on a fresh seed, with the browser run at desktop and phone size.
