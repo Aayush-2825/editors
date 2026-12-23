@@ -323,6 +323,15 @@ describe("root-level state at a boundary", () => {
     expect(state).toEqual({ count: 0, socket: null });
   });
 
+  it("reads the project's videos again when something arrives: a version may be ready", async () => {
+    sockets.handlers.clear();
+    render(app(false));
+    await waitFor(() => expect(sockets.handlers.has("notification:new")).toBe(true));
+    client.setQueryData(["edited", "p1", "list"], []);
+    act(() => sockets.handlers.get("notification:new")!({ id: "n9" }));
+    expect(client.getQueryState(["edited", "p1", "list"])?.isInvalidated).toBe(true);
+  });
+
   it("removes stored email keys as soon as the app mounts", () => {
     window.localStorage.setItem("codec.rail.pinned.maya@x.test", "1");
     render(app(false));

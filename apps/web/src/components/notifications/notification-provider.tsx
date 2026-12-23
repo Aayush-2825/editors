@@ -12,6 +12,8 @@ const UnreadContext = React.createContext<number | null>(null);
  * How much of the Inbox is unread, for the badge. It is read again when something
  * arrives, when the connection is back, and when the window is: another tab may have
  * read some of it. The session boundary drops it with everything else that is cached.
+ * What arrives is often about a project's videos (a version is ready, a review is
+ * decided), so an open list of them is read again too.
  */
 export function NotificationProvider({ children }: { children: React.ReactNode }) {
   const client = useQueryClient();
@@ -20,12 +22,16 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
   React.useEffect(() => {
     const readAgain = () => void client.invalidateQueries({ queryKey: INBOX });
+    const onArrival = () => {
+      readAgain();
+      void client.invalidateQueries({ queryKey: ["edited"] });
+    };
     window.addEventListener("focus", readAgain);
-    socket?.on("notification:new", readAgain);
+    socket?.on("notification:new", onArrival);
     socket?.on("connect", readAgain);
     return () => {
       window.removeEventListener("focus", readAgain);
-      socket?.off("notification:new", readAgain);
+      socket?.off("notification:new", onArrival);
       socket?.off("connect", readAgain);
     };
   }, [client, socket]);
