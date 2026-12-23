@@ -37,7 +37,7 @@ export const buttonVariants = cva(
  * A separate set, not overrides, so that nothing of the older look can leak in.
  * No fill of --bg-selected here: --border-control is only 2.85:1 against it.
  */
-const flatButtonVariants = cva(
+export const flatButtonVariants = cva(
   [
     "relative inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-control",
     "text-body-sm font-semibold transition-colors duration-120 ease-out select-none",
@@ -58,6 +58,7 @@ const flatButtonVariants = cva(
         icon: "size-control-flat",
       },
     },
+    defaultVariants: { variant: "secondary", size: "md" },
   },
 );
 

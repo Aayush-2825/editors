@@ -26,6 +26,7 @@ import { useWorkspaceNotifications } from "@/components/notifications/notificati
 import { ReadOnlyBanner } from "@/components/ui/read-only-banner";
 import { AppShell } from "@/components/shell/app-shell";
 import { ContextPanel } from "@/components/shell/context-panel";
+import type { SidebarContent } from "@/components/shell/sidebar";
 import type { ShellNavItem, ShellWorkspaceOption } from "@/components/shell/types";
 import {
   NAV_FLAGS,
@@ -33,6 +34,7 @@ import {
   visibleNavEntries,
   visibleNewEntries,
 } from "@/lib/nav-registry";
+import { taskHref } from "@/lib/hierarchy";
 import { buildControlPlaneOrigin, buildWorkspaceOrigin } from "@/lib/tenant";
 
 export interface AppStudioFrameMembership {
@@ -56,6 +58,7 @@ export interface AppStudioFrameProps {
   /** Kept for callers that still pass it. The Inbox rail icon carries the unread badge now. */
   notifications?: StudioNotificationItem[];
   headerActions?: React.ReactNode;
+  sidebar?: SidebarContent;
   inspector?: React.ReactNode;
   banner?: React.ReactNode;
   children: React.ReactNode;
@@ -78,6 +81,7 @@ export function AppStudioFrame({
   user,
   isPlatformAdmin = false,
   headerActions,
+  sidebar,
   inspector,
   banner,
   density,
@@ -265,6 +269,7 @@ export function AppStudioFrame({
           : null
       }
       headerActions={headerActions}
+      sidebar={sidebar}
       banner={resolvedBanner}
       contextPanel={inspector ? <ContextPanel title="Details">{inspector}</ContextPanel> : undefined}
     >
@@ -319,7 +324,7 @@ export function AppStudioFrame({
                   {searchResults.tasks.map((t) => (
                     <Link
                       key={t.id}
-                      href={`/projects/${encodeURIComponent(t.projectId)}`}
+                      href={taskHref(t.projectId, t.id)}
                       onClick={() => setSearchOpen(false)}
                       className="block rounded-tile bg-raised px-3 py-2 text-foreground hover:bg-muted"
                     >

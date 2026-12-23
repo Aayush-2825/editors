@@ -3,28 +3,22 @@ import * as React from "react";
 import { createHash } from "node:crypto";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ProjectVideosPanel } from "@/components/video/project-videos-panel";
+import { UploadTray } from "@/components/uploads/upload-tray";
+import { UploadsProvider, useUploadQueue } from "@/components/uploads/uploads-provider";
 import type { DuplicateSuggestion } from "@repo/shared";
 import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
-  listProjectVideos: vi.fn(),
-  listProjectFolders: vi.fn(),
   createUpload: vi.fn(),
   abortUpload: vi.fn(),
   completeUpload: vi.fn(),
   upload: vi.fn(),
-  toast: { success: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock("@repo/ui", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@repo/ui")>()),
-  toast: mocks.toast,
-}));
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
-  const { upload, toast, ...api } = mocks;
-  void [upload, toast];
+  const { upload, ...api } = mocks;
+  void upload;
   return { ...actual, api: { ...actual.api, ...api } };
 });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/" }));
@@ -57,8 +51,6 @@ const session = (id: string, duplicateSuggestion: DuplicateSuggestion | null = n
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.createUpload.mockReset();
-  mocks.listProjectVideos.mockResolvedValue({ assets: [], _perm: { actions: ["upload"] } });
-  mocks.listProjectFolders.mockResolvedValue({ folders: [] });
   mocks.abortUpload.mockResolvedValue({});
   mocks.completeUpload.mockResolvedValue({ result: {} });
   mocks.upload.mockResolvedValue({ failed: [] });
@@ -66,13 +58,19 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const file = (name = "teaser v3.mp4") => new File(["hello"], name, { type: "video/mp4" });
+function Upload({ files }: { files: File[] }) {
+  const queue = useUploadQueue()!;
+  const target = (name: string) => () => ({ intent: "new_deliverable" as const, projectId: "p1", newDeliverableName: name });
+  return <button onClick={() => queue.add(files.map((one) => ({ file: one, place: "Edited", target: target(one.name) })))}>Upload</button>;
+}
 async function choose(...files: File[]) {
-  renderWithTooltips(<ProjectVideosPanel projectId="p1" />);
-  await screen.findByLabelText(/Asset title/);
-  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
-  await act(async () => {
-    fireEvent.change(input, { target: { files } });
-  });
+  renderWithTooltips(
+    <UploadsProvider>
+      <Upload files={files} />
+      <UploadTray />
+    </UploadsProvider>,
+  );
+  await press("Upload");
 }
 const press = async (name: string) => {
   await act(async () => {
@@ -123,7 +121,7 @@ describe("a name that matches", () => {
     fireEvent.keyDown(await ask(), { key: "Escape" });
     await waitFor(() => expect(mocks.abortUpload).toHaveBeenCalledWith("s1"));
     expect(mocks.upload).not.toHaveBeenCalled();
-    expect(mocks.toast.error).not.toHaveBeenCalled();
+    expect(await screen.findByText("0 uploaded, 1 cancelled")).toBeTruthy();
   });
 });
 
@@ -146,17 +144,18 @@ describe("a file that is already there", () => {
     await press("Cancel");
     await waitFor(() => expect(mocks.abortUpload).toHaveBeenCalledWith("s1"));
     expect(mocks.upload).not.toHaveBeenCalled();
-    expect(mocks.toast.success).not.toHaveBeenCalled();
-    expect(mocks.toast.error).not.toHaveBeenCalled();
+    expect(await screen.findByText("0 uploaded, 1 cancelled")).toBeTruthy();
   });
 
   it("asks about one file at a time", async () => {
     await choose(file("a.mp4"), file("b.mp4"));
     await ask();
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(mocks.createUpload).toHaveBeenCalledTimes(1);
     await press("Cancel");
     await ask();
-    expect(mocks.createUpload).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    await press("Cancel");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mocks.upload).not.toHaveBeenCalled();
   });
 });

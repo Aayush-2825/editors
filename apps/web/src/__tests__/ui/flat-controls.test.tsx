@@ -13,6 +13,7 @@ import {
   ToolbarItem,
   ToolbarSeparator,
 } from "@/components/ui";
+import { flatButtonVariants } from "@/components/ui/button";
 import { renderWithTooltips } from "../render";
 
 beforeAll(() => {
@@ -199,4 +200,11 @@ describe("Toolbar", () => {
     fireEvent.keyDown(third!, { key: "Home" });
     await waitFor(() => expect(document.activeElement).toBe(first));
   });
+});
+
+it("gives a link that looks like a flat button the size of one", () => {
+  render(<Button flat>Shares</Button>);
+  const size = [...screen.getByRole("button").classList].filter((name) => /^(h|px)-/.test(name));
+  expect(size).toHaveLength(2);
+  expect(flatButtonVariants({ variant: "ghost" }).split(" ")).toEqual(expect.arrayContaining(size));
 });

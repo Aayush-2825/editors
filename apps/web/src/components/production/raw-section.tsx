@@ -1,0 +1,443 @@
+"use client";
+
+import * as React from "react";
+import { useQuery } from "@tanstack/react-query";
+import { FolderIcon, FolderOpenIcon } from "lucide-react";
+import { MAX_PAGE_SIZE } from "@repo/shared";
+import { NameDialog } from "@/components/hierarchy/name-dialog";
+import { useUploadQueue } from "@/components/uploads/uploads-provider";
+import {
+  ActionMenu,
+  Breadcrumbs,
+  Button,
+  EmptyState,
+  ErrorState,
+  FormDialog,
+  InlineSelect,
+  LoadMore,
+  MediaGrid,
+  MediaGlyph,
+  MediaItem,
+  OwnerStack,
+  permMenu,
+  Row,
+  RowList,
+  Section,
+  SkeletonRows,
+  useToast,
+  ViewToggle,
+} from "@/components/ui";
+import { api, ApiClientError, type Perm, type RawFileRow, type RawListResponse } from "@/lib/api-client";
+import { fileSize } from "@/lib/file-size";
+import { folderMaker, planDrop, readPicked, type Dropped } from "@/lib/folder-drop";
+import { plural } from "@/lib/hierarchy";
+import { ICON_STROKE } from "@/lib/icon-stroke";
+import { locked, offers } from "@/lib/perm";
+import { pickFiles } from "@/lib/pick-files";
+import { disabledCopy, errorCopy } from "@/lib/reason-copy";
+import { saveFiles } from "@/lib/save-files";
+import { useCursorList } from "@/lib/use-cursor-list";
+import { useDragMove } from "@/lib/use-drag-move";
+import { useFileDrop } from "@/lib/use-file-drop";
+import { OwnersDialog, RawFileDialog, RawMoveDialog } from "./raw-dialogs";
+import { isPreviewComing, kindOfFile, RawFileIcon, RawFilePicture, typeOf } from "./raw-file-look";
+import { assignEntries, entriesOf, moveEntries, nameOf, useRawChange, useRawPlace, type RawEntry } from "./use-raw";
+
+type Open =
+  | { action: "new-folder" }
+  | { action: "show"; file: RawFileRow }
+  | { action: "rename" | "delete"; entry: RawEntry }
+  | { action: "move" | "owners"; entries: readonly RawEntry[] };
+
+const filesOf = (page: RawListResponse) => page.files;
+/** A preview takes the worker seconds to minutes. */
+const LOOK_AGAIN_MS = 10_000;
+
+const insideOf = ({ folders, files }: { folders: number; files: number }) =>
+  [folders > 0 ? plural(folders, "folder") : null, files > 0 ? plural(files, "file") : null].filter(Boolean).join(", ") || "Empty";
+
+export interface RawSectionProps {
+  projectId: string;
+  /** Of the project. */
+  perm: Perm;
+  /** Here only through a task: they see what is assigned to them, and whose the rest is stays unsaid. */
+  limited: boolean;
+}
+
+/** Section 2 of a project: its footage and other files, in folders of its own. */
+export function RawSection({ projectId, perm, limited }: RawSectionProps) {
+  const { push } = useToast();
+  const uploads = useUploadQueue();
+  const { folder, owner, raw: mode, setUrl } = useRawPlace(projectId, perm, limited);
+  const { change, changeNow, refresh } = useRawChange(projectId);
+  const [open, setOpen] = React.useState<Open | null>(null);
+  const place = `${folder ?? ""} ${owner ?? ""}`;
+  const [selection, setSelection] = React.useState<{ place: string; keys: ReadonlySet<string> }>({ place, keys: new Set() });
+
+  const list = useCursorList({
+    queryKey: ["raw", projectId, "list", folder, owner],
+    fetchPage: (cursor: string | undefined, signal: AbortSignal) =>
+      api.listRaw(
+        projectId,
+        { ...(folder ? { folderId: folder } : {}), ...(owner === "all" ? {} : { owner }), cursor, limit: MAX_PAGE_SIZE / 2 },
+        signal,
+      ),
+    itemsOf: filesOf,
+    enabled: owner !== undefined,
+    refetchInterval: (files) => (files.some(isPreviewComing) ? LOOK_AGAIN_MS : false),
+  });
+  const canAssign = offers(perm, "assign_raw");
+  const people = useQuery({
+    queryKey: ["raw", projectId, "assignees", ""],
+    queryFn: ({ signal }) => api.listRawAssignees(projectId, {}, signal),
+    enabled: canAssign,
+  });
+
+  const path = list.first?.path ?? [];
+  const entries = entriesOf(list.first?.folders ?? [], list.items);
+  // What is selected stays with the place it was selected in, and with what is still there.
+  const selected = selection.place === place ? entries.filter(({ key }) => selection.keys.has(key)) : [];
+  const select = (key: string, isSelected: boolean) => {
+    const keys = new Set(selected.map((entry) => entry.key));
+    if (isSelected) keys.add(key);
+    else keys.delete(key);
+    setSelection({ place, keys });
+  };
+  const clear = () => setSelection({ place, keys: new Set() });
+
+  // What was pressed is gone with the folder it was in, so the focus goes to where one is now.
+  const where = React.useRef<HTMLDivElement>(null);
+  const moved = React.useRef(false);
+  React.useEffect(() => {
+    if (!moved.current) return;
+    moved.current = false;
+    where.current?.focus({ preventScroll: true });
+  }, [folder]);
+  const go = (folderId: string | null) => {
+    moved.current = true;
+    void setUrl({ folder: folderId }, { history: "push" });
+  };
+
+  /** Folders are made from the top down, then their files follow, three at a time. */
+  const add = (dropped: Dropped) => {
+    const refusal = !offers(perm, "create_folder")
+      ? "You cannot add files to this project."
+      : locked(perm, "create_folder")
+        ? disabledCopy("create_folder", "read_only")
+        : null;
+    const plan = refusal ? { refused: refusal } : planDrop(dropped, path.length);
+    if ("refused" in plan) return push({ message: plan.refused, tone: "urgent" });
+    const ensure = folderMaker(projectId, folder);
+    const made = plan.folders.reduce<Promise<unknown>>(
+      // One that fails is asked for again by its first file, which then says why.
+      (before, folderPath) => before.then(() => ensure(folderPath)).catch(() => undefined),
+      Promise.resolve(),
+    );
+    if (plan.files.length === 0) {
+      if (plan.folders.length > 0) {
+        void changeNow(
+          () => made.then(() => Promise.all(plan.folders.map(ensure))),
+          `${plural(plan.folders.length, "folder")} added.`,
+        );
+      }
+      return;
+    }
+    // They are there now, whether or not a file arrives.
+    if (plan.folders.length > 0) void made.then(refresh);
+    const here = ["Raw", ...path.map((step) => step.name)];
+    uploads?.add(
+      plan.files.map(({ path: folderPath, file }) => ({
+        file,
+        place: [...here, ...folderPath].join(" / "),
+        target: async () => {
+          await made;
+          return {
+            intent: "project_file" as const,
+            projectId,
+            projectFileKind: kindOfFile(file.name),
+            rawFolderId: await ensure(folderPath),
+          };
+        },
+      })),
+      plan.joined.length > 0 ? [`Folders go eight levels deep, so these became one: ${plan.joined.join(", ")}.`] : [],
+    );
+  };
+  const drop = useFileDrop(add);
+
+  const move = (items: readonly RawEntry[], folderId: string | null) => moveEntries(projectId, items, folderId);
+  const { drag, drop: dropOn } = useDragMove<readonly RawEntry[], string>(
+    (items, target) => !items.some(({ row }) => row.id === target),
+    (items, target) => {
+      const to = entries.find(({ row }) => row.id === target)?.row.name ?? "the folder";
+      void changeNow(() => move(items, target), `Moved ${nameOf(items)} to ${to}.`);
+    },
+  );
+
+  const download = async (file: RawFileRow) => {
+    try {
+      const { url } = await api.getRawFileUrl(projectId, file.id, "download");
+      saveFiles([{ url, fileName: file.name }]);
+    } catch (error) {
+      push({ message: errorCopy(error, "Could not start download."), tone: "urgent" });
+    }
+  };
+
+  const viewOf = (entry: RawEntry) => {
+    const { kind, key, row } = entry;
+    const { _perm } = row;
+    const canMove = _perm.actions.includes("update");
+    // Of several that are selected, one drags them all.
+    const picking: { selected: boolean; onSelectedChange: (isSelected: boolean) => void } | { selected?: never; onSelectedChange?: never } =
+      canMove || _perm.actions.includes("assign_raw")
+        ? { selected: selected.some((other) => other.key === key), onSelectedChange: (isSelected: boolean) => select(key, isSelected) }
+        : {};
+    const dragged = selected.some((other) => other.key === key) && selected.every((other) => other.row._perm.actions.includes("update"));
+    return {
+      onOpen: () => (kind === "folder" ? go(row.id) : setOpen({ action: "show", file: row })),
+      inside: kind === "folder" ? insideOf(row.counts) : fileSize(row.sizeBytes),
+      /** The same for a tile, where the name is cut short sooner. */
+      detail: kind === "folder" ? insideOf(row.counts) : [typeOf(row.name), fileSize(row.sizeBytes)].filter(Boolean).join(", "),
+      owners:
+        row.owners.length + row.othersCount > 0 ? (
+          <OwnerStack
+            key="owners"
+            owners={row.owners}
+            othersCount={row.othersCount}
+            from={row.ownersFrom?.name}
+            onPress={_perm.actions.includes("assign_raw") ? () => setOpen({ action: "owners", entries: [entry] }) : undefined}
+          />
+        ) : null,
+      menu: permMenu(_perm, [
+        kind === "file" && { label: "Download", needs: "download", onSelect: () => void download(row) },
+        { label: "Rename", needs: "update", onSelect: () => setOpen({ action: "rename", entry }) },
+        { label: "Move to…", needs: "update", onSelect: () => setOpen({ action: "move", entries: [entry] }) },
+        { label: "Owners…", needs: "assign_raw", onSelect: () => setOpen({ action: "owners", entries: [entry] }) },
+        { label: "Delete", needs: "delete", destructive: true, onSelect: () => setOpen({ action: "delete", entry }) },
+      ]),
+      dragProps: {
+        ...(canMove ? drag(dragged ? selected : [entry]) : {}),
+        ...(kind === "folder" ? dropOn(row.id, row.id) : {}),
+      },
+      picking,
+    };
+  };
+
+  const all = (action: string) => selected.every(({ row }) => row._perm.actions.includes(action));
+  const sectionMenu = permMenu(perm, [
+    { label: "New folder…", needs: "create_folder", onSelect: () => setOpen({ action: "new-folder" }) },
+    { label: "Upload folder…", needs: "create_folder", onSelect: () => pickFiles({ folder: true }, (files) => add(readPicked(files))) },
+  ]);
+  const isGone = list.error instanceof ApiClientError && list.error.status === 404 && folder !== null;
+  const isFiltered = owner !== "all";
+  const canSelect = entries.some(({ row }) => row._perm.actions.includes("update") || row._perm.actions.includes("assign_raw"));
+
+  return (
+    <Section
+      title="Raw videos and assets"
+      divided
+      {...drop.props}
+      isDropTarget={drop.over}
+      action={
+        offers(perm, "create_folder")
+          ? {
+              label: "Upload",
+              onClick: () => pickFiles({ multiple: true }, (files) => add(readPicked(files))),
+              disabledReason: locked(perm, "create_folder") ? disabledCopy("create_folder", "read_only") : undefined,
+            }
+          : undefined
+      }
+    >
+      <div className="flex min-h-control-flat flex-wrap items-center gap-x-3 gap-y-2">
+        {selected.length > 0 ? (
+          <>
+            <p role="status" className="text-body-sm text-fg-strong">{`${selected.length} selected`}</p>
+            {all("assign_raw") ? (
+              <Button flat size="sm" variant="ghost" onClick={() => setOpen({ action: "owners", entries: selected })}>
+                Owners…
+              </Button>
+            ) : null}
+            {all("update") ? (
+              <Button flat size="sm" variant="ghost" onClick={() => setOpen({ action: "move", entries: selected })}>
+                Move to…
+              </Button>
+            ) : null}
+            <Button flat size="sm" variant="ghost" onClick={clear}>
+              Clear
+            </Button>
+          </>
+        ) : limited ? null : (
+          <InlineSelect
+            label="Owner"
+            value={owner ?? "all"}
+            onChange={(next) => void setUrl({ owner: next })}
+            options={[
+              { value: "all", label: "All owners" },
+              { value: "me", label: "Assigned to me" },
+              { value: "none", label: "Nobody assigned" },
+              ...(people.data?.assignees.map((person) => ({ value: person.memberId, label: person.name })) ?? []),
+            ]}
+            placeholder="One person"
+          />
+        )}
+        <div className="ml-auto flex items-center gap-1">
+          <ViewToggle value={mode} onChange={(raw) => void setUrl({ raw })} />
+          {sectionMenu ? <ActionMenu title="Raw">{sectionMenu}</ActionMenu> : null}
+        </div>
+      </div>
+      {folder !== null && !isGone ? (
+        <div ref={where} tabIndex={-1}>
+          <Breadcrumbs
+            label="Raw folder"
+            items={[
+              { label: "Raw", onSelect: () => go(null) },
+              ...path.map((step) => ({ label: step.name, onSelect: () => go(step.id) })),
+            ]}
+          />
+        </div>
+      ) : null}
+      {isGone ? (
+        <EmptyState
+          flat
+          icon={<FolderIcon strokeWidth={ICON_STROKE} />}
+          message="This folder is no longer available."
+          action={
+            <Button flat onClick={() => go(null)}>
+              Back to all raw files
+            </Button>
+          }
+        />
+      ) : list.error && !list.first ? (
+        <ErrorState flat message={errorCopy(list.error, "Could not load the raw files.")} onRetry={() => void list.reload()} />
+      ) : list.loading ? (
+        <SkeletonRows />
+      ) : entries.length === 0 ? (
+        <EmptyState
+          flat
+          icon={<FolderOpenIcon strokeWidth={ICON_STROKE} />}
+          message={
+            isFiltered
+              ? "Nothing here has that owner."
+              : offers(perm, "create_folder")
+                ? "Nothing here yet. Drop files or folders here."
+                : "Nothing here yet."
+          }
+        />
+      ) : mode === "grid" ? (
+        <MediaGrid aria-label="Raw files" selectable={canSelect} selecting={selected.length > 0}>
+          {entries.map((entry) => {
+            const { onOpen, detail, owners, menu, dragProps, picking } = viewOf(entry);
+            return (
+              <MediaItem
+                key={entry.key}
+                title={entry.row.name}
+                onOpen={onOpen}
+                picture={
+                  entry.kind === "folder" ? (
+                    <MediaGlyph shape={entry.row.counts.files + entry.row.counts.folders > 0 ? "folder" : "empty-folder"} />
+                  ) : (
+                    <RawFilePicture file={entry.row} />
+                  )
+                }
+                lines={[detail]}
+                menu={menu}
+                meta={owners ? [owners] : []}
+                dragProps={dragProps}
+                {...picking}
+              />
+            );
+          })}
+        </MediaGrid>
+      ) : (
+        <RowList aria-label="Raw files">
+          {entries.map((entry) => {
+            const { onOpen, inside, owners, menu, dragProps, picking } = viewOf(entry);
+            return (
+              <Row
+                key={entry.key}
+                title={entry.row.name}
+                onSelect={onOpen}
+                leading={entry.kind === "folder" ? <FolderIcon strokeWidth={ICON_STROKE} /> : <RawFileIcon name={entry.row.name} />}
+                meta={inside}
+                trailing={
+                  <span className="flex shrink-0 items-center gap-2">
+                    <span className="flex w-20 justify-end max-sm:w-auto">{owners}</span>
+                    {menu ? <ActionMenu title={entry.row.name}>{menu}</ActionMenu> : null}
+                  </span>
+                }
+                dragProps={dragProps}
+                {...picking}
+              />
+            );
+          })}
+        </RowList>
+      )}
+      {!list.loading && list.hasMore ? <LoadMore flat loading={list.loadingMore} onClick={list.loadMore} /> : null}
+      {open?.action === "new-folder" ? (
+        <NameDialog
+          title="New folder"
+          label="Name"
+          submitLabel="Create folder"
+          maxLength={120}
+          onClose={() => setOpen(null)}
+          onSubmit={(name) =>
+            change(() => api.createRawFolder(projectId, { parentId: folder, name }, crypto.randomUUID()), "Folder created.")
+          }
+        />
+      ) : open?.action === "show" ? (
+        <RawFileDialog
+          projectId={projectId}
+          file={open.file}
+          onDownload={() => void download(open.file)}
+          onClose={() => setOpen(null)}
+        />
+      ) : open?.action === "rename" ? (
+        <NameDialog
+          title={`Rename ${open.entry.kind}`}
+          label="Name"
+          initial={open.entry.row.name}
+          submitLabel="Rename"
+          maxLength={open.entry.kind === "folder" ? 120 : 200}
+          onClose={() => setOpen(null)}
+          onSubmit={(name) => {
+            const { kind, row } = open.entry;
+            return change(() => api.renameRaw(projectId, { kind, id: row.id }, { name, expectedRowVersion: row.rowVersion }), "Renamed.");
+          }}
+        />
+      ) : open?.action === "delete" ? (
+        <FormDialog
+          title={`Delete ${open.entry.row.name}?`}
+          description={
+            open.entry.kind === "folder"
+              ? `What is in it is deleted too: ${insideOf(open.entry.row.counts).toLowerCase()}.`
+              : "The file is deleted for everyone in this project."
+          }
+          submitLabel="Delete"
+          destructive
+          onClose={() => setOpen(null)}
+          onSubmit={() => {
+            const { kind, row } = open.entry;
+            return change(() => api.deleteRaw(projectId, { kind, id: row.id }, row.rowVersion), "Deleted.");
+          }}
+        />
+      ) : open?.action === "move" ? (
+        <RawMoveDialog
+          projectId={projectId}
+          entries={open.entries}
+          path={path}
+          onClose={() => setOpen(null)}
+          onMove={async (folderId) => {
+            await change(() => move(open.entries, folderId), `Moved ${nameOf(open.entries)}.`);
+            clear();
+          }}
+        />
+      ) : open?.action === "owners" ? (
+        <OwnersDialog
+          projectId={projectId}
+          entries={open.entries}
+          onClose={() => setOpen(null)}
+          onSave={(added, removed) => change(() => assignEntries(projectId, open.entries, added, removed), "Owners changed.")}
+        />
+      ) : null}
+    </Section>
+  );
+}

@@ -21,6 +21,7 @@ export type NavIconName =
   | "home"
   | "inbox"
   | "projects"
+  | "tasks"
   | "review"
   | "payouts"
   | "billing"
@@ -98,6 +99,17 @@ export const NAV_REGISTRY: readonly NavEntry[] = [
     shortcut: "G P",
     section: "primary",
     tab: true,
+  },
+  {
+    id: "tasks",
+    label: "Tasks",
+    shortLabel: "Tasks",
+    href: "/tasks",
+    icon: "tasks",
+    roles: STAFF,
+    flag: "always",
+    shortcut: "G T",
+    section: "primary",
   },
   {
     id: "review",

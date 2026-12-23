@@ -8,7 +8,7 @@ import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
   api: { listProjectVideos: vi.fn(), listProjectFolders: vi.fn(), revokeShareLink: vi.fn() },
-  toast: { success: vi.fn(), error: vi.fn() },
+  toast: vi.fn(),
   reload: vi.fn(),
   list: {} as Record<string, unknown>,
 }));
@@ -17,10 +17,7 @@ vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
   return { ...actual, api: { ...actual.api, ...mocks.api } };
 });
-vi.mock("@repo/ui", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@repo/ui")>();
-  return { ...actual, toast: mocks.toast };
-});
+vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ push: mocks.toast }) }));
 vi.mock("@/lib/use-cursor-list", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/use-cursor-list")>();
   return { ...actual, useCursorList: () => mocks.list };
@@ -56,8 +53,10 @@ describe("shares panel", () => {
     };
     renderWithTooltips(<ProjectSharesPanel projectId="p1" />);
     fireEvent.click(await screen.findByRole("button", { name: /Revoke/ }));
-    await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalled());
-    expect(mocks.toast.success).toHaveBeenCalledWith("Share link revoked.");
-    expect(mocks.toast.error.mock.calls.map(([text]) => text)).not.toContain("Could not revoke share link.");
+    await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(2));
+    expect(mocks.toast.mock.calls.map(([toast]) => toast.message)).toEqual([
+      "Share link revoked.",
+      "Could not load share links.",
+    ]);
   });
 });

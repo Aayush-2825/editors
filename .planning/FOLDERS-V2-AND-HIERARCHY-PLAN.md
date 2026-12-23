@@ -627,12 +627,12 @@ Failing first; exact status codes.
 
 | Contract | Change |
 |---|---|
-| #67 projects, deliverables, tasks, access requests, `folderCounts` | **none** to responses, order or cursors. `POST /projects` accepts an optional `containerId`. The web stops using the flat project list as its landing page; the route stays and serves **My projects** |
+| #67 projects, deliverables, tasks, access requests, `folderCounts` | **none** to responses, order or cursors. `POST /projects` accepts an optional `containerId`: a container of the project's client; null or left out files it directly under the client. The web stops using the flat project list as its landing page; the route stays and serves **My projects** |
 | #71 members, project files, share links, portal, comments | none to paging. `GET …/projects/:projectId/members` returns `email` only to callers with `view_team` (HUB-PLAN Q6, moved here). `GET …/files` stays flat; its rows gain nothing |
-| #72 review queue, `NamedSortKey` | `kind` is added with the default `timestamp`; queue cursors unchanged |
+| #72 review queue, `NamedSortKey` | the optional `kind?: "timestamp" \| "text"` (`packages/db/src/pagination.ts`); left out, it is a timestamp, so queue cursors are unchanged |
 | #73 candidates, decisions, 0021 checks | none |
-| #75, #76, #77 | none. The script section uses `/yjs` as it is |
-| Uploads (A7a) | `rawFolderId` is optional; `relocated` appears in the result of a project file. A planned video is a `new_version` target like any other |
+| #75, #76, #77 | none. The script section uses `/yjs` as it is. `GET /scripts` accepts an optional `projectId`; without it the list is as before |
+| Uploads (A7a) | the `project_file` intent accepts an optional `rawFolderId`; null or left out is the raw root. `relocated: true` appears in the result of a project file only when its folder was deleted during the upload. A planned video is a `new_version` target like any other |
 | Share links | `folder` scope keeps working on `folder_name`, that is, on groups of deliverables. **No share scope ever covers a container or a raw folder** |
 
 ## 16. Decisions taken here

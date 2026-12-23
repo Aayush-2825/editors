@@ -64,6 +64,13 @@ const studioBlockNoteTheme: Theme = {
   borderRadius: 10,
 };
 
+/** On a page without boxes: the ground of the page, and corners of 2px. */
+const flatBlockNoteTheme: Theme = {
+  ...studioBlockNoteTheme,
+  colors: { ...studioBlockNoteTheme.colors, editor: { text: "var(--fg-primary)", background: "var(--bg-canvas)" } },
+  borderRadius: 2,
+};
+
 const ScriptSectionBlock = createReactBlockSpec(
   {
     type: "scriptSection" as const,
@@ -300,6 +307,8 @@ export interface ScriptBlockNoteEditorProps {
   userName: string;
   userColor?: string;
   realtimeWsOrigin: string;
+  /** No box around it, as DESIGN_SYSTEM section 12 asks. */
+  flat?: boolean;
   onStatusChange?: (status: LiveStatus) => void;
   onSelectedBlockChange?: (blockId: string) => void;
   onSnapshotReady?: (getter: () => { sectionTitles: string[] }) => void;
@@ -424,7 +433,13 @@ export function ScriptBlockNoteEditor({
 
   if (!live || !(status === "live" || status === "offline" || status === "too-large")) {
     return (
-      <div className="flex min-h-130 items-center justify-center rounded-2xl border border-border bg-surface p-4 sm:p-6">
+      <div
+        className={
+          surface.flat
+            ? "flex min-h-24 items-center"
+            : "flex min-h-130 items-center justify-center rounded-2xl border border-border bg-surface p-4 sm:p-6"
+        }
+      >
         {message}
       </div>
     );
@@ -449,6 +464,7 @@ function ScriptSurface({
   editable,
   userName,
   userColor = collabColors.default,
+  flat = false,
   onSelectedBlockChange,
   onSnapshotReady,
 }: Pick<LiveScript, "provider" | "ydoc"> &
@@ -490,11 +506,11 @@ function ScriptSurface({
   }, [editor, onSnapshotReady]);
 
   return (
-    <div className="min-h-130 rounded-2xl border border-border bg-surface p-4 sm:p-6">
+    <div className={flat ? "min-h-64" : "min-h-130 rounded-2xl border border-border bg-surface p-4 sm:p-6"}>
       <BlockNoteView
         editor={editor as unknown as BlockNoteEditor}
         editable={editable}
-        theme={studioBlockNoteTheme}
+        theme={flat ? flatBlockNoteTheme : studioBlockNoteTheme}
         slashMenu={false}
         onSelectionChange={() => {
           try {

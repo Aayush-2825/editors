@@ -4,6 +4,7 @@ import * as React from "react";
 import type { ProjectAccessRequestView } from "@repo/shared";
 import { Button } from "@/components/ui/button";
 import { LoadMore } from "@/components/ui/data-table";
+import { Section } from "@/components/ui/section";
 import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
@@ -44,29 +45,28 @@ export function AccessRequestsPanel({ onApproved }: { onApproved?: () => void })
 
   if (requests.length === 0 && !hasMore) return null;
   return (
-    <section aria-label="Access requests" className="rounded-well border border-subtle bg-surface">
-      <h2 className="border-b border-subtle px-4 py-2 text-caption text-fg-muted">Access requests</h2>
-      <ul>
+    <Section title="Access requests" count={hasMore ? undefined : requests.length}>
+      <ul className="divide-y divide-subtle">
         {requests.map((request) => (
           <li
             key={request.id}
-            className="flex flex-col gap-2 border-b border-subtle px-4 py-3 last:border-b-0 sm:flex-row sm:items-center sm:justify-between"
+            className="flex flex-col gap-2 px-2 py-2 sm:flex-row sm:items-center sm:justify-between"
           >
-            <div className="min-w-0 text-body text-fg-primary">
-              <p>
-                <span>{request.user.name}</span>
-                <span className="text-fg-muted"> · </span>
+            <div className="min-w-0 text-body-sm text-fg-primary">
+              <p className="flex flex-wrap gap-x-4">
+                <span className="font-semibold">{request.user.name}</span>
                 <span>{request.project.name}</span>
               </p>
               {request.message ? <p className="break-words text-fg-secondary">{request.message}</p> : null}
             </div>
             <div className="flex shrink-0 gap-2">
-              <Button size="sm" inert={deciding !== null} onClick={() => void decide(request, "approve")}>
+              <Button flat size="sm" inert={deciding !== null} onClick={() => void decide(request, "approve")}>
                 Approve
               </Button>
               <Button
+                flat
                 size="sm"
-                variant="secondary"
+                variant="ghost"
                 inert={deciding !== null}
                 onClick={() => void decide(request, "decline")}
               >
@@ -76,11 +76,7 @@ export function AccessRequestsPanel({ onApproved }: { onApproved?: () => void })
           </li>
         ))}
       </ul>
-      {hasMore ? (
-        <div className="p-2">
-          <LoadMore loading={loadingMore} onClick={loadMore} />
-        </div>
-      ) : null}
-    </section>
+      {hasMore ? <LoadMore flat loading={loadingMore} onClick={loadMore} /> : null}
+    </Section>
   );
 }

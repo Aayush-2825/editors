@@ -3,6 +3,7 @@
 import * as React from "react";
 import { FilmIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { MediaGlyph } from "./media-glyph";
 import { Spinner } from "./spinner";
 import { formatTimecode } from "./timecode";
 import { VersionChip } from "./version-chip";
@@ -38,6 +39,12 @@ export interface ThumbnailFrameProps {
   timecodeMs?: number;
   /** Version display number; shown top left. */
   version?: number;
+  /**
+   * The flat look of DESIGN_SYSTEM 12.4: a surface step and a hairline, badges on a
+   * scrim. In a `MediaItem` the hairline answers to hover and selection. Without a
+   * picture it is a `MediaGlyph`, not an empty box. New and moved screens set it.
+   */
+  flat?: boolean;
   className?: string;
 }
 
@@ -47,13 +54,14 @@ const STATE_LABEL: Record<Exclude<ThumbnailState, "ready">, string> = {
   missing: "No preview",
 };
 
-/** Letterboxed on `--media-stage`. `alt=""`: the title sits next to it. */
+/** Letterboxed on `--media-stage`, or on `--bg-surface` when flat. `alt=""`: the title sits next to it. */
 export function ThumbnailFrame({
   src,
   state,
   aspect = "16:9",
   timecodeMs,
   version,
+  flat = false,
   className,
 }: ThumbnailFrameProps) {
   const [erroredSrc, setErroredSrc] = React.useState<string | null>(null);
@@ -63,11 +71,22 @@ export function ThumbnailFrame({
     errored: Boolean(src) && erroredSrc === src,
   });
 
+  if (flat && resolved !== "ready") {
+    return (
+      <MediaGlyph
+        shape="video"
+        label={STATE_LABEL[resolved]}
+        version={version}
+        timecodeMs={timecodeMs}
+      />
+    );
+  }
   return (
     <div
       data-state={resolved}
       className={cn(
-        "relative w-full overflow-hidden rounded-tile bg-media-stage",
+        "relative w-full overflow-hidden",
+        flat ? "bg-surface" : "rounded-tile bg-media-stage",
         aspect === "16:9" ? "aspect-video" : "aspect-9/16",
         className,
       )}
@@ -78,6 +97,8 @@ export function ThumbnailFrame({
           src={src}
           alt=""
           loading="lazy"
+          // The item around it is what one drags; a dragged picture would arrive as a file from disk.
+          draggable={false}
           onError={() => setErroredSrc(src ?? null)}
           className="size-full object-contain"
         />
@@ -91,14 +112,36 @@ export function ThumbnailFrame({
           <span className="text-caption">{STATE_LABEL[resolved as Exclude<ThumbnailState, "ready">]}</span>
         </div>
       )}
-      {version !== undefined ? (
+      {version === undefined ? null : flat ? (
+        <span className="absolute top-2 left-2 rounded-control bg-scrim px-1 font-mono text-mono text-fg-strong">{`v${version}`}</span>
+      ) : (
         <VersionChip number={version} className="absolute top-1 left-1" />
-      ) : null}
-      {timecodeMs !== undefined ? (
+      )}
+      {timecodeMs === undefined ? null : flat ? (
+        <FlatTimecode ms={timecodeMs} />
+      ) : (
         <span className="absolute right-1 bottom-1 rounded-sm bg-scrim px-1.5 font-mono text-mono text-fg-strong">
           {formatTimecode(timecodeMs)}
         </span>
-      ) : null}
+      )}
+      {flat ? <FrameEdge /> : null}
     </div>
   );
 }
+
+/** Over the picture, so that a wider edge moves nothing. */
+const FrameEdge = () => (
+  <span
+    data-frame-edge=""
+    className={cn(
+      "pointer-events-none absolute inset-0 border border-frame group-hover/media:border-control",
+      "group-aria-selected/media:border-2 group-aria-selected/media:border-fg-strong",
+    )}
+  />
+);
+
+const FlatTimecode = ({ ms }: { ms: number }) => (
+  <span className="absolute right-2 bottom-2 rounded-control bg-scrim px-1 font-mono text-mono text-fg-strong">
+    {formatTimecode(ms)}
+  </span>
+);

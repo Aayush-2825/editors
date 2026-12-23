@@ -8,14 +8,17 @@ export interface ErrorStateProps {
   onRetry?: () => void;
   requestId?: string;
   className?: string;
+  /** No box, as DESIGN_SYSTEM section 12 asks. New and moved screens set it. */
+  flat?: boolean;
 }
 
-export function ErrorState({ message, onRetry, requestId, className }: ErrorStateProps) {
+export function ErrorState({ message, onRetry, requestId, className, flat = false }: ErrorStateProps) {
   return (
     <div
       role="alert"
       className={cn(
-        "flex flex-col items-start gap-3 rounded-well border border-status-urgent bg-surface p-4",
+        "flex flex-col items-start gap-3",
+        flat ? "py-4" : "rounded-well border border-status-urgent bg-surface p-4",
         className,
       )}
     >
@@ -25,7 +28,7 @@ export function ErrorState({ message, onRetry, requestId, className }: ErrorStat
       </p>
       {requestId ? <p className="font-mono text-caption text-fg-muted">Request {requestId}</p> : null}
       {onRetry ? (
-        <Button size="sm" onClick={onRetry}>
+        <Button flat={flat} size="sm" onClick={onRetry}>
           Try again
         </Button>
       ) : null}

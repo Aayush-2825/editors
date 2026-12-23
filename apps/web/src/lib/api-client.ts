@@ -56,6 +56,14 @@ import type {
   ReviewStatus,
   ProjectAccessRequestView,
   FolderCounts,
+  EditedItem,
+  HierarchyCrumb,
+  PlanVideoInput,
+  RawFileItem,
+  RawFolderItem,
+  RawOwner,
+  ProjectSection,
+  ProjectTab,
 } from "@repo/shared";
 import { announceSessionBoundary, onSessionBoundary } from "./session-boundary";
 import { getApiBaseUrl } from "./auth-client";
@@ -340,6 +348,95 @@ export interface BillingInvoiceRow {
   status: string;
   dueAt: string;
   paidAt: string | null;
+}
+
+/** Tree A (FOLDERS-V2-AND-HIERARCHY-PLAN §5): a client, or the "No client" root. */
+export interface HierarchyClientRow {
+  id: string;
+  name: string;
+  counts: { projects: number };
+  _perm: Perm;
+}
+
+export interface HierarchyContainerRow {
+  nodeType: "container";
+  id: string;
+  name: string;
+  counts: { containers: number; projects: number };
+  rowVersion: number;
+  _perm: Perm;
+}
+
+export interface HierarchyProjectRow {
+  nodeType: "production";
+  id: string;
+  name: string;
+  status: ProjectStatus;
+  dueAt: string | null;
+  counts: { videos: number };
+  _perm: Perm;
+}
+
+/** Where in the tree: a client id or `none`, or a container. */
+export type HierarchyPlace = { clientId: string; parentId?: never } | { parentId: string; clientId?: never };
+
+export interface HierarchyNodesResponse {
+  path: HierarchyCrumb[];
+  containers: HierarchyContainerRow[];
+  projects: HierarchyProjectRow[];
+  nextCursor: string | null;
+}
+
+/** `EditedItem` as it comes over the wire. */
+export type EditedVideo = Omit<EditedItem<Perm>, "dueAt"> & { dueAt: string | null };
+
+/** The raw items of a project as they come over the wire. */
+export type RawFolderRow = RawFolderItem<Perm>;
+export type RawFileRow = Omit<RawFileItem<Perm>, "createdAt"> & { createdAt: string };
+
+export interface RawListParams extends PageParams {
+  folderId?: string;
+  /** `me`, a member id, or `none`. */
+  owner?: string;
+}
+
+export interface RawListResponse {
+  /** From the first folder this person may know of. */
+  path: { id: string; name: string }[];
+  /** On the first page only. */
+  folders: RawFolderRow[];
+  files: RawFileRow[];
+  nextCursor: string | null;
+}
+
+export type RawTarget = { kind: "folder" | "file"; id: string };
+
+const rawPath = (projectId: string, rest = "") => `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/raw${rest}`;
+
+export interface EditedListParams extends PageParams {
+  status?: WorkflowSystemCategory;
+  /** `me`, a user id, or `none`. */
+  assigneeId?: string;
+  group?: string;
+  sort?: "updated_desc" | "name_asc";
+}
+
+/** The header of a project. Someone here only through a task gets no `path` and no people. */
+export interface ProjectWorkspaceResponse {
+  project: {
+    id: string;
+    name: string;
+    status: ProjectStatus;
+    dueAt: string | null;
+    client: { id: string; name: string } | null;
+    _perm: Perm;
+  };
+  path: HierarchyCrumb[];
+  people: { name: string; role: string }[];
+  peopleCount: number;
+  tabs: ProjectTab[];
+  sections: ProjectSection[];
+  canManageShares: boolean;
 }
 
 export interface PageParams {
@@ -981,6 +1078,88 @@ export const api = {
     apiRequest<{ auditLogs: AuditLogEntry[] }>(
       `/api/v1/workspace/audit-logs?limit=${limit}&offset=${offset}`,
       { workspaceSlug: slug },
+    ),
+
+  // Tree A: clients, folders and projects
+  listHierarchyClients: (query: PageParams & { search?: string } = {}, signal?: AbortSignal) =>
+    apiRequest<{
+      clients: HierarchyClientRow[];
+      unassigned: { counts: { projects: number } } | null;
+      nextCursor: string | null;
+    }>(`/api/v1/workspace/hierarchy/clients${queryString(query)}`, { signal }),
+  listHierarchyNodes: (query: PageParams & HierarchyPlace, signal?: AbortSignal) =>
+    apiRequest<HierarchyNodesResponse>(`/api/v1/workspace/hierarchy/nodes${queryString(query)}`, { signal }),
+  createContainer: (input: { clientId?: string; parentId?: string | null; name: string }, idempotencyKey: string) =>
+    apiRequest<{ container: { id: string; name: string } }>("/api/v1/workspace/hierarchy/containers", {
+      method: "POST",
+      body: JSON.stringify(input),
+      headers: { "Idempotency-Key": idempotencyKey },
+    }),
+  renameContainer: (containerId: string, input: { name: string; expectedRowVersion: number }) =>
+    apiRequest<unknown>(`/api/v1/workspace/hierarchy/containers/${encodeURIComponent(containerId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+  moveContainer: (containerId: string, input: { parentId: string | null; expectedRowVersion: number }) =>
+    apiRequest<unknown>(`/api/v1/workspace/hierarchy/containers/${encodeURIComponent(containerId)}/move`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  deleteContainer: (containerId: string, expectedRowVersion: number) =>
+    apiRequest<{ deleted: boolean }>(
+      `/api/v1/workspace/hierarchy/containers/${encodeURIComponent(containerId)}${queryString({ expectedRowVersion })}`,
+      { method: "DELETE" },
+    ),
+  /** `expectedContainerId` is where the person last saw it. */
+  placeProject: (projectId: string, input: { containerId: string | null; expectedContainerId: string | null }) =>
+    apiRequest<unknown>(`/api/v1/workspace/projects/${encodeURIComponent(projectId)}/placement`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  getProjectWorkspace: (projectId: string, signal?: AbortSignal) =>
+    apiRequest<ProjectWorkspaceResponse>(`/api/v1/workspace/projects/${encodeURIComponent(projectId)}/workspace`, { signal }),
+
+  listEdited: (projectId: string, query: EditedListParams = {}, signal?: AbortSignal) =>
+    apiRequest<{ items: EditedVideo[]; nextCursor: string | null }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/edited${queryString(query)}`,
+      { signal },
+    ),
+  listRaw: (projectId: string, query: RawListParams = {}, signal?: AbortSignal) =>
+    apiRequest<RawListResponse>(rawPath(projectId, queryString(query)), { signal }),
+  createRawFolder: (projectId: string, input: { parentId: string | null; name: string }, idempotencyKey: string) =>
+    apiRequest<{ folder: { id: string; name: string } }>(rawPath(projectId, "/folders"), {
+      method: "POST",
+      body: JSON.stringify(input),
+      headers: { "Idempotency-Key": idempotencyKey },
+    }),
+  renameRaw: (projectId: string, { kind, id }: RawTarget, input: { name: string; expectedRowVersion: number }) =>
+    apiRequest<unknown>(rawPath(projectId, `/${kind}s/${encodeURIComponent(id)}`), {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+  deleteRaw: (projectId: string, { kind, id }: RawTarget, expectedRowVersion: number) =>
+    apiRequest<unknown>(rawPath(projectId, `/${kind}s/${encodeURIComponent(id)}${queryString({ expectedRowVersion })}`), {
+      method: "DELETE",
+    }),
+  moveRawFolder: (projectId: string, folderId: string, input: { parentId: string | null; expectedRowVersion: number }) =>
+    apiRequest<unknown>(rawPath(projectId, `/folders/${encodeURIComponent(folderId)}/move`), {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  moveRawFiles: (projectId: string, files: { id: string; expectedRowVersion: number }[], folderId: string | null) =>
+    apiRequest<unknown>(rawPath(projectId, "/files/move"), { method: "POST", body: JSON.stringify({ files, folderId }) }),
+  /** The original to save, or what a browser can show of it. */
+  getRawFileUrl: (projectId: string, fileId: string, use: "download" | "playback", signal?: AbortSignal) =>
+    apiRequest<{ url: string; mimeType?: string }>(rawPath(projectId, `/files/${encodeURIComponent(fileId)}/${use}`), { signal }),
+  /** `workspace_members.id`s. */
+  assignRaw: (projectId: string, input: { targets: RawTarget[]; add: string[]; remove: string[] }) =>
+    apiRequest<unknown>(rawPath(projectId, "/assignments"), { method: "PUT", body: JSON.stringify(input) }),
+  listRawAssignees: (projectId: string, query: { q?: string } = {}, signal?: AbortSignal) =>
+    apiRequest<{ assignees: RawOwner[] }>(rawPath(projectId, `/assignees${queryString(query)}`), { signal }),
+  planVideo: (projectId: string, input: PlanVideoInput, idempotencyKey: string) =>
+    apiRequest<{ deliverableId: string; taskId: string }>(
+      `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/videos/plan`,
+      { method: "POST", body: JSON.stringify(input), headers: { "Idempotency-Key": idempotencyKey } },
     ),
 
   // Phase 2: Projects, Workflow Statuses & Flat Tasks
@@ -1801,7 +1980,7 @@ export const api = {
       body: JSON.stringify({ targetSlug, redirectPath }),
     }),
   // Phase 6: Collaborative Scripting & Idea Conversion
-  listScripts: (slug?: string | null) =>
+  listScripts: (slug?: string | null, query: { projectId?: string } = {}, signal?: AbortSignal) =>
     apiRequest<{
       _perm: Perm;
       scripts: Array<{
@@ -1814,7 +1993,7 @@ export const api = {
         createdByUserId: string | null;
         updatedAt: string;
       }>;
-    }>("/api/v1/workspace/scripts", { workspaceSlug: slug }),
+    }>(`/api/v1/workspace/scripts${queryString(query)}`, { workspaceSlug: slug, signal }),
   createScript: (
     input: {
       title: string;

@@ -3,6 +3,8 @@
 import * as React from "react";
 import Link from "next/link";
 import { cn } from "@/lib/cn";
+import type { DragProps } from "@/lib/use-drag-move";
+import { Checkbox } from "./checkbox";
 
 const TARGET = "[data-row-target]";
 
@@ -45,10 +47,16 @@ export type RowProps = {
   trailing?: React.ReactNode;
   /** The row that is open or chosen. */
   current?: boolean;
-} & ({ href: string; onSelect?: never } | { onSelect: () => void; href?: never });
+  /** From `useDragMove`. */
+  dragProps?: DragProps;
+} & ({ href: string; onSelect?: never } | { onSelect: () => void; href?: never }) &
+  (
+    | { selected: boolean; onSelectedChange: (selected: boolean) => void }
+    | { selected?: never; onSelectedChange?: never }
+  );
 
 /** One line, 36 or 44px by density and never below 44px on touch, with hover from edge to edge. */
-export function Row({ title, meta, leading, trailing, current = false, href, onSelect }: RowProps) {
+export function Row({ title, meta, leading, trailing, current = false, dragProps, href, onSelect, selected, onSelectedChange }: RowProps) {
   const target = {
     "data-row-target": "",
     "aria-current": current || undefined,
@@ -64,13 +72,23 @@ export function Row({ title, meta, leading, trailing, current = false, href, onS
   );
   return (
     <li
+      {...dragProps}
       className={cn(
-        "relative flex items-center",
+        "relative flex items-center data-[drop=over]:bg-selected",
         current
           ? "bg-selected before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-fg-strong"
           : "hover:bg-raised",
       )}
     >
+      {onSelectedChange ? (
+        <label className="flex shrink-0 items-center justify-center pl-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:pl-0">
+          <Checkbox
+            aria-label={typeof title === "string" ? `Select ${title}` : "Select"}
+            checked={selected}
+            onCheckedChange={(checked) => onSelectedChange(checked === true)}
+          />
+        </label>
+      ) : null}
       {href === undefined ? (
         <button type="button" onClick={onSelect} {...target}>
           {content}

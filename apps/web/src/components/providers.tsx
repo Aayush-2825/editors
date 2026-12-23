@@ -19,6 +19,7 @@ import { canConnectToWorkspaceRealtime } from "@repo/shared";
 import { onSessionBoundary } from "@/lib/session-boundary";
 import { ChatRealtimeProvider } from "@/components/chat/chat-realtime-provider";
 import { NotificationProvider } from "@/components/notifications/notification-provider";
+import { UploadsProvider } from "@/components/uploads/uploads-provider";
 
 interface WorkspaceSessionContextValue {
   currentWorkspace: WorkspaceCurrentResponse | null;
@@ -146,7 +147,9 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     <QueryClientProvider client={queryClient}>
       <WorkspaceSessionProvider>
         {/* URL state for the pages that keep it there; its router hook needs a boundary. */}
-        <NuqsAdapter>{children}</NuqsAdapter>
+        <NuqsAdapter>
+          <UploadsProvider>{children}</UploadsProvider>
+        </NuqsAdapter>
         <Toaster
           position="bottom-right"
           offset={{ bottom: 24, right: 24 }}

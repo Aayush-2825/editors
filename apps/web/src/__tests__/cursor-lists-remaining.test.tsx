@@ -10,7 +10,7 @@ import BillingPage from "@/app/billing/page";
 import ClientPortalPage from "@/app/portal/page";
 import TeamManagementPage from "@/app/team/page";
 import { PayoutsWorkspaceClient } from "@/components/payouts/payouts-workspace-client";
-import { ProjectMembersDialog } from "@/components/projects/project-members-dialog";
+import { ProjectMembersPanel } from "@/components/projects/project-members-panel";
 import { ProjectSharesPanel } from "@/components/video/project-shares-panel";
 import { fetchAllComments } from "@/lib/use-cursor-list";
 import { renderWithTooltips } from "./render";
@@ -133,10 +133,10 @@ describe("team page", () => {
   });
 });
 
-it("project members dialog loads more", async () => {
+it("project members panel loads more", async () => {
   const members = twoPages("members", [member(1)], [member(2)]);
   api.listProjectMembers.mockImplementation((_id, _slug, page: { cursor?: string } = {}) => members(page.cursor));
-  renderWithTooltips(<ProjectMembersDialog projectId="p1" open onOpenChange={() => {}} canManage />);
+  renderWithTooltips(<ProjectMembersPanel projectId="p1" perm={{ actions: ["manage_access"] }} />);
   await screen.findByText("Person 1");
   await more();
   expect(await screen.findByText("Person 2")).toBeDefined();

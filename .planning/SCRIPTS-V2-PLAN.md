@@ -13,6 +13,7 @@
 | §4 pointer to STORYBOARDS §4 for the lock line | MASTER §5. `convert` locks the client first when it files the new project in a folder |
 | §9 PR split, "RG1 is its own PR" | the first commit of P4-A, no behaviour change, reviewed alone |
 | project page before Phase 4 | the present editor is already mounted in `Normal` by P1-B |
+| nothing on dragging media in, running time or a shot list | **§12**, added 23 Dec 2026 |
 
 **Still valid:** schema, authorization, visibility, blocks by id, statuses, comments by subject, races, tests, and the answers in §10. Script blocks can be placed on the canvas by script and block id.
 
@@ -94,7 +95,7 @@ SELECT count(*) FROM scripts s, jsonb_array_elements_text(s.allowed_user_ids) u
 
 | Table | Change |
 |---|---|
-| `scripts` | `production_status text` `CHECK IN ('idea','drafted','approved','shot','edited')`, default `idea`; `idea_position text`; `target_platform`, `hook` (short text fields for the ideas board) |
+| `scripts` | `production_status text` `CHECK IN ('idea','drafted','approved','shot','edited')`, default `idea`; `idea_position text`; `target_platform`, `hook` (short text fields for the ideas board); `target_duration_seconds` (§12.2) |
 | `script_templates` **new** | `id`, `workspace_id`, `name`, `description`, `content jsonb`, `is_default`, `created_by_id`, version columns; unique `(workspace_id, lower(name))`; seeded with Hook, Body, CTA |
 
 `approved` in `production_status` is written by the review outcome only (§5.4).
@@ -110,7 +111,7 @@ SELECT count(*) FROM scripts s, jsonb_array_elements_text(s.allowed_user_ids) u
 - SV6: `script_block_tasks` **new**: `(script_id, block_id, task_id)` unique, composite FKs, cascade. Storyboard frames hold their own link (`storyboard_frames.script_block_id`).
 - SV7: `share_links.script_id`, scope type `script`, changed scope `CHECK`.
 
-**New schema objects, complete list:** tables `script_members`, `script_templates`, `script_block_tasks`; on `scripts`: `row_version`, `event_seq`, `yjs_state_bin`, `deleted_at`, `archived_at`, `production_status`, `idea_position`, `target_platform`, `hook`, one unique; on `script_versions`: `content`, `review_status`, `is_client_visible`, `client_download_enabled`, `row_version`, `event_seq`, two uniques; `share_links.script_id` with its FK and changed `CHECK`s; and the RG2 objects listed in STORYBOARDS-PLAN.
+**New schema objects, complete list:** tables `script_members`, `script_templates`, `script_block_tasks`; on `scripts`: `row_version`, `event_seq`, `yjs_state_bin`, `deleted_at`, `archived_at`, `production_status`, `idea_position`, `target_platform`, `hook`, `target_duration_seconds`, one unique; on `script_versions`: `content`, `review_status`, `is_client_visible`, `client_download_enabled`, `row_version`, `event_seq`, two uniques; `share_links.script_id` with its FK and changed `CHECK`s; and the RG2 objects listed in STORYBOARDS-PLAN.
 
 ---
 
@@ -277,7 +278,7 @@ A final approval moves the production status to Approved when it is Idea or Draf
 - **Editor**: the document, and one scrolling right panel: status and review, comments, versions (last five, then all). The tabs go. The connection state is a quiet word in the header: Saved, Saving, Offline, Not saved.
 - Header primary: `Publish version`, then `Request review`; `Convert to project` in the menu for an idea.
 - **Versions**: select two to compare; added and removed words are marked by more than colour.
-- **SV6 blocks**: `sceneBlock { heading, location, timeOfDay }` and `shotBlock { shotNumber, size, movement, description, durationSeconds }`. Their menu: Create storyboard frame, Create task. The block shows its linked frame and task from ids.
+- **SV6 blocks**: `sceneBlock { heading, location, timeOfDay }` and `shotBlock { shotNumber, size, movement, description, durationSeconds, isDone, projectFileIds }` (the last two: §12.2). Their menu: Create storyboard frame, Create task. The block shows its linked frame and task from ids.
 
 | State | What shows |
 |---|---|
@@ -347,11 +348,11 @@ Failing first; exact status codes.
 |---|---|---|---|
 | **SV1** | sync that works and is safe | `realtime: forward messages to Hocuspocus`; `realtime: origin, path, name and size checks`; `realtime: evict on access change`; `api, web: one source for the document` | nothing. Can ship early |
 | **SV2** | versions and rules on the server | `db: script versions unique, row versions, members`; `authz: script actions`; `api: list in SQL, publish, restore through the document`; `web: versions and compare` | SV1 |
-| **SV3** | references by id | `api: resolve references`; `web: blocks by id`; `worker: convert old blocks` | SV2 |
-| **SV4** | ideas | `db: production status and templates`; `api: templates, convert from the document`; `web: ideas board` | SV2 |
+| **SV3** | references by id | `api: resolve references`; `web: blocks by id`; `web: project media in the script` (§12.1); `worker: convert old blocks` | SV2 |
+| **SV4** | ideas | `db: production status and templates`; `api: templates, convert from the document`; `web: ideas board`; `web: running time, hook variants` (§12.2) | SV2 |
 | **RG1**, **RG2** | the shared engine | STORYBOARDS-PLAN §9 | B3, B6b, B6c; CMT1 and LO0 first; RG2 after SV2 |
 | **SV5** | approval and comments | `db: move script comments`; `api: script reviews, remove approve`; `web: review panel` | RG2 |
-| **SV6** | scenes and shots | `docs: amend the block list`; `web: scene and shot blocks`; `api: block tasks` | SV3 |
+| **SV6** | scenes and shots | `docs: amend the block list`; `web: scene and shot blocks`; `api: block tasks`; `web: two columns, shot list, coverage` (§12.2) | SV3 |
 | **SV7** | outside readers | `db: script share scope`; `api: portal and share branch`; `web: client view` | SV5, B6e |
 
 **Contracts touched**
@@ -397,7 +398,97 @@ Libraries: versions stay pinned (BlockNote 0.57, Yjs 13.6, Hocuspocus 4.10), MPL
 |---|---|
 | Suggesting mode (tracked changes) | after launch |
 | Workspace documents and wiki | the Docs part of FUTURE_CHAT_DOCS |
-| Teleprompter view, read-time | later |
+| Teleprompter view | later. Running time is in §12 |
 | Script PDF export | with the PDF writer of STORYBOARDS-PLAN S6 |
 | AI drafting | needs its own decision |
 | Dropping `script_comments`, `script_approvals`, `allowed_user_ids`, the base64 column | a later migration with an explicit yes |
+
+---
+
+## 12. Project media in the script, and what we take from Notion
+
+Added 23 Dec 2026 at the owner's request, after trying the P1-B project page. Part of Phase 4. Nothing here adds a seventh block, a second resolver or a new action.
+
+### 12.1 Drag from Edited and Raw into the script (SV3)
+
+| Dragged | Becomes | Shown as |
+|---|---|---|
+| a video of Edited | `videoEmbed` with its `versionId` | poster, version, "Play"; at a frame when one is set |
+| raw footage, sound, any other file | `assetCard` (`project_file`) | poster or the drawing of its type, name, duration |
+| a picture | `assetCard` (`project_file`) | the picture, as wide as the text |
+| a text note (`txt`, `md`, at most 100 KB) | a choice at the drop: **Link the file** or **Paste its text** | a card, or plain script text |
+| several selected items | one block each, in the order of the list | |
+| a folder | refused: "Open the folder and drag the files." | |
+| a file from the computer | uploads into Raw through the tray, then links it | the card shows the upload |
+
+- A line shows where it will land. The page scrolls while one drags near its edge, because Script stands under Raw.
+- **Never drag alone.** "Add to script" in the menu of every item puts it at the caret, or at the end. `/video`, `/image` and `/file` in the editor open a picker of this project. Both work by keyboard and on a phone.
+- A list of the project's media can stand beside the script, so that nobody has to drag past two sections.
+- Dropping in the script **links** and never moves: the item stays in its folder. A tile in Raw is dragged to move it today, so its drag has to allow both.
+- Undo takes the block away and leaves the file.
+
+**Rules**
+
+- A block stores ids, never a name, a URL or a poster (§5.3). Today's `videoEmbed` and `assetCard` hold a typed title and a pasted URL, so dragging waits for SV3.
+- Only someone with `update` on the script sees a drop target. Editors view and comment (Q5), so they get neither the target nor "Add to script".
+- Only items of the script's own project. The server checks this again when a version is published.
+- Linking a file gives nobody access to it. A colleague who may not open it sees "Not available".
+- Raw files never reach a client: their blocks are cut from the client's version (§3). **Pasted text is script text and does reach the client.** The choice says so.
+- A deleted file leaves "Not available" in the draft and in old versions.
+
+**To prove first, in a short spike:** BlockNote 0.57 documents `insertBlocks(blocks, reference, placement)`. We found no documented way to turn a drop from outside into a position. The spike finds the block under the pointer, with two people typing.
+
+### 12.2 What agencies get beyond a document
+
+Notion pages describe the habits; the gain here is that the script knows the project's videos, footage and tasks.
+
+| # | Feature | How | PR | Tier |
+|---|---|---|---|---|
+| N1 | **Running time** | spoken words at a rate one can set (150 a minute by default) plus the durations of shots, per scene and in all, against a target length ("0:34 of 0:30") | SV4 | Must |
+| N2 | **Two-column view** | a switch, Document or Two columns: what one sees (shots, linked media) at the left, what one hears at the right. Another view of the same blocks, not another document. Edited in Document first | SV6 | Must |
+| N3 | **Shot list** | every `shotBlock` as a table: number, size, location, duration, done. Filter by location for the day of the shoot, tick on a phone, CSV | SV6 | Must |
+| N4 | **Footage coverage** | raw files are linked to a shot; the shot list says which shots have none | SV6 | Should |
+| N5 | **Hook variants** | several hooks on one script; convert makes one planned video for each chosen hook, all linked to the same script | SV4 | Should |
+| N6 | **Templates of the trade** | short ad (Hook, Body, CTA), UGC, testimonial with questions, explainer, podcast clips. The workspace's own ones as in §2.3 | SV4 | Must |
+| N7 | **Outline** | scenes and headings in the side panel; a click goes there | SV2 web | Should |
+| N8 | **Comments like Notion's** | on a selection or a block, one level of replies, Resolve and Reopen, a list with "Resolved" | SV5 | Must, already planned |
+
+**Data:** `shotBlock` gains `isDone` and `projectFileIds` (at most 20); both are team fields and are cut from a client's version. `scripts.target_duration_seconds` (null, 1 to 36,000) goes into migration 0027. The rest is computed in the browser from the document.
+
+**Not a copy of the storyboard:** N3 is the list of a script, the shot-list CSV of STORYBOARDS-PLAN is that of a board. A shot linked to a frame shows the frame; the CSV writer is one.
+
+### 12.3 What we leave out
+
+| Notion has | Why not |
+|---|---|
+| Databases, relations, formulas, AI writing | CLIENT-SCOPE M5 says do not build. Projects, tasks and videos are our database |
+| Synced blocks | text that changes elsewhere breaks a published version, which must not change (Invariant 4) |
+| Suggesting mode | stays after launch (§11). Notion's own covers only text, to-do, headings and lists |
+| Tabs in a page, a page as slides | nothing for a script. The client's view of SV7 is the presentation |
+| Free columns | `@blocknote/xl-multi-column` is GPL-3.0 or paid, and `xl` packages are barred (§9). N2 gives the one layout a script needs |
+
+### 12.4 Tests
+
+1. Drop of each kind at the start, between two blocks and at the end; the same by menu and by `/`.
+2. The stored document has ids only: no URL, title or file name after a drop. Pasted text is the one exception.
+3. No drop target for an editor, a task-scoped person, or in a read-only workspace. A foreign id written into the document resolves to `{ available: false }` and cannot be published.
+4. A client's version has no raw file, no `isDone`, no `projectFileIds`.
+5. Two people: one drops while the other types in the block above; nothing is lost.
+6. A tile dropped in the script stays in its Raw folder.
+7. Running time of a script with no words, with only shots, and in a language without spaces, where it says "No estimate".
+
+### 12.5 To confirm
+
+| # | Question | Default |
+|---|---|---|
+| Q11 | May editors drag into a script? | No, as Q5. If they should, Q5 changes, not this section |
+| Q12 | Where does the size go? | P4-B is already large. If it passes the cap of commits or lines, N2 to N5 go to its `-2` branch |
+| Q13 | Spoken words a minute | 150, set for the workspace later |
+
+### 12.6 Sources
+
+Read on 23 Dec 2026. Product pages say what a vendor claims; no product was tried.
+
+- Notion: [agencies](https://www.notion.com/help/guides/how-agencies-manage-work) (one page per client, brief templates), [a video team](https://www.notion.com/customers/thomasfrank) (script first, then each b-roll shot in a table sorted by location and gear), [suggested edits](https://www.notion.com/help/suggested-edits), [comments](https://www.notion.com/help/comments-mentions-and-reminders), [March 2026 release](https://www.notion.com/releases/2026-03-26) (tabs, slides).
+- [StudioBinder AV scripts](https://www.studiobinder.com/av-script-software/): audio and video side by side, word count and running time, pictures in rows, columns one can hide.
+- [BlockNote 0.57](https://github.com/typecellos/blocknote/blob/v0.57.0/docs/content/docs/reference/editor/manipulating-content.mdx): `insertBlocks`. Celtx's page on its AV editor could not be opened.

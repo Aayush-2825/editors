@@ -5,8 +5,10 @@ import { LockIcon } from "lucide-react";
 import { PROJECT_ACCESS_MESSAGE_MAX } from "@repo/shared";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/api-client";
+import { ICON_STROKE } from "@/lib/icon-stroke";
 import { errorCopy } from "@/lib/reason-copy";
 import { fetchAllProjects } from "@/lib/use-cursor-list";
 
@@ -40,10 +42,10 @@ export function RequestAccessState({ projectId, fallback }: { projectId: string;
   }, [projectId]);
 
   if (canAsk === null) return null;
-  const icon = <LockIcon className="size-5" />;
-  if (!canAsk) return <EmptyState icon={icon} message={fallback} />;
+  const icon = <LockIcon strokeWidth={ICON_STROKE} />;
+  if (!canAsk) return <EmptyState flat icon={icon} message={fallback} />;
   if (sent) {
-    return <EmptyState icon={icon} message="Request sent. You will be notified when it is decided." />;
+    return <EmptyState flat icon={icon} message="Request sent. You will be notified when it is decided." />;
   }
 
   const send = async () => {
@@ -61,23 +63,22 @@ export function RequestAccessState({ projectId, fallback }: { projectId: string;
 
   return (
     <EmptyState
+      flat
       icon={icon}
       message="You do not have access to this. Ask a project manager for it."
       action={
         <div className="flex w-full max-w-sm flex-col items-center gap-2">
-          <textarea
+          <Textarea
             aria-label="Message to the project manager (optional)"
             placeholder="Add a message (optional)"
             maxLength={PROJECT_ACCESS_MESSAGE_MAX}
-            rows={3}
             value={message}
             onChange={(event) => {
               setMessage(event.target.value);
               setKey(crypto.randomUUID());
             }}
-            className="w-full rounded-well border border-subtle bg-surface p-2 text-left text-body text-fg-primary"
           />
-          <Button size="sm" loading={sending} onClick={() => void send()}>
+          <Button flat variant="primary" loading={sending} onClick={() => void send()}>
             Request access
           </Button>
         </div>

@@ -2,16 +2,16 @@
 import * as React from "react";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ProjectsDirectoryClient } from "@/components/projects/projects-directory-client";
+import { NuqsTestingAdapter } from "nuqs/adapters/testing";
+import { ClientsPage } from "@/components/hierarchy/clients-page";
+import { ProjectsShell } from "@/components/hierarchy/projects-shell";
 import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
   getCurrentWorkspace: vi.fn(),
   listProjects: vi.fn(),
-  getKanbanBoard: vi.fn(),
-  listTasks: vi.fn(),
+  listHierarchyClients: vi.fn(),
   listClients: vi.fn(),
-  listMembers: vi.fn(),
   listProjectAccessRequests: vi.fn(),
   createProject: vi.fn(),
 }));
@@ -21,7 +21,7 @@ vi.mock("@/lib/api-client", async (importOriginal) => {
   return { ...actual, api: { ...actual.api, ...mocks } };
 });
 vi.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams("new=1"),
+  useParams: () => ({}),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/projects",
 }));
@@ -44,11 +44,10 @@ beforeEach(() => {
     workspace: { id: "w", name: "W", status: "active" },
     actor: { name: "A", email: "a@x.test", role: "agency_owner", isPlatformAdmin: false },
     allowedProjectIds: [],
+    _perm: { actions: ["view_studio", "manage_projects", "view_team"] },
   });
-  mocks.listProjects.mockResolvedValue({ projects: [], _perm: { actions: ["manage_projects", "view_team"] } });
-  mocks.getKanbanBoard.mockResolvedValue({ statuses: [], columns: {} });
-  mocks.listTasks.mockResolvedValue({ tasks: [], nextCursor: null, hasMore: false });
-  mocks.listMembers.mockResolvedValue({ members: [] });
+  mocks.listProjects.mockResolvedValue({ projects: [], nextCursor: null, _perm: { actions: ["manage_projects", "view_team"] } });
+  mocks.listHierarchyClients.mockResolvedValue({ clients: [], unassigned: null, nextCursor: null });
   mocks.listProjectAccessRequests.mockResolvedValue({ requests: [] });
   mocks.listClients.mockResolvedValue({
     clients: [
@@ -62,12 +61,18 @@ beforeEach(() => {
 const BOX = { name: /Give this client's contacts access/ };
 
 async function open() {
-  renderWithTooltips(<ProjectsDirectoryClient />);
+  renderWithTooltips(
+    <NuqsTestingAdapter searchParams="?new=1" hasMemory>
+      <ProjectsShell>
+        <ClientsPage />
+      </ProjectsShell>
+    </NuqsTestingAdapter>,
+  );
   fireEvent.change(await screen.findByLabelText("Project name"), { target: { value: "Spring" } });
 }
 async function choose(client: string) {
-  fireEvent.keyDown(screen.getByRole("combobox", { name: "Client" }), { key: "Enter" });
-  fireEvent.click(await screen.findByRole("option", { name: client }));
+  const option = await screen.findByRole<HTMLOptionElement>("option", { name: client });
+  fireEvent.change(screen.getByRole("combobox", { name: "Client" }), { target: { value: option.value } });
 }
 const submit = async () => {
   fireEvent.click(screen.getByRole("button", { name: "Create project" }));
@@ -86,8 +91,7 @@ describe("client contacts on a new project", () => {
   it("starts unticked and then asks for nothing", async () => {
     await open();
     await choose("Acme");
-    const box = screen.getByRole("checkbox", BOX) as HTMLInputElement;
-    expect(box.checked).toBe(false);
+    expect(screen.getByRole("checkbox", BOX).getAttribute("aria-checked")).toBe("false");
     expect(screen.getByText("Give this client's contacts access (3 people)")).toBeTruthy();
     expect(await submit()).not.toHaveProperty("grantClientContacts");
   });
@@ -105,6 +109,6 @@ describe("client contacts on a new project", () => {
     fireEvent.click(screen.getByRole("checkbox", BOX));
     await choose("Empty Co");
     await choose("Acme");
-    expect((screen.getByRole("checkbox", BOX) as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByRole("checkbox", BOX).getAttribute("aria-checked")).toBe("false");
   });
 });

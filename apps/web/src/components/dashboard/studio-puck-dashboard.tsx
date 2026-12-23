@@ -38,6 +38,7 @@ import {
   type WorkspaceProjectRow,
   type WorkspaceTaskRow,
 } from "@/lib/api-client";
+import { taskHref } from "@/lib/hierarchy";
 import { PROJECTS_CUT } from "@/lib/use-cursor-list";
 import { errorCopy } from "@/lib/reason-copy";
 
@@ -230,7 +231,7 @@ export function StudioPuckDashboard({
               subtitle = urgent
                 ? "Address requested clip revisions first to unblock client approval."
                 : "No pending revisions. Keep uploading cuts or request a payout.";
-              ctaHref = revisionCount > 0 ? "/projects" : "/payouts";
+              ctaHref = revisionCount > 0 ? "/tasks" : "/payouts";
               ctaLabel = revisionCount > 0 ? "Review Revisions" : "Open Payouts";
             } else {
               urgent = overdueCount > 0;
@@ -457,7 +458,7 @@ export function StudioPuckDashboard({
                   badgeTone: "urgent",
                   actionSlot: (
                     <Link
-                      href={`/projects/${encodeURIComponent(item.projectId)}`}
+                      href={taskHref(item.projectId, item.taskId)}
                       className="rounded-full border border-border bg-surface px-3 py-1 text-xs font-medium text-foreground hover:bg-accent"
                     >
                       Open
@@ -659,9 +660,9 @@ export function StudioPuckDashboard({
                   <Link
                     href={
                       nextRevision
-                        ? `/projects/${encodeURIComponent(nextRevision.projectId)}`
+                        ? taskHref(nextRevision.projectId, nextRevision.taskId)
                         : nextDeadlineTask
-                          ? `/projects/${encodeURIComponent(nextDeadlineTask.projectId)}`
+                          ? taskHref(nextDeadlineTask.projectId, nextDeadlineTask.id)
                           : "/projects"
                     }
                     className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-accent-bg px-4 py-2 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90"
@@ -752,7 +753,7 @@ export function StudioPuckDashboard({
                         : ("neutral" as const),
                   actionSlot: (
                     <Link
-                      href={`/projects/${encodeURIComponent(task.projectId)}`}
+                      href={taskHref(task.projectId, task.id)}
                       className="text-xs font-medium text-fg-strong hover:underline"
                     >
                       Open
@@ -919,7 +920,7 @@ export function StudioPuckDashboard({
                         badgeTone: "amber" as const,
                         actionSlot: (
                           <Link
-                            href={`/projects/${encodeURIComponent(clip.projectId)}`}
+                            href={taskHref(clip.projectId, clip.taskId)}
                             className="text-xs font-medium text-fg-strong hover:underline"
                           >
                             Open
