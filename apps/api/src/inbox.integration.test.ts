@@ -3,7 +3,7 @@
  * the access check when it is opened, and reading and archiving a whole group.
  */
 import { consumeInbox } from "@repo/events/consumers";
-import { deliverables, eq, generateId, notifications, projectMemberAssignments, versions, workspaces } from "@repo/db/testing";
+import { clients, deliverables, eq, generateId, notifications, projectMemberAssignments, projects, versions, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { consumerEventOf, eventRows, inboxOf, runInbox } from "../test/consume.js";
 import { analyzeTestDatabase, handle } from "../test/fixtures.js";
@@ -249,6 +249,51 @@ it("a client has an Inbox of their own: their review, by the portal, and nothing
   await handle.db.update(versions).set({ isClientVisible: false }).where(eq(versions.id, w.versionId));
   expect((await list("client", "updates")).items).toMatchObject([{ available: false, body: null }]);
   expect((await list("client", "needs_review")).items.filter((item) => item.id === requestId)).toEqual([]);
+});
+
+describe("the count of Needs my review is the list's", () => {
+  const listed = async (who: Who, query = "&limit=100") => (await list(who, "needs_review", query)).items.map((item) => item.id as string);
+  const clientRequest = async () => {
+    const w = await world();
+    await handle.db.update(versions).set({ reviewStatus: "internal_approved" }).where(eq(versions.id, w.versionId));
+    return { ...w, requestId: await open(w, "pm", { stage: "client", reviewers: [{ userId: ids.client }] }) };
+  };
+  type Asked = Awaited<ReturnType<typeof clientRequest>>;
+  const internalRequest = async (): Promise<Asked> => {
+    const w = await world();
+    return { ...w, requestId: await open(w, "owner", { reviewers: [{ userId: ids.pm }] }) };
+  };
+
+  // Each leaves the request open and the seat waiting, and hides the video from its holder.
+  it.each<[string, Who, () => Promise<Asked>, (w: Asked) => PromiseLike<unknown>]>([
+    ["a version made internal", "client", clientRequest, (w) => handle.db.update(versions).set({ isClientVisible: false }).where(eq(versions.id, w.versionId))],
+    ["a version in the bin", "pm", internalRequest, (w) => handle.db.update(versions).set({ processingStatus: "trashed" }).where(eq(versions.id, w.versionId))],
+  ])("%s is in neither, and takes no place on a page", async (_what, who, ask, hide) => {
+    const [stays, hidden] = [await ask(), await ask()];
+    const before = (await counts(who)).needs_review;
+    expect(before).toBe((await listed(who)).length);
+    await hide(hidden);
+    expect(await requestRow(hidden.requestId)).toMatchObject({ status: "open" });
+    const now = await listed(who);
+    expect(now).toContain(stays.requestId);
+    expect(now).not.toContain(hidden.requestId);
+    expect((await counts(who)).needs_review).toBe(before - 1);
+    // The newest of all is the hidden one: a page of one still holds one.
+    expect(await listed(who, "&limit=1")).toEqual([stays.requestId]);
+  });
+
+  it("a project given to another client leaves both", async () => {
+    await clientRequest();
+    expect((await counts("client")).needs_review).toBeGreaterThan(0);
+    const belongsTo = (clientId: string) => handle.db.update(projects).set({ clientId }).where(eq(projects.id, "project-a"));
+    await handle.db.insert(clients).values({ id: "client-other", workspaceId: "a", name: "Other" });
+    await belongsTo("client-other");
+    try {
+      expect([await listed("client"), (await counts("client")).needs_review]).toEqual([[], 0]);
+    } finally {
+      await belongsTo("client-a");
+    }
+  });
 });
 
 describe("access is checked again when the Inbox is opened", () => {

@@ -12,11 +12,14 @@ import {
   eq,
   shownToClients,
   inArray,
+  not,
   projectHasClientVisibleWork,
   projectFiles,
   projects,
   rawFolders,
+  reviewRequests,
   tasks,
+  versions,
   type RawCondition,
 } from "@repo/db";
 import type { PolicyContext } from "../policy-context.js";
@@ -89,6 +92,16 @@ export function visibleDeliverableCondition(ctx: PolicyContext) {
       among(deliverables.taskId, [...ctx.assignedTaskIds]),
     ) ?? none
   );
+}
+
+/**
+ * The review requests the actor sees, for a query that joins `versions` and
+ * `deliverables`: `view` on a `review_request`, for staff and for clients.
+ */
+export function visibleRequestCondition(ctx: PolicyContext) {
+  const kept = not(eq(versions.processingStatus, "trashed"));
+  if (ctx.actor.kind !== "client") return and(kept, visibleDeliverableCondition(ctx))!;
+  return and(kept, clientDeliverableCondition(ctx), eq(versions.isClientVisible, true), eq(reviewRequests.stage, "client"))!;
 }
 
 /**

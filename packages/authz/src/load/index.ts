@@ -6,6 +6,7 @@ export {
   hasPlaceInTree,
   placedProjectCondition,
   visibleDeliverableCondition,
+  visibleRequestCondition,
   visibleProjectIds,
   visibleRawCondition,
   visibleTaskCondition,
