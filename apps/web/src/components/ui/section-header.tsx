@@ -4,7 +4,7 @@ import { Button } from "./button";
 
 export type SectionAction = { label: string } & (
   | { href: string; onClick?: never }
-  | { onClick: () => void; href?: never }
+  | { onClick: () => void; href?: never; /** From the fixed copy map. */ disabledReason?: string }
 );
 
 export interface SectionHeaderProps {
@@ -38,7 +38,7 @@ export function SectionHeader({ title, count, action, level = 2, id }: SectionHe
           {action.label}
         </Link>
       ) : action ? (
-        <Button flat variant="ghost" size="sm" onClick={action.onClick}>
+        <Button flat variant="ghost" size="sm" onClick={action.onClick} disabledReason={action.disabledReason}>
           {action.label}
         </Button>
       ) : null}

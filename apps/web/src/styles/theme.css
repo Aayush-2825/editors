@@ -17,8 +17,14 @@
   --bg-raised: #18181c;
   --bg-selected: #26262c;
   --border-subtle: #1f1f24;
+  --border-frame: #33333b;
   --border-control: #6b6b75;
   --overlay-scrim: rgb(0 0 0 / 0.6);
+  /* The solid drawings that stand for what has no picture (12.4). */
+  --glyph-back: #3a3a44;
+  --glyph-front: #5b5b68;
+  --glyph-edge: #8a8a97;
+  --glyph-paper: #d4d4dc;
 
   /* 2.2 Text and accent */
   --fg-strong: #ffffff;
@@ -196,8 +202,13 @@
   --color-raised: var(--bg-raised);
   --color-selected: var(--bg-selected);
   --color-subtle: var(--border-subtle);
+  --color-frame: var(--border-frame);
   --color-control: var(--border-control);
   --color-scrim: var(--overlay-scrim);
+  --color-glyph-back: var(--glyph-back);
+  --color-glyph-front: var(--glyph-front);
+  --color-glyph-edge: var(--glyph-edge);
+  --color-glyph-paper: var(--glyph-paper);
 
   --color-fg-strong: var(--fg-strong);
   --color-fg-primary: var(--fg-primary);
@@ -442,4 +453,19 @@
 
 @utility grid-cols-team-row {
   grid-template-columns: 3px 48px minmax(0, 1fr) auto 40px;
+}
+
+/* Beside the page, under the top bar, with a scroll of its own. */
+@utility h-below-topbar {
+  height: calc(100dvh - var(--topbar-h));
+}
+
+/* Pictures in as many columns as fit, 200px at least (12.5). */
+@utility grid-cols-media {
+  grid-template-columns: repeat(auto-fill, minmax(min(130px, 100%), 1fr));
+}
+
+/* One picture with its text, and its menu beside the title. */
+@utility grid-cols-media-item {
+  grid-template-columns: minmax(0, 1fr) auto;
 }

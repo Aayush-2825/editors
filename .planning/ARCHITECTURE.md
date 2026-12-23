@@ -883,12 +883,10 @@ Kept from CONTEXT: Turborepo, pnpm, Next.js App Router, Fastify, Drizzle, Postgr
 `AppShell`, `PageHeader`, `Section`, `DataTable` (TanStack), `Card`, `StatusBadge`, `UserChip` (name + role, never email for client views), `VersionStack`, `Timecode`, `EmptyState`, `ErrorState`, `LoadingSkeleton` (variants: table, cards, detail, player), `NoAccessState`, `ReadOnlyBanner`, `ConfirmDialog`, `ActionButton` (renders from `_perm`), `InboxItem`, `FormField`, `Toast` (sonner).
 
 ### 11.3 Tokens and rules
-- **Spacing:** 4, 8, 12, 16, 24, 32, 48 only. **Radius:** 6 (controls), 10 (cards). **Type scale:** 12/16, 13/18, 14/20, 16/24, 20/28, 24/32, 32/40; weights 400/500/600 only. Timecodes and numbers use `tabular-nums`.
-- **Color:** neutrals from the obsidian theme; **accent (gold) only for the primary action and focus ring**; status colors only inside `StatusBadge`: draft=neutral, in_review=blue, changes_requested=amber, approved=green, delivered=violet, failed=red.
+- **Colours, type, radii, icons and layout:** `.planning/design-system/DESIGN_SYSTEM.md`, whose §12 is the rule for new screens. Timecodes and numbers use `tabular-nums`.
 - **Lint:** forbid arbitrary Tailwind values (`[...]`), raw hex colors, inline styles in `apps/web` (ESLint + `eslint-plugin-tailwindcss` / custom rule); forbid `role ===` checks in components (`no-restricted-syntax`).
 - **States:** every data view renders exactly one of `LoadingSkeleton | ErrorState | NoAccessState | EmptyState | content`. `EmptyState` = icon + one sentence of what will appear + the single action that fills it (or none if the user can't act).
 - **Copy:** sentence case, verbs on buttons ("Request review", "Send to client"), no marketing text, no placeholder names, no internal IDs shown.
-- **Density:** tables 40px rows; cards 12–16px padding; never more than 3 font sizes on a screen.
 - **Motion:** 150–200ms ease-out for overlays; no decorative animation.
 
 ### 11.4 Screen definitions of done
@@ -896,9 +894,10 @@ The three critical surfaces — **Deliverables list, Version review, Inbox** —
 
 ### 11.5 Key screens (4.5)
 - **Deliverables list:** one row per deliverable — name, `VersionStack` (v3 · 3), status badge, last activity, primary row action from `_perm`.
-- **Version page:** player left, `SidePanel` right with tabs *Comments, Details, Versions*; header primary action by role/state (editor draft → *Request review*; reviewer → *Approve* + *Request changes*; PM after internal approval → *Send to client*).
+- **Version page:** player left, one scrolling `SidePanel` right: comments, then details, then versions, no tabs; header primary action by role/state (editor draft → *Request review*; reviewer → *Approve* + *Request changes*; PM after internal approval → *Send to client*).
+- **Project page:** two tabs, `Normal` and `Canvas`; the strip shows once Canvas works. `Normal` is one scrolling page: Edited, Raw, Script.
 - **Inbox:** two-pane (list + preview), tabs per F10.
-- **Kanban:** columns from workflow statuses; system-only columns show a lock icon with tooltip.
+- **Kanban:** on Tasks (`/tasks`), not on the project page; columns from workflow statuses; system-only columns show a lock icon with tooltip.
 
 ---
 
@@ -934,6 +933,7 @@ Generated permission matrix (roles × actions × states) · tenant fuzz (cross-w
 ---
 
 ## Changelog
+- **P1-B, amendment A7:** §11.3 leaves colours, type, radii, icons and layout to DESIGN_SYSTEM; §11.5 has one scrolling side panel on the version page, the project page with `Normal` and `Canvas`, and Kanban on Tasks.
 - **B2 planning:** §9.2 gives the `currentTime` fallback rounding (`floor`); §11.5 version page tabs are Comments, Details, Versions; §12.1 step 5 is a comment without a drawing (drawing returns in Phase 5.5).
 - **v1.3, A9:** F1 says the session cookie is host-only, as the code and AGENTS.md always had it (the `.ROOT_DOMAIN` wording was stale).
 - **v1.3, A8b:** Inbox, email and realtime-access consumers (`@repo/events/consumers`); the payee route and ledger rules of D6 are written into the decision (A8a); F10 gains `review_closed`, `payable_editor_missing` and `no_eligible_reviewers`; §6.4 records the `evt-<id>` BullMQ job id, the at-most-once email consumer and the full `events:replay` options; §5.8 says what "project rooms evicted" means (chat-channel rooms) and how eviction reaches every instance; `member.access_changed` is written on the seven access-changing routes.

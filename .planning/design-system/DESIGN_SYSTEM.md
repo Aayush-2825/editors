@@ -32,8 +32,10 @@ All values below are the **dark theme**. Components use semantic names only, nev
 | `--bg-raised` | `#18181C` | controls, hover of a row |
 | `--bg-selected` | `#26262C` | selected tab, segment, list row |
 | `--border-subtle` | `#1F1F24` | decorative separators only |
+| `--border-frame` | `#33333B` | the resting edge of a flat picture (about 1.6:1 on canvas), so that an empty or dark one still has an outline; nothing else |
 | `--border-control` | `#6B6B75` | input, button-outline and chip boundaries (at least 3:1 on surface and raised) |
 | `--overlay-scrim` | `rgba(0,0,0,0.6)` | dialog backdrop |
+| `--glyph-back`, `-front`, `-edge`, `-paper` | `#3A3A44`, `#5B5B68`, `#8A8A97`, `#D4D4DC` | the solid drawings of `MediaGlyph` (12.4); nothing else |
 
 The Stitch greys `#161619`, `#1A1A1E` and `#1D1D22` collapse into `--bg-raised` or `--bg-inset`; they were not distinguishable. Unfilled progress tracks use `--track-hatch`.
 
@@ -101,7 +103,7 @@ Mono is only for timecodes, version labels (`v2`) and audit before/after values.
 ### 2.5 Spacing, radii, layout constants
 
 - Spacing scale: 4, 8, 12, 16, 20, 24, 32. `rail-w` 48, `topbar-h` 52, page gutter 16 (24 from 1440 up).
-- Radii: **0** for every part of the layout (sections, lists, rows, lanes, panels, pictures). `sm` **2** for controls and floating layers (buttons, inputs, menus, dialogs, drawers). `full` only for avatars, status dots and count badges.
+- Radii: **0** for every part of the layout (sections, lists, rows, lanes, panels, pictures). `sm` **2** for controls and floating layers (buttons, inputs, menus, dialogs, drawers). `full` only for avatars and status dots, not for count badges.
 - `tile`, `well` and `bento` are legacy. New and changed screens do not use them; the tokens go when their last user does. The concentric rule goes with them.
 - **Viewport layouts:** no `h-screen` single-viewport layouts except Review; tables scroll with the page, with sticky headers.
 
@@ -290,7 +292,7 @@ The reference is the calm of a professional review tool: the work is the only th
 3. A container inside a container.
 4. Pills for buttons, tabs, filters or navigation.
 5. An icon in a circle or a tinted square. A decorative icon beside a title.
-6. A fill to show a status in a list. A dot and a word do it.
+6. A fill to show a status in a list. An icon (or a dot) and a word do it.
 7. More than one hairline between two things, or a hairline where space is enough.
 
 ### 12.2 Instead
@@ -311,7 +313,7 @@ The reference is the calm of a professional review tool: the work is the only th
 
 ### 12.4 Pictures
 
-Video previews are the only large, colourful things on a page: radius 0, on `--media-stage`, no border. A grid is pictures with 16px of space and two or three lines of text under them, aligned to the picture's left edge. Selection is a 2px `--fg-strong` bar under the picture **and** a check, with `aria-selected`; the focus ring stays a 2px outline around the whole item.
+Video previews are the only large, colourful things on a page: radius 0, on `--bg-surface`, inside a 1px `--border-frame` hairline that becomes `--border-control` on hover, so that a dark picture still has an edge. What has no picture is no empty box: `MediaGlyph` draws it as a solid SVG in the `--glyph-*` greys. A client is a briefcase, a folder shows paper when something is in it, a project is a clapperboard, a video a piece of film (dashed while it is only planned), a picture a print, sound a wave, a document a page with its type on it. It is as large as a picture (16:9), so a tile has no empty side. The word that says why there is no picture stands at its bottom left, counts are a line under the title, and it has an edge only when it is selected. Version and duration stand inside the picture, 8px from its edge (further in on film), on `--overlay-scrim` with radius 2. A grid is pictures with 16px of space and two or three lines under them, aligned to the picture's left edge: the title 13px, the rest 12px `--fg-muted`. What an item says about itself is separate pieces under one another, not one string with dots: for a video its status, which one changes there, its editor and its client; its actions open from one icon button at the right of the title. Selection is a 2px `--fg-strong` edge around the whole picture **and** a check, with `aria-selected`; the focus ring is a 2px outline around the whole item, 4px clear of it, so the two never look alike.
 
 ### 12.5 Primitives (B1.3, built in P1-B, `apps/web/src/components/ui/`)
 
@@ -320,13 +322,13 @@ Video previews are the only large, colourful things on a page: radius 0, on `--m
 | `Section` | title (14/20/600), optional count, at most one text action at the right; no padding, border or background; `divided` adds one hairline above |
 | `Hairline` | 1px `--border-subtle`, horizontal or vertical, `role="separator"` only where it separates content |
 | `RowList`, `Row` | 36 or 44px (at least 44px on `pointer: coarse`), hairline between rows, hover edge to edge, keyboard movement, one trailing menu |
-| `MediaGrid`, `MediaItem` | 12.4; columns by width, 200px at least |
+| `MediaGrid`, `MediaItem` | 12.4; columns by width, 130px at least |
 | `Tree` | 28px rows (44px on `pointer: coarse`, so touch targets never overlap), 12px indent, 14px chevron, `role="tree"`, lazy children |
 | `Breadcrumbs` | text and `/`, 13px, middle folded into a menu |
 | `ViewToggle` | two 16px icons, Grid and List; `aria-pressed`, and the active one has an underline, a border or a fill, not colour alone |
 | `UnderlineTabs` | words with a 2px line under the active one; replaces the filled tabs for `Normal` and `Canvas` |
 | `SidePanel` | 340 to 420px, hairline at its left side, one at a time |
-| `InlineSelect`, `InlineText` | reads as text, with a subtle caret (select) or underline (text) that is **always** shown; hover and focus add more |
+| `InlineSelect`, `InlineText` | reads as text, with a subtle caret (select) or underline (text) that is **always** shown; hover and focus add more, for a select a `--border-control` hairline. `InlineLabel` is the same without a control, for someone who cannot change it |
 | `OwnerStack` | 18px initials, name and role on hover and focus; never an email |
 | `StatusBadge`, `Button`, `DataTable`, `PageHeader` | changed as section 5 says, same props |
 
@@ -335,7 +337,7 @@ Video previews are the only large, colourful things on a page: radius 0, on `--m
 ### 12.6 How it is enforced
 
 - **Lint** (P1-B, in the design rules of `apps/web/eslint`): in files that P1-B and later PRs add or change, `rounded-tile`, `rounded-well`, `rounded-bento`, `rounded-lg` and larger, `shadow-*`, and an import of `Card` or `Well` are errors. Files not yet moved are on a list that may only get shorter.
-- **Token test**: `--radius-sm` is 2px; no layout primitive sets a radius.
+- **Token test**: `--radius-control` is 2px; no layout primitive sets a radius.
 - **Review question** for every screen: remove one line, one icon and one fill. If nothing is lost, they go.
 
 ### 12.7 What minimal does not mean
@@ -345,6 +347,6 @@ These rules outrank 12.1 to 12.6:
 - Text is never below 12px; contrast 4.5:1, control edges 3:1; the focus ring is always visible.
 - A touch target is 44px, even when the icon is 16px.
 - "Client can see" is always in words. The client-facing composer keeps its `--status-info` border: that line is a warning, not decoration.
-- Status is a dot **and** a word.
+- Status is an icon (or a dot) **and** a word.
 - An action used daily is visible, not hidden in a menu or behind hover alone.
 - Portal and guest screens keep 15px text and more space. They are flat too.

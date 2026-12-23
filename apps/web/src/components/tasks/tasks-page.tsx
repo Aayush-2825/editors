@@ -1,0 +1,228 @@
+"use client";
+
+import * as React from "react";
+import { useQuery } from "@tanstack/react-query";
+import { parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
+import { DownloadIcon } from "lucide-react";
+import type { TaskPriority } from "@repo/shared";
+import { isHidden, LoadProblem } from "@/components/hierarchy/not-available";
+import { RequestAccessState } from "@/components/projects/request-access-state";
+import { TaskInspectorPanel } from "@/components/projects/task-inspector-panel";
+import { TaskKanbanBoard, TaskListView } from "@/components/projects/task-views";
+import { AppStudioFrame } from "@/components/studio/app-studio-frame";
+import {
+  Button,
+  InlineSelect,
+  Input,
+  PageHeader,
+  SkeletonRows,
+  UnderlineTabs,
+  UnderlineTabsContent,
+  UnderlineTabsList,
+  UnderlineTabsTrigger,
+} from "@/components/ui";
+import { flatButtonVariants } from "@/components/ui/button";
+import { api, type WorkspaceMemberRow } from "@/lib/api-client";
+import { ICON_STROKE } from "@/lib/icon-stroke";
+import { locked, offers } from "@/lib/perm";
+import { disabledCopy } from "@/lib/reason-copy";
+import { fetchAllMembers, fetchAllProjects, MEMBERS_CUT, PROJECTS_CUT } from "@/lib/use-cursor-list";
+import { useStudioOnly } from "@/lib/use-studio-only";
+import { NewTaskDialog, PRIORITIES } from "./new-task-dialog";
+import { useTasks } from "./use-tasks";
+
+const URL_STATE = {
+  view: parseAsStringLiteral(["list"]),
+  project: parseAsString,
+  priority: parseAsStringLiteral(PRIORITIES.map(({ value }) => value)),
+  assignee: parseAsString,
+  task: parseAsString,
+};
+const ALL = "all";
+const NOBODY: WorkspaceMemberRow[] = [];
+
+/** `/tasks`: the board and the list of tasks, of one project or of all that this person has. */
+export function TasksPage() {
+  const { isKnown, isStudio } = useStudioOnly();
+  return isKnown && isStudio ? <Tasks /> : null;
+}
+
+function Tasks() {
+  const [url, setUrl] = useQueryStates(URL_STATE);
+  const { project, priority, assignee } = url;
+  const view = url.view ?? "board";
+  const [search, setSearch] = React.useState("");
+  const words = React.useDeferredValue(search.trim());
+  /** The column it goes into; empty for the usual one. */
+  const [adding, setAdding] = React.useState<{ statusId?: string } | null>(null);
+  const tasks = useTasks(
+    view,
+    {
+      ...(project ? { projectId: project } : {}),
+      ...(priority ? { priority } : {}),
+      ...(assignee ? { assigneeId: assignee } : {}),
+      ...(words ? { search: words } : {}),
+    },
+    url.task,
+  );
+  const { board, list } = tasks;
+
+  const projects = useQuery({ queryKey: ["projects", "all"], queryFn: () => fetchAllProjects() });
+  const canSeeTeam = projects.data?.first._perm?.actions.includes("view_team") ?? false;
+  const members = useQuery({ queryKey: ["members", "all"], queryFn: fetchAllMembers, enabled: canSeeTeam });
+  const people = React.useMemo(
+    () => members.data?.items.filter((member) => member.role !== "client_reviewer") ?? NOBODY,
+    [members.data],
+  );
+  // What may be made in it, and its name when it is not among those listed.
+  const chosen = useQuery({ queryKey: ["project", project], queryFn: () => api.getProject(project!), enabled: project !== null });
+  const perm = project ? chosen.data?.project._perm : undefined;
+  const canCreate = offers(perm, "create_task");
+  const createLocked = locked(perm, "create_task") ? disabledCopy("create_task", "read_only") : undefined;
+
+  const projectOptions = (projects.data?.items ?? []).map(({ id, name }) => ({ value: id, label: name }));
+  if (project && chosen.data && !projectOptions.some(({ value }) => value === project)) {
+    projectOptions.unshift({ value: project, label: chosen.data.project.name });
+  }
+  const error = view === "board" ? (board.data ? null : board.error) : list.first ? null : list.error;
+  const close = () => void setUrl({ task: null });
+
+  const content = error ? (
+    project && isHidden(error) ? (
+      <RequestAccessState projectId={project} fallback="This project is not available to you." />
+    ) : (
+      <LoadProblem error={error} onRetry={() => void tasks.refresh()} />
+    )
+  ) : view === "board" ? (
+    board.data ? (
+      <TaskKanbanBoard
+        board={board.data}
+        selectedTaskId={url.task}
+        canCreate={canCreate && !createLocked}
+        showProjectName={project === null}
+        onSelectTask={(task) => void setUrl({ task: task.id })}
+        onMoveTask={tasks.move}
+        onAddInColumn={(statusId) => setAdding({ statusId })}
+      />
+    ) : (
+      <SkeletonRows />
+    )
+  ) : list.loading ? (
+    <SkeletonRows />
+  ) : (
+    <TaskListView
+      tasks={list.items}
+      hasMore={list.hasMore}
+      canCreate={canCreate && !createLocked}
+      showProjectName={project === null}
+      onSelectTask={(task) => void setUrl({ task: task.id })}
+      onLoadMore={async () => list.loadMore()}
+      onCreateClick={() => setAdding({})}
+    />
+  );
+
+  return (
+    <AppStudioFrame
+      mode="tenant"
+      workspaceName="Studio"
+      breadcrumbs={[{ label: "Tasks" }]}
+      pageTitle="Tasks"
+      inspector={
+        tasks.open ? (
+          <TaskInspectorPanel
+            key={tasks.open.id}
+            task={tasks.open}
+            statuses={tasks.statuses}
+            members={people}
+            onClose={close}
+            onUpdate={(_, patch) => tasks.update(tasks.open!, patch)}
+            onDelete={async (id) => {
+              if (await tasks.remove(id)) close();
+            }}
+          />
+        ) : tasks.isOpenMissing ? (
+          <div className="flex flex-col items-start gap-3 p-4 text-body-sm text-fg-secondary">
+            <p>This task is not here. It may be deleted, or not shared with you.</p>
+            <Button flat variant="ghost" onClick={close}>
+              Close
+            </Button>
+          </div>
+        ) : undefined
+      }
+    >
+      <div className="flex min-w-0 flex-col gap-6 pt-4">
+        <PageHeader
+          flat
+          title="Tasks"
+          primaryAction={
+            canCreate ? { label: "New task", onClick: () => setAdding({}), disabledReason: createLocked } : undefined
+          }
+        />
+        <UnderlineTabs
+          value={view}
+          onValueChange={(next) => void setUrl({ view: next === "list" ? "list" : null })}
+          className="flex min-w-0 flex-col gap-3"
+        >
+          <UnderlineTabsList aria-label="View">
+            <UnderlineTabsTrigger value="board">Board</UnderlineTabsTrigger>
+            <UnderlineTabsTrigger value="list">List</UnderlineTabsTrigger>
+          </UnderlineTabsList>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="w-full sm:w-64">
+              <Input
+                flat
+                type="search"
+                aria-label="Search tasks"
+                placeholder="Search tasks"
+                maxLength={120}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </div>
+            <InlineSelect
+              label="Project"
+              value={project ?? ALL}
+              placeholder="Another project"
+              options={[{ value: ALL, label: "All projects" }, ...projectOptions]}
+              onChange={(id) => void setUrl({ project: id === ALL ? null : id, task: null })}
+            />
+            <InlineSelect<TaskPriority | typeof ALL>
+              label="Priority"
+              value={priority ?? ALL}
+              options={[{ value: ALL, label: "All priorities" }, ...PRIORITIES]}
+              onChange={(value) => void setUrl({ priority: value === ALL ? null : value })}
+            />
+            {people.length > 0 ? (
+              <InlineSelect
+                label="Assignee"
+                value={assignee ?? ALL}
+                placeholder="Someone else"
+                options={[{ value: ALL, label: "All assignees" }, ...people.map(({ userId, name }) => ({ value: userId, label: name }))]}
+                onChange={(id) => void setUrl({ assignee: id === ALL ? null : id })}
+              />
+            ) : null}
+            <a href={api.getTasksCsvUrl(project ?? undefined)} className={flatButtonVariants({ variant: "ghost" })}>
+              <DownloadIcon aria-hidden="true" className="size-4" strokeWidth={ICON_STROKE} />
+              Export CSV
+            </a>
+          </div>
+          {projects.data?.truncated ? <p className="text-caption text-fg-muted">{PROJECTS_CUT}</p> : null}
+          {members.data?.truncated ? <p className="text-caption text-fg-muted">{MEMBERS_CUT}</p> : null}
+          <UnderlineTabsContent value={view} className="min-w-0">
+            {content}
+          </UnderlineTabsContent>
+        </UnderlineTabs>
+      </div>
+      {adding && project ? (
+        <NewTaskDialog
+          projectId={project}
+          statuses={tasks.statuses}
+          statusId={adding.statusId}
+          people={perm?.actions.includes("assign") ? people : NOBODY}
+          onCreated={tasks.refresh}
+          onClose={() => setAdding(null)}
+        />
+      ) : null}
+    </AppStudioFrame>
+  );
+}

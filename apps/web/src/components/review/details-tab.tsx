@@ -1,15 +1,7 @@
 import { formatFrameTimecode } from "@repo/shared";
 import type { VideoVersionDetailResponse } from "@/lib/api-client";
 import { REVIEW_STATUS } from "@/lib/review-status";
-
-const ROLE: Record<string, string> = {
-  agency_owner: "Owner",
-  project_manager: "Project manager",
-  editor: "Editor",
-  scriptwriter: "Scriptwriter",
-};
-
-const label = (map: Record<string, string>, key: string) => map[key] ?? key.replaceAll("_", " ");
+import { roleLabel } from "@/lib/role-label";
 
 export function DetailsTab({ version }: { version: VideoVersionDetailResponse["version"] }) {
   const rate = version.fpsNum && version.fpsDen ? { num: version.fpsNum, den: version.fpsDen } : null;
@@ -25,7 +17,7 @@ export function DetailsTab({ version }: { version: VideoVersionDetailResponse["v
     [
       "Uploaded by",
       version.uploadedBy
-        ? `${version.uploadedBy.name}${version.uploadedBy.role ? ` (${label(ROLE, version.uploadedBy.role)})` : ""}`
+        ? `${version.uploadedBy.name}${version.uploadedBy.role ? ` (${roleLabel(version.uploadedBy.role)})` : ""}`
         : null,
     ],
     ["Uploaded", new Date(version.createdAt).toLocaleDateString("en-GB", { dateStyle: "medium" })],

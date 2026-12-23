@@ -1,13 +1,7 @@
 import * as React from "react";
-import type { DuplicateSuggestion } from "@repo/shared";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
-import type { DuplicateChoice } from "@/lib/video-upload";
-
-export interface PendingDuplicate {
-  suggestion: DuplicateSuggestion;
-  choose: (choice: DuplicateChoice) => void;
-}
+import type { PendingDuplicate } from "@/lib/upload-queue";
 
 /** Closing it any other way uploads nothing. */
 export function DuplicateDialog({ pending }: { pending: PendingDuplicate | null }) {
@@ -19,6 +13,7 @@ export function DuplicateDialog({ pending }: { pending: PendingDuplicate | null 
   return (
     <Dialog open onOpenChange={(open) => !open && choose("cancel")}>
       <DialogContent
+        flat
         title={
           same
             ? `This exact file is already uploaded as v${suggestion.matchedVersionNumber} of ${suggestion.name}, add anyway?`
@@ -37,19 +32,19 @@ export function DuplicateDialog({ pending }: { pending: PendingDuplicate | null 
         footer={
           same ? (
             <>
-              <Button ref={cancel} variant="primary" onClick={() => choose("cancel")}>
+              <Button flat ref={cancel} variant="primary" onClick={() => choose("cancel")}>
                 Cancel
               </Button>
-              <Button variant="secondary" onClick={() => choose("separate")}>
+              <Button flat variant="secondary" onClick={() => choose("separate")}>
                 Add anyway
               </Button>
             </>
           ) : (
             <>
-              <Button variant="secondary" onClick={() => choose("separate")}>
+              <Button flat variant="secondary" onClick={() => choose("separate")}>
                 Keep as separate
               </Button>
-              <Button variant="primary" onClick={() => choose("new_version")}>
+              <Button flat variant="primary" onClick={() => choose("new_version")}>
                 {`Add as v${suggestion.nextVersionNumber}`}
               </Button>
             </>

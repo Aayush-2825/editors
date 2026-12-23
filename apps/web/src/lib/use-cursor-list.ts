@@ -87,11 +87,17 @@ export function useCursorList<P extends Page, T extends { id: string }>({
   queryKey,
   fetchPage,
   itemsOf,
+  enabled = true,
+  refetchInterval,
 }: {
   queryKey: readonly unknown[];
   /** Pass `signal` to the request, so a list left behind stops asking. */
   fetchPage: (cursor: string | undefined, signal: AbortSignal) => Promise<P>;
   itemsOf: (page: P) => T[];
+  /** False while something the request needs is not known; `loading` until then. */
+  enabled?: boolean;
+  /** How long until the pages shown are read again, for rows that change by themselves. */
+  refetchInterval?: (items: T[]) => number | false;
 }) {
   const query = useInfiniteQuery({
     queryKey,
@@ -102,6 +108,8 @@ export function useCursorList<P extends Page, T extends { id: string }>({
     placeholderData: keepPreviousData,
     // These lists change under other people's hands; a remount asks again.
     staleTime: 0,
+    enabled,
+    refetchInterval: ({ state }) => refetchInterval?.(state.data?.pages.flatMap(itemsOf) ?? []) ?? false,
   });
   const pages = query.data?.pages;
   const items = React.useMemo(() => unique(pages?.flatMap(itemsOf) ?? []), [pages, itemsOf]);

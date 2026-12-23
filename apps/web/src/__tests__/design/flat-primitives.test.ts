@@ -3,22 +3,37 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 /**
- * The files that hold only flat code. Button, Input and EmptyState also carry the
- * older look; their flat side is checked by rendering, in ui/flat-controls.
+ * The files that hold only flat code. Button, Input, EmptyState and ThumbnailFrame
+ * also carry the older look; their flat side is checked by rendering, in ui/flat-controls
+ * and ui/flat-media.
  */
 const FLAT_FILES = [
+  "action-menu",
   "breadcrumbs",
   "drawer",
+  "hairline",
   "icon-button",
+  "initial",
+  "inline-label",
+  "inline-select",
+  "inline-text",
+  "media-grid",
   "menu",
+  "owner-stack",
   "row-list",
+  "section",
   "section-header",
+  "select",
   "side-panel",
   "status-label",
+  "textarea",
   "toolbar",
   "tree",
   "underline-tabs",
+  "view-toggle",
 ];
+/** Round because they are avatars, the one use besides dots (DESIGN_SYSTEM 2.5). */
+const AVATARS = new Set(["initial"]);
 
 const source = (name: string) =>
   readFileSync(path.resolve(import.meta.dirname, `../../components/ui/${name}.tsx`), "utf8")
@@ -41,7 +56,8 @@ it.each([...FLAT_FILES, "button", "input", "empty-state"])("%s never removes the
 
 describe.each(FLAT_FILES)("flat primitive %s", (name) => {
   it("has no radius but the 2px of controls and floating layers", () => {
-    expect(utilities(name).filter((u) => /^rounded/.test(u) && u !== "rounded-control")).toEqual([]);
+    const allowed = AVATARS.has(name) ? ["rounded-control", "rounded-full"] : ["rounded-control"];
+    expect(utilities(name).filter((u) => /^rounded/.test(u) && !allowed.includes(u))).toEqual([]);
   });
 
   it("uses only the spacing scale", () => {
