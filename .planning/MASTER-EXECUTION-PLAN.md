@@ -373,9 +373,7 @@ Detail: B3-PLAN, B6-PLAN, STORYBOARDS-PLAN §2.3 (CMT1), ROADMAP B4.
 
 Decided on 23 Dec 2026, after P1-B. A video uploaded into Edited without a planned one (`new_deliverable`) gets no task today, so nobody can set its status, and P2-A cannot reopen it. The upload should probably create the task. Raw uploads (`project_file`) never do. Its own PR, once P2-A is merged.
 
-To decide in that PR:
-- the first status (Backlog, or In progress because a cut exists) and the assignee (the uploader, or nobody);
-- whether videos that already have no task get one, and in which status.
+**Built in P3-A2** (decided on 23 Dec 2026): the task takes the video's name, the first workflow status and no assignee; the upload does not start it. A unique `tasks.upload_session_id` lets one upload make one task. **No backfill**: videos that already have none keep none.
 
 It can also put the task's `rowVersion` and the editor's id into `GET …/edited`, so that the Edited section no longer reads the task list beside it.
 

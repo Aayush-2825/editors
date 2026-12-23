@@ -634,6 +634,7 @@ Failing first; exact status codes.
 | #75, #76, #77 | none. The script section uses `/yjs` as it is. `GET /scripts` accepts an optional `projectId`; without it the list is as before |
 | Uploads (A7a) | the `project_file` intent accepts an optional `rawFolderId`; null or left out is the raw root. `relocated: true` appears in the result of a project file only when its folder was deleted during the upload. A planned video is a `new_version` target like any other |
 | Share links | `folder` scope keeps working on `folder_name`, that is, on groups of deliverables. **No share scope ever covers a container or a raw folder** |
+| The Tasks list after an upload (P3-A2) | **named change**: completing a `new_deliverable` upload without a task adds one task, so task lists, lanes and counts gain that row. The upload result (A7a) is unchanged |
 
 ## 16. Decisions taken here
 
