@@ -57,6 +57,8 @@ export function ClientsPage() {
     fetchPage: (cursor: string | undefined, signal: AbortSignal) =>
       api.listHierarchyClients({ cursor, search: words || undefined }, signal),
     itemsOf: clientsOf,
+    // Someone with no tree has no list of clients to read, and until that is known nobody has.
+    enabled: hasTree === true,
   });
   const { first } = list;
 

@@ -200,7 +200,6 @@ describe("@repo/web auth and portal components", () => {
     expect(screen.getByText("Acme Post")).toBeTruthy();
     expect(screen.getByText("Northstar Brand")).toBeTruthy();
     expect(screen.getByText("Client deliverables feed")).toBeTruthy();
-    expect(screen.getByText("Client Reviewer")).toBeTruthy();
     expect(screen.queryByText(/Team & Access/i)).toBeNull();
     expect(screen.queryByText(/Platform Admin/i)).toBeNull();
   });

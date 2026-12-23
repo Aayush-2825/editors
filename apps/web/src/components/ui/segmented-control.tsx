@@ -17,7 +17,7 @@ export interface SegmentedControlProps<T extends string> {
   className?: string;
 }
 
-/** Radio group semantics with arrow-key movement; selected is `--bg-selected`. */
+/** Radio group semantics with arrow-key movement. The chosen one has a fill and a 2px line under it. */
 export function SegmentedControl<T extends string>({
   options,
   value,
@@ -39,7 +39,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="radiogroup"
       aria-label={rest["aria-label"]}
-      className={cn("inline-flex items-center gap-1 rounded-full bg-raised p-1", className)}
+      className={cn("inline-flex items-center gap-1", className)}
     >
       {options.map((option, index) => {
         const selected = option.value === value;
@@ -64,11 +64,11 @@ export function SegmentedControl<T extends string>({
               }
             }}
             className={cn(
-              "inline-flex h-8 items-center gap-2 rounded-full px-3 text-body-sm font-semibold",
-              "transition-colors duration-120",
+              "relative inline-flex h-control-flat items-center gap-2 rounded-control px-2 text-body-sm font-semibold whitespace-nowrap",
+              "transition-colors duration-120 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center",
               selected
-                ? "bg-selected text-fg-strong"
-                : "text-fg-secondary hover:text-fg-primary",
+                ? "bg-selected text-fg-strong after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-fg-strong"
+                : "text-fg-secondary hover:bg-raised hover:text-fg-strong",
             )}
           >
             {option.icon}

@@ -68,15 +68,22 @@ async function tasksOfProject(projectId: string) {
   return byId;
 }
 
+/** Moving between two statuses of these is a manager's decision (`assertSameCategoryMove`). */
+const MANAGER_ONLY: readonly WorkflowSystemCategory[] = ["in_review", "approved", "delivered", "archived"];
+
+/** Archiving is a manager's at every status, so a task that refuses it for its state alone says so too. */
+const isManagerOf = (perm: WorkspaceTaskRow["_perm"]) => offers(perm, "archive") || perm?.denied?.archive === "state";
+
 /**
  * Why a person cannot move this task to `to` by hand, or undefined if they can (§4.3):
  * the review makes most moves, and the server refuses them to everybody.
  */
 export function blockedMove({ systemCategory: from, _perm }: WorkspaceTaskRow, to: WorkflowSystemCategory) {
-  if (from === to) return undefined;
+  const byManager = isManagerOf(_perm) ? undefined : "by a manager";
+  if (from === to) return MANAGER_ONLY.includes(from) ? byManager : undefined;
   switch (to) {
     case "backlog":
-      return from === "archived" ? undefined : "work has started";
+      return from === "archived" ? byManager : "work has started";
     case "in_progress":
       if (from === "backlog" || from === "changes_requested") return undefined;
       return from === "delivered" || from === "archived" ? "work has ended" : "set by the review";
@@ -135,12 +142,14 @@ export function useVideoStatus(projectId: string, hasTasks: boolean) {
         await api.updateTask(task.id, { statusId, expectedRowVersion: task.rowVersion });
       } catch (error) {
         push({ message: statusRefusal(error), tone: "urgent" });
+      } finally {
+        // A list that cannot be read again says so itself; it must not hold the status back.
+        await Promise.allSettled([
+          queryClient.invalidateQueries({ queryKey: ["edited", projectId] }),
+          queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+        ]);
+        setChanging(null);
       }
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["edited", projectId] }),
-        queryClient.invalidateQueries({ queryKey: ["tasks"] }),
-      ]);
-      setChanging(null);
     },
   };
 }

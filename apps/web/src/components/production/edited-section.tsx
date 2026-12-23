@@ -177,7 +177,8 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
   const statusOf = (video: Video) => {
     const task = statuses.taskOf(video);
     const options = task ? statuses.optionsFor(task) : [];
-    if (!task || !offers(task._perm, "update") || options.length === 0) {
+    // What its versions say comes before its task: "Ready to send" has no status of a task to choose.
+    if (video.status.source === "review" || !task || !offers(task._perm, "update") || options.length === 0) {
       return <StatusLabel key="status" status={VIDEO_STATUS[video.status.key].status} label={video.status.label} />;
     }
     return (

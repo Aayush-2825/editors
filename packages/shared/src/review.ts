@@ -40,6 +40,12 @@ export type ReviewStageValue = (typeof REVIEW_STAGES)[number];
 export const APPROVAL_RULES = ["any", "all"] as const;
 export type ApprovalRuleValue = (typeof APPROVAL_RULES)[number];
 
+/** How many of the people asked have to approve, in the words of the interface. */
+export const APPROVAL_RULE_LABEL: Record<ApprovalRuleValue, string> = {
+  any: "Any one reviewer",
+  all: "Everyone must approve",
+};
+
 export const REVIEWER_STATES = ["pending", "approved", "changes_requested", "ineligible"] as const;
 export type ReviewerState = (typeof REVIEWER_STATES)[number];
 

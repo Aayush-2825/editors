@@ -50,6 +50,9 @@ export const insideOf = (counts: { containers: number; projects: number }) =>
 /** The day of a date field as the end of it in UTC, which is how a deadline is stored. */
 export const endOfDay = (day: string): string | null => (day ? new Date(`${day}T23:59:59Z`).toISOString() : null);
 
+/** Today as a date field writes it, in the zone a deadline is stored in. */
+export const today = () => new Date().toISOString().slice(0, 10);
+
 /** A due date is stored at the end of its day in UTC, so it is read in UTC too. */
 export function dueText(dueAt: string | null): string | null {
   if (dueAt === null) return null;

@@ -3,8 +3,10 @@ import type {
   AccessRequestSource,
   AccessRequestStatus,
   AccessRequestTeamSize,
+  AmendReviewersInput,
   AuditLogEntry,
   AuthMethodsSummary,
+  CancelReviewRequestInput,
   CommentVisibility,
   ConsentRecordInput,
   ConsentType,
@@ -13,10 +15,12 @@ import type {
   CreateLedgerAdjustmentInput,
   CreatePayoutRequestInput,
   CreateProjectInput,
+  CreateReviewRequestInput,
   CreateTaskInput,
   CreateUploadInput,
   CreateWorkflowStatusInput,
   CreateWorkspaceInput,
+  DecideReviewRequestInput,
   CurrentActor,
   EmploymentType,
   GdprDeleteResult,
@@ -34,14 +38,21 @@ import type {
   RoleUpdateInput,
   SignUploadRequest,
   UploadResult,
+  SendToClientBody,
   SetupFeeStatus,
   ShareLinkMode,
   ShareLinkScope,
+  StaffReviewDecisionView,
+  StaffReviewRequestView,
   TaskPriority,
   TenantRole,
   UpdateProjectInput,
+  UpdateShareLinkInput,
   UpdateTaskInput,
   UpdateWorkflowStatusInput,
+  InboxCountResponse,
+  InboxResponse,
+  InboxTab,
   UpdateNotificationPreferencesInput,
   UpsertCompensationProfileInput,
   UpdateAccessRequestInput,
@@ -53,6 +64,10 @@ import type {
   WorkspaceStatus,
   WorkspaceSummary,
   DuplicateSuggestion,
+  ReviewerCandidate,
+  ReviewQueueQuery,
+  ReviewQueueResponse,
+  ReviewStageValue,
   ReviewStatus,
   ProjectAccessRequestView,
   FolderCounts,
@@ -216,6 +231,8 @@ export interface ClientVersionRow {
   height: number | null;
   createdAt: string;
   posterUrl: string | null;
+  /** `null` when nothing is asked of the client on this version. */
+  openRequest: ClientOpenRequest | null;
   _perm: Perm;
 }
 
@@ -261,6 +278,29 @@ export interface WorkspacePortalResponse {
   versions: ClientVersionRow[];
   /** Videos are paged; projects are whole on every page. */
   nextCursor: string | null;
+}
+
+export interface PortalContainerRow {
+  id: string;
+  parentId: string | null;
+  name: string;
+  counts: { containers: number; projects: number };
+}
+
+export interface PortalProjectRow {
+  id: string;
+  /** The folder it is in; null at the top. */
+  containerId: string | null;
+  name: string;
+  status: ProjectStatus;
+  dueAt: string | null;
+  counts: { videos: number };
+}
+
+export interface PortalHierarchyResponse {
+  client: { id: string; name: string } | null;
+  containers: PortalContainerRow[];
+  projects: PortalProjectRow[];
 }
 
 export interface WorkspaceProjectRow {
@@ -508,27 +548,17 @@ export interface VideoAnnotationRow {
 }
 
 /** The open review request of a version, as staff see it (§5.10). */
-export interface OpenReviewRequest {
+export type OpenReviewRequest = StaffReviewRequestView & { _perm?: Perm };
+
+/** The same for a client or a guest: no seats, no rule and nothing of the internal stage. */
+export interface ClientOpenRequest {
   id: string;
   versionId: string;
-  stage: "internal" | "client";
-  rule: "any" | "all";
-  isFinal: boolean;
+  stage: "client";
   status: string;
   message: string | null;
   dueAt: string | null;
-  requestedBy: { id: string; name: string };
-  reviewers: Array<{
-    id: string;
-    kind: "user" | "guest";
-    userId: string | null;
-    guestEmail: string | null;
-    name: string;
-    role: string | null;
-    state: "pending" | "approved" | "changes_requested" | "ineligible";
-  }>;
-  rowVersion: number;
-  _perm?: Perm;
+  requestedBy: { name: string } | null;
 }
 
 export interface VideoVersionDetailResponse {
@@ -542,6 +572,8 @@ export interface VideoVersionDetailResponse {
   annotations: VideoAnnotationRow[];
   /** `null` when no review is open on this version. */
   openRequest: OpenReviewRequest | null;
+  /** What was decided on this version, oldest first. */
+  decisions: StaffReviewDecisionView[];
 }
 
 export interface ProjectFolderRow {
@@ -579,7 +611,26 @@ export interface ShareLinkRow {
   canDownload: boolean;
   revokedAt: string | null;
   createdAt: string;
+  label: string | null;
+  target: {
+    type: "deliverable" | "folder" | "project";
+    name: string | null;
+    projectId: string | null;
+    projectName: string | null;
+  };
+  status: "active" | "expired" | "revoked";
+  createdBy: string | null;
+  lastOpenedAt: string | null;
+  /** Everyone who has come through it. */
+  guestCount: number;
+  undeliveredCount: number;
   _perm: Perm;
+}
+
+export interface ShareLinkDetail extends ShareLinkRow {
+  guests: { name: string | null; email: string; verified: boolean; lastSeenAt: string | null }[];
+  /** Addresses whose last mail about this link did not arrive. */
+  undelivered: string[];
 }
 
 export interface WorkloadEditorRow {
@@ -684,6 +735,8 @@ export interface ShareViewResponse {
   requiresPasscode: boolean;
   requiresGuestEntry: boolean;
   guest?: { name: string; email: string } | null;
+  /** About the caller's own session; left out until they have given a name. */
+  verification?: { email: string; verified: boolean };
   workspaceName: string;
   scope: ShareLinkScope;
   mode: ShareLinkMode;
@@ -997,6 +1050,8 @@ export const api = {
     apiRequest<WorkspaceCurrentResponse>("/api/v1/workspace/current", {
       workspaceSlug: slug,
     }),
+  /** The client's folders and projects, whole. */
+  getPortalHierarchy: () => apiRequest<PortalHierarchyResponse>("/api/v1/workspace/portal/hierarchy"),
   getPortalContext: (slug?: string | null, page: PageParams = {}, signal?: AbortSignal) =>
     apiRequest<WorkspacePortalResponse>(`/api/v1/workspace/portal${queryString(page)}`, {
       workspaceSlug: slug,
@@ -1474,6 +1529,44 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
+  getReviewQueue: (query: Partial<ReviewQueueQuery>, signal?: AbortSignal) =>
+    apiRequest<ReviewQueueResponse>(`/api/v1/workspace/review-queue${queryString(query)}`, { signal }),
+  listReviewerCandidates: (versionId: string, stage: ReviewStageValue) =>
+    apiRequest<{ candidates: ReviewerCandidate[] }>(
+      `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/reviewer-candidates?stage=${stage}`,
+    ),
+  requestReview: (versionId: string, input: CreateReviewRequestInput, idempotencyKey: string) =>
+    apiRequest<unknown>(`/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/review-requests`, {
+      method: "POST",
+      body: JSON.stringify(input),
+      headers: { "Idempotency-Key": idempotencyKey },
+    }),
+  sendToClient: (versionId: string, input: SendToClientBody, idempotencyKey: string) =>
+    apiRequest<{ shareLink: { id: string; reused: boolean; url: string | null } | null }>(
+      `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/send-to-client`,
+      { method: "POST", body: JSON.stringify(input), headers: { "Idempotency-Key": idempotencyKey } },
+    ),
+  deliverVideo: (assetId: string, expectedRowVersion: number) =>
+    apiRequest<unknown>(`/api/v1/workspace/deliverables/${encodeURIComponent(assetId)}/deliver`, {
+      method: "POST",
+      body: JSON.stringify({ expectedRowVersion }),
+    }),
+  cancelReviewRequest: (requestId: string, input: CancelReviewRequestInput) =>
+    apiRequest<unknown>(`/api/v1/workspace/review-requests/${encodeURIComponent(requestId)}/cancel`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  amendReviewers: (requestId: string, input: AmendReviewersInput) =>
+    apiRequest<unknown>(`/api/v1/workspace/review-requests/${encodeURIComponent(requestId)}/reviewers`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+  decideReviewRequest: (requestId: string, input: DecideReviewRequestInput, idempotencyKey: string) =>
+    apiRequest<unknown>(`/api/v1/workspace/review-requests/${encodeURIComponent(requestId)}/decisions`, {
+      method: "POST",
+      body: JSON.stringify(input),
+      headers: { "Idempotency-Key": idempotencyKey },
+    }),
   setCommentResolved: (commentId: string, resolved: boolean, slug?: string) =>
     apiRequest<{ comment: unknown }>(
       `/api/v1/workspace/comments/${encodeURIComponent(commentId)}/${resolved ? "resolve" : "reopen"}`,
@@ -1507,6 +1600,16 @@ export const api = {
       `/api/v1/workspace/share-links${queryString({ projectId, ...page })}`,
       { workspaceSlug: slug, signal },
     ),
+  getShareLink: (shareLinkId: string) =>
+    apiRequest<{ shareLink: ShareLinkDetail }>(`/api/v1/workspace/share-links/${encodeURIComponent(shareLinkId)}`),
+  /** The address opens the link, and taking it is recorded: ask only when someone wants to copy it. */
+  getShareLinkUrl: (shareLinkId: string) =>
+    apiRequest<{ url: string }>(`/api/v1/workspace/share-links/${encodeURIComponent(shareLinkId)}/url`),
+  updateShareLink: (shareLinkId: string, input: UpdateShareLinkInput) =>
+    apiRequest<{ shareLink: ShareLinkRow }>(`/api/v1/workspace/share-links/${encodeURIComponent(shareLinkId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
   revokeShareLink: (shareLinkId: string, expectedRowVersion: number, slug?: string | null) =>
     apiRequest<{ revoked: boolean; shareLinkId: string }>(
       `/api/v1/workspace/share-links/${encodeURIComponent(shareLinkId)}`,
@@ -1633,15 +1736,27 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
-  getShareView: (token: string) =>
-    apiRequest<ShareViewResponse>(`/api/v1/share/${encodeURIComponent(token)}`),
+  getShareView: (token: string, page: PageParams = {}) =>
+    apiRequest<ShareViewResponse>(`/api/v1/share/${encodeURIComponent(token)}${queryString(page)}`),
+  /** Mails six digits to the address of this session. The answer is the same whoever is asked to review. */
+  sendGuestCode: (token: string) =>
+    apiRequest<{ sent: true }>(`/api/v1/share/${encodeURIComponent(token)}/verification`, { method: "POST" }),
+  confirmGuestCode: (token: string, code: string) =>
+    apiRequest<{ verification: { email: string; verified: boolean } }>(
+      `/api/v1/share/${encodeURIComponent(token)}/verification/confirm`,
+      { method: "POST", body: JSON.stringify({ code }) },
+    ),
+  decideAsGuest: (token: string, requestId: string, input: DecideReviewRequestInput, idempotencyKey: string) =>
+    apiRequest<unknown>(
+      `/api/v1/share/${encodeURIComponent(token)}/review-requests/${encodeURIComponent(requestId)}/decisions`,
+      { method: "POST", body: JSON.stringify(input), headers: { "Idempotency-Key": idempotencyKey } },
+    ),
   createGuestSession: (
     token: string,
     input: {
       name: string;
       email: string;
       passcode?: string;
-      notifyOnReplies?: boolean;
     },
   ) =>
     apiRequest<{ authenticated: boolean; guest: { name: string; email: string } }>(
@@ -1926,30 +2041,16 @@ export const api = {
       `/api/v1/workspace/messages/${encodeURIComponent(messageId)}/pin`,
       { method: "PATCH", body: JSON.stringify({ pinned }), workspaceSlug: slug },
     ),
-  listNotifications: (slug?: string | null) =>
-    apiRequest<{
-      notifications: Array<{
-        id: string;
-        type: string;
-        title: string;
-        body: string;
-        linkUrl: string | null;
-        isRead: boolean;
-        createdAt: string;
-      }>;
-      unreadCount: number;
-    }>("/api/v1/workspace/notifications", { workspaceSlug: slug }),
-  markNotificationRead: (notificationId: string, slug?: string | null) =>
-    apiRequest<{ ok?: boolean }>(
-      `/api/v1/workspace/notifications/${encodeURIComponent(notificationId)}/read`,
-      { method: "POST", body: "{}", workspaceSlug: slug },
-    ),
-  markAllNotificationsRead: (slug?: string | null) =>
-    apiRequest<{ ok?: boolean }>("/api/v1/workspace/notifications/read-all", {
+  getInbox: (query: { tab: InboxTab; cursor?: string }, signal?: AbortSignal) =>
+    apiRequest<InboxResponse>(`/api/v1/workspace/inbox${queryString(query)}`, { signal }),
+  getInboxCount: () => apiRequest<InboxCountResponse>("/api/v1/workspace/inbox/count"),
+  readInboxItem: (id: string, read: boolean) =>
+    apiRequest<{ ok: true }>(`/api/v1/workspace/inbox/${encodeURIComponent(id)}/read`, {
       method: "POST",
-      body: "{}",
-      workspaceSlug: slug,
+      body: JSON.stringify({ read }),
     }),
+  archiveInboxItem: (id: string) =>
+    apiRequest<{ ok: true }>(`/api/v1/workspace/inbox/${encodeURIComponent(id)}/archive`, { method: "POST" }),
   getNotificationPreferences: (slug?: string | null) =>
     apiRequest<{ preferences: NotificationPreferencesRow; _perm: Perm }>(
       "/api/v1/workspace/notification-preferences",

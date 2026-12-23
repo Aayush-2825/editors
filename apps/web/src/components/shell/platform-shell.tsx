@@ -25,11 +25,9 @@ const SECTIONS = [{ id: "workspaces", label: "Workspaces", href: "/admin" }] as 
  */
 export function PlatformShell({
   user,
-  headerActions,
   children,
 }: {
   user: ShellUser | null;
-  headerActions?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const router = useRouter();
@@ -56,7 +54,6 @@ export function PlatformShell({
           Platform admin
         </span>
         <div className="flex-1" />
-        {headerActions}
         {user ? (
           <AvatarMenu
             user={user}
@@ -74,7 +71,7 @@ export function PlatformShell({
                   href={section.href}
                   aria-current="page"
                   className={cn(
-                    "flex min-h-9 items-center rounded-tile px-3 text-body-sm font-semibold",
+                    "flex min-h-9 items-center rounded-tile pointer-coarse:min-h-11 px-3 text-body-sm font-semibold",
                     "bg-selected text-fg-strong",
                   )}
                 >

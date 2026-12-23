@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ReplyIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { ICON_STROKE } from "@/lib/icon-stroke";
 import { ActionButton } from "@/components/ui/action-button";
 import { Button } from "@/components/ui/button";
 import type { ReviewNote } from "./notes";
@@ -37,7 +38,10 @@ export function CommentThread({
       ref={ref}
       data-note={note.id}
       aria-current={selected ? "true" : undefined}
-      className={cn("flex flex-col gap-1.5 rounded-well border border-subtle p-3", selected && "bg-selected")}
+      className={cn(
+        "relative flex flex-col gap-1.5 px-2 py-3",
+        selected && "bg-selected before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-fg-strong",
+      )}
     >
       <div className="flex flex-wrap items-center gap-2 text-caption">
         <span className="font-semibold text-fg-strong">{note.author}</span>
@@ -52,7 +56,7 @@ export function CommentThread({
             type="button"
             aria-label={`Go to ${timecode(note.frame)}`}
             onClick={() => onOpen(note)}
-            className="ml-auto rounded-tile font-mono text-mono text-fg-secondary tabular-nums hover:text-fg-strong"
+            className="ml-auto inline-flex items-center rounded-control font-mono text-mono text-fg-secondary tabular-nums hover:text-fg-strong pointer-coarse:min-h-11"
           >
             {timecode(note.frame)}
           </button>
@@ -73,12 +77,13 @@ export function CommentThread({
       ) : null}
       <div className="flex items-center gap-2">
         {onReply ? (
-          <Button size="sm" variant="ghost" onClick={() => onReply(note)}>
-            <ReplyIcon aria-hidden="true" className="size-3.5" />
+          <Button flat size="sm" variant="ghost" onClick={() => onReply(note)}>
+            <ReplyIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-3.5" />
             Reply
           </Button>
         ) : null}
         <ActionButton
+          flat
           size="sm"
           variant="ghost"
           action="resolve"

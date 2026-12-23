@@ -230,7 +230,7 @@ describe("the stage", () => {
   it("takes its cap from the chrome variables in theme.css", () => {
     const css = readFileSync(resolve(process.cwd(), "src/styles/theme.css"), "utf8");
     const rule = css.slice(css.indexOf("@utility review-stage"));
-    for (const name of ["--topbar-h", "--review-transport-chrome", "--control-h", "--review-action-h", "--review-gutters"]) {
+    for (const name of ["--topbar-h", "--review-header-h", "--review-transport-chrome", "--control-h-flat", "--review-action-h", "--review-gutters"]) {
       expect(css).toContain(`${name}:`);
       expect(rule).toContain(`var(${name})`);
     }
@@ -248,7 +248,10 @@ describe("the stage", () => {
     const list = screen.getByText("Trim this").closest("[data-scroll]")!;
     expect(list.className).toContain("lg:overflow-y-auto");
     expect(panel.contains(list)).toBe(true);
-    expect(list.contains(screen.getByRole("textbox", { name: "Note" }))).toBe(false);
+    const note = screen.getByRole("textbox", { name: "Note" });
+    expect(list.contains(note)).toBe(false);
+    // The composer is last, at the foot of the panel.
+    expect(panel.lastElementChild!.contains(note)).toBe(true);
   });
 });
 
@@ -292,6 +295,18 @@ describe("the review surface", () => {
     mount({ version: { id: "v1", fpsNum: null, fpsDen: null, durationFrames: null, transcodeStatus: "processing" } });
     expect(video()).toBeNull();
     expect(screen.getByText(/Processing/)).toBeDefined();
+  });
+
+  it("keeps a half-written note while the panel is closed, and C opens it", () => {
+    vi.useFakeTimers();
+    mount();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Half a" } });
+    fireEvent.click(screen.getByRole("button", { name: "Close the panel" }));
+    expect(screen.queryByRole("complementary")).toBeNull();
+    key("c");
+    act(() => void vi.runAllTimers());
+    expect(document.activeElement).toBe(screen.getByRole("textbox"));
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("Half a");
   });
 
   it("has no panel in presentation mode", () => {

@@ -3,44 +3,31 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FilmIcon } from "lucide-react";
-import { authClient } from "@/lib/auth-client";
-import { StatusBadge } from "@/components/ui/status-badge";
 import { useToast } from "@/components/ui/toast";
-import { AvatarMenu } from "./top-bar";
-import type { StatusName } from "@/components/ui/status";
-
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { authClient } from "@/lib/auth-client";
+import { OUTSIDE_READ_ONLY } from "@/lib/reason-copy";
+import { OutsideCopy } from "@/lib/use-copy";
+import { AvatarMenu } from "./top-bar";
+
 export interface ClientPortalShellProps {
-  workspaceName: string;
-  /** Workspace state from the API; plain `active` shows nothing. */
+  /** The studio's name; nothing until it is known. */
+  workspaceName?: string;
+  /** Workspace state from the API. Only `read_only` is said, and not why. */
   workspaceStatus?: string | null;
   clientName?: string | null;
   user?: { name: string; email: string } | null;
   children: React.ReactNode;
 }
 
-const WORKSPACE_BADGE: Record<string, { status: StatusName; label: string }> = {
-  past_due: { status: "attention", label: "Payment past due" },
-  read_only: { status: "attention", label: "Read-only" },
-  suspended: { status: "urgent", label: "Suspended" },
-};
-
 /**
- * Client Portal shell (DESIGN_SYSTEM 4.3): studio brand and the client's user
- * chip in the top bar, no rail, content centred at 1120px, comfortable density.
- * It links nowhere into internal navigation.
+ * Client Portal shell (DESIGN_SYSTEM 4.3): the studio's name and the client's account
+ * in the top bar, no rail, content centred at 1120px, comfortable density. It links
+ * nowhere into the studio.
  */
-export function ClientPortalShell({
-  workspaceName,
-  workspaceStatus,
-  clientName,
-  user,
-  children,
-}: ClientPortalShellProps) {
+export function ClientPortalShell({ workspaceName, workspaceStatus, clientName, user, children }: ClientPortalShellProps) {
   const router = useRouter();
   const toast = useToast();
-  const workspaceBadge = workspaceStatus ? WORKSPACE_BADGE[workspaceStatus] : undefined;
 
   const signOut = async () => {
     try {
@@ -54,42 +41,38 @@ export function ClientPortalShell({
   };
 
   return (
-    <TooltipProvider>
-    <div data-density="comfortable" className="flex min-h-dvh flex-col bg-canvas text-fg-primary">
-      <header className="sticky top-0 z-30 flex h-topbar shrink-0 items-center bg-canvas">
-        <div className="mx-auto flex w-full max-w-portal items-center justify-between gap-3 px-gutter">
-          <Link href="/portal" className="flex min-w-0 items-center gap-3" aria-label="Client portal home">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent-bg text-accent-fg">
-              <FilmIcon aria-hidden="true" className="size-4" />
-            </span>
-            <span className="truncate text-h3 text-fg-strong">{workspaceName}</span>
-            {clientName ? (
-              <span className="hidden truncate rounded-full border border-control px-2.5 py-0.5 text-caption text-fg-secondary sm:inline">
-                {clientName}
-              </span>
+    <OutsideCopy>
+      <TooltipProvider>
+        <div data-density="comfortable" className="flex min-h-dvh flex-col bg-canvas text-fg-primary">
+          <header className="sticky top-0 z-30 h-topbar shrink-0 border-b border-subtle bg-canvas">
+            <div className="mx-auto flex h-full w-full max-w-portal items-center justify-between gap-3 px-gutter">
+              <Link
+                href="/portal"
+                aria-label="Client portal home"
+                className="flex min-w-0 items-baseline gap-3 pointer-coarse:min-h-11 pointer-coarse:items-center"
+              >
+                <span className="truncate text-h3 text-fg-strong">{workspaceName}</span>
+                {clientName ? <span className="truncate text-body text-fg-secondary max-sm:hidden">{clientName}</span> : null}
+              </Link>
+              {user ? (
+                <AvatarMenu
+                  user={user}
+                  links={[{ label: "Security and privacy", href: "/settings/security" }]}
+                  onSignOut={() => void signOut()}
+                />
+              ) : null}
+            </div>
+          </header>
+          <main className="mx-auto flex w-full max-w-portal flex-1 flex-col gap-6 px-gutter py-4 text-body-lg">
+            {workspaceStatus === "read_only" ? (
+              <p role="status" className="text-body text-fg-secondary">
+                {OUTSIDE_READ_ONLY}
+              </p>
             ) : null}
-          </Link>
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="hidden rounded-full bg-selected px-2.5 py-0.5 text-caption text-fg-secondary sm:inline">
-              Client Reviewer
-            </span>
-            {workspaceBadge ? (
-              <StatusBadge status={workspaceBadge.status} label={workspaceBadge.label} />
-            ) : null}
-            {user ? (
-              <AvatarMenu
-                user={user}
-                links={[{ label: "Security and privacy", href: "/settings/security" }]}
-                onSignOut={() => void signOut()}
-              />
-            ) : null}
-          </div>
+            {children}
+          </main>
         </div>
-      </header>
-      <main className="mx-auto flex w-full max-w-portal flex-1 flex-col gap-6 px-gutter py-6 text-body-lg">
-        {children}
-      </main>
-    </div>
-    </TooltipProvider>
+      </TooltipProvider>
+    </OutsideCopy>
   );
 }

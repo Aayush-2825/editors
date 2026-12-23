@@ -3,6 +3,7 @@
 import * as React from "react";
 import { cn } from "@/lib/cn";
 import { Button } from "./button";
+import { ErrorState } from "./error-state";
 import { SkeletonRows } from "./skeleton";
 
 export interface DataTableColumn<Row> {
@@ -75,20 +76,8 @@ export function DataTable<Row>({
   };
 
   if (error) {
-    return (
-      <div role="alert" className="rounded-well border border-status-urgent bg-status-urgent-tint p-4 text-body-sm text-status-urgent-fg">
-        {/* eslint-disable-next-line codec/no-raw-error-message -- a prop: the caller passes fixed copy */}
-        <p>{error.message}</p>
-        {error.requestId ? (
-          <p className="mt-1 font-mono text-mono text-fg-secondary">Request {error.requestId}</p>
-        ) : null}
-        {error.onRetry ? (
-          <Button className="mt-3" variant="secondary" size="sm" onClick={error.onRetry}>
-            Retry
-          </Button>
-        ) : null}
-      </div>
-    );
+    // eslint-disable-next-line codec/no-raw-error-message -- a prop: the caller passes fixed copy
+    return <ErrorState flat message={error.message} requestId={error.requestId} onRetry={error.onRetry} />;
   }
 
   if (loading) return <SkeletonRows />;
@@ -96,8 +85,8 @@ export function DataTable<Row>({
 
   return (
     <div className={cn("flex flex-col gap-3", className)} data-density={density}>
-      <div className="max-h-full overflow-auto rounded-well">
-        <table className="w-full border-separate border-spacing-0 text-body">
+      <div className="max-h-full overflow-auto">
+        <table className="w-full border-separate border-spacing-0 text-body-sm text-fg-primary">
           <caption className="sr-only">{caption}</caption>
           <thead>
             <tr>
@@ -106,7 +95,7 @@ export function DataTable<Row>({
                   key={col.id}
                   scope="col"
                   className={cn(
-                    "sticky top-0 z-10 border-b border-subtle bg-surface px-3 py-2 text-left text-caption text-fg-muted",
+                    "sticky top-0 z-10 border-b border-subtle bg-canvas px-2 py-2 text-left text-caption whitespace-nowrap text-fg-secondary",
                     col.numeric && "text-right",
                     col.hideOnMobile && "max-md:hidden",
                   )}
@@ -142,7 +131,7 @@ export function DataTable<Row>({
                 }}
                 onClick={onRowActivate ? () => onRowActivate(row) : undefined}
                 className={cn(
-                  "group -outline-offset-2",
+                  "-outline-offset-2",
                   density === "compact" ? "h-11" : "h-14",
                   onRowActivate && "cursor-pointer hover:bg-raised focus-visible:bg-raised",
                 )}
@@ -151,7 +140,7 @@ export function DataTable<Row>({
                   <td
                     key={col.id}
                     className={cn(
-                      "border-b border-subtle px-3 align-middle",
+                      "border-b border-subtle px-2 align-middle",
                       col.numeric && "text-right tabular-nums",
                       col.hideOnMobile && "max-md:hidden",
                       col.className,
@@ -165,7 +154,7 @@ export function DataTable<Row>({
           </tbody>
         </table>
       </div>
-      {hasMore ? <LoadMore loading={loadingMore} onClick={onLoadMore} /> : null}
+      {hasMore ? <LoadMore flat loading={loadingMore} onClick={onLoadMore} /> : null}
     </div>
   );
 }

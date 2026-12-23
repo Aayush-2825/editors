@@ -1,6 +1,6 @@
 /** A server message is never shown: the words come from the reason-copy map (DESIGN_SYSTEM 7). */
 import * as React from "react";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { NuqsTestingAdapter } from "nuqs/adapters/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiClientError } from "@/lib/api-client";
@@ -38,18 +38,12 @@ vi.mock("@/components/studio/app-studio-frame", () => ({
   AppStudioFrame: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 
-import PublicShareReviewPage from "@/app/share/[token]/page";
-import ReviewQueuePage from "@/app/review/page";
+import SharePage from "@/app/share/[token]/page";
+import { GuestFrame } from "@/components/guest/guest-frame";
 import { EditedSection } from "@/components/production/edited-section";
-import { ShareDialog } from "@/components/review/share-dialog";
 import { renderWithTooltips } from "./render";
 
 const refusal = (status: number, code: string) => new ApiClientError(status, code, RAW);
-const toasted = () => mocks.toastError.mock.calls.map((call) => String(call[0]));
-const shownToast = async (copy: string) => {
-  await waitFor(() => expect(toasted()).toContain(copy));
-  expect(toasted().join(" ")).not.toContain(RAW);
-};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -71,18 +65,21 @@ describe("errorCopy", () => {
 
 describe("screens never show a server message", () => {
   it("share page: load refusal", async () => {
-    mocks.getShareView.mockRejectedValue(refusal(410, "SOMETHING_NEW"));
-    renderWithTooltips(<PublicShareReviewPage />);
-    await screen.findByText("Share link is invalid or expired.");
+    mocks.getShareView.mockRejectedValue(refusal(500, "SOMETHING_NEW"));
+    renderWithTooltips(<GuestFrame token="t"><SharePage /></GuestFrame>);
+    await screen.findByText("The review could not be loaded.");
     expect(document.body.textContent).not.toContain(RAW);
   });
 
   it("share page: guest entry refusal", async () => {
     mocks.getShareView.mockResolvedValue({ requiresPasscode: true, deliverables: [], versions: [], comments: [] });
     mocks.createGuestSession.mockRejectedValue(refusal(403, "INVALID_PASSCODE"));
-    renderWithTooltips(<PublicShareReviewPage />);
-    fireEvent.submit((await screen.findByRole("button", { name: "Open video" })).closest("form")!);
-    await shownToast("That passcode is not right.");
+    renderWithTooltips(<GuestFrame token="t"><SharePage /></GuestFrame>);
+    for (const [label, value] of [["Your name", "Gale"], ["Your email", "g@x.test"], ["Passcode", "wrong"]] as const) {
+      fireEvent.change(await screen.findByLabelText(label), { target: { value } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Open the review" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("That passcode is not right.");
   });
 
   it("project page: group refusal", async () => {
@@ -101,19 +98,5 @@ describe("screens never show a server message", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create group" }));
     expect((await screen.findByRole("alert")).textContent).toBe(GENERIC_ERROR);
     expect(document.body.textContent).not.toContain(RAW);
-  });
-
-  it("review queue: load refusal", async () => {
-    mocks.getCurrentWorkspace.mockRejectedValue(refusal(500, "SOMETHING_NEW"));
-    mocks.listProjects.mockResolvedValue({ projects: [] });
-    renderWithTooltips(<ReviewQueuePage />);
-    await shownToast("Could not load review queue.");
-  });
-
-  it("share dialog: create refusal", async () => {
-    renderWithTooltips(<ShareDialog onCreateShareLink={() => Promise.reject(refusal(500, "SOMETHING_NEW"))} />);
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
-    fireEvent.submit(screen.getByRole("button", { name: "Generate link" }).closest("form")!);
-    await shownToast(GENERIC_ERROR);
   });
 });

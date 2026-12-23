@@ -9,12 +9,21 @@ import { ApiClientError } from "@/lib/api-client";
 export const GENERIC_ERROR = "Something went wrong. Try again.";
 
 const READ_ONLY = "This workspace is read-only until billing is settled.";
+/** For clients and guests: why is the studio's own business. */
+export const OUTSIDE_READ_ONLY = "This workspace is read-only right now. You can still watch.";
 
 const DISABLED_BY_ACTION: Record<string, string> = {
   "archive:state": "This video is already archived.",
   "unarchive:state": "This video is not archived.",
   "resolve:state": "This note was deleted.",
   "comment:state": "Notes can no longer be added here.",
+  "approve:state": "You have already decided on this review.",
+  "request_review_internal:state": "Upload a new version to ask for another review.",
+  "request_review_client:state": "The team has to approve this version first.",
+  "deliver:state": "Only an approved video can be delivered.",
+  "amend_reviewers:state": "This review has closed.",
+  "cancel_request:state": "This review has closed.",
+  "request_changes:state": "You have already decided on this review.",
 };
 
 const DISABLED_BY_REASON: Record<string, string> = {
@@ -53,6 +62,13 @@ const BY_CODE: Record<string, string> = {
   WORKSPACE_SUSPENDED: "This workspace is suspended.",
   SYSTEM_TRANSITION: "This status is set by the review flow.",
   INVALID_TRANSITION: "Not available in its current state.",
+  SHARE_LINK_EXPIRED: "This link has expired. Ask the studio for a new one.",
+  CODE_INVALID: "That code is not right. Check the email and try again.",
+  CODE_EXPIRED: "That code no longer works. Send a new one.",
+  CODE_LOCKED: "That code no longer works. Send a new one.",
+  CODE_RATE_LIMITED: "Too many codes were sent. Try again later.",
+  MAIL_UNAVAILABLE: "The code could not be sent. Try again in a moment.",
+  HLS_NOT_READY: "The preview will be ready shortly.",
   INVALID_PASSCODE: "That passcode is not right.",
   GUEST_LIMIT_REACHED: "Too many new people have opened this link. Try again in an hour.",
   GUEST_SESSION_REQUIRED: "Enter your name and email first.",
@@ -66,7 +82,20 @@ const BY_CODE: Record<string, string> = {
   REVIEWER_NOT_ELIGIBLE: "Those reviewers cannot be assigned to this review.",
   REVIEW_OPEN: REVIEW_OPEN_REASON,
   REVIEW_OPTION_NOT_ALLOWED: "That approval rule is not allowed here.",
+  REQUEST_ALREADY_OPEN: "This version already has an open review.",
+  CLIENT_VISIBILITY_REQUIRED: "Allow the client to see this version to send it for review.",
+  CLIENT_RECIPIENT_REQUIRED: "Choose a client contact or add an email address.",
+  EMPTY_SCOPE: "Nothing here is visible to the client yet. Share a version with the client first.",
+  LINK_URL_UNAVAILABLE: "This link was made before links could be copied again. Create a new one.",
+  SHARE_LINK_NOT_FOUND: "This link is not available.",
+  SHARE_SCOPE_INCOMPLETE: "Choose what to share.",
+  ASSET_NOT_FOUND: "This video is no longer available.",
+  VIDEO_NOT_FOUND: "This video is no longer available.",
   REASON_REQUIRED: "Say why, or leave a note on this version, before requesting changes.",
+  REQUEST_CLOSED: "This review has already closed. Showing the latest.",
+  ALREADY_DECIDED: "You have already decided on this review.",
+  IDEMPOTENCY_KEY_REUSED: GENERIC_ERROR,
+  IDEMPOTENCY_KEY_REQUIRED: GENERIC_ERROR,
   SEAT_DECIDED: "A reviewer who has decided cannot be removed.",
   PROJECT_CHANGED: "The video moved to another project. Try again.",
   PAYEE_NOT_EDITOR: "Earnings can only go to an editor who works on this video.",
@@ -108,5 +137,20 @@ export function errorCopy(error: unknown, fallback: string = GENERIC_ERROR): str
   if (error instanceof CopyError) return error.message;
   if (!(error instanceof ApiClientError)) return fallback;
   if (error.reason === "read_only") return READ_ONLY;
+  if (error.reason === "email_unverified") return "Confirm your email first.";
+  // The same code for a minute's wait and for a day's.
+  if (error.code === "CODE_RATE_LIMITED" && (error.retryAfterSeconds ?? Infinity) <= 60) {
+    return "A code was sent a moment ago. Try again in a minute.";
+  }
   return BY_CODE[error.code] ?? fallback;
+}
+
+/** `disabledCopy` for clients and guests. */
+export const outsideDisabledCopy = (action: string, reason: string): string =>
+  reason === "read_only" ? OUTSIDE_READ_ONLY : disabledCopy(action, reason);
+
+/** `errorCopy` for clients and guests. */
+export function outsideErrorCopy(error: unknown, fallback?: string): string {
+  const isReadOnly = error instanceof ApiClientError && (error.reason === "read_only" || error.code === "WORKSPACE_READ_ONLY");
+  return isReadOnly ? OUTSIDE_READ_ONLY : errorCopy(error, fallback);
 }

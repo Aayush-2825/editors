@@ -213,6 +213,8 @@ describe("someone who works on single tasks", () => {
     expect(screen.queryByRole("tab")).toBeNull();
     expect(screen.queryByRole("button", { name: /New/ })).toBeNull();
     expect(mocks.api.listHierarchyNodes).not.toHaveBeenCalled();
+    // The shell asks once whether there is a tree; the page has no list of its own to ask for.
+    expect(mocks.api.listHierarchyClients).toHaveBeenCalledTimes(1);
   });
 
   it("is told whom to ask when there is nothing", async () => {

@@ -1,6 +1,7 @@
 import type * as React from "react";
 import { PauseIcon, PlayIcon, SkipBackIcon, SkipForwardIcon } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { ICON_STROKE } from "@/lib/icon-stroke";
 
 export interface TransportBarProps {
   playing: boolean;
@@ -16,19 +17,13 @@ export function TransportBar({ playing, timecode, duration, onToggle, onStep, an
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex items-center gap-1.5">
-        <Button variant="ghost" size="icon" aria-label="Previous frame" onClick={() => onStep(-1)}>
-          <SkipBackIcon aria-hidden="true" className="size-4" />
-        </Button>
-        <Button variant="secondary" size="icon" aria-label={playing ? "Pause" : "Play"} onClick={onToggle}>
-          {playing ? (
-            <PauseIcon aria-hidden="true" className="size-4" />
-          ) : (
-            <PlayIcon aria-hidden="true" className="size-4" />
-          )}
-        </Button>
-        <Button variant="ghost" size="icon" aria-label="Next frame" onClick={() => onStep(1)}>
-          <SkipForwardIcon aria-hidden="true" className="size-4" />
-        </Button>
+        <IconButton label="Previous frame" icon={<SkipBackIcon strokeWidth={ICON_STROKE} />} onClick={() => onStep(-1)} />
+        <IconButton
+          label={playing ? "Pause" : "Play"}
+          icon={playing ? <PauseIcon strokeWidth={ICON_STROKE} /> : <PlayIcon strokeWidth={ICON_STROKE} />}
+          onClick={onToggle}
+        />
+        <IconButton label="Next frame" icon={<SkipForwardIcon strokeWidth={ICON_STROKE} />} onClick={() => onStep(1)} />
         <span className="ml-2 font-mono text-mono text-fg-primary tabular-nums">{timecode}</span>
         <span className="font-mono text-mono text-fg-muted tabular-nums">/ {duration}</span>
       </div>

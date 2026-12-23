@@ -5,7 +5,7 @@ const twMerge = extendTailwindMerge({
   extend: {
     classGroups: {
       rounded: [{ rounded: ["control"] }],
-      "font-size": [{ text: ["display", "h1", "h2", "h3", "section", "body-sm", "mono"] }],
+      "font-size": [{ text: ["display", "h1", "h2", "h3", "section", "body-lg", "body", "body-sm", "mono"] }],
     },
   },
 });

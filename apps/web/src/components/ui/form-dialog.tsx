@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { errorCopy } from "@/lib/reason-copy";
+import { useCopy } from "@/lib/use-copy";
 import { Button } from "./button";
 import { Dialog, DialogContent } from "./dialog";
 
@@ -35,6 +35,7 @@ export function FormDialog({
   onClose,
   children,
 }: FormDialogProps) {
+  const { errorCopy } = useCopy();
   const [sending, setSending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 

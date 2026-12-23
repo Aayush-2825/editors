@@ -1,31 +1,29 @@
-import * as React from "react";
-
+import type * as React from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { OutsideCopy } from "@/lib/use-copy";
+
 export interface GuestShellProps {
   workspaceName?: string;
-  /** "Reviewing as <name>" once the guest has identified themselves. */
+  /** "Reviewing as <name>" once the guest has said who they are. */
   reviewerName?: string | null;
   children: React.ReactNode;
 }
 
-/**
- * Guest Share shell: one deliverable, no navigation and no account chrome.
- * Just the studio name, who is reviewing, and the content.
- */
+/** Guest Share shell: no navigation and no account, just the studio's name, who is reviewing, and the content. */
 export function GuestShell({ workspaceName, reviewerName, children }: GuestShellProps) {
   return (
-    <TooltipProvider>
-    <div data-density="comfortable" className="flex min-h-dvh flex-col bg-canvas text-fg-primary">
-      {workspaceName ? (
-        <header className="flex h-topbar shrink-0 items-center justify-between gap-3 px-gutter">
-          <span className="truncate text-h3 text-fg-strong">{workspaceName}</span>
-          {reviewerName ? (
-            <span className="truncate text-body-sm text-fg-secondary">Reviewing as {reviewerName}</span>
-          ) : null}
-        </header>
-      ) : null}
-      <main className="flex min-h-0 flex-1 flex-col px-gutter pb-6">{children}</main>
-    </div>
-    </TooltipProvider>
+    <OutsideCopy>
+      <TooltipProvider>
+        <div data-density="comfortable" className="flex min-h-dvh flex-col bg-canvas text-fg-primary">
+          <header className="h-topbar shrink-0 border-b border-subtle">
+            <div className="mx-auto flex h-full w-full max-w-portal items-center justify-between gap-3 px-gutter">
+              <span className="truncate text-h3 text-fg-strong">{workspaceName}</span>
+              {reviewerName ? <span className="truncate text-body text-fg-secondary">Reviewing as {reviewerName}</span> : null}
+            </div>
+          </header>
+          <main className="mx-auto flex min-h-0 w-full max-w-portal flex-1 flex-col px-gutter py-4 text-body-lg">{children}</main>
+        </div>
+      </TooltipProvider>
+    </OutsideCopy>
   );
 }

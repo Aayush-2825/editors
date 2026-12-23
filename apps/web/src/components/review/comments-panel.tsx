@@ -4,6 +4,7 @@ import * as React from "react";
 import { MessageSquareIcon } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { ICON_STROKE } from "@/lib/icon-stroke";
 import { CommentThread, type CommentThreadProps } from "./comment-thread";
 import type { ReviewNote } from "./notes";
 
@@ -42,17 +43,18 @@ export function CommentsPanel({ notes, staff, selectedId, filter, onFilter, ...t
     .sort((a, b) => (a.frame ?? Infinity) - (b.frame ?? Infinity) || 0);
 
   return (
-    <div className="flex flex-col gap-3 lg:min-h-0 lg:flex-1">
-      <SegmentedControl
-        aria-label="Show"
-        options={staff ? STAFF_FILTERS : EXTERNAL_FILTERS}
-        value={filter}
-        onChange={onFilter}
-      />
-      {/* The padding keeps focus rings from being clipped. */}
-      <div data-scroll className="lg:-m-1 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:p-1">
+    <div className="flex flex-col gap-1">
+      {notes.length ? (
+        <SegmentedControl
+          aria-label="Show"
+          options={staff ? STAFF_FILTERS : EXTERNAL_FILTERS}
+          value={filter}
+          onChange={onFilter}
+          className="self-start"
+        />
+      ) : null}
       {threads.length ? (
-        <ul className="flex flex-col gap-2">
+        <ul aria-label="Comments" className="divide-y divide-subtle">
           {threads.map((note) => (
             <CommentThread
               key={note.id}
@@ -66,11 +68,11 @@ export function CommentsPanel({ notes, staff, selectedId, filter, onFilter, ...t
         </ul>
       ) : (
         <EmptyState
-          icon={<MessageSquareIcon aria-hidden="true" className="size-5" />}
-          message={notes.length ? "Nothing matches this filter." : "Pause on any frame to leave a timestamped note."}
+          flat
+          icon={<MessageSquareIcon strokeWidth={ICON_STROKE} />}
+          message={notes.length ? "Nothing matches this filter." : "No comments yet."}
         />
       )}
-      </div>
     </div>
   );
 }
