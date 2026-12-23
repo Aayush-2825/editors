@@ -600,6 +600,37 @@ describe("revoking a link", () => {
   });
 });
 
+describe("a locked workspace", () => {
+  it("takes no decision from anyone and no comment from a guest, and does not tell them why in words of money", async () => {
+    const s = await verified();
+    const staffRequest = await open(await world(), "pm", { stage: "internal", reviewers: [{ userId: ids.owner }] });
+    await handle.db.update(workspaces).set({ status: "read_only", lockSource: "overdue" }).where(eq(workspaces.id, "a"));
+    try {
+      const refused = [await s.browser.comment(s.link.token, s.versionId), await decide(s.browser, s.link.token, s.requestId)];
+      for (const response of refused) {
+        expect(answer(response)).toEqual([403, "read_only"]);
+        expect(response.body).not.toMatch(/bill|invoice|pay|overdue|grace|money/i);
+      }
+      expect(await decisionsOf(s.requestId)).toEqual([]);
+      const { rowVersion: expectedRowVersion } = await requestRow(staffRequest);
+      const staff = [
+        await as("owner", "POST", `/review-requests/${staffRequest}/decisions`, { decision: "approve" }),
+        await as("pm", "POST", `/review-requests/${staffRequest}/cancel`, { expectedRowVersion }),
+        await as("pm", "PATCH", `/review-requests/${staffRequest}/reviewers`, { add: [{ userId: ids.pm }], expectedRowVersion }),
+      ];
+      expect(staff.map(answer)).toEqual(Array(3).fill([403, "read_only"]));
+      expect(await requestRow(staffRequest)).toMatchObject({ status: "open", rowVersion: expectedRowVersion });
+      expect(await decisionsOf(staffRequest)).toEqual([]);
+      // They may still come in and look.
+      const other = new Browser();
+      expect((await other.enter(s.link.token, { name: "Late", email: "late@client.test" })).statusCode).toBe(200);
+      expect((await other.view(s.link.token)).statusCode).toBe(200);
+    } finally {
+      await handle.db.update(workspaces).set({ status: "active", lockSource: null }).where(eq(workspaces.id, "a"));
+    }
+  });
+});
+
 describe("what the share page says its visitor may do", () => {
   type Page = { canComment: boolean; canDecide: boolean; versions: object[] };
   const rights = async (browser: Browser, token: string) => {

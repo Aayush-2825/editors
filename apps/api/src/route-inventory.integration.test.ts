@@ -3,21 +3,32 @@
  * route has to be stopped by `authorize`: with it forced to deny, the route
  * answers that denial and changes nothing. A new route fails this suite until
  * it is listed, and a listed tenant route fails until it asks `authorize`.
+ *
+ * It also says what each route that changes something does in a locked workspace
+ * (§5.7): refused, unless `OPEN_WHEN_LOCKED` names it and why.
  */
 import { createAuth } from "@repo/auth";
-import type { InjectOptions } from "fastify";
+import type { FastifyRequest, InjectOptions } from "fastify";
+import { randomUUID } from "node:crypto";
+import { eq, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACCESS_A, asOwnerA, CONTAINER_A, FILE_A, RAW_FOLDER_A, handle, routes, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { requireRequestAuthz } from "./middleware/authz.js";
 
-const gate = vi.hoisted(() => ({ deny: false, calls: 0 }));
+const gate = vi.hoisted(() => ({ deny: false, locked: false, calls: 0 }));
 
 vi.mock("@repo/authz", async (importOriginal) => {
   const real = await importOriginal<typeof import("@repo/authz")>();
   const authorize: typeof real.authorize = (...args) => {
     gate.calls++;
-    return gate.deny ? { allow: false, status: 403, reason: "role" } : real.authorize(...args);
+    if (gate.deny) return { allow: false, status: 403, reason: "role" };
+    const decision = real.authorize(...args);
+    // In a locked workspace: as if the caller's role and the row's state were in order, so that
+    // what answers is the lock. `read_only` comes last in `authorize`, behind both.
+    if (!gate.locked || decision.allow || decision.reason === "read_only") return decision;
+    if (decision.reason === "not_found") return decision;
+    return real.READ_ONLY_ALLOWED.has(args[2]) ? { allow: true } : { allow: false, status: 403, reason: "read_only" };
   };
   return { ...real, authorize };
 });
@@ -410,6 +421,60 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`DELETE ${WORKSPACE}/library/:resourceId`]: { url: "/library/resource-a" },
 };
 
+const isWrite = (route: string) => !route.startsWith("GET ");
+
+/**
+ * The routes that change something and still work in a workspace locked over a
+ * bill (§5.7), each with its reason. A tenant route that is not here must be
+ * refused; one of the other three lists must be here or in `OUTSIDE`.
+ */
+const OPEN_WHEN_LOCKED: Record<string, string> = {
+  [`DELETE ${WORKSPACE}/share-links/:shareLinkId`]: "takes access away",
+  [`DELETE ${WORKSPACE}/members/:memberId`]: "takes access away",
+  [`POST ${WORKSPACE}/uploads/:id/sign`]: "one that had started may finish (B7 Q5)",
+  [`POST ${WORKSPACE}/uploads/:id/started`]: "one that had started may finish (B7 Q5)",
+  [`POST ${WORKSPACE}/uploads/:id/complete`]: "one that had started may finish (B7 Q5)",
+  [`POST ${WORKSPACE}/uploads/:id/abort`]: "gives its space back",
+  [`POST ${WORKSPACE}/billing/invoices`]: "the owner pays",
+  [`POST ${WORKSPACE}/billing/storage`]: "the owner pays",
+  [`POST ${WORKSPACE}/inbox/:notificationId/read`]: "the reader's own notices",
+  [`POST ${WORKSPACE}/inbox/:notificationId/archive`]: "the reader's own notices",
+  [`POST ${WORKSPACE}/notifications/:notificationId/read`]: "the reader's own notices",
+  [`POST ${WORKSPACE}/notifications/read-all`]: "the reader's own notices",
+  [`PATCH ${WORKSPACE}/notification-preferences`]: "the reader's own notices",
+  [`POST ${WORKSPACE}/channels/:channelId/read`]: "the reader's own mark",
+  [`POST ${WORKSPACE}/guides/:guideId/read`]: "the reader's own mark",
+  // Guests.
+  [`POST ${SHARE}/guest`]: "a link behind a passcode cannot be looked at without it",
+  [`POST ${SHARE}/verification`]: "signs in, like a session",
+  [`POST ${SHARE}/verification/confirm`]: "signs in, like a session",
+  "POST /api/v1/notifications/unsubscribe/:token": "the reader's own notices",
+  "POST /api/v1/webhooks/billing/:provider": "a payment lifts the lock",
+};
+
+/** Not in the four lists of a workspace's own work: accounts, sign-in, and the console, which locks and unlocks. */
+const OUTSIDE = [
+  ...each("/api/auth", "POST", "PUT", "PATCH", "DELETE"),
+  ...each("/api/auth/*", "POST", "PUT", "PATCH", "DELETE"),
+  "POST /api/v1/public/access-requests",
+  "DELETE /api/v1/me",
+  "POST /api/v1/me/export",
+  "POST /api/v1/me/consents",
+  "POST /api/v1/me/consent",
+  "POST /api/v1/auth/handoff",
+  ...PLATFORM_ROUTES.filter(isWrite),
+];
+
+/** Refused too, each shown by its own test: these need more than this fixture holds. */
+const REFUSED_ELSEWHERE = [
+  `POST ${WORKSPACE}/review-requests/:requestId/decisions`, // guest-decisions.integration.test.ts
+  `POST ${WORKSPACE}/review-requests/:requestId/cancel`, // guest-decisions.integration.test.ts
+  `PATCH ${WORKSPACE}/review-requests/:requestId/reviewers`, // guest-decisions.integration.test.ts
+  `POST ${SHARE}/versions/:versionId/comments`, // guest-decisions.integration.test.ts
+  `POST ${SHARE}/review-requests/:requestId/decisions`, // guest-decisions.integration.test.ts
+  "POST /api/v1/invitations/:invitationId/accept", // invitations.integration.test.ts
+];
+
 /** Throwaway routes that show the check itself works. */
 const PROBE = `${WORKSPACE}/probe`;
 
@@ -426,7 +491,7 @@ const domainConfig: DomainConfig = {
 beforeAll(async () => {
   await startHarnessWith((app) => {
     app.post(`${PROBE}/unchecked`, async () => ({ done: true }));
-    app.post(`${PROBE}/checked`, async (request) => {
+    const asks = (action: "manage_team" | "view_studio") => async (request: FastifyRequest) => {
       const auth = createAuth({
         db: handle.db,
         secret: "tenant-isolation-test-secret-0123456789",
@@ -437,14 +502,17 @@ beforeAll(async () => {
         sendEmail: async () => undefined,
       });
       const authz = await requireRequestAuthz({ db: handle.db, auth, domainConfig }, request);
-      await authz.authorize({ kind: "workspace", id: authz.repo.workspaceId }, "manage_team");
+      await authz.authorize({ kind: "workspace", id: authz.repo.workspaceId }, action);
       return { done: true };
-    });
+    };
+    app.post(`${PROBE}/checked`, asks("manage_team"));
+    app.post(`${PROBE}/viewer`, asks("view_studio"));
   });
 }, 60_000);
 afterAll(stopHarness);
 beforeEach(() => {
   gate.deny = false;
+  gate.locked = false;
   gate.calls = 0;
 });
 
@@ -468,6 +536,19 @@ const registered = () =>
     .filter((route) => !["HEAD", "OPTIONS"].includes(route.method) && !route.url.startsWith(PROBE))
     .map((route) => `${route.method} ${route.url}`);
 
+/** What a write does in workspace A while it is locked: its status, its reason if refused, and whether anything changed. */
+async function whileLocked(method: string, url: string, payload?: object) {
+  gate.locked = true;
+  const before = JSON.stringify(await snapshot("a"));
+  const response = await asOwnerA(method as InjectOptions["method"], url, payload, { "idempotency-key": randomUUID() });
+  const body = (response.body ? response.json() : {}) as { reason?: string };
+  return {
+    status: response.statusCode,
+    ...(response.statusCode === 403 ? { reason: body.reason } : {}),
+    changed: JSON.stringify(await snapshot("a")) !== before,
+  };
+}
+
 describe("route inventory", () => {
   it("lists every route exactly once, and nothing that is gone", () => {
     const listed = [...PUBLIC, ...SELF, ...PLATFORM_ROUTES, ...Object.keys(TENANT)];
@@ -486,5 +567,62 @@ describe("route inventory", () => {
   it("catches a route that never asks authorize", async () => {
     expect(await unguarded("POST", "/probe/checked", {})).toEqual([]);
     expect(await unguarded("POST", "/probe/unchecked", {})).toContain("authorize was not called");
+  });
+});
+
+describe("in a locked workspace", () => {
+  const setStatus = (status: "active" | "read_only") =>
+    handle.db.update(workspaces).set({ status, lockSource: status === "active" ? null : "overdue" }).where(eq(workspaces.id, "a"));
+  beforeAll(() => setStatus("read_only"));
+  afterAll(() => setStatus("active"));
+
+  const writes = Object.entries(TENANT).filter(([route]) => isWrite(route));
+  const refused = writes.filter(([route]) => !OPEN_WHEN_LOCKED[route] && !REFUSED_ELSEWHERE.includes(route));
+
+  it("every route that changes something is in one class, and no class names one that is gone", () => {
+    const listed = [...refused.map(([route]) => route), ...REFUSED_ELSEWHERE, ...Object.keys(OPEN_WHEN_LOCKED), ...OUTSIDE];
+    const found = registered().filter(isWrite);
+    expect({
+      unclassified: found.filter((route) => !listed.includes(route)).sort(),
+      stale: listed.filter((route) => !found.includes(route)).sort(),
+      twice: listed.filter((route, index) => listed.indexOf(route) !== index),
+    }).toEqual({ unclassified: [], stale: [], twice: [] });
+  });
+
+  it.each(refused)("%s is refused and changes nothing", async (route, request) => {
+    expect(await whileLocked(route.split(" ")[0]!, request.url, request.payload)).toEqual({ status: 403, reason: "read_only", changed: false });
+  });
+
+  it("the others are not stopped by the lock", async () => {
+    const answers: Record<string, number> = {};
+    for (const [route, request] of writes.filter(([name]) => OPEN_WHEN_LOCKED[name])) {
+      answers[route.replace(WORKSPACE, "")] = (await whileLocked(route.split(" ")[0]!, request.url, request.payload)).status;
+    }
+    // 409: a last owner, no provider key. 503 and 500: this fixture's storage was asked, or has none.
+    expect(answers).toMatchInlineSnapshot(`
+      {
+        "DELETE /members/:memberId": 409,
+        "DELETE /share-links/:shareLinkId": 200,
+        "PATCH /notification-preferences": 200,
+        "POST /billing/invoices": 409,
+        "POST /billing/storage": 409,
+        "POST /channels/:channelId/read": 200,
+        "POST /guides/:guideId/read": 200,
+        "POST /inbox/:notificationId/archive": 200,
+        "POST /inbox/:notificationId/read": 200,
+        "POST /notifications/:notificationId/read": 200,
+        "POST /notifications/read-all": 200,
+        "POST /uploads/:id/abort": 200,
+        "POST /uploads/:id/complete": 503,
+        "POST /uploads/:id/sign": 500,
+        "POST /uploads/:id/started": 503,
+      }
+    `);
+  });
+
+  it("catches a write that forgot to ask, or asked for something one may still do", async () => {
+    expect(await whileLocked("POST", "/probe/unchecked", {})).toMatchObject({ status: 200 });
+    expect(await whileLocked("POST", "/probe/viewer", {})).toMatchObject({ status: 200 });
+    expect(await whileLocked("POST", "/probe/checked", {})).toMatchObject({ status: 403, reason: "read_only" });
   });
 });
