@@ -31,15 +31,18 @@ export function RawFileIcon({ name }: { name: string }) {
 
 export const isPreviewComing = ({ media }: RawFileRow) => media.status === "pending" || media.status === "processing";
 
-/** Its poster or, without one, why there is none: it is being made, it failed, or it is a type that has none. */
+/** "HEIC", for a name that is cut short or that says nothing. */
+export const typeOf = (name: string) => fileExtension(name).slice(0, 5).toUpperCase();
+
+/** Its poster or, without one, a drawing of what it is and whether a poster is coming. */
 export function RawFilePicture({ file }: { file: RawFileRow }) {
   const { name, media } = file;
   const timecodeMs = media.durationMs ?? undefined;
   if (media.posterUrl) return <ThumbnailFrame flat src={media.posterUrl} timecodeMs={timecodeMs} />;
-  const type = fileExtension(name).slice(0, 5).toUpperCase();
-  const label = isPreviewComing(file) ? "Making a preview" : mayHavePreview(name) ? "No preview" : type;
+  const label = isPreviewComing(file) ? "Making a preview" : mayHavePreview(name) ? "No preview" : undefined;
   const { shape } = look(name);
+  const type = typeOf(name);
   // A page has its type written on it.
   const isPage = shape === "text" || shape === "file";
-  return <MediaGlyph shape={shape} badge={isPage ? type : undefined} label={isPage && label === type ? undefined : label} timecodeMs={timecodeMs} />;
+  return <MediaGlyph shape={shape} badge={isPage ? type : undefined} label={label} timecodeMs={timecodeMs} />;
 }

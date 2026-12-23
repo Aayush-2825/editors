@@ -122,7 +122,7 @@ describe("what is shown", () => {
     view();
     const grid = await screen.findByRole("grid", { name: "Raw files" });
     expect(grid.querySelector("img")!.getAttribute("src")).toBe("http://s/poster.jpg");
-    for (const label of ["1 folder, 20 files", "HEIC", "Making a preview", "No preview", "ARW", "PDF"]) {
+    for (const label of ["1 folder, 20 files", /^HEIC, /, "Making a preview", "No preview", /^ARW, /, /^PDF, /]) {
       expect(within(grid).getByText(label)).toBeTruthy();
     }
   });

@@ -30,6 +30,9 @@ const mocks = vi.hoisted(() => ({
     listRaw: vi.fn(),
     listShareLinks: vi.fn(),
     listMembers: vi.fn(),
+    listTasks: vi.fn(),
+    listWorkflowStatuses: vi.fn(),
+    updateTask: vi.fn(),
     updateVideoAsset: vi.fn(),
     archiveVideoAsset: vi.fn(),
     unarchiveVideoAsset: vi.fn(),
@@ -100,6 +103,22 @@ const video = (id: string, name: string, extra = {}) => ({
   ...extra,
 });
 const planned = video("d2", "Teaser", { versionId: null, versionNumber: null, durationMs: null, status: { source: "task", key: "backlog", label: "Backlog" } });
+const STATUSES = [
+  ["s1", "Backlog", "backlog"],
+  ["s2", "In progress", "in_progress"],
+  ["s3", "With the client", "in_review"],
+  ["s4", "Approved", "approved"],
+  ["s5", "Delivered", "delivered"],
+  ["s6", "Archived", "archived"],
+].map(([id, label, systemCategory]) => ({ id, label, systemCategory }));
+const task = (id: string, status: number, extra = {}) => ({
+  id,
+  rowVersion: 4,
+  statusId: STATUSES[status]!.id,
+  systemCategory: STATUSES[status]!.systemCategory,
+  _perm: { actions: ["view", "update"] },
+  ...extra,
+});
 const studio = (actions: string[]) => ({
   workspace: { id: "w", name: "Starship", status: "active" },
   actor: { name: "A", email: "a@x.test", role: "x" },
@@ -131,6 +150,8 @@ beforeEach(() => {
   });
   api.listProjectFolders.mockResolvedValue({ folders: [{ id: "g1", name: "Reels" }] });
   api.listProjectMembers.mockResolvedValue({ members: [], nextCursor: null });
+  api.listTasks.mockResolvedValue({ tasks: [], nextCursor: null });
+  api.listWorkflowStatuses.mockResolvedValue({ statuses: STATUSES });
   api.listRaw.mockResolvedValue({ path: [], folders: [], files: [], nextCursor: null });
   api.listShareLinks.mockResolvedValue({ shareLinks: [], nextCursor: null, _perm: { actions: [] } });
   api.listMembers.mockResolvedValue({
@@ -234,6 +255,65 @@ describe("the header", () => {
   });
 });
 
+describe("the status, editor and client of a video", () => {
+  const pick = (name = "Teaser") => screen.findByRole<HTMLSelectElement>("combobox", { name: `Status of ${name}` });
+
+  it("stand under one another", async () => {
+    mocks.api.listTasks.mockResolvedValue({ tasks: [task("t-d2", 0)], nextCursor: null });
+    view();
+    const pieces = (await pick()).closest("[data-media-meta]")!.children;
+    expect([...pieces].slice(1).map((piece) => piece.textContent)).toEqual(["Editor: PPriya", "Client: Acme"]);
+    expect(pieces).toHaveLength(3);
+  });
+
+  it("changes the status on the tile, at once and with the version of the task", async () => {
+    mocks.api.listTasks.mockResolvedValue({ tasks: [task("t-d2", 0)], nextCursor: null });
+    let agree: (value: unknown) => void = () => {};
+    mocks.api.updateTask.mockReturnValue(new Promise((resolve) => (agree = resolve)));
+    view();
+    fireEvent.change(await pick(), { target: { value: "s2" } });
+    expect((await pick()).value).toBe("s2");
+    expect(mocks.api.updateTask).toHaveBeenCalledWith("t-d2", { statusId: "s2", expectedRowVersion: 4 });
+    mocks.api.listTasks.mockResolvedValue({ tasks: [task("t-d2", 1, { rowVersion: 5 })], nextCursor: null });
+    mocks.api.listEdited.mockClear();
+    agree({});
+    await waitFor(() => expect(mocks.api.listEdited).toHaveBeenCalled());
+    expect((await pick()).value).toBe("s2");
+  });
+
+  it("puts it back and says why when the server refuses", async () => {
+    mocks.api.listTasks.mockResolvedValue({ tasks: [task("t-d2", 0)], nextCursor: null });
+    mocks.api.updateTask.mockRejectedValue(new ApiClientError(409, "STALE_RESOURCE", "Changed."));
+    view();
+    fireEvent.change(await pick(), { target: { value: "s2" } });
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ tone: "urgent", message: expect.stringContaining("Someone else") })));
+    await waitFor(async () => expect((await pick()).value).toBe("s1"));
+  });
+
+  it.each([
+    ["Backlog", 0, ["Backlog", "In progress"]],
+    ["In progress", 1, ["In progress"]],
+    ["Approved", 3, ["Approved", "Delivered"]],
+  ] as const)("offers from %s only what a person may do, and says why not for the rest", async (_name, status, open) => {
+    const perm = { actions: ["view", "update", ...(status === 3 ? ["deliver"] : [])] };
+    mocks.api.listTasks.mockResolvedValue({ tasks: [task("t-d2", status, { _perm: perm })], nextCursor: null });
+    view();
+    const options = [...(await pick()).options];
+    expect(options.filter((option) => !option.disabled).map((option) => option.textContent)).toEqual(open);
+    for (const option of options.filter((each) => each.disabled)) expect(option.textContent).toMatch(/ \(.+\)$/);
+    expect(options.map((option) => option.value)).not.toContain("s6");
+  });
+
+  it("is a word, not a control, for someone who may not change the task or when there is none", async () => {
+    mocks.api.listTasks.mockResolvedValue({ tasks: [task("t-d2", 0, { _perm: { actions: ["view"] } })], nextCursor: null });
+    mocks.api.listEdited.mockResolvedValue({ items: [video("d1", "Hero", { taskId: null, editor: null }), planned], nextCursor: null });
+    view();
+    expect(await screen.findByText("No editor")).toBeTruthy();
+    await waitFor(() => expect(mocks.api.listTasks).toHaveBeenCalled());
+    expect(screen.queryByRole("combobox", { name: /^Status of/ })).toBeNull();
+  });
+});
+
 describe("someone here only through a task", () => {
   beforeEach(() => {
     mocks.api.getCurrentWorkspace.mockResolvedValue(studio(["view_studio"]));
@@ -310,10 +390,10 @@ describe("Edited", () => {
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 
-  it("does not say the client again, which the header does", async () => {
+  it("names the client on every video", async () => {
     view();
     const grid = await screen.findByRole("list", { name: "Edited videos" });
-    expect(within(grid).queryByText("Acme")).toBeNull();
+    expect(within(grid).getAllByText("Acme")).toHaveLength(2);
   });
 
   it("asks the server for a filter, keeps it in the address and has none for archived ones", async () => {

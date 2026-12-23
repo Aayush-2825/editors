@@ -91,10 +91,9 @@ export type MediaItemProps = {
   /** `MenuItem`s. They open from one icon button at the right of the title. */
   menu?: React.ReactNode;
   /**
-   * Up to three pieces under the text, each its own control or label: for a video its
-   * status (`InlineSelect` or `StatusLabel`), its editor (`InlineSelect person` or
-   * `InlineLabel person`) and, where the page does not say it, its client
-   * (`InlineLabel`); for raw footage its owners. Never one string with dots.
+   * Up to three pieces under the text, one under the other, each its own control or
+   * label: for a video its status (`InlineSelect` or `StatusLabel`), its editor
+   * (`InlineLabel person`) and its client (`InlineLabel`); for raw footage its owners.
    */
   meta?: readonly React.ReactNode[];
   /** From `useDragMove`. */
@@ -198,18 +197,15 @@ export function MediaItem({
           role={cell}
           data-media-meta=""
           className={cn(
-            "pointer-events-none col-span-2 col-start-1 row-start-3 flex min-w-0 flex-wrap items-center gap-x-3 pt-1",
+            "pointer-events-none col-span-2 col-start-1 row-start-3 flex min-w-0 flex-col items-start pt-1",
             "[&_button]:pointer-events-auto [&_select]:pointer-events-auto [&_[tabindex]]:pointer-events-auto",
           )}
         >
           {meta.map((piece, index) => (
-            // The first control's own padding is taken back, so that its text starts where the title does.
+            // A control's own padding is taken back, so that its text starts where the title does.
             <div
               key={index}
-              className={cn(
-                "flex min-h-control-flat max-w-full min-w-0 items-center",
-                index === 0 && "has-[button]:-ml-1 has-[select]:-ml-1",
-              )}
+              className="flex min-h-7 max-w-full min-w-0 items-center has-[button]:-ml-1 has-[select]:-ml-1"
             >
               {piece}
             </div>

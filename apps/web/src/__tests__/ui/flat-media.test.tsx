@@ -101,7 +101,7 @@ describe("MediaGrid and MediaItem", () => {
     expect(screen.getByRole("link", { name: /^Teaser/ }).textContent).not.toContain("In review");
   });
 
-  it("starts the first piece where the title does, and keeps the whole gap between the others", () => {
+  it("puts the pieces under one another, each starting where the title does", () => {
     const pick = (label: string) => (
       <InlineSelect label={label} value="a" onChange={vi.fn()} options={[{ value: "a", label: "A" }]} />
     );
@@ -110,9 +110,9 @@ describe("MediaGrid and MediaItem", () => {
         <MediaItem picture={null} title="Teaser" href="/a" meta={[pick("Status"), pick("Editor")]} />
       </MediaGrid>,
     );
-    const [first, second] = [...document.querySelector("[data-media-meta]")!.children];
-    expect(first!.className).toContain("-ml-1");
-    expect(second!.className).not.toContain("-ml-1");
+    const meta = document.querySelector("[data-media-meta]")!;
+    expect(classes(meta)).toEqual(expect.arrayContaining(["flex-col", "items-start"]));
+    for (const piece of meta.children) expect(classes(piece)).toContain("has-[select]:-ml-1");
   });
 
   it("steps the lines under the title down in size and colour", () => {

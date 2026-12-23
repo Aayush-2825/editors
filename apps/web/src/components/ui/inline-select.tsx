@@ -14,6 +14,8 @@ export interface InlineSelectOption<T extends string> {
   label: string;
   /** Its icon stands before the word, in its colour. */
   status?: StatusName;
+  /** Why it cannot be chosen now. It stays in the list, grey, with this after its name. */
+  blocked?: string;
 }
 
 export interface InlineSelectProps<T extends string> {
@@ -102,8 +104,8 @@ export function InlineSelect<T extends string>({
           </option>
         )}
         {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
+          <option key={option.value} value={option.value} disabled={option.blocked !== undefined}>
+            {option.blocked === undefined ? option.label : `${option.label} (${option.blocked})`}
           </option>
         ))}
       </select>

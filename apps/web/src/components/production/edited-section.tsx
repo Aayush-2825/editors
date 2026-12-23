@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { ClapperboardIcon } from "lucide-react";
+import { BriefcaseIcon, ClapperboardIcon, UserIcon } from "lucide-react";
 import { MAX_PAGE_SIZE } from "@repo/shared";
 import { NameDialog } from "@/components/hierarchy/name-dialog";
 import { useUploadQueue } from "@/components/uploads/uploads-provider";
@@ -40,7 +40,7 @@ import { saveFiles } from "@/lib/save-files";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { useFileDrop } from "@/lib/use-file-drop";
 import type { ProjectPanel } from "./project-page";
-import { useEditedUrl, useVideoChange, useVideoGroups, VIDEO_STATUS, VIDEO_STATUSES } from "./use-edited";
+import { useEditedUrl, useVideoChange, useVideoGroups, useVideoStatus, VIDEO_STATUS, VIDEO_STATUSES } from "./use-edited";
 import { VersionsDialog } from "./versions-dialog";
 
 type Video = EditedVideo & { id: string };
@@ -76,6 +76,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
       api.listEdited(projectId, { ...filter, cursor, limit: MAX_PAGE_SIZE / 2 }, signal),
     itemsOf: videosOf,
   });
+  const statuses = useVideoStatus(projectId, list.items.some(({ taskId }) => taskId !== null));
   const close = () => setOpen(null);
 
   const uploads = useUploadQueue();
@@ -173,11 +174,33 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
     ) : (
       <ThumbnailFrame flat src={video.posterUrl} timecodeMs={video.durationMs ?? undefined} version={video.versionNumber ?? undefined} />
     );
-  const statusOf = (video: Video) => (
-    <StatusLabel key="status" status={VIDEO_STATUS[video.status.key].status} label={video.status.label} />
-  );
+  const statusOf = (video: Video) => {
+    const task = statuses.taskOf(video);
+    const options = task ? statuses.optionsFor(task) : [];
+    if (!task || !offers(task._perm, "update") || options.length === 0) {
+      return <StatusLabel key="status" status={VIDEO_STATUS[video.status.key].status} label={video.status.label} />;
+    }
+    return (
+      <InlineSelect
+        key="status"
+        label={`Status of ${video.name}`}
+        value={statuses.valueOf(task)}
+        options={options}
+        onChange={(statusId) => void statuses.change(task, statusId)}
+        disabledReason={locked(task._perm, "update") ? disabledCopy("update", "read_only") : undefined}
+      />
+    );
+  };
   const editorOf = (video: Video) =>
-    video.editor ? <InlineLabel key="editor" label="Editor" text={video.editor.name} person /> : null;
+    video.editor ? (
+      <InlineLabel key="editor" label="Editor" text={video.editor.name} person />
+    ) : (
+      <InlineLabel key="editor" label="Editor" text="No editor" icon={<UserIcon strokeWidth={ICON_STROKE} />} />
+    );
+  const clientOf = (video: Video) =>
+    video.client ? (
+      <InlineLabel key="client" label="Client" text={video.client.name} icon={<BriefcaseIcon strokeWidth={ICON_STROKE} />} />
+    ) : null;
   const dueOf = (video: Video) => dueText(video.dueAt);
 
   const isFiltered = Object.keys(filter).length > 0;
@@ -253,7 +276,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
               lines={[video.description, dueOf(video)].filter(Boolean)}
               picture={pictureOf(video)}
               menu={menuOf(video)}
-              meta={[statusOf(video), editorOf(video)].filter(Boolean)}
+              meta={[statusOf(video), editorOf(video), clientOf(video)].filter(Boolean)}
             />
           ))}
         </MediaGrid>

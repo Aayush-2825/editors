@@ -40,7 +40,7 @@ import { useCursorList } from "@/lib/use-cursor-list";
 import { useDragMove } from "@/lib/use-drag-move";
 import { useFileDrop } from "@/lib/use-file-drop";
 import { OwnersDialog, RawFileDialog, RawMoveDialog } from "./raw-dialogs";
-import { isPreviewComing, kindOfFile, RawFileIcon, RawFilePicture } from "./raw-file-look";
+import { isPreviewComing, kindOfFile, RawFileIcon, RawFilePicture, typeOf } from "./raw-file-look";
 import { assignEntries, entriesOf, moveEntries, nameOf, useRawChange, useRawPlace, type RawEntry } from "./use-raw";
 
 type Open =
@@ -195,6 +195,8 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
     return {
       onOpen: () => (kind === "folder" ? go(row.id) : setOpen({ action: "show", file: row })),
       inside: kind === "folder" ? insideOf(row.counts) : fileSize(row.sizeBytes),
+      /** The same for a tile, where the name is cut short sooner. */
+      detail: kind === "folder" ? insideOf(row.counts) : [typeOf(row.name), fileSize(row.sizeBytes)].filter(Boolean).join(", "),
       owners:
         row.owners.length + row.othersCount > 0 ? (
           <OwnerStack
@@ -323,7 +325,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
       ) : mode === "grid" ? (
         <MediaGrid aria-label="Raw files" selectable={canSelect} selecting={selected.length > 0}>
           {entries.map((entry) => {
-            const { onOpen, inside, owners, menu, dragProps, picking } = viewOf(entry);
+            const { onOpen, detail, owners, menu, dragProps, picking } = viewOf(entry);
             return (
               <MediaItem
                 key={entry.key}
@@ -336,7 +338,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
                     <RawFilePicture file={entry.row} />
                   )
                 }
-                lines={[inside]}
+                lines={[detail]}
                 menu={menu}
                 meta={owners ? [owners] : []}
                 dragProps={dragProps}
