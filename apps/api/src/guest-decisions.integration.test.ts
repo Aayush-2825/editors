@@ -678,7 +678,7 @@ describe("what the share page says its visitor may do", () => {
     try {
       const page = await new Browser().view(link.token);
       expect(page.json()).toMatchObject(no);
-      expect(page.body).not.toMatch(/read.?only|billing|invoice|overdue|locked/i);
+      expect(page.body).not.toMatch(/billing|invoice|overdue|locked/i);
     } finally {
       await handle.db.update(workspaces).set({ status: "active" }).where(eq(workspaces.id, "a"));
     }
@@ -703,6 +703,37 @@ describe("what the share page says its visitor may do", () => {
     expect(answers).toEqual(Array(3).fill({ canComment: true, canDecide: true }));
   });
 
+  it("gives a view-only link two noes, and nothing of a seat, someone invited or another guest", async () => {
+    const w = await requested([{ guestEmail: GINA.email }, { guestEmail: "second@client.test" }]);
+    const { token } = await linkTo(w, { canComment: false, canApprove: false });
+    await new Browser().enter(token, { name: "Olga Other", email: "olga@client.test" });
+    const browser = new Browser();
+    for (const named of [false, true]) {
+      if (named) await browser.enter(token, { name: "Sam", email: "stranger@client.test" });
+      const page = await browser.view(token);
+      expect(page.json()).toMatchObject({ canComment: false, canDecide: false, workspaceStatus: "active" });
+      expect(page.body).not.toMatch(/seat|reviewer|invit|guestEmail|gina|second@|olga/i);
+    }
+  });
+
+  it("says whether the workspace takes changes, and never that a bill is late", async () => {
+    const { token } = await linkTo(await requested());
+    const locked = await linkTo(await requested(), { passcodeHash: "x", passcodeAlgo: "argon2id" });
+    const setStatus = (status: "active" | "past_due" | "read_only") => handle.db.update(workspaces).set({ status }).where(eq(workspaces.id, "a"));
+    try {
+      for (const [status, shown] of [["active", "active"], ["past_due", "active"], ["read_only", "read_only"]] as const) {
+        await setStatus(status);
+        for (const link of [token, locked.token]) {
+          const page = await new Browser().view(link);
+          expect([status, (page.json() as { workspaceStatus?: string }).workspaceStatus]).toEqual([status, shown]);
+          expect(page.body).not.toMatch(/past.?due|billing|invoice|overdue/i);
+        }
+      }
+    } finally {
+      await setStatus("active");
+    }
+  });
+
   it("changes nothing else of a view-only link's answer", async () => {
     const w = await requested();
     const { token } = await linkTo(w, { canComment: false, canApprove: false });
@@ -712,10 +743,10 @@ describe("what the share page says its visitor may do", () => {
         .replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, (id) => names.get(id) ?? names.set(id, `id-${names.size}`).get(id)!)
         .replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "TIME");
     const browser = new Browser();
-    const shown = async () => steady((await browser.view(token)).body.replace(',"canComment":false,"canDecide":false', ""));
+    const shown = async () => steady((await browser.view(token)).body.replace(',"canComment":false,"canDecide":false,"workspaceStatus":"active"}', "}"));
     const unnamed = await shown();
     await browser.enter(token, GINA);
-    // Recorded before the two fields were added.
+    // Recorded before the three fields were added.
     expect([unnamed, await shown()]).toMatchInlineSnapshot(`
       [
         "{"workspaceName":"Aurora","scope":"video","mode":"review","requiresPasscode":false,"requiresGuestEntry":true,"guest":null,"deliverables":[{"id":"id-0","projectId":"project-a","name":"Hero","folderName":null,"status":"awaiting_review","deliveredAt":null,"versionCount":1,"currentVersion":{"id":"id-1","versionNumber":1,"reviewStatus":"awaiting_review"},"_perm":{"actions":["view"],"rowVersion":1}}],"versions":[{"id":"id-1","deliverableId":"id-0","versionNumber":1,"processingStatus":"ready","reviewStatus":"awaiting_review","durationFrames":null,"fpsNum":null,"fpsDen":null,"width":null,"height":null,"createdAt":"TIME","posterUrl":null,"openRequest":{"id":"id-2","versionId":"id-1","stage":"client","status":"open","message":null,"dueAt":null,"requestedBy":{"name":"pm","role":"project_manager"}},"_perm":{"actions":["view"],"rowVersion":1}}],"comments":[],"nextCursor":null}",

@@ -194,6 +194,9 @@ export function createShareLinkRoutes(
     return { canComment: open && linkPermits(link, "comment"), canDecide: open && linkPermits(link, "decide") };
   }
 
+  /** Whether the workspace takes changes. That a bill is late (`past_due`) is not a visitor's to know. */
+  const outsideStatus = (workspace: { status: WorkspaceStatus }) => (isWorkspaceWritable(workspace.status) ? "active" : "read_only");
+
   const guests = new WeakMap<FastifyRequest, Promise<GuestSession | null>>();
 
   /** The live session of this link's cookie, read once per request. */
@@ -548,6 +551,7 @@ export function createShareLinkRoutes(
             nextCursor: null,
             canComment: false,
             canDecide: false,
+            workspaceStatus: outsideStatus(workspace),
           };
         }
 
@@ -576,6 +580,7 @@ export function createShareLinkRoutes(
           comments: media.comments,
           nextCursor,
           ...visitorRights(link, workspace, media.versions.length > 0),
+          workspaceStatus: outsideStatus(workspace),
         };
       },
     );

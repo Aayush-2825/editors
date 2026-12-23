@@ -235,8 +235,8 @@ const ALLOWED = (who: Who, url: string, recorded: string): string => {
 
 /** The registry's fields, which B6-PLAN §5.4 adds to the links' own; all of those stay as they were. */
 const REGISTRY = ["label", "target", "status", "createdBy", "lastOpenedAt", "guestCount", "undeliveredCount"];
-/** Always the last two of the share page (P3-A1): what the link offers its visitor. */
-const VISITOR = /,"canComment":(true|false),"canDecide":false\}$/;
+/** Always the last three of the share page (P3-A1): what the link offers its visitor, and whether the workspace takes changes. */
+const VISITOR = /,"canComment":(true|false),"canDecide":false,"workspaceStatus":"active"\}$/;
 /** On each invoice (B7-PLAN §2, P3-A1); none of the recorded ones is paid or extended. */
 const INVOICE = /("dueAt":"[^"]*"),"graceUntil":null(,"paidAt":null),"paymentMethod":null/g;
 const withoutAdditions = (url: string, answer: string): string => {
