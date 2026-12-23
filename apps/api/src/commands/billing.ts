@@ -271,7 +271,7 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
         targetId: invoice.id,
         ipAddress: recorded?.audit.ipAddress ?? null,
         userAgent: recorded?.audit.userAgent ?? null,
-        metadata: { eventId: event.eventId, ...metadata },
+        metadata: { eventId: event.eventId, ...metadata, ...(recorded ? {} : { actor: BILLING }) },
       });
 
     if (
@@ -331,7 +331,7 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
         const overdueLock = row.status === "read_only" && row.lockSource === "overdue";
         return row.status === "past_due" || overdueLock ? ["record_payment"] : [];
       },
-      { actorUserId: null, ...recorded?.audit, action: "workspace.payment_recorded", metadata: { eventId: event.eventId } },
+      { actorUserId: null, ...recorded?.audit, action: "workspace.payment_recorded", metadata: { eventId: event.eventId, ...(recorded ? {} : { actor: BILLING }) } },
     );
     const restored = before.status === "read_only" && after.status === "active";
     await appendEvent(tx, {
@@ -367,7 +367,7 @@ export async function failPayment(repo: ScopedRepository, eventId: string, invoi
     await workspaceCommands.runSystemBillingCommands(
       tx,
       (row) => (row.status === "active" ? ["mark_past_due"] : []),
-      { actorUserId: null, action: "workspace.past_due", metadata: { eventId, invoiceId } },
+      { actorUserId: null, action: "workspace.past_due", metadata: { eventId, invoiceId, actor: BILLING } },
     );
     await appendEvent(tx, { type: "billing.payment_failed", aggregate: { id: invoiceId, seq: 0 }, actor: BILLING, payload: { invoiceId } });
     return true;

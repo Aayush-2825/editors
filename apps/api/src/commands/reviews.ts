@@ -625,19 +625,6 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
 
       const { outcome } = await evaluateRequest(tx, request);
       const source = { ...input.audit, eventActor: { kind: decidedBy.kind, id: decidedBy.id } };
-      await writeReviewAudit(tx, source, {
-        action: "review_request.decided",
-        targetType: "review_request",
-        targetId: request.id,
-        metadata: {
-          decision: input.decision,
-          decisionId,
-          seatId: seat.id,
-          decidedBy,
-          outcome: outcome.outcome,
-          versionId: version.id,
-        },
-      });
       // Both branches below bump the request exactly once (an open request here, or its
       // completion), so the decision carries the request's next event_seq.
       await appendEvent(tx, {
@@ -654,6 +641,7 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
         },
       });
 
+      let after = version.reviewStatus;
       let response;
       if (outcome.outcome === "open") {
         // Every decision bumps the request (event_seq feeds A8), whether or not it closes.
@@ -670,6 +658,7 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
         };
       } else {
         const closure = await completeRequest(tx, { ...chain, request }, outcome.outcome, source);
+        after = closure.version.reviewStatus;
         response = {
           decision: { id: decisionId, decision: input.decision, reason, createdAt: new Date().toISOString() },
           reviewRequest: await loadRequestView(tx, closure.request.id),
@@ -677,6 +666,21 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
           task: closure.task,
         };
       }
+      await writeReviewAudit(tx, source, {
+        action: "review_request.decided",
+        targetType: "review_request",
+        targetId: request.id,
+        metadata: {
+          decision: input.decision,
+          decisionId,
+          seatId: seat.id,
+          decidedBy,
+          outcome: outcome.outcome,
+          versionId: version.id,
+          before: version.reviewStatus,
+          after,
+        },
+      });
       await input.complete?.(tx, response);
       return response;
     }),

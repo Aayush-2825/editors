@@ -1,5 +1,6 @@
 import { auditLogs, generateId, type ScopedRepository } from "@repo/db";
 import type { EventActor } from "@repo/events";
+import { eventActorOf } from "./events.js";
 
 /** Who and why, for the audit rows a review command writes in its transaction. */
 export interface ReviewAuditSource {
@@ -32,6 +33,10 @@ export async function writeReviewAudit(
     targetId: entry.targetId,
     ipAddress: source.ipAddress ?? null,
     userAgent: source.userAgent ?? null,
-    metadata: { ...(source.cause ? { cause: source.cause } : {}), ...entry.metadata },
+    metadata: {
+      ...(source.cause ? { cause: source.cause } : {}),
+      ...entry.metadata,
+      ...(source.actorUserId ? {} : { actor: eventActorOf(source) }),
+    },
   });
 }

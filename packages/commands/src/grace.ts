@@ -29,6 +29,8 @@ import { GRACE_LAST_DAYS, GRACE_PERIOD_DAYS, GRACE_REMINDERS, type GraceReminder
 import { appendEvent, appendStatusChanged } from "./events.js";
 
 const DAY_MS = 86_400_000;
+/** Who the events and audit rows of the check name when no admin ran it. */
+const GRACE_CHECK = { kind: "system", id: "grace-check" } as const;
 
 /** An unpaid storage purchase older than this is abandoned and voided. */
 export const STALE_STORAGE_INVOICE_DAYS = 7;
@@ -132,6 +134,7 @@ export async function runGraceCheck(
           overdueCount: due.length,
           invoiceIds,
           graceDays: GRACE_PERIOD_DAYS,
+          ...(source.actorUserId ? {} : { actor: GRACE_CHECK }),
         },
       });
     }
@@ -139,7 +142,7 @@ export async function runGraceCheck(
     await appendEvent(tx, {
       type: "workspace.grace_ended",
       aggregate: { id: row.id, seq: row.eventSeq },
-      actor: { kind: "system", id: "grace-check" },
+      actor: GRACE_CHECK,
       payload: { invoiceIds },
     });
     return { overdueCount: due.length, invoiceIds, transitionedToReadOnly: true };
@@ -200,7 +203,7 @@ export async function remindOfGrace(repo: ScopedRepository, now: Date = new Date
         type: "billing.grace_reminder",
         // Invoices have no `event_seq`; the kind tells their reminders apart.
         aggregate: { id: payload.invoiceId, seq: GRACE_REMINDERS.indexOf(payload.kind) },
-        actor: { kind: "system", id: "grace-check" },
+        actor: GRACE_CHECK,
         payload,
       });
     }
@@ -250,7 +253,7 @@ export async function voidStaleStorageInvoices(
         action: "billing.invoice_voided_stale",
         targetType: "invoice",
         targetId: invoice.id,
-        metadata: { storageGb: invoice.storageGb, createdAt: invoice.createdAt.toISOString(), afterDays: STALE_STORAGE_INVOICE_DAYS },
+        metadata: { storageGb: invoice.storageGb, createdAt: invoice.createdAt.toISOString(), afterDays: STALE_STORAGE_INVOICE_DAYS, actor: GRACE_CHECK },
       });
     }
     return stale.map((invoice) => invoice.id);

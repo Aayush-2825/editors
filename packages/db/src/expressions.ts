@@ -18,6 +18,7 @@ import {
   projects,
   reviewRequests,
   tasks,
+  users,
   versions,
   workflowStatuses,
   workspaceInvoices,
@@ -198,6 +199,10 @@ export const commentAuthorLeftOutside = () =>
       where ${auditLogs.workspaceId} = ${comments.workspaceId} and ${auditLogs.action} = 'member.removed'
         and ${auditLogs.metadata} ->> 'removedUserId' = ${comments.authorUserId}
       order by ${auditLogs.createdAt} desc limit 1), 'client_reviewer') = 'client_reviewer')`;
+
+/** The name of the person an outer `member.removed` audit row took out of the workspace; their membership is gone. */
+export const removedMemberName = () =>
+  sql<string | null>`(select ${users.name} from ${users} where ${auditLogs.action} = 'member.removed' and ${users.id} = ${auditLogs.metadata} ->> 'removedUserId')`;
 
 /** The version was opened by someone outside after this comment on it was written, or may have been. */
 export const versionOpenedSinceComment = () =>

@@ -22,7 +22,7 @@ export async function auditDownloads(
   files: readonly { readonly id: string; readonly deliverableId: string }[],
 ): Promise<void> {
   if (!isOutside(actor) || files.length === 0) return;
-  const guest = actor.kind === "guest" ? { shareLinkId: actor.shareLinkId, guestIdentityId: actor.guestId || null } : {};
+  const guest = actor.kind === "guest" ? { shareLinkId: actor.shareLinkId, guestIdentityId: actor.guestId || null, actor: { kind: "guest", id: actor.guestId || null } } : {};
   await repo.insert(auditLogs).values(
     files.map((file) => ({
       id: generateId(),

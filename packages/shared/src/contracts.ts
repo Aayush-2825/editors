@@ -226,9 +226,29 @@ export const auditLogEntrySchema = z.object({
   userAgent: z.string().nullable(),
   metadata: z.record(z.string(), z.unknown()),
   createdAt: z.string(),
+  /** Who did it. `platform`: the console, whose people are not named here. `system`: no one, `id` says what caused it. */
+  actor: z.object({
+    kind: z.enum(["member", "client", "guest", "system", "platform"]),
+    id: z.string().nullable(),
+    name: z.string().nullable(),
+  }),
+  /** What it was done to. A name is `null` when the thing is gone and the entry did not note it. */
+  target: z.object({
+    type: z.string(),
+    id: z.string(),
+    name: z.string().nullable(),
+    projectId: z.string().nullable(),
+    projectName: z.string().nullable(),
+    deliverableId: z.string().nullable(),
+    versionId: z.string().nullable(),
+  }),
+  change: z.object({ from: z.union([z.string(), z.boolean()]), to: z.union([z.string(), z.boolean()]) }).nullable(),
 });
 
 export type AuditLogEntry = z.infer<typeof auditLogEntrySchema>;
+export type AuditActor = AuditLogEntry["actor"];
+export type AuditTarget = AuditLogEntry["target"];
+export type AuditChange = NonNullable<AuditLogEntry["change"]>;
 
 export const workspaceSummarySchema = z.object({
   id: z.string(),

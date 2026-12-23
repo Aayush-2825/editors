@@ -42,6 +42,7 @@ import {
   type DomainConfig,
 } from "../lib/domain.js";
 import { assertInWorkspace } from "../lib/assert-in-workspace.js";
+import { auditPage } from "../lib/audit-view.js";
 import { lockMemberRows, lockOwnersAndTarget } from "../commands/member-locks.js";
 import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
 import { reviewSeats } from "../commands/reviews.js";
@@ -953,24 +954,17 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           querystring: z.object({
             limit: z.coerce.number().int().min(1).max(100).default(50),
             offset: z.coerce.number().int().min(0).default(0),
+            cursor: z.string().optional(),
           }),
         },
       },
       async (request) => {
         const authz = await requireRequestAuthz(deps, request);
-        const { repo } = authz;
-        const workspaceId = repo.workspaceId;
-        await authz.authorize({ kind: "workspace", id: workspaceId }, "view_team");
-
-        const rows = await repo
-          .select()
-          .from(auditLogs)
-          .where(eq(auditLogs.workspaceId, workspaceId))
-          .orderBy(desc(auditLogs.createdAt))
-          .limit(request.query.limit)
-          .offset(request.query.offset);
-
-        return { auditLogs: rows };
+        const ref = { kind: "workspace", id: authz.repo.workspaceId } as const;
+        const policy = await authz.authorize(ref, "view_team");
+        const owner = authorize(policy, ref, "view_billing").allow;
+        const { entries, nextCursor } = await auditPage(authz.repo, policy, { owner, ...request.query });
+        return { auditLogs: entries, nextCursor };
       },
     );
   };
