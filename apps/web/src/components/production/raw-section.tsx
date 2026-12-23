@@ -41,7 +41,7 @@ import { useDragMove } from "@/lib/use-drag-move";
 import { useFileDrop } from "@/lib/use-file-drop";
 import { OwnersDialog, RawFileDialog, RawMoveDialog } from "./raw-dialogs";
 import { isPreviewComing, kindOfFile, RawFileIcon, RawFilePicture, typeOf } from "./raw-file-look";
-import { assignEntries, entriesOf, moveEntries, nameOf, useRawChange, useRawPlace, type RawEntry } from "./use-raw";
+import { ASSIGNS, assignEntries, entriesOf, moveEntries, nameOf, useRawChange, useRawPlace, type RawEntry } from "./use-raw";
 
 type Open =
   | { action: "new-folder" }
@@ -86,11 +86,11 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
     enabled: owner !== undefined,
     refetchInterval: (files) => (files.some(isPreviewComing) ? LOOK_AGAIN_MS : false),
   });
-  const canAssign = offers(perm, "assign_raw");
   const people = useQuery({
     queryKey: ["raw", projectId, "assignees", ""],
     queryFn: ({ signal }) => api.listRawAssignees(projectId, {}, signal),
-    enabled: canAssign,
+    // Not `offers`: the server refuses this in a read-only workspace.
+    enabled: perm.actions.includes(ASSIGNS),
   });
 
   const path = list.first?.path ?? [];

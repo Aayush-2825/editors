@@ -54,8 +54,31 @@ const clip = (id: string, name: string, extra: object = {}) => ({
 });
 const page = (extra = {}) => ({ path: [], folders: [], files: [], nextCursor: null, ...extra });
 
-const MANAGER: Perm = { actions: ["view", "upload", "create_folder", "assign_raw"] };
-const EDITOR: Perm = { actions: ["view", "upload", "create_folder"] };
+// What the server sends for a project. It never lists `assign_raw` there: see `UNLISTED` in `@repo/authz`.
+const MANAGER: Perm = {
+  actions: [
+    "view",
+    "upload",
+    "upload_client_visible",
+    "share_link_create",
+    "update",
+    "delete",
+    "view_members",
+    "view_project_files",
+    "manage_access",
+    "create_folder",
+    "delete_folder",
+    "create_task",
+    "create_closed_task",
+    "assign",
+  ],
+};
+const EDITOR: Perm = { actions: ["view", "upload", "view_members", "view_project_files", "create_folder", "create_task"] };
+const READS = ["view", "view_members", "view_project_files"];
+const LOCKED_MANAGER: Perm = {
+  actions: READS,
+  denied: Object.fromEntries(MANAGER.actions.filter((action) => !READS.includes(action)).map((action) => [action, "read_only"])),
+};
 const TASK_ONLY: Perm = { actions: ["view"] };
 
 beforeAll(() => {
@@ -182,7 +205,7 @@ describe("whose", () => {
     const onUrlUpdate = view();
     const owner = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Owner" });
     await waitFor(() => expect([...owner.options].map((option) => option.text)).toContain("Asha"));
-    expect(lastQuery()).not.toHaveProperty("owner");
+    for (const [, query] of mocks.api.listRaw.mock.calls) expect(query).not.toHaveProperty("owner");
     fireEvent.change(owner, { target: { value: "m-asha" } });
     await waitFor(() => expect(lastQuery()).toMatchObject({ owner: "m-asha" }));
     expect(onUrlUpdate.mock.lastCall![0].queryString).toBe("?owner=m-asha");
@@ -194,9 +217,18 @@ describe("whose", () => {
     await screen.findByText("A001.mov");
     expect(owner.value).toBe("me");
     expect(lastQuery()).toMatchObject({ owner: "me" });
+    expect([...owner.options].map((option) => option.text)).toEqual(["All owners", "Assigned to me", "Nobody assigned"]);
     expect(mocks.api.listRawAssignees).not.toHaveBeenCalled();
     fireEvent.change(owner, { target: { value: "all" } });
     await waitFor(() => expect(lastQuery()).not.toHaveProperty("owner"));
+  });
+
+  it("starts a manager of a read-only workspace with everything, and does not ask for names the server refuses", async () => {
+    view(LOCKED_MANAGER);
+    expect(await screen.findByText("A001.mov")).toBeTruthy();
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Owner" }).value).toBe("all");
+    for (const [, query] of mocks.api.listRaw.mock.calls) expect(query).not.toHaveProperty("owner");
+    expect(mocks.api.listRawAssignees).not.toHaveBeenCalled();
   });
 
   it("starts an editor with nothing assigned with everything", async () => {

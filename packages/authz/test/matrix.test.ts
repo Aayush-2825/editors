@@ -557,6 +557,15 @@ describe("generated permission matrix", () => {
     expect(denied).toEqual({});
   });
 
+  it("on a project, `assign` answers for `assign_raw`: the web app reads the one that is listed", () => {
+    const project = { kind: "project", id: "p-1" } as const;
+    for (const profile of PROFILES)
+      for (const workspace of WORKSPACES) {
+        const ctx = ctxFor(actorFor(profile), (w) => base(w, workspace));
+        expect(authorize(ctx, project, "assign_raw"), `${profile} ${workspace}`).toEqual(authorize(ctx, project, "assign"));
+      }
+  });
+
   it("the workspace: every profile", () => {
     const mismatches: Mismatch[] = [];
     let checked = 0;
