@@ -55,10 +55,11 @@ export function BaseProviders({ children }: { children: React.ReactNode }) {
     <QueryClientProvider client={queryClient}>
       {/* URL state for the pages that keep it there; its router hook needs a boundary. */}
       <NuqsAdapter>{children}</NuqsAdapter>
+      {/* At the top: the composer and its "Post note" are at the bottom of every review page. */}
       <Toaster
-        position="bottom-right"
-        offset={{ bottom: 24, right: 24 }}
-        mobileOffset={{ bottom: 88, left: 16, right: 16 }}
+        position="top-center"
+        offset={{ top: 12 }}
+        mobileOffset={{ top: 8, left: 16, right: 16 }}
         closeButton
       />
     </QueryClientProvider>
