@@ -322,7 +322,7 @@ Video previews are the only large, colourful things on a page: radius 0, on `--b
 | `Section` | title (14/20/600), optional count, at most one text action at the right; no padding, border or background; `divided` adds one hairline above |
 | `Hairline` | 1px `--border-subtle`, horizontal or vertical, `role="separator"` only where it separates content |
 | `RowList`, `Row` | 36 or 44px (at least 44px on `pointer: coarse`), hairline between rows, hover edge to edge, keyboard movement, one trailing menu |
-| `MediaGrid`, `MediaItem` | 12.4; columns by width, 200px at least, on a phone 140px |
+| `MediaGrid`, `MediaItem` | 12.4; columns by width, 130px at least |
 | `Tree` | 28px rows (44px on `pointer: coarse`, so touch targets never overlap), 12px indent, 14px chevron, `role="tree"`, lazy children |
 | `Breadcrumbs` | text and `/`, 13px, middle folded into a menu |
 | `ViewToggle` | two 16px icons, Grid and List; `aria-pressed`, and the active one has an underline, a border or a fill, not colour alone |

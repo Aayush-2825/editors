@@ -134,7 +134,7 @@ export function MediaGlyph({ shape, badge, label, version, timecodeMs }: MediaGl
       <span className={cn("absolute inset-x-2 flex flex-col items-start", shape === "video" ? "inset-y-1/5" : "inset-y-2")}>
         {version === undefined ? null : <span className={cn(CHIP, "font-mono text-mono")}>{`v${version}`}</span>}
         <span className="mt-auto flex w-full items-end gap-2">
-          {label ? <span className={cn(CHIP, "text-caption")}>{label}</span> : null}
+          {label ? <span className={cn(CHIP, "min-w-0 truncate text-caption")}>{label}</span> : null}
           {timecodeMs === undefined ? null : (
             <span className={cn(CHIP, "ml-auto font-mono text-mono")}>{formatTimecode(timecodeMs)}</span>
           )}

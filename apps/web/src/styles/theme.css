@@ -462,11 +462,7 @@
 
 /* Pictures in as many columns as fit, 200px at least (12.5). */
 @utility grid-cols-media {
-  grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
-  /* Two on a phone. */
-  @media (width < 40rem) {
-    grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr));
-  }
+  grid-template-columns: repeat(auto-fill, minmax(min(130px, 100%), 1fr));
 }
 
 /* One picture with its text, and its menu beside the title. */

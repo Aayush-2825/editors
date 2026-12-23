@@ -121,6 +121,11 @@ describe("MediaGrid and MediaItem", () => {
     expect(classes(line)).toEqual(expect.arrayContaining(["text-caption", "text-fg-muted"]));
   });
 
+  it("gives the whole name of an item whose title is cut short", () => {
+    renderWithTooltips(grid());
+    expect(classes(screen.getByTitle("Teaser"))).toContain("truncate");
+  });
+
   it("keeps the focus ring clear of the text, all of it", () => {
     renderWithTooltips(grid());
     const link = screen.getByRole("link", { name: /^Teaser/ });

@@ -51,7 +51,7 @@ function destination(key: string, from: number, targets: readonly HTMLElement[])
 }
 
 /**
- * Pictures with 16px between them, in as many columns of at least 200px as fit.
+ * Pictures with 16px between them, in as many columns of at least 130px as fit.
  * Every item stays in the tab order; the arrows, Home and End also move between them.
  */
 export function MediaGrid({ selectable = false, selecting = false, children, ...rest }: MediaGridProps) {
@@ -139,7 +139,10 @@ export function MediaItem({
         {picture}
       </span>
       <span className="flex min-w-0 flex-col pt-2">
-        <span className="truncate text-body-sm font-semibold text-fg-primary">{title}</span>
+        {/* The whole name under the pointer, as a tile is narrow. */}
+        <span title={title} className="truncate text-body-sm font-semibold text-fg-primary">
+          {title}
+        </span>
         {lines.map((line, index) => (
           <span key={index} className="truncate text-caption text-fg-muted">
             {line}
