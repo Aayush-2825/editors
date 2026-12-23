@@ -81,6 +81,7 @@ describe("routes", () => {
       expect(queues(type)).toEqual([INBOX_QUEUE]);
     }
     expect(queues("member.access_changed")).toEqual([REALTIME_ACCESS_QUEUE]);
+    expect(queues("workspace.status_changed")).toEqual([REALTIME_ACCESS_QUEUE]);
     // No consumer yet (activity feed later).
     for (const type of ["version.upload_completed", "share_link.created", "share_link.revoked", "deliverable.payable_editor_changed"] as const) {
       expect(queues(type)).toEqual([]);
@@ -88,7 +89,7 @@ describe("routes", () => {
   });
 
   it("lists the event types a queue receives, for replay", () => {
-    expect(typesForQueue(REALTIME_ACCESS_QUEUE)).toEqual(["member.access_changed"]);
+    expect(typesForQueue(REALTIME_ACCESS_QUEUE)).toEqual(["workspace.status_changed", "member.access_changed"]);
     expect(typesForQueue(EMAIL_QUEUE)).toEqual([
       "review.requested", "delivery.sent_to_client", "deliverable.delivered", "review.completed", "review.reviewers_amended", "workspace.storage_level_raised",
       "task.assigned", "comment.created", "chat.message_created", "billing.grace_reminder",

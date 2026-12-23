@@ -1,3 +1,4 @@
+import { appendStatusChanged } from "@repo/commands";
 import { auditLogs, eq, generateId, workspaces as workspacesTable, type ScopedRepository } from "@repo/db";
 import {
   SYSTEM_ACTOR,
@@ -94,7 +95,7 @@ export async function setBillingStatus(
       actor: input.actor,
       context: { reason: input.reason },
     });
-    return apply(tx, {
+    const updated = await apply(tx, {
       row,
       to: result.to,
       command: result.command,
@@ -103,6 +104,8 @@ export async function setBillingStatus(
       lockSource: "admin",
       audit: input.audit,
     });
+    await appendStatusChanged(tx, row.status, updated);
+    return updated;
   });
 }
 
@@ -135,6 +138,7 @@ export async function runSystemBillingCommands(
         audit,
       });
     }
+    await appendStatusChanged(tx, before.status, row);
     return { before, after: row };
   });
 }

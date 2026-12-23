@@ -10,6 +10,7 @@ import {
   eq,
   invitations,
   notifications,
+  outboxEvents,
   users,
   workspaceInvoices,
   workspaceMembers,
@@ -424,6 +425,53 @@ describe("the owner's invitation", () => {
     }
     expect((await of(w.id)).map((row) => row.status)).toEqual(["accepted"]);
     expect(mails).toEqual([]);
+  });
+});
+
+describe("workspace.status_changed", () => {
+  const changes = async () =>
+    (await handle.db.select().from(outboxEvents).where(and(eq(outboxEvents.type, "workspace.status_changed"), eq(outboxEvents.aggregateId, "a"))).orderBy(outboxEvents.id)).map(
+      (event) => event.payload,
+    );
+  beforeEach(() => handle.db.delete(outboxEvents).where(eq(outboxEvents.type, "workspace.status_changed")));
+  const move = async (status: string, reason?: string) => {
+    const { rowVersion } = await workspaceA();
+    const response = await app.inject({
+      method: "PATCH",
+      url: "/api/v1/platform/workspaces/a/status",
+      headers: { cookie },
+      payload: { status, reason, expectedRowVersion: rowVersion },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+  };
+
+  it("tells of every move, by whoever, without the admin's reason", async () => {
+    await move("read_only", REASON);
+    await move("active");
+    const id = await add();
+    await signedWebhook("manual", { eventId: `evt-${randomUUID()}`, eventType: "invoice.payment_failed", workspaceId: "a", invoiceId: id });
+    await handle.db.update(workspaceInvoices).set({ dueAt: at(-9) }).where(eq(workspaceInvoices.id, id));
+    await hourlyCheck(createRepository(handle.db).systemScope("a", "test"), { actorUserId: null });
+    expect((await pay(id)).statusCode).toBe(200);
+    expect(await changes()).toEqual([
+      { from: "active", to: "read_only" },
+      { from: "read_only", to: "active" },
+      { from: "active", to: "past_due" },
+      { from: "past_due", to: "read_only" },
+      { from: "read_only", to: "active" },
+    ]);
+  });
+
+  it("is not written when nothing moves, nor when the move is refused", async () => {
+    expect((await record(await add())).statusCode).toBe(200);
+    const stale = await app.inject({
+      method: "PATCH",
+      url: "/api/v1/platform/workspaces/a/status",
+      headers: { cookie },
+      payload: { status: "read_only", reason: REASON, expectedRowVersion: 99_999 },
+    });
+    expect(stale.statusCode).toBe(409);
+    expect(await changes()).toEqual([]);
   });
 });
 

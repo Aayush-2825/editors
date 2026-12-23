@@ -26,7 +26,7 @@ import {
 } from "@repo/db";
 import { SYSTEM_ACTOR, overdueLockPath, workspaceBillingMachine } from "@repo/domain";
 import { GRACE_LAST_DAYS, GRACE_PERIOD_DAYS, GRACE_REMINDERS, type GraceReminder } from "@repo/shared";
-import { appendEvent } from "./events.js";
+import { appendEvent, appendStatusChanged } from "./events.js";
 
 const DAY_MS = 86_400_000;
 
@@ -135,6 +135,7 @@ export async function runGraceCheck(
         },
       });
     }
+    await appendStatusChanged(tx, workspace.status, row);
     await appendEvent(tx, {
       type: "workspace.grace_ended",
       aggregate: { id: row.id, seq: row.eventSeq },

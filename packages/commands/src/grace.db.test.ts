@@ -3,7 +3,7 @@
  * invoices it marks, and which storage invoices the hourly job voids.
  */
 import { randomUUID } from "node:crypto";
-import { auditLogs, createRepository, eq, outboxEvents, workspaceInvoices, workspaces, type ScopedRepository } from "@repo/db";
+import { and, auditLogs, createRepository, eq, outboxEvents, workspaceInvoices, workspaces, type ScopedRepository } from "@repo/db";
 import { createTestDatabase, type TestDatabase } from "@repo/db/testing";
 import type { WorkspaceLockSource, WorkspaceStatus } from "@repo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -108,6 +108,11 @@ describe("runGraceCheck", () => {
 
     const [invoice] = await db.select().from(workspaceInvoices).where(eq(workspaceInvoices.id, invoiceId));
     const [workspace] = await db.select().from(workspaces).where(eq(workspaces.id, workspaceId));
+    const changes = await db
+      .select()
+      .from(outboxEvents)
+      .where(and(eq(outboxEvents.type, "workspace.status_changed"), eq(outboxEvents.aggregateId, workspaceId)));
+    expect(changes.map((event) => event.payload)).toEqual(row.expect.locked ? [{ from: row.workspace.status, to: "read_only" }] : []);
     expect(invoice!.status).toBe(row.expect.invoice);
     expect(workspace!.status).toBe(row.expect.workspace);
     if (row.expect.locked) expect(workspace!.lockSource).toBe("overdue");

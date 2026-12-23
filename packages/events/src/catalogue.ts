@@ -8,7 +8,7 @@
  * A payload is checked when the command appends it and again when the relay
  * claims it; a stored payload that no longer parses is a poison event.
  */
-import { COMMENT_AUDIENCES, GRACE_REMINDERS, STORAGE_QUOTA_LEVELS } from "@repo/shared";
+import { COMMENT_AUDIENCES, GRACE_REMINDERS, STORAGE_QUOTA_LEVELS, workspaceStatusSchema } from "@repo/shared";
 import { z } from "zod";
 
 const id = z.string().min(1);
@@ -260,6 +260,11 @@ export const EVENT_CATALOGUE = {
   "billing.grace_extended": {
     aggregateType: "invoice",
     payload: z.strictObject({ invoiceId: id, until: z.iso.datetime() }),
+  },
+  /** Whatever moved it; the seq is its row version. An admin's reason stays in the audit log. */
+  "workspace.status_changed": {
+    aggregateType: "workspace",
+    payload: z.strictObject({ from: workspaceStatusSchema, to: workspaceStatusSchema }),
   },
   /** The grace period ended and the workspace became read-only. */
   "workspace.grace_ended": {

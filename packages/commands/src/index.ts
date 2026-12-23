@@ -11,7 +11,7 @@ export {
   type CompletionCause,
   type RequestClosure,
 } from "./complete.js";
-export { appendEvent, eventActorOf, InvalidEventError, type AppendEventInput } from "./events.js";
+export { appendEvent, appendStatusChanged, eventActorOf, InvalidEventError, type AppendEventInput } from "./events.js";
 export { accrueDeliverableEarning, accrueTaskEarning, type DeliverableEarningInput, type TaskEarningInput } from "./ledger.js";
 export { ReviewNotFoundError } from "./errors.js";
 export { evaluateRequest } from "./evaluate.js";
