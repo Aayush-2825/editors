@@ -81,6 +81,11 @@ const PLATFORM_ROUTES = [
   `GET ${PLATFORM}/workspaces/:workspaceId/billing`,
   `POST ${PLATFORM}/workspaces/:workspaceId/billing/invoices`,
   `POST ${PLATFORM}/workspaces/:workspaceId/billing/run-grace-check`,
+  `POST ${PLATFORM}/workspaces/:workspaceId/billing/invoices/:invoiceId/record-payment`,
+  `POST ${PLATFORM}/workspaces/:workspaceId/billing/invoices/:invoiceId/void`,
+  `POST ${PLATFORM}/workspaces/:workspaceId/billing/invoices/:invoiceId/extend-grace`,
+  `POST ${PLATFORM}/workspaces/:workspaceId/setup-fee`,
+  `POST ${PLATFORM}/workspaces/:workspaceId/owner-invitation/resend`,
 ];
 
 /**

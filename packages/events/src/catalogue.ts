@@ -247,6 +247,15 @@ export const EVENT_CATALOGUE = {
     aggregateType: "invoice",
     payload: z.strictObject({ invoiceId: id, daysLeft: z.number().int().nonnegative() }),
   },
+  /** By a platform admin. The reason stays in the audit log. */
+  "billing.invoice_voided": {
+    aggregateType: "invoice",
+    payload: z.strictObject({ invoiceId: id }),
+  },
+  "billing.grace_extended": {
+    aggregateType: "invoice",
+    payload: z.strictObject({ invoiceId: id, until: z.iso.datetime() }),
+  },
   /** The grace period ended and the workspace became read-only. */
   "workspace.grace_ended": {
     aggregateType: "workspace",

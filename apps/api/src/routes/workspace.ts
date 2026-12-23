@@ -45,8 +45,8 @@ import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import { lockMemberRows, lockOwnersAndTarget } from "../commands/member-locks.js";
 import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
 import { reviewSeats } from "../commands/reviews.js";
-import type { InvitationConflictCode } from "@repo/shared";
-import { ApiHttpError, isUniqueViolation } from "../lib/errors.js";
+import { sendInvitation } from "../commands/invitations.js";
+import { ApiHttpError } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
 import {
   getClientIp,
@@ -63,9 +63,6 @@ export interface WorkspaceRoutesDeps {
   redis?: Redis;
 }
 
-/** The partial unique index of migration 0019: one pending invitation per address. */
-const PENDING_INVITATION_INDEX = "invitations_pending_workspace_email_uidx";
-const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Giving one of these needs `grant_privileged_role` as well (§5.6). */
 const PRIVILEGED_ROLES: ReadonlySet<string> = new Set(["agency_owner", "project_manager"]);
 
@@ -337,78 +334,19 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
           );
         }
 
-        const invitationId = generateId();
-        const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
-        const ipAddress = getClientIp(request);
-        const userAgent = getUserAgent(request);
-
-        // One pending invitation per address (migration 0019): cancel the old one, insert the new
-        // one. A parallel send that commits between the two makes the insert fail on the index;
-        // the transaction is rolled back and tried once more, which then cancels that send's row.
-        const sendOnce = () => repo.transaction(async (tx) => {
-          await tx
-            .update(invitations)
-            .set({ status: "canceled" })
-            .where(
-              and(
-                eq(invitations.workspaceId, workspaceId),
-                equalsIgnoreCase(invitations.email, body.email),
-                eq(invitations.status, "pending"),
-              ),
-            );
-
-          const [inserted] = await tx
-            .insert(invitations)
-            .values({
-              id: invitationId,
-              workspaceId: workspaceId,
-              email: body.email,
-              role: body.role,
-              status: "pending",
-              expiresAt,
-              inviterId: userId,
-              employmentType: body.employmentType,
-              clientId: body.clientId ?? null,
-              projectIds: body.projectIds ?? [],
-            })
-            .returning();
-
-          await tx.insert(auditLogs).values({
-            id: generateId(),
-            workspaceId: workspaceId,
-            actorUserId: userId,
-            action: "member.invited",
-            targetType: "invitation",
-            targetId: invitationId,
-            ipAddress,
-            userAgent,
-            metadata: {
-              email: body.email,
-              role: body.role,
-              clientId: body.clientId ?? null,
-              projectIds: body.projectIds ?? [],
-            },
-          });
-
-          return inserted;
+        const created = await sendInvitation(repo, {
+          invitation: {
+            email: body.email,
+            role: body.role,
+            inviterId: userId,
+            employmentType: body.employmentType,
+            clientId: body.clientId ?? null,
+            projectIds: body.projectIds ?? [],
+          },
+          audit: { actorUserId: userId, action: "member.invited", ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+          finish: async (_tx, sent) => sent,
         });
-        let created: Awaited<ReturnType<typeof sendOnce>>;
-        try {
-          created = await sendOnce();
-        } catch (error) {
-          if (!isUniqueViolation(error, [PENDING_INVITATION_INDEX])) throw error;
-          try {
-            created = await sendOnce();
-          } catch (retryError) {
-            if (!isUniqueViolation(retryError, [PENDING_INVITATION_INDEX])) throw retryError;
-            const conflict: InvitationConflictCode = "INVITATION_SEND_CONFLICT";
-            throw new ApiHttpError(
-              409,
-              conflict,
-              "Another invitation for this address was sent at the same time. Try again.",
-            );
-          }
-        }
+        const invitationId = created.id;
 
         const inviteOrigin = buildWorkspaceAppUrl(
           workspace.slug,

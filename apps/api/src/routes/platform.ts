@@ -33,6 +33,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { workspaces as workspaceCommands } from "../commands/index.js";
+import { INVITE_TTL_MS } from "../commands/invitations.js";
 import { ApiHttpError } from "../lib/errors.js";
 import {
   getClientIp,
@@ -40,6 +41,7 @@ import {
   requireAuthenticatedActor,
 } from "../middleware/auth-tenant.js";
 import type { WorkspaceSlugCache } from "../services/workspace-cache.js";
+import { ownerInvitationMail } from "./platform-billing.js";
 
 export interface PlatformRoutesDeps {
   db: Database;
@@ -48,8 +50,6 @@ export interface PlatformRoutesDeps {
   workspaceCache: WorkspaceSlugCache;
   sendEmail: SendAuthEmailFn;
 }
-
-const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsyncZod {
   const repository = createRepository(deps.db);
@@ -152,18 +152,8 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
 
         await deps.workspaceCache.invalidate(body.slug);
 
-        const inviteUrl = `${deps.domainConfig.appUrl.replace(/\/+$/, "")}/accept-invite?id=${encodeURIComponent(invitationId)}`;
         await deps.sendEmail({
-          type: "workspace_invitation",
-          to: body.ownerEmail,
-          subject: `You are invited to launch ${body.name}`,
-          url: inviteUrl,
-          invitationId,
-          workspaceId,
-          workspaceName: body.name,
-          workspaceSlug: body.slug,
-          inviterName: actor.name,
-          role: "agency_owner",
+          ...ownerInvitationMail(deps.domainConfig, created.workspace, { id: invitationId, email: body.ownerEmail }, actor.name),
           recipientName: body.ownerName,
         });
 

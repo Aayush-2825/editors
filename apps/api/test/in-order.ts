@@ -14,6 +14,7 @@ export async function inOrder<A, B>(
       | "deliverables"
       | "guest_identities"
       | "guest_sessions"
+      | "invitations"
       | "notifications"
       | "projects"
       | "workspace_members"

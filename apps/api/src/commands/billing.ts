@@ -22,7 +22,7 @@ import {
   workspaces,
   type ScopedRepository,
 } from "@repo/db";
-import { BYTES_PER_GB_DECIMAL, type BillingProviderName } from "@repo/shared";
+import { BYTES_PER_GB_DECIMAL, type BillingProviderName, type InvoicePaymentMethod } from "@repo/shared";
 import { buildWorkspaceAppUrl, type DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import type { Complete } from "../lib/idempotency.js";
@@ -41,6 +41,23 @@ export interface NewInvoice {
   /** A storage purchase: the GB the invoice buys. */
   readonly storageGb?: number;
 }
+
+/** An invoice as its workspace reads it: not why it was voided, nor the payment's reference or who recorded it. */
+export const INVOICE_COLUMNS = {
+  id: workspaceInvoices.id,
+  workspaceId: workspaceInvoices.workspaceId,
+  provider: workspaceInvoices.provider,
+  externalId: workspaceInvoices.externalId,
+  amountCents: workspaceInvoices.amountCents,
+  currency: workspaceInvoices.currency,
+  status: workspaceInvoices.status,
+  dueAt: workspaceInvoices.dueAt,
+  graceUntil: workspaceInvoices.graceUntil,
+  paidAt: workspaceInvoices.paidAt,
+  paymentMethod: workspaceInvoices.paymentMethod,
+  storageGb: workspaceInvoices.storageGb,
+  createdAt: workspaceInvoices.createdAt,
+};
 
 /** A workspace may have this many storage invoices awaiting payment. */
 export const OPEN_STORAGE_INVOICE_LIMIT = 3;
@@ -101,7 +118,7 @@ export async function createInvoice(repo: ScopedRepository, input: NewInvoice, c
         storageGb: input.storageGb ?? null,
         dueAt: input.dueAt ? new Date(input.dueAt) : new Date(Date.now() + 7 * 86_400_000),
       })
-      .returning();
+      .returning(INVOICE_COLUMNS);
     await tx.insert(auditLogs).values({
       id: generateId(),
       actorUserId: input.audit.actorUserId,
@@ -164,7 +181,7 @@ export async function storagePrice(repo: ScopedRepository, gigabytes: number) {
   };
 }
 
-const BILLING = { kind: "system", id: "billing" } as const;
+export const BILLING = { kind: "system", id: "billing" } as const;
 
 /**
  * Reminds the owners of the open plan invoices, once for each number of days left.
@@ -208,6 +225,13 @@ export interface PaymentEvent {
   readonly invoiceId: string;
   readonly amountCents: number;
   readonly currency: string;
+  /** Typed in by a platform admin; absent for the provider's own event. */
+  readonly recorded?: {
+    readonly method: InvoicePaymentMethod;
+    readonly reference: string | null;
+    readonly paidAt: Date;
+    readonly audit: AuditSource;
+  };
 }
 
 export type PaymentResult =
@@ -216,15 +240,16 @@ export type PaymentResult =
 
 // FOR NO KEY UPDATE (§6.6): payments take turns per workspace; tenant inserts
 // (key-share locks on the workspace row) are not blocked meanwhile.
-const lockWorkspace = (tx: ScopedRepository) =>
+export const lockWorkspace = (tx: ScopedRepository) =>
   tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, tx.workspaceId)).for("no key update");
 
 /**
- * `invoice.paid`, in one transaction: the invoice is marked paid once, its
+ * `invoice.paid`, by the provider or as an admin recorded it, in one transaction: the invoice is marked paid once, its
  * storage is added once, and an overdue lock lifts when nothing else is owed.
  * A different amount or currency changes nothing but the audit log.
  */
 export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent): Promise<PaymentResult> {
+  const { recorded } = event;
   return repo.transaction(async (tx) => {
     // Payments for one workspace take turns, so "nothing else is owed" is exact.
     await lockWorkspace(tx);
@@ -238,10 +263,12 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
     const audit = (action: string, metadata: Record<string, unknown>) =>
       tx.insert(auditLogs).values({
         id: generateId(),
-        actorUserId: null,
+        actorUserId: recorded?.audit.actorUserId ?? null,
         action,
         targetType: "invoice",
         targetId: invoice.id,
+        ipAddress: recorded?.audit.ipAddress ?? null,
+        userAgent: recorded?.audit.userAgent ?? null,
         metadata: { eventId: event.eventId, ...metadata },
       });
 
@@ -258,14 +285,21 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
 
     const [paid] = await tx
       .update(workspaceInvoices)
-      .set({ status: "paid", paidAt: new Date() })
+      .set({
+        status: "paid",
+        paidAt: recorded?.paidAt ?? new Date(),
+        paymentMethod: recorded?.method ?? "provider",
+        paymentReference: recorded?.reference ?? null,
+        recordedById: recorded?.audit.actorUserId ?? null,
+      })
       .where(and(eq(workspaceInvoices.id, invoice.id), not(eq(workspaceInvoices.status, "paid"))))
       .returning();
     if (!paid) return { outcome: "already_paid" };
     if (paid.storageGb) await addStorageQuota(tx, paid.storageGb * BYTES_PER_GB_DECIMAL);
     // Real money for an order the stale-invoice job voided is honoured (B7 Q3); the one audit row says so.
-    await audit("billing.invoice_paid", {
+    await audit(recorded ? "billing.payment_recorded" : "billing.invoice_paid", {
       amountCents: paid.amountCents,
+      ...(recorded ? { currency: paid.currency, method: recorded.method, reference: recorded.reference } : {}),
       storageGb: paid.storageGb,
       ...(invoice.status === "void" ? { paidAfterVoid: true } : {}),
     });
@@ -290,7 +324,7 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
         const overdueLock = row.status === "read_only" && row.lockSource === "overdue";
         return row.status === "past_due" || overdueLock ? ["record_payment"] : [];
       },
-      { actorUserId: null, action: "workspace.payment_recorded", metadata: { eventId: event.eventId } },
+      { actorUserId: null, ...recorded?.audit, action: "workspace.payment_recorded", metadata: { eventId: event.eventId } },
     );
     const restored = before.status === "read_only" && after.status === "active";
     await appendEvent(tx, {

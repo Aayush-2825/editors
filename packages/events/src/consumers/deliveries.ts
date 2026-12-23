@@ -602,7 +602,12 @@ type BillingEvent =
   | ConsumerEvent<"billing.payment_confirmed">
   | ConsumerEvent<"billing.payment_failed">
   | ConsumerEvent<"billing.payment_due">
+  | ConsumerEvent<"billing.invoice_voided">
+  | ConsumerEvent<"billing.grace_extended">
   | ConsumerEvent<"workspace.grace_ended">;
+
+const onDay = (instant: string | Date) =>
+  `${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(instant))} (UTC)`;
 
 /** What the owners hear about their invoices: in the Inbox only, as before. */
 async function billingDeliveries(repo: ScopedRepository, event: BillingEvent): Promise<ResolvedDelivery[]> {
@@ -636,6 +641,10 @@ async function billingDeliveries(repo: ScopedRepository, event: BillingEvent): P
           ]),
     ]);
   }
+  if (isEvent(event, "billing.invoice_voided")) {
+    const body = `Invoice ${invoiceId} was cancelled by support. You do not have to pay it.`;
+    return ownerDeliveries(repo, [{ type: "billing", title: "Invoice cancelled", body, groupKey }]);
+  }
   // Nobody is chased for what was paid or voided meanwhile.
   const [owed] = await repo
     .select({ id: workspaceInvoices.id })
@@ -646,6 +655,10 @@ async function billingDeliveries(repo: ScopedRepository, event: BillingEvent): P
   if (isEvent(event, "billing.payment_failed")) {
     const body = `The payment for invoice ${invoiceId} did not go through. Update the payment method to keep the workspace writable during the grace period.`;
     return ownerDeliveries(repo, [{ type: "payment_overdue", title: "Payment failed", body, groupKey }]);
+  }
+  if (isEvent(event, "billing.grace_extended")) {
+    const body = `Invoice ${invoiceId} is still unpaid. The workspace stays writable until ${onDay(event.payload.until)}.`;
+    return ownerDeliveries(repo, [{ type: "billing", title: "More time to pay", body, groupKey }]);
   }
   const [due] = counted(event.payload.daysLeft, "day");
   return ownerDeliveries(repo, [
@@ -730,6 +743,8 @@ export async function resolveDeliveries(repo: ScopedRepository, event: ConsumerE
     isEvent(event, "billing.payment_confirmed") ||
     isEvent(event, "billing.payment_failed") ||
     isEvent(event, "billing.payment_due") ||
+    isEvent(event, "billing.invoice_voided") ||
+    isEvent(event, "billing.grace_extended") ||
     isEvent(event, "workspace.grace_ended")
   ) {
     return billingDeliveries(repo, event);

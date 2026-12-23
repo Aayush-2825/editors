@@ -36,6 +36,7 @@ import {
   confirmPayment,
   createInvoice,
   failPayment,
+  INVOICE_COLUMNS,
   planPrice,
   storagePrice,
 } from "../commands/billing.js";
@@ -69,7 +70,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
 
   const recentInvoices = (repo: ScopedRepository, workspaceId: string) =>
     repo
-      .select()
+      .select(INVOICE_COLUMNS)
       .from(workspaceInvoices)
       .where(eq(workspaceInvoices.workspaceId, workspaceId))
       .orderBy(desc(workspaceInvoices.createdAt))
@@ -86,7 +87,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
         ...request.query,
       });
       const rows = await repo
-        .select({ invoice: workspaceInvoices, cursorKey: keys.key })
+        .select({ invoice: INVOICE_COLUMNS, cursorKey: keys.key })
         .from(workspaceInvoices)
         .where(and(eq(workspaceInvoices.workspaceId, workspaceId), keys.after))
         .orderBy(...keys.orderBy)

@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { text } from "./input.js";
 import type { WorkspaceRole } from "./roles.js";
+import { expectedRowVersionSchema } from "./statuses.js";
 
 export const BYTES_PER_GB_DECIMAL = 1_000_000_000;
 export const STORAGE_WARN_PERCENT = 80;
@@ -111,6 +113,36 @@ export const createInvoiceSchema = z.object({
   provider: z.enum(BILLING_PROVIDERS).default("manual"),
   dueAt: z.string().datetime().optional(),
 });
+
+const instant = z.string().datetime({ offset: true });
+const untilNow = (value: string) => new Date(value).getTime() <= Date.now();
+export const MAX_GRACE_DAYS = 60;
+
+/** A platform admin's commands on one invoice (B7-PLAN §5.1). The amount is always the invoice's own. */
+export const recordPaymentSchema = z.object({
+  method: z.enum(INVOICE_PAYMENT_METHODS).exclude(["provider"]),
+  reference: text(PAYMENT_REFERENCE_LENGTH).optional(),
+  paidAt: instant.refine(untilNow, "A payment cannot be recorded before it is made.").optional(),
+});
+export type RecordPaymentInput = z.infer<typeof recordPaymentSchema>;
+
+export const voidInvoiceSchema = z.object({ reason: text(VOID_REASON_LENGTH) });
+export type VoidInvoiceInput = z.infer<typeof voidInvoiceSchema>;
+
+export const extendGraceSchema = z.object({
+  until: instant.refine(
+    (value) => new Date(value).getTime() <= Date.now() + MAX_GRACE_DAYS * 86_400_000,
+    `Grace can be extended by at most ${MAX_GRACE_DAYS} days from today.`,
+  ),
+});
+export type ExtendGraceInput = z.infer<typeof extendGraceSchema>;
+
+export const recordSetupFeeSchema = z.object({
+  status: z.enum(["paid", "waived"]),
+  reference: text(PAYMENT_REFERENCE_LENGTH).optional(),
+  expectedRowVersion: expectedRowVersionSchema,
+});
+export type RecordSetupFeeInput = z.infer<typeof recordSetupFeeSchema>;
 
 /** The owner paying for the plan: the amount comes from the plan, never the client. */
 export const planCheckoutSchema = z.object({
