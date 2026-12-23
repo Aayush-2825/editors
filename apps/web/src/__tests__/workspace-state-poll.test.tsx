@@ -24,6 +24,7 @@ function Page() {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("an open page and a lock", () => {
@@ -48,5 +49,42 @@ describe("an open page and a lock", () => {
     expect(screen.getByText("read_only")).toBeDefined();
     expect(readPage).toHaveBeenCalledTimes(2);
     expect(STATE_POLL_MS).toBeLessThanOrEqual(15_000);
+  });
+});
+
+describe("an open page nobody is looking at", () => {
+  const hide = (hidden: boolean) => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(hidden ? "hidden" : "visible");
+    window.dispatchEvent(new Event("visibilitychange"));
+  };
+
+  it("does not ask while hidden, nor once it is closed", async () => {
+    vi.useFakeTimers();
+    mocks.getMe.mockResolvedValue({});
+    mocks.getCurrentWorkspace.mockClear().mockResolvedValue({ workspace: { status: "active" }, actor: { role: "editor" } });
+    const client = new QueryClient();
+    const view = render(
+      <QueryClientProvider client={client}>
+        <StaffProviders>
+          <Page />
+        </StaffProviders>
+      </QueryClientProvider>,
+    );
+    await act(() => vi.advanceTimersByTimeAsync(100));
+
+    act(() => hide(true));
+    mocks.getCurrentWorkspace.mockClear();
+    await act(() => vi.advanceTimersByTimeAsync(STATE_POLL_MS * 6));
+    expect(mocks.getCurrentWorkspace).not.toHaveBeenCalled();
+
+    act(() => hide(false));
+    await act(() => vi.advanceTimersByTimeAsync(STATE_POLL_MS + 100));
+    expect(mocks.getCurrentWorkspace).toHaveBeenCalled();
+
+    view.unmount();
+    mocks.getCurrentWorkspace.mockClear();
+    await act(() => vi.advanceTimersByTimeAsync(STATE_POLL_MS * 6));
+    expect(mocks.getCurrentWorkspace).not.toHaveBeenCalled();
   });
 });

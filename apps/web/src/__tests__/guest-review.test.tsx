@@ -386,3 +386,29 @@ describe("a studio locked while the link is open", () => {
     }
   });
 });
+
+describe("a link in a hidden or closed tab", () => {
+  it("is not read again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await mount(verified());
+      api.getShareView.mockResolvedValue(verified());
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      api.getShareView.mockClear();
+      await act(() => vi.advanceTimersByTimeAsync(STATE_POLL_MS * 6));
+      expect(api.getShareView).not.toHaveBeenCalled();
+
+      hidden.mockReturnValue(false);
+      await act(() => vi.advanceTimersByTimeAsync(STATE_POLL_MS + 100));
+      expect(api.getShareView).toHaveBeenCalled();
+
+      cleanup();
+      api.getShareView.mockClear();
+      await act(() => vi.advanceTimersByTimeAsync(STATE_POLL_MS * 6));
+      expect(api.getShareView).not.toHaveBeenCalled();
+      hidden.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
