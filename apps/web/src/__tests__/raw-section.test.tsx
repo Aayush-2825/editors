@@ -162,6 +162,21 @@ describe("what is shown", () => {
   });
 });
 
+it.each([
+  ["A.mov", "video", null],
+  ["A.HEIC", "image", null],
+  ["A.wav", "sound", null],
+  ["notes.txt", "text", "TXT"],
+  ["look.cube", "file", "CUBE"],
+])("draws %s as %s", async (name, shape, onPage) => {
+  mocks.api.listRaw.mockResolvedValue(page({ files: [clip("f", name)] }));
+  view();
+  await screen.findByRole("button", { name: `Actions for ${name}` });
+  const drawing = (await section()).querySelector("svg[data-glyph]")!;
+  expect(drawing.getAttribute("data-glyph")).toBe(shape);
+  expect(drawing.querySelector("text")?.textContent ?? null).toBe(onPage);
+});
+
 describe("whose", () => {
   it("lets a manager filter by person, in the address", async () => {
     const onUrlUpdate = view();

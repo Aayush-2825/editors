@@ -20,6 +20,11 @@
   --border-frame: #33333b;
   --border-control: #6b6b75;
   --overlay-scrim: rgb(0 0 0 / 0.6);
+  /* The solid drawings that stand for what has no picture (12.4). */
+  --glyph-back: #3a3a44;
+  --glyph-front: #5b5b68;
+  --glyph-edge: #8a8a97;
+  --glyph-paper: #d4d4dc;
 
   /* 2.2 Text and accent */
   --fg-strong: #ffffff;
@@ -200,6 +205,10 @@
   --color-frame: var(--border-frame);
   --color-control: var(--border-control);
   --color-scrim: var(--overlay-scrim);
+  --color-glyph-back: var(--glyph-back);
+  --color-glyph-front: var(--glyph-front);
+  --color-glyph-edge: var(--glyph-edge);
+  --color-glyph-paper: var(--glyph-paper);
 
   --color-fg-strong: var(--fg-strong);
   --color-fg-primary: var(--fg-primary);

@@ -55,7 +55,7 @@ export function NodesPage({ place }: { place: HierarchyPlace }) {
       title: folder.name,
       href: carry(crumbHref(folder)),
       icon: <FolderIcon strokeWidth={ICON_STROKE} />,
-      shape: "folder" as const,
+      shape: folder.counts.containers + folder.counts.projects > 0 ? ("folder" as const) : ("empty-folder" as const),
       inside: insideOf(folder.counts),
       menu: actions.menuFor(folder, path),
       dragProps: {

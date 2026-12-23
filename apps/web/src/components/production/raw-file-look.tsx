@@ -1,6 +1,6 @@
 import { FileIcon, FileTextIcon, FilmIcon, ImageIcon, MusicIcon, type LucideIcon } from "lucide-react";
 import { fileExtension, mayHavePreview, VIDEO_CONTENT_TYPES, type ProjectFileKind } from "@repo/shared";
-import { MediaGlyph, ThumbnailFrame } from "@/components/ui";
+import { MediaGlyph, ThumbnailFrame, type GlyphShape } from "@/components/ui";
 import type { RawFileRow } from "@/lib/api-client";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 
@@ -12,13 +12,13 @@ const FOOTAGE = words("braw r3d ari arx crm mpg mpeg wmv 3gp mts m2ts");
 const SOUND = words("wav mp3 aac m4a aif aiff flac ogg opus wma");
 const TEXT = words("pdf doc docx txt md rtf odt pages xls xlsx csv numbers ppt pptx key srt vtt fdx celtx");
 
-function look(name: string): { Icon: LucideIcon; kind: ProjectFileKind } {
+function look(name: string): { Icon: LucideIcon; kind: ProjectFileKind; shape: GlyphShape } {
   const ext = fileExtension(name);
-  if (Object.hasOwn(VIDEO_CONTENT_TYPES, ext) || FOOTAGE.has(ext)) return { Icon: FilmIcon, kind: "raw" };
-  if (PICTURES.has(ext)) return { Icon: ImageIcon, kind: "raw" };
-  if (SOUND.has(ext)) return { Icon: MusicIcon, kind: "music" };
-  if (TEXT.has(ext)) return { Icon: FileTextIcon, kind: "doc" };
-  return { Icon: FileIcon, kind: "other" };
+  if (Object.hasOwn(VIDEO_CONTENT_TYPES, ext) || FOOTAGE.has(ext)) return { Icon: FilmIcon, kind: "raw", shape: "video" };
+  if (PICTURES.has(ext)) return { Icon: ImageIcon, kind: "raw", shape: "image" };
+  if (SOUND.has(ext)) return { Icon: MusicIcon, kind: "music", shape: "sound" };
+  if (TEXT.has(ext)) return { Icon: FileTextIcon, kind: "doc", shape: "text" };
+  return { Icon: FileIcon, kind: "other", shape: "file" };
 }
 
 /** What a new file is, judged by its name. */
@@ -36,10 +36,10 @@ export function RawFilePicture({ file }: { file: RawFileRow }) {
   const { name, media } = file;
   const timecodeMs = media.durationMs ?? undefined;
   if (media.posterUrl) return <ThumbnailFrame flat src={media.posterUrl} timecodeMs={timecodeMs} />;
-  const label = isPreviewComing(file)
-    ? "Making a preview"
-    : mayHavePreview(name)
-      ? "No preview"
-      : fileExtension(name).slice(0, 5).toUpperCase() || "File";
-  return <MediaGlyph shape="file" icon={<RawFileIcon name={name} />} label={label} timecodeMs={timecodeMs} />;
+  const type = fileExtension(name).slice(0, 5).toUpperCase();
+  const label = isPreviewComing(file) ? "Making a preview" : mayHavePreview(name) ? "No preview" : type;
+  const { shape } = look(name);
+  // A page has its type written on it.
+  const isPage = shape === "text" || shape === "file";
+  return <MediaGlyph shape={shape} badge={isPage ? type : undefined} label={isPage && label === type ? undefined : label} timecodeMs={timecodeMs} />;
 }

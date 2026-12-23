@@ -101,7 +101,7 @@ describe("flat forms", () => {
     expect(screen.getByRole("link", { name: "All" }).className).not.toMatch(/rounded-full/);
   });
 
-  it.each(["client", "folder", "project", "file"] as const)("a %s without a picture is drawn, with a word and no box", (shape) => {
+  it.each(["client", "folder", "empty-folder", "project", "video", "planned", "image", "sound", "text", "file"] as const)("a %s without a picture is drawn, with a word and no box", (shape) => {
     const { container } = renderWithTooltips(<MediaGlyph shape={shape} label="HEIC" version={2} timecodeMs={5000} />);
     expect(screen.getByText("HEIC")).toBeTruthy();
     expect(screen.getByText("v2")).toBeTruthy();
@@ -113,5 +113,10 @@ describe("flat forms", () => {
     expect(edge).not.toContain("border");
     expect(edge).toEqual(expect.arrayContaining(["group-aria-selected/media:border-2", "group-aria-selected/media:border-fg-strong"]));
     expect(container.innerHTML).not.toMatch(BOX);
+  });
+
+  it.each(["text", "file"] as const)("a %s has its type written on the page", (shape) => {
+    const { container } = renderWithTooltips(<MediaGlyph shape={shape} badge="PDF" />);
+    expect(container.querySelector("svg text")?.textContent).toBe("PDF");
   });
 });

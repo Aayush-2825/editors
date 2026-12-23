@@ -43,8 +43,8 @@ export function NodeCollection({ label, mode, items }: { label: string; mode: Vi
             dragProps={dragProps}
             title={title}
             href={href}
-            lines={due ? [due] : []}
-            picture={<MediaGlyph shape={shape} label={inside} />}
+            lines={due ? [inside, due] : [inside]}
+            picture={<MediaGlyph shape={shape} />}
             menu={menu}
             meta={status ? [<StatusLabel key="status" {...status} />] : []}
           />

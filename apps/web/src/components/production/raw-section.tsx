@@ -331,12 +331,12 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
                 onOpen={onOpen}
                 picture={
                   entry.kind === "folder" ? (
-                    <MediaGlyph shape="folder" label={inside} />
+                    <MediaGlyph shape={entry.row.counts.files + entry.row.counts.folders > 0 ? "folder" : "empty-folder"} />
                   ) : (
                     <RawFilePicture file={entry.row} />
                   )
                 }
-                lines={entry.kind === "file" ? [inside] : []}
+                lines={[inside]}
                 menu={menu}
                 meta={owners ? [owners] : []}
                 dragProps={dragProps}

@@ -3,7 +3,6 @@
 import * as React from "react";
 import { FilmIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { MediaGlyph } from "./media-glyph";
 import { Spinner } from "./spinner";
 import { formatTimecode } from "./timecode";
@@ -75,8 +74,7 @@ export function ThumbnailFrame({
   if (flat && resolved !== "ready") {
     return (
       <MediaGlyph
-        shape="file"
-        icon={resolved === "processing" ? <Spinner /> : <FilmIcon strokeWidth={ICON_STROKE} />}
+        shape="video"
         label={STATE_LABEL[resolved]}
         version={version}
         timecodeMs={timecodeMs}
