@@ -21,6 +21,7 @@ import {
   chatTypingEventSchema,
   notificationServerEventSchema,
   type WorkspaceRole,
+  type WorkspaceStatus,
 } from "@repo/shared";
 import { createAdapter } from "@socket.io/redis-adapter";
 import { Server, type Socket } from "socket.io";
@@ -60,6 +61,8 @@ export function createRealtimeServer(options?: {
   rootDomain?: string;
   /** Overrides the `/yjs` size and connection limits (tests use small ones). */
   yjsLimits?: Partial<YjsLimits>;
+  /** How often the status of the workspaces open here is read again (tests use a short one). */
+  statusSweepMs?: number;
 }) {
   const effectiveEnv = {
     ...process.env,
@@ -144,6 +147,34 @@ export function createRealtimeServer(options?: {
       .emit("notification:new", event.notification);
   });
 
+  const statusOf = async (workspaceId: string): Promise<WorkspaceStatus> => {
+    const [workspace] = await repository
+      .systemScope(workspaceId, "realtime workspace status")
+      .select({ status: workspaces.status })
+      .from(workspaces)
+      .limit(1);
+    return workspace?.status ?? "suspended";
+  };
+  const applyStatus = async (workspaceId: string, status: WorkspaceStatus) => {
+    // Chat asks for the status at every event; a suspended workspace is not listened to either.
+    if (status === "suspended") io.local.in(`ws:${workspaceId}`).disconnectSockets(true);
+    await scriptSync.recheckWorkspace(workspaceId, status);
+  };
+  // A message is lost while Redis or the database is away, and nobody sends it again.
+  const sweepStatuses = async () => {
+    const open = scriptSync.workspaceIds();
+    for (const socket of io.of("/").sockets.values()) open.add((socket.data as RealtimeSocketData).workspaceId);
+    for (const id of open) await applyStatus(id, await statusOf(id));
+  };
+  let sweeping = false;
+  const sweep = setInterval(() => {
+    if (sweeping) return;
+    sweeping = true;
+    sweepStatuses()
+      .catch((error: unknown) => console.error("[realtime] Could not read the workspaces' statuses:", error instanceof Error ? error.message : String(error)))
+      .finally(() => (sweeping = false));
+  }, options?.statusSweepMs ?? 60_000);
+
   // Access changes (§5.8): evict this node's sockets of a removed or re-roled member,
   // or take them out of the chat rooms of a project they lost.
   void startAccessEviction({
@@ -151,17 +182,7 @@ export function createRealtimeServer(options?: {
     subscriber: accessEventsClient,
     // Open script documents are not Socket.IO sockets: ask them again too.
     afterChange: (event) => scriptSync.recheck(event),
-    onWorkspaceStatus: async (workspaceId) => {
-      const [workspace] = await repository
-        .systemScope(workspaceId, "realtime workspace status")
-        .select({ status: workspaces.status })
-        .from(workspaces)
-        .limit(1);
-      const status = workspace?.status ?? "suspended";
-      scriptSync.recheckWorkspace(workspaceId, status);
-      // Chat asks for the status at every event; a suspended workspace is not listened to either.
-      if (status === "suspended") io.local.in(`ws:${workspaceId}`).disconnectSockets(true);
-    },
+    onWorkspaceStatus: async (workspaceId) => applyStatus(workspaceId, await statusOf(workspaceId)),
     channelIdsForProjects: async (workspaceId, projectIds) => {
       if (projectIds.length === 0) return [];
       const rows = await repository
@@ -286,15 +307,6 @@ export function createRealtimeServer(options?: {
 
     const repo = repository.scoped({ workspaceId: data.workspaceId });
 
-    const resolveWorkspaceStatus = async () => {
-      const [workspace] = await repo
-        .select({ status: workspaces.status })
-        .from(workspaces)
-        .where(eq(workspaces.id, data.workspaceId))
-        .limit(1);
-      return workspace?.status ?? "suspended";
-    };
-
     const resolveAccessibleChannel = async (channelId: unknown) => {
       if (typeof channelId !== "string") return null;
       const [channel] = await repo
@@ -358,16 +370,16 @@ export function createRealtimeServer(options?: {
     });
 
     socket.on("chat:typing", async (payload: unknown) => {
-      if (!canWriteWorkspaceRealtime(await resolveWorkspaceStatus())) {
-        socket.emit("chat:error", { code: "FORBIDDEN", reason: "read_only" });
-        return;
-      }
-      const parsed = chatTypingEventSchema.safeParse(payload);
-      if (!parsed.success) {
-        socket.emit("chat:error", { code: "INVALID_EVENT" });
-        return;
-      }
       try {
+        if (!canWriteWorkspaceRealtime(await statusOf(data.workspaceId))) {
+          socket.emit("chat:error", { code: "FORBIDDEN", reason: "read_only" });
+          return;
+        }
+        const parsed = chatTypingEventSchema.safeParse(payload);
+        if (!parsed.success) {
+          socket.emit("chat:error", { code: "INVALID_EVENT" });
+          return;
+        }
         const channel = await resolveAccessibleChannel(parsed.data.channelId);
         const room = `${wsRoom}:channel:${parsed.data.channelId}`;
         if (!channel || !socket.rooms.has(room)) {
@@ -387,16 +399,16 @@ export function createRealtimeServer(options?: {
     });
 
     socket.on("chat:refresh", async (payload: unknown) => {
-      if (!canWriteWorkspaceRealtime(await resolveWorkspaceStatus())) {
-        socket.emit("chat:error", { code: "FORBIDDEN", reason: "read_only" });
-        return;
-      }
-      const parsed = chatChannelEventSchema.safeParse(payload);
-      if (!parsed.success) {
-        socket.emit("chat:error", { code: "INVALID_EVENT" });
-        return;
-      }
       try {
+        if (!canWriteWorkspaceRealtime(await statusOf(data.workspaceId))) {
+          socket.emit("chat:error", { code: "FORBIDDEN", reason: "read_only" });
+          return;
+        }
+        const parsed = chatChannelEventSchema.safeParse(payload);
+        if (!parsed.success) {
+          socket.emit("chat:error", { code: "INVALID_EVENT" });
+          return;
+        }
         const channel = await resolveAccessibleChannel(parsed.data.channelId);
         const room = `${wsRoom}:channel:${parsed.data.channelId}`;
         if (!channel || !socket.rooms.has(room)) {
@@ -417,6 +429,7 @@ export function createRealtimeServer(options?: {
   });
 
   async function close() {
+    clearInterval(sweep);
     scriptSync.close();
     await io.close();
     await pubClient.quit().catch(() => undefined);

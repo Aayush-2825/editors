@@ -54,10 +54,12 @@ export interface ConnectionContext {
   readonly userId: string;
   readonly workspaceId: string;
   readonly scriptId: string;
+  /** The workspace was locked when this was last asked, so an unlock may let them write. */
+  locked: boolean;
 }
 
 type ScriptAccess =
-  | { readonly ok: true; readonly role: WorkspaceRole; readonly workspaceId: string; readonly readOnly: boolean }
+  | { readonly ok: true; readonly role: WorkspaceRole; readonly workspaceId: string; readonly readOnly: boolean; readonly locked: boolean }
   | { readonly ok: false; readonly reason: "SCRIPT_NOT_FOUND" | "WORKSPACE_UNAVAILABLE" | "FORBIDDEN" };
 
 const toBytes = (data: RawData): Uint8Array => {
@@ -144,6 +146,7 @@ export function createScriptSync(options: ScriptSyncOptions) {
       ok: true,
       role: member.role,
       workspaceId: script.workspaceId,
+      locked: workspace.status === "read_only",
       readOnly: workspace.status === "read_only" || isArchived || !canEditScript(member.role),
     };
   }
@@ -178,7 +181,7 @@ export function createScriptSync(options: ScriptSyncOptions) {
         }
 
         if (access.readOnly) ctx.connectionConfig.readOnly = true;
-        return { userId: session.user.id, workspaceId: access.workspaceId, scriptId };
+        return { userId: session.user.id, workspaceId: access.workspaceId, scriptId, locked: access.locked };
       } finally {
         const left = (pendingByDocument.get(ctx.documentName) ?? 1) - 1;
         if (left <= 0) pendingByDocument.delete(ctx.documentName);
@@ -186,9 +189,15 @@ export function createScriptSync(options: ScriptSyncOptions) {
       }
     },
     async connected({ connection, context }) {
-      const access = await authorizeScript(context.userId, context.scriptId);
-      if (!access.ok) evict(connection, CLOSE_FORBIDDEN, access.reason);
-      else if (access.readOnly && !connection.readOnly) evict(connection, CLOSE_WORKSPACE_STATUS, "WORKSPACE_STATUS_CHANGED");
+      try {
+        const access = await authorizeScript(context.userId, context.scriptId);
+        if (!access.ok) evict(connection, CLOSE_FORBIDDEN, access.reason);
+        else if (access.readOnly !== connection.readOnly) evict(connection, CLOSE_WORKSPACE_STATUS, "WORKSPACE_STATUS_CHANGED");
+      } catch (error) {
+        // Thrown on, it would tell the editor "refused" for good and leave the connection writing. It tries again.
+        log(`[realtime] Could not check a connection again: ${error instanceof Error ? error.message : String(error)}`);
+        evict(connection, CLOSE_WORKSPACE_STATUS, "WORKSPACE_STATUS_CHANGED");
+      }
     },
     async onLoadDocument(ctx) {
       const scriptId = parseScriptDocumentName(ctx.documentName);
@@ -297,24 +306,42 @@ export function createScriptSync(options: ScriptSyncOptions) {
           if (!answers.has(key)) answers.set(key, authorizeScript(event.userId, key));
           const access = await answers.get(key)!;
           if (!access.ok) evict(connection, CLOSE_FORBIDDEN, access.reason);
-          else if (access.readOnly) connection.readOnly = true;
+          else if (access.readOnly) {
+            connection.readOnly = true;
+            context.locked = access.locked;
+          }
         }
       }
     },
 
     /**
-     * The workspace's status changed: whoever may write in a locked workspace, or
-     * not in an open one, is closed. The editor connects again by itself and the
-     * same rule as ever says what it may do, which it cannot be told otherwise.
+     * The workspace's status changed: whoever can still write in a locked workspace,
+     * or may write again in an open one, is closed. The editor connects again by
+     * itself and is told what it may do, which it cannot be told otherwise.
      */
-    recheckWorkspace(workspaceId: string, status: WorkspaceStatus): void {
-      const writable = isWorkspaceWritable(status);
+    async recheckWorkspace(workspaceId: string, status: WorkspaceStatus): Promise<void> {
+      const answers = new Map<string, Promise<ScriptAccess>>();
       for (const document of [...hocuspocus.documents.values()]) {
         for (const connection of document.getConnections()) {
-          if ((connection.context as Partial<ConnectionContext> | undefined)?.workspaceId !== workspaceId) continue;
-          if (status === "suspended" || connection.readOnly === writable) evict(connection, CLOSE_WORKSPACE_STATUS, "WORKSPACE_STATUS_CHANGED");
+          const context = connection.context as Partial<ConnectionContext> | undefined;
+          if (!context?.scriptId || !context.userId || context.workspaceId !== workspaceId) continue;
+          if (isWorkspaceWritable(status)) {
+            // Read-only for another reason, their role or an archived project, stays as it is.
+            if (!connection.readOnly || !context.locked) continue;
+            const key = `${context.userId} ${context.scriptId}`;
+            if (!answers.has(key)) answers.set(key, authorizeScript(context.userId, context.scriptId));
+            const access = await answers.get(key)!;
+            if (!access.ok || access.readOnly) continue;
+          } else if (status !== "suspended" && connection.readOnly) continue;
+          evict(connection, CLOSE_WORKSPACE_STATUS, "WORKSPACE_STATUS_CHANGED");
         }
       }
+    },
+
+    /** The workspaces whose scripts are open here. */
+    workspaceIds(): Set<string> {
+      const connections = [...hocuspocus.documents.values()].flatMap((document) => document.getConnections());
+      return new Set(connections.flatMap(({ context }) => (context as Partial<ConnectionContext> | undefined)?.workspaceId ?? []));
     },
 
     close() {

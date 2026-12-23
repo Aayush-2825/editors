@@ -12,7 +12,7 @@ import type { FastifyRequest, InjectOptions } from "fastify";
 import { randomUUID } from "node:crypto";
 import { eq, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ACCESS_A, asOwnerA, CONTAINER_A, FILE_A, RAW_FOLDER_A, handle, routes, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
+import { ACCESS_A, asOwnerA, CONTAINER_A, FILE_A, RAW_FOLDER_A, handle, routes, ownerPool, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { requireRequestAuthz } from "./middleware/authz.js";
 
@@ -536,16 +536,30 @@ const registered = () =>
     .filter((route) => !["HEAD", "OPTIONS"].includes(route.method) && !route.url.startsWith(PROBE))
     .map((route) => `${route.method} ${route.url}`);
 
+/** Every row of every table that carries workspace A's id, as one digest per table. */
+async function everything(): Promise<Record<string, string>> {
+  const { rows: tables } = await ownerPool().query<{ name: string }>(
+    `SELECT c.table_name AS name FROM information_schema.columns c JOIN information_schema.tables t USING (table_schema, table_name)
+      WHERE c.table_schema = 'public' AND c.column_name = 'workspace_id' AND t.table_type = 'BASE TABLE' ORDER BY 1`,
+  );
+  const digest = (name: string, where: string) => `SELECT '${name}' AS name, md5(coalesce(string_agg(t::text, '|' ORDER BY t::text), '')) AS digest FROM "${name}" t WHERE ${where}`;
+  const { rows } = await ownerPool().query<{ name: string; digest: string }>(
+    [digest("workspaces", "id = 'a'"), ...tables.map(({ name }) => digest(name, "workspace_id = 'a'"))].join(" UNION ALL "),
+  );
+  expect(rows.length).toBeGreaterThan(50);
+  return Object.fromEntries(rows.map((row) => [row.name, row.digest]));
+}
+
 /** What a write does in workspace A while it is locked: its status, its reason if refused, and whether anything changed. */
 async function whileLocked(method: string, url: string, payload?: object) {
   gate.locked = true;
-  const before = JSON.stringify(await snapshot("a"));
+  const before = await everything();
   const response = await asOwnerA(method as InjectOptions["method"], url, payload, { "idempotency-key": randomUUID() });
   const body = (response.body ? response.json() : {}) as { reason?: string };
   return {
     status: response.statusCode,
     ...(response.statusCode === 403 ? { reason: body.reason } : {}),
-    changed: JSON.stringify(await snapshot("a")) !== before,
+    changed: Object.entries(await everything()).flatMap(([table, digest]) => (before[table] === digest ? [] : [table])),
   };
 }
 
@@ -590,7 +604,17 @@ describe("in a locked workspace", () => {
   });
 
   it.each(refused)("%s is refused and changes nothing", async (route, request) => {
-    expect(await whileLocked(route.split(" ")[0]!, request.url, request.payload)).toEqual({ status: 403, reason: "read_only", changed: false });
+    expect(await whileLocked(route.split(" ")[0]!, request.url, request.payload)).toEqual({ status: 403, reason: "read_only", changed: [] });
+  });
+
+  // The routes whose body decides what they do, by their other branch.
+  it.each<[string, string, object]>([
+    ["PATCH", "/payouts/requests/payout-a", { status: "rejected", rejectionReason: "No", expectedRowVersion: 0 }],
+    ["POST", "/projects/project-a/raw/folders", { name: "New", parentId: RAW_FOLDER_A }],
+    ["PUT", "/projects/project-a/member-assignments", { memberId: "member-a", assigned: false }],
+    ["PUT", "/projects/project-a/client-access", { memberId: "member-a", granted: false }],
+  ])("%s %s with %j is refused and changes nothing", async (method, url, payload) => {
+    expect(await whileLocked(method, url, payload)).toEqual({ status: 403, reason: "read_only", changed: [] });
   });
 
   it("the others are not stopped by the lock", async () => {

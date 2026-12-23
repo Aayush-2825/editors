@@ -625,6 +625,8 @@ describe("a locked workspace", () => {
       const other = new Browser();
       expect((await other.enter(s.link.token, { name: "Late", email: "late@client.test" })).statusCode).toBe(200);
       expect((await other.view(s.link.token)).statusCode).toBe(200);
+      expect((await ask(other, s.link.token)).statusCode).toBe(202);
+      expect((await confirm(other, s.link.token, guestCodes.at(-1)!.code)).statusCode).toBe(200);
     } finally {
       await handle.db.update(workspaces).set({ status: "active", lockSource: null }).where(eq(workspaces.id, "a"));
     }

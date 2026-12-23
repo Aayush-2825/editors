@@ -326,7 +326,7 @@ A project with an approved or delivered deliverable is not deleted (`409`); it i
 
 Blocked: starting an upload (one that had started may finish or be cancelled, B7 Q5), creating/editing projects, tasks, comments, decisions, share links, payouts.
 Reading stays allowed, including studio, team, payout and billing pages (A5.3b).
-**Allowed (allowlist):** sign-in/out, session revoke, 2FA/security settings, revoke share links, revoke members, mark notifications read/archive, billing page + the owner paying the plan or buying storage (`billing_pay`, `billing_purchase_storage`) + provider portal + webhooks, data export, viewing and playback, existing share-link viewing.
+**Allowed (allowlist):** sign-in/out, session revoke, 2FA/security settings, revoke share links, revoke members, mark notifications read/archive, billing page + the owner paying the plan or buying storage (`billing_pay`, `billing_purchase_storage`) + provider portal + webhooks, data export, viewing and playback, existing share-link viewing (with entering a name, a passcode or an emailed code), one's own read marks in chat and guides. Every route that changes something is classified in `route-inventory.integration.test.ts`; one that is not fails it.
 
 ### 5.8 Revocation semantics
 
@@ -338,7 +338,7 @@ Reading stays allowed, including studio, team, payout and billing pages (A5.3b).
 | Share link revoked | New guest sessions and new playback/download authorizations denied immediately; already-issued signed URLs stay valid until their expiry (≤ 15 min playlist/segment TTL, ≤ 5 min download TTL) |
 | Version made internal | Removed from portal/link listings; next playlist authorization denied |
 | Workspace suspended | No new playback or upload authorization; its sockets are disconnected |
-| Workspace locked or unlocked | `workspace.status_changed`, written in the command's transaction, reaches every realtime node through the realtime-access consumer within seconds. A `/yjs` connection whose right to write no longer matches is closed with 4423; the editor connects again by itself, read-only or writable |
+| Workspace locked or unlocked | `workspace.status_changed`, written in the command's transaction, reaches every realtime node through the realtime-access consumer within seconds; a node that missed it reads the status of the workspaces open on it once a minute. A `/yjs` connection whose right to write no longer matches is closed with 4423; the editor connects again by itself, read-only or writable |
 
 Requests carry the actor's `epoch`; if it differs from the current one, the server reloads the context (no stale grants).
 
