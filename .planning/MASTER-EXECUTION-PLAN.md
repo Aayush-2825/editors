@@ -438,7 +438,7 @@ Detail: SCRIPTS-V2-PLAN, STORYBOARDS-PLAN (RG1, RG2), CONVERSATIONS-PLAN part A.
 
 #### P4-A `phase-4/scripts-engine-server`, slot 0027, base `main` with P3
 
-**Database:** `scripts` (`row_version`, `event_seq`, `yjs_state_bin`, `deleted_at`, `archived_at`, `production_status`, `idea_position`, `target_platform`, `hook`, unique `(workspace_id, project_id, id)`); `script_versions` (`content`, `review_status`, `is_client_visible`, `client_download_enabled`, version columns, two uniques); `script_members`, `script_templates`, `script_block_tasks` **new**; `review_requests` subject columns and checks; the script branch of `comments`; `share_links.script_id`. Rows of `script_comments` are copied into `comments`; counts must match.
+**Database:** `scripts` (`row_version`, `event_seq`, `yjs_state_bin`, `deleted_at`, `archived_at`, `production_status`, `idea_position`, `target_platform`, `target_duration_seconds`, `hook`, unique `(workspace_id, project_id, id)`); `script_versions` (`content`, `review_status`, `is_client_visible`, `client_download_enabled`, version columns, two uniques); `script_members`, `script_templates`, `script_block_tasks` **new**; `review_requests` subject columns and checks; the script branch of `comments`; `share_links.script_id`. Rows of `script_comments` are copied into `comments`; counts must match.
 
 **Actions**
 
@@ -465,13 +465,13 @@ Detail: SCRIPTS-V2-PLAN, STORYBOARDS-PLAN (RG1, RG2), CONVERSATIONS-PLAN part A.
 
 #### P4-B `phase-4/scripts-mentions-web`, slot 0028, base `main` with P4-A
 
-A vertical slice: `comment_mentions`, `comments.about_comment_id`, `notification_preferences.time_zone` and `.digest_sent_for`; candidates and mentions on comments; "Discuss with team"; one daily digest. No new action. Then the screens: the script section with scene and shot blocks, versions and compare, comments and review in the side panel, the picker for several scripts, the ideas board on `/scripts`, templates, the client's script view, the mention composer.
+A vertical slice: `comment_mentions`, `comments.about_comment_id`, `notification_preferences.time_zone` and `.digest_sent_for`; candidates and mentions on comments; "Discuss with team"; one daily digest. No new action. Then the screens: the script section with scene and shot blocks, **videos, pictures, files and notes dragged in from Edited and Raw, or added by menu and `/`** (SCRIPTS-V2 §12.1), running time, a two-column view, the shot list with footage coverage and hook variants (§12.2), versions and compare, comments and review in the side panel, the picker for several scripts, the ideas board on `/scripts`, templates, the client's script view, the mention composer.
 
 **Leak rules:** a person can be mentioned only if they may see that comment; an unknown id and an invisible person get the same answer; no email in the candidate list; an internal thread about a client's note is never hinted at outside.
 
-**Verification:** CONVERSATIONS §8 part A; the candidate oracle for every subject and audience; the digest cannot be sent twice for a day.
+**Verification:** SCRIPTS-V2 §12.4; CONVERSATIONS §8 part A; the candidate oracle for every subject and audience; the digest cannot be sent twice for a day.
 
-> **Demo 4.** Write scenes and shots inside the project, compare two versions, turn a shot into a task, send the script to the client and get it approved. Mention a colleague in a comment and discuss a client's note without the client knowing.
+> **Demo 4.** Write scenes and shots inside the project, drag a clip and a picture from Raw to a line of the script, see its running time and which shots have no footage, compare two versions, turn a shot into a task, send the script to the client and get it approved. Mention a colleague in a comment and discuss a client's note without the client knowing.
 
 ---
 

@@ -85,6 +85,9 @@ A chat message can link to a video timestamp, a task, a script block or a storyb
 | Ideas board; "turn idea into a project" in one click | L-Must | New |
 | Scene and shot blocks; "create storyboard frame from this block"; "create task from this block" | L-Must | New |
 | Embedded video at a timestamp | L-Should | New |
+| Drag videos, pictures, files and notes of the project into the script | L-Must | New (SCRIPTS-V2 §12.1) |
+| Running time, two-column view, shot list from the script, agency templates | L-Must | New (SCRIPTS-V2 §12.2) |
+| Footage coverage per shot, hook variants to planned videos | L-Should | New (SCRIPTS-V2 §12.2) |
 | Notion databases, relations, formulas, AI writing | Post (do not build) | |
 
 ### M6 Conversations (Discord/Slack habits, kept inside the work)
