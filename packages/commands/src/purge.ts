@@ -17,6 +17,7 @@ import {
   isNotNull,
   isNull,
   lte,
+  or,
   projectContainers,
   projectFileMedia,
   projectFiles,
@@ -91,8 +92,16 @@ async function hasHistory(tx: ScopedRepository, deliverableIds: readonly string[
 async function purgeProject(tx: ScopedRepository, id: string, now: Date, deleteMedia: DeleteMedia): Promise<boolean> {
   const [project] = await tx.select().from(projects).where(and(eq(projects.id, id), lte(projects.purgeAfter, now))).for("update");
   if (!project) return false;
-  const inside = await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.projectId, id)).orderBy(asc(deliverables.id)).for("update");
-  const deliverableIds = inside.map((row) => row.id);
+  // projects → share_links → deliverables: the links the cascade takes are locked in that order first.
+  const videos = await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.projectId, id)).orderBy(asc(deliverables.id));
+  const deliverableIds = videos.map((row) => row.id);
+  await tx
+    .select({ id: shareLinks.id })
+    .from(shareLinks)
+    .where(or(eq(shareLinks.projectId, id), inArray(shareLinks.deliverableId, deliverableIds)))
+    .orderBy(asc(shareLinks.id))
+    .for("update");
+  await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.projectId, id)).orderBy(asc(deliverables.id)).for("update");
   if (await hasHistory(tx, deliverableIds)) throw new Error("has review or payment history");
   const cut = await tx.select().from(versions).where(inArray(versions.deliverableId, deliverableIds));
   const files = await tx.select().from(projectFiles).where(eq(projectFiles.projectId, id));
