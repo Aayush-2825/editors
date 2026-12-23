@@ -76,7 +76,6 @@ import {
   TableRow,
   toast,
 } from "@repo/ui";
-import { PlatformShell } from "@/components/shell/platform-shell";
 import {
   api,
   type AccessRequestRow,
@@ -355,29 +354,13 @@ export default function PlatformAdminPage() {
       : 0;
 
   return (
-    <PlatformShell
-      user={
-        me
-          ? {
-              name: me.user.name,
-              email: me.user.email,
-              role: me.user.isPlatformAdmin ? "platform_admin" : undefined,
-            }
-          : null
-      }
-      headerActions={
-        <Button
-          variant="outline"
-          size="sm"
-          aria-label="Refresh"
-          className="px-2.5 sm:px-3"
-          onClick={() => void loadAll()}
-        >
+    <>
+      <div className="flex justify-end pb-4">
+        <Button variant="outline" size="sm" className="pointer-coarse:min-h-11" onClick={() => void loadAll()}>
           <RefreshCwIcon data-icon="inline-start" />
-          <span className="hidden sm:inline">Refresh</span>
+          Refresh
         </Button>
-      }
-    >
+      </div>
       {loading ? (
         <div className="grid gap-5 lg:grid-cols-12">
           <Skeleton className="h-44 rounded-xl lg:col-span-7" />
@@ -1173,7 +1156,7 @@ export default function PlatformAdminPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </PlatformShell>
+    </>
   );
 }
 

@@ -410,6 +410,26 @@
   }
 }
 
+/* How far a project is, under the words that say it (6.7). */
+@utility portal-progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 4px;
+  border: 0;
+  background: var(--border-subtle);
+
+  &::-webkit-progress-bar {
+    background: var(--border-subtle);
+  }
+  &::-webkit-progress-value {
+    background: var(--status-success-solid);
+  }
+  &::-moz-progress-bar {
+    background: var(--status-success-solid);
+  }
+}
+
 .text-stat {
   font-size: 40px;
   line-height: 44px;

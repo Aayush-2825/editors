@@ -7,7 +7,6 @@ import * as React from "react";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import BillingPage from "@/app/billing/page";
-import ClientPortalPage from "@/app/portal/page";
 import TeamManagementPage from "@/app/team/page";
 import { PayoutsWorkspaceClient } from "@/components/payouts/payouts-workspace-client";
 import { ProjectMembersPanel } from "@/components/projects/project-members-panel";
@@ -18,7 +17,6 @@ import { renderWithTooltips } from "./render";
 const api = vi.hoisted(() => ({
   getCurrentWorkspace: vi.fn(),
   getMe: vi.fn(),
-  getPortalContext: vi.fn(),
   getPayoutSummary: vi.fn(),
   getWorkspaceBilling: vi.fn(),
   listBillingInvoices: vi.fn(),
@@ -235,36 +233,6 @@ it("payout requests and ledger each load more", async () => {
   expect(await screen.findByText(/Requester 2/)).toBeDefined();
   await more();
   expect(await screen.findByText(/Ledger note 2/)).toBeDefined();
-});
-
-describe("portal", () => {
-  const video = (n: number, status: string) => ({
-    id: `d${n}`,
-    projectId: "p1",
-    name: `Video ${n}`,
-    folderName: null,
-    status,
-    deliveredAt: null,
-    versionCount: 1,
-    currentVersion: { id: `v${n}`, versionNumber: 1, reviewStatus: status },
-    _perm: { actions: ["view"] },
-  });
-
-  it("reads every page, so a waiting video on a later one is featured and counted", async () => {
-    api.getPortalContext.mockImplementation((_slug, page: { cursor?: string } = {}) =>
-      Promise.resolve({
-        workspace: { id: "w", name: "Studio", slug: "studio", status: "active" },
-        client: { id: "c", name: "Northstar", company: null },
-        projects: [{ id: "p1", name: "Film", status: "active", dueAt: null }],
-        deliverables: [page.cursor ? video(2, "awaiting_review") : video(1, "approved")],
-        versions: [{ id: page.cursor ? "v2" : "v1", posterUrl: null }],
-        nextCursor: page.cursor ? null : "n1",
-      }),
-    );
-    renderWithTooltips(<ClientPortalPage />);
-    expect(await screen.findByText("Waiting for your approval")).toBeDefined();
-    expect(screen.getByText("1/2 approved")).toBeDefined();
-  });
 });
 
 describe("comments of a version", () => {

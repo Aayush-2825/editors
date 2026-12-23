@@ -16,7 +16,7 @@ export interface ReviewBarProps {
 export function ReviewBar({ versions, currentId, onSelectVersion, status, children }: ReviewBarProps) {
   return (
     <div role="group" aria-label="Review" className="flex min-h-(--review-action-h) flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2">
-      <div className="flex max-w-full min-w-0 items-center gap-3">
+      <div className="flex max-w-full min-w-0 flex-wrap items-center gap-x-3">
         <VersionStack versions={versions} currentId={currentId} onSelect={onSelectVersion} />
         {status ? <StatusLabel status={status.tone} label={status.label} className="shrink-0" /> : null}
       </div>

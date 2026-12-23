@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import type { Perm } from "@/lib/api-client";
-import { disabledCopy } from "@/lib/reason-copy";
+import { useCopy } from "@/lib/use-copy";
 import { Button, type ButtonProps } from "./button";
 import { ConfirmButton } from "./confirm-button";
 
@@ -22,6 +22,7 @@ export interface ActionButtonProps extends Omit<ButtonProps, "onClick" | "childr
  * else (the role may never do it) renders nothing.
  */
 export function ActionButton({ action, perm, onPress, confirmLabel, children, ...rest }: ActionButtonProps) {
+  const { disabledCopy } = useCopy();
   const allowed = perm?.actions.includes(action);
   const reason = perm?.denied?.[action];
   const shown = reason === "state" || reason === "read_only";

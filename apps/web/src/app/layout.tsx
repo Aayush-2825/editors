@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
-import { AppProviders } from "@/components/providers";
+import { RouteProviders } from "@/components/route-providers";
 import { themeColor } from "@/lib/design-tokens";
 import "./globals.css";
 
@@ -41,7 +41,7 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <body className="min-h-dvh bg-background font-sans text-foreground antialiased">
-        <AppProviders>{children}</AppProviders>
+        <RouteProviders>{children}</RouteProviders>
       </body>
     </html>
   );

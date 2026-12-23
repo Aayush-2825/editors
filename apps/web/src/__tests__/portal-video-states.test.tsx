@@ -9,7 +9,6 @@ import { renderWithTooltips } from "./render";
 // One object, as Next gives: the page reads again when it changes.
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 const mocks = vi.hoisted(() => ({
-  getPortalContext: vi.fn(),
   getVideoVersionDetail: vi.fn(),
   listVideoComments: vi.fn(),
   decideReviewRequest: vi.fn(),
@@ -23,13 +22,9 @@ vi.mock("next/navigation", () => ({
   useRouter: () => router,
   useParams: () => ({ versionId: "v1" }),
 }));
-vi.mock("@/components/shell/client-portal-shell", () => ({
-  ClientPortalShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-}));
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.getPortalContext.mockResolvedValue({ workspace: { name: "Studio" } });
   mocks.listVideoComments.mockResolvedValue({ comments: [], nextCursor: null });
 });
 afterEach(cleanup);
@@ -39,12 +34,6 @@ describe("portal video page", () => {
     mocks.getVideoVersionDetail.mockReturnValue(new Promise(() => {}));
     renderWithTooltips(<PortalVideoReviewPage />);
     expect(screen.getByRole("status", { name: "Loading video" })).toBeDefined();
-  });
-
-  it("asks the portal for one video, since it only shows the workspace name", () => {
-    mocks.getVideoVersionDetail.mockReturnValue(new Promise(() => {}));
-    renderWithTooltips(<PortalVideoReviewPage />);
-    expect(mocks.getPortalContext).toHaveBeenCalledWith(undefined, { limit: 1 });
   });
 
   it("says a missing or hidden video is not available", async () => {

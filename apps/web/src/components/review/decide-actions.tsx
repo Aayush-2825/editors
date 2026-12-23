@@ -7,7 +7,7 @@ import { Field, FormDialog } from "@/components/ui/form-dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import { ApiClientError, type Perm } from "@/lib/api-client";
-import { errorCopy } from "@/lib/reason-copy";
+import { useCopy } from "@/lib/use-copy";
 import { useIntent } from "@/lib/use-intent";
 
 export interface DecideActionsProps {
@@ -19,16 +19,19 @@ export interface DecideActionsProps {
   send: (input: DecideReviewRequestInput, idempotencyKey: string) => Promise<unknown>;
   /** Reads the version again, after a decision and after a refusal that says it changed. */
   refresh: () => Promise<unknown>;
+  /** Opens with the form for changes, for someone who pressed it before they had shown who they are. */
+  startAsking?: boolean;
 }
 
 const hasChanged = (error: unknown) => error instanceof ApiClientError && (error.status === 409 || error.status === 404);
 
 /** Request changes and Approve. Approve is the one primary action of the page while it is offered. */
-export function DecideActions({ versionNumber, perm, expectedRowVersion, send, refresh }: DecideActionsProps) {
+export function DecideActions({ versionNumber, perm, expectedRowVersion, send, refresh, startAsking = false }: DecideActionsProps) {
   const { push } = useToast();
+  const { errorCopy } = useCopy();
   const intent = useIntent();
   const [sending, setSending] = React.useState(false);
-  const [asking, setAsking] = React.useState(false);
+  const [asking, setAsking] = React.useState(startAsking);
   // Outlives the dialog: someone else's decision must not cost what was typed.
   const [reason, setReason] = React.useState("");
 

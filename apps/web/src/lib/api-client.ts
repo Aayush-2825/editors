@@ -277,6 +277,29 @@ export interface WorkspacePortalResponse {
   nextCursor: string | null;
 }
 
+export interface PortalContainerRow {
+  id: string;
+  parentId: string | null;
+  name: string;
+  counts: { containers: number; projects: number };
+}
+
+export interface PortalProjectRow {
+  id: string;
+  /** The folder it is in; null at the top. */
+  containerId: string | null;
+  name: string;
+  status: ProjectStatus;
+  dueAt: string | null;
+  counts: { videos: number };
+}
+
+export interface PortalHierarchyResponse {
+  client: { id: string; name: string } | null;
+  containers: PortalContainerRow[];
+  projects: PortalProjectRow[];
+}
+
 export interface WorkspaceProjectRow {
   _perm?: Perm;
   id: string;
@@ -709,6 +732,8 @@ export interface ShareViewResponse {
   requiresPasscode: boolean;
   requiresGuestEntry: boolean;
   guest?: { name: string; email: string } | null;
+  /** About the caller's own session; left out until they have given a name. */
+  verification?: { email: string; verified: boolean };
   workspaceName: string;
   scope: ShareLinkScope;
   mode: ShareLinkMode;
@@ -1022,6 +1047,8 @@ export const api = {
     apiRequest<WorkspaceCurrentResponse>("/api/v1/workspace/current", {
       workspaceSlug: slug,
     }),
+  /** The client's folders and projects, whole. */
+  getPortalHierarchy: () => apiRequest<PortalHierarchyResponse>("/api/v1/workspace/portal/hierarchy"),
   getPortalContext: (slug?: string | null, page: PageParams = {}, signal?: AbortSignal) =>
     apiRequest<WorkspacePortalResponse>(`/api/v1/workspace/portal${queryString(page)}`, {
       workspaceSlug: slug,
@@ -1706,15 +1733,27 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
-  getShareView: (token: string) =>
-    apiRequest<ShareViewResponse>(`/api/v1/share/${encodeURIComponent(token)}`),
+  getShareView: (token: string, page: PageParams = {}) =>
+    apiRequest<ShareViewResponse>(`/api/v1/share/${encodeURIComponent(token)}${queryString(page)}`),
+  /** Mails six digits to the address of this session. The answer is the same whoever is asked to review. */
+  sendGuestCode: (token: string) =>
+    apiRequest<{ sent: true }>(`/api/v1/share/${encodeURIComponent(token)}/verification`, { method: "POST" }),
+  confirmGuestCode: (token: string, code: string) =>
+    apiRequest<{ verification: { email: string; verified: boolean } }>(
+      `/api/v1/share/${encodeURIComponent(token)}/verification/confirm`,
+      { method: "POST", body: JSON.stringify({ code }) },
+    ),
+  decideAsGuest: (token: string, requestId: string, input: DecideReviewRequestInput, idempotencyKey: string) =>
+    apiRequest<unknown>(
+      `/api/v1/share/${encodeURIComponent(token)}/review-requests/${encodeURIComponent(requestId)}/decisions`,
+      { method: "POST", body: JSON.stringify(input), headers: { "Idempotency-Key": idempotencyKey } },
+    ),
   createGuestSession: (
     token: string,
     input: {
       name: string;
       email: string;
       passcode?: string;
-      notifyOnReplies?: boolean;
     },
   ) =>
     apiRequest<{ authenticated: boolean; guest: { name: string; email: string } }>(

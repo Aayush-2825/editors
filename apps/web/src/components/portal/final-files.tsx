@@ -4,6 +4,7 @@ import Link from "next/link";
 import { DownloadButton } from "@/components/review/download-button";
 import { Section } from "@/components/ui/section";
 import { api, type ClientDeliverableRow, type ClientVersionRow } from "@/lib/api-client";
+import { watchHref } from "@/lib/portal";
 
 export interface FinalFilesProps {
   /** What is approved or delivered. */
@@ -32,7 +33,7 @@ export function FinalFiles({ deliverables, versions, projectName }: FinalFilesPr
                 <div className="flex min-w-0 flex-1 flex-col">
                   {version ? (
                     <Link
-                      href={`/portal/videos/${encodeURIComponent(version.id)}`}
+                      href={watchHref(version.id)}
                       className="flex min-w-0 items-center text-body-lg text-fg-primary underline-offset-2 hover:underline pointer-coarse:min-h-11"
                     >
                       <span className="truncate">{item.name}</span>
@@ -40,7 +41,7 @@ export function FinalFiles({ deliverables, versions, projectName }: FinalFilesPr
                   ) : (
                     <span className="truncate text-body-lg text-fg-primary">{item.name}</span>
                   )}
-                  <span className="truncate text-body-sm text-fg-secondary">
+                  <span className="truncate text-body text-fg-secondary">
                     {[
                       projectName(item.projectId),
                       isDelivered ? (item.deliveredAt ? `Delivered ${day(item.deliveredAt)}` : "Delivered") : "Approved",
@@ -54,7 +55,7 @@ export function FinalFiles({ deliverables, versions, projectName }: FinalFilesPr
                     label={`Download ${item.name}`}
                   />
                 ) : (
-                  <span className="shrink-0 text-body-sm text-fg-secondary">
+                  <span className="shrink-0 text-body text-fg-secondary">
                     {isDelivered ? "Preparing delivery" : "Not delivered yet"}
                   </span>
                 )}

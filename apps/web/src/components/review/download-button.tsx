@@ -5,7 +5,7 @@ import { ActionButton } from "@/components/ui/action-button";
 import { useToast } from "@/components/ui/toast";
 import type { Perm } from "@/lib/api-client";
 import { ICON_STROKE } from "@/lib/icon-stroke";
-import { errorCopy } from "@/lib/reason-copy";
+import { useCopy } from "@/lib/use-copy";
 
 export interface DownloadButtonProps {
   /** The version's `_perm`, which decides whether it is there. */
@@ -18,6 +18,7 @@ export interface DownloadButtonProps {
 
 export function DownloadButton({ perm, downloadUrl, label }: DownloadButtonProps) {
   const { push } = useToast();
+  const { errorCopy } = useCopy();
   return (
     <ActionButton
       flat

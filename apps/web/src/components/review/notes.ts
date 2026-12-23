@@ -40,11 +40,11 @@ export const externalNotes = (comments: ClientCommentRow[]): ReviewNote[] =>
   }));
 
 /** Whether to offer the composer, and why it is disabled if it is. */
-export function commentAccess(perm: Perm | undefined) {
+export function commentAccess(perm: Perm | undefined, copy = disabledCopy) {
   const reason = perm?.denied?.comment;
   return {
     canComment: perm?.actions.includes("comment") ?? false,
     commentDisabledReason:
-      reason === "state" || reason === "read_only" ? disabledCopy("comment", reason) : undefined,
+      reason === "state" || reason === "read_only" ? copy("comment", reason) : undefined,
   };
 }

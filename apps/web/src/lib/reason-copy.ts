@@ -9,6 +9,8 @@ import { ApiClientError } from "@/lib/api-client";
 export const GENERIC_ERROR = "Something went wrong. Try again.";
 
 const READ_ONLY = "This workspace is read-only until billing is settled.";
+/** For clients and guests: why is the studio's own business. */
+export const OUTSIDE_READ_ONLY = "This workspace is read-only right now. You can still watch.";
 
 const DISABLED_BY_ACTION: Record<string, string> = {
   "archive:state": "This video is already archived.",
@@ -60,6 +62,14 @@ const BY_CODE: Record<string, string> = {
   WORKSPACE_SUSPENDED: "This workspace is suspended.",
   SYSTEM_TRANSITION: "This status is set by the review flow.",
   INVALID_TRANSITION: "Not available in its current state.",
+  SHARE_LINK_EXPIRED: "This link has expired. Ask the studio for a new one.",
+  EMAIL_UNVERIFIED: "Enter the code we sent you first.",
+  CODE_INVALID: "That code is not right. Check the email and try again.",
+  CODE_EXPIRED: "That code no longer works. Send a new one.",
+  CODE_LOCKED: "That code no longer works. Send a new one.",
+  CODE_RATE_LIMITED: "Too many codes were sent. Try again later.",
+  MAIL_UNAVAILABLE: "The code could not be sent. Try again in a moment.",
+  HLS_NOT_READY: "The preview will be ready shortly.",
   INVALID_PASSCODE: "That passcode is not right.",
   GUEST_LIMIT_REACHED: "Too many new people have opened this link. Try again in an hour.",
   GUEST_SESSION_REQUIRED: "Enter your name and email first.",
@@ -128,5 +138,19 @@ export function errorCopy(error: unknown, fallback: string = GENERIC_ERROR): str
   if (error instanceof CopyError) return error.message;
   if (!(error instanceof ApiClientError)) return fallback;
   if (error.reason === "read_only") return READ_ONLY;
+  // The same code for a minute's wait and for a day's.
+  if (error.code === "CODE_RATE_LIMITED" && (error.retryAfterSeconds ?? Infinity) <= 60) {
+    return "A code was sent a moment ago. Try again in a minute.";
+  }
   return BY_CODE[error.code] ?? fallback;
+}
+
+/** `disabledCopy` for clients and guests. */
+export const outsideDisabledCopy = (action: string, reason: string): string =>
+  reason === "read_only" ? OUTSIDE_READ_ONLY : disabledCopy(action, reason);
+
+/** `errorCopy` for clients and guests. */
+export function outsideErrorCopy(error: unknown, fallback?: string): string {
+  const isReadOnly = error instanceof ApiClientError && (error.reason === "read_only" || error.code === "WORKSPACE_READ_ONLY");
+  return isReadOnly ? OUTSIDE_READ_ONLY : errorCopy(error, fallback);
 }

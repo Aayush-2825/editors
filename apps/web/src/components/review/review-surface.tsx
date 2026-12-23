@@ -16,7 +16,7 @@ import {
   CommentComposer,
   type CommentDraft,
 } from "@/components/ui/comment-composer";
-import { errorCopy } from "@/lib/reason-copy";
+import { useCopy } from "@/lib/use-copy";
 import { keepAudienceOnlyFor, recallAudience, rememberAudience } from "@/lib/review-audience";
 import { CommentsPanel, type NoteFilter } from "./comments-panel";
 import type { ReviewNote } from "./notes";
@@ -49,6 +49,8 @@ export interface ReviewSurfaceProps {
   canComment: boolean;
   /** Commenting is the viewer's to do, but not right now. */
   commentDisabledReason?: string;
+  /** In the composer's place, for someone who can write once they have done something else. */
+  beforeCommenting?: React.ReactNode;
   notes: ReviewNote[];
   onPost: (draft: CommentDraft) => Promise<void>;
   onResolve: (note: ReviewNote, resolved: boolean) => Promise<void>;
@@ -75,6 +77,7 @@ export function ReviewSurface({
   canChooseAudience,
   canComment,
   commentDisabledReason,
+  beforeCommenting,
   notes,
   onPost,
   onResolve,
@@ -87,6 +90,7 @@ export function ReviewSurface({
   onSelectNote,
 }: ReviewSurfaceProps) {
   const { push } = useToast();
+  const { errorCopy } = useCopy();
   const [video, setVideo] = React.useState<HTMLVideoElement | null>(null);
   const { fpsNum, fpsDen } = version;
   // No rounded rate to fall back on: without the real one there are no frames.
@@ -141,6 +145,7 @@ export function ReviewSurface({
   };
 
   const composes = ready && (canComment || commentDisabledReason !== undefined) && !presentation;
+  const asksFirst = ready && !presentation && !composes && Boolean(beforeCommenting);
   usePlayerKeys({
     toggle: clock.togglePlay,
     step: clock.step,
@@ -249,7 +254,7 @@ export function ReviewSurface({
                 </Section>
               ))}
             </div>
-            {composes ? (
+            {composes || asksFirst ? (
               // Always in reach: under the list beside the player, over it on a phone.
               <div
                 className={cn(
@@ -258,24 +263,28 @@ export function ReviewSurface({
                   viewer === "staff" ? "max-lg:bottom-14" : "max-lg:bottom-0",
                 )}
               >
-                <CommentComposer
-                  key={`${audienceScope}:${deliverableId}`}
-                  initialAudience={recallAudience(audienceScope, deliverableId)}
-                  onAudienceChange={(audience) => rememberAudience(audienceScope, deliverableId, audience)}
-                  textareaRef={composer}
-                  frame={Math.min(clock.frame, lastFrame)}
-                  timecode={timecode}
-                  canChooseAudience={canChooseAudience}
-                  replyTo={replyTo}
-                  onCancelReply={() => setReplyTo(null)}
-                  onFocus={clock.pause}
-                  disabledReason={canComment ? undefined : commentDisabledReason}
-                  onPost={async (draft) => {
-                    const saved = await run(() => onPost(draft));
-                    if (saved) setReplyTo(null);
-                    return saved;
-                  }}
-                />
+                {asksFirst ? (
+                  beforeCommenting
+                ) : (
+                  <CommentComposer
+                    key={`${audienceScope}:${deliverableId}`}
+                    initialAudience={recallAudience(audienceScope, deliverableId)}
+                    onAudienceChange={(audience) => rememberAudience(audienceScope, deliverableId, audience)}
+                    textareaRef={composer}
+                    frame={Math.min(clock.frame, lastFrame)}
+                    timecode={timecode}
+                    canChooseAudience={canChooseAudience}
+                    replyTo={replyTo}
+                    onCancelReply={() => setReplyTo(null)}
+                    onFocus={clock.pause}
+                    disabledReason={canComment ? undefined : commentDisabledReason}
+                    onPost={async (draft) => {
+                      const saved = await run(() => onPost(draft));
+                      if (saved) setReplyTo(null);
+                      return saved;
+                    }}
+                  />
+                )}
               </div>
             ) : null}
           </aside>

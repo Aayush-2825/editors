@@ -9,7 +9,8 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { NuqsTestingAdapter } from "nuqs/adapters/testing";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChatRealtime } from "@/components/chat/chat-realtime-provider";
-import { AppProviders, useWorkspaceSession } from "@/components/providers";
+import { BaseProviders } from "@/components/base-providers";
+import { StaffProviders, useWorkspaceSession } from "@/components/providers";
 import { useWorkspaceNotifications } from "@/components/notifications/notification-provider";
 import { VersionPage } from "@/components/review/version-page";
 import { api } from "@/lib/api-client";
@@ -109,6 +110,13 @@ beforeAll(() => {
 });
 beforeEach(() => Object.assign(server, { user: "maya", hold: false, expired: false, versionRequests: 0 }));
 afterEach(cleanup);
+
+/** What a page of the studio is wrapped in. */
+const AppProviders = ({ children }: { children: React.ReactNode }) => (
+  <BaseProviders>
+    <StaffProviders>{children}</StaffProviders>
+  </BaseProviders>
+);
 
 let client: QueryClient;
 const keep = (value: QueryClient) => {
