@@ -443,6 +443,9 @@ Board with drag and keyboard (K1b, `@dnd-kit`), task inspector with comments and
 
 Two short plans in the form of B3-PLAN, each ending with its open questions, each merged and approved before P7-A starts: `COMPARISON-VIEWER-PLAN.md` (the comparison viewer) and `BILLING-AUTOMATION-PLAN.md` (metering, monthly invoices, Razorpay and Stripe). Today both have only roadmap lines. This PR is not one of the fifteen.
 
+- **`COMPARISON-VIEWER-PLAN.md`** (reconciled with this file): P7-A W5; no migration, action, endpoint or lock of its own and no change to a frozen contract; its extra review points are the two-stream spike, the client and guest view, and the drawings.
+- **`BILLING-AUTOMATION-PLAN.md`** (reconciled with this file): P7-A W1 (tables, in the one migration) and W4; adds a review point after the monthly invoice; the golden test allows `kind`, `periodStart`, `periodEnd` and `number` on `GET /workspace/billing/invoices` (#71); its §13 amendments are applied by the first commit of W4.
+
 ---
 
 ### Phase 4. Scripts and mentions
