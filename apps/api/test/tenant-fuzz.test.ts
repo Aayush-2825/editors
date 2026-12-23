@@ -259,6 +259,11 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
       "GET /api/v1/platform/workspaces/:workspaceId/billing",
       "POST /api/v1/platform/workspaces/:workspaceId/billing/invoices",
       "POST /api/v1/platform/workspaces/:workspaceId/billing/run-grace-check",
+      "POST /api/v1/platform/workspaces/:workspaceId/billing/invoices/:invoiceId/record-payment",
+      "POST /api/v1/platform/workspaces/:workspaceId/billing/invoices/:invoiceId/void",
+      "POST /api/v1/platform/workspaces/:workspaceId/billing/invoices/:invoiceId/extend-grace",
+      "POST /api/v1/platform/workspaces/:workspaceId/setup-fee",
+      "POST /api/v1/platform/workspaces/:workspaceId/owner-invitation/resend",
     ],
   },
   {
@@ -462,6 +467,11 @@ describe("allowlisted routes", () => {
       ["GET", "billing", undefined],
       ["POST", "billing/invoices", { amountCents: 100 }],
       ["POST", "billing/run-grace-check", undefined],
+      ["POST", "billing/invoices/anything/record-payment", { method: "cash" }],
+      ["POST", "billing/invoices/anything/void", { reason: "x" }],
+      ["POST", "billing/invoices/anything/extend-grace", { until: new Date(Date.now() + 30 * 86_400_000).toISOString() }],
+      ["POST", "setup-fee", { status: "paid", expectedRowVersion: 0 }],
+      ["POST", "owner-invitation/resend", {}],
     ] as const) {
       const url = `/api/v1/platform/workspaces/b/${path}`;
       const response = await app.inject({ method, url, headers: { cookie }, payload });
