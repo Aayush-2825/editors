@@ -4,7 +4,7 @@ Planning only. Base: `origin/main` at `fa82f8632d38c028751189d6a646b66ae1d2ac78`
 
 `MASTER-EXECUTION-PLAN.md` decides phases, PR grouping, branches, migration numbers and, in its §5, the lock order. **Where this text disagrees with it, it wins.** This plan is built in **P7-A, window W4** (its tables in W1), and starts only when it is approved. Nothing before P7 depends on it.
 
-§1 comes from reading the code at the base SHA; nothing was run. What the providers do (§9) was read in their public documentation on 23 Dec 2026 and is **checked again in W4**, because it changes. Nothing here is tax or legal advice; where a rule may apply, it is a question in §14.
+§1 comes from reading the code at the base SHA; nothing was run. What the providers do (§9) was read in their public documentation on 23 Dec 2026 and is **checked again in W4**, because it changes. Nothing here is tax or legal advice; where a rule may apply, it is a question in §15.
 
 **In one paragraph.** P3-A1 shipped the money states: invoices that are open, overdue, paid or void, a grace period, a lock, a console, one storage number. This plan adds what makes them run without a person: once a month the worker writes an invoice from the stored plan, the owner pays **that** invoice on a page of Stripe or Razorpay, and the provider's signed message marks it paid. Codec writes the invoices and the amounts; the provider only collects. No card is charged without the owner pressing Pay.
 
@@ -20,7 +20,7 @@ Planning only. Base: `origin/main` at `fa82f8632d38c028751189d6a646b66ae1d2ac78`
 - Setup fee as an invoice. Invoice and receipt numbers, a receipt that can be printed.
 - What the console shows and may do about it.
 
-**Kept exactly as P3-A1 shipped it.** The invoice states and their meaning, 7 days to pay and 7 days of grace, the two reminders, the lock and who lifts it, storage purchases outside dunning, the admin lock, `storageUsage` as the one storage number, `invoiceLocksAt`, manual payments, voiding, extending grace.
+**Kept exactly as P3-A1 shipped it.** The invoice states and their meaning, 7 days to pay and 7 days of grace, the two reminders, the lock and who lifts it, storage purchases outside dunning, the admin lock, `storageUsage` as the one storage number (one function, one figure everywhere; §2.3 corrects what a library item puts into it), `invoiceLocksAt`, manual payments, voiding, extending grace.
 
 **Not in**
 
@@ -47,10 +47,10 @@ Planning only. Base: `origin/main` at `fa82f8632d38c028751189d6a646b66ae1d2ac78`
 | same, `storage_usage_snapshots` | one row per workspace and day | Keep; add the day's allowance |
 | `apps/api/src/commands/billing.ts` | `createInvoice`, `planPrice`, `storagePrice`, `confirmPayment`, `failPayment` | `confirmPayment` stays the only place money is accepted |
 | `apps/api/src/commands/invoices.ts` | record payment, void, extend grace, setup fee | Keep |
-| `packages/commands/src/grace.ts` | the one grace check, reminders, voiding stale storage orders | Keep |
+| `packages/commands/src/grace.ts` | the one grace check, reminders, voiding stale storage orders | Keep; the last one closes an open payment page first (§5.1) |
 | `packages/domain/src/machines/workspace-billing.ts` | the workspace's own states; a payment never lifts an admin lock | Keep |
 | `apps/worker/src/billing/*` | hourly grace job, daily snapshot at 08:05 UTC | Extend with one daily job |
-| `packages/db/src/repository/storage-usage.ts` | the one storage number | Keep |
+| `packages/db/src/repository/storage-usage.ts` | the one storage number | Keep; the library sizes it adds up are corrected (§2.3) |
 | `apps/api/src/routes/billing.ts` | owner routes; `POST /webhooks/billing/:provider`: signature over raw bytes, then lock, claim, apply in one transaction | Keep the shape; the translation in front of it is new |
 | `apps/api/src/routes/platform-billing.ts`, `platform.ts` | the console | Extend |
 | `packages/billing/src/index.ts` | the `BillingProvider` interface | **Stubs.** Replace the insides |
@@ -91,7 +91,9 @@ Planning only. Base: `origin/main` at `fa82f8632d38c028751189d6a646b66ae1d2ac78`
 
 ### 2.1 The period
 
-- A period runs from a day of the month to the day before it in the next one. The day is set once per workspace, 1 to 28. Dates are UTC, as the snapshots are.
+- A period runs from a day of the month to the day before it in the next one. Dates are UTC, as the snapshots are.
+- **The day (1 to 28) is chosen when automation is first switched on, and never changes after that.** Moving it from the 1st to the 15th would start a second period inside one that is already billed, and the unique index would not notice, because the start date is another one. A second choice answers 409 `PERIOD_DAY_FIXED`. Switching off and on again keeps the day. So two periods of one workspace can never overlap, and nothing has to be prorated (Q9).
+- The first period starts on the next such day, never in the past.
 - The plan is billed **in advance**, usage **afterwards**.
 - **One invoice per workspace, kind and period, for ever.** A unique index holds it, voided ones included: when a platform admin voids March, the job does not write March again. A corrected March is an invoice by hand.
 - **Not for a workspace that is `read_only` or `suspended`.** Debt does not grow behind a lock (Q8). When it is active again the job writes the current period only, never the missed ones.
@@ -107,7 +109,17 @@ For each day of the past period that has a snapshot: `over = max(0, billed bytes
 - The burst band (100 to 110%) counts when paid overage is on and is free when it is off (CONTEXT, confirmable #3; Q3).
 - **A day without a snapshot counts as 0.** A gap in our own measuring is not billed. The line says how many days were measured.
 - Previews are not counted; deleted files count until they are purged, as `storageUsage` has it.
-- **Not switched on for anyone before item 9 of §1 is repaired**: a size that a browser declared must not become money. A library item then counts with the size our storage reports for its file, and an address that is not in our storage counts 0. This is repaired inside `storageUsage`, so the owner's page and the bill keep showing one number. In W4a.
+- **Not switched on for anyone before item 9 of §1 is repaired**: a size that a browser declared must not become money. §2.3 says how. In W4a.
+
+### 2.3 Library sizes: what changes in the one storage number
+
+`storageUsage` keeps its query and stays the only sum. What changes is the `size_bytes` a library row holds, so every reader (owner's page, console, upload gate, snapshot, bill) moves together.
+
+- **New rows:** the server sets the size. An address that names an object under this workspace's own prefix in our bucket gets the size storage reports; any other address is a link and gets 0. `sizeBytes` in the request is still accepted and ignored, so the contract does not change.
+- **Existing rows need a backfill.** It is a one-off job in W4a, not part of the migration, because it asks storage. It applies the same rule to every row, and can be run again. It is **run dry first**: per workspace the total before and after, the old size of each row it would change (the only record of that figure), and every workspace that would cross 80%, 100% or the hard stop. A person reads that list before the real run.
+- **Upload limit.** Most totals fall, and uploads that were refused may pass. A row declared too small raises the total; past the hard stop new uploads answer 413 `QUOTA_EXCEEDED`, those already open may complete, and nothing is deleted. A workspace on the list in that position is told, or given more room, before the run.
+- **Alerts.** The daily snapshot compares with the one before it. A rise over a level sends the usual message once; a fall sends none, and a later rise tells again.
+- Past snapshots are not rewritten. No invoice uses a day from before the backfill, because paid overage cannot be switched on until it has run.
 
 ---
 
@@ -119,8 +131,8 @@ In **P7-A's one migration** (0031 in MASTER §2; **the number is assigned at mer
 |---|---|
 | `workspace_invoices` | `kind` (`plan`, `storage`, `setup`); `period_start`, `period_end` (dates, both or neither); `number` (≤ 16 characters, unique); `tax_cents` default 0. Unique `(workspace_id, kind, period_start)` where a period is set. `CHECK (kind = 'storage') = (storage_gb IS NOT NULL)` |
 | `workspace_invoice_lines` | `invoice_id`, `position`, `kind` (`plan`, `overage`, `seats`, `storage`, `setup`, `manual`, `tax`), `description` (≤ 200), `quantity`, `amount_cents`, `detail` (days measured, average, price). Written once with the invoice, never changed |
-| `billing_payment_attempts` | one visit to a payment page: `invoice_id`, `provider`, `external_id`, `external_payment_id`, `status`, `amount_cents`, `currency`, `url`, `expires_at`, `failure_code`, `outcome` (`applied`, `duplicate`, `mismatch`), `resolved_at`, `resolved_by_id`, `resolution_note` (≤ 500). Unique `(provider, external_id)`; at most one `creating` or `open` per invoice (partial unique index) |
-| `workspace_billing_profiles` | one per workspace: `automatic` (default false), `period_day` (1 to 28), `next_period_start`, `tax_rate_bp` (default 0), and what the owner fills in: legal name, address, country, tax number; `row_version` |
+| `billing_payment_attempts` | one visit to a payment page: `invoice_id`, `provider`, `external_id`, `external_payment_id`, `status`, `amount_cents`, `currency`, `url`, `expires_at`, `failure_code`, `provider_paid_seen_at` (the daily check saw it paid at the provider while we have no message, §5.4), `outcome` (`applied`, `duplicate`, `mismatch`, `recorded`), `resolved_at`, `resolved_by_id`, `resolution_note` (≤ 500). Unique `(provider, external_id)`; at most one `creating` or `open` per invoice (partial unique index). `CHECK`: `open` has `external_id`, `url` and `expires_at` |
+| `workspace_billing_profiles` | one per workspace: `automatic` (default false), `period_day` (1 to 28, null until first set, then fixed), `next_period_start` (`CHECK`: both set when `automatic`), `tax_rate_bp` (default 0), and what the owner fills in: legal name, address, country, tax number; `row_version` |
 | `billing_receipts` | `invoice_id` unique, `number` unique, `issued_at`, and a copy of the seller's and buyer's details as they were |
 | `billing_document_counters` | platform table: `(series, year)` and `last_number` |
 | `storage_usage_snapshots` | `quota_bytes`, `overage_enabled` (nullable: old days have none and are never billed) |
@@ -128,7 +140,7 @@ In **P7-A's one migration** (0031 in MASTER §2; **the number is assigned at mer
 
 **Plan settings** (`planConfig`, JSON, set by the platform): `overagePricePerGbCents` (monthly), `setupFeeCents`; `seatPriceCents` and `includedSeats` only if Q4 is yes. `storagePricePerGbCents` keeps its one-time meaning and its name.
 
-**Backfill, in the migration:** `kind = 'storage'` where `storage_gb` is set, else `'plan'`. Old invoices get no number, no period and no lines.
+**Backfill, in the migration:** `kind = 'storage'` where `storage_gb` is set, else `'plan'`. Old invoices get no number, no period and no lines. An invoice's own `provider` and `external_id` stay as they were written and decide nothing any more; new ones leave `external_id` empty, because the attempt has it.
 
 **Preflight** on each database, counts recorded in the PR; anything but 0 stops the work and is reported:
 
@@ -154,7 +166,7 @@ The shipped changes move, unchanged, into a pure machine (`packages/domain/src/m
 
 | From → to | Who | How |
 |---|---|---|
-| (none) → `open` | worker (month), owner (storage), platform admin (by hand, setup fee) | invoice command |
+| (none) → `open` | worker (month), owner (storage; the plan in a manual workspace that has no unpaid plan invoice, §5.1), platform admin (by hand, setup fee) | invoice command |
 | `open` → `overdue` | grace check; `failPayment` (§5.3) | shipped |
 | `open`, `overdue` → `paid` | **a signed provider message**, or a platform admin recording a bank transfer, cash or other | `confirmPayment` only |
 | `open`, `overdue` → `void` | platform admin with a reason; the job, for storage orders unpaid for 7 days | shipped |
@@ -171,6 +183,8 @@ The owner starts payments and never sets a state. The browser coming back from a
 
 - `succeeded` is reachable **from every state**: if the money came, it came.
 - Nothing leaves `succeeded`. A late "expired" or "failed" message does nothing.
+- **Every payment at a provider has an attempt**, whoever wrote the invoice and whether the workspace is automatic or manual. No code asks a provider for a page without one.
+- `open` ends at `expires_at`, message or no message: whoever finds it past that time sets it `expired`, under the lock.
 - A failed card inside an open payment page leaves the attempt `open` with its `failure_code`: the owner is still there and may try another card.
 
 ### 4.3 The workspace
@@ -179,7 +193,7 @@ Unchanged. A payment restores a workspace only when nothing else that locks is o
 
 ### 4.4 What the platform admin may do
 
-- Turn automation on or off for a workspace, choose the day, set plan, prices, tax rate and paid overage. Each needs the row version and is audited.
+- Turn automation on or off for a workspace, choose the day the first time, set plan, prices, tax rate and paid overage. Each needs the row version and is audited.
 - See, before turning it on, exactly the invoice that would be written.
 - Issue the setup fee invoice, or record the fee as paid or waived, as today.
 - Record a payment made elsewhere, void, extend grace, run the grace check, as today.
@@ -203,13 +217,29 @@ Given back by a person **in the provider's own dashboard**. Its message is recor
 
 ### 5.1 One press on Pay
 
-1. In a transaction: lock the workspace, read the invoice; it must be `open` or `overdue`. An attempt that is still open with the same provider is returned as it is. Else insert an attempt, `creating`, with the invoice's amount. Commit.
-2. **Outside any transaction**: ask the provider for a payment page, with the attempt's id as our reference and as the idempotency key where there is one.
-3. In a transaction: store the provider's id and address, `open`. Answer the address.
+**Which invoice.** `POST …/invoices/:invoiceId/checkout` names it. `POST /workspace/billing/invoices` ("pay my plan") finds it, for manual and automatic workspaces alike:
 
-If step 2 is lost, the message still finds its attempt by our reference (§6.1), and the next press continues. An attempt that stays `creating` for an hour is `abandoned`.
+| Unpaid plan invoice (`open` or `overdue`)? | Manual workspace | Automatic workspace |
+|---|---|---|
+| yes, one or more | **that invoice**, the one due first; none is created | the same |
+| no | one is created at the plan's price, due in 7 days, as today | 409 `PLAN_INVOICED_AUTOMATICALLY`: there is nothing to pay |
 
-**Another provider, or Void, while a page is open:** ask the provider to expire the page first. If it says the page was already paid, answer 409 `PAYMENT_IN_PROGRESS` and wait for the message. If two payments happen all the same, §5.5.
+So pressing Pay ten times leaves one invoice, not ten. The amount is the invoice's own, even if the plan's price changed since. An invoice that a press created and nobody paid is an ordinary plan invoice, with the shipped dates; a platform admin can void it. The answer keeps today's shape (`invoice`, `checkoutUrl`).
+
+**Then, for every invoice of every kind:**
+
+1. **Look, without a lock.** If there is an earlier attempt that must be closed (past `expires_at`, or for another provider), ask the provider to close it. If the provider says it was paid, keep that (`provider_paid_seen_at`), answer 409 `PAYMENT_IN_PROGRESS` and wait for the message. If the provider does not answer: a page past its time is closed there by itself, go on; one that may still be paid answers 503, and no second page is made.
+2. **In a transaction:** lock the workspace, find or create the invoice, read it and its attempt again. It must be `open` or `overdue`. Then:
+   - `open`, same provider, `expires_at` still to come: its address is the answer.
+   - `open` and past `expires_at`: set it `expired`, **insert a new attempt**. A lost "expired" message therefore never blocks a payment behind the one-attempt index.
+   - `creating`, younger than an hour: carry on with step 3 for it, with the same reference. Older: set it `abandoned`, insert a new one.
+   - none: insert one, `creating`, with the invoice's amount.
+3. **Outside any transaction:** ask the provider for a payment page, with the attempt's id as our reference and as the idempotency key where there is one.
+4. **In a transaction:** store the provider's id, address and expiry, `open`. The stored `Idempotency-Key` answer commits here. If the invoice was paid or voided meanwhile, answer 409 `INVOICE_NOT_PAYABLE` and close the page.
+
+If step 3 is lost, the message still finds its attempt by our reference (§6.1), and the next press continues. The `manual` provider has no payment page and so no attempt; it answers with the billing page, as today.
+
+**When an invoice is paid or voided** while another page for it is open, that page is closed at the provider: **before** a void, by hand or by the hourly job for storage orders unpaid for 7 days; right **after** a payment. If the provider says at a void that the page was paid, the invoice is not voided and the attempt is listed (§5.4). If the provider does not answer and the page may still be paid, the void by hand answers 503 and the hourly job leaves that invoice for its next run; a page past its time does not hold up a void. What cannot be closed after a payment is tried again by the daily check. If two payments happen all the same, §5.5.
 
 ### 5.2 The months of a normal workspace
 
@@ -237,9 +267,13 @@ An invoice becomes overdue because of its **date**, through the grace check. Thi
 | Creating the payment page | the owner sees "Try again"; nothing is owed twice |
 | Our answer to a message | the provider sends it again (§9); our claim was rolled back, so it is processed then |
 | The monthly job for one workspace | the others continue; it runs again the next day and hourly until written; an alert after 24 hours |
-| A message that never comes | a daily check asks the provider about attempts open for more than a day. **It never marks anything paid.** It lists "Paid at the provider, not confirmed here" in the console; a person has the provider send the message again, or records the payment |
+| A message that never comes | a daily check asks the provider about attempts not yet `succeeded` that are more than an hour old, up to 30 days back. **It never marks anything paid.** What the provider calls paid gets `provider_paid_seen_at`, and the console lists it as "Paid at the provider, not confirmed here". The check also sets `expired` and `abandoned` where the time has passed |
 
-The last line is on purpose: AGENTS §3 allows confirmation only by the signed message.
+The last line is on purpose: AGENTS §3 allows confirmation only by the signed message. A listed attempt leaves the list in one of three ways:
+
+- the provider sends the message again and it is applied as usual;
+- a platform admin records the payment **and names the attempt**; its `outcome` becomes `recorded`, and if the message comes after all it is the same money, not a second payment;
+- a platform admin closes it with a note.
 
 ### 5.5 Money that does not fit
 
@@ -265,17 +299,19 @@ Paid twice, another amount, or another currency: the attempt becomes `succeeded`
 | the same message twice | the unique `(provider, event_id)` |
 | **two different messages about one payment** (both providers do this) | the attempt is `succeeded` once and the invoice `paid` once |
 | "failed" or "expired" after "paid" | nothing leaves `succeeded` |
-| "paid" before our own step 3 | found by our reference |
+| "paid" before our own step 4 | found by our reference |
 | the same message under a new event id (a repeat pressed by hand) | same as the second line |
-| an old signed message sent again by someone | Stripe: the signed time, 5 minutes. Razorpay signs no time: the two lines above |
+| an old signed message sent again by someone | Stripe: the signed time, 5 minutes. Razorpay signs no time, and its event id is in a header the signature does not cover: the lines above hold without either |
 
-**No decision uses the time of an event.** States only move forward, so order does not matter. This keeps Invariant 10 and replaces the method in ARCHITECTURE §6.7 (§13).
+**No decision uses the time of an event.** States only move forward, so order does not matter. This keeps Invariant 10 and replaces the method in ARCHITECTURE §6.7 and part of the one in its §5.1 (§13).
 
 ### 6.3 Secrets
 
-`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`; in `apps/api` and the worker only, never in the web, a log or an error. A provider without its secrets is not offered. The API refuses to start in production with half a set.
+`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`; in `apps/api` and the worker only, never in the web, a log or an error. A provider without its secrets is not offered. The API refuses to start in production with half a set; with none, only payments recorded by hand work.
 
-`BILLING_WEBHOOK_SECRET` and our own envelope stay for tests and local work and are **refused in production** once a real provider is configured.
+`BILLING_WEBHOOK_SECRET` and our own envelope stay for tests and local work. From W4c **production accepts neither**.
+
+**The start check has to change in the same commit.** `apps/api/src/env.ts:65` stops the API in production when `BILLING_WEBHOOK_SECRET` is missing, so removing the variable first would take the API down. The check becomes "each provider has all of its secrets or none", and `billing-pay.integration.test.ts` (which tests the old check), `.env.example` and `docs/LAUNCH_RUNBOOK.md` change with it. On the server: deploy the new check, then remove the variable.
 
 ---
 
@@ -288,14 +324,17 @@ Paid twice, another amount, or another currency: the attempt becomes `succeeded`
 | `POST /workspace/billing/invoices/:invoiceId/checkout` **new** | `billing_pay` | `{ provider }`, `Idempotency-Key` → `{ url, expiresAt }` |
 | `GET /workspace/billing/invoices/:invoiceId/receipt` **new** | `view_billing` | the copy made at payment; 404 until paid |
 | `PATCH /workspace/billing/profile` **new** | `billing_pay` | the owner's own details only; `expectedRowVersion` |
-| `POST /workspace/billing/invoices` | `billing_pay` | unchanged for a manual workspace; 409 `PLAN_INVOICED_AUTOMATICALLY` for an automatic one |
+| `GET /workspace/billing` | `view_billing` | **changes too**, and the golden test does not hold it: it shares the invoice columns, so its `invoices` gain the same four fields; its `snapshots` are whole rows today and would gain every new column. It names its columns from W4a on: today's and `quotaBytes`. `planConfig` gains the new prices |
+| `POST /workspace/billing/invoices` | `billing_pay` | same body and answer; pays the unpaid plan invoice and creates one only for a manual workspace that has none; 409 for an automatic one that has none (§5.1) |
 | `POST /workspace/billing/storage` | `billing_purchase_storage` | same body and answer; its payment page is an attempt |
 | `POST /webhooks/billing/:provider` | signature | §6 |
 | `GET /platform/workspaces/:workspaceId/billing` | platform admin | also profile and attempts |
 | `GET …/:workspaceId/billing/preview` **new** | platform admin | the next invoice, not written |
-| `PATCH …/:workspaceId/billing/automation` **new** | platform admin | `automatic`, `periodDay`, `taxRateBp`; `expectedRowVersion` |
+| `PATCH …/:workspaceId/billing/automation` **new** | platform admin | `automatic`, `taxRateBp`, and `periodDay` **only while none is set**; `expectedRowVersion` |
 | `POST …/:workspaceId/billing/setup-invoice` **new** | platform admin | amount from `setupFeeCents`; `Idempotency-Key` |
 | `POST …/:workspaceId/billing/attempts/:attemptId/resolve` **new** | platform admin | `{ note }`, required |
+| `POST …/:workspaceId/billing/invoices` | platform admin | as today; also gets lines and a number. It makes no payment page: the owner presses Pay |
+| `POST …/invoices/:invoiceId/record-payment` | platform admin | as today; optional `attemptId` (§5.4) |
 | `GET /platform/billing/attention` **new** | platform admin | cursor list: paid twice, wrong amount, not confirmed |
 | `PATCH …/:workspaceId/settings` | platform admin | the new prices and `overageEnabled`; no longer writes `setupFeeStatus` |
 
@@ -307,7 +346,8 @@ Paid twice, another amount, or another currency: the attempt becomes `succeeded`
 | `PAYMENT_IN_PROGRESS` 409 | "A payment is being confirmed. This can take a few minutes." |
 | `PAYMENT_PROVIDER_UNAVAILABLE` 503 | "The payment page couldn't be opened. Try again." |
 | `PROVIDER_NOT_AVAILABLE` 422 | "This payment method isn't available for your currency." |
-| `PLAN_INVOICED_AUTOMATICALLY` 409 | "Your plan is invoiced every month. Pay the open invoice." |
+| `PLAN_INVOICED_AUTOMATICALLY` 409 | "Your plan is invoiced every month. There is nothing to pay now." |
+| `PERIOD_DAY_FIXED` 409 | "The billing day can't be changed once it is set." |
 | `SETUP_FEE_INVOICED` 409 | "The setup fee has an open invoice. Record the payment there, or void it first." |
 
 Which provider takes which currency is a table in the server: `INR → razorpay`, `USD → stripe` at first. The web shows what the server offers.
@@ -374,17 +414,31 @@ Sources: Stripe [webhooks](https://docs.stripe.com/webhooks), [idempotent reques
 
 ### 10.1 Lock order
 
-MASTER §5: `workspaces` first, `FOR NO KEY UPDATE`; rule 6: `workspace_invoices` only while the workspace row is held. **All new billing tables follow rule 6**: invoice, then attempts, then receipt, ascending id in each. The counter is last of all.
+MASTER §5: `workspaces` first, `FOR NO KEY UPDATE`; rule 6: `workspace_invoices` only while the workspace row is held. **All new billing tables follow rule 6**, in one order, ascending id in each:
+
+> `workspaces → workspace_billing_profiles → workspace_invoices → billing_payment_attempts → billing_receipts → billing_document_counters`
+
+Lines are only inserted, with their invoice. An invoice's number is written as the last statement, so the counter stays last although the invoice came first.
 
 | Path | Locks, in order |
 |---|---|
-| Monthly job, one transaction per workspace | `workspaces` → insert invoice and lines → counter |
-| Pay, steps 1 and 3 | `workspaces` → `workspace_invoices` → `billing_payment_attempts` |
-| Provider message | `workspaces` → claim → `workspace_invoices` → attempt → receipt → counter |
-| Record payment, void, extend grace, setup fee | `workspaces` → `workspace_invoices` (→ receipt → counter) |
-| Automation, own details | `workspaces` → `workspace_billing_profiles` |
-| Grace check | shipped, unchanged |
-| Reads, preview, daily check at the provider | none |
+| **Monthly job**, one transaction per workspace | `workspaces` → profile (**`next_period_start` moves on in the same transaction**, so the invoice and the date agree) → insert invoice and lines → counter |
+| **Pay**, step 2 | `workspaces` → invoice, or insert it with its lines (a manual workspace without one) → attempt: `expired` or `abandoned`, then insert → counter, only if an invoice was created |
+| **Pay**, step 4 | `workspaces` → invoice → attempt |
+| **Create a storage invoice** (owner) | `workspaces` (the limit of 3 is counted under it, as shipped) → insert invoice, lines and attempt → counter |
+| **Create an invoice by hand** (console) | `workspaces` → insert invoice and lines → counter. Today this path takes no lock |
+| **Create the setup fee invoice** | `workspaces` (one that is not void refuses a second) → insert invoice and lines → counter |
+| Provider message | `workspaces` → claim → invoice → attempt → receipt → counter |
+| Record a payment, with or without an attempt | `workspaces` → invoice → attempt → receipt → counter |
+| Void by hand; **void stale storage orders** (hourly) | provider asked first, no lock; then `workspaces` → invoices → attempts |
+| Extend grace | `workspaces` → invoice |
+| Setup fee paid or waived | `workspaces` → invoice (read, for `SETUP_FEE_INVOICED`) |
+| **Close a payment problem** (resolve) | `workspaces` → invoice → attempt |
+| **Mark attempts `expired` or `abandoned`** (daily check) | per workspace: `workspaces` → invoices → attempts |
+| **Keep "Paid at the provider, not confirmed here"** | provider asked first, no lock; then `workspaces` → invoice → attempt, read again: if it is `succeeded` by now, nothing is written; else `provider_paid_seen_at` |
+| Automation, own details | `workspaces` → profile |
+| Grace check, daily snapshot | shipped, unchanged |
+| Reads, preview, the attention list | none |
 
 - **No provider is called while a lock is held.** A test holds it.
 - **The counter** is a row, not a database sequence: a sequence leaves gaps when a transaction fails, and Indian invoice numbers have to be consecutive. Every payment on the platform waits for that row for the length of its last statement. It is always the last lock and nothing is locked after it, so it cannot form a cycle.
@@ -406,7 +460,7 @@ In the same transaction as the change (Invariant 9), with the platform admin, or
 
 | Kept as shipped | New |
 |---|---|
-| `billing.invoice_paid`, `.payment_recorded`, `.payment_mismatch`, `.payment_duplicate`, `.invoice_voided`, `.invoice_voided_stale`, `.grace_extended`, `workspace.*` | `billing.invoice_issued` (kind, period, amount, prices used), `.automation_changed` (before, after), `.prices_changed`, `.profile_updated` (names of fields, not their content), `.attempt_resolved` (note), `.payment_reversed` (refund or dispute at the provider) |
+| `billing.invoice_paid`, `.payment_recorded`, `.payment_mismatch`, `.payment_duplicate`, `.invoice_voided`, `.invoice_voided_stale`, `.grace_extended`, `workspace.*` | `billing.invoice_issued` (kind, period, amount, prices used), `.automation_changed` (before, after), `.prices_changed`, `.profile_updated` (names of fields, not their content), `.attempt_resolved` (note), `.paid_at_provider_seen` (attempt; once), `.payment_reversed` (refund or dispute at the provider) |
 
 Opening a payment page and a refused card are rows in `billing_payment_attempts`, not in the audit log. New actions are added to `lib/audit-view.ts` with the metadata an owner may read; the rest stays hidden.
 
@@ -453,7 +507,7 @@ Failing first; exact status codes. Providers are never called in tests: a local 
 |---|---|
 | the same message twice, at once | one claim, one payment, one receipt |
 | two different "paid" messages for one payment | the same; storage added once |
-| "paid" × step 3 of Pay | paid first: found by our reference, step 3 leaves it `succeeded`; step 3 first: found by id |
+| "paid" × step 4 of Pay | paid first: found by our reference, step 4 leaves it `succeeded`; step 4 first: found by id |
 | "expired" × "paid" | `succeeded` in both orders, invoice paid |
 | "paid" × void | paid first: void 409; void first: honoured, `paidAfterVoid`, one receipt |
 | "paid" × a bank transfer recorded by an admin | the first pays; the other is `duplicate` and listed |
@@ -466,6 +520,14 @@ Failing first; exact status codes. Providers are never called in tests: a local 
 | the monthly job × the lock | locked first: no invoice; job first: one, and the lock follows its own dates |
 | the monthly job × the day's snapshot | the period's last day is there, or counts 0; never half |
 | two owners press Pay | one attempt, one address |
+| **two presses in a manual workspace without an invoice**, with two keys | one invoice, one attempt, whichever is first |
+| **Pay in a manual workspace × an admin writes a plan invoice by hand** | admin first: Pay takes that one; Pay first: both exist, and the next press takes the one due first |
+| **Pay after `expires_at` × the late "expired" message** | one `expired`, one new attempt in both orders; the message changes nothing on the new one |
+| **Pay after `expires_at` × a late "paid" on the old page** | paid first: 409 `INVOICE_NOT_PAYABLE`; Pay first: invoice paid by the old attempt, the new page closed |
+| **the daily check × the message** | message first: no `provider_paid_seen_at`; check first: listed, then gone when the message is applied |
+| **a payment recorded with its attempt × the late message** | recorded first: outcome stays `recorded`, no duplicate; message first: recording answers 409 |
+| **stale storage void × "paid"** | paid first: not voided, space added; void first: honoured, as shipped |
+| **the monthly job × the profile switched off and on** | same day, same period, one invoice |
 | Pay × void; Pay × "paid" | no open page for an invoice that is void or paid, or it is expired at the provider |
 | setup fee waived × its invoice paid | waived first: money honoured and listed; paid first: 409 `SETUP_FEE_INVOICED` |
 | two workspaces paid at once | consecutive numbers, no gap when one fails |
@@ -473,6 +535,12 @@ Failing first; exact status codes. Providers are never called in tests: a local 
 ### 12.2 Tests
 
 - **Amounts, by table:** one day over, all days, none; a missing day; allowance raised mid-month; overage switched on mid-month; 28, 30 and 31 days; rounding at half; largest quota. The sum of lines equals the invoice, always.
+- **No overlap:** over random switch-offs, switch-ons, locks and missed runs in two years, no two periods of a workspace share a day; a second `periodDay` answers 409 and changes nothing.
+- **Manual workspace:** ten presses of Pay leave one invoice; the provider's signed message for it is applied, not dropped as unknown.
+- **Attempts:** open and in time, open and past its time with no message ever sent, `creating` young and old, another provider, provider silent.
+- **Library sizes:** own object, someone else's address, another workspace's prefix, missing object; the backfill twice gives the same; upload gate and alert on both sides of a level.
+- **`GET /workspace/billing`:** a test of its own holds its exact fields.
+- **Start check:** no secrets, one full set, half a set, only the old variable.
 - **Periods:** day 28 in February; over a year's end; a missed run; a lock over two months; first period.
 - **Machine tables:** every state × every command, for invoice and attempt.
 - **Before and after:** the shipped billing, grace, webhook and console suites pass **unchanged** after the machine commit and the `kind` commit.
@@ -506,6 +574,13 @@ Failing first; exact status codes. Providers are never called in tests: a local 
 18. Write a ledger entry on payment.
 19. Let a manager read an invoice; let a platform admin use a tenant route.
 20. Store the whole message.
+21. Create a plan invoice on Pay although one is unpaid.
+22. Ask a provider for a page without an attempt.
+23. Return an `open` attempt without looking at `expires_at`.
+24. Accept a second `periodDay`.
+25. Void a stale storage order without closing its page.
+26. Treat `provider_paid_seen_at` as paid.
+27. Take the library size from the request.
 
 ### 12.4 Manual checklist (test accounts of both providers; made by a person)
 
@@ -524,23 +599,30 @@ Failing first; exact status codes. Providers are never called in tests: a local 
 
 - `GET /workspace/billing/invoices` (#71) gains exactly **`kind`, `periodStart`, `periodEnd`, `number`** in each row. P3-A1 added `graceUntil` and `paymentMethod` the same way, and the golden test names them in one expression. The cursor and order stay.
 - MASTER §2 allows an addition only where its §6 names it. The reconciliation line of this plan does that.
+- `GET /workspace/billing` changes as well (§7). **The golden test does not hold it today**, so nothing would turn red; a test of its fields comes first, in W4a, on the old shape.
 - Everything else new is in new routes. No other frozen contract changes.
 
 ---
 
 ## 13. Amendments the first commit applies
 
-Approving this plan approves these. They change words and methods; **no locked rule is given up**.
+Applied by **the first commit of P7-A** (MASTER §2), before any table or lock of this plan exists, so they land first also if P7-A is split.
+
+**Four of these change the words of a locked rule** and need a person's explicit yes: AGENTS §3, D17, and the two lines about webhooks in ARCHITECTURE. Until they have it, this plan is in conflict with those texts, and neither its tables in W1 nor W4 start.
 
 | Document | Now | Then |
 |---|---|---|
 | AGENTS §3 | "confirmation only by the signed provider webhook (`BILLING_WEBHOOK_SECRET`)" | the same rule; "with that provider's own webhook secret". A person must confirm this one, because it is a hard rule's wording |
+| **ARCHITECTURE §5.1, "Provider callback"** (line 172) | "Provider signature + replay protection (event id ledger, timestamp tolerance)" | the same, "timestamp tolerance where the provider signs a time". **Razorpay signs none**, so for it the protection is the event id ledger and states that only move forward (§6.2) |
+| **ARCHITECTURE D17** (line 72) | the owner keeps self-serve plan payment through `POST /api/v1/workspace/billing/invoices` | the same route, action, key and server-side amount; it pays the unpaid plan invoice and creates one only for a manual workspace that has none. **For an automatic workspace with nothing unpaid it answers 409** |
 | ARCHITECTURE §6.7 | "out-of-order protected by provider object timestamp" | "states only move forward; event time decides nothing" |
-| ARCHITECTURE F11 | owner's payment creates an invoice | for an automatic workspace it pays the open one |
-| MASTER §5 rule 6 | `workspace_invoices` only while `workspaces` is held | also its lines, attempts, receipts and profile; `billing_document_counters` after everything |
-| CONTEXT, confirmables 2 and 3 | open | the client's answers to §14 |
+| ARCHITECTURE F11 | the plan price is what the owner pays per press | the owner pays an invoice; its amount came from that price when it was written |
+| MASTER §5 rule 6 | `workspace_invoices` only while `workspaces` is held | also `workspace_billing_profiles` before it, and its lines, attempts and receipts after it, in the order of §10.1; `billing_document_counters` after everything |
+| CONTEXT, confirmables 2 and 3 | open | the client's answers to §15 |
 
-**Checked against the locked rules, no conflict found:** amounts from the stored plan, by the server (AGENTS §3); only the signed message confirms a provider payment (AGENTS §3, D17); an admin lock is never lifted by paying (F11); one state change with its audit and event in one transaction (Invariant 9); duplicates and disorder (10); the ledger only grows, and only by approval (14, D6); one entitlements check (15); no second copy at a provider (16).
+**Conflicts with the present wording:** the four above. The rule behind each is kept: only a signed message confirms, a repeat changes nothing, the owner pays without help an amount the server set.
+
+**Checked, no conflict:** amounts from the stored plan, by the server (AGENTS §3); only the signed message confirms a provider payment (AGENTS §3, D17); an admin lock is never lifted by paying (F11); one state change with its audit and event in one transaction (Invariant 9); duplicates and disorder (10); the ledger only grows, and only by approval (14, D6); one entitlements check (15); no second copy at a provider (16).
 
 ---
 
@@ -550,15 +632,15 @@ Inside P7-A. **MASTER's phase order and PRs do not change.**
 
 | Window | Commits | Ends with |
 |---|---|---|
-| **W1** (with P7-A's other tables) | `db: invoice periods, lines, attempts, receipts` | migration, preflight counts |
-| **W4a** | `docs: billing amendments`; `api: a library item counts what storage reports`; `domain: invoice and attempt states` (no change of behaviour); `commands: what can lock is one condition`; `worker: the day's allowance in the snapshot` | shipped suites unchanged |
-| **W4b** | `domain: amounts and periods`; `commands: the monthly invoice`; `worker: the monthly job`; `api: automation and preview`; `commands: setup fee as an invoice` | **review point:** amounts, periods, locks, no invoice without the switch (mutations 8, 13 to 15, 17, 18) |
-| **W4c** | `billing: Stripe`; `billing: Razorpay`; `api: pay an invoice`; `api: provider messages`; `worker: ask the provider about old attempts`; `api: needs attention` | **review point (MASTER §2: billing providers and webhooks):** §5, §6, mutations 1 to 7, 9 to 12, 16, 20 |
+| **W1** (with P7-A's other tables) | `docs: billing amendments`, **in the first commit of P7-A**; `db: invoice periods, lines, attempts, receipts` | migration, preflight counts |
+| **W4a** | `test: the fields of the billing page`; `api: a library item counts what storage reports`; `worker: library sizes once over` (dry run read by a person); `domain: invoice and attempt states` (no change of behaviour); `commands: what can lock is one condition`; `worker: the day's allowance in the snapshot` | shipped suites unchanged |
+| **W4b** | `domain: amounts and periods`; `commands: the monthly invoice`; `worker: the monthly job`; `api: automation and preview`; `commands: setup fee as an invoice` | **review point:** amounts, periods, locks, no invoice without the switch (mutations 8, 13 to 15, 17, 18, 24, 27) |
+| **W4c** | `billing: Stripe`; `billing: Razorpay`; `api: pay an invoice`; `api: provider messages`; `worker: ask the provider about old attempts`; `api: needs attention` | **review point (MASTER §2: billing providers and webhooks):** §5, §6, mutations 1 to 7, 9 to 12, 16, 20 to 23, 25, 26 |
 | **W4d** | `commands: receipts`; `web: billing page`; `web: console automation and attention` | green |
 
 The point after W4b is an addition to MASTER's two for P7-A and binds once this plan is approved.
 
-**Effort split into PRs:** about 19 commits and an estimated 5,000 lines without tests. With W2, W3 and the comparison viewer, **P7-A will pass its size cap.** MASTER §2 then splits it at a review point. Proposed: after the branding and domain review; W4 to W6 follow as `phase-7/customisation-billing-2`. The one migration, billing tables included, stays in the first part. The person who merges decides then and records it in MASTER.
+**Effort split into PRs:** about 21 commits and an estimated 5,500 lines without tests. With W2, W3 and the comparison viewer, **P7-A will pass its size cap.** MASTER §2 then splits it at a review point. Proposed: after the branding and domain review; W4 to W6 follow as `phase-7/customisation-billing-2`. The one migration, billing tables included, stays in the first part. The person who merges decides then and records it in MASTER.
 
 **What can be dropped, in order:** the usage line, the second provider, the setup fee invoice. The least that meets the scope line is the monthly invoice, one provider and the receipt.
 
@@ -598,6 +680,7 @@ Each can be answered with yes or no. The plan is built on the proposed answer if
 - **Locking someone who paid.** If a message is lost, the invoice looks unpaid. The daily check lists it long before day 14, and grace can be extended.
 - **A provider account is not ours to open.** Q14 can hold up W4c; W4a and W4b do not need it.
 - **Tax rules** are outside this plan. Numbers are consecutive and at most 16 characters because Indian rules ask for that; whether they apply is Q13.
+- **The size backfill can push a workspace over its limit.** The dry run names each one first (§2.3).
 - **P3-B may change the billing page** before P7. W4d reads it again first.
 
 ## 17. Deferred items

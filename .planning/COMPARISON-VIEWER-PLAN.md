@@ -135,7 +135,9 @@ If §9 (drawings) lands in the same window, its size check goes into P7-A's one 
 | Reader | Version and list | Notes | Video |
 |---|---|---|---|
 | Staff, client | `GET /workspace/videos/versions/:versionId` | `GET …/:versionId/comments` | `GET …/:versionId/hls/master.m3u8`, `…/hls/:variantName` |
-| Guest | `GET /share/:token` (has all versions of the link) | in the same answer | `GET /share/:token/hls/:versionId/…` |
+| Guest | `GET /share/:token`, paged by video (see below) | in the same answer | `GET /share/:token/hls/:versionId/…` |
+
+**The share answer is a page, not the whole link.** `GET /share/:token` takes a page query and pages by video; all visible versions of one video are always on the same page. The shipped `readShare` reads every page before the guest page shows anything, and the viewer picks its pair from that full list, among the versions of one video. If loading page by page ever replaces it, the viewer must fetch the page that holds the chosen video first; a missing version then means "not loaded", not "not comparable".
 
 Locks: none. `row_version`: not used. Writing a note uses `POST …/versions/:versionId/comments` (or the share route) with the **named side's** id, unchanged.
 
