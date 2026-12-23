@@ -11,6 +11,7 @@ import { createDigestWorker, scheduleDailyDigest } from "./digest/digest-worker.
 import { loadWorkerEnv } from "./env.js";
 import { createWorkerHealthServer } from "./health.js";
 import { createUploadJanitorWorker, scheduleUploadJanitor } from "./uploads/upload-janitor.js";
+import { createPurgeWorker, schedulePurge } from "./purge/purge-worker.js";
 import { startWorkerOutboxRelay, TRANSCODE_QUEUE, watchOutbox } from "./outbox-relay.js";
 import { createPreviewWorker } from "./video/preview-worker.js";
 import { createVideoTranscodeWorker, VIDEO_TRANSCODE_QUEUE_NAME } from "./video/video-worker.js";
@@ -197,6 +198,14 @@ const outboxRelay = startWorkerOutboxRelay({
 });
 const outboxWatch = watchOutbox(dbHandle.db);
 
+const purgeWorker = createPurgeWorker({ connection: redis, db: dbHandle.db, storage });
+purgeWorker.on("failed", (job, err) => {
+  console.error(`[worker] Purge ${job?.id ?? "unknown"} failed: ${err.message}`);
+});
+void schedulePurge(redis).catch((err: unknown) => {
+  console.error("[worker] Could not schedule the purge:", err instanceof Error ? err.message : String(err));
+});
+
 const janitorWorker = createUploadJanitorWorker({ connection: redis, db: dbHandle.db, storage });
 janitorWorker.on("failed", (job, err) => {
   console.error(`[worker] Upload janitor ${job?.id ?? "unknown"} failed: ${err.message}`);
@@ -264,6 +273,7 @@ async function shutdown(signal: string): Promise<void> {
     await Promise.all(Object.values(consumerQueues).map((queue) => queue.close()));
     await Promise.all(consumerWorkers.map((worker) => worker.close()));
     await emailReconcileWorker.close();
+    await purgeWorker.close();
     await janitorWorker.close();
     await videoWorker.close();
     await digestWorker.close();

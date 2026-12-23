@@ -7,8 +7,8 @@ import {
   and,
   deliverables,
   eq,
+  gt,
   inArray,
-  isNotNull,
   isNull,
   projectContainers,
   projectFiles,
@@ -20,6 +20,8 @@ import {
 import { DELETED_KINDS, type DeletedFacts, type DeletedKind } from "../policy-context.js";
 
 export async function loadDeleted(repo: ScopedRepository, refs: readonly string[]): Promise<Map<string, DeletedFacts>> {
+  // Only what the purge may not have touched yet; `purge_after` is set exactly when a row is deleted.
+  const now = new Date();
   const found = new Map<string, DeletedFacts>();
   const ids = new Map<DeletedKind, string[]>(DELETED_KINDS.map((kind) => [kind, []]));
   for (const ref of refs) {
@@ -37,7 +39,7 @@ export async function loadDeleted(repo: ScopedRepository, refs: readonly string[
       await repo
         .select({ id: deliverables.id, projectId: deliverables.projectId, taskId: deliverables.taskId, deletedById: deliverables.deletedById })
         .from(deliverables)
-        .where(and(inArray(deliverables.id, asked("deliverable")), isNotNull(deliverables.deletedAt))),
+        .where(and(inArray(deliverables.id, asked("deliverable")), gt(deliverables.purgeAfter, now))),
     );
   }
   if (asked("version").length > 0) {
@@ -47,7 +49,7 @@ export async function loadDeleted(repo: ScopedRepository, refs: readonly string[
         .select({ id: versions.id, projectId: deliverables.projectId, taskId: deliverables.taskId, deletedById: versions.deletedById })
         .from(versions)
         .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
-        .where(and(inArray(versions.id, asked("version")), isNotNull(versions.deletedAt))),
+        .where(and(inArray(versions.id, asked("version")), gt(versions.purgeAfter, now))),
     );
   }
   if (asked("project_file").length > 0) {
@@ -57,7 +59,7 @@ export async function loadDeleted(repo: ScopedRepository, refs: readonly string[
         .select({ id: projectFiles.id, projectId: projectFiles.projectId, deletedById: projectFiles.deletedById })
         .from(projectFiles)
         // A file that went with its folder keeps it, and comes back with it.
-        .where(and(inArray(projectFiles.id, asked("project_file")), isNotNull(projectFiles.deletedAt), isNull(projectFiles.rawFolderId))),
+        .where(and(inArray(projectFiles.id, asked("project_file")), gt(projectFiles.purgeAfter, now), isNull(projectFiles.rawFolderId))),
     );
   }
   if (asked("raw_folder").length > 0) {
@@ -67,21 +69,21 @@ export async function loadDeleted(repo: ScopedRepository, refs: readonly string[
         .select({ id: rawFolders.id, projectId: rawFolders.projectId, deletedById: rawFolders.deletedById })
         .from(rawFolders)
         // The one that was deleted is detached; those below keep their parent.
-        .where(and(inArray(rawFolders.id, asked("raw_folder")), isNotNull(rawFolders.deletedAt), isNull(rawFolders.parentId))),
+        .where(and(inArray(rawFolders.id, asked("raw_folder")), gt(rawFolders.purgeAfter, now), isNull(rawFolders.parentId))),
     );
   }
   if (asked("project_container").length > 0) {
     const rows = await repo
       .select({ id: projectContainers.id, deletedById: projectContainers.deletedById })
       .from(projectContainers)
-      .where(and(inArray(projectContainers.id, asked("project_container")), isNotNull(projectContainers.deletedAt)));
+      .where(and(inArray(projectContainers.id, asked("project_container")), gt(projectContainers.purgeAfter, now)));
     add("project_container", rows.map((row) => ({ ...row, projectId: null })));
   }
   if (asked("project").length > 0) {
     const rows = await repo
       .select({ id: projects.id, deletedById: projects.deletedById })
       .from(projects)
-      .where(and(inArray(projects.id, asked("project")), isNotNull(projects.deletedAt)));
+      .where(and(inArray(projects.id, asked("project")), gt(projects.purgeAfter, now)));
     add("project", rows.map((row) => ({ ...row, projectId: row.id })));
   }
   return found;

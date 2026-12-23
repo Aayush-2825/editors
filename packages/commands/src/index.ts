@@ -14,6 +14,7 @@ export {
 export { appendEvent, appendStatusChanged, eventActorOf, InvalidEventError, type AppendEventInput } from "./events.js";
 export { accrueDeliverableEarning, accrueTaskEarning, type DeliverableEarningInput, type TaskEarningInput } from "./ledger.js";
 export { ReviewNotFoundError } from "./errors.js";
+export { purgeWorkspace, type DeleteMedia, type PurgedMedia, type PurgeResult } from "./purge.js";
 export { evaluateRequest } from "./evaluate.js";
 export {
   remindOfGrace,

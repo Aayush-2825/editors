@@ -417,15 +417,18 @@ export function createStorageClient(config: StorageConfig): StorageClient {
     },
 
     async deleteObjects(keys) {
-      if (keys.length === 0) return;
-      await s3.send(
-        new DeleteObjectsCommand({
-          Bucket: config.bucket,
-          Delete: {
-            Objects: keys.map((Key) => ({ Key })),
-          },
-        }),
-      );
+      // S3 takes 1000 keys a call, and answers 200 while naming the ones it could not delete.
+      for (let from = 0; from < keys.length; from += 1000) {
+        const { Errors } = await s3.send(
+          new DeleteObjectsCommand({
+            Bucket: config.bucket,
+            Delete: {
+              Objects: keys.slice(from, from + 1000).map((Key) => ({ Key })),
+            },
+          }),
+        );
+        if (Errors?.length) throw new Error(`could not delete ${Errors.length} objects: ${Errors[0]!.Code ?? "unknown"}`);
+      }
     },
 
     async *listObjects(prefix) {

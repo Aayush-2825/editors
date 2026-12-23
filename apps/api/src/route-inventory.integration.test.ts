@@ -517,7 +517,7 @@ const domainConfig: DomainConfig = {
 };
 
 async function seedDeleted(): Promise<void> {
-  const gone = { deletedAt: new Date(), purgeAfter: new Date() };
+  const gone = { deletedAt: new Date(), purgeAfter: new Date(Date.now() + 86_400_000) };
   const { db } = handle;
   const [owner] = await db.select().from(workspaceMembers).where(eq(workspaceMembers.id, "member-a"));
   const by = owner!.userId;

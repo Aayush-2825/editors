@@ -383,6 +383,18 @@ describe("another workspace's deleted items", () => {
   });
 });
 
+describe("past its purge date", () => {
+  // The purge may already have taken some of its objects.
+  it("an item is neither listed nor restored", async () => {
+    const projectId = await staffed();
+    const it_ = await video(projectId);
+    ok(await as("pm", "DELETE", `/videos/assets/${it_.id}`));
+    await handle.db.update(deliverables).set({ purgeAfter: new Date(Date.now() - 1000) }).where(eq(deliverables.id, it_.id));
+    expect((await as("pm", "POST", `/videos/assets/${it_.id}/restore`)).statusCode).toBe(404);
+    expect(body(await as("pm", "GET", `/projects/${projectId}/deleted`)).items).toEqual([]);
+  });
+});
+
 describe("Recently deleted", () => {
   type Item = { kind: string; id: string; name: string; deletedAt: string; purgeAfter: string; deletedBy: { id: string; name: string } | null };
   const listed = async (who: Who, url: string) => {
