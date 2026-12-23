@@ -52,6 +52,11 @@ export function startOf(column: AnyColumn, length: number): SQL<string | null> {
   return sql<string | null>`left(${column}, ${length}::int)`;
 }
 
+/** The time already there, else now: a second mark keeps the first. */
+export function coalesceNow(column: AnyColumn): SQL {
+  return sql`coalesce(${column}, now())`;
+}
+
 /** Sum of a column, 0 when there are no rows. */
 export function sumOrZero(column: AnyColumn): SQL<number> {
   return sql<number>`coalesce(sum(${column}), 0)::bigint`.mapWith(Number);

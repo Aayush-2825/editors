@@ -94,6 +94,10 @@ describe("cross-tenant access", () => {
     ["DELETE", "/members/member-b"],
     ["PUT", "/members/member-b/client-access", { projectIds: [] }],
     ["POST", "/notifications/notification-b/read"],
+    ["POST", "/inbox/notification-b/read", { read: true }],
+    ["POST", "/inbox/notification-b/archive"],
+    ["GET", "/tasks/task-b/comments"],
+    ["POST", "/tasks/task-b/comments", { body: "Planted" }],
     ["PATCH", "/payouts/requests/payout-b", { status: "approved", expectedRowVersion: 0 }],
   ];
 
@@ -152,6 +156,11 @@ describe("cross-tenant access", () => {
     "/clients",
     "/invitations",
     "/notifications",
+    "/inbox?tab=needs_review",
+    "/inbox?tab=mentions",
+    "/inbox?tab=assigned",
+    "/inbox?tab=updates",
+    "/tasks/task-a/comments",
     "/activity",
     "/audit-logs",
     "/billing",

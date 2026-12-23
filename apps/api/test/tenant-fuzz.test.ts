@@ -95,6 +95,8 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`POST ${WORKSPACE}/guides/:guideId/read`]: undefined,
   [`DELETE ${WORKSPACE}/library/:resourceId`]: undefined,
   [`POST ${WORKSPACE}/notifications/:notificationId/read`]: undefined,
+  [`POST ${WORKSPACE}/inbox/:notificationId/read`]: { read: true },
+  [`POST ${WORKSPACE}/inbox/:notificationId/archive`]: undefined,
   [`PUT ${WORKSPACE}/payouts/profiles/:userId`]: {
     rateMode: "per_deliverable",
     rateCents: 100,
@@ -167,6 +169,8 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
     remove: ["seat-a"],
     expectedRowVersion: 0,
   },
+  [`GET ${WORKSPACE}/tasks/:taskId/comments`]: undefined,
+  [`POST ${WORKSPACE}/tasks/:taskId/comments`]: { body: "Planted" },
   [`PATCH ${WORKSPACE}/tasks/:taskId`]: { title: "Taken" },
   [`POST ${WORKSPACE}/tasks/:taskId/move`]: { statusId: "status-a", expectedRowVersion: 0 },
   [`DELETE ${WORKSPACE}/tasks/:taskId`]: undefined,

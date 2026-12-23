@@ -200,6 +200,8 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     payload: { memberId: "member-a", granted: true },
   },
   [`POST ${WORKSPACE}/tasks`]: { url: "/tasks", payload: { projectId: "project-a", title: "New" } },
+  [`GET ${WORKSPACE}/tasks/:taskId/comments`]: { url: "/tasks/task-a/comments" },
+  [`POST ${WORKSPACE}/tasks/:taskId/comments`]: { url: "/tasks/task-a/comments", payload: { body: "Note" } },
   [`PATCH ${WORKSPACE}/tasks/:taskId`]: { url: "/tasks/task-a", payload: { title: "Taken", expectedRowVersion: 0 } },
   [`POST ${WORKSPACE}/invitations`]: {
     url: "/invitations",
@@ -332,6 +334,10 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     payload: { status: "approved", expectedRowVersion: 0 },
   },
   // Notifications, search and the studio.
+  [`GET ${WORKSPACE}/inbox`]: { url: "/inbox?tab=updates" },
+  [`GET ${WORKSPACE}/inbox/count`]: { url: "/inbox/count" },
+  [`POST ${WORKSPACE}/inbox/:notificationId/read`]: { url: "/inbox/notification-a/read", payload: { read: true } },
+  [`POST ${WORKSPACE}/inbox/:notificationId/archive`]: { url: "/inbox/notification-a/archive" },
   [`GET ${WORKSPACE}/notifications`]: { url: "/notifications" },
   [`POST ${WORKSPACE}/notifications/:notificationId/read`]: { url: "/notifications/notification-a/read" },
   [`POST ${WORKSPACE}/notifications/read-all`]: { url: "/notifications/read-all" },

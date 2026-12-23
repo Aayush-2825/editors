@@ -190,6 +190,8 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
     expect(json(mine).tasks.map((t: { id: string }) => t.id)).toContain(s.taskId);
     await runInbox(handle, [s.taskId]);
     expect((await inbox("editor")).map((n) => n.type)).toContain("task_assigned");
+    const assigned = await as("editor", "GET", "/inbox?tab=assigned");
+    expect(json(assigned).items).toMatchObject([{ type: "task_assigned", title: expect.stringContaining("Hero film 60s"), available: true, isRead: false }]);
   });
 
   it("§12.1 step 2: Editor uploads hero_v1.mov as a new deliverable; v1 is processing, then ready; no reviewer is notified", async () => {

@@ -48,6 +48,7 @@ import { createHealthRoutes } from "./routes/health.js";
 import { createInvitationRoutes } from "./routes/invitations.js";
 import { createLibraryRoutes } from "./routes/library.js";
 import { createMeRoutes } from "./routes/me.js";
+import { createInboxRoutes } from "./routes/inbox.js";
 import { createNotificationRoutes } from "./routes/notifications.js";
 import { createOnboardingRoutes } from "./routes/onboarding.js";
 import { createPayoutRoutes } from "./routes/payouts.js";
@@ -521,6 +522,8 @@ export async function buildApiServer(
       shareTokens,
     }),
   );
+
+  await app.register(createInboxRoutes({ db: deps.db, auth: deps.auth, domainConfig: deps.domainConfig }));
 
   await app.register(
     createSearchRoutes({

@@ -1,13 +1,15 @@
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, authorize, domainActorFor, toPerm, visibleTaskCondition } from "@repo/authz";
+import { actorUserId, authorize, domainActorFor, loadViewData, toPerm, toStaffView, visibleTaskCondition } from "@repo/authz";
 import {
   and,
   asc,
   auditLogs,
+  comments,
   desc,
   eq,
   generateId,
   ilike,
+  isNull,
   keyset,
   projects,
   tasks,
@@ -21,6 +23,8 @@ import {
   editorLedgerEntries,
 } from "@repo/db";
 import {
+  commentPageQuerySchema,
+  createTaskCommentSchema,
   createTaskSchema,
   kanbanBoardQuerySchema,
   RESTRICTED_EDITOR_CATEGORIES,
@@ -32,6 +36,7 @@ import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { createComment } from "../commands/comments.js";
 import { tasks as taskCommands } from "../commands/index.js";
 import { announceAssignee } from "../commands/tasks.js";
 import { ApiHttpError, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
@@ -368,6 +373,56 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         });
 
         return reply.status(201).send({ task: created });
+      },
+    );
+
+    // The team's notes on a task (HUB-PLAN §2.5): for whoever of the staff sees the task.
+    const taskParams = z.object({ taskId: z.string().min(1) });
+    const commentViews = async (authz: RequestAuthz, commentIds: string[]) => {
+      const [policy, data] = await Promise.all([authz.load({ commentIds }), loadViewData(authz.repo, { commentIds })]);
+      return commentIds.flatMap((id) => toStaffView.comment(policy, data, id) ?? []);
+    };
+
+    app.get(
+      "/api/v1/workspace/tasks/:taskId/comments",
+      { schema: { params: taskParams, querystring: commentPageQuerySchema } },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { taskId } = request.params;
+        await authz.authorize({ kind: "task", id: taskId }, "view");
+        const keys = keyset({
+          list: "task-comments",
+          filters: { taskId },
+          sortBy: comments.createdAt,
+          id: comments.id,
+          direction: "asc",
+          ...request.query,
+        });
+        const rows = await authz.repo
+          .select({ id: comments.id, cursorKey: keys.key })
+          .from(comments)
+          .where(and(eq(comments.taskId, taskId), isNull(comments.deletedAt), keys.after))
+          .orderBy(...keys.orderBy)
+          .limit(keys.fetch);
+        const { items, nextCursor } = keys.page(rows, (row) => row.id);
+        return { comments: await commentViews(authz, items.map((row) => row.id)), nextCursor };
+      },
+    );
+
+    app.post(
+      "/api/v1/workspace/tasks/:taskId/comments",
+      { schema: { params: taskParams, body: createTaskCommentSchema } },
+      async (request, reply) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { taskId } = request.params;
+        await authz.authorize({ kind: "task", id: taskId }, "comment_internal");
+        const { comment } = await createComment(authz.repo, {
+          subject: { kind: "task", id: taskId },
+          author: { kind: "staff", userId: actorUserId(authz.actor)!, mayChooseAudience: false },
+          ...request.body,
+        });
+        const [view] = await commentViews(authz, [comment.id]);
+        return reply.status(201).send({ comment: view });
       },
     );
 
