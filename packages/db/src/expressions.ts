@@ -199,7 +199,7 @@ export const commentAuthorLeftOutside = () =>
     and coalesce((select ${auditLogs.metadata} ->> 'removedRole' from ${auditLogs}
       where ${auditLogs.workspaceId} = ${comments.workspaceId} and ${auditLogs.action} = 'member.removed'
         and ${auditLogs.metadata} ->> 'removedUserId' = ${comments.authorUserId}
-      order by ${auditLogs.createdAt} desc limit 1), 'client_reviewer') = 'client_reviewer')`;
+      order by ${auditLogs.createdAt} desc, ${auditLogs.id} desc limit 1), 'client_reviewer') = 'client_reviewer')`;
 
 /** The name of the person an outer `member.removed` audit row took out of the workspace; their membership is gone. */
 export const removedMemberName = () =>
@@ -211,7 +211,7 @@ export const actorRemovedRole = () => {
   return sql<string | null>`(select ${removal.metadata} ->> 'removedRole' from ${auditLogs} as ${removal}
     where ${removal.workspaceId} = ${auditLogs.workspaceId} and ${removal.action} = 'member.removed'
       and ${removal.metadata} ->> 'removedUserId' = ${auditLogs.actorUserId}
-    order by ${removal.createdAt} desc limit 1)`;
+    order by ${removal.createdAt} desc, ${removal.id} desc limit 1)`;
 };
 
 /** The version was opened by someone outside after this comment on it was written, or may have been. */
