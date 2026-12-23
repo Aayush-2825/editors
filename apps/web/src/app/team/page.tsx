@@ -3,7 +3,6 @@
 import * as React from "react";
 import Link from "next/link";
 import {
-  AlertCircleIcon,
   BriefcaseIcon,
   BuildingIcon,
   CopyIcon,
@@ -26,9 +25,6 @@ import {
   type TenantRole,
 } from "@repo/shared";
 import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -561,17 +557,6 @@ export default function TeamManagementPage() {
               role: actor.role ?? undefined,
             }
           : null
-      }
-      banner={
-        isReadOnly ? (
-          <Alert variant="warning">
-            <AlertCircleIcon />
-            <AlertTitle>Workspace in read-only mode</AlertTitle>
-            <AlertDescription>
-              Inviting, role changes, and member removals are paused while billing is in grace period.
-            </AlertDescription>
-          </Alert>
-        ) : null
       }
       headerActions={
         <Button

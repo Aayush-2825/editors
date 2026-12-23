@@ -60,7 +60,6 @@ export interface AppStudioFrameProps {
   headerActions?: React.ReactNode;
   sidebar?: SidebarContent;
   inspector?: React.ReactNode;
-  banner?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -81,7 +80,6 @@ export function AppStudioFrame({
   headerActions,
   sidebar,
   inspector,
-  banner,
   density,
   children,
 }: AppStudioFrameProps) {
@@ -233,14 +231,13 @@ export function AppStudioFrame({
 
   const controlPlane = mode === "control-plane";
   const resolvedBanner =
-    banner ??
-    (controlPlane
+    controlPlane
       ? undefined
       : workspaceStateBanner({
           status: effectiveWorkspaceStatus,
           isOwner: actions.includes("view_billing"),
           lockSource: sessionCtx?.currentWorkspace?.workspace.lockSource,
-        }));
+        });
 
   return (
     <AppShell
