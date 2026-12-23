@@ -774,7 +774,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
             userAgent: getUserAgent(request),
             metadata: {
               removedUserId: target.userId,
-              removedRole: target.role,
+              removedRole: locked.role,
             },
           });
 

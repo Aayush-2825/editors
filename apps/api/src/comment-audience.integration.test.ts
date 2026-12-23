@@ -3,7 +3,7 @@
  * with the replies chosen for it; back it goes only while no client or guest has
  * opened the version since it was written.
  */
-import { and, auditLogs, comments, eq, generateId, inArray, sql, VERSION_OPENED_EVERY_SECONDS, versions, workspaceMembers, workspaces } from "@repo/db/testing";
+import { and, auditLogs, comments, eq, generateId, inArray, sql, VERSION_OPENED_EVERY_SECONDS, versions, waitForLockWaits, workspaceMembers, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, handle, inviteUser } from "../test/fixtures.js";
 import { Browser, makeLink } from "../test/guest-browser.js";
@@ -211,6 +211,29 @@ describe("what someone wrote who has left since", () => {
     const reply = await left("editor", versionId, top);
     expect((await change(top, "internal")).statusCode).toBe(200);
     expect(await audiences(top, reply)).toEqual(["internal", "internal"]);
+  });
+});
+
+describe("a member whose role changes while they are being removed", () => {
+  it("is recorded with the role they had when they left", async () => {
+    const { versionId } = await world();
+    const { userId } = await inviteUser({ email: `${generateId()}@starship.test`, name: "Mover", headers: HEADERS });
+    const memberId = generateId();
+    await handle.db.insert(workspaceMembers).values({ id: memberId, workspaceId: "a", userId, role: "editor" });
+    const written = await note(versionId, "client", { authorUserId: userId });
+    const roleChange = await handle.pool.connect();
+    try {
+      await roleChange.query("BEGIN");
+      await roleChange.query("UPDATE workspace_members SET role = 'client_reviewer', client_id = 'client-a' WHERE id = $1", [memberId]);
+      const removed = Promise.resolve(as("owner", "DELETE", `/members/${memberId}`));
+      await waitForLockWaits(handle.pool, 1);
+      await roleChange.query("COMMIT");
+      expect((await removed).statusCode).toBe(200);
+    } finally {
+      await roleChange.query("ROLLBACK");
+      roleChange.release();
+    }
+    expect(codeOf(await change(written, "internal"))).toEqual(SEEN);
   });
 });
 
