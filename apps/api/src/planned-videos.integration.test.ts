@@ -234,7 +234,7 @@ describe("who is paid for a planned video", () => {
   it("the first version ever, not the first that is left: a deleted v1 still counts", async () => {
     const made = await planned();
     const { versionId } = await upload("pm", made.deliverableId);
-    await handle.db.update(versions).set({ deletedAt: new Date() }).where(eq(versions.id, versionId));
+    await handle.db.update(versions).set({ deletedAt: new Date(), purgeAfter: new Date() }).where(eq(versions.id, versionId));
     expect(await video(made.deliverableId)).toMatchObject({ currentVersionId: null, payableEditorId: null });
     expect((await upload("editor", made.deliverableId)).versionNumber).toBe(2);
     expect(await payee(made.deliverableId)).toBeNull();

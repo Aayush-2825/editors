@@ -273,7 +273,7 @@ beforeAll(async () => {
       name: n % 3 === 1 ? `${SECRET_NAME} ${n}` : `Cut ${pad(n)}`,
       taskId: n % 4 === 0 ? "t-editor" : null,
       folderName: n % 3 === 1 ? SECRET_FOLDER : n % 2 === 0 ? "Selects" : "Finals",
-      deletedAt: n % 11 === 7 ? new Date() : null,
+      deletedAt: n % 11 === 7 ? new Date() : null, purgeAfter: n % 11 === 7 ? new Date() : null,
     })),
   );
   await db.insert(versions).values(
@@ -287,7 +287,7 @@ beforeAll(async () => {
       sizeBytes: 1,
       isClientVisible: n % 3 !== 1,
       processingStatus: n % 3 === 2 && n % 2 === 0 ? ("trashed" as const) : ("ready" as const),
-      deletedAt: n % 3 === 2 && n % 2 === 1 ? new Date() : null,
+      deletedAt: n % 3 === 2 && n % 2 === 1 ? new Date() : null, purgeAfter: n % 3 === 2 && n % 2 === 1 ? new Date() : null,
     })),
   );
   // Shared work the client has no grant for.
@@ -770,6 +770,6 @@ describe("query count", () => {
 });
 
 it("a soft-deleted video leaves the share page, and an empty link has no next page", async () => {
-  await handle.db.update(deliverables).set({ deletedAt: new Date() }).where(eq(deliverables.projectId, P));
+  await handle.db.update(deliverables).set({ deletedAt: new Date(), purgeAfter: new Date() }).where(eq(deliverables.projectId, P));
   expect((await get("guest", "/share/share-project")).json()).toMatchObject({ deliverables: [], nextCursor: null });
 });

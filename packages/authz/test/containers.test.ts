@@ -83,7 +83,7 @@ beforeAll(async () => {
       id: `d-${name}`,
       projectId: `in-${name}`,
       name,
-      deletedAt: name === "gone" ? new Date() : null,
+      deletedAt: name === "gone" ? new Date() : null, purgeAfter: name === "gone" ? new Date() : null,
     });
     await seed.insert(versions).values({
       id: `v-${name}`,
@@ -93,7 +93,7 @@ beforeAll(async () => {
       uploadedBy: IDS.pm,
       processingStatus: "ready",
       isClientVisible: name !== "quiet",
-      deletedAt: name === "goneVersion" ? new Date() : null,
+      deletedAt: name === "goneVersion" ? new Date() : null, purgeAfter: name === "goneVersion" ? new Date() : null,
     });
   }
 }, 60_000);

@@ -397,7 +397,7 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
       await client.query("SELECT id FROM deliverables WHERE id = $1 FOR UPDATE", [w.deliverableId]);
       const pending = askReview(w.versionId, ["pm"]);
       await waitForLockWaits(handle.pool, 1);
-      await client.query("UPDATE deliverables SET deleted_at = now() WHERE id = $1", [w.deliverableId]);
+      await client.query("UPDATE deliverables SET deleted_at = now(), purge_after = now() WHERE id = $1", [w.deliverableId]);
       await client.query("COMMIT");
       const response = await pending;
       expect([response.statusCode, json(response).code]).toEqual([404, "NOT_FOUND"]);

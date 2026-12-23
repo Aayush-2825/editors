@@ -175,7 +175,7 @@ beforeAll(async () => {
       taskId: n % 4 === 0 ? "t00-mine" : null,
       folderName: n % 5 === 0 ? null : n % 2 === 0 ? "Selects" : "Finals",
       isArchived: n % 7 === 3,
-      deletedAt: n % 11 === 7 ? new Date() : null,
+      deletedAt: n % 11 === 7 ? new Date() : null, purgeAfter: n % 11 === 7 ? new Date() : null,
     })),
   );
   // n % 3: 0 the client sees it, 1 internal only, 2 visible once but trashed or deleted.
@@ -190,7 +190,7 @@ beforeAll(async () => {
       sizeBytes: 1,
       isClientVisible: n % 3 !== 1,
       processingStatus: n % 3 === 2 && n % 2 === 0 ? ("trashed" as const) : ("ready" as const),
-      deletedAt: n % 3 === 2 && n % 2 === 1 ? new Date() : null,
+      deletedAt: n % 3 === 2 && n % 2 === 1 ? new Date() : null, purgeAfter: n % 3 === 2 && n % 2 === 1 ? new Date() : null,
     })),
   );
 

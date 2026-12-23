@@ -67,10 +67,11 @@ beforeAll(async () => {
     objectKey: `workspaces/${ws}/uploads/${randomUUID()}/original`,
     uploadedBy: by,
     deletedAt,
+    purgeAfter: deletedAt,
   });
   await db.insert(versions).values([
     version(1, 100),
-    version(2, 40, { deletedAt: new Date() }),
+    version(2, 40, { deletedAt: new Date(), purgeAfter: new Date() }),
     version(3, 3, { processingStatus: "failed" }),
     version(4, PREVIEWS - RAW_PREVIEWS - 1, { originalKey: "workspaces/a/previews/4/720p.mp4" }),
     version(5, 1, { originalKey: "/previews/a/5.mp4" }),
