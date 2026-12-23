@@ -30,6 +30,7 @@ import { startAccessEviction } from "./access-eviction.js";
 import { canWriteWorkspaceRealtime } from "./realtime-policy.js";
 import { validateRealtimeEnv } from "./env.js";
 import { createScriptSync } from "./script-sync.js";
+import { sweepWorkspaces } from "./status-sweep.js";
 import type { YjsLimits } from "./yjs-guard.js";
 
 const port = Number(process.env.REALTIME_PORT ?? process.env.PORT ?? 4001);
@@ -164,7 +165,11 @@ export function createRealtimeServer(options?: {
   const sweepStatuses = async () => {
     const open = scriptSync.workspaceIds();
     for (const socket of io.of("/").sockets.values()) open.add((socket.data as RealtimeSocketData).workspaceId);
-    for (const id of open) await applyStatus(id, await statusOf(id));
+    await sweepWorkspaces(
+      open,
+      async (id) => applyStatus(id, await statusOf(id)),
+      (id, error) => console.error(`[realtime] Could not read the status of workspace ${id}:`, error instanceof Error ? error.message : String(error)),
+    );
   };
   let sweeping = false;
   const sweep = setInterval(() => {
