@@ -55,6 +55,7 @@ export function NodesPage({ place }: { place: HierarchyPlace }) {
       title: folder.name,
       href: carry(crumbHref(folder)),
       icon: <FolderIcon strokeWidth={ICON_STROKE} />,
+      shape: "folder" as const,
       inside: insideOf(folder.counts),
       menu: actions.menuFor(folder, path),
       dragProps: {
@@ -67,6 +68,7 @@ export function NodesPage({ place }: { place: HierarchyPlace }) {
       title: project.name,
       href: crumbHref(project),
       icon: <ClapperboardIcon strokeWidth={ICON_STROKE} />,
+      shape: "project" as const,
       inside: plural(project.counts.videos, "video"),
       status: PROJECT_STATUS[project.status],
       due: dueText(project.dueAt),

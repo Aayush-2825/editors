@@ -6,8 +6,8 @@ import {
   DialogContent,
   ErrorState,
   LoadMore,
+  MediaGlyph,
   PageHeader,
-  PlaceholderFrame,
   Select,
   Textarea,
 } from "@/components/ui";
@@ -22,6 +22,7 @@ beforeAll(() => {
 });
 afterEach(cleanup);
 
+const classesOf = (element: Element) => element.getAttribute("class")!.split(" ");
 const BOX = /\brounded-(?!control)|\bshadow-/;
 
 describe("flat forms", () => {
@@ -100,11 +101,17 @@ describe("flat forms", () => {
     expect(screen.getByRole("link", { name: "All" }).className).not.toMatch(/rounded-full/);
   });
 
-  it("a thing without a picture has the frame of one, with an icon and a word", () => {
-    const { container } = renderWithTooltips(<PlaceholderFrame icon={<svg />} label="HEIC" timecodeMs={5000} />);
+  it.each(["client", "folder", "project", "file"] as const)("a %s without a picture is drawn, with a word and no box", (shape) => {
+    const { container } = renderWithTooltips(<MediaGlyph shape={shape} label="HEIC" version={2} timecodeMs={5000} />);
     expect(screen.getByText("HEIC")).toBeTruthy();
+    expect(screen.getByText("v2")).toBeTruthy();
     expect(screen.getByText("00:05")).toBeTruthy();
-    expect(container.querySelector("[data-frame-edge]")).toBeTruthy();
+    expect(container.querySelector(`svg[data-glyph=${shape}]`)).toBeTruthy();
+    expect(classesOf(container.firstElementChild!)).not.toContain("bg-surface");
+    // An edge only when it is selected.
+    const edge = classesOf(container.querySelector("[data-frame-edge]")!);
+    expect(edge).not.toContain("border");
+    expect(edge).toEqual(expect.arrayContaining(["group-aria-selected/media:border-2", "group-aria-selected/media:border-fg-strong"]));
     expect(container.innerHTML).not.toMatch(BOX);
   });
 });

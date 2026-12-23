@@ -21,6 +21,7 @@ export * from "./inline-select";
 export * from "./inline-text";
 export * from "./input";
 export * from "./label";
+export * from "./media-glyph";
 export * from "./media-grid";
 export * from "./menu";
 export * from "./owner-stack";

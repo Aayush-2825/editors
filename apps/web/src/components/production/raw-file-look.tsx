@@ -1,6 +1,6 @@
 import { FileIcon, FileTextIcon, FilmIcon, ImageIcon, MusicIcon, type LucideIcon } from "lucide-react";
 import { fileExtension, mayHavePreview, VIDEO_CONTENT_TYPES, type ProjectFileKind } from "@repo/shared";
-import { PlaceholderFrame, ThumbnailFrame } from "@/components/ui";
+import { MediaGlyph, ThumbnailFrame } from "@/components/ui";
 import type { RawFileRow } from "@/lib/api-client";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 
@@ -41,5 +41,5 @@ export function RawFilePicture({ file }: { file: RawFileRow }) {
     : mayHavePreview(name)
       ? "No preview"
       : fileExtension(name).slice(0, 5).toUpperCase() || "File";
-  return <PlaceholderFrame icon={<RawFileIcon name={name} />} label={label} timecodeMs={timecodeMs} />;
+  return <MediaGlyph shape="file" icon={<RawFileIcon name={name} />} label={label} timecodeMs={timecodeMs} />;
 }

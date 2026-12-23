@@ -84,6 +84,7 @@ export function ClientsPage() {
     title: name,
     href: carry(crumbHref({ nodeType: "client", id })),
     icon: <BriefcaseIcon strokeWidth={ICON_STROKE} />,
+    shape: "client",
     inside: counts.projects === 0 ? "No projects" : plural(counts.projects, "project"),
   }));
 

@@ -16,9 +16,9 @@ import {
   InlineSelect,
   LoadMore,
   MediaGrid,
+  MediaGlyph,
   MediaItem,
   permMenu,
-  PlaceholderFrame,
   Row,
   RowList,
   Section,
@@ -169,7 +169,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
 
   const pictureOf = (video: Video) =>
     video.versionId === null ? (
-      <PlaceholderFrame icon={<ClapperboardIcon strokeWidth={ICON_STROKE} />} label="Planned" />
+      <MediaGlyph shape="file" icon={<ClapperboardIcon strokeWidth={ICON_STROKE} />} label="Planned" />
     ) : (
       <ThumbnailFrame flat src={video.posterUrl} timecodeMs={video.durationMs ?? undefined} version={video.versionNumber ?? undefined} />
     );

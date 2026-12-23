@@ -16,10 +16,10 @@ import {
   InlineSelect,
   LoadMore,
   MediaGrid,
+  MediaGlyph,
   MediaItem,
   OwnerStack,
   permMenu,
-  PlaceholderFrame,
   Row,
   RowList,
   Section,
@@ -331,7 +331,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
                 onOpen={onOpen}
                 picture={
                   entry.kind === "folder" ? (
-                    <PlaceholderFrame icon={<FolderIcon strokeWidth={ICON_STROKE} />} label={inside} />
+                    <MediaGlyph shape="folder" label={inside} />
                   ) : (
                     <RawFilePicture file={entry.row} />
                   )

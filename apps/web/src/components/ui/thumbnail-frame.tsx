@@ -4,6 +4,7 @@ import * as React from "react";
 import { FilmIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { ICON_STROKE } from "@/lib/icon-stroke";
+import { MediaGlyph } from "./media-glyph";
 import { Spinner } from "./spinner";
 import { formatTimecode } from "./timecode";
 import { VersionChip } from "./version-chip";
@@ -41,8 +42,8 @@ export interface ThumbnailFrameProps {
   version?: number;
   /**
    * The flat look of DESIGN_SYSTEM 12.4: a surface step and a hairline, badges on a
-   * scrim. In a `MediaItem` the hairline answers to hover and selection. New and
-   * moved screens set it.
+   * scrim. In a `MediaItem` the hairline answers to hover and selection. Without a
+   * picture it is a `MediaGlyph`, not an empty box. New and moved screens set it.
    */
   flat?: boolean;
   className?: string;
@@ -71,6 +72,17 @@ export function ThumbnailFrame({
     errored: Boolean(src) && erroredSrc === src,
   });
 
+  if (flat && resolved !== "ready") {
+    return (
+      <MediaGlyph
+        shape="file"
+        icon={resolved === "processing" ? <Spinner /> : <FilmIcon strokeWidth={ICON_STROKE} />}
+        label={STATE_LABEL[resolved]}
+        version={version}
+        timecodeMs={timecodeMs}
+      />
+    );
+  }
   return (
     <div
       data-state={resolved}
@@ -97,7 +109,7 @@ export function ThumbnailFrame({
           {resolved === "processing" ? (
             <Spinner />
           ) : (
-            <FilmIcon aria-hidden="true" strokeWidth={flat ? ICON_STROKE : undefined} className={flat ? "size-4" : "size-5"} />
+            <FilmIcon aria-hidden="true" className="size-5" />
           )}
           <span className="text-caption">{STATE_LABEL[resolved as Exclude<ThumbnailState, "ready">]}</span>
         </div>
@@ -135,25 +147,3 @@ const FlatTimecode = ({ ms }: { ms: number }) => (
     {formatTimecode(ms)}
   </span>
 );
-
-export interface PlaceholderFrameProps {
-  /** A lucide icon with `strokeWidth={ICON_STROKE}`. */
-  icon: React.ReactNode;
-  /** One or two words: what it is, or why there is no picture. */
-  label: string;
-  timecodeMs?: number;
-}
-
-/** The flat frame for what has no picture: a folder, a document, a file that browsers cannot draw. */
-export function PlaceholderFrame({ icon, label, timecodeMs }: PlaceholderFrameProps) {
-  return (
-    <div className="relative flex aspect-video w-full flex-col items-center justify-center gap-1 overflow-hidden bg-surface text-fg-muted">
-      <span aria-hidden="true" className="[&>svg]:size-4">
-        {icon}
-      </span>
-      <span className="text-caption">{label}</span>
-      {timecodeMs === undefined ? null : <FlatTimecode ms={timecodeMs} />}
-      <FrameEdge />
-    </div>
-  );
-}

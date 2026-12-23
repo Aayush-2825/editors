@@ -4,11 +4,12 @@ import * as React from "react";
 import {
   ActionMenu,
   MediaGrid,
+  MediaGlyph,
   MediaItem,
-  PlaceholderFrame,
   Row,
   RowList,
   StatusLabel,
+  type GlyphShape,
   type StatusName,
   type ViewMode,
 } from "@/components/ui";
@@ -18,7 +19,10 @@ export interface NodeItem {
   key: string;
   title: string;
   href: string;
+  /** In a row. */
   icon: React.ReactNode;
+  /** In the grid. */
+  shape: GlyphShape;
   /** What it holds, in words. */
   inside: string;
   status?: { label: string; status: StatusName };
@@ -28,19 +32,19 @@ export interface NodeItem {
   dragProps?: DragProps;
 }
 
-/** Clients, folders or projects as rows or as frames. */
+/** Clients, folders or projects as rows or as drawings. */
 export function NodeCollection({ label, mode, items }: { label: string; mode: ViewMode; items: readonly NodeItem[] }) {
   if (mode === "grid") {
     return (
       <MediaGrid aria-label={label}>
-        {items.map(({ key, title, href, icon, inside, status, due, menu, dragProps }) => (
+        {items.map(({ key, title, href, shape, inside, status, due, menu, dragProps }) => (
           <MediaItem
             key={key}
             dragProps={dragProps}
             title={title}
             href={href}
             lines={due ? [due] : []}
-            picture={<PlaceholderFrame icon={icon} label={inside} />}
+            picture={<MediaGlyph shape={shape} label={inside} />}
             menu={menu}
             meta={status ? [<StatusLabel key="status" {...status} />] : []}
           />
