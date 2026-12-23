@@ -18,6 +18,7 @@ import {
   workspaceMembers,
   createRepository,
   type Database,
+  inLiveProject
 } from "@repo/db";
 import {
   businessHoursBetween,
@@ -137,6 +138,7 @@ export function createWorkloadRoutes(
             .where(
               and(
                 eq(tasks.workspaceId, workspaceId),
+                isNull(projects.deletedAt),
                 ...(scopedProjectIds
                   ? [inArray(tasks.projectId, scopedProjectIds)]
                   : []),
@@ -166,6 +168,7 @@ export function createWorkloadRoutes(
           eq(versions.workspaceId, workspaceId),
           isNull(versions.deletedAt),
           isNull(deliverables.deletedAt),
+          inLiveProject(deliverables.projectId),
           ...(!seesEveryone ? [eq(versions.uploadedBy, userId)] : []),
         ),
       )

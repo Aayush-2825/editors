@@ -43,6 +43,7 @@ import {
   workspaceMembers,
   workspaces,
   type ScopedRepository,
+  inLiveProject
 } from "@repo/db";
 import { GRACE_PERIOD_DAYS, isWorkspaceWritable, type InboxTargetType, type NotificationType } from "@repo/shared";
 import type { EventPayload, EventType } from "../catalogue.js";
@@ -499,7 +500,7 @@ type AccessEvent = ConsumerEvent<"project.access_requested"> | ConsumerEvent<"pr
  */
 async function accessDeliveries(repo: ScopedRepository, event: AccessEvent): Promise<ResolvedDelivery[]> {
   const { requestId, projectId, userId } = event.payload;
-  const [project] = await repo.select({ name: projects.name }).from(projects).where(eq(projects.id, projectId)).limit(1);
+  const [project] = await repo.select({ name: projects.name }).from(projects).where(and(eq(projects.id, projectId), isNull(projects.deletedAt))).limit(1);
   if (!project) return [];
   const base = {
     email: false,
@@ -814,7 +815,7 @@ export async function resolveGuestMails(repo: ScopedRepository, event: ConsumerE
     .select({ status: workspaces.status, isArchived: deliverables.isArchived })
     .from(deliverables)
     .innerJoin(workspaces, eq(workspaces.id, deliverables.workspaceId))
-    .where(eq(deliverables.id, deliverableId))
+    .where(and(eq(deliverables.id, deliverableId), isNull(deliverables.deletedAt), inLiveProject(deliverables.projectId)))
     .limit(1);
   if (!place || place.status === "suspended" || place.isArchived) return [];
   const facts = await loadFacts(repo, { requestId, deliverableId, versionId, taskId: null });

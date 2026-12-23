@@ -12,6 +12,8 @@ import {
   eq,
   shownToClients,
   inArray,
+  inLiveProject,
+  isNull,
   not,
   projectHasClientVisibleWork,
   projectFiles,
@@ -43,7 +45,10 @@ export function visibleProjectIds(ctx: PolicyContext): string[] | null {
 export function placedProjectCondition(ctx: Pick<PolicyContext, "actor" | "memberProjectIds">) {
   const none = inArray(projects.id, []);
   if (ctx.actor.kind === "member") {
-    return ctx.memberProjectIds === null ? undefined : (among(projects.id, [...ctx.memberProjectIds]) ?? none);
+    // `undefined` says "a manager" to its callers, which leave deleted projects out themselves.
+    return ctx.memberProjectIds === null
+      ? undefined
+      : and(isNull(projects.deletedAt), among(projects.id, [...ctx.memberProjectIds]) ?? none)!;
   }
   if (ctx.actor.kind !== "client") return none;
   return and(
@@ -71,27 +76,25 @@ export function visibleRawCondition(ctx: PolicyContext, projectId: string): RawC
   return { folders: inArray(rawFolders.id, []), files: inArray(projectFiles.id, []) };
 }
 
-/** A `tasks` condition; `undefined` is every task (owners and PMs). */
+/** A `tasks` condition: those of live projects the actor may see. */
 export function visibleTaskCondition(ctx: PolicyContext) {
   const none = inArray(tasks.id, []);
   if (ctx.actor.kind !== "member") return none;
-  if (ctx.memberProjectIds === null) return undefined;
-  return (
-    anyOf(among(tasks.projectId, [...ctx.memberProjectIds]), among(tasks.id, [...ctx.assignedTaskIds])) ?? none
-  );
+  const live = inLiveProject(tasks.projectId);
+  if (ctx.memberProjectIds === null) return live;
+  return and(live, anyOf(among(tasks.projectId, [...ctx.memberProjectIds]), among(tasks.id, [...ctx.assignedTaskIds])) ?? none)!;
 }
 
-/** A `deliverables` condition; `undefined` is every deliverable (owners and PMs). */
+/** A `deliverables` condition: the live ones, of live projects, that the actor may see. */
 export function visibleDeliverableCondition(ctx: PolicyContext) {
   const none = inArray(deliverables.id, []);
   if (ctx.actor.kind !== "member") return none;
-  if (ctx.memberProjectIds === null) return undefined;
-  return (
-    anyOf(
-      among(deliverables.projectId, [...ctx.memberProjectIds]),
-      among(deliverables.taskId, [...ctx.assignedTaskIds]),
-    ) ?? none
-  );
+  const live = and(isNull(deliverables.deletedAt), inLiveProject(deliverables.projectId))!;
+  if (ctx.memberProjectIds === null) return live;
+  return and(
+    live,
+    anyOf(among(deliverables.projectId, [...ctx.memberProjectIds]), among(deliverables.taskId, [...ctx.assignedTaskIds])) ?? none,
+  )!;
 }
 
 /**
@@ -114,6 +117,7 @@ export function clientDeliverableCondition(ctx: PolicyContext) {
   return and(
     among(deliverables.projectId, [...(ctx.memberProjectIds ?? [])]) ?? none,
     deliverableProjectOpenToClient(ctx.actor.clientId),
+    isNull(deliverables.deletedAt),
     shownToClients(),
   )!;
 }

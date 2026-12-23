@@ -10,6 +10,7 @@ import {
   users,
   workflowStatuses,
   type Database,
+  isNull
 } from "@repo/db";
 import { listWorkspaceIds } from "@repo/db/lookups";
 import { isWithinQuietHours } from "@repo/shared";
@@ -89,6 +90,7 @@ export async function collectDailyDigests(
       .where(
         and(
           eq(notificationPreferences.emailDailyDigest, true),
+          isNull(projects.deletedAt),
           lt(tasks.dueAt, windowEnd),
           gt(tasks.dueAt, new Date(now.getTime() - 30 * 86_400_000)),
         ),

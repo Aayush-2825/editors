@@ -16,6 +16,7 @@ import {
   users,
   workspaceMembers,
 } from "../schema/tables.js";
+import { inLiveProject } from "../expressions.js";
 
 /** The same question asked of the outer `raw_folders` row and of the outer `project_files` row. */
 export interface RawCondition {
@@ -230,11 +231,11 @@ export function rawQueries(executor: Pick<Database, "execute">, workspaceId: str
       const parts: SQL[] = [];
       if (folderIds.length > 0) {
         parts.push(sql`SELECT 'folder' AS kind, id, project_id, created_by_id AS owner_id, ${assigned?.folders ?? sql`false`} AS assigned
-          FROM ${rawFolders} WHERE ${and(eq(rawFolders.workspaceId, workspaceId), inArray(rawFolders.id, [...folderIds]), isNull(rawFolders.deletedAt))}`);
+          FROM ${rawFolders} WHERE ${and(eq(rawFolders.workspaceId, workspaceId), inArray(rawFolders.id, [...folderIds]), isNull(rawFolders.deletedAt), inLiveProject(rawFolders.projectId))}`);
       }
       if (fileIds.length > 0) {
         parts.push(sql`SELECT 'file' AS kind, id, project_id, uploaded_by AS owner_id, ${assigned?.files ?? sql`false`} AS assigned
-          FROM ${projectFiles} WHERE ${and(eq(projectFiles.workspaceId, workspaceId), inArray(projectFiles.id, [...fileIds]), isNull(projectFiles.deletedAt))}`);
+          FROM ${projectFiles} WHERE ${and(eq(projectFiles.workspaceId, workspaceId), inArray(projectFiles.id, [...fileIds]), isNull(projectFiles.deletedAt), inLiveProject(projectFiles.projectId))}`);
       }
       if (parts.length === 0) return [];
       const { rows } = await executor.execute<{

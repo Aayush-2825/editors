@@ -61,6 +61,7 @@ async function clientSearch(
   if (granted.length === 0) return nothing();
   const likePattern = `%${q}%`;
   const theirs = and(
+    isNull(projects.deletedAt),
     inArray(projects.id, granted),
     or(eq(projects.clientId, actor.clientId), isNull(projects.clientId)),
   );
@@ -164,6 +165,7 @@ export function createSearchRoutes(
           .where(
             and(
               matchesText({ title: projects.name, body: projects.description, query: q, likePattern }),
+              isNull(projects.deletedAt),
               visible ? inArray(projects.id, visible) : undefined,
             ),
           )

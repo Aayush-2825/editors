@@ -15,6 +15,7 @@ import {
   emailDeliveries,
   guestIdentities,
   guestSessions,
+  shareLinks,
   projectFiles,
   projects,
   reviewRequests,
@@ -113,7 +114,7 @@ export function shownToClients(): SQL {
 
 /** The outer `projects` row holds something a client may open: a live deliverable that is `shownToClients`. */
 export function projectHasClientVisibleWork(): SQL {
-  return sql`exists (select 1 from ${deliverables} where ${deliverables.workspaceId} = ${projects.workspaceId}
+  return sql`${projects.deletedAt} is null and exists (select 1 from ${deliverables} where ${deliverables.workspaceId} = ${projects.workspaceId}
     and ${deliverables.projectId} = ${projects.id} and ${deliverables.deletedAt} is null
     and ${shownToClients()})`;
 }
@@ -128,6 +129,21 @@ export function hasVersion(): SQL {
 }
 
 /**
+ * The outer row's project is not deleted; a row without a project passes. For a
+ * query that does not join `projects`: one that does asks `projects.deleted_at`.
+ */
+export function inLiveProject(projectId: AnyColumn): SQL {
+  return sql`not exists (select 1 from ${projects} where ${projects.id} = ${projectId} and ${projects.deletedAt} is not null)`;
+}
+
+/** The outer `share_links` row points at nothing deleted. */
+export function linkTargetIsLive(): SQL {
+  return sql`${inLiveProject(shareLinks.projectId)} and not exists (select 1 from ${deliverables}
+    where ${deliverables.id} = ${shareLinks.deliverableId}
+    and (${deliverables.deletedAt} is not null or not (${inLiveProject(deliverables.projectId)})))`;
+}
+
+/**
  * Where a video stands: approved inside and not sent to the client yet; else its
  * task's category or, without a task, its review in the same words. The query
  * left-joins `tasks` and `workflow_statuses`.
@@ -138,11 +154,11 @@ export const videoStatus: SQL<EditedStatus> = sql<EditedStatus>`case when ${deli
   when ${hasVersion()} then 'in_progress'
   else 'backlog' end) end`;
 
-/** The project of the outer `deliverables` row has no client, or is this client's. */
+/** The project of the outer `deliverables` row is live, and has no client or is this client's. */
 export function deliverableProjectOpenToClient(clientId: string): SQL {
   return sql`exists (select 1 from ${projects} where ${projects.workspaceId} = ${deliverables.workspaceId}
     and ${projects.id} = ${deliverables.projectId}
-    and (${projects.clientId} is null or ${projects.clientId} = ${clientId}))`;
+    and ${projects.deletedAt} is null and (${projects.clientId} is null or ${projects.clientId} = ${clientId}))`;
 }
 
 /** The outer `email_deliveries` row is the last mail to its recipient about its share link. */

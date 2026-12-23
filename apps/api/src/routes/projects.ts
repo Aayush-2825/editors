@@ -21,6 +21,7 @@ import {
   deliverables,
   not,
   or,
+  isNull,
 } from "@repo/db";
 import { actorUserId, authorize, loadPolicyContext, toPerm, visibleProjectIds, visibleTaskCondition } from "@repo/authz";
 import { createProjectSchema, pageQuerySchema, updateProjectSchema } from "@repo/shared";
@@ -87,6 +88,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         .where(
           and(
             eq(projects.workspaceId, workspaceId),
+            isNull(projects.deletedAt),
             visible === null ? undefined : inArray(projects.id, visible),
             keys.after,
           ),

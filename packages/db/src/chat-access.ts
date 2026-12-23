@@ -1,9 +1,10 @@
 import { canAccessChatChannel, type WorkspaceRole } from "@repo/shared";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { ScopedRepository } from "./repository/scoped.js";
 import {
   channelMembers,
   projectMemberAssignments,
+  projects,
   tasks,
   workspaceMembers,
 } from "./schema/tables.js";
@@ -11,6 +12,13 @@ import {
 export interface ChatChannelAccessActor {
   userId: string;
   role: WorkspaceRole | null | undefined;
+}
+
+async function deletedProjects(repo: ScopedRepository, ids: readonly (string | null)[]): Promise<Set<string>> {
+  const asked = [...new Set(ids.filter((id) => id !== null))];
+  if (asked.length === 0) return new Set();
+  const rows = await repo.select({ id: projects.id }).from(projects).where(and(inArray(projects.id, asked), isNotNull(projects.deletedAt)));
+  return new Set(rows.map((row) => row.id));
 }
 
 export interface ChatChannelAccessTarget {
@@ -21,9 +29,10 @@ export interface ChatChannelAccessTarget {
 }
 
 /**
- * The channels the actor may open, in at most three queries however many
+ * The channels the actor may open, in at most four queries however many
  * channels there are: direct messages need membership; project channels need
- * the project (managers have every one) or a task in it.
+ * the project (managers have every one) or a task in it. Those of a deleted
+ * project are closed to everyone.
  */
 export const filterAccessibleChatChannels = async <Channel extends ChatChannelAccessTarget>(
   repo: ScopedRepository,
@@ -50,6 +59,8 @@ export const filterAccessibleChatChannels = async <Channel extends ChatChannelAc
         ).map((row) => row.channelId),
   );
 
+  const deleted = await deletedProjects(repo, channels.map((c) => c.projectId));
+
   // Only project channels a role alone does not open need the caller's projects.
   const projectIds = channels
     .filter((c) => c.kind === "project" && c.projectId !== null && !may(c, {}))
@@ -71,6 +82,7 @@ export const filterAccessibleChatChannels = async <Channel extends ChatChannelAc
   }
 
   return channels.filter((channel) =>
+    !(channel.projectId !== null && deleted.has(channel.projectId)) &&
     may(channel, {
       isDmMember: joined.has(channel.id),
       isProjectMember: channel.projectId !== null && mine.has(channel.projectId),
@@ -103,6 +115,8 @@ export const filterUsersWhoCanAccessChatChannel = async <Person extends { userId
       hasProject: channel.projectId !== null,
       ...facts,
     });
+
+  if (channel.projectId !== null && (await deletedProjects(repo, [channel.projectId])).size > 0) return [];
 
   const members = new Set<string>();
   if (channel.kind === "dm" && candidates.length > 0) {

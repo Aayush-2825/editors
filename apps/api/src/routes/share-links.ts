@@ -23,6 +23,7 @@ import {
   workspaces,
   type Database,
   type ScopedRepository,
+  projects, linkTargetIsLive
 } from "@repo/db";
 import { findShareLinkByTokenHash } from "@repo/db/lookups";
 import {
@@ -99,6 +100,8 @@ export function createShareLinkRoutes(
 
     assertLinkOpen(link);
     if (!repo || !link) throw new Error("an open share link has a row");
+    // A link to something deleted says no more than one that never was; a restore brings it back.
+    if (!(await showsSomethingLive(repo, link))) throw new ApiHttpError(404, "SHARE_LINK_NOT_FOUND", "Share link not found.");
 
     const [workspace] = await repo
       .select({
@@ -120,6 +123,22 @@ export function createShareLinkRoutes(
     }
 
     return { link, workspace, repo };
+  }
+
+  async function showsSomethingLive(repo: ScopedRepository, link: ShareLinkRow): Promise<boolean> {
+    const [row] = link.deliverableId
+      ? await repo
+          .select({ id: deliverables.id })
+          .from(deliverables)
+          .innerJoin(projects, eq(projects.id, deliverables.projectId))
+          .where(and(eq(deliverables.id, link.deliverableId), isNull(deliverables.deletedAt), isNull(projects.deletedAt)))
+          .limit(1)
+      : await repo
+          .select({ id: projects.id })
+          .from(projects)
+          .where(and(eq(projects.id, link.projectId!), isNull(projects.deletedAt)))
+          .limit(1);
+    return row !== undefined;
   }
 
   /** What a link opens: its scope, limited to versions shared with the client. */
@@ -338,6 +357,7 @@ export function createShareLinkRoutes(
         .from(shareLinks)
         .where(
           and(
+            linkTargetIsLive(),
             projectId ? eq(shareLinks.projectId, projectId) : undefined,
             status && ofStatus[status],
             scopeType && eq(shareLinks.scopeType, scopeType),
