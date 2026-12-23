@@ -8,16 +8,21 @@ import { renderWithTooltips } from "./render";
 
 // One object, as Next gives: the page reads again when it changes.
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
+const push = vi.hoisted(() => vi.fn());
 const mocks = vi.hoisted(() => ({
   getVideoVersionDetail: vi.fn(),
   listVideoComments: vi.fn(),
   decideReviewRequest: vi.fn(),
+  createVideoComment: vi.fn(),
+  setCommentResolved: vi.fn(),
 }));
 
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
   return { ...actual, api: { ...actual.api, ...mocks } };
 });
+vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ push }) }));
+vi.mock("hls.js", () => ({ default: { isSupported: () => false } }));
 vi.mock("next/navigation", () => ({
   useRouter: () => router,
   useParams: () => ({ versionId: "v1" }),
@@ -48,6 +53,47 @@ describe("portal video page", () => {
     renderWithTooltips(<PortalVideoReviewPage />);
     expect(await screen.findByRole("button", { name: "Try again" })).toBeDefined();
     expect(screen.queryByText(/server words/)).toBeNull();
+  });
+});
+
+describe("a saved note that cannot be read again", () => {
+  const note = {
+    id: "c1", versionId: "v1", parentId: null, frame: 24, plainText: "Mine", annotations: [], resolvedAt: null,
+    author: { kind: "client", name: "Nadia", role: null }, createdAt: "2026-12-01T00:00:00Z", _perm: { actions: ["view", "resolve_comment"] },
+  };
+  const watch = async () => {
+    mocks.listVideoComments.mockResolvedValue({ comments: [note], nextCursor: null });
+    mocks.getVideoVersionDetail.mockResolvedValueOnce({
+      deliverable: { id: "d1", projectId: "p1", name: "Launch teaser" },
+      version: {
+        id: "v1", deliverableId: "d1", versionNumber: 3, processingStatus: "ready", reviewStatus: "awaiting_review",
+        durationFrames: 240, fpsNum: 24, fpsDen: 1, openRequest: null, _perm: { actions: ["view", "comment"] },
+      },
+      versions: [{ id: "v1", versionNumber: 3 }],
+    });
+    mocks.getVideoVersionDetail.mockRejectedValue(new TypeError("Failed to fetch"));
+    renderWithTooltips(<PortalVideoReviewPage />);
+    return screen.findByRole<HTMLTextAreaElement>("textbox");
+  };
+
+  it("is not said to be lost", async () => {
+    mocks.createVideoComment.mockResolvedValue({});
+    const box = await watch();
+    fireEvent.change(box, { target: { value: "Hold the last shot" } });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Post note" })));
+    expect(mocks.createVideoComment).toHaveBeenCalledTimes(1);
+    expect(mocks.getVideoVersionDetail).toHaveBeenCalledTimes(2);
+    expect(push).not.toHaveBeenCalled();
+    expect(box.value).toBe("");
+  });
+
+  it("is said to be, with its words kept, when it was not saved", async () => {
+    mocks.createVideoComment.mockRejectedValue(new TypeError("Failed to fetch"));
+    const box = await watch();
+    fireEvent.change(box, { target: { value: "Hold the last shot" } });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Post note" })));
+    expect(push).toHaveBeenCalledWith(expect.objectContaining({ tone: "urgent" }));
+    expect(box.value).toBe("Hold the last shot");
   });
 });
 

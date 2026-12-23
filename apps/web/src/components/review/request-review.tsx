@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import { api, type OpenReviewRequest, type Perm } from "@/lib/api-client";
 import { endOfDay, today } from "@/lib/hierarchy";
-import { offers } from "@/lib/perm";
+import { offers, offersSendToClient } from "@/lib/perm";
 import { errorCopy } from "@/lib/reason-copy";
 import { useIntent } from "@/lib/use-intent";
 import { asPerson, PeoplePicker, useCandidates, type PickedPerson } from "./people-picker";
@@ -44,10 +44,12 @@ export function RequestReview({
   const { reviewStatus, _perm: perm } = version;
   // A denial for the version's state is worth words only where a new version is the way on.
   const isShown = available && (offers(perm, "request_review_internal") || reviewStatus === "changes_requested");
+  // One primary action: where the team's review may be skipped, that is "Send to client".
+  const variant = offersSendToClient(perm) ? "secondary" : "primary";
   return (
     <>
       {isShown ? (
-        <ActionButton flat action="request_review_internal" perm={perm} variant="primary" onPress={() => setAsking(true)}>
+        <ActionButton flat action="request_review_internal" perm={perm} variant={variant} onPress={() => setAsking(true)}>
           Request review
         </ActionButton>
       ) : null}

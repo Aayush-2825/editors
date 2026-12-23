@@ -52,7 +52,9 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("sending", () => {
-  const MAY: Perm = { actions: ["view", "send_to_client"], rowVersion: 6 };
+  // As the server sends it: `send_to_client` is never named in a `_perm`. It is allowed
+  // exactly when these two are (`UNLISTED` in packages/authz/src/allowed-actions.ts).
+  const MAY: Perm = { actions: ["view", "request_review_client", "set_client_visible"], rowVersion: 6 };
   const mount = (perm: Perm = MAY, { available = true, canInvite = true } = {}) =>
     renderWithTooltips(
       <SendToClient version={{ id: "v3", versionNumber: 3, _perm: perm }} available={available} canInvite={canInvite} refresh={refresh} />,
@@ -64,9 +66,16 @@ describe("sending", () => {
   };
 
   it("is not offered to someone the server does not allow, nor while a review is open", () => {
-    mount({ actions: ["view"], denied: { send_to_client: "state" } });
+    mount({ actions: ["view", "set_client_visible"], denied: { request_review_client: "state" } });
+    mount({ actions: ["view", "request_review_client"] });
     mount(MAY, { available: false });
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("is locked, not gone, in a read-only workspace", async () => {
+    mount({ actions: ["view"], denied: { request_review_client: "read_only", set_client_visible: "read_only" } });
+    await press("Send to client");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("tells what the client will see, and sends it to a contact", async () => {

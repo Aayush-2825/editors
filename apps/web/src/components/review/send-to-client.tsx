@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import { api, type Perm } from "@/lib/api-client";
 import { endOfDay, today } from "@/lib/hierarchy";
-import { offers } from "@/lib/perm";
+import { offersSendToClient } from "@/lib/perm";
 import { useIntent } from "@/lib/use-intent";
 import { asPerson, PeoplePicker, useCandidates } from "./people-picker";
 
@@ -46,8 +46,8 @@ export function SendToClient({ version, available, canInvite, refresh }: SendToC
   const [sent, setSent] = React.useState<{ to: string; url: string } | null>(null);
   return (
     <>
-      {available && offers(version._perm, "send_to_client") ? (
-        <ActionButton flat action="send_to_client" perm={version._perm} variant="primary" onPress={() => setAsking(true)}>
+      {available && offersSendToClient(version._perm) ? (
+        <ActionButton flat action="request_review_client" perm={version._perm} variant="primary" onPress={() => setAsking(true)}>
           Send to client
         </ActionButton>
       ) : null}

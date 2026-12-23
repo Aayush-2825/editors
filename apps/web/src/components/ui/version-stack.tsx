@@ -29,7 +29,7 @@ export function VersionStack({ versions, currentId, onSelect, className }: Versi
               <button
                 type="button"
                 aria-current={version.id === currentId ? "true" : undefined}
-                className="flex items-center rounded-control pointer-coarse:min-h-11"
+                className="flex items-center justify-center rounded-control pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                 onClick={() => onSelect(version.id)}
               >
                 {chip}

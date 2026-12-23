@@ -263,6 +263,33 @@ describe("deciding", () => {
     expect(screen.queryByText(copy)).toBeNull();
   });
 
+  it.each([["Approve v3"], ["Request changes"]])("does not decide on what it cannot read again (%s)", async (name) => {
+    await mount(unverified(), new TypeError("Failed to fetch"));
+    await press(name);
+    await code();
+    expect(said()).toEqual(["Your email is confirmed. Reload the page to continue."]);
+    expect(api.decideAsGuest).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Nothing waits to open by itself later either.
+    expect(screen.getByRole("button", { name: "Approve v3" })).toBeDefined();
+  });
+
+  it.each([
+    ["approve", { approve: "read_only", request_changes: "read_only" }],
+    // What the server says today: an address that is not confirmed gets no word on approving.
+    ["comment", { comment: "read_only" }],
+  ])("asks for no name and no code where the studio is read-only (%s)", async (_name, denied) => {
+    await mount(unverified({ versions: [version({ _perm: { actions: ["view"], denied } })] }));
+    for (const name of ["Request changes", "Approve v3"]) {
+      await press(name);
+      expect(screen.getByRole("button", { name }).getAttribute("aria-disabled")).toBe("true");
+    }
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.sendGuestCode).not.toHaveBeenCalled();
+    fireEvent.focus(screen.getByRole("button", { name: "Approve v3" }));
+    expect((await screen.findAllByText("This workspace is read-only right now. You can still watch.")).length).toBeGreaterThan(0);
+  });
+
   it("says that the review closed while the code was typed, with where it stands", async () => {
     await mount(unverified(), share({ ...GALE, verification: { email: "g@x.test", verified: true }, versions: [version({ openRequest: null, reviewStatus: "changes_requested" })] }));
     await press("Approve v3");

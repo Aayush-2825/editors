@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { APPROVAL_RULE_LABEL } from "@repo/shared";
 import { OpenRequestActions, RequestReview } from "@/components/review/request-review";
+import { SendToClient } from "@/components/review/send-to-client";
 import { ApiClientError, type OpenReviewRequest, type Perm } from "@/lib/api-client";
 import { renderWithTooltips } from "./render";
 
@@ -86,6 +87,27 @@ describe("the button", () => {
     renderWithTooltips(button({ actions: ["view"], denied: { request_review_internal: "read_only" } }));
     await press("Request review");
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("the primary action", () => {
+  const look = (perm: Perm) => {
+    renderWithTooltips(
+      <>
+        {button(perm)}
+        <SendToClient version={{ id: "v2", versionNumber: 2, _perm: perm }} available canInvite refresh={refresh} />
+      </>,
+    );
+    return screen.getAllByRole("button").map((element) => [element.textContent, element.classList.contains("bg-accent-bg") ? "primary" : "secondary"]);
+  };
+
+  it("is Send to client where the team's review may be skipped, and never both", () => {
+    const both: Perm = { actions: ["view", "request_review_internal", "request_review_client", "set_client_visible"], rowVersion: 7 };
+    expect(look(both)).toEqual([["Request review", "secondary"], ["Send to client", "primary"]]);
+  });
+
+  it("is Request review where the client cannot be asked yet", () => {
+    expect(look({ ...MANAGER, denied: { request_review_client: "state" } })).toEqual([["Request review", "primary"]]);
   });
 });
 

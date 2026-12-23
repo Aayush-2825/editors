@@ -8,6 +8,7 @@ import { Field, FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { api, type ClientVersionRow } from "@/lib/api-client";
+import { isLocked } from "@/lib/perm";
 import { useCopy } from "@/lib/use-copy";
 import { useGuestShare } from "@/lib/use-guest-share";
 import { useIntent } from "@/lib/use-intent";
@@ -23,7 +24,7 @@ type Wish = DecideReviewRequestInput["decision"];
 export function GuestDecide({ version }: { version: ClientVersionRow }) {
   const { token, share, reload } = useGuestShare();
   const { push } = useToast();
-  const { errorCopy } = useCopy();
+  const { errorCopy, disabledCopy } = useCopy();
   const intent = useIntent();
   const [wish, setWish] = React.useState<Wish>("approve");
   const [step, setStep] = React.useState<"who" | "code" | null>(null);
@@ -34,6 +35,12 @@ export function GuestDecide({ version }: { version: ClientVersionRow }) {
 
   const request = version.openRequest;
   const isVerified = share.verification?.verified === true;
+
+  /**
+   * Nobody is asked for a name or a code that leads nowhere. Someone who has not given a
+   * name is told nothing of the lock yet: the share view does not say it (P3-A1).
+   */
+  const reasonNotToAsk = isLocked(version._perm) ? disabledCopy("approve", "read_only") : undefined;
 
   const sendCode = async () => {
     setNotice(null);
@@ -58,10 +65,12 @@ export function GuestDecide({ version }: { version: ClientVersionRow }) {
   /** After the code: what was pressed, if it is still there to do. */
   const carryOn = async () => {
     const read = await reload().catch(() => null);
-    const now = read ? read.versions.find(({ id }) => id === version.id) : version;
+    // The code was right, but not what may be done with it now: nothing is decided on a guess.
+    if (!read) return push({ message: "Your email is confirmed. Reload the page to continue.", tone: "neutral" });
+    const now = read.versions.find(({ id }) => id === version.id);
     if (!now?.openRequest) return push({ message: "This review is closed.", tone: "neutral" });
     // Never why: that would tell who else was asked.
-    if (read && !now._perm.actions.includes(wish)) {
+    if (!now._perm.actions.includes(wish)) {
       return push({ message: "Your email is confirmed. There is nothing for you to decide here.", tone: "neutral" });
     }
     if (wish === "request_changes") return setResumes(true);
@@ -87,10 +96,12 @@ export function GuestDecide({ version }: { version: ClientVersionRow }) {
         />
       ) : (
         <>
-          <Button flat onClick={() => press("request_changes")}>
+          <Button flat disabledReason={reasonNotToAsk} onClick={() => press("request_changes")}>
             Request changes
           </Button>
-          <Button flat variant="primary" onClick={() => press("approve")}>{`Approve v${version.versionNumber}`}</Button>
+          <Button flat variant="primary" disabledReason={reasonNotToAsk} onClick={() => press("approve")}>
+            {`Approve v${version.versionNumber}`}
+          </Button>
         </>
       )}
       {step === "who" ? (

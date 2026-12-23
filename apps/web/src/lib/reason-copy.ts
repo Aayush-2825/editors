@@ -19,7 +19,7 @@ const DISABLED_BY_ACTION: Record<string, string> = {
   "comment:state": "Notes can no longer be added here.",
   "approve:state": "You have already decided on this review.",
   "request_review_internal:state": "Upload a new version to ask for another review.",
-  "send_to_client:state": "The team has to approve this version first.",
+  "request_review_client:state": "The team has to approve this version first.",
   "deliver:state": "Only an approved video can be delivered.",
   "amend_reviewers:state": "This review has closed.",
   "cancel_request:state": "This review has closed.",

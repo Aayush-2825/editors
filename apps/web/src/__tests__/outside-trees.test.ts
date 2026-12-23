@@ -4,6 +4,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const SRC = path.resolve(import.meta.dirname, "..");
@@ -22,12 +23,24 @@ function resolve(from: string, specifier: string): string | null {
   ) ?? null;
 }
 
-/** Every import that is still there when types are gone, those made while running included. */
-function importsOf(file: string) {
-  const text = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-  const fixed = [...text.matchAll(/^(?:import|export)\s+(?!type\b)(?:[^;"']*?\sfrom\s+)?["']([^"']+)["']/gm)];
-  const lazy = [...text.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)];
-  return { fixed: fixed.map((match) => match[1]!), lazy: lazy.map((match) => match[1]!) };
+/** Every import that is still there when types are gone, wherever it stands, those made while running included. */
+function importsIn(source: string) {
+  const fixed: string[] = [];
+  const lazy: string[] = [];
+  const add = (list: string[], from: ts.Node | undefined) => {
+    if (from && ts.isStringLiteralLike(from)) list.push(from.text);
+  };
+  const visit = (node: ts.Node) => {
+    if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly) add(fixed, node.moduleSpecifier);
+    else if (ts.isExportDeclaration(node) && !node.isTypeOnly) add(fixed, node.moduleSpecifier);
+    else if (ts.isCallExpression(node)) {
+      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) add(lazy, node.arguments[0]);
+      else if (ts.isIdentifier(node.expression) && node.expression.text === "require") add(fixed, node.arguments[0]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile("file.tsx", source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX));
+  return { fixed, lazy };
 }
 
 /** What the files lead to: files by their name below `src`, packages as they are written. */
@@ -38,7 +51,7 @@ function reach(start: string[], isLazyFollowed = true) {
   for (let file = left.pop(); file; file = left.pop()) {
     if (seen.has(file)) continue;
     seen.add(file);
-    const { fixed, lazy } = importsOf(file);
+    const { fixed, lazy } = importsIn(readFileSync(file, "utf8"));
     for (const specifier of isLazyFollowed ? [...fixed, ...lazy] : fixed) {
       if (!/^(@\/|\.)/.test(specifier)) packages.add(specifier);
       else if (!/\.(css|json)$/.test(specifier)) {
@@ -63,6 +76,33 @@ const staffOnly = (list: string[]) => list.filter((file) => STAFF.some((pattern)
 
 const tree = (folder: string) => files(path.join(SRC, "app", folder));
 const ROOT = path.join(SRC, "app/layout.tsx");
+
+describe("reading the imports of a file", () => {
+  const P = "@/components/providers";
+  it.each([
+    ["after another statement", `export const _x = 1; export { StaffProviders } from "${P}";`],
+    ["import, after another statement", `const x = 1; import { StaffProviders } from "${P}";`],
+    ["for its effects", `"use client"; import "${P}";`],
+    ["everything, over lines", `export *\n  from "${P}";`],
+    ["a name and a type", `import { type Props, StaffProviders } from "${P}";`],
+    ["required", `const { StaffProviders } = require("${P}");`],
+    ["required, inside a function", `function load() { return require('${P}'); }`],
+  ])("finds one %s", (_name, source) => {
+    expect(importsIn(source)).toEqual({ fixed: [P], lazy: [] });
+  });
+
+  it("keeps apart what is loaded while running, and leaves out types, comments and words", () => {
+    expect(importsIn(`const load = () => import("${P}");`)).toEqual({ fixed: [], lazy: [P] });
+    const nothing = [
+      `import type { Props } from "${P}";`,
+      `export type { Props } from "${P}";`,
+      `// import "${P}";`,
+      `/* require("${P}") */`,
+      `const words = 'import "${P}"';`,
+    ];
+    for (const source of nothing) expect(importsIn(source)).toEqual({ fixed: [], lazy: [] });
+  });
+});
 
 describe.each(["portal", "share"])("the %s tree", (folder) => {
   it("reaches nothing of the studio", () => {

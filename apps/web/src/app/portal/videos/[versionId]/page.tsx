@@ -142,11 +142,12 @@ export default function PortalVideoReviewPage() {
             }
             onPost={async (draft) => {
               await api.createVideoComment(detail.version.id, draft);
-              await refreshDetail();
+              // The note is saved, whether or not it can be read back now.
+              await refreshDetail().catch(() => undefined);
             }}
             onResolve={async (note, resolved) => {
               await api.setCommentResolved(note.id, resolved);
-              await refreshDetail();
+              await refreshDetail().catch(() => undefined);
             }}
           />
         </>
