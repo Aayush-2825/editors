@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   listVideoComments: vi.fn(),
   archiveVideoAsset: vi.fn(),
   unarchiveVideoAsset: vi.fn(),
+  toggleVideoVisibility: vi.fn(),
   createVideoComment: vi.fn(),
   push: vi.fn(),
   replace: vi.fn(),
@@ -96,7 +97,7 @@ const detail = (archive: { actions: string[]; denied?: Record<string, string> } 
     version: {
       ...versionRow("v2", 2),
       uploadedBy: { name: "Priya", role: "editor" },
-      _perm: { actions: ["view", "comment", "comment_client"] },
+      _perm: { actions: ["view", "comment", "comment_client", "set_client_visible"], rowVersion: 3 },
     },
     versions: [versionRow("v2", 2), versionRow("v1", 1)],
     posterUrl: null,
@@ -243,6 +244,17 @@ describe("archive", () => {
     open();
     await ready();
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+  });
+});
+
+describe("the client switch", () => {
+  it("sends the row version of the version on screen, not the video's", async () => {
+    mocks.toggleVideoVisibility.mockResolvedValue({ version: {} });
+    open();
+    await ready();
+    await press("Internal only");
+    expect(mocks.toggleVideoVisibility).toHaveBeenCalledWith("v2", true, 3);
+    await waitFor(() => expect(mocks.getVideoVersionDetail).toHaveBeenCalledTimes(2));
   });
 });
 

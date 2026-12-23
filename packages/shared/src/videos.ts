@@ -132,8 +132,14 @@ export function denormalizeExcalidrawElements(
   }));
 }
 
+/** The switches of a version for clients; each is made on the copy its maker saw. */
 export const updateVideoVisibilitySchema = z.object({
   isClientVisible: z.boolean(),
+  expectedRowVersion: z.number().int().min(0),
+});
+export const updateDownloadAccessSchema = z.object({
+  clientDownloadEnabled: z.boolean(),
+  expectedRowVersion: z.number().int().min(0),
 });
 
 export const updateVideoAssetSchema = z.object({

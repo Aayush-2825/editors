@@ -1212,26 +1212,28 @@ export const api = {
   toggleVideoVisibility: (
     versionId: string,
     isClientVisible: boolean,
+    expectedRowVersion: number,
     slug?: string | null,
   ) =>
     apiRequest<{ version: VideoVersionRow }>(
       `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/visibility`,
       {
         method: "PATCH",
-        body: JSON.stringify({ isClientVisible }),
+        body: JSON.stringify({ isClientVisible, expectedRowVersion }),
         workspaceSlug: slug,
       },
     ),
   setVideoClientDownload: (
     versionId: string,
     clientDownloadEnabled: boolean,
+    expectedRowVersion: number,
     slug?: string | null,
   ) =>
     apiRequest<{ version: VideoVersionRow }>(
       `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/download-access`,
       {
         method: "PATCH",
-        body: JSON.stringify({ clientDownloadEnabled }),
+        body: JSON.stringify({ clientDownloadEnabled, expectedRowVersion }),
         workspaceSlug: slug,
       },
     ),

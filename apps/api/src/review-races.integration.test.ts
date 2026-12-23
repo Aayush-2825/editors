@@ -202,7 +202,7 @@ describe("a client request showing the version × the visibility switch turning 
         makeClientVisible: true,
         expectedRowVersion: rowVersion,
       });
-    const hiding = () => as("owner", "PATCH", `/videos/versions/${w.versionId}/visibility`, { isClientVisible: false });
+    const hiding = () => as("owner", "PATCH", `/videos/versions/${w.versionId}/visibility`, { isClientVisible: false, expectedRowVersion: rowVersion });
     return { w, asking, hiding };
   }
 
@@ -211,23 +211,23 @@ describe("a client request showing the version × the visibility switch turning 
       .filter((row) => row.action === "version.client_visibility_changed")
       .map((row) => row.metadata as { before: boolean; after: boolean });
 
-  it("the request first: shown, then the hide is refused", async () => {
+  it("the request first: shown, then the hide is refused, its copy being old", async () => {
     const { w, asking, hiding } = await setUp(false);
     const [asked, hidden] = await inOrder(DELIVERABLE, w.deliverableId, asking("client"), hiding);
-    expect([asked.statusCode, outcome(hidden)]).toEqual([201, [409, "REVIEW_OPEN"]]);
+    expect([asked.statusCode, outcome(hidden)]).toEqual([201, [409, "STALE_RESOURCE"]]);
     expect(await flagChanges(w.versionId)).toEqual([{ before: false, after: true }]);
     expect((await versionRow(w.versionId)).isClientVisible).toBe(true);
     const open = await openRequestsOf(w.versionId);
     expect(open.map((row) => [row.stage, row.id])).toEqual([["client", json(asked).reviewRequest.id]]);
   });
 
-  it("the switch first: hidden, then shown by the request", async () => {
+  it("the switch first: hidden, then the request is refused, its copy being old", async () => {
     const { w, asking, hiding } = await setUp(true);
     const [hidden, asked] = await inOrder(DELIVERABLE, w.deliverableId, hiding, asking("client"));
-    expect([hidden.statusCode, asked.statusCode]).toEqual([200, 201]);
-    expect(await flagChanges(w.versionId)).toEqual([{ before: true, after: false }, { before: false, after: true }]);
-    expect((await versionRow(w.versionId)).isClientVisible).toBe(true);
-    expect((await openRequestsOf(w.versionId)).map((row) => row.stage)).toEqual(["client"]);
+    expect([hidden.statusCode, outcome(asked)]).toEqual([200, [409, "STALE_RESOURCE"]]);
+    expect(await flagChanges(w.versionId)).toEqual([{ before: true, after: false }]);
+    expect((await versionRow(w.versionId)).isClientVisible).toBe(false);
+    expect(await openRequestsOf(w.versionId)).toEqual([]);
   });
 
   it.each(ORDERS)("a refused request leaves the flag to the switch (request first: %s)", async (requestFirst) => {
@@ -237,7 +237,7 @@ describe("a client request showing the version × the visibility switch turning 
       ? await inOrder(DELIVERABLE, w.deliverableId, asking("client2"), hiding)
       : await inOrder(DELIVERABLE, w.deliverableId, hiding, asking("client2"));
     const [asked, hidden] = requestFirst ? [a, b] : [b, a];
-    expect([outcome(asked), hidden.statusCode]).toEqual([[422, "REVIEWER_NOT_ELIGIBLE"], 200]);
+    expect([outcome(asked), hidden.statusCode]).toEqual([requestFirst ? [422, "REVIEWER_NOT_ELIGIBLE"] : [409, "STALE_RESOURCE"], 200]);
     expect(await flagChanges(w.versionId)).toEqual([{ before: true, after: false }]);
     expect((await versionRow(w.versionId)).isClientVisible).toBe(false);
   });

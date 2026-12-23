@@ -339,14 +339,14 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
     expect(reviewerBlocked.statusCode).toBe(404);
 
     // Visibility changes only once a version is ready.
-    await dbHandle.db.update(versions).set({ processingStatus: "ready" }).where(eq(versions.id, initBody.versionId));
+    const [ready] = await dbHandle.db.update(versions).set({ processingStatus: "ready" }).where(eq(versions.id, initBody.versionId)).returning();
 
     // Toggle client visibility ON
     const visRes = await app.inject({
       method: "PATCH",
       url: `/api/v1/workspace/videos/versions/${initBody.versionId}/visibility`,
       headers: ownerHeaders,
-      payload: { isClientVisible: true },
+      payload: { isClientVisible: true, expectedRowVersion: ready!.rowVersion },
     });
     expect(visRes.statusCode).toBe(200);
 

@@ -57,7 +57,7 @@ describe("cross-tenant access", () => {
     ["GET", "/videos/versions/version-b/reviewer-candidates?stage=internal"],
     ["GET", "/videos/versions/version-b/reviewer-candidates?stage=client"],
     ["POST", "/videos/versions/version-b/comments", { body: "Taken", frame: 0 }],
-    ["PATCH", "/videos/versions/version-b/visibility", { isClientVisible: false }],
+    ["PATCH", "/videos/versions/version-b/visibility", { isClientVisible: false, expectedRowVersion: 0 }],
     ["POST", "/comments/comment-b-client/resolve", {}],
     ["POST", "/comments/comment-b-internal/reopen", {}],
     ["DELETE", "/videos/assets/asset-b"],

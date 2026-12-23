@@ -16,18 +16,15 @@ import {
 import {
   and,
   asc,
-  auditLogs,
   comments,
   count,
   deliverables,
   desc,
   eq,
-  generateId,
   hasVersion,
   inArray,
   isNull,
   keyset,
-  reviewRequests,
   users,
   versions,
   videoAnnotations,
@@ -38,11 +35,10 @@ import {
 import {
   createVideoCommentSchema,
   setPayableEditorSchema,
+  updateDownloadAccessSchema,
   updateVideoVisibilitySchema,
   videoListQuerySchema,
   commentPageQuerySchema,
-  REVIEW_OPEN_CODE,
-  REVIEW_OPEN_REASON,
   type FolderCounts,
 } from "@repo/shared";
 import {
@@ -56,7 +52,7 @@ import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { createComment, refuseAnnotation, setCommentResolved } from "../commands/comments.js";
 import { reviews } from "../commands/reviews.js";
-import { deleteDeliverable, deleteVersion, setDeliverableArchived } from "../commands/deliverables.js";
+import { deleteDeliverable, deleteVersion, setDeliverableArchived, setVersionSwitch } from "../commands/deliverables.js";
 import { setPayableEditor } from "../commands/payable-editor.js";
 import { derivedKeyOrNull, ownObjectKeyOrNull, requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
 import { externalMedia } from "../lib/external-media.js";
@@ -131,75 +127,17 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
     return { authz, ...(await versionRow(authz.repo, versionId)) };
   }
 
-  /**
-   * One client-facing switch of a version. The row is locked so that `before` is
-   * what this change replaced, and the audit row commits with it or not at all.
-   * Hiding a version also takes the locks of a review command, in the order of
-   * ARCHITECTURE §6.6 (deliverable, open requests, version), and is refused while
-   * a client-stage request is open on it: that request names people who could no
-   * longer open it. An internal request does not block it: no client can see one.
-   */
-  async function toggleVersion(
+  const versionedWire = (row: typeof versions.$inferSelect) => ({ ...toVersionWire(row), rowVersion: row.rowVersion });
+
+  /** Flips one client-facing switch of a version the caller may flip. */
+  async function flip(
     request: FastifyRequest,
-    authz: RequestAuthz,
-    versionId: string,
-    change: {
-      column: "isClientVisible" | "clientDownloadEnabled";
-      value: boolean;
-      action: "version.client_visibility_changed" | "version.download_access_changed";
-    },
+    action: "set_client_visible" | "set_download_access",
+    input: Pick<Parameters<typeof setVersionSwitch>[1], "versionId" | "column" | "value" | "expectedRowVersion">,
   ) {
-    return authz.repo.transaction(async (tx) => {
-      const live = and(eq(versions.id, versionId), isNull(versions.deletedAt));
-      if (change.column === "isClientVisible" && !change.value) {
-        const [found] = await tx
-          .select({ deliverableId: versions.deliverableId })
-          .from(versions)
-          .where(live)
-          .limit(1);
-        if (!found) throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
-        const [deliverable] = await tx
-          .select({ deletedAt: deliverables.deletedAt })
-          .from(deliverables)
-          .where(eq(deliverables.id, found.deliverableId))
-          .limit(1)
-          .for("update");
-        if (!deliverable || deliverable.deletedAt !== null) {
-          throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
-        }
-        const open = await tx
-          .select({ stage: reviewRequests.stage })
-          .from(reviewRequests)
-          .where(and(eq(reviewRequests.versionId, versionId), eq(reviewRequests.status, "open")))
-          .orderBy(reviewRequests.id)
-          .for("update");
-        if (open.some((row) => row.stage === "client")) {
-          throw new ApiHttpError(409, REVIEW_OPEN_CODE, REVIEW_OPEN_REASON);
-        }
-      }
-      const [current] = await tx.select().from(versions).where(live).for("update");
-      if (!current) throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
-      const before = current[change.column];
-      const [updated] = await tx
-        .update(versions)
-        .set({ [change.column]: change.value, updatedAt: new Date() })
-        .where(live)
-        .returning();
-      if (before !== change.value) {
-        await tx.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: tx.workspaceId,
-          actorUserId: actorUserId(authz.actor),
-          action: change.action,
-          targetType: "version",
-          targetId: versionId,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: { before, after: change.value },
-        });
-      }
-      return updated!;
-    });
+    const { authz } = await versionFor(request, input.versionId, action);
+    const updated = await setVersionSwitch(authz.repo, { ...input, project: versionedWire, audit: auditSource(request, authz) });
+    return { version: versionedWire(updated) };
   }
 
   /**
@@ -470,16 +408,13 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           body: updateVideoVisibilitySchema,
         },
       },
-      async (request) => {
-        const { authz, version } = await versionFor(request, request.params.versionId, "set_client_visible");
-        const updated = await toggleVersion(request, authz, version.id, {
+      async (request) =>
+        flip(request, "set_client_visible", {
+          versionId: request.params.versionId,
           column: "isClientVisible",
           value: request.body.isClientVisible,
-          action: "version.client_visibility_changed",
-        });
-
-        return { version: toVersionWire(updated) };
-      },
+          expectedRowVersion: request.body.expectedRowVersion,
+        }),
     );
 
     app.get(
@@ -669,19 +604,16 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
       {
         schema: {
           params: z.object({ versionId: z.string().min(1) }),
-          body: z.object({ clientDownloadEnabled: z.boolean() }),
+          body: updateDownloadAccessSchema,
         },
       },
-      async (request) => {
-        const { authz, version } = await versionFor(request, request.params.versionId, "set_download_access");
-        const updated = await toggleVersion(request, authz, version.id, {
+      async (request) =>
+        flip(request, "set_download_access", {
+          versionId: request.params.versionId,
           column: "clientDownloadEnabled",
           value: request.body.clientDownloadEnabled,
-          action: "version.download_access_changed",
-        });
-
-        return { version: toVersionWire(updated) };
-      },
+          expectedRowVersion: request.body.expectedRowVersion,
+        }),
     );
 
     app.get(

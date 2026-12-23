@@ -301,7 +301,7 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
 
   it("§12.1 step 8: PM sends v2 to Sofia (portal) and to the Guest email (link); both see only v2", async () => {
     // Today "Send to client" is three PM calls (B6 makes it one command): make v2 visible, open the client request, share the link.
-    const visible = await as("pm", "PATCH", `/videos/versions/${s.v2}/visibility`, { isClientVisible: true });
+    const visible = await as("pm", "PATCH", `/videos/versions/${s.v2}/visibility`, { isClientVisible: true, expectedRowVersion: (await versionRow(s.v2)).rowVersion });
     expect(visible.statusCode, visible.body).toBe(200);
     const link = await as("pm", "POST", "/share-links", { scope: "video", assetId: s.deliverableId, mode: "review", canApprove: true, canComment: true }, null);
     expect(link.statusCode, link.body).toBe(201);

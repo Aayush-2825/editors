@@ -4,7 +4,8 @@
  */
 import { deny } from "@repo/authz";
 import { lockTask, recomputeTask, SYSTEM_SOURCE, syncDeliverableStatus } from "@repo/commands";
-import { and, auditLogs, deliverables, desc, eq, generateId, reviewRequests, versions, workspaceMembers, type ScopedRepository } from "@repo/db";
+import { and, auditLogs, deliverables, desc, eq, generateId, isNull, reviewRequests, versions, workspaceMembers, type ScopedRepository } from "@repo/db";
+import { REVIEW_OPEN_CODE, REVIEW_OPEN_REASON } from "@repo/shared";
 import { ApiHttpError, isForeignKeyViolation, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
 import { AuthzDeniedError } from "../middleware/authz.js";
 import { lockProjectsOf } from "./project-locks.js";
@@ -114,6 +115,71 @@ export async function setDeliverableArchived(
   });
 }
 
+export const versionGone = () => new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
+
+/** `isClientVisible` and `clientDownloadEnabled`: what a client sees, and may keep. */
+export type VersionSwitch = "isClientVisible" | "clientDownloadEnabled";
+const SWITCHED = {
+  isClientVisible: "version.client_visibility_changed",
+  clientDownloadEnabled: "version.download_access_changed",
+} as const;
+
+/**
+ * One client-facing switch of a version, on the copy its maker saw; setting it to
+ * what it is changes nothing. Hiding also takes the locks of a review command
+ * (deliverable → open requests → version) and is refused while a client-stage
+ * request is open on it: that request names people who could no longer open it. An
+ * internal request does not block it: no client can see one.
+ */
+export async function setVersionSwitch(
+  repo: ScopedRepository,
+  input: {
+    versionId: string;
+    column: VersionSwitch;
+    value: boolean;
+    expectedRowVersion: number;
+    /** The current row as the caller may see it, for `STALE_RESOURCE`. */
+    project: (row: Version) => unknown;
+    audit: AuditSource;
+  },
+): Promise<Version> {
+  const { versionId, column, value, expectedRowVersion } = input;
+  const live = and(eq(versions.id, versionId), isNull(versions.deletedAt));
+  return repo.transaction(async (tx) => {
+    const requests: { stage: string }[] = [];
+    if (column === "isClientVisible" && !value) {
+      const [found] = await tx.select({ deliverableId: versions.deliverableId }).from(versions).where(live).limit(1);
+      if (!found) throw versionGone();
+      const [deliverable] = await tx
+        .select({ deletedAt: deliverables.deletedAt })
+        .from(deliverables)
+        .where(eq(deliverables.id, found.deliverableId))
+        .limit(1)
+        .for("update");
+      if (!deliverable || deliverable.deletedAt !== null) throw versionGone();
+      requests.push(
+        ...(await tx
+          .select({ stage: reviewRequests.stage })
+          .from(reviewRequests)
+          .where(and(eq(reviewRequests.versionId, versionId), eq(reviewRequests.status, "open")))
+          .orderBy(reviewRequests.id)
+          .for("update")),
+      );
+    }
+    const [current] = await tx.select().from(versions).where(live).for("update");
+    if (!current) throw versionGone();
+    assertFresh("version", current, expectedRowVersion, input.project);
+    if (requests.some((row) => row.stage === "client")) throw new ApiHttpError(409, REVIEW_OPEN_CODE, REVIEW_OPEN_REASON);
+    const before = current[column];
+    if (before === value) return current;
+    const updated = await versioned("version", input.project, versionGone, () =>
+      tx.updateVersioned(versions, { id: versionId, expectedRowVersion, set: { [column]: value, updatedAt: new Date() } }),
+    );
+    await record(tx, input.audit, { action: SWITCHED[column], targetType: "version", targetId: versionId, metadata: { before, after: value } });
+    return updated;
+  });
+}
+
 /** Returns the versions that went with the deliverable, whose files the caller removes. */
 export async function deleteDeliverable(
   repo: ScopedRepository,
@@ -151,13 +217,12 @@ export async function deleteVersion(
   input: { version: Version; deliverable: Deliverable; assertLast: () => void; audit: AuditSource },
 ): Promise<{ assetDeleted: boolean }> {
   const { version, audit } = input;
-  const gone = () => new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video version not found.");
   return repo
     .transaction(async (tx) => {
       await lockProjectsOf(tx, { deliverableIds: [input.deliverable.id] });
       await lockLinksOf(tx, { deliverableId: input.deliverable.id });
       const found = await lockDeliverable(tx, input.deliverable.id);
-      if (!found || !found.versions.some((row) => row.id === version.id)) throw gone();
+      if (!found || !found.versions.some((row) => row.id === version.id)) throw versionGone();
       const { deliverable } = found;
       const assetDeleted = found.versions.length <= 1;
 

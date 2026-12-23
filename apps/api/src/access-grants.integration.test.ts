@@ -205,9 +205,9 @@ describe("outside access", () => {
   });
 
   it("PATCH visibility and download-access: owners and PMs only", async () => {
-    refused((await as("editor", "PATCH", "/videos/versions/version-a/visibility", { isClientVisible: true })).statusCode);
+    refused((await as("editor", "PATCH", "/videos/versions/version-a/visibility", { isClientVisible: true, expectedRowVersion: 0 })).statusCode);
     refused(
-      (await as("editor", "PATCH", "/videos/versions/version-a/download-access", { clientDownloadEnabled: true }))
+      (await as("editor", "PATCH", "/videos/versions/version-a/download-access", { clientDownloadEnabled: true, expectedRowVersion: 0 }))
         .statusCode,
     );
   });

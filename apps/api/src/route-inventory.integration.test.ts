@@ -105,11 +105,11 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`POST ${WORKSPACE}/comments/:commentId/reopen`]: { url: "/comments/comment-a-client/reopen", payload: {} },
   [`PATCH ${VERSION}/visibility`]: {
     url: "/videos/versions/version-a/visibility",
-    payload: { isClientVisible: false },
+    payload: { isClientVisible: false, expectedRowVersion: 0 },
   },
   [`PATCH ${VERSION}/download-access`]: {
     url: "/videos/versions/version-a/download-access",
-    payload: { clientDownloadEnabled: true },
+    payload: { clientDownloadEnabled: true, expectedRowVersion: 0 },
   },
   [`POST ${VERSION}/review-requests`]: {
     url: "/videos/versions/version-a/review-requests",
