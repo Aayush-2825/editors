@@ -223,11 +223,20 @@ describe("upload scope", () => {
   });
 
   it("takes isClientVisible from owners and PMs only", async () => {
-    for (const [who, shared] of [["editor", false], ["writer", false], ["pm", true], ["owner", true]] as const) {
+    for (const who of ["pm", "owner"] as const) {
       const { versionId } = await finish(who, { isClientVisible: true });
       const [row] = await handle.db.select().from(versions).where(eq(versions.id, versionId));
-      expect([who, row!.isClientVisible]).toEqual([who, shared]);
+      expect([who, row!.isClientVisible]).toEqual([who, true]);
     }
+    const sessions = async () => (await handle.db.select().from(uploadSessions)).length;
+    const before = await sessions();
+    for (const who of ["editor", "writer"] as const) {
+      for (const target of [{}, { assetId: "asset-a" }]) {
+        const refused = await upload(who, { isClientVisible: true, ...target });
+        expect([who, refused.statusCode, refused.json().reason]).toEqual([who, 403, "role"]);
+      }
+    }
+    expect(await sessions()).toBe(before);
   });
 });
 
