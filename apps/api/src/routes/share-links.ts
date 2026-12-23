@@ -54,6 +54,7 @@ import { reviews } from "../commands/reviews.js";
 import { idempotently } from "../lib/idempotency.js";
 import { assertDecidable, authorizeDecisionAccess, externalStatus } from "./reviews.js";
 import { requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
+import { auditDownloads, originalTtl } from "../lib/original-downloads.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
 import { guestCookie, guestSessionRequired, readGuestToken } from "../lib/guest-cookie.js";
@@ -233,7 +234,7 @@ export function createShareLinkRoutes(
     if (!version) {
       throw new ApiHttpError(404, "VIDEO_NOT_FOUND", "Video not found.");
     }
-    return version;
+    return { version, actor: authz.actor };
   }
 
   return async (app) => {
@@ -655,7 +656,7 @@ export function createShareLinkRoutes(
           throw new ApiHttpError(503, "STORAGE_UNAVAILABLE", "Storage not configured.");
         }
 
-        const version = await sharedVersion(request, link, repo, request.params.versionId, "view");
+        const { version } = await sharedVersion(request, link, repo, request.params.versionId, "view");
         if (!version.hlsMasterKey) {
           throw new ApiHttpError(404, "HLS_NOT_READY", "HLS preview not available.");
         }
@@ -695,7 +696,7 @@ export function createShareLinkRoutes(
           throw new ApiHttpError(503, "STORAGE_UNAVAILABLE", "Storage not configured.");
         }
 
-        const version = await sharedVersion(request, link, repo, request.params.versionId, "view");
+        const { version } = await sharedVersion(request, link, repo, request.params.versionId, "view");
 
         const prefix = requireDerivedFolder(version.hlsMasterKey, link.workspaceId);
         const rawVariant = await storage.getObjectText(
@@ -726,7 +727,7 @@ export function createShareLinkRoutes(
       async (request, reply) => {
         const { link, repo } = await resolveActiveShareLink(request.params.token);
         const guest = await requireGuestSession(request, link, repo);
-        const version = await sharedVersion(request, link, repo, request.params.versionId, "comment");
+        const { version } = await sharedVersion(request, link, repo, request.params.versionId, "comment");
         refuseAnnotation(request.body);
 
         const { comment } = await createComment(repo, {
@@ -799,7 +800,7 @@ export function createShareLinkRoutes(
         if (link.passcodeHash) {
           await requireGuestSession(request, link, repo);
         }
-        const version = await sharedVersion(request, link, repo, request.params.versionId, "download");
+        const { version, actor } = await sharedVersion(request, link, repo, request.params.versionId, "download");
         if (!deps.storage) {
           throw new ApiHttpError(
             503,
@@ -818,10 +819,11 @@ export function createShareLinkRoutes(
           `${asset!.name.replace(/[^a-zA-Z0-9._-]+/g, "-")}-v${version.versionNumber}.mp4`;
         const downloadUrl = await deps.storage.presignGetObject(
           requireOwnObjectKey(version.originalKey, link.workspaceId),
-          // Short, so a revoked link stops giving the file soon after (B6-PLAN §3).
-          300,
+          originalTtl(actor),
           safeFileName,
         );
+        const source = { actorUserId: null, ipAddress: getClientIp(request), userAgent: getUserAgent(request) };
+        await auditDownloads(repo, actor, source, "share_link", [version]);
         return { downloadUrl };
       },
     );

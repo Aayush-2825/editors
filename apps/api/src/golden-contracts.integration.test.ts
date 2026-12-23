@@ -334,6 +334,12 @@ describe("the frozen reads", () => {
     if (!/reviewer=me|assigneeId|archived|download/.test(url)) expect(Math.max(...pages), url).toBeGreaterThan(1);
   });
 
+  // A client's download is written down now (F8); the log is compared as it was recorded, without it.
+  it("the client's folder download left its audit rows", async () => {
+    const { rowCount } = await ownerPool().query("DELETE FROM audit_logs WHERE action = 'asset.download_authorized'");
+    if (!commit) expect(rowCount).toBeGreaterThan(0);
+  });
+
   it.each(SINGLES)("%s", async (url) => {
     for (const who of WHO) {
       const held = !commit && who === "client" && golden.reads[`${who} ${url}`]!.includes(ARCHIVED);

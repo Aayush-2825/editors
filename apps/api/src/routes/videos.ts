@@ -59,6 +59,7 @@ import { setPayableEditor } from "../commands/payable-editor.js";
 import { derivedKeyOrNull, ownObjectKeyOrNull, requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
 import { externalMedia } from "../lib/external-media.js";
 import { ApiHttpError } from "../lib/errors.js";
+import { auditDownloads, originalTtl } from "../lib/original-downloads.js";
 import { toAssetWire, toCommentWire, toVersionWire } from "../lib/media-wire.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { assertAllowed, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
@@ -393,6 +394,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           fileName: string;
           downloadUrl: string;
         }> = [];
+        const handed: (typeof media.versions)[number][] = [];
 
         for (const asset of [...media.assets].sort((a, b) => a.name.localeCompare(b.name))) {
           const latest = latestByAsset.get(asset.id);
@@ -402,7 +404,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           const originalKey = ownObjectKeyOrNull(latest.originalKey, authz.repo.workspaceId);
           if (!originalKey) continue;
           const fileName = latest.originalFileName ?? (originalKey.split("/").pop() || asset.name);
-          const downloadUrl = await storage.presignGetObject(originalKey, 900, fileName);
+          const downloadUrl = await storage.presignGetObject(originalKey, originalTtl(authz.actor), fileName);
+          handed.push(latest);
           files.push({
             assetId: asset.id,
             versionId: latest.id,
@@ -412,6 +415,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           });
         }
 
+        await auditDownloads(authz.repo, authz.actor, auditSource(request, authz), "folder", handed);
         return { files };
       },
     );
@@ -608,9 +612,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           `${row.asset.name}-v${row.version.versionNumber}.mp4`;
         const downloadUrl = await storage.presignGetObject(
           originalKey,
-          900,
+          originalTtl(row.authz.actor),
           origName,
         );
+        await auditDownloads(row.authz.repo, row.authz.actor, auditSource(request, row.authz), "version", [row.version]);
         return { downloadUrl };
       },
     );
