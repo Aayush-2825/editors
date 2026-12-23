@@ -1,4 +1,10 @@
 import type {
+  ExtendGraceInput,
+  InvoicePaymentMethod,
+  RecordPaymentInput,
+  RecordSetupFeeInput,
+  StorageQuotaLevel,
+  VoidInvoiceInput,
   AccessRequestBuyingRoute,
   AccessRequestSource,
   AccessRequestStatus,
@@ -388,6 +394,60 @@ export interface BillingInvoiceRow {
   status: string;
   dueAt: string;
   paidAt: string | null;
+  /** Grace extended to this day, past the usual seven. */
+  graceUntil?: string | null;
+  paymentMethod?: InvoicePaymentMethod | null;
+  /** Set on a storage order: the GB it adds once paid. */
+  storageGb?: number | null;
+  createdAt?: string;
+}
+
+/** An invoice as the platform console reads it, its own notes included. */
+export interface PlatformInvoiceRow extends BillingInvoiceRow {
+  voidReason: string | null;
+  paymentReference: string | null;
+}
+
+/** One agency on the console's list: totals and money, never content. */
+export interface PlatformBillingRow {
+  id: string;
+  name: string;
+  slug: string;
+  status: WorkspaceStatus;
+  rowVersion: number;
+  setupFeeStatus: SetupFeeStatus;
+  planName: string;
+  storageQuotaBytes: number;
+  billedBytes: number;
+  quotaState: { percentUsed: number; level: StorageQuotaLevel; uploadsBlocked: boolean };
+  amountDueCents: number;
+  currency: string;
+  amountsDue: { currency: string; amountCents: number }[];
+  oldestDueAt: string | null;
+  overdueInvoiceCount: number;
+  openInvoiceCount: number;
+  createdAt: string;
+}
+
+export interface PlatformWorkspaceBilling {
+  workspace: {
+    id: string;
+    name: string;
+    slug: string;
+    status: WorkspaceStatus;
+    rowVersion: number;
+    setupFeeStatus: SetupFeeStatus;
+    planConfig: WorkspacePlanConfig;
+  };
+  billedBytes: number;
+  previewBytes: number;
+  quotaState: PlatformBillingRow["quotaState"];
+  invoices: PlatformInvoiceRow[];
+}
+
+export interface PlatformListParams extends PageParams {
+  search?: string;
+  status?: WorkspaceStatus;
 }
 
 /** Tree A (FOLDERS-V2-AND-HIERARCHY-PLAN §5): a client, or the "No client" root. */
@@ -488,6 +548,15 @@ export interface VideoListParams extends PageParams {
   folderName?: string;
   unfiled?: "true";
   archived?: "true" | "false";
+}
+
+/** A console command on one workspace: sent once, however often it is pressed. */
+function platformCommand(workspaceId: string, path: string, body: object, idempotencyKey: string) {
+  return apiRequest<unknown>(`/api/v1/platform/workspaces/${encodeURIComponent(workspaceId)}${path}`, {
+    method: "POST",
+    body: JSON.stringify(body),
+    headers: { "Idempotency-Key": idempotencyKey },
+  });
 }
 
 function queryString(params: object): string {
@@ -978,10 +1047,31 @@ export const api = {
     ),
 
   // Platform Admin
-  listPlatformWorkspaces: () =>
-    apiRequest<{ workspaces: PlatformWorkspaceRow[] }>(
-      "/api/v1/platform/workspaces",
+  listPlatformWorkspaces: (query: PlatformListParams = {}) =>
+    apiRequest<{ workspaces: PlatformWorkspaceRow[]; nextCursor: string | null }>(
+      `/api/v1/platform/workspaces${queryString(query)}`,
     ),
+  getPlatformWorkspaceBilling: (workspaceId: string) =>
+    apiRequest<PlatformWorkspaceBilling>(`/api/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/billing`),
+  createPlatformInvoice: (
+    workspaceId: string,
+    input: { amountCents: number; currency: string; dueAt?: string },
+    idempotencyKey: string,
+  ) => platformCommand(workspaceId, "/billing/invoices", input, idempotencyKey),
+  runPlatformGraceCheck: (workspaceId: string) =>
+    apiRequest<unknown>(`/api/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/billing/run-grace-check`, {
+      method: "POST",
+    }),
+  recordInvoicePayment: (workspaceId: string, invoiceId: string, input: RecordPaymentInput, idempotencyKey: string) =>
+    platformCommand(workspaceId, `/billing/invoices/${encodeURIComponent(invoiceId)}/record-payment`, input, idempotencyKey),
+  voidPlatformInvoice: (workspaceId: string, invoiceId: string, input: VoidInvoiceInput, idempotencyKey: string) =>
+    platformCommand(workspaceId, `/billing/invoices/${encodeURIComponent(invoiceId)}/void`, input, idempotencyKey),
+  extendInvoiceGrace: (workspaceId: string, invoiceId: string, input: ExtendGraceInput, idempotencyKey: string) =>
+    platformCommand(workspaceId, `/billing/invoices/${encodeURIComponent(invoiceId)}/extend-grace`, input, idempotencyKey),
+  recordSetupFee: (workspaceId: string, input: RecordSetupFeeInput, idempotencyKey: string) =>
+    platformCommand(workspaceId, "/setup-fee", input, idempotencyKey),
+  resendOwnerInvitation: (workspaceId: string, idempotencyKey: string) =>
+    platformCommand(workspaceId, "/owner-invitation/resend", {}, idempotencyKey),
   createPlatformWorkspace: (input: CreateWorkspaceInput) =>
     apiRequest<{
       workspace: WorkspaceSummary & { planConfig: WorkspacePlanConfig };
@@ -1005,7 +1095,13 @@ export const api = {
     ),
   updateWorkspaceSettings: (
     workspaceId: string,
-    payload: { setupFeeStatus?: SetupFeeStatus; payoutsEnabled?: boolean },
+    payload: {
+      setupFeeStatus?: SetupFeeStatus;
+      payoutsEnabled?: boolean;
+      priceCents?: number;
+      currency?: string;
+      storagePricePerGbCents?: number;
+    },
   ) =>
     apiRequest<{ workspace: WorkspaceSummary }>(
       `/api/v1/platform/workspaces/${encodeURIComponent(workspaceId)}/settings`,
@@ -2298,29 +2394,10 @@ export const api = {
       headers: { "Idempotency-Key": idempotencyKey },
       workspaceSlug: slug,
     }),
-  getPlatformBilling: () =>
-    apiRequest<{
-      workspaces: Array<{
-        id: string;
-        name: string;
-        slug: string;
-        status: string;
-        setupFeeStatus: string;
-        planName: string;
-        storageQuotaBytes: number;
-        billedBytes: number;
-        quotaState: {
-          percentUsed: number;
-          level: "ok" | "warning_80" | "limit_100" | "blocked_110";
-          uploadsBlocked: boolean;
-        };
-        amountDueCents: number;
-        currency: string;
-        overdueInvoiceCount: number;
-        openInvoiceCount: number;
-        createdAt: string;
-      }>;
-    }>("/api/v1/platform/billing"),
+  getPlatformBilling: (query: PlatformListParams = {}) =>
+    apiRequest<{ workspaces: PlatformBillingRow[]; nextCursor: string | null }>(
+      `/api/v1/platform/billing${queryString(query)}`,
+    ),
   listLibraryResources: (slug?: string | null) =>
     apiRequest<{
       _perm: Perm;

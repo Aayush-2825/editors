@@ -138,6 +138,22 @@
   --control-h-flat: 36px;
 }
 
+/*
+ * The platform console (B7c): every control is 44px, at any pointer. Its menus
+ * open outside its own element, so their items are reached from the body.
+ */
+[data-density="console"] {
+  --row-h: 44px;
+  --card-pad: 12px;
+  --control-h: 44px;
+  --row-h-flat: 44px;
+  --control-h-flat: 44px;
+}
+
+body:has([data-density="console"]) [role="menuitem"] {
+  min-height: 44px;
+}
+
 [data-density="compact"] {
   --row-h: 44px;
   --card-pad: 12px;
