@@ -13,7 +13,7 @@ export function VersionChip({ number, latest = false, superseded = false, classN
   return (
     <span
       className={cn(
-        "inline-flex h-6 items-center gap-1.5 rounded-full border border-control bg-raised px-2",
+        "inline-flex h-6 items-center gap-1.5 rounded-control border border-control bg-canvas px-1.5",
         "font-mono text-mono text-fg-primary",
         className,
       )}

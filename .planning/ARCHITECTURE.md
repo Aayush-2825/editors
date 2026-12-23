@@ -894,7 +894,7 @@ The three critical surfaces — **Deliverables list, Version review, Inbox** —
 
 ### 11.5 Key screens (4.5)
 - **Deliverables list:** one row per deliverable — name, `VersionStack` (v3 · 3), status badge, last activity, primary row action from `_perm`.
-- **Version page:** player left, one scrolling `SidePanel` right: comments, then details, then versions, no tabs; header primary action by role/state (editor draft → *Request review*; reviewer → *Approve* + *Request changes*; PM after internal approval → *Send to client*).
+- **Version page:** player left, one scrolling `SidePanel` right: comments, then details, then versions, no tabs; the primary action by role/state sits in the action row under the player, not in the header (editor draft → *Request review*; reviewer → *Approve* + *Request changes*; PM after internal approval → *Send to client*).
 - **Project page:** two tabs, `Normal` and `Canvas`; the strip shows once Canvas works. `Normal` is one scrolling page: Edited, Raw, Script.
 - **Inbox:** two-pane (list + preview), tabs per F10.
 - **Kanban:** on Tasks (`/tasks`), not on the project page; columns from workflow statuses; system-only columns show a lock icon with tooltip.
@@ -933,6 +933,7 @@ Generated permission matrix (roles × actions × states) · tenant fuzz (cross-w
 ---
 
 ## Changelog
+- **P2-B, B3b:** §11.5 puts the decide controls of the version page in the action row under the player.
 - **P1-B, amendment A7:** §11.3 leaves colours, type, radii, icons and layout to DESIGN_SYSTEM; §11.5 has one scrolling side panel on the version page, the project page with `Normal` and `Canvas`, and Kanban on Tasks.
 - **B2 planning:** §9.2 gives the `currentTime` fallback rounding (`floor`); §11.5 version page tabs are Comments, Details, Versions; §12.1 step 5 is a comment without a drawing (drawing returns in Phase 5.5).
 - **v1.3, A9:** F1 says the session cookie is host-only, as the code and AGENTS.md always had it (the `.ROOT_DOMAIN` wording was stale).

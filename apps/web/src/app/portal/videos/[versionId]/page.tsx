@@ -1,14 +1,16 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeftIcon, VideoOffIcon } from "lucide-react";
+import { VideoOffIcon } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { PlayerSkeleton } from "@/components/ui/skeleton";
 import { ClientPortalShell } from "@/components/shell/client-portal-shell";
 import { commentAccess, externalNotes } from "@/components/review/notes";
+import { DecideActions } from "@/components/review/decide-actions";
+import { RequestStrip } from "@/components/review/request-strip";
+import { ReviewBar } from "@/components/review/review-bar";
 import { ReviewHeader } from "@/components/review/review-header";
 import { ReviewSurface } from "@/components/review/review-surface";
 import { toPlayerVersion } from "@/lib/external-review";
@@ -21,6 +23,8 @@ import {
   type WorkspacePortalResponse,
 } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
+import { CLIENT_REVIEW_STATUS, WAITING_FOR_YOU } from "@/lib/review-status";
+import { ICON_STROKE } from "@/lib/icon-stroke";
 import { fetchAllComments } from "@/lib/use-cursor-list";
 
 export default function PortalVideoReviewPage() {
@@ -81,29 +85,24 @@ export default function PortalVideoReviewPage() {
   }, [router, versionId, attempt]);
 
   const apiBase = getApiBaseUrl();
+  const request = detail?.version.openRequest ?? null;
 
   return (
     <ClientPortalShell
       workspaceName={portal?.workspace?.name ?? "Client Review Portal"}
     >
-      <div className="space-y-4">
-        <Link
-          href="/portal"
-          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeftIcon className="size-3.5" />
-          Back to Client Portal
-        </Link>
-
+      <div>
         {loading ? (
           <PlayerSkeleton />
         ) : error instanceof ApiClientError && (error.status === 403 || error.status === 404) ? (
           <EmptyState
-            icon={<VideoOffIcon aria-hidden="true" className="size-5" />}
+            flat
+            icon={<VideoOffIcon strokeWidth={ICON_STROKE} />}
             message="This video is not available to you."
           />
         ) : error || !detail ? (
           <ErrorState
+            flat
             message={errorCopy(error)}
             onRetry={() => {
               setError(null);
@@ -115,9 +114,7 @@ export default function PortalVideoReviewPage() {
           <>
             <ReviewHeader
               title={detail.deliverable.name}
-              versions={detail.versions}
-              currentId={detail.version.id}
-              onSelectVersion={(nextVerId) => router.push(`/portal/videos/${encodeURIComponent(nextVerId)}`)}
+              back={{ href: "/portal", label: "Back to all videos" }}
               perm={detail.version._perm}
               downloadUrl={() => api.getVideoDownloadUrl(detail.version.id)}
             />
@@ -129,6 +126,30 @@ export default function PortalVideoReviewPage() {
               canChooseAudience={false}
               {...commentAccess(detail.version._perm)}
               notes={externalNotes(comments)}
+              bar={
+                <>
+                  <ReviewBar
+                    versions={detail.versions}
+                    currentId={detail.version.id}
+                    onSelectVersion={(next) => router.push(`/portal/videos/${encodeURIComponent(next)}`)}
+                    status={
+                      detail.version._perm.actions.includes("approve")
+                        ? WAITING_FOR_YOU
+                        : CLIENT_REVIEW_STATUS[detail.version.reviewStatus]
+                    }
+                  >
+                    {request ? (
+                      <DecideActions
+                        versionNumber={detail.version.versionNumber}
+                        perm={detail.version._perm}
+                        send={(input, key) => api.decideReviewRequest(request.id, input, key)}
+                        refresh={refreshDetail}
+                      />
+                    ) : null}
+                  </ReviewBar>
+                  {request ? <RequestStrip request={request} /> : null}
+                </>
+              }
               onPost={async (draft) => {
                 await api.createVideoComment(detail.version.id, draft);
                 await refreshDetail();

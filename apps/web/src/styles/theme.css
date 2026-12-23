@@ -92,12 +92,14 @@
   --panel-w-max: 420px;
 
   /* 6.4 What shares the screen with the player, so the stage can leave room */
-  /* The version and action row. */
-  --review-action-h: 32px;
-  /* The transport well around its row of controls: padding, timeline, gap. */
-  --review-transport-chrome: 62px;
-  /* Back link, the space between rows, and the page's own bottom padding. */
-  --review-gutters: 92px;
+  /* Title and secondary controls, above the player. */
+  --review-header-h: 48px;
+  /* The version, its status and the decision, under the transport. */
+  --review-action-h: 56px;
+  /* The transport around its row of controls: timeline and gaps. */
+  --review-transport-chrome: 46px;
+  /* The page's own padding above and below. */
+  --review-gutters: 24px;
 
   /* 2.6 Motion */
   --dur-hover: 120ms;
@@ -376,8 +378,8 @@
 
 /*
  * The player stage (6.4). Stacked, it stays small enough to watch while writing
- * a comment. Beside the comments, it is 16:9 until that would push the controls
- * below the fold; very short windows scroll instead.
+ * a comment. Beside the panel, it is 16:9 until that would push the transport or
+ * the decision bar below the fold; very short windows scroll instead.
  */
 @utility review-stage {
   width: 100%;
@@ -388,21 +390,22 @@
     aspect-ratio: 16 / 9;
     min-height: 240px;
     max-height: calc(
-      100dvh - var(--topbar-h) - var(--review-transport-chrome) - var(--control-h) - var(--review-action-h) -
-        var(--review-gutters) - var(--banner-h, 0px)
+      100dvh - var(--topbar-h) - var(--review-header-h) - var(--review-transport-chrome) - var(--control-h-flat) -
+        var(--review-action-h) - var(--review-gutters) - var(--banner-h, 0px)
     );
   }
 }
 
 /*
- * The comments beside the player: never taller than the screen, so its list
- * scrolls instead of the page. The floor matches the stage's and its controls.
+ * The panel beside the player: as tall as the screen allows, so that it scrolls
+ * instead of the page and the composer is at its foot. The floor matches the
+ * stage's and its controls.
  */
 @utility review-panel {
   @media (min-width: 1024px) {
-    max-height: max(
-      calc(240px + var(--review-transport-chrome) + var(--control-h)),
-      calc(100dvh - var(--topbar-h) - var(--review-action-h) - var(--review-gutters) - var(--banner-h, 0px))
+    height: max(
+      calc(240px + var(--review-transport-chrome) + var(--control-h-flat) + var(--review-action-h)),
+      calc(100dvh - var(--topbar-h) - var(--review-header-h) - var(--review-gutters) - var(--banner-h, 0px))
     );
   }
 }

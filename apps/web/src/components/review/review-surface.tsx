@@ -1,19 +1,21 @@
 "use client";
 
 /**
- * The review screen every audience shares: stage, transport and timeline beside
- * the comments (from 1024px) or above them. One clock drives all of it.
+ * The review screen every audience shares: stage, transport and the decision bar beside
+ * one scrolling panel (from 1024px) or above it. One clock drives all of it.
  */
 import * as React from "react";
 import { PanelRightCloseIcon, PanelRightOpenIcon } from "lucide-react";
 import { formatFrameTimecode } from "@repo/shared";
-import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { Section } from "@/components/ui/section";
+import { useToast } from "@/components/ui/toast";
+import { cn } from "@/lib/cn";
+import { ICON_STROKE } from "@/lib/icon-stroke";
 import {
   CommentComposer,
   type CommentDraft,
 } from "@/components/ui/comment-composer";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { toast } from "@repo/ui";
 import { errorCopy } from "@/lib/reason-copy";
 import { keepAudienceOnlyFor, recallAudience, rememberAudience } from "@/lib/review-audience";
 import { CommentsPanel, type NoteFilter } from "./comments-panel";
@@ -24,9 +26,8 @@ import { TransportBar } from "./transport-bar";
 import { useFrameClock } from "./use-frame-clock";
 import { usePlayerKeys } from "./use-player-keys";
 
-export interface ReviewTab {
-  value: string;
-  label: string;
+export interface ReviewSection {
+  title: string;
   content: React.ReactNode;
 }
 
@@ -53,8 +54,10 @@ export interface ReviewSurfaceProps {
   onResolve: (note: ReviewNote, resolved: boolean) => Promise<void>;
   /** A share link's presentation mode: the video alone. */
   presentation?: boolean;
-  /** Tabs beside Comments. */
-  tabs?: { value: string; onChange: (value: string) => void; items: ReviewTab[] };
+  /** Under the player: the `ReviewBar`, and what goes with it. */
+  bar?: React.ReactNode;
+  /** After Comments in the same scroll. */
+  sections?: ReviewSection[];
   /** The frame and note to open on. */
   initialFrame?: number | null;
   initialNoteId?: string | null;
@@ -76,12 +79,14 @@ export function ReviewSurface({
   onPost,
   onResolve,
   presentation = false,
-  tabs,
+  bar,
+  sections,
   initialFrame,
   initialNoteId,
   onPausedFrame,
   onSelectNote,
 }: ReviewSurfaceProps) {
+  const { push } = useToast();
   const [video, setVideo] = React.useState<HTMLVideoElement | null>(null);
   const { fpsNum, fpsDen } = version;
   // No rounded rate to fall back on: without the real one there are no frames.
@@ -117,16 +122,11 @@ export function ReviewSurface({
     onPausedFrame?.(clock.frame);
   }, [clock.playing, clock.frame, onPausedFrame]);
 
-  const showComments = () => {
-    setPanelOpen(true);
-    tabs?.onChange("comments");
-  };
-
   const open = (note: ReviewNote) => {
     if (note.frame !== null) clock.seekToFrame(note.frame);
     setSelectedId(note.id);
     setFilter("all");
-    showComments();
+    setPanelOpen(true);
     onSelectNote?.(note.id);
   };
 
@@ -135,7 +135,7 @@ export function ReviewSurface({
       await request();
       return true;
     } catch (error) {
-      toast.error(errorCopy(error));
+      push({ message: errorCopy(error), tone: "urgent" });
       return false;
     }
   };
@@ -148,20 +148,21 @@ export function ReviewSurface({
     shuttle: clock.shuttle,
     stop: clock.stop,
     compose: () => {
-      showComments();
-      // The composer is hidden until the tab has changed.
-      if (composer.current?.closest("[hidden]")) setTimeout(() => composer.current?.focus());
-      else composer.current?.focus();
+      setPanelOpen(true);
+      // Nothing in a closed panel can take focus until it has opened.
+      if (panelOpen) composer.current?.focus();
+      else setTimeout(() => composer.current?.focus());
     },
   });
 
+  const threads = notes.filter((note) => note.parentId === null).length;
   return (
     <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-      <div className="flex min-w-0 flex-1 flex-col gap-2">
+      <div className="flex min-w-0 flex-1 flex-col">
         {ready ? (
           <>
             <ReviewPlayer src={src} onVideo={setVideo} onToggle={clock.togglePlay} />
-            <div className="flex flex-col gap-2 rounded-well bg-surface p-3">
+            <div className="flex flex-col gap-2 pt-2">
               <Timeline
                 frame={clock.frame}
                 lastFrame={lastFrame}
@@ -182,97 +183,103 @@ export function ReviewSurface({
         ) : (
           <div
             role="status"
-            className="review-stage flex items-center justify-center rounded-well bg-media-stage text-body text-fg-secondary"
+            className="review-stage flex items-center justify-center bg-media-stage text-body text-fg-secondary"
           >
             {version.transcodeStatus === "failed"
               ? "This preview could not be processed."
               : "Processing. The preview will be ready shortly."}
           </div>
         )}
+        {bar}
       </div>
 
-      {presentation ? null : panelOpen ? (
-        <aside aria-label="Comments" className="review-panel flex w-full flex-col gap-3 rounded-bento bg-surface p-3 lg:w-85 xl:w-panel">
-          <div className="flex items-center justify-between gap-2">
-            {tabs ? (
-              <Tabs value={tabs.value} onValueChange={tabs.onChange}>
-                <TabsList>
-                  <TabsTrigger value="comments">Comments</TabsTrigger>
-                  {tabs.items.map((item) => (
-                    <TabsTrigger key={item.value} value={item.value}>
-                      {item.label}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
-            ) : (
-              <h2 className="text-h3 text-fg-strong">Comments</h2>
-            )}
-            <Button
-              variant="ghost"
-              size="icon"
-              className="max-lg:hidden"
-              aria-label="Collapse Comments"
-              onClick={() => setPanelOpen(false)}
-            >
-              <PanelRightCloseIcon aria-hidden="true" className="size-4" />
-            </Button>
-          </div>
-          {tabs?.items.map((item) =>
-            item.value === tabs.value ? (
-              <div key={item.value} className="lg:min-h-0 lg:overflow-y-auto">
-                {item.content}
-              </div>
-            ) : null,
-          )}
-          {/* Hidden rather than removed, so a half-written note survives a tab change. */}
-          <div className="flex flex-col gap-3 lg:min-h-0 lg:flex-1" hidden={tabs !== undefined && tabs.value !== "comments"}>
-          {composes ? (
-            <CommentComposer
-              key={`${audienceScope}:${deliverableId}`}
-              initialAudience={recallAudience(audienceScope, deliverableId)}
-              onAudienceChange={(audience) => rememberAudience(audienceScope, deliverableId, audience)}
-              textareaRef={composer}
-              frame={Math.min(clock.frame, lastFrame)}
-              timecode={timecode}
-              canChooseAudience={canChooseAudience}
-              replyTo={replyTo}
-              onCancelReply={() => setReplyTo(null)}
-              onFocus={clock.pause}
-              disabledReason={canComment ? undefined : commentDisabledReason}
-              onPost={async (draft) => {
-                const saved = await run(() => onPost(draft));
-                if (saved) setReplyTo(null);
-                return saved;
-              }}
+      {presentation ? null : (
+        <>
+          {panelOpen ? null : (
+            <IconButton
+              label="Open the panel"
+              icon={<PanelRightOpenIcon strokeWidth={ICON_STROKE} />}
+              onClick={() => setPanelOpen(true)}
             />
-          ) : null}
-          <CommentsPanel
-            notes={notes}
-            staff={viewer === "staff"}
-            selectedId={selectedId}
-            filter={filter}
-            onFilter={setFilter}
-            timecode={timecode}
-            onOpen={open}
-            onReply={
-              canComment
-                ? (note) => {
-                    setReplyTo(note);
-                    composer.current?.focus();
+          )}
+          {/* Hidden rather than removed, so a half-written note survives closing it. */}
+          <aside
+            aria-label={sections ? "Comments, details and versions" : "Comments"}
+            hidden={!panelOpen}
+            className="review-panel flex w-full flex-col lg:w-85 lg:border-l lg:border-subtle xl:w-panel"
+          >
+            <div data-scroll className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:px-4 lg:pb-4">
+              <Section
+                title="Comments"
+                count={threads}
+                trailing={
+                  <span className="max-lg:hidden">
+                    <IconButton
+                      label="Close the panel"
+                      icon={<PanelRightCloseIcon strokeWidth={ICON_STROKE} />}
+                      onClick={() => setPanelOpen(false)}
+                    />
+                  </span>
+                }
+              >
+                <CommentsPanel
+                  notes={notes}
+                  staff={viewer === "staff"}
+                  selectedId={selectedId}
+                  filter={filter}
+                  onFilter={setFilter}
+                  timecode={timecode}
+                  onOpen={open}
+                  onReply={
+                    canComment
+                      ? (note) => {
+                          setReplyTo(note);
+                          composer.current?.focus();
+                        }
+                      : undefined
                   }
-                : undefined
-            }
-            onResolve={async (note, resolved) => {
-              await run(() => onResolve(note, resolved));
-            }}
-          />
-          </div>
-        </aside>
-      ) : (
-        <Button variant="secondary" size="icon" aria-label="Open Comments" onClick={() => setPanelOpen(true)}>
-          <PanelRightOpenIcon aria-hidden="true" className="size-4" />
-        </Button>
+                  onResolve={async (note, resolved) => {
+                    await run(() => onResolve(note, resolved));
+                  }}
+                />
+              </Section>
+              {sections?.map(({ title, content }) => (
+                <Section key={title} title={title} divided>
+                  {content}
+                </Section>
+              ))}
+            </div>
+            {composes ? (
+              // Always in reach: under the list beside the player, over it on a phone.
+              <div
+                className={cn(
+                  "bg-canvas pb-3 max-lg:sticky max-lg:z-10 lg:px-4",
+                  // The staff app has its tab bar there.
+                  viewer === "staff" ? "max-lg:bottom-14" : "max-lg:bottom-0",
+                )}
+              >
+                <CommentComposer
+                  key={`${audienceScope}:${deliverableId}`}
+                  initialAudience={recallAudience(audienceScope, deliverableId)}
+                  onAudienceChange={(audience) => rememberAudience(audienceScope, deliverableId, audience)}
+                  textareaRef={composer}
+                  frame={Math.min(clock.frame, lastFrame)}
+                  timecode={timecode}
+                  canChooseAudience={canChooseAudience}
+                  replyTo={replyTo}
+                  onCancelReply={() => setReplyTo(null)}
+                  onFocus={clock.pause}
+                  disabledReason={canComment ? undefined : commentDisabledReason}
+                  onPost={async (draft) => {
+                    const saved = await run(() => onPost(draft));
+                    if (saved) setReplyTo(null);
+                    return saved;
+                  }}
+                />
+              </div>
+            ) : null}
+          </aside>
+        </>
       )}
     </div>
   );

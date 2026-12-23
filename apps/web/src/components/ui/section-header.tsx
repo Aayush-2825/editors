@@ -13,12 +13,14 @@ export interface SectionHeaderProps {
   /** At most one, in words. */
   action?: SectionAction;
   level?: 2 | 3;
+  /** One icon button at the end, such as the one that closes a panel. */
+  trailing?: React.ReactNode;
   /** The heading's id, for `aria-labelledby` on the section. */
   id?: string;
 }
 
 /** The title of a flat section: words, a count, one text action. No line, fill or padding. */
-export function SectionHeader({ title, count, action, level = 2, id }: SectionHeaderProps) {
+export function SectionHeader({ title, count, action, trailing, level = 2, id }: SectionHeaderProps) {
   const Heading = level === 3 ? "h3" : "h2";
   return (
     <div className="flex min-h-control-flat items-center justify-between gap-4">
@@ -42,6 +44,7 @@ export function SectionHeader({ title, count, action, level = 2, id }: SectionHe
           {action.label}
         </Button>
       ) : null}
+      {trailing}
     </div>
   );
 }

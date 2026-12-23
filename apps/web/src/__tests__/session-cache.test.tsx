@@ -60,6 +60,7 @@ const server = vi.hoisted(() => {
         posterUrl: null,
         annotations: [],
         openRequest: null,
+        decisions: [],
       });
     }
     if (url.pathname.endsWith("/notifications")) {
@@ -89,9 +90,11 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/",
   useSearchParams: () => new URLSearchParams(),
 }));
-vi.mock("@/components/studio/app-studio-frame", () => ({
-  AppStudioFrame: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-}));
+// In place of the shell, with the one thing a page takes from it.
+vi.mock("@/components/studio/app-studio-frame", async () => {
+  const { TooltipProvider } = await import("@/components/ui/tooltip");
+  return { AppStudioFrame: ({ children }: { children: React.ReactNode }) => <TooltipProvider>{children}</TooltipProvider> };
+});
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class {

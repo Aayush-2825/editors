@@ -1,6 +1,6 @@
 import * as React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { NuqsTestingAdapter } from "nuqs/adapters/testing";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { VersionPage } from "@/components/review/version-page";
@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   unarchiveVideoAsset: vi.fn(),
   toggleVideoVisibility: vi.fn(),
   createVideoComment: vi.fn(),
+  decideReviewRequest: vi.fn(),
   push: vi.fn(),
   replace: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
@@ -103,6 +104,7 @@ const detail = (archive: { actions: string[]; denied?: Record<string, string> } 
     posterUrl: null,
     annotations: [],
     openRequest: null,
+    decisions: [],
   }) as unknown as VideoVersionDetailResponse;
 
 /** The comments route, read apart from the version. */
@@ -140,7 +142,6 @@ function open(searchParams = "") {
 }
 const ready = () => screen.findByRole("heading", { name: "Launch teaser" });
 const video = () => document.querySelector("video")!;
-const tab = (name: string) => fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0 });
 const press = async (name: string) => {
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name }));
@@ -158,31 +159,127 @@ beforeEach(() => {
   mocks.archiveVideoAsset.mockResolvedValue({ asset: {} });
 });
 
-describe("version page tabs", () => {
-  it("has Comments, Details and Versions, with no drawing, deciding or coming soon", async () => {
+describe("the panel", () => {
+  const panel = () => screen.getByRole("complementary", { name: "Comments, details and versions" });
+
+  it("is one scroll without tabs: Comments, then Details, then Versions, and no drawing or coming soon", async () => {
     open();
     await ready();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Comments", "Details", "Versions"]);
+    expect(screen.queryByRole("tab")).toBeNull();
+    const scroll = panel().querySelector("[data-scroll]")!;
+    expect([...scroll.querySelectorAll("h2")].map((h) => h.textContent)).toEqual(["Comments", "Details", "Versions"]);
     expect(screen.getByText("Trim this")).toBeDefined();
-    expect(screen.queryByRole("button", { name: /draw|sketch|annotate|approve|request changes/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /draw|sketch|annotate/i })).toBeNull();
     expect(screen.queryByText(/coming soon/i)).toBeNull();
   });
 
   it("shows the exact rate and the rest of the file's details", async () => {
-    open("?tab=details");
+    open();
     await ready();
+    const details = within(screen.getByRole("region", { name: "Details" }));
     for (const text of ["23.976 fps", "1920 × 1080", "00:00:41:16", "50.0 MB", "Priya (Editor)", "In review"]) {
-      expect(screen.getByText(text), text).toBeDefined();
+      expect(details.getByText(text), text).toBeDefined();
     }
+  });
+
+  it("lists what was decided, with the reason", async () => {
+    mocks.getVideoVersionDetail.mockResolvedValue({
+      ...detail(),
+      decisions: [
+        {
+          requestId: "r0",
+          stage: "client",
+          decision: "request_changes",
+          reason: "The logo is old",
+          by: { name: "Nadia", role: null, kind: "client" },
+          createdAt: "2026-12-02T00:00:00Z",
+        },
+      ],
+    });
+    open();
+    await ready();
+    const decisions = within(screen.getByRole("list", { name: "Decisions" }));
+    expect(decisions.getByText("Nadia asked for changes")).toBeDefined();
+    expect(decisions.getByText("The logo is old")).toBeDefined();
   });
 
   it("lists the versions and opens one", async () => {
     open();
     await ready();
-    tab("Versions");
-    await press("Open version 1");
+    const versions = within(screen.getByRole("list", { name: "All versions" }));
+    fireEvent.click(versions.getByRole("button", { name: /Version 1/ }));
     expect(mocks.push).toHaveBeenCalledWith("/projects/p1/videos/v1");
-    await waitFor(() => expect(urls.at(-1)?.get("tab")).toBe("versions"));
+  });
+});
+
+describe("the review", () => {
+  const request = (extra = {}) => ({
+    id: "r1",
+    versionId: "v2",
+    stage: "client",
+    rule: "any",
+    isFinal: true,
+    status: "open",
+    message: "Look at the end card",
+    dueAt: "2027-01-04T23:59:59Z",
+    requestedBy: { id: "u9", name: "Priya" },
+    reviewers: [
+      { id: "s1", kind: "user", userId: "u1", guestEmail: null, name: "Maya", role: "project_manager", state: "pending" },
+      { id: "s2", kind: "user", userId: "u5", guestEmail: null, name: "Nadia", role: "client_reviewer", state: "approved" },
+    ],
+    rowVersion: 5,
+    ...extra,
+  });
+  const inReview = (actions: string[]) => {
+    const data = detail();
+    data.version._perm.actions.push(...actions);
+    return { ...data, openRequest: request() } as unknown as VideoVersionDetailResponse;
+  };
+  const bar = () => within(screen.getByRole("group", { name: "Review" }));
+
+  it("stands under the player: versions and status, then Request changes and Approve", async () => {
+    mocks.getVideoVersionDetail.mockResolvedValue(inReview(["approve", "request_changes"]));
+    open();
+    await ready();
+    expect(bar().getByText("In review · Client")).toBeDefined();
+    expect(bar().getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "v2Latest",
+      "v1Superseded",
+      "Request changes",
+      "Approve v2",
+    ]);
+    const order = video().compareDocumentPosition(screen.getByRole("group", { name: "Review" }));
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("says who asked, until when, why, and what each reviewer has said", async () => {
+    mocks.getVideoVersionDetail.mockResolvedValue(inReview([]));
+    open();
+    await ready();
+    expect(screen.getByText(/^Asked by Priya · Due 4 Jan/)).toBeDefined();
+    expect(screen.getByText("Look at the end card")).toBeDefined();
+    const seats = within(screen.getByRole("list", { name: "Reviewers" })).getAllByRole("listitem");
+    expect(seats.map((seat) => seat.textContent)).toEqual(["MayaWaiting", "NadiaApproved"]);
+  });
+
+  it("offers no decision to someone the server does not allow one", async () => {
+    mocks.getVideoVersionDetail.mockResolvedValue(inReview([]));
+    open();
+    await ready();
+    expect(screen.queryByRole("button", { name: /approve|request changes/i })).toBeNull();
+  });
+
+  it("decides on the request with its row version, and keeps the frame", async () => {
+    mocks.getVideoVersionDetail.mockResolvedValue(inReview(["approve", "request_changes"]));
+    mocks.decideReviewRequest.mockResolvedValue({});
+    open("?f=100");
+    await ready();
+    present(0);
+    await press("Approve v2");
+    await press("Confirm approval");
+    expect(mocks.decideReviewRequest).toHaveBeenCalledWith("r1", { decision: "approve", expectedRowVersion: 5 }, expect.any(String));
+    await waitFor(() => expect(mocks.getVideoVersionDetail).toHaveBeenCalledTimes(2));
+    expect(Math.floor(video().currentTime * (24000 / 1001))).toBe(100);
   });
 });
 

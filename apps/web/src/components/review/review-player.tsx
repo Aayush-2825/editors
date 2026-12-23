@@ -45,7 +45,7 @@ export function ReviewPlayer({ src, onVideo, onToggle }: ReviewPlayerProps) {
   }, [video, src]);
 
   return (
-    <div className="flex w-full justify-center rounded-well bg-media-stage">
+    <div className="flex w-full justify-center bg-media-stage">
       <video
         ref={attach}
         preload="auto"

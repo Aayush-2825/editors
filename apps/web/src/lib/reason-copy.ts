@@ -15,6 +15,8 @@ const DISABLED_BY_ACTION: Record<string, string> = {
   "unarchive:state": "This video is not archived.",
   "resolve:state": "This note was deleted.",
   "comment:state": "Notes can no longer be added here.",
+  "approve:state": "You have already decided on this review.",
+  "request_changes:state": "You have already decided on this review.",
 };
 
 const DISABLED_BY_REASON: Record<string, string> = {
@@ -67,6 +69,10 @@ const BY_CODE: Record<string, string> = {
   REVIEW_OPEN: REVIEW_OPEN_REASON,
   REVIEW_OPTION_NOT_ALLOWED: "That approval rule is not allowed here.",
   REASON_REQUIRED: "Say why, or leave a note on this version, before requesting changes.",
+  REQUEST_CLOSED: "This review has already closed. Showing the latest.",
+  ALREADY_DECIDED: "You have already decided on this review.",
+  IDEMPOTENCY_KEY_REUSED: GENERIC_ERROR,
+  IDEMPOTENCY_KEY_REQUIRED: GENERIC_ERROR,
   SEAT_DECIDED: "A reviewer who has decided cannot be removed.",
   PROJECT_CHANGED: "The video moved to another project. Try again.",
   PAYEE_NOT_EDITOR: "Earnings can only go to an editor who works on this video.",

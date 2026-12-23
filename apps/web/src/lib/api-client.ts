@@ -17,6 +17,7 @@ import type {
   CreateUploadInput,
   CreateWorkflowStatusInput,
   CreateWorkspaceInput,
+  DecideReviewRequestInput,
   CurrentActor,
   EmploymentType,
   GdprDeleteResult,
@@ -37,6 +38,8 @@ import type {
   SetupFeeStatus,
   ShareLinkMode,
   ShareLinkScope,
+  StaffReviewDecisionView,
+  StaffReviewRequestView,
   TaskPriority,
   TenantRole,
   UpdateProjectInput,
@@ -216,6 +219,8 @@ export interface ClientVersionRow {
   height: number | null;
   createdAt: string;
   posterUrl: string | null;
+  /** `null` when nothing is asked of the client on this version. */
+  openRequest: ClientOpenRequest | null;
   _perm: Perm;
 }
 
@@ -508,27 +513,17 @@ export interface VideoAnnotationRow {
 }
 
 /** The open review request of a version, as staff see it (§5.10). */
-export interface OpenReviewRequest {
+export type OpenReviewRequest = StaffReviewRequestView & { _perm?: Perm };
+
+/** The same for a client or a guest: no seats, no rule and nothing of the internal stage. */
+export interface ClientOpenRequest {
   id: string;
   versionId: string;
-  stage: "internal" | "client";
-  rule: "any" | "all";
-  isFinal: boolean;
+  stage: "client";
   status: string;
   message: string | null;
   dueAt: string | null;
-  requestedBy: { id: string; name: string };
-  reviewers: Array<{
-    id: string;
-    kind: "user" | "guest";
-    userId: string | null;
-    guestEmail: string | null;
-    name: string;
-    role: string | null;
-    state: "pending" | "approved" | "changes_requested" | "ineligible";
-  }>;
-  rowVersion: number;
-  _perm?: Perm;
+  requestedBy: { name: string } | null;
 }
 
 export interface VideoVersionDetailResponse {
@@ -542,6 +537,8 @@ export interface VideoVersionDetailResponse {
   annotations: VideoAnnotationRow[];
   /** `null` when no review is open on this version. */
   openRequest: OpenReviewRequest | null;
+  /** What was decided on this version, oldest first. */
+  decisions: StaffReviewDecisionView[];
 }
 
 export interface ProjectFolderRow {
@@ -1474,6 +1471,12 @@ export const api = {
         workspaceSlug: slug,
       },
     ),
+  decideReviewRequest: (requestId: string, input: DecideReviewRequestInput, idempotencyKey: string) =>
+    apiRequest<unknown>(`/api/v1/workspace/review-requests/${encodeURIComponent(requestId)}/decisions`, {
+      method: "POST",
+      body: JSON.stringify(input),
+      headers: { "Idempotency-Key": idempotencyKey },
+    }),
   setCommentResolved: (commentId: string, resolved: boolean, slug?: string) =>
     apiRequest<{ comment: unknown }>(
       `/api/v1/workspace/comments/${encodeURIComponent(commentId)}/${resolved ? "resolve" : "reopen"}`,

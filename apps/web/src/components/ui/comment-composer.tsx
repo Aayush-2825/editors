@@ -8,8 +8,11 @@
 import * as React from "react";
 import { PinIcon, PinOffIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { ICON_STROKE } from "@/lib/icon-stroke";
 import { Button } from "./button";
+import { IconButton } from "./icon-button";
 import { SegmentedControl } from "./segmented-control";
+import { Textarea } from "./textarea";
 
 export type CommentAudienceChoice = "internal" | "client";
 
@@ -84,22 +87,20 @@ export function CommentComposer({
   return (
     <form
       onSubmit={submit}
-      className={cn("flex flex-col gap-2 rounded-well border bg-surface p-3", toClient ? "border-status-info" : "border-subtle")}
+      className={cn("flex flex-col gap-2 border-t pt-3", toClient ? "border-status-info" : "border-subtle")}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         {replyTo ? (
           <span className="flex items-center gap-2 text-caption text-fg-secondary">
             {`Replying in ${replyTo.audience === "client" ? "Client" : "Team"} thread`}
-            <Button size="sm" variant="ghost" aria-label="Cancel reply" onClick={onCancelReply}>
-              <XIcon aria-hidden="true" className="size-3.5" />
-            </Button>
+            <IconButton label="Cancel reply" icon={<XIcon strokeWidth={ICON_STROKE} />} onClick={onCancelReply} />
           </span>
         ) : (
-          <Button size="sm" variant="secondary" aria-pressed={pinned} onClick={() => setPinned((on) => !on)}>
+          <Button flat size="sm" variant="secondary" aria-pressed={pinned} onClick={() => setPinned((on) => !on)}>
             {pinned ? (
-              <PinIcon aria-hidden="true" className="size-3.5" />
+              <PinIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-3.5" />
             ) : (
-              <PinOffIcon aria-hidden="true" className="size-3.5" />
+              <PinOffIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-3.5" />
             )}
             <span className="font-mono text-mono">{pinned ? `@ ${timecode(shown)}` : "General note"}</span>
           </Button>
@@ -116,7 +117,7 @@ export function CommentComposer({
           />
         ) : null}
       </div>
-      <textarea
+      <Textarea
         ref={textareaRef}
         value={body}
         rows={2}
@@ -132,14 +133,15 @@ export function CommentComposer({
           // An empty box lets the pin follow the playhead again.
           if (!body.trim()) setFrozen(null);
         }}
-        className="w-full resize-y rounded-tile border border-control bg-inset px-3 py-2 text-body text-fg-primary placeholder:text-fg-muted"
+        className={toClient ? "border-status-info" : undefined}
       />
       <div className="flex items-center justify-between gap-2">
         <span className="text-caption text-status-info-fg">{toClient ? "Visible to client" : ""}</span>
         <Button
+          flat
           type="submit"
           size="sm"
-          variant="primary"
+          variant="secondary"
           loading={busy}
           disabledReason={disabledReason}
           inert={!body.trim()}

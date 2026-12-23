@@ -58,6 +58,7 @@ const version = (actions: string[]): ClientVersionRow => ({
   height: 1080,
   createdAt: "2026-12-01T00:00:00Z",
   posterUrl: null,
+  openRequest: null,
   _perm: { actions },
 });
 

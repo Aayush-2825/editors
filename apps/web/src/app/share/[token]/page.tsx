@@ -11,6 +11,7 @@ import {
   toast,
 } from "@repo/ui";
 import { commentAccess, externalNotes } from "@/components/review/notes";
+import { ReviewBar } from "@/components/review/review-bar";
 import { ReviewHeader } from "@/components/review/review-header";
 import { ReviewSurface } from "@/components/review/review-surface";
 import { toPlayerVersion } from "@/lib/external-review";
@@ -22,6 +23,7 @@ import {
 } from "@/lib/api-client";
 import { authErrorMessage } from "@/lib/auth-errors";
 import { errorCopy } from "@/lib/reason-copy";
+import { CLIENT_REVIEW_STATUS } from "@/lib/review-status";
 
 const firstVersionId = (share: ShareViewResponse) =>
   share.deliverables[0]?.currentVersion?.id ?? share.versions[0]?.id ?? null;
@@ -214,9 +216,6 @@ export default function PublicShareReviewPage() {
 
             <ReviewHeader
               title={activeDeliverable.name}
-              versions={share.versions.filter((v) => v.deliverableId === activeDeliverable.id)}
-              currentId={activeVersion.id}
-              onSelectVersion={setSelectedVersionId}
               perm={activeVersion._perm}
               downloadUrl={() => api.getShareDownloadUrl(token, activeVersion.id)}
             />
@@ -229,6 +228,14 @@ export default function PublicShareReviewPage() {
               {...commentAccess(activeVersion._perm)}
               presentation={share.mode === "presentation"}
               notes={externalNotes(activeComments)}
+              bar={
+                <ReviewBar
+                  versions={share.versions.filter((v) => v.deliverableId === activeDeliverable.id)}
+                  currentId={activeVersion.id}
+                  onSelectVersion={setSelectedVersionId}
+                  status={CLIENT_REVIEW_STATUS[activeVersion.reviewStatus]}
+                />
+              }
               onPost={async (draft) => {
                 await api.postShareComment(token, activeVersion.id, draft);
                 await loadShare();
