@@ -4,7 +4,7 @@
  * Values are always bound as parameters.
  */
 import { ilike, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
-import { TEXT_SORT_KEY_LENGTH, type EditedStatus } from "@repo/shared";
+import { GRACE_PERIOD_DAYS, TEXT_SORT_KEY_LENGTH, type EditedStatus } from "@repo/shared";
 import type { NamedSortKey } from "./pagination.js";
 import {
   auditLogs,
@@ -20,6 +20,7 @@ import {
   tasks,
   versions,
   workflowStatuses,
+  workspaceInvoices,
   workspaceMembers,
 } from "./schema/tables.js";
 
@@ -177,6 +178,13 @@ export const versionOpenedNow = () => sql<Date>`clock_timestamp()`;
 /** A version whose opening now is to be written down. */
 export const versionOpeningDue = () =>
   sql`(${versions.externalOpenedAt} is null or ${versions.externalOpenedAt} < now() - ${VERSION_OPENED_EVERY_SECONDS} * interval '1 second')`;
+
+/**
+ * When the outer plan invoice, still unpaid, locks its workspace: seven days after it was
+ * due (Q2: also for a failed payment), or on the date a platform admin gave it.
+ */
+export const invoiceLocksAt = () =>
+  sql<Date>`coalesce(${workspaceInvoices.graceUntil}, ${workspaceInvoices.dueAt} + ${GRACE_PERIOD_DAYS * 24} * interval '1 hour')`;
 
 /**
  * The outer comment's author has left the workspace, and was a client as far as

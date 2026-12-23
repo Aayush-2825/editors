@@ -12,6 +12,12 @@ export type BillingProviderName = (typeof BILLING_PROVIDERS)[number];
 export const INVOICE_STATUSES = ["open", "overdue", "paid", "void"] as const;
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 
+/** How an invoice was paid: `provider` by the webhook, the rest typed in by a platform admin. */
+export const INVOICE_PAYMENT_METHODS = ["provider", "bank_transfer", "cash", "other"] as const;
+export type InvoicePaymentMethod = (typeof INVOICE_PAYMENT_METHODS)[number];
+export const VOID_REASON_LENGTH = 500;
+export const PAYMENT_REFERENCE_LENGTH = 160;
+
 export const RESOURCE_CATEGORIES = [
   "editing_kit",
   "editing_assets",

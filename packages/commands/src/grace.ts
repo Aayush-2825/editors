@@ -13,6 +13,7 @@ import {
   eq,
   generateId,
   inArray,
+  invoiceLocksAt,
   isNotNull,
   isNull,
   lt,
@@ -47,14 +48,13 @@ const NOTHING_DUE: GraceCheckResult = { overdueCount: 0, invoiceIds: [], transit
 
 /**
  * Plan invoices (storage is optional and never dunned) in `open` or `overdue`
- * whose grace period has passed. Until `grace_until` exists (B7b) that is
- * `due_at + 7 days`, also for a failed payment (Q2).
+ * whose grace period has passed: seven days, or the date an admin gave it.
  */
 const dueInvoices = (now: Date) =>
   and(
     isNull(workspaceInvoices.storageGb),
     inArray(workspaceInvoices.status, ["open", "overdue"]),
-    lt(workspaceInvoices.dueAt, new Date(now.getTime() - GRACE_PERIOD_DAYS * DAY_MS)),
+    lt(invoiceLocksAt(), now),
   );
 
 /**
@@ -175,7 +175,7 @@ export async function voidStaleStorageInvoices(
 
     await tx
       .update(workspaceInvoices)
-      .set({ status: "void" })
+      .set({ status: "void", voidedAt: now })
       .where(inArray(workspaceInvoices.id, stale.map((invoice) => invoice.id)));
     for (const invoice of stale) {
       await tx.insert(auditLogs).values({

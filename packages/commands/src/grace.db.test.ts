@@ -26,6 +26,8 @@ interface Invoice {
   kind: "plan" | "storage";
   status: "open" | "overdue" | "paid" | "void";
   dueDaysAgo: number;
+  /** Days from now of the date an admin gave it. */
+  graceInDays?: number;
 }
 const GRACE_CASES: Array<{
   name: string;
@@ -48,6 +50,12 @@ const GRACE_CASES: Array<{
   { name: "an overdue plan invoice 6 days past due leaves a past_due workspace writable",
     workspace: { status: "past_due" }, invoice: { kind: "plan", status: "overdue", dueDaysAgo: 6 },
     expect: { invoice: "overdue", workspace: "past_due", locked: false, auditRows: 0 } },
+  { name: "an invoice 30 days past due whose grace was extended to tomorrow is not locked for",
+    workspace: { status: "past_due" }, invoice: { kind: "plan", status: "overdue", dueDaysAgo: 30, graceInDays: 1 },
+    expect: { invoice: "overdue", workspace: "past_due", locked: false, auditRows: 0 } },
+  { name: "an invoice whose extended grace ended yesterday is",
+    workspace: { status: "past_due" }, invoice: { kind: "plan", status: "overdue", dueDaysAgo: 30, graceInDays: -1 },
+    expect: { invoice: "overdue", workspace: "read_only", locked: true, auditRows: 1 } },
   { name: "an invoice not yet due is left alone",
     workspace: { status: "active" }, invoice: { kind: "plan", status: "open", dueDaysAgo: -3 },
     expect: { invoice: "open", workspace: "active", locked: false, auditRows: 0 } },
@@ -89,6 +97,8 @@ describe("runGraceCheck", () => {
       amountCents: 9900,
       status: row.invoice.status,
       dueAt: ago(row.invoice.dueDaysAgo),
+      voidedAt: row.invoice.status === "void" ? ago(1) : null,
+      graceUntil: row.invoice.graceInDays === undefined ? null : ago(-row.invoice.graceInDays),
       ...(row.invoice.kind === "storage" ? { storageGb: 1 } : {}),
     });
 

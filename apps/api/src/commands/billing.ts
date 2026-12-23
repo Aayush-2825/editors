@@ -11,6 +11,7 @@ import {
   eq,
   generateId,
   inArray,
+  invoiceLocksAt,
   isNotNull,
   isNull,
   lt,
@@ -21,7 +22,7 @@ import {
   workspaces,
   type ScopedRepository,
 } from "@repo/db";
-import { BYTES_PER_GB_DECIMAL, GRACE_PERIOD_DAYS, type BillingProviderName } from "@repo/shared";
+import { BYTES_PER_GB_DECIMAL, type BillingProviderName } from "@repo/shared";
 import { buildWorkspaceAppUrl, type DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import type { Complete } from "../lib/idempotency.js";
@@ -269,7 +270,6 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
       ...(invoice.status === "void" ? { paidAfterVoid: true } : {}),
     });
 
-    const cutoff = new Date(Date.now() - GRACE_PERIOD_DAYS * 86_400_000);
     const stillOwed = await tx
       .select({ id: workspaceInvoices.id })
       .from(workspaceInvoices)
@@ -278,7 +278,7 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
           isNull(workspaceInvoices.storageGb),
           or(
             eq(workspaceInvoices.status, "overdue"),
-            and(eq(workspaceInvoices.status, "open"), lt(workspaceInvoices.dueAt, cutoff)),
+            and(eq(workspaceInvoices.status, "open"), lt(invoiceLocksAt(), new Date())),
           ),
         ),
       )

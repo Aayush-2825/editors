@@ -12,6 +12,8 @@ Checks that CI cannot make: they need real infrastructure (R2, SMTP, a second re
 - [ ] **Cookies**: `NODE_ENV=production`, so session cookies carry `Secure` and the `__Secure-` prefix. They are host-only (no `Domain=`): check in the browser that a session cookie set on the control plane is not sent to a workspace host.
 - [ ] **Trusted proxy hops**: `TRUST_PROXY` names the proxy hops in front of the API (Caddy and the web container; see the A9 notes below). Never `true`.
 - [ ] **Migration 0019** (A9.1, invitations pending unique index): run it with writes quiesced; the index build takes a SHARE lock.
+- [ ] **Migration 0025** (P3-A1, invoice states): `SELECT count(*) FROM workspace_invoices WHERE status = 'void';` is 0 just before it runs, with the worker stopped: its hourly job voids old storage orders, and a void invoice without `voided_at` fails the new check. If it is not 0, stop and report; nothing is deleted.
+- [ ] **The first deploy with the grace check of #76** starts locking workspaces that were never locked. List them first (the read-only query is in the description of the P3-A1 pull request) and extend the grace of those that should stay writable.
 - [ ] **Cloudflare proxied DNS** (A9, only if records are proxied): Caddy's `servers { trusted_proxies static <Cloudflare ranges>; trusted_proxies_strict }` lists every range from cloudflare.com/ips (IPv4 and IPv6), and the API side matches the hops that append to `X-Forwarded-For` (see "A9 notes: the proxy chain" below). Without it every request appears to come from a Cloudflare edge address.
 
 ## Staging runs

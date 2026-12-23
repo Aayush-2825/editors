@@ -97,6 +97,7 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "upload_sessions.user_id": GLOBAL_USER,
   "video_annotations.author_user_id": GLOBAL_USER,
   "workspace_invoices.external_id": "identifier issued by the billing provider",
+  "workspace_invoices.recorded_by_id": GLOBAL_USER,
   "workspace_members.user_id": GLOBAL_USER,
   "workspace_resources.uploaded_by_user_id": GLOBAL_USER,
 };
