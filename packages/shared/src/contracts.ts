@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { text } from "./input.js";
+import { pageQuerySchema } from "./pagination.js";
 import {
   defaultEmploymentTypeForRole,
   employmentTypeSchema,
@@ -50,6 +52,12 @@ export const updateWorkspaceStatusSchema = z.object({
 });
 
 export type UpdateWorkspaceStatusInput = z.infer<typeof updateWorkspaceStatusSchema>;
+
+/** The platform console's lists of workspaces; `search` is part of the name or the slug. */
+export const platformWorkspacesQuerySchema = pageQuerySchema.extend({
+  search: text(120).optional(),
+  status: workspaceStatusSchema.optional(),
+});
 
 export const invitationInputSchema = z
   .object({

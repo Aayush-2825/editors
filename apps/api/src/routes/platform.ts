@@ -6,25 +6,26 @@ import {
 } from "@repo/auth";
 import { userActor } from "@repo/domain";
 import {
+  and,
   auditLogs,
   DEFAULT_PLAN_CONFIG,
-  desc,
   eq,
+  ilike,
+  keyset,
   mergePlanConfig,
   generateId,
   invitations,
-  workspaceInvoices,
-  workspaceMembers,
+  or,
   workspaces,
   type Database,
   createRepository,
-  count,
 } from "@repo/db";
 import { createGlobalRepo, provisionWorkspace } from "@repo/db/global";
-import { sumBilledStorageByWorkspace } from "@repo/db/lookups";
+import { countPeopleByWorkspace, sumBilledStorageByWorkspace, sumUnpaidInvoicesByWorkspace } from "@repo/db/lookups";
 import {
   computeStorageQuotaState,
   createWorkspaceSchema,
+  platformWorkspacesQuerySchema,
   setupFeeStatusSchema,
   updateWorkspaceStatusSchema,
   workspacePlanConfigSchema,
@@ -35,6 +36,7 @@ import type { DomainConfig } from "../lib/domain.js";
 import { workspaces as workspaceCommands } from "../commands/index.js";
 import { INVITE_TTL_MS } from "../commands/invitations.js";
 import { ApiHttpError } from "../lib/errors.js";
+import { containing } from "../lib/search.js";
 import {
   getClientIp,
   getUserAgent,
@@ -54,6 +56,25 @@ export interface PlatformRoutesDeps {
 export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsyncZod {
   const repository = createRepository(deps.db);
   const globalRepo = createGlobalRepo(deps.db);
+
+  /** One page of all workspaces, newest first. */
+  async function workspacePage(list: string, { search, status, ...page }: z.infer<typeof platformWorkspacesQuerySchema>) {
+    const keys = keyset({ list, filters: { search, status }, sortBy: workspaces.createdAt, id: workspaces.id, direction: "desc", ...page });
+    const rows = await globalRepo
+      .select({ workspace: workspaces, cursorKey: keys.key })
+      .from(workspaces)
+      .where(
+        and(
+          status && eq(workspaces.status, status),
+          search === undefined ? undefined : or(ilike(workspaces.name, containing(search)), ilike(workspaces.slug, containing(search))),
+          keys.after,
+        ),
+      )
+      .orderBy(...keys.orderBy)
+      .limit(keys.fetch);
+    const { items, nextCursor } = keys.page(rows, (row) => row.workspace.id);
+    return { rows: items.map((row) => row.workspace), nextCursor };
+  }
 
   return async (app) => {
     app.post(
@@ -164,33 +185,19 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
       },
     );
 
-    app.get("/api/v1/platform/workspaces", async (request) => {
+    app.get("/api/v1/platform/workspaces", { schema: { querystring: platformWorkspacesQuerySchema } }, async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
       requirePlatformAdmin(actor);
 
-      const rows = await globalRepo
-        .select()
-        .from(workspaces)
-        .orderBy(desc(workspaces.createdAt));
-
+      const { rows, nextCursor } = await workspacePage("platform-workspaces", request.query);
+      const { members, pendingInvitations } = await countPeopleByWorkspace(deps.db, rows.map((ws) => ws.id));
       return {
-        workspaces: await Promise.all(
-          rows.map(async (ws) => {
-            const repo = repository.systemScope(ws.id, "platform workspace counts");
-            const [[members], [pendingInvites]] = await Promise.all([
-              repo.select({ count: count() }).from(workspaceMembers),
-              repo
-                .select({ count: count() })
-                .from(invitations)
-                .where(eq(invitations.status, "pending")),
-            ]);
-            return {
-              ...ws,
-              memberCount: members?.count ?? 0,
-              pendingInvitationCount: pendingInvites?.count ?? 0,
-            };
-          }),
-        ),
+        workspaces: rows.map((ws) => ({
+          ...ws,
+          memberCount: members.get(ws.id) ?? 0,
+          pendingInvitationCount: pendingInvitations.get(ws.id) ?? 0,
+        })),
+        nextCursor,
       };
     });
 
@@ -199,75 +206,24 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
      * payment status so the platform owner can act without checking each
      * workspace.
      */
-    app.get("/api/v1/platform/billing", async (request) => {
+    app.get("/api/v1/platform/billing", { schema: { querystring: platformWorkspacesQuerySchema } }, async (request) => {
       const actor = await requireAuthenticatedActor(deps.auth, deps.db, request);
       requirePlatformAdmin(actor);
 
-      const wsRows = await globalRepo
-        .select({
-          id: workspaces.id,
-          name: workspaces.name,
-          slug: workspaces.slug,
-          status: workspaces.status,
-          rowVersion: workspaces.rowVersion,
-          setupFeeStatus: workspaces.setupFeeStatus,
-          planConfig: workspaces.planConfig,
-          createdAt: workspaces.createdAt,
-        })
-        .from(workspaces)
-        .orderBy(desc(workspaces.createdAt));
-
-      // Invoices belong to a workspace, so each one is read in its own scope.
-      const invoiceRows = (
-        await Promise.all(
-          wsRows.map((ws) =>
-            repository
-              .systemScope(ws.id, "platform billing console")
-              .select({
-                workspaceId: workspaceInvoices.workspaceId,
-                status: workspaceInvoices.status,
-                amountCents: workspaceInvoices.amountCents,
-                currency: workspaceInvoices.currency,
-              })
-              .from(workspaceInvoices),
-          ),
-        )
-      ).flat();
-
+      const { rows, nextCursor } = await workspacePage("platform-billing", request.query);
+      const pageIds = rows.map((ws) => ws.id);
       // Totals only: platform routes never read the video rows (D17).
-      const usageByWorkspace = new Map(
-        (await sumBilledStorageByWorkspace(deps.db)).map((row) => [
-          row.workspaceId,
-          row.billedBytes,
-        ]),
-      );
-
-      const invoicesByWorkspace = new Map<
-        string,
-        { dueCents: number; currency: string; overdue: number; open: number }
-      >();
-      for (const invoice of invoiceRows) {
-        const entry =
-          invoicesByWorkspace.get(invoice.workspaceId) ??
-          { dueCents: 0, currency: invoice.currency, overdue: 0, open: 0 };
-        if (invoice.status === "open" || invoice.status === "overdue") {
-          entry.dueCents += Number(invoice.amountCents ?? 0);
-          if (invoice.status === "overdue") entry.overdue += 1;
-          else entry.open += 1;
-        }
-        invoicesByWorkspace.set(invoice.workspaceId, entry);
-      }
+      const [usage, unpaid] = await Promise.all([
+        sumBilledStorageByWorkspace(deps.db, pageIds),
+        sumUnpaidInvoicesByWorkspace(deps.db, pageIds),
+      ]);
+      const billed = new Map(usage.map((row) => [row.workspaceId, row.billedBytes]));
 
       return {
-        workspaces: wsRows.map((ws) => {
-          const billedBytes = usageByWorkspace.get(ws.id) ?? 0;
-          const quotaState = computeStorageQuotaState({ ...ws.planConfig, billedBytes });
-          const invoices = invoicesByWorkspace.get(ws.id) ?? {
-            dueCents: 0,
-            currency: "USD",
-            overdue: 0,
-            open: 0,
-          };
+        workspaces: rows.map((ws) => {
+          const billedBytes = billed.get(ws.id) ?? 0;
+          // Amounts of two currencies are never added; the first is the one owed longest.
+          const due = unpaid.filter((row) => row.workspaceId === ws.id);
           return {
             id: ws.id,
             name: ws.name,
@@ -278,14 +234,17 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
             planName: ws.planConfig.tierName,
             storageQuotaBytes: ws.planConfig.storageQuotaBytes,
             billedBytes,
-            quotaState,
-            amountDueCents: invoices.dueCents,
-            currency: invoices.currency,
-            overdueInvoiceCount: invoices.overdue,
-            openInvoiceCount: invoices.open,
+            quotaState: computeStorageQuotaState({ ...ws.planConfig, billedBytes }),
+            amountDueCents: due[0]?.amountCents ?? 0,
+            currency: due[0]?.currency ?? ws.planConfig.currency ?? "USD",
+            amountsDue: due.map(({ currency, amountCents }) => ({ currency, amountCents })),
+            oldestDueAt: due[0]?.oldestDueAt ?? null,
+            overdueInvoiceCount: due.reduce((total, row) => total + row.overdue, 0),
+            openInvoiceCount: due.reduce((total, row) => total + row.open, 0),
             createdAt: ws.createdAt,
           };
         }),
+        nextCursor,
       };
     });
 

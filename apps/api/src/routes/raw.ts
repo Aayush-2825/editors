@@ -50,6 +50,7 @@ import { raw as commands } from "../commands/raw.js";
 import type { AuditSource } from "../commands/support.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
+import { containing } from "../lib/search.js";
 import { idempotently } from "../lib/idempotency.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { AuthzDeniedError, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
@@ -71,7 +72,6 @@ const folderParams = projectParams.extend({ folderId: z.string().min(1) });
 const fileParams = projectParams.extend({ fileId: z.string().min(1) });
 
 /** A pattern that finds the text as it is written. */
-const containing = (text: string) => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
 
 /** An unknown id, a hidden item and one of another project get this one answer. */
 const notFound = () => new AuthzDeniedError({ allow: false, status: 404, reason: "not_found" });
