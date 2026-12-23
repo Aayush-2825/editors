@@ -255,10 +255,11 @@ const INVOICE = /("dueAt":"[^"]*"),"graceUntil":null(,"paidAt":null),"paymentMet
 const AUDIT_LISTS = ["/activity", "/audit-logs"];
 const withoutAuditView = (answer: string): string => {
   const { nextCursor, ...body } = JSON.parse(answer.slice(4)) as Record<string, unknown>;
-  expect(nextCursor === undefined || nextCursor === null || typeof nextCursor === "string").toBe(true);
   const [[key, rows]] = Object.entries(body) as [[string, Record<string, unknown>[]]];
+  if (key === "activity") expect(nextCursor).toBeUndefined();
+  else expect(nextCursor === null || typeof nextCursor === "string").toBe(true);
   const entries = rows.map(({ actor, target, change, ...entry }) => {
-    expect(actor).toMatchObject({ kind: "member", name: expect.any(String) });
+    expect(actor).toMatchObject({ kind: "member", id: entry.actorUserId, name: expect.any(String) });
     expect(target).toMatchObject({ type: entry.targetType, id: entry.targetId });
     expect(change).toBeNull();
     return entry;

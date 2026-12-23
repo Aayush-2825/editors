@@ -32,6 +32,7 @@ import {
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { CONSOLE_ACTOR } from "../lib/audit-view.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { workspaces as workspaceCommands } from "../commands/index.js";
 import { INVITE_TTL_MS } from "../commands/invitations.js";
@@ -164,6 +165,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
               metadata: {
                 email: body.ownerEmail,
                 role: "agency_owner",
+                actor: CONSOLE_ACTOR,
               },
             },
           ]);

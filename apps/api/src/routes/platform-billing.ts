@@ -18,6 +18,7 @@ import { z } from "zod";
 import { createInvoice, runGraceCheck } from "../commands/billing.js";
 import { resendOwnerInvitation } from "../commands/invitations.js";
 import { extendGrace, recordPayment, recordSetupFee, voidInvoice } from "../commands/invoices.js";
+import { CONSOLE_ACTOR } from "../lib/audit-view.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { idempotently } from "../lib/idempotency.js";
@@ -105,7 +106,7 @@ export function createPlatformBillingRoutes(deps: PlatformBillingRoutesDeps): Fa
     app.post(`${base}/invoices`, { schema: { params, body: createInvoiceSchema } }, async (request, reply) => {
       const { repo, audit } = await open(request, request.params.workspaceId);
       return idempotently(repo, request, reply, audit.actorUserId, (complete) =>
-        createInvoice(repo, { ...request.body, domainConfig: deps.domainConfig, audit }, complete),
+        createInvoice(repo, { ...request.body, domainConfig: deps.domainConfig, audit, metadata: { actor: CONSOLE_ACTOR } }, complete),
       );
     });
 

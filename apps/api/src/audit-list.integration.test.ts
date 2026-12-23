@@ -4,14 +4,14 @@
  * text, payment references, addresses and the platform's people are nobody's here.
  */
 import { randomUUID } from "node:crypto";
-import { auditLogs, comments, createRepository, eq, projects, users, versions } from "@repo/db/testing";
+import { auditLogs, comments, createRepository, eq, payoutRequests, projects, scripts, users, versions, workspaceMembers } from "@repo/db/testing";
 import { SYSTEM_SOURCE, writeReviewAudit } from "@repo/commands";
 import type { StorageClient } from "@repo/storage";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { guestCodes, handle, ownerPool } from "../test/fixtures.js";
+import { app, guestCodes, handle, ownerPool } from "../test/fixtures.js";
 import { Browser, makeLink } from "../test/guest-browser.js";
 import { queriesOf } from "../test/queries.js";
-import { as, ids, open, startReviewsHarnessWith, stopHarness, versionRow, world } from "../test/reviews-harness.js";
+import { as, cookies, ids, open, startReviewsHarnessWith, stopHarness, versionRow, world } from "../test/reviews-harness.js";
 
 beforeAll(() => startReviewsHarnessWith({ presignGetObject: async () => "https://files.test/signed" } as unknown as StorageClient), 90_000);
 afterAll(stopHarness);
@@ -29,6 +29,9 @@ interface Entry {
   target: { type: string; id: string; name: string | null; projectId: string | null; projectName: string | null; deliverableId: string | null; versionId: string | null };
   change: { from: unknown; to: unknown } | null;
 }
+/** Outside `/workspace`: the platform's console. */
+const send = (who: Viewer, path: string, payload: object) =>
+  app.inject({ method: "POST", url: `/api/v1${path}`, headers: { cookie: cookies[who]!, "idempotency-key": randomUUID() }, payload });
 type Viewer = "owner" | "pm";
 const VIEWERS: Viewer[] = ["owner", "pm"];
 const page = async (who: Viewer, query = "?limit=100") => {
@@ -57,7 +60,8 @@ const ACTIONS = [
   "review_request.completed", "review_request.created", "review_request.decided", "review_request.no_eligible_reviewers",
   "review_request.reviewer_ineligible", "review_request.reviewers_amended", "review_request.superseded", "script.converted_to_project",
   "script.reviewed", "share_link.created", "share_link.revoked", "share_link.updated", "share_link.url_copied", "task.created", "task.deleted",
-  "task.moved", "task.updated", "upload.aborted", "upload.expired", "upload.rejected", "version.client_visibility_changed",
+  "task.moved", "task.updated", "project.access_requested", "project.placed", "project_container.deleted", "raw_folder.created", "raw_folder.moved",
+  "raw_folder.deleted", "project_file.moved", "raw.unassigned", "upload.aborted", "upload.expired", "upload.rejected", "version.client_visibility_changed",
   "version.download_access_changed", "version.ready", "version.sent_to_client", "video.asset_archived", "video.asset_deleted",
   "video.asset_unarchived", "video.uploaded", "video.version_deleted", "workflow_status.created", "something.new",
 ];
@@ -68,6 +72,8 @@ const OWNERS_ONLY = [
   "workspace.setup_fee_recorded", "workspace.status_updated",
 ];
 
+/** Free text where a rename keeps a name; those actions are left out of the check of it. */
+const RENAMES = ["project_file.renamed", "raw_folder.renamed"];
 const AMOUNT = 98_765_432;
 const TEXT = ["reason", "reference", "note", "body", "text", "plainText", "message", "comment", "rejectionReason", "eventId", "payoutMethod", "description"];
 const NUMBERS = ["amountCents", "priceCents", "rateCents", "storagePricePerGbCents", "storageGb", "gigabytes", "actualBytes", "declaredBytes", "quotaBytes"];
@@ -79,18 +85,23 @@ const POISON = {
   before: { amountCents: AMOUNT, text: "SECRET words" },
   after: { amountCents: AMOUNT, text: "SECRET words" },
   request: { from: { text: "SECRET words" }, to: { amountCents: AMOUNT } },
+  email: "SECRET address",
+  currency: "OWNERS",
+  method: "OWNERS",
 };
+const TEXT_CHANGE = { from: "SECRET words", to: "SECRET words" };
 
 describe("what an entry never says", () => {
   it("no free text, reference, address or browser to anyone, and no amount to a manager, whatever the row holds", async () => {
     for (const action of [...ACTIONS, ...OWNERS_ONLY]) {
-      await insert({ action, metadata: POISON, ipAddress: "203.0.113.77", userAgent: "SECRET browser" });
+      const texts = RENAMES.includes(action) ? {} : TEXT_CHANGE;
+      await insert({ action, metadata: { ...POISON, ...texts }, ipAddress: "203.0.113.77", userAgent: "SECRET browser" });
     }
     for (const who of VIEWERS) {
       for (const url of ["/audit-logs?limit=100", "/activity"]) {
         const { body } = await as(who, "GET", url);
         expect(body, `${who} ${url}`).not.toMatch(/SECRET|203\.0\.113/);
-        if (who === "pm") expect(body, url).not.toContain(String(AMOUNT));
+        if (who === "pm") expect(body, url).not.toMatch(new RegExp(`${AMOUNT}|OWNERS`));
       }
     }
     expect(new Set((await list("pm")).map((row) => row.action))).toEqual(new Set(ACTIONS));
@@ -136,16 +147,55 @@ describe("who did it", () => {
     ]);
     await insert({ action: "project.updated", actorUserId: stranger });
     await insert({ action: "workspace.status_updated", actorUserId: admin });
+    // Written before the console marked its rows.
+    await insert({ action: "member.invited", actorUserId: admin });
     // Of a console command, also when the admin happens to be in the team.
     await insert({ action: "workspace.setup_fee_recorded", actorUserId: ids.pm });
     const { body, auditLogs: rows } = await page("owner");
     const of = (action: string) => rows.find((row) => row.action === action)!;
     expect(of("project.updated").actor).toEqual({ kind: "member", id: stranger, name: "Former Fay" });
-    for (const action of ["workspace.status_updated", "workspace.setup_fee_recorded"]) {
+    for (const action of ["workspace.status_updated", "member.invited", "workspace.setup_fee_recorded"]) {
       expect(of(action)).toMatchObject({ actorUserId: null, actor: { kind: "platform", id: null, name: null } });
     }
     expect(body).not.toMatch(/Platform Pat/);
     expect(body).not.toContain(admin);
+  });
+
+  it("names no admin of the platform who is in the team too, whatever the console did", async () => {
+    await handle.db.update(users).set({ isPlatformAdmin: true }).where(eq(users.id, ids.owner));
+    try {
+      const invoice = await send("owner", "/platform/workspaces/a/billing/invoices", { amountCents: 100, currency: "USD", provider: "manual" });
+      expect(invoice.statusCode, invoice.body).toBe(201);
+      const slug = `studio-${randomUUID().slice(0, 8)}`;
+      const created = await send("owner", "/platform/workspaces", { name: "New", slug, ownerName: "Ola", ownerEmail: `${slug}@starship.test` });
+      expect(created.statusCode, created.body).toBe(201);
+      const { workspace } = created.json() as { workspace: { id: string } };
+      const resent = await send("owner", `/platform/workspaces/${workspace.id}/owner-invitation/resend`, {});
+      expect(resent.statusCode, resent.body).toBe(200);
+      // They join the team they made: what they did from the console stays the platform's.
+      await handle.db.insert(workspaceMembers).values({ id: `m-${slug}`, workspaceId: workspace.id, userId: ids.owner, role: "agency_owner" });
+      const theirs = await app.inject({ url: "/api/v1/workspace/audit-logs", headers: { cookie: cookies.owner, "x-workspace-slug": slug } });
+      expect(theirs.statusCode, theirs.body).toBe(200);
+      const rows = (theirs.json() as { auditLogs: Entry[] }).auditLogs;
+      expect(rows.map((row) => row.action).sort()).toEqual(["invitation.resent", "member.invited", "workspace.created"]);
+      for (const row of [...rows, (await list("owner")).find((entry) => entry.action === "billing.invoice_created")!]) {
+        expect(row, row.action).toMatchObject({ actorUserId: null, actor: { kind: "platform", id: null, name: null } });
+      }
+    } finally {
+      await handle.db.update(users).set({ isPlatformAdmin: false }).where(eq(users.id, ids.owner));
+    }
+  });
+
+  it("does not let someone of another workspace into the list", async () => {
+    const [outsider] = await handle.db.select().from(users).where(eq(users.email, "client@starship.test"));
+    await insert({ action: "user.consent_recorded", actorUserId: outsider!.id, targetType: "consent_record", targetId: "c" });
+    for (const who of VIEWERS) expect(await list(who)).toEqual([]);
+  });
+
+  it("still calls a client who was removed a client", async () => {
+    await insert({ action: "comment.resolved", actorUserId: ids.client2 });
+    expect((await as("owner", "DELETE", "/members/m-client2")).statusCode).toBe(200);
+    expect((await list("pm")).find((row) => row.action === "comment.resolved")!.actor).toEqual({ kind: "client", id: ids.client2, name: "client2" });
   });
 
   it("names the system where no person acted, by its reason", async () => {
@@ -207,6 +257,31 @@ describe("what it was done to, and what changed", () => {
     expect((await list("pm")).find((row) => row.action === "review_request.decided")!.change).toEqual({ from: "in_review", to: "in_review" });
   });
 
+  it("a status that a person sets: of a task, a project, a script and a payout", async () => {
+    const task = await as("pm", "POST", "/tasks", { projectId: "project-a", title: "Titles", statusId: "status-a" });
+    expect(task.statusCode, task.body).toBe(201);
+    const { id, rowVersion } = (task.json() as { task: { id: string; rowVersion: number } }).task;
+    const moved = await as("pm", "PATCH", `/tasks/${id}`, { statusId: "status-a-in_progress", expectedRowVersion: rowVersion });
+    expect(moved.statusCode, moved.body).toBe(200);
+    await handle.db.update(projects).set({ status: "active" }).where(eq(projects.id, "project-a"));
+    const project = await as("pm", "PATCH", "/projects/project-a", { status: "completed" });
+    expect(project.statusCode, project.body).toBe(200);
+    await handle.db.insert(scripts).values({ id: "s-audit", workspaceId: "a", title: "Script", createdByUserId: ids.writer, approvalStatus: "in_review" });
+    const script = await as("pm", "POST", "/scripts/s-audit/approve", { decision: "approved" });
+    expect(script.statusCode, script.body).toBe(200);
+    await handle.db.insert(payoutRequests).values({ id: "p-audit", workspaceId: "a", editorUserId: ids.editor, amountCents: 100, currency: "USD", payoutMethod: "UPI", payoutDetails: "x" });
+    const payout = await as("owner", "PATCH", "/payouts/requests/p-audit", { status: "approved", expectedRowVersion: 0 });
+    expect(payout.statusCode, payout.body).toBe(200);
+    // An edit that leaves the status alone says nothing of it.
+    expect((await as("pm", "PATCH", "/projects/project-a", { name: "Aurora film" })).statusCode).toBe(200);
+    const rows = await list("pm");
+    const changes = (action: string) => rows.filter((row) => row.action === action).map((row) => row.change);
+    expect(changes("task.updated")).toEqual([{ from: "backlog", to: "in_progress" }]);
+    expect(changes("project.updated")).toEqual(expect.arrayContaining([{ from: "active", to: "completed" }, null]));
+    expect(changes("script.reviewed")).toEqual([{ from: "in_review", to: "approved" }]);
+    expect(changes("payout.request_approved")).toEqual([{ from: "pending", to: "approved" }]);
+  });
+
   it("a role change, a rename and a thing that is gone", async () => {
     expect((await as("owner", "PATCH", "/members/m-gone/role", { role: "scriptwriter" })).statusCode).toBe(200);
     expect((await as("owner", "DELETE", "/members/m-gone2")).statusCode).toBe(200);
@@ -240,6 +315,12 @@ describe("the pages", () => {
     expect(seen.sort()).toEqual(made.sort());
     expect((await page("pm", "?limit=3&offset=6")).auditLogs).toHaveLength(1);
     expect((await as("pm", "GET", "/audit-logs?cursor=nonsense")).statusCode).toBe(400);
+    // The place an owner reached is not a place in a manager's list; an offset adds nothing to a cursor.
+    const { nextCursor } = await page("owner", "?limit=1");
+    expect((await as("pm", "GET", `/audit-logs?cursor=${encodeURIComponent(nextCursor!)}`)).statusCode).toBe(400);
+    const first = await page("pm", "?limit=3");
+    const next = `?limit=3&cursor=${encodeURIComponent(first.nextCursor!)}`;
+    expect((await page("pm", `${next}&offset=3`)).auditLogs).toEqual((await page("pm", next)).auditLogs);
   });
 
   it("the activity list says the same of each row", async () => {

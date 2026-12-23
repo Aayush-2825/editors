@@ -253,7 +253,7 @@ export async function voidStaleStorageInvoices(
         action: "billing.invoice_voided_stale",
         targetType: "invoice",
         targetId: invoice.id,
-        metadata: { storageGb: invoice.storageGb, createdAt: invoice.createdAt.toISOString(), afterDays: STALE_STORAGE_INVOICE_DAYS, actor: GRACE_CHECK },
+        metadata: { storageGb: invoice.storageGb, createdAt: invoice.createdAt.toISOString(), afterDays: STALE_STORAGE_INVOICE_DAYS, previousStatus: "open", nextStatus: "void", actor: GRACE_CHECK },
       });
     }
     return stale.map((invoice) => invoice.id);

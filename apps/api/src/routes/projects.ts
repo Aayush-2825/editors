@@ -470,7 +470,10 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
             targetId: locked.id,
             ipAddress: audit.ipAddress,
             userAgent: audit.userAgent,
-            metadata: { status: row?.status ?? locked.status },
+            metadata: {
+              status: row?.status ?? locked.status,
+              ...(row && row.status !== locked.status ? { before: locked.status, after: row.status } : {}),
+            },
           });
 
           // A project that moves to another client takes its open client-stage seats with it (§5.8).

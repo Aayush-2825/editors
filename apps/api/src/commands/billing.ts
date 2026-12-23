@@ -307,6 +307,8 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
       amountCents: paid.amountCents,
       ...(recorded ? { currency: paid.currency, method: recorded.method, reference: recorded.reference } : {}),
       storageGb: paid.storageGb,
+      previousStatus: invoice.status,
+      nextStatus: "paid",
       ...(invoice.status === "void" ? { paidAfterVoid: true } : {}),
     });
 

@@ -8,6 +8,7 @@ import {
   auditLogs,
   DEFAULT_PLAN_CONFIG,
   eq,
+  isNull,
   notificationPreferences,
   notifications,
   users,
@@ -270,4 +271,10 @@ describe("a stale storage order racing a payment, both orders forced", () => {
     expect(audits).toHaveLength(1);
     expect(audits[0]!.metadata).toMatchObject({ paidAfterVoid: true });
   });
+});
+
+it("every row written here for no user names who it was instead (B8)", async () => {
+  const rows = await handle.db.select().from(auditLogs).where(isNull(auditLogs.actorUserId));
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows.filter((row) => !row.metadata.actor).map((row) => row.action)).toEqual([]);
 });

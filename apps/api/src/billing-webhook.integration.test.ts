@@ -3,7 +3,7 @@
  * with a fresh timestamp, and a refused one changes nothing.
  */
 import { signBillingWebhook } from "@repo/billing";
-import { and, auditLogs, billingWebhookEvents, eq, notifications, sql, workspaceInvoices, workspaces } from "@repo/db/testing";
+import { and, auditLogs, billingWebhookEvents, eq, isNull, notifications, sql, workspaceInvoices, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eventRows, runInbox } from "../test/consume.js";
 import { app, handle, signedWebhook, startHarness, stopHarness, WEBHOOK_SECRET } from "../test/fixtures.js";
@@ -284,6 +284,12 @@ describe("overage toggles apply in event order", () => {
     });
     expect(await handle.db.select().from(billingWebhookEvents).where(eq(billingWebhookEvents.eventId, eventId))).toHaveLength(0);
   });
+});
+
+it("every row written here for no user names who it was instead (B8)", async () => {
+  const rows = await handle.db.select().from(auditLogs).where(isNull(auditLogs.actorUserId));
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows.filter((row) => !row.metadata.actor).map((row) => row.action)).toEqual([]);
 });
 
 async function workspaceA() {

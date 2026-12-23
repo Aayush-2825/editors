@@ -399,7 +399,7 @@ Rule: hide actions not in `actions`; show disabled-with-tooltip only for reasons
 | Request project access (B2c) | request row · audit · outbox `project.access_requested` (Inbox: the project's PMs, else owners) |
 | Decide project access (B2c) | request status · assignment (approve) · audit · outbox `project.access_decided` (Inbox: the editor) |
 
-**An audit row always says who.** `actor_user_id` holds the user, client users included. When no user acted it is null and `metadata.actor` is `{ kind: "system" | "guest", id }`: the cause of a system move, or the guest. A command that changes a status records it before and after.
+**An audit row always says who.** `actor_user_id` holds the user, client users included. When no user acted it is null and `metadata.actor` is `{ kind: "system" | "guest", id }`: the cause of a system move, or the guest. A console command that writes an action the workspace has too marks it `metadata.actor = { kind: "platform" }`. A move of a request, version, task, project, script, payout, invoice or workspace records the status before and after.
 
 **What a workspace reads of it** (`GET /workspace/audit-logs`, `GET /workspace/activity`; owners and PMs) is a view, not the row (`apps/api/src/lib/audit-view.ts`): actor, target with its video and project, change, and the metadata keys named there. Anything not named is not shown, so a new action shows its name, actor and target until its keys are added. Billing and workspace entries, amounts and storage are the owner's only. Nobody in the workspace gets a reason, a payment reference, an IP address, a user agent or the name of a platform admin.
 

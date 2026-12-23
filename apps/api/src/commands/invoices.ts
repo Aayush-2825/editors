@@ -84,7 +84,7 @@ export const voidInvoice = (repo: ScopedRepository, invoiceId: string, { reason 
       .update(workspaceInvoices)
       .set({ status: "void", voidedAt: new Date(), voidReason: reason })
       .where(eq(workspaceInvoices.id, invoiceId));
-    await audited(tx, audit, "billing.invoice_voided", { type: "invoice", id: invoiceId }, { reason, previousStatus: status, amountCents, currency });
+    await audited(tx, audit, "billing.invoice_voided", { type: "invoice", id: invoiceId }, { reason, previousStatus: status, nextStatus: "void", amountCents, currency });
     await appendEvent(tx, { type: "billing.invoice_voided", aggregate: { id: invoiceId, seq: 0 }, actor: BILLING, payload: { invoiceId } });
     return answered(tx, invoiceId, complete);
   });

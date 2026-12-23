@@ -5,8 +5,10 @@
  * for more than 7 days, never a plan invoice.
  */
 import {
+  auditLogs,
   createTestDatabase,
   eq,
+  isNull,
   waitForLockWaits,
   workspaceInvoices,
   workspaces,
@@ -110,4 +112,10 @@ describe("the hourly void job", () => {
     expect(await invoiceStatus("i-open")).toBe("overdue");
     expect(await voidStaleStorageInvoicesOf(handle.db)).toEqual([]);
   });
+});
+
+it("every row written here for no user names who it was instead (B8)", async () => {
+  const rows = await handle.db.select().from(auditLogs).where(isNull(auditLogs.actorUserId));
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows.filter((row) => !row.metadata.actor).map((row) => row.action)).toEqual([]);
 });

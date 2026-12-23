@@ -483,7 +483,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             targetId: script.id,
             ipAddress: getClientIp(request),
             userAgent: getUserAgent(request),
-            metadata: { decision: request.body.decision },
+            metadata: { decision: request.body.decision, before: script.approvalStatus, after: nextStatus },
           });
 
           return changed;

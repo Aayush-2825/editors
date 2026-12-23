@@ -6,6 +6,7 @@
  */
 import { visibleProjectIds, type PolicyContext } from "@repo/authz";
 import {
+  actorRemovedRole,
   and,
   auditLogs,
   clients,
@@ -39,6 +40,9 @@ import type { AuditActor, AuditChange, AuditTarget } from "@repo/shared";
 type Row = typeof auditLogs.$inferSelect & { readonly removedName: string | null };
 type Metadata = Record<string, unknown>;
 
+/** What a console command notes on a row that the workspace's own people can write too. */
+export const CONSOLE_ACTOR = { kind: "platform" } as const;
+
 /** Enumerated words and flags: never free text, a person's address or a size. */
 const SHOWN = ["assigned", "cause", "command", "decision", "granted", "isFinal", "mode", "outcome", "role", "rule", "scope", "stage"];
 /** Amounts and storage are the owner's alone. */
@@ -48,8 +52,15 @@ const SHOWN_TO_OWNERS = [
 
 /** Where an action keeps what it changed: `[from, to]`, a dot for one level down. */
 const CHANGES: Record<string, readonly [string, string]> = {
+  "access_request.status_updated": ["from", "to"],
   "billing.grace_extended": ["from", "until"],
+  "billing.invoice_paid": ["previousStatus", "nextStatus"],
+  "billing.invoice_voided": ["previousStatus", "nextStatus"],
+  "billing.invoice_voided_stale": ["previousStatus", "nextStatus"],
+  "billing.payment_recorded": ["previousStatus", "nextStatus"],
   "member.role_updated": ["previousRole", "nextRole"],
+  "payout.request": ["from", "to"],
+  "project.updated": ["before", "after"],
   "project_container.renamed": ["from", "to"],
   "project_file.renamed": ["from", "to"],
   "raw_folder.renamed": ["from", "to"],
@@ -58,7 +69,9 @@ const CHANGES: Record<string, readonly [string, string]> = {
   "review_request.created": ["version.from", "version.to"],
   "review_request.decided": ["before", "after"],
   "review_request.superseded": ["version.from", "version.to"],
+  "script.reviewed": ["before", "after"],
   "task.moved": ["fromCategory", "toCategory"],
+  "task.updated": ["fromCategory", "toCategory"],
   "version.client_visibility_changed": ["before", "after"],
   "version.download_access_changed": ["before", "after"],
   "version.ready": ["processingStatus.from", "processingStatus.to"],
@@ -69,16 +82,22 @@ const CHANGES: Record<string, readonly [string, string]> = {
   "workspace.status_updated": ["previousStatus", "nextStatus"],
 };
 
+/** A status, a role or a date. Only a rename says more. */
+const WORD = /^[\w:.-]+$/;
+
 const isObject = (value: unknown): value is Metadata => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 const at = (metadata: Metadata, path: string): unknown =>
   path.split(".").reduce<unknown>((value, key) => (isObject(value) ? value[key] : undefined), metadata);
 
 function changeOf({ action, metadata }: Row): AuditChange | null {
-  const paths = Object.hasOwn(CHANGES, action) ? CHANGES[action] : undefined;
+  // The state it went to is in the action's name.
+  const key = action.startsWith("payout.request_") ? "payout.request" : action;
+  const paths = Object.hasOwn(CHANGES, key) ? CHANGES[key] : undefined;
   if (!paths) return null;
   const [from, to] = paths.map((path) => at(metadata, path));
-  const plain = (value: unknown) => typeof value === "string" || typeof value === "boolean";
+  const isName = action.endsWith(".renamed");
+  const plain = (value: unknown) => typeof value === "boolean" || (typeof value === "string" && (isName || WORD.test(value)));
   return plain(from) && plain(to) ? ({ from, to } as AuditChange) : null;
 }
 
@@ -90,10 +109,12 @@ const shownOf = (metadata: Metadata, owner: boolean): Metadata =>
     }),
   );
 
-/** Written by the console alone. An invoice may be the owner's own order, so it is not among these. */
-const byConsole = (action: string) =>
-  action.startsWith("workspace.") ||
-  ["billing.grace_extended", "billing.invoice_voided", "billing.payment_recorded"].includes(action);
+const CONSOLE_ONLY = [
+  "access_request.status_updated", "billing.grace_extended", "billing.invoice_voided", "billing.payment_recorded", "invitation.resent",
+];
+/** Written by the console alone, or marked by it where a workspace does the same (`CONSOLE_ACTOR`). */
+const byConsole = ({ action, metadata }: Row) =>
+  action.startsWith("workspace.") || CONSOLE_ONLY.includes(action) || (isObject(metadata.actor) && metadata.actor.kind === "platform");
 
 /** Who acted when no user did. Rows older than `metadata.actor` name their guest elsewhere, or no one. */
 function withoutUser({ action, metadata, targetId }: Row): { kind: "guest" | "system"; id: string | null } {
@@ -232,7 +253,7 @@ async function actorsOf(repo: ScopedRepository, rows: readonly Row[]): Promise<A
   const userIds = [...new Set(rows.flatMap((row) => row.actorUserId ?? []))];
   const people = userIds.length
     ? await repo
-        .selectDistinct({ id: users.id, name: users.name, admin: users.isPlatformAdmin })
+        .selectDistinct({ id: users.id, name: users.name, admin: users.isPlatformAdmin, removedRole: actorRemovedRole() })
         .from(auditLogs)
         .innerJoin(users, eq(users.id, auditLogs.actorUserId))
         .where(inArray(auditLogs.id, rows.map((row) => row.id)))
@@ -251,8 +272,9 @@ async function actorsOf(repo: ScopedRepository, rows: readonly Row[]): Promise<A
     }
     const person = people.find(({ id }) => id === row.actorUserId);
     const member = members.find(({ userId }) => userId === row.actorUserId);
-    if (byConsole(row.action) || (person?.admin && !member)) return { kind: "platform", id: null, name: null };
-    return { kind: member?.clientId ? "client" : "member", id: row.actorUserId, name: person?.name ?? null };
+    if (byConsole(row) || (person?.admin && !member)) return { kind: "platform", id: null, name: null };
+    const client = member ? member.clientId !== null : person?.removedRole === "client_reviewer";
+    return { kind: client ? "client" : "member", id: row.actorUserId, name: person?.name ?? null };
   });
 }
 
@@ -281,13 +303,15 @@ export async function auditPage(
     .where(
       and(
         eq(auditLogs.workspaceId, repo.workspaceId),
+        // What people do to their own account. It may name a workspace they only visited.
+        not(like(auditLogs.action, "user.%")),
         owner ? undefined : and(not(like(auditLogs.action, "billing.%")), not(like(auditLogs.action, "workspace.%"))),
         keys.after,
       ),
     )
     .orderBy(...keys.orderBy)
     .limit(keys.fetch)
-    .offset(offset);
+    .offset(cursor === undefined ? offset : 0);
   const { items, nextCursor } = keys.page(found, ({ row }) => row.id);
   const rows = items.map(({ row, removedName }) => ({ ...row, removedName }));
   const targets = await targetsOf(repo, policy, rows);

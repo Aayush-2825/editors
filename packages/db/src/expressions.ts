@@ -4,6 +4,7 @@
  * Values are always bound as parameters.
  */
 import { ilike, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { GRACE_PERIOD_DAYS, TEXT_SORT_KEY_LENGTH, type EditedStatus } from "@repo/shared";
 import type { NamedSortKey } from "./pagination.js";
 import {
@@ -203,6 +204,15 @@ export const commentAuthorLeftOutside = () =>
 /** The name of the person an outer `member.removed` audit row took out of the workspace; their membership is gone. */
 export const removedMemberName = () =>
   sql<string | null>`(select ${users.name} from ${users} where ${auditLogs.action} = 'member.removed' and ${users.id} = ${auditLogs.metadata} ->> 'removedUserId')`;
+
+/** The role the actor of an outer audit row had when they were last removed from its workspace. */
+export const actorRemovedRole = () => {
+  const removal = alias(auditLogs, "removal");
+  return sql<string | null>`(select ${removal.metadata} ->> 'removedRole' from ${auditLogs} as ${removal}
+    where ${removal.workspaceId} = ${auditLogs.workspaceId} and ${removal.action} = 'member.removed'
+      and ${removal.metadata} ->> 'removedUserId' = ${auditLogs.actorUserId}
+    order by ${removal.createdAt} desc limit 1)`;
+};
 
 /** The version was opened by someone outside after this comment on it was written, or may have been. */
 export const versionOpenedSinceComment = () =>
