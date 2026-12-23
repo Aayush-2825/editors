@@ -261,3 +261,19 @@ describe("the share page", () => {
     expect(rows).toHaveLength(1);
   });
 });
+
+describe("storage", () => {
+  it("still bills what is deleted until it is purged, and shows it as its own line", async () => {
+    const usage = async () => (await as("owner", "GET", "/billing")).json() as { billedBytes: number; deletedBytes: number };
+    const before = await usage();
+    // In order: a deleted version, a version of a deleted video, one of a deleted project.
+    for (const [versionId, bytes] of [[ids.cut, 1], [ids.goneCut, 10], [ids.versionOfGoneVideo, 100], [ids.versionInGoneProject, 1000]] as const) {
+      await handle.db.update(versions).set({ sizeBytes: bytes }).where(eq(versions.id, versionId));
+    }
+    const after = await usage();
+    expect(after.billedBytes - before.billedBytes).toBe(1111);
+    // The live cut is billed and is not on the line; the file of the deleted project is.
+    expect(after.deletedBytes - before.deletedBytes).toBe(1110);
+    expect(before.deletedBytes).toBe(1);
+  });
+});

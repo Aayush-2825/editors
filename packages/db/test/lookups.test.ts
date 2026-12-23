@@ -167,11 +167,11 @@ describe("lookups for jobs, collaboration and the platform console", () => {
   it("totals billed storage per workspace, counting resources and keeping previews apart", async () => {
     const totals = await sumBilledStorageByWorkspace(database.handle.db);
     expect(totals.sort((x, y) => x.workspaceId.localeCompare(y.workspaceId))).toEqual([
-      { workspaceId: "a", billedBytes: 170, previewBytes: 999 },
-      { workspaceId: "b", billedBytes: 7, previewBytes: 0 },
+      { workspaceId: "a", billedBytes: 170, deletedBytes: 0, previewBytes: 999 },
+      { workspaceId: "b", billedBytes: 7, deletedBytes: 0, previewBytes: 0 },
     ]);
     expect(await sumBilledStorageByWorkspace(database.handle.db, "b")).toEqual([
-      { workspaceId: "b", billedBytes: 7, previewBytes: 0 },
+      { workspaceId: "b", billedBytes: 7, deletedBytes: 0, previewBytes: 0 },
     ]);
   });
 });

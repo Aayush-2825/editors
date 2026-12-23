@@ -109,7 +109,7 @@ describe("a preview", () => {
       claimedUntil: null,
       error: null,
     });
-    expect(await usage()).toEqual({ billedBytes: before.billedBytes, previewBytes: before.previewBytes + 1000 });
+    expect(await usage()).toEqual({ ...before, previewBytes: before.previewBytes + 1000 });
     expect(existsSync(path.join(root, `${fileId}-job`))).toBe(false);
   });
 
