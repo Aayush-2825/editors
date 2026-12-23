@@ -181,7 +181,8 @@ export interface MeResponse {
 }
 
 export interface WorkspaceCurrentResponse {
-  workspace: WorkspaceSummary;
+  /** `lockSource` comes to the owner alone. */
+  workspace: WorkspaceSummary & { lockSource?: "admin" | "overdue" | null };
   actor: CurrentActor;
   allowedProjectIds: string[];
   _perm: Perm;
@@ -2348,6 +2349,7 @@ export const api = {
         burstPercent: number;
         overageEnabled: boolean;
         currency?: string;
+        priceCents?: number;
         storagePricePerGbCents?: number;
       };
       workspaceStatus: string;

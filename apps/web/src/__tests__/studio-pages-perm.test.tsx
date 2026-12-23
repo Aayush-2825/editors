@@ -2,7 +2,7 @@
 import * as React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
-import BillingPage from "@/app/billing/page";
+import { BillingSettings as BillingPage } from "@/components/settings/billing-settings";
 import { PayoutsWorkspaceClient } from "@/components/payouts/payouts-workspace-client";
 import { NotificationSettingsClient } from "@/components/settings/notification-settings-client";
 import { renderWithTooltips } from "./render";
@@ -98,9 +98,10 @@ describe("billing page", () => {
   beforeEach(() => vi.clearAllMocks());
 
   const billing = (actions: string[]) => {
+    mocks.getCurrentWorkspace.mockResolvedValue({ workspace: { name: "Starship Studio", status: "active" }, _perm: { actions } });
     mocks.listBillingInvoices.mockResolvedValue({ invoices: [], nextCursor: null });
     mocks.getWorkspaceBilling.mockResolvedValue({
-      planConfig: { tierName: "standard", storageQuotaBytes: 1e9, burstPercent: 10, overageEnabled: false, storagePricePerGbCents: 10 },
+      planConfig: { tierName: "standard", storageQuotaBytes: 1e9, burstPercent: 10, overageEnabled: false, priceCents: 5000, storagePricePerGbCents: 10 },
       workspaceStatus: "active",
       billedBytes: 0,
       previewBytes: 0,
@@ -115,12 +116,20 @@ describe("billing page", () => {
 
   it("hides paying and buying storage without the actions", async () => {
     await billing(["view_billing"]);
-    for (const name of ["Pay via Stripe", "Razorpay", "Purchase storage"]) expect(button(name)).toBeNull();
+    for (const name of ["Pay with Stripe", "Pay with Razorpay", "Add storage"]) expect(button(name)).toBeNull();
   });
 
   it("shows them with the actions", async () => {
     await billing(["view_billing", "billing_pay", "billing_purchase_storage"]);
-    for (const name of ["Pay via Stripe", "Razorpay", "Purchase storage"]) expect(button(name)).not.toBeNull();
+    for (const name of ["Pay with Stripe", "Pay with Razorpay", "Add storage"]) expect(button(name)).not.toBeNull();
+  });
+
+  it("asks for no amount and no storage number for someone who may not see them", async () => {
+    mocks.getCurrentWorkspace.mockResolvedValue({ workspace: { name: "Starship Studio", status: "active" }, _perm: { actions: ["view", "view_team"] } });
+    renderWithTooltips(<BillingPage />);
+    expect(await screen.findByText("Only the agency owner can see billing and storage.")).toBeDefined();
+    expect(mocks.getWorkspaceBilling).not.toHaveBeenCalled();
+    expect(mocks.listBillingInvoices).not.toHaveBeenCalled();
   });
 });
 

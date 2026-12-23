@@ -1,0 +1,53 @@
+"use client";
+
+/** Settings (B7-PLAN §7.2): the list at the left, the chosen pane beside it. Below 768px the list is its own screen. */
+import * as React from "react";
+import Link from "next/link";
+import { ChevronLeftIcon } from "lucide-react";
+import { useWorkspaceSession } from "@/components/providers";
+import { cn } from "@/lib/cn";
+import { ICON_STROKE } from "@/lib/icon-stroke";
+
+export type SettingsPane = "security" | "notifications" | "billing";
+
+/** `needs`: the workspace action that shows the entry. Without one it is there for whoever `inStudio` says. */
+const PANES: readonly { id: SettingsPane; label: string; inStudio?: boolean; needs?: string }[] = [
+  { id: "security", label: "Security" },
+  { id: "notifications", label: "Notifications", inStudio: true },
+  { id: "billing", label: "Billing and storage", needs: "view_billing" },
+];
+
+export function SettingsPanes({ current, children }: { current: SettingsPane | null; children?: React.ReactNode }) {
+  const workspace = useWorkspaceSession()?.currentWorkspace;
+  const actions = workspace?._perm?.actions ?? [];
+  const shown = PANES.filter(({ inStudio, needs }) => (!inStudio || workspace) && (!needs || actions.includes(needs)));
+  return (
+    <div className="flex w-full flex-col gap-4 md:flex-row md:gap-8">
+      {current === null ? null : (
+        <Link href="/settings" className="flex min-h-11 items-center gap-1 text-body-sm font-semibold text-fg-secondary md:hidden">
+          <ChevronLeftIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-4" />
+          Settings
+        </Link>
+      )}
+      <nav aria-label="Settings" className={cn("shrink-0 md:block md:w-48", current !== null && "hidden")}>
+        <ul className="flex flex-col">
+          {shown.map(({ id, label }) => (
+            <li key={id}>
+              <Link
+                href={`/settings/${id}`}
+                aria-current={id === current ? "page" : undefined}
+                className={cn(
+                  "flex min-h-control-flat items-center border-l-2 px-3 text-body-sm font-semibold pointer-coarse:min-h-11",
+                  id === current ? "border-fg-strong text-fg-strong" : "border-transparent text-fg-secondary hover:bg-raised",
+                )}
+              >
+                {label}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}

@@ -10,7 +10,6 @@ import current from "../../../eslint/flat-baseline.json";
  */
 const ORIGINAL: Record<string, number> = {
   "src/app/accept-invite/page.tsx": 1,
-  "src/app/billing/page.tsx": 7,
   "src/app/chat/page.tsx": 20,
   "src/app/guides/page.tsx": 8,
   "src/app/library/page.tsx": 11,

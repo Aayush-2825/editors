@@ -239,7 +239,7 @@ export function AppStudioFrame({
     (effectiveWorkspaceStatus === "read_only" && !controlPlane ? (
       <ReadOnlyBanner
         reason={READ_ONLY_REASON}
-        billingHref={actions.includes("view_billing") ? "/billing" : undefined}
+        billingHref={actions.includes("view_billing") ? "/settings/billing" : undefined}
       />
     ) : undefined);
 
@@ -397,9 +397,9 @@ function controlPlaneItems(
       id: "billing",
       label: "Billing",
       shortLabel: "Billing",
-      href: "/billing",
+      href: "/settings/billing",
       icon: "billing",
-      active: pathname.startsWith("/billing"),
+      active: pathname.startsWith("/settings/billing"),
       section: "utility",
     });
   }
@@ -409,7 +409,7 @@ function controlPlaneItems(
     shortLabel: "Settings",
     href: "/settings/security",
     icon: "settings",
-    active: pathname.startsWith("/settings"),
+    active: pathname.startsWith("/settings") && !pathname.startsWith("/settings/billing"),
     section: "utility",
   });
   return items;

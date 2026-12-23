@@ -51,6 +51,7 @@ import {
 import { TotpQrCode } from "@/components/auth/totp-qr";
 import { ClientPortalShell } from "@/components/shell/client-portal-shell";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
+import { SettingsPanes } from "@/components/settings/settings-panes";
 import { api, type MeResponse } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
 import { resolveHostContext } from "@/lib/tenant";
@@ -800,7 +801,7 @@ export function SecuritySettingsClient({
           : null
       }
     >
-      {bodyContent}
+      <SettingsPanes current="security">{bodyContent}</SettingsPanes>
     </AppStudioFrame>
   );
 }
