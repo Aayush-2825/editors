@@ -25,6 +25,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { app, asOwnerA, cookie, handle, startHarnessWith, stopHarness } from "../test/fixtures.js";
+import { sqlOf } from "../test/queries.js";
 
 /** Originals 100 + 40 deleted + 3 failed, library 20, files 300 + 5 deleted. Previews are never billed. */
 const BILLED = 468;
@@ -261,6 +262,13 @@ describe("only `view_billing` is told about storage, plan or debt", () => {
     expect(res.statusCode, res.body).toBe(200);
     expect(res.json()).not.toHaveProperty("storage");
     expect(res.json()).toHaveProperty("summary");
+  });
+
+  it("the workload reads the plan only for who is shown storage", async () => {
+    const plans = async () => (await sqlOf(() => asOwnerA("GET", "/workload"))).filter((text) => text.startsWith('select "plan_config" from')).length;
+    expect(await plans()).toBe(1);
+    await setRole("project_manager");
+    expect(await plans()).toBe(0);
   });
 
   it("the owner still gets the plan with the current workspace", async () => {
