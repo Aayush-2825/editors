@@ -11,9 +11,11 @@
  *   rooms of the affected projects; no reconnect needed. (There are no project
  *   rooms: a project's chat is a channel, and its room is `ws:{ws}:channel:{id}`.)
  *
+ * - a workspace's status changed: `onWorkspaceStatus` reads what it is now.
+ *
  * Evicting twice is harmless, so a duplicate message needs no bookkeeping.
  */
-import { accessChangedEventSchema, REALTIME_ACCESS_CHANNEL, type AccessChangedEvent } from "@repo/shared";
+import { accessChangedEventSchema, REALTIME_ACCESS_CHANNEL, workspaceStatusMessageSchema, type AccessChangedEvent } from "@repo/shared";
 import type { Redis } from "ioredis";
 import type { Server } from "socket.io";
 
@@ -29,6 +31,8 @@ export interface AccessEvictionOptions {
   readonly log?: (message: string) => void;
   /** Also told of every change, for state that is not a Socket.IO socket (open script documents). */
   readonly afterChange?: (event: AccessChangedEvent) => Promise<void> | void;
+  /** The workspace was locked, unlocked or suspended. */
+  readonly onWorkspaceStatus?: (workspaceId: string) => Promise<void>;
 }
 
 /** Applies one change to this node's sockets. Returns how many sockets it touched. */
@@ -60,6 +64,14 @@ export async function startAccessEviction(options: AccessEvictionOptions): Promi
     try {
       json = JSON.parse(raw);
     } catch {
+      return;
+    }
+    const status = workspaceStatusMessageSchema.safeParse(json);
+    if (status.success) {
+      const { workspaceId } = status.data;
+      options.onWorkspaceStatus?.(workspaceId).catch((error: unknown) =>
+        log(`[realtime] Could not apply the status of workspace ${workspaceId}: ${error instanceof Error ? error.message : String(error)}`),
+      );
       return;
     }
     const parsed = accessChangedEventSchema.safeParse(json);

@@ -3,11 +3,11 @@
  * invoices it marks, and which storage invoices the hourly job voids.
  */
 import { randomUUID } from "node:crypto";
-import { auditLogs, createRepository, eq, workspaceInvoices, workspaces, type ScopedRepository } from "@repo/db";
+import { and, auditLogs, createRepository, eq, outboxEvents, workspaceInvoices, workspaces, type ScopedRepository } from "@repo/db";
 import { createTestDatabase, type TestDatabase } from "@repo/db/testing";
 import type { WorkspaceLockSource, WorkspaceStatus } from "@repo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { runGraceCheck, voidStaleStorageInvoices } from "./index.js";
+import { remindOfGrace, runGraceCheck, voidStaleStorageInvoices } from "./index.js";
 
 let database: TestDatabase;
 const DAY = 86_400_000;
@@ -26,6 +26,8 @@ interface Invoice {
   kind: "plan" | "storage";
   status: "open" | "overdue" | "paid" | "void";
   dueDaysAgo: number;
+  /** Days from now of the date an admin gave it. */
+  graceInDays?: number;
 }
 const GRACE_CASES: Array<{
   name: string;
@@ -48,6 +50,12 @@ const GRACE_CASES: Array<{
   { name: "an overdue plan invoice 6 days past due leaves a past_due workspace writable",
     workspace: { status: "past_due" }, invoice: { kind: "plan", status: "overdue", dueDaysAgo: 6 },
     expect: { invoice: "overdue", workspace: "past_due", locked: false, auditRows: 0 } },
+  { name: "an invoice 30 days past due whose grace was extended to tomorrow is not locked for",
+    workspace: { status: "past_due" }, invoice: { kind: "plan", status: "overdue", dueDaysAgo: 30, graceInDays: 1 },
+    expect: { invoice: "overdue", workspace: "past_due", locked: false, auditRows: 0 } },
+  { name: "an invoice whose extended grace ended yesterday is",
+    workspace: { status: "past_due" }, invoice: { kind: "plan", status: "overdue", dueDaysAgo: 30, graceInDays: -1 },
+    expect: { invoice: "overdue", workspace: "read_only", locked: true, auditRows: 1 } },
   { name: "an invoice not yet due is left alone",
     workspace: { status: "active" }, invoice: { kind: "plan", status: "open", dueDaysAgo: -3 },
     expect: { invoice: "open", workspace: "active", locked: false, auditRows: 0 } },
@@ -89,6 +97,8 @@ describe("runGraceCheck", () => {
       amountCents: 9900,
       status: row.invoice.status,
       dueAt: ago(row.invoice.dueDaysAgo),
+      voidedAt: row.invoice.status === "void" ? ago(1) : null,
+      graceUntil: row.invoice.graceInDays === undefined ? null : ago(-row.invoice.graceInDays),
       ...(row.invoice.kind === "storage" ? { storageGb: 1 } : {}),
     });
 
@@ -98,6 +108,11 @@ describe("runGraceCheck", () => {
 
     const [invoice] = await db.select().from(workspaceInvoices).where(eq(workspaceInvoices.id, invoiceId));
     const [workspace] = await db.select().from(workspaces).where(eq(workspaces.id, workspaceId));
+    const changes = await db
+      .select()
+      .from(outboxEvents)
+      .where(and(eq(outboxEvents.type, "workspace.status_changed"), eq(outboxEvents.aggregateId, workspaceId)));
+    expect(changes.map((event) => event.payload)).toEqual(row.expect.locked ? [{ from: row.workspace.status, to: "read_only" }] : []);
     expect(invoice!.status).toBe(row.expect.invoice);
     expect(workspace!.status).toBe(row.expect.workspace);
     if (row.expect.locked) expect(workspace!.lockSource).toBe("overdue");
@@ -109,6 +124,49 @@ describe("runGraceCheck", () => {
     expect(again).toEqual({ overdueCount: 0, invoiceIds: [], transitionedToReadOnly: false });
     const afterwards = await db.select().from(auditLogs).where(eq(auditLogs.targetId, workspaceId));
     expect(afterwards).toHaveLength(audits.length);
+  });
+});
+
+describe("remindOfGrace", () => {
+  /** A workspace with one invoice, due so many days ago; and what an hourly check tells on each of the days. */
+  async function told(days: readonly number[], set: Partial<typeof workspaceInvoices.$inferInsert> = {}, status: WorkspaceStatus = "past_due") {
+    const [workspaceId, id] = [randomUUID(), randomUUID()];
+    const { db } = database.migrator;
+    await db.insert(workspaces).values({ id: workspaceId, name: "Remind", slug: `remind-${workspaceId}`, status, lockSource: status === "read_only" ? "admin" : null });
+    const due = Date.now();
+    await db.insert(workspaceInvoices).values({ id, workspaceId, amountCents: 9900, status: "overdue", dueAt: new Date(due), ...set });
+    const kinds: string[][] = [];
+    for (const day of days) {
+      const now = new Date(due + day * DAY);
+      kinds.push((await remindOfGrace(scope(workspaceId), now)).map((sent) => sent.kind));
+      // An hour later, or a job that is tried again.
+      expect(await remindOfGrace(scope(workspaceId), now)).toEqual([]);
+    }
+    const events = await db.select().from(outboxEvents).where(eq(outboxEvents.aggregateId, id));
+    expect(events.map((event) => event.payload)).toEqual(kinds.flat().map((kind) => ({ invoiceId: id, kind })));
+    return kinds;
+  }
+
+  it("goes once when the invoice becomes overdue and once when three days are left", async () => {
+    expect(await told([-1, 0.01, 1, 3.9, 4, 5, 6.9, 7, 8])).toEqual([[], ["overdue"], [], [], ["three_days_left"], [], [], [], []]);
+  });
+
+  it("counts from the date an admin gave, for an open invoice as for a failed one", async () => {
+    expect(await told([1, 8, 16.9, 17, 19, 20], { status: "open", graceUntil: ago(-20) })).toEqual([["overdue"], [], [], ["three_days_left"], [], []]);
+  });
+
+  it("is one reminder, the last, when the job was down until then", async () => {
+    expect(await told([5, 6])).toEqual([["three_days_left"], []]);
+  });
+
+  it.each<[string, Partial<typeof workspaceInvoices.$inferInsert>, WorkspaceStatus]>([
+    ["a paid invoice", { status: "paid" }, "active"],
+    ["a void invoice", { status: "void", voidedAt: new Date() }, "active"],
+    ["storage, which never locks anyone", { status: "open", storageGb: 1 }, "active"],
+    ["a workspace that is locked already", {}, "read_only"],
+    ["a suspended workspace", {}, "suspended"],
+  ])("never for %s", async (_name, set, status) => {
+    expect(await told([1, 5], set, status)).toEqual([[], []]);
   });
 });
 

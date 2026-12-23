@@ -11,7 +11,9 @@ import {
   eq,
   notifications,
   outboxEvents,
+  projectFileMedia,
   projectFiles,
+  rawFolders,
   storageUsageSnapshots,
   auditLogs,
   uploadReservations,
@@ -25,9 +27,14 @@ import {
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { app, asOwnerA, cookie, handle, startHarnessWith, stopHarness } from "../test/fixtures.js";
+import { sqlOf } from "../test/queries.js";
 
-/** Originals 100 + 40 deleted + 3 failed, library 20, files 300 + 5 deleted. Previews are never billed. */
+/**
+ * Originals 100 + 40 deleted + 3 failed, library 20, raw 300 (180 loose, 120 in
+ * a raw folder) + 5 deleted. Previews, of versions and of raw files, are never billed.
+ */
 const BILLED = 468;
+const RAW_PREVIEWS = 250;
 const PREVIEWS = 1_000;
 /** Unexpired reservations, the fixture's 1 byte included: the gate counts them, no one else does. */
 const RESERVED = 51;
@@ -48,10 +55,11 @@ beforeAll(async () => {
     uploadedBy: by,
     ...set,
   });
-  const file = (ws: "a" | "b", sizeBytes: number, deletedAt: Date | null = null) => ({
+  const file = (ws: "a" | "b", sizeBytes: number, deletedAt: Date | null = null, rawFolderId: string | null = null) => ({
     id: randomUUID(),
     workspaceId: ws,
     projectId: `project-${ws}`,
+    rawFolderId,
     name: "raw.mov",
     kind: "raw" as const,
     mimeType: "video/quicktime",
@@ -64,7 +72,7 @@ beforeAll(async () => {
     version(1, 100),
     version(2, 40, { deletedAt: new Date() }),
     version(3, 3, { processingStatus: "failed" }),
-    version(4, PREVIEWS - 1, { originalKey: "workspaces/a/previews/4/720p.mp4" }),
+    version(4, PREVIEWS - RAW_PREVIEWS - 1, { originalKey: "workspaces/a/previews/4/720p.mp4" }),
     version(5, 1, { originalKey: "/previews/a/5.mp4" }),
   ]);
   await db.insert(workspaceResources).values({
@@ -75,7 +83,11 @@ beforeAll(async () => {
     url: "https://files.starship.test/luts.zip",
     sizeBytes: 20,
   });
-  await db.insert(projectFiles).values([file("a", 300), { ...file("a", 5, new Date()), purgeAfter: new Date() }, file("b", 77_777)]);
+  const folderId = randomUUID();
+  await db.insert(rawFolders).values({ id: folderId, workspaceId: "a", projectId: "project-a", depth: 1, name: "Day 1" });
+  const inFolder = file("a", 120, null, folderId);
+  await db.insert(projectFiles).values([file("a", 180), inFolder, { ...file("a", 5, new Date()), purgeAfter: new Date() }, file("b", 77_777)]);
+  await db.insert(projectFileMedia).values({ projectFileId: inFolder.id, workspaceId: "a", status: "ready", sizeBytes: RAW_PREVIEWS });
   const reservation = (id: string, reservedBytes: number, set: Partial<typeof uploadReservations.$inferInsert> = {}) => ({
     id,
     workspaceId: "a",
@@ -261,6 +273,13 @@ describe("only `view_billing` is told about storage, plan or debt", () => {
     expect(res.statusCode, res.body).toBe(200);
     expect(res.json()).not.toHaveProperty("storage");
     expect(res.json()).toHaveProperty("summary");
+  });
+
+  it("the workload reads the plan only for who is shown storage", async () => {
+    const plans = async () => (await sqlOf(() => asOwnerA("GET", "/workload"))).filter((text) => text.startsWith('select "plan_config" from')).length;
+    expect(await plans()).toBe(1);
+    await setRole("project_manager");
+    expect(await plans()).toBe(0);
   });
 
   it("the owner still gets the plan with the current workspace", async () => {

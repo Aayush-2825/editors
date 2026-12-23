@@ -264,7 +264,7 @@ export async function runSeed(deps: SeedDeps): Promise<SeedResult> {
     action: "seed.completed",
     targetType: "workspace",
     targetId: workspaceId,
-    metadata: { profile: deps.profile, users: SEED_USERS.length, versions: versionIds.length },
+    metadata: { profile: deps.profile, users: SEED_USERS.length, versions: versionIds.length, actor: { kind: "system", id: "seed" } },
   });
 
   log(`Seeded "${SEED_WORKSPACE.name}" (${deps.profile} profile).`);

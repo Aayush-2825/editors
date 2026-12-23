@@ -1,9 +1,8 @@
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, toPerm } from "@repo/authz";
+import { actorUserId, authorize, toPerm } from "@repo/authz";
 import type { ShareTokens } from "@repo/commands";
 import {
   and,
-  auditLogs,
   desc,
   eq,
   generateId,
@@ -19,6 +18,7 @@ import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod, ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { stopGuestEmails } from "../commands/guests.js";
+import { auditPage } from "../lib/audit-view.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
@@ -255,18 +255,11 @@ export function createNotificationRoutes(
 
     app.get("/api/v1/workspace/activity", async (request) => {
       const authz = await requireRequestAuthz(deps, request);
-      const { repo } = authz;
-      const workspaceId = repo.workspaceId;
-      await authz.authorize({ kind: "workspace", id: workspaceId }, "view_team");
-
-      const rows = await repo
-        .select()
-        .from(auditLogs)
-        .where(eq(auditLogs.workspaceId, workspaceId))
-        .orderBy(desc(auditLogs.createdAt))
-        .limit(40);
-
-      return { activity: rows };
+      const ref = { kind: "workspace", id: authz.repo.workspaceId } as const;
+      const policy = await authz.authorize(ref, "view_team");
+      const owner = authorize(policy, ref, "view_billing").allow;
+      const { entries } = await auditPage(authz.repo, policy, { owner, limit: 40 });
+      return { activity: entries };
     });
   };
 }

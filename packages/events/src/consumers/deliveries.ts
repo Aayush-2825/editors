@@ -21,6 +21,7 @@ import {
   eq,
   filterUsersWhoCanAccessChatChannel,
   inArray,
+  invoiceLocksAt,
   isNotNull,
   isNull,
   messages,
@@ -43,7 +44,7 @@ import {
   workspaces,
   type ScopedRepository,
 } from "@repo/db";
-import { GRACE_PERIOD_DAYS, type InboxTargetType, type NotificationType } from "@repo/shared";
+import { GRACE_PERIOD_DAYS, isWorkspaceWritable, type InboxTargetType, type NotificationType } from "@repo/shared";
 import type { EventPayload, EventType } from "../catalogue.js";
 import { isEvent, type ConsumerEvent } from "./envelope.js";
 
@@ -602,9 +603,15 @@ type BillingEvent =
   | ConsumerEvent<"billing.payment_confirmed">
   | ConsumerEvent<"billing.payment_failed">
   | ConsumerEvent<"billing.payment_due">
+  | ConsumerEvent<"billing.grace_reminder">
+  | ConsumerEvent<"billing.invoice_voided">
+  | ConsumerEvent<"billing.grace_extended">
   | ConsumerEvent<"workspace.grace_ended">;
 
-/** What the owners hear about their invoices: in the Inbox only, as before. */
+const onDay = (instant: string | Date) =>
+  `${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(instant))} (UTC)`;
+
+/** What the owners hear about their invoices: in the Inbox, and the reminders of an overdue one by email too. */
 async function billingDeliveries(repo: ScopedRepository, event: BillingEvent): Promise<ResolvedDelivery[]> {
   if (isEvent(event, "workspace.grace_ended")) {
     const [unpaid] = counted(event.payload.invoiceIds.length, "unpaid invoice");
@@ -636,16 +643,33 @@ async function billingDeliveries(repo: ScopedRepository, event: BillingEvent): P
           ]),
     ]);
   }
+  if (isEvent(event, "billing.invoice_voided")) {
+    const body = `Invoice ${invoiceId} was cancelled by support. You do not have to pay it.`;
+    return ownerDeliveries(repo, [{ type: "billing", title: "Invoice cancelled", body, groupKey }]);
+  }
   // Nobody is chased for what was paid or voided meanwhile.
   const [owed] = await repo
-    .select({ id: workspaceInvoices.id })
+    .select({ locksAt: invoiceLocksAt(), status: workspaces.status })
     .from(workspaceInvoices)
+    .innerJoin(workspaces, eq(workspaces.id, workspaceInvoices.workspaceId))
     .where(and(eq(workspaceInvoices.id, invoiceId), inArray(workspaceInvoices.status, ["open", "overdue"])))
     .limit(1);
   if (!owed) return [];
   if (isEvent(event, "billing.payment_failed")) {
     const body = `The payment for invoice ${invoiceId} did not go through. Update the payment method to keep the workspace writable during the grace period.`;
     return ownerDeliveries(repo, [{ type: "payment_overdue", title: "Payment failed", body, groupKey }]);
+  }
+  if (isEvent(event, "billing.grace_extended")) {
+    const locks = `Invoice ${invoiceId} is still unpaid, and does not make the workspace read-only before ${onDay(event.payload.until)}.`;
+    const body = isWorkspaceWritable(owed.status) ? locks : `${locks} The workspace is still read-only: contact support to have it opened.`;
+    return ownerDeliveries(repo, [{ type: "billing", title: "More time to pay", body, groupKey }]);
+  }
+  if (isEvent(event, "billing.grace_reminder")) {
+    // Delivered late: `workspace.grace_ended` tells of the lock.
+    if (!isWorkspaceWritable(owed.status) || new Date(owed.locksAt) <= new Date()) return [];
+    const title = event.payload.kind === "overdue" ? "Payment overdue — grace period running" : "Pay soon to keep the workspace writable";
+    const body = `Invoice ${invoiceId} is overdue. If it is still unpaid on ${onDay(owed.locksAt)}, the workspace becomes read-only until the payment is confirmed.`;
+    return ownerDeliveries(repo, [{ type: "payment_overdue", title, body, groupKey, email: true }]);
   }
   const [due] = counted(event.payload.daysLeft, "day");
   return ownerDeliveries(repo, [
@@ -730,6 +754,9 @@ export async function resolveDeliveries(repo: ScopedRepository, event: ConsumerE
     isEvent(event, "billing.payment_confirmed") ||
     isEvent(event, "billing.payment_failed") ||
     isEvent(event, "billing.payment_due") ||
+    isEvent(event, "billing.grace_reminder") ||
+    isEvent(event, "billing.invoice_voided") ||
+    isEvent(event, "billing.grace_extended") ||
     isEvent(event, "workspace.grace_ended")
   ) {
     return billingDeliveries(repo, event);

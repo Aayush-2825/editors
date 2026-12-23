@@ -5,15 +5,18 @@
  * for more than 7 days, never a plan invoice.
  */
 import {
+  auditLogs,
   createTestDatabase,
   eq,
+  isNull,
+  waitForLockWaits,
   workspaceInvoices,
   workspaces,
   type DbClientHandle,
   type TestDatabase,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { enforceOverdueGracePeriods, voidStaleStorageInvoicesOf } from "./metering.js";
+import { enforceOverdueGracePeriods, remindOfGracePeriods, voidStaleStorageInvoicesOf } from "./metering.js";
 
 let database: TestDatabase;
 let handle: DbClientHandle;
@@ -64,13 +67,7 @@ describe("the hourly grace job", () => {
       await holder.query("BEGIN");
       await holder.query("SELECT id FROM workspaces WHERE id = 'w-open' FOR NO KEY UPDATE");
       const job = enforceOverdueGracePeriods(handle.db);
-      for (let tries = 0; tries < 200; tries++) {
-        const { rows } = await handle.pool.query(
-          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-        );
-        if (rows[0].n >= 1) break;
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
+      await waitForLockWaits(handle.pool, 1);
       // A payment locks the workspace and then the invoice; if the job already holds the invoice they deadlock.
       await probe.query("BEGIN");
       await expect(probe.query("SELECT id FROM workspace_invoices WHERE id = 'i-open' FOR UPDATE NOWAIT")).resolves.toBeTruthy();
@@ -99,6 +96,13 @@ describe("the hourly grace job", () => {
   });
 });
 
+describe("the hourly reminders", () => {
+  it("name each overdue plan invoice inside its grace, once", async () => {
+    expect(await remindOfGracePeriods(handle.db)).toEqual([{ invoiceId: "i-recent", kind: expect.any(String) }]);
+    expect(await remindOfGracePeriods(handle.db)).toEqual([]);
+  });
+});
+
 describe("the hourly void job", () => {
   it("voids the storage order open for more than 7 days, and nothing else", async () => {
     expect(await voidStaleStorageInvoicesOf(handle.db)).toEqual(["i-storage-old"]);
@@ -108,4 +112,10 @@ describe("the hourly void job", () => {
     expect(await invoiceStatus("i-open")).toBe("overdue");
     expect(await voidStaleStorageInvoicesOf(handle.db)).toEqual([]);
   });
+});
+
+it("every row written here for no user names who it was instead (B8)", async () => {
+  const rows = await handle.db.select().from(auditLogs).where(isNull(auditLogs.actorUserId));
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows.filter((row) => !row.metadata.actor).map((row) => row.action)).toEqual([]);
 });

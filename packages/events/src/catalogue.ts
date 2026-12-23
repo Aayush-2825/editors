@@ -8,7 +8,7 @@
  * A payload is checked when the command appends it and again when the relay
  * claims it; a stored payload that no longer parses is a poison event.
  */
-import { COMMENT_AUDIENCES, STORAGE_QUOTA_LEVELS } from "@repo/shared";
+import { COMMENT_AUDIENCES, GRACE_REMINDERS, STORAGE_QUOTA_LEVELS, workspaceStatusSchema } from "@repo/shared";
 import { z } from "zod";
 
 const id = z.string().min(1);
@@ -242,10 +242,29 @@ export const EVENT_CATALOGUE = {
     aggregateType: "invoice",
     payload: z.strictObject({ invoiceId: id }),
   },
-  /** An unpaid invoice, once for each number of days left. */
+  /** An invoice that is not due yet, once for each number of days left. */
   "billing.payment_due": {
     aggregateType: "invoice",
     payload: z.strictObject({ invoiceId: id, daysLeft: z.number().int().nonnegative() }),
+  },
+  /** An overdue plan invoice, before it locks the workspace: each kind once for an invoice. */
+  "billing.grace_reminder": {
+    aggregateType: "invoice",
+    payload: z.strictObject({ invoiceId: id, kind: z.enum(GRACE_REMINDERS) }),
+  },
+  /** By a platform admin. The reason stays in the audit log. */
+  "billing.invoice_voided": {
+    aggregateType: "invoice",
+    payload: z.strictObject({ invoiceId: id }),
+  },
+  "billing.grace_extended": {
+    aggregateType: "invoice",
+    payload: z.strictObject({ invoiceId: id, until: z.iso.datetime() }),
+  },
+  /** Whatever moved it; the seq is its row version. An admin's reason stays in the audit log. */
+  "workspace.status_changed": {
+    aggregateType: "workspace",
+    payload: z.strictObject({ from: workspaceStatusSchema, to: workspaceStatusSchema }),
   },
   /** The grace period ended and the workspace became read-only. */
   "workspace.grace_ended": {

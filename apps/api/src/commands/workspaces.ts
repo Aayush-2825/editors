@@ -1,3 +1,4 @@
+import { appendStatusChanged } from "@repo/commands";
 import { auditLogs, eq, generateId, workspaces as workspacesTable, type ScopedRepository } from "@repo/db";
 import {
   SYSTEM_ACTOR,
@@ -57,9 +58,10 @@ async function apply(tx: ScopedRepository, input: ApplyInput): Promise<Workspace
   return updated;
 }
 
-async function loadWorkspace(tx: ScopedRepository, forUpdate: boolean): Promise<WorkspaceRow> {
+/** Locked `FOR NO KEY UPDATE` (§6.6): inserts below the workspace, which hold it `FOR KEY SHARE`, go on meanwhile. */
+async function loadWorkspace(tx: ScopedRepository, lock: boolean): Promise<WorkspaceRow> {
   const query = tx.select().from(workspacesTable).where(eq(workspacesTable.id, tx.workspaceId)).limit(1);
-  const [row] = forUpdate ? await query.for("update") : await query;
+  const [row] = lock ? await query.for("no key update") : await query;
   if (!row) throw notFound();
   return row;
 }
@@ -93,7 +95,7 @@ export async function setBillingStatus(
       actor: input.actor,
       context: { reason: input.reason },
     });
-    return apply(tx, {
+    const updated = await apply(tx, {
       row,
       to: result.to,
       command: result.command,
@@ -102,6 +104,8 @@ export async function setBillingStatus(
       lockSource: "admin",
       audit: input.audit,
     });
+    await appendStatusChanged(tx, row.status, updated);
+    return updated;
   });
 }
 
@@ -134,6 +138,7 @@ export async function runSystemBillingCommands(
         audit,
       });
     }
+    await appendStatusChanged(tx, before.status, row);
     return { before, after: row };
   });
 }

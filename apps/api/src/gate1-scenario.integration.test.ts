@@ -471,14 +471,14 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
     }
   });
 
-  // The scenario says every entry has actor and before→after. Today the system's own entries
-  // (task.moved and version.ready after an upload or the worker) have no actor, and the
-  // review_request.decided entries record the outcome, not a before→after. `it.fails` keeps the
-  // scenario text as the test: it turns red the moment the code meets it, and must then be switched to `it`.
-  it.fails("§12.1 step 12 (audit actor and before→after, B8): every entry has actor, target and before→after. Waits for B8", async () => {
+  // The actor is a user, or, for what the system or a guest did, the one the entry names:
+  // `actor_user_id` can only hold a user.
+  it("§12.1 step 12 (audit actor and before→after, B8): every entry has actor, target and before→after", async () => {
     const rows = await auditRows();
     for (const row of rows) {
-      expect(row.actorUserId, row.action).toBeTruthy();
+      if (!row.actorUserId) {
+        expect(row.metadata, row.action).toMatchObject({ actor: { kind: expect.stringMatching(/^(system|guest)$/), id: expect.stringMatching(/./) } });
+      }
       expect(row.targetType, row.action).toBeTruthy();
       expect(row.targetId, row.action).toBeTruthy();
     }

@@ -187,6 +187,7 @@ B6 adds one insertion to ARCHITECTURE §6.6, between assignments and deliverable
 | `PATCH …/share-links/:id` **new** | `share_link_create` on its scope | 200 | `STALE_RESOURCE` |
 | `POST …/share-links` | unchanged | 201 | **`EMPTY_SCOPE` 422** |
 | `DELETE …/share-links/:id` | unchanged | 200 | unchanged |
+| `GET /api/v1/share/:token` | adds `workspaceStatus`, `active` or `read_only` (a late bill shows as `active`), and `canComment` and `canDecide` (P3-A1): what the link offers its visitor. True only for a review link with that permission, while it shows a version and the workspace takes changes. Says nothing of who was asked; `requiresGuestEntry` and `verification` name the step still missing | 200 | unchanged |
 | `POST /api/v1/share/:token/guest` | unchanged body | 200 | unchanged |
 | `POST /api/v1/share/:token/verification` **new** | guest session | 202 | `CODE_RATE_LIMITED` 429 |
 | `POST /api/v1/share/:token/verification/confirm` **new** | guest session | 200 | `CODE_INVALID` 422, `CODE_EXPIRED` 410, `CODE_LOCKED` 429 |

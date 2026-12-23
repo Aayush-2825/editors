@@ -465,11 +465,12 @@ export function asOwnerA(
   method: InjectOptions["method"],
   url: string,
   payload?: object,
+  headers: Record<string, string> = {},
 ): Promise<LightMyRequestResponse> {
   return app.inject({
     method,
     url: `/api/v1/workspace${url}`,
-    headers: { cookie, "x-workspace-slug": "studio-a" },
+    headers: { cookie, "x-workspace-slug": "studio-a", ...headers },
     ...(payload ? { payload } : {}),
   });
 }

@@ -16,6 +16,7 @@ import {
   projects,
   scripts,
   users,
+  waitForLockWaits,
   workspaceMembers,
   workspaces,
   type TestDatabase,
@@ -23,7 +24,7 @@ import {
 import { carriesScriptContent, REALTIME_ACCESS_CHANNEL, updateScriptSchema, type AccessChangedEvent, type AuthEmailPayload } from "@repo/shared";
 import WebSocket from "ws";
 import * as Y from "yjs";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createRealtimeServer } from "./index.js";
 import { fillEmptyScript, scriptPlainText } from "./script-text.js";
 
@@ -41,7 +42,7 @@ const mailbox: AuthEmailPayload[] = [];
 
 const ids = { wsA: randomUUID(), wsB: randomUUID(), project: randomUUID(), script: randomUUID(), scriptB: randomUUID() };
 type Person = { userId: string; memberId: string; cookie: string };
-const people: Record<"owner" | "writer" | "other", Person> = {} as never;
+const people: Record<"owner" | "writer" | "editor" | "other", Person> = {} as never;
 const disposables: Array<() => void> = [];
 
 const cookiesOf = (response: Response) =>
@@ -51,7 +52,7 @@ const cookiesOf = (response: Response) =>
     .filter((pair) => !pair.endsWith("="))
     .join("; ");
 
-async function createPerson(auth: ReturnType<typeof createAuth>, name: string, workspaceId: string, role: "agency_owner" | "scriptwriter") {
+async function createPerson(auth: ReturnType<typeof createAuth>, name: string, workspaceId: string, role: "agency_owner" | "scriptwriter" | "editor") {
   const { db } = database.migrator;
   const email = `${name}-${randomUUID()}@sync.test`;
   const inviterId = generateId();
@@ -111,29 +112,35 @@ beforeAll(async () => {
   });
   people.owner = await createPerson(auth, "owner", ids.wsA, "agency_owner");
   people.writer = await createPerson(auth, "writer", ids.wsA, "scriptwriter");
+  people.editor = await createPerson(auth, "editor", ids.wsA, "editor");
   people.other = await createPerson(auth, "other", ids.wsB, "agency_owner");
   await db.insert(projects).values({ id: ids.project, workspaceId: ids.wsA, name: "Film" });
   await db
     .insert(projectMemberAssignments)
-    .values({ id: generateId(), workspaceId: ids.wsA, projectId: ids.project, memberId: people.writer.memberId });
+    .values([people.writer, people.editor].map(({ memberId }) => ({ id: generateId(), workspaceId: ids.wsA, projectId: ids.project, memberId })));
   await db.insert(scripts).values([
     { id: ids.script, workspaceId: ids.wsA, projectId: ids.project, title: "Pilot", visibility: "project", createdByUserId: people.owner.userId },
     { id: ids.scriptB, workspaceId: ids.wsB, title: "Other studio", visibility: "workspace", createdByUserId: people.other.userId },
   ]);
 
-  server = createRealtimeServer({
-    databaseUrl: database.urls.runtime,
-    redisUrl: REDIS_URL,
-    authSecret: SECRET,
-    appUrl: "http://localhost:3000",
-    baseUrl: "http://localhost:4000",
-    rootDomain: "localhost",
-    yjsLimits: LIMITS,
-  });
-  await new Promise<void>((resolve) => server.httpServer.listen(0, "127.0.0.1", resolve));
-  url = `ws://127.0.0.1:${(server.httpServer.address() as AddressInfo).port}/yjs`;
+  server = createRealtimeServer(serverOptions());
+  url = await listen(server);
   redis = createRedisClient(REDIS_URL);
 }, 120_000);
+
+const serverOptions = () => ({
+  databaseUrl: database.urls.runtime,
+  redisUrl: REDIS_URL,
+  authSecret: SECRET,
+  appUrl: "http://localhost:3000",
+  baseUrl: "http://localhost:4000",
+  rootDomain: "localhost",
+  yjsLimits: LIMITS,
+});
+const listen = async ({ httpServer }: typeof server) => {
+  await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
+  return `ws://127.0.0.1:${(httpServer.address() as AddressInfo).port}/yjs`;
+};
 
 /** Each test starts with no open connection and no loaded document. */
 afterEach(async () => {
@@ -162,10 +169,13 @@ interface Client {
   text: Y.Text;
   synced: Promise<void>;
   failed: Promise<string>;
+  /** The first close: of the document, before the socket's. */
   closed: Promise<{ code?: number; reason?: string }>;
+  /** The code of every close. */
+  codes: (number | undefined)[];
 }
 
-function connect(person: Person, scriptId: string, options: { name?: string; origin?: string; doc?: Y.Doc; token?: null } = {}): Client {
+function connect(person: Person, scriptId: string, options: { name?: string; origin?: string; doc?: Y.Doc; token?: null; url?: string } = {}): Client {
   const doc = options.doc ?? new Y.Doc();
   let onSynced!: () => void;
   let onFailed!: (reason: string) => void;
@@ -173,8 +183,9 @@ function connect(person: Person, scriptId: string, options: { name?: string; ori
   const synced = new Promise<void>((resolve) => (onSynced = resolve));
   const failed = new Promise<string>((resolve) => (onFailed = resolve));
   const closed = new Promise<{ code?: number; reason?: string }>((resolve) => (onClosed = resolve));
+  const codes: (number | undefined)[] = [];
   const websocketProvider = new HocuspocusProviderWebsocket({
-    url,
+    url: options.url ?? url,
     WebSocketPolyfill: socketWith(person.cookie, options.origin),
   });
   const provider = new HocuspocusProvider({
@@ -184,14 +195,17 @@ function connect(person: Person, scriptId: string, options: { name?: string; ori
     token: options.token === undefined ? "cookie" : options.token,
     onSynced: () => onSynced(),
     onAuthenticationFailed: ({ reason }) => onFailed(reason),
-    onClose: ({ event }) => onClosed({ code: event?.code, reason: event?.reason }),
+    onClose: ({ event }) => {
+      codes.push(event?.code);
+      onClosed({ code: event?.code, reason: event?.reason });
+    },
   });
   provider.attach();
   disposables.push(() => {
     provider.destroy();
     websocketProvider.destroy();
   });
-  return { doc, provider, text: doc.getText("content"), synced, failed, closed };
+  return { doc, provider, text: doc.getText("content"), synced, failed, closed, codes };
 }
 
 const until = async (check: () => boolean | Promise<boolean>, what: string, ms = 5_000) => {
@@ -364,6 +378,120 @@ describe("access changes reach open documents", () => {
     await database.migrator.db.update(workspaceMembers).set({ role: "scriptwriter" }).where(eq(workspaceMembers.id, people.writer.memberId));
     owner.provider.destroy();
     client.provider.destroy();
+  });
+});
+
+describe("a workspace that is locked", () => {
+  const setStatus = async (status: "active" | "past_due" | "read_only" | "suspended") => {
+    await database.migrator.db
+      .update(workspaces)
+      .set({ status, lockSource: status === "read_only" ? "admin" : null })
+      .where(eq(workspaces.id, ids.wsA));
+    await redis.publish(REALTIME_ACCESS_CHANNEL, JSON.stringify({ workspaceId: ids.wsA, change: "workspace_status" }));
+  };
+  afterEach(() => database.migrator.db.update(workspaces).set({ status: "active", lockSource: null }).where(eq(workspaces.id, ids.wsA)));
+  const connections = (scriptId: string = ids.script) => server.hocuspocus.documents.get(`script:${scriptId}`)?.getConnections() ?? [];
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 800));
+
+  it("closes its scripts within 5 seconds; they open again read-only, and writable once it is unlocked", async () => {
+    const [owner, writer] = [connect(people.owner, ids.script), connect(people.writer, ids.script)];
+    const other = connect(people.other, ids.scriptB);
+    await Promise.all([owner.synced, writer.synced, other.synced]);
+    writer.text.insert(0, "before. ");
+    await until(() => owner.text.toString().includes("before. "), "the edit before the lock");
+
+    await setStatus("read_only");
+    for (const client of [owner, writer]) {
+      expect(await within(5_000, client.closed, "the connection to close")).toMatchObject({ reason: "WORKSPACE_STATUS_CHANGED" });
+      await until(() => client.codes.includes(4423), "the code of the socket's own close");
+    }
+    await until(() => connections().length === 2 && connections().every((connection) => connection.readOnly), "both to be back, read-only");
+    writer.text.insert(0, "WHILE-LOCKED ");
+    await settle();
+    expect(owner.text.toString()).not.toContain("WHILE-LOCKED");
+    expect(await storedText(ids.script)).not.toContain("WHILE-LOCKED");
+    // Another workspace notices nothing.
+    expect(connections(ids.scriptB).map((connection) => connection.readOnly)).toEqual([false]);
+
+    await setStatus("active");
+    await until(() => connections().length === 2 && connections().every((connection) => !connection.readOnly), "both to be back, writable");
+    owner.text.insert(0, "after. ");
+    await until(() => writer.text.toString().includes("after. "), "an edit after the unlock");
+  });
+
+  it("closes nothing when it only becomes past due: not who may write, nor who only ever reads", async () => {
+    const [owner, editor] = [connect(people.owner, ids.script), connect(people.editor, ids.script)];
+    await Promise.all([owner.synced, editor.synced]);
+    const before = connections();
+    expect(before.map((connection) => connection.readOnly).sort()).toEqual([false, true]);
+    await setStatus("past_due");
+    await settle();
+    expect(owner.codes.concat(editor.codes)).toEqual([]);
+    expect(connections()).toEqual(before);
+  });
+
+  it("is applied by a sweep when its message never came, and so is the unlock", async () => {
+    const deaf = createRealtimeServer({ ...serverOptions(), statusSweepMs: 300 });
+    const held = () => deaf.hocuspocus.documents.get(`script:${ids.script}`)?.getConnections() ?? [];
+    const quietly = (status: "active" | "read_only") => database.migrator.db.update(workspaces).set({ status }).where(eq(workspaces.id, ids.wsA));
+    try {
+      const writer = connect(people.writer, ids.script, { url: await listen(deaf) });
+      await writer.synced;
+      await settle();
+      expect(held().map((connection) => connection.readOnly)).toEqual([false]);
+      await quietly("read_only");
+      await until(() => held().length === 1 && held()[0]!.readOnly, "the connection to be read-only");
+      await quietly("active");
+      await until(() => held().length === 1 && !held()[0]!.readOnly, "the connection to be writable");
+    } finally {
+      for (const dispose of disposables.splice(0)) dispose();
+      await deaf.close();
+    }
+  });
+
+  /** What the second look, once a connection is registered, does with it. */
+  const secondLook = async (readOnly: boolean, scriptId: string) => {
+    const connection = { readOnly, close: vi.fn(), webSocket: { close: vi.fn() } };
+    await server.hocuspocus.configuration.connected?.({ connection, context: { userId: people.owner.userId, workspaceId: ids.wsA, scriptId } } as never);
+    return connection.webSocket.close.mock.calls.map(([code]) => code as number);
+  };
+
+  it("sends a connection round again when the answer changed either way while it opened, or could not be read", async () => {
+    expect(await secondLook(false, ids.script)).toEqual([]);
+    expect(await secondLook(true, ids.script)).toEqual([4423]);
+    // Postgres refuses the character, as it would any query while it is down.
+    expect(await secondLook(false, "\u0000")).toEqual([4423]);
+  });
+
+  it("lets nobody back in when it is suspended", async () => {
+    const owner = connect(people.owner, ids.script);
+    await owner.synced;
+    await setStatus("suspended");
+    await within(5_000, owner.closed, "the connection to close");
+    await within(5_000, owner.failed, "the next one to be refused");
+    expect(connections()).toEqual([]);
+  });
+
+  it("catches a connection that was let in just before the lock and opened just after it", async () => {
+    const holder = await database.migrator.pool.connect();
+    try {
+      // The check has read the workspace, still active, and waits for the assignments.
+      await holder.query("BEGIN");
+      await holder.query("LOCK TABLE project_member_assignments IN ACCESS EXCLUSIVE MODE");
+      const writer = connect(people.writer, ids.script);
+      await waitForLockWaits(database.runtime.pool, 1);
+      await setStatus("read_only");
+      await settle();
+      await holder.query("COMMIT");
+      await writer.synced;
+      await until(() => connections().length === 1 && connections()[0]!.readOnly, "the connection to be read-only");
+      writer.text.insert(0, "SLIPPED-IN ");
+      await settle();
+      expect(await storedText(ids.script)).not.toContain("SLIPPED-IN");
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
   });
 });
 

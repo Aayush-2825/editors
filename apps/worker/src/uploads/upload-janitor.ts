@@ -68,7 +68,7 @@ export async function runUploadJanitor(
         action: "upload.expired",
         targetType: "upload_session",
         targetId: id,
-        metadata: { projectId: session.projectId },
+        metadata: { projectId: session.projectId, actor: { kind: "system", id: "upload_expired" } },
       });
       return true;
     });

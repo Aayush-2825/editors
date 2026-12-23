@@ -19,6 +19,7 @@ import {
   tasks,
   versionOpenedNow,
   versionOpenedSinceComment,
+  commentAuthorLeftOutside,
   versionOpeningDue,
   versions,
   workspaceMembers,
@@ -261,6 +262,7 @@ async function seenOutside(tx: ScopedRepository, versionId: string, commentIds: 
         or(
           isNotNull(comments.guestIdentityId),
           eq(workspaceMembers.role, "client_reviewer"),
+          commentAuthorLeftOutside(),
           versionOpenedSinceComment(),
         ),
       ),

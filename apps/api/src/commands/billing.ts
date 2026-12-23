@@ -3,14 +3,16 @@
  * What the owners hear of them goes through the outbox, in the same transaction.
  */
 import { getBillingProvider } from "@repo/billing";
-import { appendEvent, runGraceCheck as graceCheck } from "@repo/commands";
+import { appendEvent, remindOfGrace, runGraceCheck as graceCheck } from "@repo/commands";
 import {
   addStorageQuota,
   and,
   auditLogs,
   eq,
   generateId,
+  gt,
   inArray,
+  invoiceLocksAt,
   isNotNull,
   isNull,
   lt,
@@ -21,7 +23,7 @@ import {
   workspaces,
   type ScopedRepository,
 } from "@repo/db";
-import { BYTES_PER_GB_DECIMAL, GRACE_PERIOD_DAYS, type BillingProviderName } from "@repo/shared";
+import { BYTES_PER_GB_DECIMAL, type BillingProviderName, type InvoicePaymentMethod } from "@repo/shared";
 import { buildWorkspaceAppUrl, type DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import type { Complete } from "../lib/idempotency.js";
@@ -40,6 +42,23 @@ export interface NewInvoice {
   /** A storage purchase: the GB the invoice buys. */
   readonly storageGb?: number;
 }
+
+/** An invoice as its workspace reads it: not why it was voided, nor the payment's reference or who recorded it. */
+export const INVOICE_COLUMNS = {
+  id: workspaceInvoices.id,
+  workspaceId: workspaceInvoices.workspaceId,
+  provider: workspaceInvoices.provider,
+  externalId: workspaceInvoices.externalId,
+  amountCents: workspaceInvoices.amountCents,
+  currency: workspaceInvoices.currency,
+  status: workspaceInvoices.status,
+  dueAt: workspaceInvoices.dueAt,
+  graceUntil: workspaceInvoices.graceUntil,
+  paidAt: workspaceInvoices.paidAt,
+  paymentMethod: workspaceInvoices.paymentMethod,
+  storageGb: workspaceInvoices.storageGb,
+  createdAt: workspaceInvoices.createdAt,
+};
 
 /** A workspace may have this many storage invoices awaiting payment. */
 export const OPEN_STORAGE_INVOICE_LIMIT = 3;
@@ -100,7 +119,7 @@ export async function createInvoice(repo: ScopedRepository, input: NewInvoice, c
         storageGb: input.storageGb ?? null,
         dueAt: input.dueAt ? new Date(input.dueAt) : new Date(Date.now() + 7 * 86_400_000),
       })
-      .returning();
+      .returning(INVOICE_COLUMNS);
     await tx.insert(auditLogs).values({
       id: generateId(),
       actorUserId: input.audit.actorUserId,
@@ -163,24 +182,24 @@ export async function storagePrice(repo: ScopedRepository, gigabytes: number) {
   };
 }
 
-const BILLING = { kind: "system", id: "billing" } as const;
+export const BILLING = { kind: "system", id: "billing" } as const;
 
 /**
- * Reminds the owners of the open plan invoices, once for each number of days left.
+ * Reminds the owners of the open plan invoices that are not due yet, once for each number of days left.
  * Storage is optional: an unpaid storage invoice is never chased or locks anyone.
  */
 async function remindOfOpenInvoices(tx: ScopedRepository): Promise<void> {
   const open = await tx
     .select({ id: workspaceInvoices.id, dueAt: workspaceInvoices.dueAt })
     .from(workspaceInvoices)
-    .where(and(eq(workspaceInvoices.status, "open"), isNull(workspaceInvoices.storageGb)))
+    .where(and(eq(workspaceInvoices.status, "open"), isNull(workspaceInvoices.storageGb), gt(workspaceInvoices.dueAt, new Date())))
     .orderBy(workspaceInvoices.id);
   const reminders = await tx
     .select({ invoiceId: outboxEvents.aggregateId, daysLeft: outboxEvents.aggregateSeq })
     .from(outboxEvents)
     .where(and(eq(outboxEvents.type, "billing.payment_due"), inArray(outboxEvents.aggregateId, open.map((invoice) => invoice.id))));
   for (const { id: invoiceId, dueAt } of open) {
-    const daysLeft = Math.max(0, Math.ceil((dueAt.getTime() - Date.now()) / 86_400_000));
+    const daysLeft = Math.ceil((dueAt.getTime() - Date.now()) / 86_400_000);
     if (reminders.some((sent) => sent.invoiceId === invoiceId && sent.daysLeft === daysLeft)) continue;
     // Invoices have no `event_seq`; the days left tell their reminders apart.
     await appendEvent(tx, { type: "billing.payment_due", aggregate: { id: invoiceId, seq: daysLeft }, actor: BILLING, payload: { invoiceId, daysLeft } });
@@ -188,8 +207,8 @@ async function remindOfOpenInvoices(tx: ScopedRepository): Promise<void> {
 }
 
 /**
- * Reminds owners of open invoices and, past the grace period, marks them
- * overdue and locks the workspace (§4.4) in one transaction.
+ * Past the grace period, marks plan invoices overdue and locks the workspace
+ * (§4.4); reminds the owners of the others. In one transaction.
  */
 export async function runGraceCheck(repo: ScopedRepository, audit: AuditSource) {
   return repo.transaction(async (tx) => {
@@ -198,6 +217,7 @@ export async function runGraceCheck(repo: ScopedRepository, audit: AuditSource) 
     await remindOfOpenInvoices(tx);
     // The one grace check, shared with the worker, overdue invoices included.
     const { transitionedToReadOnly, overdueCount } = await graceCheck(tx, audit);
+    await remindOfGrace(tx);
     return { transitionedToReadOnly, overdueCount };
   });
 }
@@ -207,6 +227,13 @@ export interface PaymentEvent {
   readonly invoiceId: string;
   readonly amountCents: number;
   readonly currency: string;
+  /** Typed in by a platform admin; absent for the provider's own event. */
+  readonly recorded?: {
+    readonly method: InvoicePaymentMethod;
+    readonly reference: string | null;
+    readonly paidAt: Date;
+    readonly audit: AuditSource;
+  };
 }
 
 export type PaymentResult =
@@ -215,15 +242,16 @@ export type PaymentResult =
 
 // FOR NO KEY UPDATE (§6.6): payments take turns per workspace; tenant inserts
 // (key-share locks on the workspace row) are not blocked meanwhile.
-const lockWorkspace = (tx: ScopedRepository) =>
+export const lockWorkspace = (tx: ScopedRepository) =>
   tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, tx.workspaceId)).for("no key update");
 
 /**
- * `invoice.paid`, in one transaction: the invoice is marked paid once, its
+ * `invoice.paid`, by the provider or as an admin recorded it, in one transaction: the invoice is marked paid once, its
  * storage is added once, and an overdue lock lifts when nothing else is owed.
  * A different amount or currency changes nothing but the audit log.
  */
 export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent): Promise<PaymentResult> {
+  const { recorded } = event;
   return repo.transaction(async (tx) => {
     // Payments for one workspace take turns, so "nothing else is owed" is exact.
     await lockWorkspace(tx);
@@ -237,11 +265,13 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
     const audit = (action: string, metadata: Record<string, unknown>) =>
       tx.insert(auditLogs).values({
         id: generateId(),
-        actorUserId: null,
+        actorUserId: recorded?.audit.actorUserId ?? null,
         action,
         targetType: "invoice",
         targetId: invoice.id,
-        metadata: { eventId: event.eventId, ...metadata },
+        ipAddress: recorded?.audit.ipAddress ?? null,
+        userAgent: recorded?.audit.userAgent ?? null,
+        metadata: { eventId: event.eventId, ...metadata, ...(recorded ? {} : { actor: BILLING }) },
       });
 
     if (
@@ -257,19 +287,31 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
 
     const [paid] = await tx
       .update(workspaceInvoices)
-      .set({ status: "paid", paidAt: new Date() })
+      .set({
+        status: "paid",
+        paidAt: recorded?.paidAt ?? new Date(),
+        paymentMethod: recorded?.method ?? "provider",
+        paymentReference: recorded?.reference ?? null,
+        recordedById: recorded?.audit.actorUserId ?? null,
+      })
       .where(and(eq(workspaceInvoices.id, invoice.id), not(eq(workspaceInvoices.status, "paid"))))
       .returning();
-    if (!paid) return { outcome: "already_paid" };
+    if (!paid) {
+      // Paid by bank transfer and at the provider too, say: someone has to give one of them back.
+      await audit("billing.payment_duplicate", { amountCents: event.amountCents, currency: event.currency, paidBy: invoice.paymentMethod });
+      return { outcome: "already_paid" };
+    }
     if (paid.storageGb) await addStorageQuota(tx, paid.storageGb * BYTES_PER_GB_DECIMAL);
     // Real money for an order the stale-invoice job voided is honoured (B7 Q3); the one audit row says so.
-    await audit("billing.invoice_paid", {
+    await audit(recorded ? "billing.payment_recorded" : "billing.invoice_paid", {
       amountCents: paid.amountCents,
+      ...(recorded ? { currency: paid.currency, method: recorded.method, reference: recorded.reference } : {}),
       storageGb: paid.storageGb,
+      previousStatus: invoice.status,
+      nextStatus: "paid",
       ...(invoice.status === "void" ? { paidAfterVoid: true } : {}),
     });
 
-    const cutoff = new Date(Date.now() - GRACE_PERIOD_DAYS * 86_400_000);
     const stillOwed = await tx
       .select({ id: workspaceInvoices.id })
       .from(workspaceInvoices)
@@ -277,8 +319,9 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
         and(
           isNull(workspaceInvoices.storageGb),
           or(
-            eq(workspaceInvoices.status, "overdue"),
-            and(eq(workspaceInvoices.status, "open"), lt(workspaceInvoices.dueAt, cutoff)),
+            // One whose payment failed counts at once (F11), unless a platform admin gave it more time.
+            and(eq(workspaceInvoices.status, "overdue"), isNull(workspaceInvoices.graceUntil)),
+            and(inArray(workspaceInvoices.status, ["open", "overdue"]), lt(invoiceLocksAt(), new Date())),
           ),
         ),
       )
@@ -290,7 +333,7 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
         const overdueLock = row.status === "read_only" && row.lockSource === "overdue";
         return row.status === "past_due" || overdueLock ? ["record_payment"] : [];
       },
-      { actorUserId: null, action: "workspace.payment_recorded", metadata: { eventId: event.eventId } },
+      { actorUserId: null, ...recorded?.audit, action: "workspace.payment_recorded", metadata: { eventId: event.eventId, ...(recorded ? {} : { actor: BILLING }) } },
     );
     const restored = before.status === "read_only" && after.status === "active";
     await appendEvent(tx, {
@@ -326,7 +369,7 @@ export async function failPayment(repo: ScopedRepository, eventId: string, invoi
     await workspaceCommands.runSystemBillingCommands(
       tx,
       (row) => (row.status === "active" ? ["mark_past_due"] : []),
-      { actorUserId: null, action: "workspace.past_due", metadata: { eventId, invoiceId } },
+      { actorUserId: null, action: "workspace.past_due", metadata: { eventId, invoiceId, actor: BILLING } },
     );
     await appendEvent(tx, { type: "billing.payment_failed", aggregate: { id: invoiceId, seq: 0 }, actor: BILLING, payload: { invoiceId } });
     return true;

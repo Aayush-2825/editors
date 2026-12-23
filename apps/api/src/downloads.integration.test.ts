@@ -91,7 +91,10 @@ describe("an original handed to a guest", () => {
     const [gina] = await handle.db.select().from(guestIdentities).where(eq(guestIdentities.shareLinkId, link.id));
     const rows = (await rowsOf(w.versionId)).sort((a, b) => +a.createdAt - +b.createdAt);
     const metadata = { deliverableId: w.deliverableId, from: "share_link", shareLinkId: link.id };
-    expect(rows.map((row) => [row.actorUserId, row.metadata])).toEqual([[null, { ...metadata, guestIdentityId: null }], [null, { ...metadata, guestIdentityId: gina!.id }]]);
+    expect(rows.map((row) => [row.actorUserId, row.metadata])).toEqual([
+      [null, { ...metadata, guestIdentityId: null, actor: { kind: "guest", id: null } }],
+      [null, { ...metadata, guestIdentityId: gina!.id, actor: { kind: "guest", id: gina!.id } }],
+    ]);
     expect(JSON.stringify(rows)).not.toContain("gina@");
     expect(signed).toEqual([300, 300]);
   });

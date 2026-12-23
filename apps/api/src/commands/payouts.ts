@@ -94,6 +94,8 @@ export async function review(
         amountCents: existing.amountCents,
         externalReference: input.externalReference ?? null,
         command: result.command,
+        from: existing.status,
+        to: result.to,
         selfSettled,
       },
     });

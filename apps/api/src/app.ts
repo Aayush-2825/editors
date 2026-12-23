@@ -315,6 +315,7 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
+      sendEmail: deps.sendEmail,
     }),
   );
 

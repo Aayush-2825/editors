@@ -12,6 +12,7 @@ import {
   type EventPayload,
   type EventType,
 } from "@repo/events";
+import type { WorkspaceStatus } from "@repo/shared";
 import type { ReviewAuditSource } from "./audit.js";
 
 export interface AppendEventInput<T extends EventType> {
@@ -41,6 +42,17 @@ export async function appendEvent<T extends EventType>(tx: ScopedRepository, inp
     aggregateSeq: input.aggregate.seq,
     actor: input.actor,
     payload: parsed.data as Record<string, unknown>,
+  });
+}
+
+/** `workspace.status_changed`, once for a command that moves the workspace, however many steps it takes. */
+export async function appendStatusChanged(tx: ScopedRepository, from: WorkspaceStatus, now: { readonly status: WorkspaceStatus; readonly rowVersion: number }): Promise<void> {
+  if (from === now.status) return;
+  await appendEvent(tx, {
+    type: "workspace.status_changed",
+    aggregate: { id: tx.workspaceId, seq: now.rowVersion },
+    actor: { kind: "system", id: "billing" },
+    payload: { from, to: now.status },
   });
 }
 

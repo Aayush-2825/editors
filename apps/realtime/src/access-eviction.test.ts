@@ -18,6 +18,8 @@ const REDIS_URL = process.env.REDIS_URL ?? "redis://127.0.0.1:6379";
 const WS = "ws-eviction";
 const PROJECT_CHANNELS: Record<string, string[]> = { "project-1": ["chan-1"] };
 
+const statusSeen: string[] = [];
+
 interface Node {
   readonly io: Server;
   readonly http: HttpServer;
@@ -50,6 +52,7 @@ async function startNode(): Promise<Node> {
     io,
     subscriber: access,
     channelIdsForProjects: async (_workspaceId, projectIds) => projectIds.flatMap((id) => PROJECT_CHANNELS[id] ?? []),
+    onWorkspaceStatus: async (workspaceId) => void statusSeen.push(workspaceId),
     log: () => undefined,
   });
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
@@ -138,6 +141,15 @@ describe("access eviction across two realtime instances", () => {
       expect([a1.connected, a2.connected]).toEqual([true, true]);
     });
   }
+
+  it("a workspace's status is told to every node once, and to nobody's sockets", async () => {
+    const socket = await join(nodes[0]!, "member");
+    statusSeen.length = 0;
+    await publisher.publish(REALTIME_ACCESS_CHANNEL, JSON.stringify({ workspaceId: WS, change: "workspace_status" }));
+    await settle();
+    expect(statusSeen).toEqual([WS, WS]);
+    expect(socket.connected).toBe(true);
+  });
 
   it("ignores another workspace's user, and malformed messages", async () => {
     const [a1] = await Promise.all([join(nodes[0]!, "stays")]);

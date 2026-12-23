@@ -599,3 +599,159 @@ describe("revoking a link", () => {
     expect(live).toEqual([]);
   });
 });
+
+describe("a locked workspace", () => {
+  it("takes no decision from anyone and no comment from a guest, and does not tell them why in words of money", async () => {
+    const s = await verified();
+    const staffRequest = await open(await world(), "pm", { stage: "internal", reviewers: [{ userId: ids.owner }] });
+    await handle.db.update(workspaces).set({ status: "read_only", lockSource: "overdue" }).where(eq(workspaces.id, "a"));
+    try {
+      const refused = [await s.browser.comment(s.link.token, s.versionId), await decide(s.browser, s.link.token, s.requestId)];
+      for (const response of refused) {
+        expect(answer(response)).toEqual([403, "read_only"]);
+        expect(response.body).not.toMatch(/bill|invoice|pay|overdue|grace|money/i);
+      }
+      expect(await decisionsOf(s.requestId)).toEqual([]);
+      const { rowVersion: expectedRowVersion } = await requestRow(staffRequest);
+      const staff = [
+        await as("owner", "POST", `/review-requests/${staffRequest}/decisions`, { decision: "approve" }),
+        await as("pm", "POST", `/review-requests/${staffRequest}/cancel`, { expectedRowVersion }),
+        await as("pm", "PATCH", `/review-requests/${staffRequest}/reviewers`, { add: [{ userId: ids.pm }], expectedRowVersion }),
+      ];
+      expect(staff.map(answer)).toEqual(Array(3).fill([403, "read_only"]));
+      expect(await requestRow(staffRequest)).toMatchObject({ status: "open", rowVersion: expectedRowVersion });
+      expect(await decisionsOf(staffRequest)).toEqual([]);
+      // They may still come in and look.
+      const other = new Browser();
+      expect((await other.enter(s.link.token, { name: "Late", email: "late@client.test" })).statusCode).toBe(200);
+      expect((await other.view(s.link.token)).statusCode).toBe(200);
+      expect((await ask(other, s.link.token)).statusCode).toBe(202);
+      expect((await confirm(other, s.link.token, guestCodes.at(-1)!.code)).statusCode).toBe(200);
+    } finally {
+      await handle.db.update(workspaces).set({ status: "active", lockSource: null }).where(eq(workspaces.id, "a"));
+    }
+  });
+});
+
+describe("what the share page says its visitor may do", () => {
+  type Page = { canComment: boolean; canDecide: boolean; versions: object[] };
+  const rights = async (browser: Browser, token: string) => {
+    const page = await browser.view(token);
+    expect(page.statusCode, page.body).toBe(200);
+    const { canComment, canDecide } = page.json() as Page;
+    return { canComment, canDecide };
+  };
+  const LINKS: [string, Partial<typeof shareLinks.$inferInsert>, { canComment: boolean; canDecide: boolean }][] = [
+    ["both", { canComment: true, canApprove: true }, { canComment: true, canDecide: true }],
+    ["comments only", { canComment: true, canApprove: false }, { canComment: true, canDecide: false }],
+    ["decisions only", { canComment: false, canApprove: true }, { canComment: false, canDecide: true }],
+    ["view only", { canComment: false, canApprove: false }, { canComment: false, canDecide: false }],
+    ["a presentation, whatever its boxes say", { mode: "presentation", canComment: true, canApprove: true }, { canComment: false, canDecide: false }],
+  ];
+
+  it.each(LINKS)("%s: before and after they give a name", async (_name, over, expected) => {
+    const link = await linkTo(await requested(), over);
+    const browser = new Browser();
+    expect(await rights(browser, link.token)).toEqual(expected);
+    await browser.enter(link.token, GINA);
+    expect(await rights(browser, link.token)).toEqual(expected);
+  });
+
+  it("agrees with the comment route: true is accepted, false is refused", async () => {
+    for (const [name, over, { canComment }] of LINKS) {
+      const w = await requested();
+      const link = await linkTo(w, over);
+      const browser = new Browser();
+      await browser.enter(link.token, GINA);
+      expect((await browser.comment(link.token, w.versionId)).statusCode, name).toBe(canComment ? 201 : 403);
+    }
+  });
+
+  it("is no to both while there is no version for the client, or the workspace takes no changes", async () => {
+    const w = await requested();
+    const link = await linkTo(w);
+    const no = { canComment: false, canDecide: false };
+    await handle.db.update(versions).set({ isClientVisible: false }).where(eq(versions.id, w.versionId));
+    expect(await rights(new Browser(), link.token)).toEqual(no);
+    await handle.db.update(versions).set({ isClientVisible: true }).where(eq(versions.id, w.versionId));
+    await handle.db.update(workspaces).set({ status: "read_only" }).where(eq(workspaces.id, "a"));
+    try {
+      const page = await new Browser().view(link.token);
+      expect(page.json()).toMatchObject(no);
+      expect(page.body).not.toMatch(/billing|invoice|overdue|locked/i);
+    } finally {
+      await handle.db.update(workspaces).set({ status: "active" }).where(eq(workspaces.id, "a"));
+    }
+  });
+
+  it("says nothing of a link before its passcode is given", async () => {
+    const { token } = await linkTo(await requested(), { passcodeHash: "x", passcodeAlgo: "argon2id" });
+    const page = await new Browser().view(token);
+    expect(page.json()).toMatchObject({ requiresPasscode: true, versions: [], canComment: false, canDecide: false });
+  });
+
+  it("tells nobody who was asked: the same answer with a seat, without one, and with no request open", async () => {
+    const w = await requested();
+    const [link, idle] = [await linkTo(w), await linkTo(await world())];
+    const answers = [];
+    for (const [token, email] of [[link.token, GINA.email], [link.token, "stranger@client.test"], [idle.token, GINA.email]] as const) {
+      const browser = new Browser();
+      await browser.enter(token, { name: "Someone", email });
+      answers.push(await rights(browser, token));
+      if (email !== GINA.email) expect((await browser.view(token)).body).not.toContain(GINA.email);
+    }
+    expect(answers).toEqual(Array(3).fill({ canComment: true, canDecide: true }));
+  });
+
+  it("gives a view-only link two noes, and nothing of a seat, someone invited or another guest", async () => {
+    const w = await requested([{ guestEmail: GINA.email }, { guestEmail: "second@client.test" }]);
+    const { token } = await linkTo(w, { canComment: false, canApprove: false });
+    await new Browser().enter(token, { name: "Olga Other", email: "olga@client.test" });
+    const browser = new Browser();
+    for (const named of [false, true]) {
+      if (named) await browser.enter(token, { name: "Sam", email: "stranger@client.test" });
+      const page = await browser.view(token);
+      expect(page.json()).toMatchObject({ canComment: false, canDecide: false, workspaceStatus: "active" });
+      expect(page.body).not.toMatch(/seat|reviewer|invit|guestEmail|gina|second@|olga/i);
+    }
+  });
+
+  it("says whether the workspace takes changes, and never that a bill is late", async () => {
+    const { token } = await linkTo(await requested());
+    const locked = await linkTo(await requested(), { passcodeHash: "x", passcodeAlgo: "argon2id" });
+    const setStatus = (status: "active" | "past_due" | "read_only") => handle.db.update(workspaces).set({ status }).where(eq(workspaces.id, "a"));
+    try {
+      for (const [status, shown] of [["active", "active"], ["past_due", "active"], ["read_only", "read_only"]] as const) {
+        await setStatus(status);
+        for (const link of [token, locked.token]) {
+          const page = await new Browser().view(link);
+          expect([status, (page.json() as { workspaceStatus?: string }).workspaceStatus]).toEqual([status, shown]);
+          expect(page.body).not.toMatch(/past.?due|billing|invoice|overdue/i);
+        }
+      }
+    } finally {
+      await setStatus("active");
+    }
+  });
+
+  it("changes nothing else of a view-only link's answer", async () => {
+    const w = await requested();
+    const { token } = await linkTo(w, { canComment: false, canApprove: false });
+    const names = new Map<string, string>();
+    const steady = (body: string) =>
+      body
+        .replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, (id) => names.get(id) ?? names.set(id, `id-${names.size}`).get(id)!)
+        .replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "TIME");
+    const browser = new Browser();
+    const shown = async () => steady((await browser.view(token)).body.replace(',"canComment":false,"canDecide":false,"workspaceStatus":"active"}', "}"));
+    const unnamed = await shown();
+    await browser.enter(token, GINA);
+    // Recorded before the three fields were added.
+    expect([unnamed, await shown()]).toMatchInlineSnapshot(`
+      [
+        "{"workspaceName":"Aurora","scope":"video","mode":"review","requiresPasscode":false,"requiresGuestEntry":true,"guest":null,"deliverables":[{"id":"id-0","projectId":"project-a","name":"Hero","folderName":null,"status":"awaiting_review","deliveredAt":null,"versionCount":1,"currentVersion":{"id":"id-1","versionNumber":1,"reviewStatus":"awaiting_review"},"_perm":{"actions":["view"],"rowVersion":1}}],"versions":[{"id":"id-1","deliverableId":"id-0","versionNumber":1,"processingStatus":"ready","reviewStatus":"awaiting_review","durationFrames":null,"fpsNum":null,"fpsDen":null,"width":null,"height":null,"createdAt":"TIME","posterUrl":null,"openRequest":{"id":"id-2","versionId":"id-1","stage":"client","status":"open","message":null,"dueAt":null,"requestedBy":{"name":"pm","role":"project_manager"}},"_perm":{"actions":["view"],"rowVersion":1}}],"comments":[],"nextCursor":null}",
+        "{"workspaceName":"Aurora","scope":"video","mode":"review","requiresPasscode":false,"requiresGuestEntry":false,"guest":{"name":"Gina","email":"gina@client.test"},"verification":{"email":"gina@client.test","verified":false},"deliverables":[{"id":"id-0","projectId":"project-a","name":"Hero","folderName":null,"status":"awaiting_review","deliveredAt":null,"versionCount":1,"currentVersion":{"id":"id-1","versionNumber":1,"reviewStatus":"awaiting_review"},"_perm":{"actions":["view"],"rowVersion":1}}],"versions":[{"id":"id-1","deliverableId":"id-0","versionNumber":1,"processingStatus":"ready","reviewStatus":"awaiting_review","durationFrames":null,"fpsNum":null,"fpsDen":null,"width":null,"height":null,"createdAt":"TIME","posterUrl":null,"openRequest":{"id":"id-2","versionId":"id-1","stage":"client","status":"open","message":null,"dueAt":null,"requestedBy":{"name":"pm","role":"project_manager"}},"_perm":{"actions":["view"],"rowVersion":1}}],"comments":[],"nextCursor":null}",
+      ]
+    `);
+  });
+});

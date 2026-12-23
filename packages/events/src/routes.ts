@@ -86,7 +86,11 @@ export const ROUTES: Partial<Record<EventType, readonly Destination[]>> = {
   "billing.payment_confirmed": [inbox],
   "billing.payment_failed": [inbox],
   "billing.payment_due": [inbox],
+  "billing.grace_reminder": [inbox, email],
+  "billing.invoice_voided": [inbox],
+  "billing.grace_extended": [inbox],
   "workspace.grace_ended": [inbox],
+  "workspace.status_changed": [toQueue(REALTIME_ACCESS_QUEUE, "access")],
   "member.access_changed": [toQueue(REALTIME_ACCESS_QUEUE, "access")],
 };
 

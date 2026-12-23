@@ -60,12 +60,6 @@ export function createWorkloadRoutes(
   ) {
     const repo = repository.scoped({ workspaceId });
 
-    const [ws] = await repo
-      .select({ planConfig: workspaces.planConfig })
-      .from(workspaces)
-      .where(eq(workspaces.id, workspaceId))
-      .limit(1);
-
     const allMembers = await repo
       .select({
         id: workspaceMembers.id,
@@ -289,14 +283,15 @@ export function createWorkloadRoutes(
         updatedAt: t.updatedAt.toISOString(),
       }));
 
-    const storage =
-      seesStorage && ws
-        ? {
-            usedBytes: (await repo.storageUsage()).billedBytes,
-            quotaBytes: ws.planConfig.storageQuotaBytes,
-            burstBytes: storageHardStopBytes(ws.planConfig),
-          }
-        : undefined;
+    // Who is not shown storage has neither the plan nor the total read for them.
+    const [ws] = seesStorage
+      ? await repo.select({ planConfig: workspaces.planConfig }).from(workspaces).where(eq(workspaces.id, workspaceId)).limit(1)
+      : [];
+    const storage = ws && {
+      usedBytes: (await repo.storageUsage()).billedBytes,
+      quotaBytes: ws.planConfig.storageQuotaBytes,
+      burstBytes: storageHardStopBytes(ws.planConfig),
+    };
 
     return {
       summary,

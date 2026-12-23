@@ -113,7 +113,7 @@ A PR **splits** when it passes roughly **25 commits or 8,000 added non-test line
 | **C0** carry-over | B6a, B7d, SV1b | `feat/b6a-guest-sessions`, `phase-4.5/B7d-one-storage-number`, `phase-4.5/SV1b-script-single-writer` | nothing | | an honest storage number; scripts that do not lose edits |
 | **P1** Clients, folders, production workspace | P1-A, P1-B | `phase-1/hierarchy-raw-server`, `phase-1/production-workspace-web` | B7d merged before P1-A; SV1b merged before P1-B | | Demo 1 |
 | **P2** Review, send to client, Inbox | P2-A, P2-B | `phase-2/review-sharing-server`, `phase-2/review-inbox-web` | P2-A: B6a, P1-A; P2-B: P2-A, P1-B | | Demo 2 |
-| **P3** Running the agency | P3-A1, P3-A2, P3-B (+ docs) | `phase-3/billing-console-server`, `phase-3/operations-server`, `phase-3/operations-web` | P2 | **Gate 1** | Demo 3 |
+| **P3** Running the agency | P3-A1, P3-A2, P3-B (+ docs) | `phase-3/billing-console-server`, `phase-3/operations-server`, `phase-3/operations-web` | P3-A1: P2-A; P3-B: P2-B, P3-A2 | **Gate 1** | Demo 3 |
 | **P4** Scripts and mentions | P4-A, P4-B | `phase-4/scripts-engine-server`, `phase-4/scripts-mentions-web` | P3 | | Demo 4 |
 | **P5** Storyboards and canvas | P5-A, P5-B | `phase-5/storyboards-canvas-server`, `phase-5/storyboards-canvas-web` | P4 | | Demo 5 |
 | **P6** Chat, DMs, Client Chat | P6-A, P6-B | `phase-6/chat-server`, `phase-6/chat-web` | P5 | **Gate 2** | Demo 6 |
@@ -124,7 +124,8 @@ Every PR targets `main` and starts from the `main` that holds the PRs it needs.
 ```
 B7d ─→ P1-A ─┬────────────┐
 SV1b ────────┴→ P1-B ─────│──────┐
-B6a ──────────────────────┴→ P2-A ┴→ P2-B → P3-A1 → P3-A2 → P3-B → P4-A → P4-B → P5-A → P5-B → P6-A → P6-B → P7-A → P7-B
+B6a ──────────────────────┴→ P2-A ┴→ P2-B ─────────────────→ P3-B → P4-A → P4-B → P5-A → P5-B → P6-A → P6-B → P7-A → P7-B
+                              └→ P3-A1 → P3-A2 ────┘
                                                               Gate 1                             Gate 2          Gate 3
                                              docs in P3: the two Phase 7 plans ───────────────────────────────────→ P7-A
 ```
@@ -165,7 +166,7 @@ B6a ──────────────────────┴→ P2-
 7. **Outside the order:** `channels`, `messages`, `import_*`, view preferences, dashboard and branding settings. No transaction holds one of these together with a row of the line.
 8. `comments` is last: a command takes a comment row after everything else, or only that row. A hard delete of a comment, if one is ever added, locks the `canvas_items` that reference it **before** the comment.
 
-**Debt in today's code.** `runSystemBillingCommands` in `apps/api/src/commands/workspaces.ts` (line 119, through `loadWorkspace` at line 62) locks `workspaces` `FOR UPDATE`, against rule 2. **P3-A1, W1,** changes it to `FOR NO KEY UPDATE`.
+**No debt left in rule 2.** `runSystemBillingCommands` locked `workspaces` `FOR UPDATE` until P3-A1 (W1), which made it `FOR NO KEY UPDATE`.
 
 **New positions and why**
 
@@ -390,7 +391,7 @@ Review page (B3b): one scrolling right panel with Comments first, then Details a
 
 Detail: HUB-PLAN (K1, K2, HUB2b, HUB3), B7-PLAN, DASHBOARDS-PLAN D1 to D3, ROADMAP B8, B8a, B9.
 
-#### P3-A1 `phase-3/billing-console-server`, slot 0025, base `main` with P2
+#### P3-A1 `phase-3/billing-console-server`, slot 0025, base `main` with P2-A
 
 **Database:** `workspace_invoices` six columns and their checks (B7-PLAN §2).
 
@@ -645,7 +646,7 @@ Row-level security on every tenant table as a second wall; load test (100 editor
 
 ## 10. Locked decisions (22 Dec 2026)
 
-Rows 1 to 8 were answered **yes to the recommended default**; row 9 was decided when P2-A started. They are not open; build agents do not stop on them. The last column records what was not chosen.
+Rows 1 to 8 were answered **yes to the recommended default**; row 9 was decided when P2-A started, row 10 when P3-A1 started. They are not open; build agents do not stop on them. The last column records what was not chosen.
 
 | # | Question | Decided | Not chosen |
 |---|---|---|---|
@@ -658,3 +659,4 @@ Rows 1 to 8 were answered **yes to the recommended default**; row 9 was decided 
 | 7 | One script in the `Normal` tab, or several? | **One shown by default, with a picker when the project has more** | exactly one: old extra scripts need a home |
 | 8 | When does a client see the canvas? | **Only when a manager publishes it, and only items the client may already open; by portal or share link** | never outside in the first release: saves the publication half of P5 |
 | 9 | Must P2-A wait for the production workspace on the web (P1-B)? | **No. Its base is `main` with C0 and P1-A.** It is server only and needs P1-A's tables, tree and raw assignments, none of P1-B's screens. P2-B still needs both | base `main` with all of P1: the server work waits for screens it does not use |
+| 10 | Must P3-A1 wait for the review and Inbox screens (P2-B)? | **No. Its base is `main` with P2-A.** It is server only: billing, platform console, read-only enforcement and the audit list use none of P2-B's screens. P3-B still needs P2-B | base `main` with all of P2: the server work waits for screens it does not use |

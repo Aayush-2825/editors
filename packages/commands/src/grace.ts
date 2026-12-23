@@ -12,19 +12,25 @@ import {
   auditLogs,
   eq,
   generateId,
+  gte,
   inArray,
+  invoiceLocksAt,
   isNotNull,
   isNull,
   lt,
+  lte,
+  outboxEvents,
   workspaceInvoices,
   workspaces,
   type ScopedRepository,
 } from "@repo/db";
 import { SYSTEM_ACTOR, overdueLockPath, workspaceBillingMachine } from "@repo/domain";
-import { GRACE_PERIOD_DAYS } from "@repo/shared";
-import { appendEvent } from "./events.js";
+import { GRACE_LAST_DAYS, GRACE_PERIOD_DAYS, GRACE_REMINDERS, type GraceReminder } from "@repo/shared";
+import { appendEvent, appendStatusChanged } from "./events.js";
 
 const DAY_MS = 86_400_000;
+/** Who the events and audit rows of the check name when no admin ran it. */
+const GRACE_CHECK = { kind: "system", id: "grace-check" } as const;
 
 /** An unpaid storage purchase older than this is abandoned and voided. */
 export const STALE_STORAGE_INVOICE_DAYS = 7;
@@ -47,14 +53,13 @@ const NOTHING_DUE: GraceCheckResult = { overdueCount: 0, invoiceIds: [], transit
 
 /**
  * Plan invoices (storage is optional and never dunned) in `open` or `overdue`
- * whose grace period has passed. Until `grace_until` exists (B7b) that is
- * `due_at + 7 days`, also for a failed payment (Q2).
+ * whose grace period has passed: seven days, or the date an admin gave it.
  */
 const dueInvoices = (now: Date) =>
   and(
     isNull(workspaceInvoices.storageGb),
     inArray(workspaceInvoices.status, ["open", "overdue"]),
-    lt(workspaceInvoices.dueAt, new Date(now.getTime() - GRACE_PERIOD_DAYS * DAY_MS)),
+    lt(invoiceLocksAt(), now),
   );
 
 /**
@@ -129,16 +134,80 @@ export async function runGraceCheck(
           overdueCount: due.length,
           invoiceIds,
           graceDays: GRACE_PERIOD_DAYS,
+          ...(source.actorUserId ? {} : { actor: GRACE_CHECK }),
         },
       });
     }
+    await appendStatusChanged(tx, workspace.status, row);
     await appendEvent(tx, {
       type: "workspace.grace_ended",
       aggregate: { id: row.id, seq: row.eventSeq },
-      actor: { kind: "system", id: "grace-check" },
+      actor: GRACE_CHECK,
       payload: { invoiceIds },
     });
     return { overdueCount: due.length, invoiceIds, transitionedToReadOnly: true };
+  });
+}
+
+export interface SentGraceReminder {
+  readonly invoiceId: string;
+  readonly kind: GraceReminder;
+}
+
+/** What each unpaid plan invoice that is past due, but not past its grace, still has to be told of. */
+async function graceRemindersDue(repo: ScopedRepository, now: Date): Promise<SentGraceReminder[]> {
+  const invoices = await repo
+    .select({ id: workspaceInvoices.id, locksAt: invoiceLocksAt() })
+    .from(workspaceInvoices)
+    .where(
+      and(
+        isNull(workspaceInvoices.storageGb),
+        inArray(workspaceInvoices.status, ["open", "overdue"]),
+        lte(workspaceInvoices.dueAt, now),
+        gte(invoiceLocksAt(), now),
+      ),
+    )
+    .orderBy(workspaceInvoices.id);
+  if (invoices.length === 0) return [];
+  const sent = await repo
+    .select({ invoiceId: outboxEvents.aggregateId, order: outboxEvents.aggregateSeq })
+    .from(outboxEvents)
+    .where(and(eq(outboxEvents.type, "billing.grace_reminder"), inArray(outboxEvents.aggregateId, invoices.map((invoice) => invoice.id))));
+  return invoices
+    .map(({ id, locksAt }): SentGraceReminder => {
+      const last = new Date(locksAt).getTime() - now.getTime() <= GRACE_LAST_DAYS * DAY_MS;
+      return { invoiceId: id, kind: last ? "three_days_left" : "overdue" };
+    })
+    .filter(({ invoiceId, kind }) => !sent.some((event) => event.invoiceId === invoiceId && event.order === GRACE_REMINDERS.indexOf(kind)));
+}
+
+/**
+ * Tells the owners, by Inbox and email, of an overdue plan invoice while there is
+ * still time: once when it becomes overdue and once when three days are left, by
+ * whatever date it has then. Each is told once for an invoice, however often this
+ * runs: checks of one workspace take turns, and the event is what remembers.
+ */
+export async function remindOfGrace(repo: ScopedRepository, now: Date = new Date()): Promise<SentGraceReminder[]> {
+  if ((await graceRemindersDue(repo, now)).length === 0) return [];
+  return repo.transaction(async (tx) => {
+    const [workspace] = await tx
+      .select({ status: workspaces.status })
+      .from(workspaces)
+      .where(eq(workspaces.id, tx.workspaceId))
+      .limit(1)
+      .for("no key update");
+    if (!workspace || workspace.status === "read_only" || workspace.status === "suspended") return [];
+    const due = await graceRemindersDue(tx, now);
+    for (const payload of due) {
+      await appendEvent(tx, {
+        type: "billing.grace_reminder",
+        // Invoices have no `event_seq`; the kind tells their reminders apart.
+        aggregate: { id: payload.invoiceId, seq: GRACE_REMINDERS.indexOf(payload.kind) },
+        actor: GRACE_CHECK,
+        payload,
+      });
+    }
+    return due;
   });
 }
 
@@ -175,7 +244,7 @@ export async function voidStaleStorageInvoices(
 
     await tx
       .update(workspaceInvoices)
-      .set({ status: "void" })
+      .set({ status: "void", voidedAt: now })
       .where(inArray(workspaceInvoices.id, stale.map((invoice) => invoice.id)));
     for (const invoice of stale) {
       await tx.insert(auditLogs).values({
@@ -184,7 +253,7 @@ export async function voidStaleStorageInvoices(
         action: "billing.invoice_voided_stale",
         targetType: "invoice",
         targetId: invoice.id,
-        metadata: { storageGb: invoice.storageGb, createdAt: invoice.createdAt.toISOString(), afterDays: STALE_STORAGE_INVOICE_DAYS },
+        metadata: { storageGb: invoice.storageGb, createdAt: invoice.createdAt.toISOString(), afterDays: STALE_STORAGE_INVOICE_DAYS, previousStatus: "open", nextStatus: "void", actor: GRACE_CHECK },
       });
     }
     return stale.map((invoice) => invoice.id);

@@ -324,9 +324,9 @@ A project with an approved or delivered deliverable is not deleted (`409`); it i
 
 ### 5.7 Read-only workspace (billing lock)
 
-Blocked: uploads (presign refused), creating/editing projects, tasks, comments, decisions, share links, payouts.
+Blocked: starting an upload (one that had started may finish or be cancelled, B7 Q5), creating/editing projects, tasks, comments, decisions, share links, payouts.
 Reading stays allowed, including studio, team, payout and billing pages (A5.3b).
-**Allowed (allowlist):** sign-in/out, session revoke, 2FA/security settings, revoke share links, revoke members, mark notifications read/archive, billing page + the owner paying the plan or buying storage (`billing_pay`, `billing_purchase_storage`) + provider portal + webhooks, data export, viewing and playback, existing share-link viewing.
+**Allowed (allowlist):** sign-in/out, session revoke, 2FA/security settings, revoke share links, revoke members, mark notifications read/archive, billing page + the owner paying the plan or buying storage (`billing_pay`, `billing_purchase_storage`) + provider portal + webhooks, data export, viewing and playback, existing share-link viewing (with entering a name, a passcode or an emailed code), one's own read marks in chat and guides. Every route that changes something is classified in `route-inventory.integration.test.ts`; one that is not fails it.
 
 ### 5.8 Revocation semantics
 
@@ -337,7 +337,8 @@ Reading stays allowed, including studio, team, payout and billing pages (A5.3b).
 | Role changed | `permission_epoch++`; cached decisions invalidated; the user's pending reviewer assignments on open requests become `ineligible` if the new role cannot decide (e.g. PM → editor); ALL-rule requests recompute over eligible reviewers and, if none remain, the PM is notified (request stays open) |
 | Share link revoked | New guest sessions and new playback/download authorizations denied immediately; already-issued signed URLs stay valid until their expiry (≤ 15 min playlist/segment TTL, ≤ 5 min download TTL) |
 | Version made internal | Removed from portal/link listings; next playlist authorization denied |
-| Workspace suspended | No new playback or upload authorization |
+| Workspace suspended | No new playback or upload authorization; its sockets are disconnected |
+| Workspace locked or unlocked | `workspace.status_changed`, written in the command's transaction, reaches every realtime node through the realtime-access consumer within seconds; a node that missed it reads the status of the workspaces open on it once a minute. A `/yjs` connection whose right to write no longer matches is closed with 4423; the editor connects again by itself, read-only or writable |
 
 Requests carry the actor's `epoch`; if it differs from the current one, the server reloads the context (no stale grants).
 
@@ -397,6 +398,10 @@ Rule: hide actions not in `actions`; show disabled-with-tooltip only for reasons
 | Share link revoke | link status · guest sessions revoked · audit · outbox |
 | Request project access (B2c) | request row · audit · outbox `project.access_requested` (Inbox: the project's PMs, else owners) |
 | Decide project access (B2c) | request status · assignment (approve) · audit · outbox `project.access_decided` (Inbox: the editor) |
+
+**An audit row always says who.** `actor_user_id` holds the user, client users included. When no user acted it is null and `metadata.actor` is `{ kind: "system" | "guest", id }`: the cause of a system move, or the guest. A console command that writes an action the workspace has too marks it `metadata.actor = { kind: "platform" }`. A move of a request, version, task, project, script, payout, invoice or workspace records the status before and after.
+
+**What a workspace reads of it** (`GET /workspace/audit-logs`, `GET /workspace/activity`; owners and PMs) is a view, not the row (`apps/api/src/lib/audit-view.ts`): actor, target with its video and project, change, and the metadata keys named there. Anything not named is not shown, so a new action shows its name, actor and target until its keys are added. Billing and workspace entries, amounts and storage are the owner's only. Nobody in the workspace gets a reason, a payment reference, an IP address, a user agent or the name of a platform admin.
 
 **Audit and ledger are never asynchronous.** Product wording: *"Workflow changes are committed transactionally, with reliable asynchronous propagation to notifications, email, activity and dashboards."*
 
@@ -458,8 +463,6 @@ Relay (in `apps/worker`): `SELECT … FROM outbox_events WHERE status='pending' 
   6. `users` rows go with `workspace_members`. `workspace_invoices` are locked only while the `workspaces` row is held.
   7. **Outside the order:** `channels`, `messages`, `import_*`, view preferences, dashboard and branding settings. No transaction holds one of these together with a row of the line.
   8. `comments` is last: a command takes a comment row after everything else, or only that row. A hard delete of a comment, if one is ever added, locks the `canvas_items` that reference it **before** the comment.
-
-  Known debt: `runSystemBillingCommands` still locks `workspaces` `FOR UPDATE`, against rule 2, until P3-A1.
 - **Consequences of the lock order (A6).** What is judged again under the locks: `deletedAt`, the project of the deliverable, the current version, the client of the project. `reviews.request` and `reviews.amend` lock the seat users' member and grant rows, their `users` rows and the project (FOR SHARE) before the deliverable chain; commands that move access (role, removal, grant, assignment, client change, account deletion) hold the member, grant, user or project row (FOR UPDATE or by writing it) and reconcile seats after, so a seat is either refused or found and reconciled, never missed; `PATCH /projects/:id` locks the project FOR UPDATE and compares `client_id` inside the transaction; `DELETE /projects/:id` locks the project, then its deliverables, then its tasks; `DELETE /tasks/:id` locks the task's deliverables before the task; `deleteVersion` locks deliverable → open requests → versions → task and decides from those rows. Account deletion anonymises first and reconciles seats after; a deleted account cannot be given a seat. **Any route that deletes grants or assignments locks the affected `workspace_members` rows FOR UPDATE, ascending id, before it deletes anything** (`PUT /members/:id/client-access`, `PUT /projects/:id/client-access`, `PUT /projects/:id/member-assignments`, `PATCH /members/:id/role`, `DELETE /members/:id`); `DELETE /projects/:id` first locks the members holding a grant or assignment on that project, then the project. The last-owner rule is checked inside the transaction: `PATCH /members/:id/role` and `DELETE /members/:id` lock the target and every owner row (ascending id) and re-count there.
 - **Project access requests (B2c).** Assignment rows are only written while the member row is held, so assigning, removing, demoting and approving serialise on it. Asking takes the requester's member row (`FOR NO KEY UPDATE`, which serialises the cap of ten pending). Approving takes member (`FOR UPDATE`) → project (`FOR SHARE`) → request, re-checks that the person is still an editor there, then assigns through the same command as `PUT /projects/:id/member-assignments`; declining takes the request only.
 - **Invitations (A9.1).** Member removal already holds the member row when it cancels the address's pending invitation (member → invitation). Accept holds no member row (see below), so it takes the invitation first without breaking the order. The caller's `users` row (accept, `FOR SHARE`) is taken after the invitation lock; nothing holds a `users` row and then waits for an invitation.
@@ -795,7 +798,7 @@ Universal: entry class rules (§5.1) · scoped repository · `authorize` · doma
 ### F11 Manual billing console (platform admin)
 - Table of workspaces: plan, setup fee status, latest usage snapshot (GB), included, status, amount due (manual), actions: record payment, record setup fee paid/waived, set status `past_due`/`read_only`/`active`, extend grace. All audited. Read-only enforcement (§5.7) works end-to-end from manual status changes. Automated metering/webhooks are Phase 7. The plan price the owner pays is `planConfig.priceCents` and `currency`, set from the platform workspace settings; while it is unset, payment answers `409 PLAN_PRICE_NOT_SET`.
 - **Storage purchases:** `gigabytes` (1–1000) × `planConfig.storagePricePerGbCents` (`409 STORAGE_PRICE_NOT_SET` while unset). The invoice records `storage_gb`; at most 3 may be unpaid (`409 STORAGE_INVOICE_LIMIT`). Storage is optional, so its invoices are outside the grace check and `invoice.payment_failed`.
-- **Payment confirmation:** `invoice.paid` must carry the invoice's amount and currency, else nothing changes and the mismatch is audited. The invoice is marked paid once, its storage added once, in one transaction. It restores a workspace only when no other plan invoice is overdue, and never lifts an admin lock (`workspaces.lock_source` = `overdue` or `admin`).
+- **Payment confirmation:** `invoice.paid` must carry the invoice's amount and currency, else nothing changes and the mismatch is audited. The invoice is marked paid once, its storage added once, in one transaction. It restores a workspace only when no other plan invoice is overdue (one a platform admin gave more time counts from that date on), and never lifts an admin lock (`workspaces.lock_source` = `overdue` or `admin`).
 
 ### F12 Payout accrual & settlement
 - Earning only via F5 final approval (D6). Editor "Owed now" lists contributing deliverables. Settlement per D13.

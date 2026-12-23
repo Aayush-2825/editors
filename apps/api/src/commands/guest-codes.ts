@@ -153,7 +153,7 @@ export async function confirmGuestCode(
       action: "guest.verified",
       targetType: "guest",
       targetId: session.guestIdentityId,
-      metadata: { shareLinkId: session.shareLinkId },
+      metadata: { shareLinkId: session.shareLinkId, actor: { kind: "guest", id: session.guestIdentityId } },
     });
     return "verified";
   });

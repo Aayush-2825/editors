@@ -225,8 +225,16 @@ const notAsked = (recorded: string): string => {
 
 type Members = { members: { email?: string }[] };
 /** The changes of an answer `main` already gives: the above, and an address goes to whoever may see the team (MASTER §2, FH §15). */
+/** The audit lists left rows of one moment in any order; their cursor needs one (the id's). */
+const auditOrder = (answer: string): string => {
+  const [[key, rows]] = Object.entries(JSON.parse(answer.slice(4)) as Record<string, { id: string; createdAt: string }[]>) as [[string, { id: string; createdAt: string }[]]];
+  const byText = (a: string, b: string) => (a < b ? 1 : a > b ? -1 : 0);
+  expect(rows.map((row) => row.createdAt)).toEqual(rows.map((row) => row.createdAt).sort(byText));
+  return `200 ${JSON.stringify({ [key]: [...rows].sort((a, b) => byText(a.createdAt, b.createdAt) || byText(a.id, b.id)) })}`;
+};
 const ALLOWED = (who: Who, url: string, recorded: string): string => {
   if (url.startsWith(`${P}/videos`) && recorded.startsWith("200 ")) return notAsked(recorded);
+  if (AUDIT_LISTS.includes(url) && recorded.startsWith("200 ")) return auditOrder(recorded.replace(/"metadata":\{"n":\d+\}/g, '"metadata":{}'));
   if (!url.startsWith(`${P}/members`) || who === "owner" || who === "pm" || !recorded.startsWith("200 ")) return recorded;
   const body = JSON.parse(recorded.slice(4)) as Members;
   expect(body.members.every((row) => typeof row.email === "string")).toBe(true);
@@ -235,7 +243,36 @@ const ALLOWED = (who: Who, url: string, recorded: string): string => {
 
 /** The registry's fields, which B6-PLAN §5.4 adds to the links' own; all of those stay as they were. */
 const REGISTRY = ["label", "target", "status", "createdBy", "lastOpenedAt", "guestCount", "undeliveredCount"];
+/** Always the last three of the share page (P3-A1): what the link offers its visitor, and whether the workspace takes changes. */
+const VISITOR = /,"canComment":(true|false),"canDecide":false,"workspaceStatus":"active"\}$/;
+/** On each invoice (B7-PLAN §2, P3-A1); none of the recorded ones is paid or extended. */
+const INVOICE = /("dueAt":"[^"]*"),"graceUntil":null(,"paidAt":null),"paymentMethod":null/g;
+/**
+ * On each audit entry (B8, P3-A1): who, what and the change, and a cursor on the list. What an
+ * entry's metadata may show is named in `audit-view.ts`; the recorded rows hold only a number of
+ * the seed's own, which is not.
+ */
+const AUDIT_LISTS = ["/activity", "/audit-logs"];
+const withoutAuditView = (answer: string): string => {
+  const { nextCursor, ...body } = JSON.parse(answer.slice(4)) as Record<string, unknown>;
+  const [[key, rows]] = Object.entries(body) as [[string, Record<string, unknown>[]]];
+  if (key === "activity") expect(nextCursor).toBeUndefined();
+  else expect(nextCursor === null || typeof nextCursor === "string").toBe(true);
+  const entries = rows.map(({ actor, target, change, ...entry }) => {
+    expect(actor).toMatchObject({ kind: "member", id: entry.actorUserId, name: expect.any(String) });
+    expect(target).toMatchObject({ type: entry.targetType, id: entry.targetId });
+    expect(change).toBeNull();
+    return entry;
+  });
+  return `200 ${JSON.stringify({ [key]: entries })}`;
+};
 const withoutAdditions = (url: string, answer: string): string => {
+  if (AUDIT_LISTS.includes(url) && answer.startsWith("200 ")) return withoutAuditView(answer);
+  if (url.startsWith("/share/") && answer.startsWith("200 ")) {
+    expect(answer).toMatch(VISITOR);
+    return answer.replace(VISITOR, "}");
+  }
+  if (url.startsWith("/billing/invoices") && answer.startsWith("200 ")) return answer.replace(INVOICE, "$1$2");
   if (!url.startsWith("/share-links") || !answer.startsWith("200 ")) return answer;
   const body = JSON.parse(answer.slice(4)) as { shareLinks: object[] };
   const shareLinks = body.shareLinks.map((row) => {
@@ -301,7 +338,7 @@ async function sameButArchived(who: Who, url: string, cursor: string, next: stri
   };
   const recorded = await pagesOf((page) => golden.reads[`${who} ${page}`]!);
   if (!JSON.stringify(recorded).includes(ARCHIVED) && !JSON.stringify(recorded).includes('"archived":1')) return 0;
-  const now = await pagesOf(async (page) => call(who, "GET", page).then((response) => `${response.statusCode} ${response.body}`));
+  const now = await pagesOf(async (page) => call(who, "GET", page).then((response) => withoutAdditions(page, `${response.statusCode} ${response.body}`)));
   expect(JSON.stringify(now), `${who} ${url}`).not.toContain(ARCHIVED);
   expect(JSON.stringify(whole(now)), `${who} ${url}`).toBe(JSON.stringify(onTheTable(whole(recorded))));
   return now.length;

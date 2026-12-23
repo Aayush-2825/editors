@@ -22,6 +22,8 @@ export const DEFAULT_YJS_LIMITS: YjsLimits = {
 /** Close codes the editor can show a reason for (the 4000 range is ours). */
 export const CLOSE_FORBIDDEN = 4403;
 export const CLOSE_DOCUMENT_TOO_LARGE = 4413;
+/** The workspace was locked or unlocked. The editor connects again and is told what it may do now. */
+export const CLOSE_WORKSPACE_STATUS = 4423;
 
 /** Lowercase only: connections and documents are keyed by the raw name, so one script has one name. */
 const SCRIPT_DOCUMENT = /^script:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;

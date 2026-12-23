@@ -16,6 +16,7 @@ import {
   projectFiles,
   uploadReservations,
   uploadSessions,
+  users,
   versions,
   workspaces,
   writtenByTransaction,
@@ -25,6 +26,7 @@ import { createFakeStorage } from "@repo/storage/testing";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { app, cookie, handle, startHarnessWith, stopHarness, UPLOAD_B } from "../test/fixtures.js";
+import { inOrder } from "../test/in-order.js";
 
 const fake = createFakeStorage();
 const H = () => ({ cookie, "x-workspace-slug": "studio-a" });
@@ -335,6 +337,64 @@ describe("complete", () => {
       { workspaceId: "a", aggregateType: "project_file", actor: { kind: "system" }, payload: { workspaceId: "a", projectFileId } },
     ]);
     expect(Object.keys(events[0]!.payload).sort()).toEqual(["projectFileId", "workspaceId"]);
+  });
+});
+
+describe("a workspace that is locked meanwhile (B7 Q5)", () => {
+  const setLocked = () => handle.db.update(workspaces).set({ status: "read_only", lockSource: "overdue" }).where(eq(workspaces.id, "a"));
+
+  it("lets an upload that had started finish, in one piece or in parts, and starts no other", async () => {
+    const [whole, parts] = [await start(), await start({ newDeliverableName: "Parts" })];
+    await setLocked();
+    expect((await call("POST", `/${whole.id}/sign`, { method: "POST", key: whole.objectKey, contentType: whole.contentType })).statusCode).toBe(200);
+    finalize(whole);
+    const done = await call("POST", `/${whole.id}/complete`, {});
+    expect(done.statusCode, done.body).toBe(200);
+
+    const uploadId = fake.startMultipart(parts.objectKey);
+    expect((await call("POST", `/${parts.id}/started`, { uploadId })).statusCode).toBe(200);
+    expect((await call("POST", `/${parts.id}/sign`, { method: "PUT", key: parts.objectKey, uploadId, partNumber: 1 })).statusCode).toBe(200);
+    finalize(parts);
+    expect((await call("POST", `/${parts.id}/complete`, {})).statusCode).toBe(200);
+
+    const refused = await initiate();
+    expect([refused.statusCode, refused.json().reason]).toEqual([403, "read_only"]);
+  });
+
+  it("does not open what the lock is not about: a delivered video takes no more parts", async () => {
+    const s = await start({ intent: "new_version", targetDeliverableId: "asset-a", newDeliverableName: undefined });
+    await handle.db.update(deliverables).set({ deliveredAt: new Date() }).where(eq(deliverables.id, "asset-a"));
+    await setLocked();
+    const refused = await call("POST", `/${s.id}/sign`, { method: "POST", key: s.objectKey, contentType: s.contentType });
+    await handle.db.update(deliverables).set({ deliveredAt: null }).where(eq(deliverables.id, "asset-a"));
+    expect(refused.statusCode).toBe(409);
+  });
+
+  it.each([true, false])("a lock and a new upload at once, the lock first: %s", async (lockFirst) => {
+    await handle.db.update(users).set({ isPlatformAdmin: true }).where(eq(users.email, "maya@starship.test"));
+    const [workspace] = await handle.db.select().from(workspaces).where(eq(workspaces.id, "a"));
+    const lock = () =>
+      app.inject({
+        method: "PATCH",
+        url: "/api/v1/platform/workspaces/a/status",
+        headers: { cookie },
+        payload: { status: "read_only", reason: "Chargeback", expectedRowVersion: workspace!.rowVersion },
+      });
+    const open = async () => (await handle.db.select().from(uploadSessions).where(eq(uploadSessions.status, "open"))).length;
+    const before = await open();
+    const WORKSPACE_A = { table: "workspaces", id: "a", lock: "FOR NO KEY UPDATE" } as const;
+    if (lockFirst) {
+      const [locked, upload] = await inOrder(WORKSPACE_A, lock, () => initiate());
+      expect(locked.statusCode, locked.body).toBe(200);
+      expect([upload.statusCode, upload.json().reason]).toEqual([403, "read_only"]);
+      expect(await open()).toBe(before);
+    } else {
+      const [upload, locked] = await inOrder(WORKSPACE_A, () => initiate(), lock);
+      expect([upload.statusCode, locked.statusCode]).toEqual([201, 200]);
+      const s = upload.json() as Started;
+      finalize(s);
+      expect((await call("POST", `/${s.id}/complete`, {})).statusCode).toBe(200);
+    }
   });
 });
 

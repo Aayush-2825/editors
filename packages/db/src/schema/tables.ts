@@ -8,7 +8,9 @@ import {
   EMAIL_RECIPIENT_KINDS,
   GUEST_CODE_TEMPLATE,
   IDEMPOTENCY_KEY_STATUSES,
+  INVOICE_PAYMENT_METHODS,
   OUTBOX_EVENT_STATUSES,
+  PAYMENT_REFERENCE_LENGTH,
   PAYOUT_RATE_MODES,
   PAYOUT_REQUEST_STATUSES,
   PROCESSING_STATUSES,
@@ -27,6 +29,7 @@ import {
   UPLOAD_SESSION_INTENTS,
   UPLOAD_SESSION_STATUSES,
   UUID_TEXT_PATTERN,
+  VOID_REASON_LENGTH,
   WORKSPACE_LOCK_SOURCES,
   WORKSPACE_STATUSES,
   type ApprovalRuleValue,
@@ -74,6 +77,7 @@ import {
   type CommentAudience,
   type ChannelKind,
   type GuideCategory,
+  type InvoicePaymentMethod,
   type InvoiceStatus,
   type MessageAttachment,
   type NotificationType,
@@ -1890,11 +1894,25 @@ export const workspaceInvoices = pgTable(
     paidAt: timestamp("paid_at", { withTimezone: true }),
     /** Set on a storage purchase: the GB granted when it is paid. Never dunned. */
     storageGb: integer("storage_gb"),
+    /** Set by a platform admin: the workspace is not locked for this invoice before then. */
+    graceUntil: timestamp("grace_until", { withTimezone: true }),
+    /** Kept when a voided invoice is paid after all (`paidAfterVoid`). */
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    /** Platform data, as the payment's reference and recorder are: never shown to the workspace. */
+    voidReason: text("void_reason"),
+    paymentMethod: text("payment_method").$type<InvoicePaymentMethod>(),
+    paymentReference: text("payment_reference"),
+    recordedById: text("recorded_by_id").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index("workspace_invoices_ws_status_idx").on(table.workspaceId, table.status),
     check("workspace_invoices_storage_gb_check", sql`${table.storageGb} BETWEEN 1 AND 1000`),
+    check("workspace_invoices_grace_check", sql`${table.graceUntil} IS NULL OR ${table.graceUntil} > ${table.dueAt}`),
+    check("workspace_invoices_voided_check", sql`${table.status} <> 'void' OR ${table.voidedAt} IS NOT NULL`),
+    check("workspace_invoices_void_reason_check", sql`char_length(${table.voidReason}) <= ${sql.raw(String(VOID_REASON_LENGTH))}`),
+    check("workspace_invoices_payment_method_check", sql`${table.paymentMethod} IN (${oneOf(INVOICE_PAYMENT_METHODS)})`),
+    check("workspace_invoices_payment_reference_check", sql`char_length(${table.paymentReference}) <= ${sql.raw(String(PAYMENT_REFERENCE_LENGTH))}`),
   ],
 );
 

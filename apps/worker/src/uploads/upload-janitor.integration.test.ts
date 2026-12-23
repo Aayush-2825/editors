@@ -82,6 +82,7 @@ describe("upload janitor", () => {
     expect(storage.aborted.map((a) => a.uploadId)).toEqual(["mpu-1"]);
     const audit = await handle.db.select().from(auditLogs).where(eq(auditLogs.targetId, id));
     expect(audit.map((a) => [a.action, a.actorUserId])).toEqual([["upload.expired", null]]);
+    expect(audit[0]!.metadata.actor).toEqual({ kind: "system", id: "upload_expired" });
     const [still] = await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, fresh.id));
     expect(still!.status).toBe("open");
 

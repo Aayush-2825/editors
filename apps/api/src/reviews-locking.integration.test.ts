@@ -17,6 +17,7 @@ import {
   tasks,
   users,
   versions,
+  waitForLockWaits,
   workspaceMembers,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -223,7 +224,6 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
     const state = { settled: false };
     return { state, done: response.then((value) => ((state.settled = true), value)) };
   };
-  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   /** A demotion in flight: the member row is held and the task is wanted next, as reconcile does. */
   async function demotionWantingTask(taskId: string, whileHeld: () => Promise<void>) {
@@ -250,7 +250,7 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
     let pending!: ReturnType<typeof askReview>;
     await demotionWantingTask(pair.taskId, async () => {
       pending = askReview(pair.second.versionId, ["pm2", "pm"]);
-      await pause(500);
+      await waitForLockWaits(handle.pool, 1);
     });
     const asked = await pending;
     await restorePm2();
@@ -263,7 +263,7 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
     let pending!: ReturnType<typeof amend>;
     await demotionWantingTask(pair.taskId, async () => {
       pending = amend(pair.second.requestId!, ["pm2"]);
-      await pause(500);
+      await waitForLockWaits(handle.pool, 1);
     });
     const response = await pending;
     await restorePm2();
@@ -315,7 +315,7 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
       await client.query("BEGIN");
       await client.query("UPDATE projects SET client_id = 'client-z' WHERE id = 'project-a'");
       const pending = as("owner", "PATCH", "/projects/project-a", { name: "Renamed while the client moves" });
-      await pause(500);
+      await waitForLockWaits(handle.pool, 1);
       await client.query("COMMIT");
       const response = await pending;
       expect(response.statusCode, response.body).toBe(200);
@@ -338,9 +338,9 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
       await client.query("BEGIN");
       await client.query("SELECT id FROM deliverables WHERE id = $1 FOR UPDATE", [pair.second.deliverableId]);
       asked = askReview(pair.second.versionId, ["gone2", "pm"]);
-      await pause(500);
+      await waitForLockWaits(handle.pool, 1);
       deleted = app.inject({ method: "DELETE", url: "/api/v1/me", headers: { ...HEADERS, cookie: cookies.gone2 } });
-      await pause(500);
+      await waitForLockWaits(handle.pool, 2);
       await client.query("COMMIT");
     } finally {
       await client.query("ROLLBACK").catch(() => undefined);
@@ -377,7 +377,7 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
       await client.query("BEGIN");
       await client.query("UPDATE users SET deleted_at = now() WHERE id = $1", [ids.pm]);
       const { state, done } = settle(askReview(w.versionId, ["pm"]));
-      await pause(600);
+      await waitForLockWaits(handle.pool, 1);
       expect(state.settled, "the request must wait on the user row").toBe(false);
       await client.query("COMMIT");
       const response = await done;
@@ -396,7 +396,7 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
       await client.query("BEGIN");
       await client.query("SELECT id FROM deliverables WHERE id = $1 FOR UPDATE", [w.deliverableId]);
       const pending = askReview(w.versionId, ["pm"]);
-      await pause(400);
+      await waitForLockWaits(handle.pool, 1);
       await client.query("UPDATE deliverables SET deleted_at = now() WHERE id = $1", [w.deliverableId]);
       await client.query("COMMIT");
       const response = await pending;
@@ -418,7 +418,7 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
       await client.query("SET LOCAL lock_timeout = '5s'");
       await client.query("SELECT id FROM projects WHERE id = 'project-del' FOR SHARE");
       const pending = as("owner", "DELETE", "/projects/project-del", undefined, null);
-      await pause(500);
+      await waitForLockWaits(handle.pool, 1);
       await client.query("SELECT id FROM deliverables WHERE id = $1 FOR UPDATE", [deliverableId]);
       await client.query("COMMIT");
       const response = await pending;
@@ -437,7 +437,7 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
       await client.query("BEGIN");
       await client.query("SELECT id FROM workspace_members WHERE id = $1 FOR SHARE", [memberId]);
       const { state, done } = settle(run());
-      await pause(600);
+      await waitForLockWaits(handle.pool, 1);
       expect(state.settled, "the route must wait on the member row").toBe(false);
       // It must not have deleted anything yet: a deleted row would still be locked by it.
       const probe = await client.query(`SELECT id FROM ${table} WHERE member_id = $1 FOR UPDATE NOWAIT`, [memberId]).then(
@@ -579,7 +579,7 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
       await client.query("SET LOCAL lock_timeout = '5s'");
       await client.query("SELECT id FROM deliverables WHERE id = $1 FOR UPDATE", [pair.second.deliverableId]);
       const pending = as("owner", "DELETE", `/tasks/${pair.taskId}`, undefined, null);
-      await pause(500);
+      await waitForLockWaits(handle.pool, 1);
       await client.query("SELECT id FROM tasks WHERE id = $1 FOR UPDATE", [pair.taskId]);
       await client.query("COMMIT");
       const response = await pending;
@@ -605,7 +605,7 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
       await client.query("BEGIN");
       await client.query("SELECT id FROM deliverables WHERE id = $1 FOR UPDATE", [w.deliverableId]);
       const pending = as("owner", "DELETE", `/videos/versions/${pending2}`, undefined, null);
-      await pause(500);
+      await waitForLockWaits(handle.pool, 1);
       // The transcode lands first: version 2 is ready and current, version 1 superseded.
       await client.query("UPDATE versions SET processing_status = 'ready' WHERE id = $1", [pending2]);
       await client.query("UPDATE versions SET review_status = 'superseded' WHERE id = $1", [w.versionId]);

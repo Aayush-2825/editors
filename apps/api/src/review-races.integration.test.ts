@@ -5,7 +5,7 @@
  */
 import { markVersionReady } from "@repo/commands";
 import { createRepository } from "@repo/db";
-import { auditLogs, eq, generateId, reviewRequestReviewers, reviewRequests, versions } from "@repo/db/testing";
+import { auditLogs, eq, generateId, reviewRequestReviewers, reviewRequests, versions, waitForLockWaits } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { handle } from "../test/fixtures.js";
 import {
@@ -26,17 +26,6 @@ import {
 beforeAll(startReviewsHarness, 60_000);
 afterAll(stopHarness);
 
-async function waitingOnLocks(count: number) {
-  for (let attempt = 0; attempt < 200; attempt++) {
-    const { rows } = await handle.pool.query(
-      "select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
-    );
-    if (rows[0].n >= count) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error(`fewer than ${count} statements are waiting on a lock`);
-}
-
 /** Holds what `lockSql` locks, queues `first` then `second` behind it, releases, and returns both answers. */
 async function inOrder<A, B>(lockSql: string, id: string, first: () => PromiseLike<A>, second: () => PromiseLike<B>): Promise<[A, B]> {
   const holder = await handle.pool.connect();
@@ -46,10 +35,10 @@ async function inOrder<A, B>(lockSql: string, id: string, first: () => PromiseLi
     await holder.query(lockSql, [id]);
     const a = first().then((value) => value);
     started.push(a);
-    await waitingOnLocks(1);
+    await waitForLockWaits(handle.pool, 1);
     const b = second().then((value) => value);
     started.push(b);
-    await waitingOnLocks(2);
+    await waitForLockWaits(handle.pool, 2);
     await holder.query("COMMIT");
     return await Promise.all([a, b]);
   } finally {
@@ -105,7 +94,7 @@ describe("decide × cancel", () => {
       // A writer that holds the request row alone (every command today takes the deliverable first).
       await holder.query("update review_requests set status = 'cancelled', closed_at = now(), row_version = row_version + 1 where id = $1", [requestId]);
       const pending = decide("pm2", requestId).then((response) => response);
-      await waitingOnLocks(1);
+      await waitForLockWaits(handle.pool, 1);
       await holder.query("COMMIT");
       expect(outcome(await pending)).toEqual([409, "REQUEST_CLOSED"]);
       expect(await decisionsOf(requestId)).toHaveLength(0);

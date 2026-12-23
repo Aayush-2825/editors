@@ -16,6 +16,7 @@ export {
 export * from "./load/index.js";
 export { authorize } from "./authorize.js";
 export { allowedActions, toPerm, type AllowedActions } from "./allowed-actions.js";
+export { linkPermits } from "./rules/actions.js";
 export { READ_ONLY_ALLOWED } from "./rules/read-only.js";
 export { inLinkScope } from "./rules/visibility.js";
 export { seatEligible, type SeatEligibilityInput } from "./rules/seat-eligibility.js";

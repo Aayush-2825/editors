@@ -62,7 +62,7 @@ export async function scheduleDailyDigest(
   const queue = new Queue(DIGEST_QUEUE_NAME, { connection });
   await queue.upsertJobScheduler(
     "daily-digest",
-    { pattern: "0 8 * * *" },
+    { pattern: "0 8 * * *", tz: "UTC" },
     {
       name: "daily-digest",
       opts: {

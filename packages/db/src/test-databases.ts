@@ -409,6 +409,23 @@ export async function purgeLedgerForTests(workspaceIds: readonly string[], migra
 }
 
 /**
+ * Returns once `count` statements of this test database wait for a lock, and
+ * throws when they never do: a race test that goes on without its race would
+ * pass whatever the code locks.
+ */
+export async function waitForLockWaits(pool: DbClientHandle["pool"], count: number, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const { rows } = await pool.query(
+      "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    );
+    if (rows[0].n >= count) return;
+    if (Date.now() >= deadline) throw new Error(`Expected ${count} statements waiting on a lock, saw ${rows[0].n}.`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+/**
  * The id of the transaction that last wrote each row (`xmin`), for checking
  * that writes commit together (§6.1): rows from one transaction share it.
  */

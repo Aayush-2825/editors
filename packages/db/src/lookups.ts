@@ -4,7 +4,7 @@
  * returns the smallest result and always includes `workspaceId`, so that the
  * caller continues inside `scoped()` or `systemScope()`.
  */
-import { and, asc, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, isNull, lt, lte, min, or, sql, sum } from "drizzle-orm";
 import { rawDatabase, type Database } from "./handle.js";
 import { sumBilledStorage } from "./repository/storage-usage.js";
 import {
@@ -14,6 +14,7 @@ import {
   scripts,
   uploadSessions,
   shareLinks,
+  workspaceInvoices,
   workspaceMembers,
   workspaces,
 } from "./schema/tables.js";
@@ -169,14 +170,57 @@ export async function findScriptWorkspace(
 /**
  * Exempt: the platform billing console lists storage used per workspace, and
  * platform code may not read tenant content (D17). Returns totals only, of one
- * workspace or all; a workspace that stores nothing has no row. The same sum as
+ * workspace, some or all; a workspace that stores nothing has no row. The same sum as
  * `storageUsage()` of a scope, which everything that has a workspace uses.
  */
 export async function sumBilledStorageByWorkspace(
   db: Database,
-  workspaceId?: string,
+  of?: string | readonly string[],
 ): Promise<{ workspaceId: string; billedBytes: number; previewBytes: number }[]> {
-  return sumBilledStorage(rawDatabase(db), workspaceId);
+  return sumBilledStorage(rawDatabase(db), of);
+}
+
+/**
+ * Exempt: a page of the platform console's list of workspaces. Counts only; a
+ * workspace without a member or a pending invitation is left out of that map.
+ */
+export async function countPeopleByWorkspace(db: Database, workspaceIds: readonly string[]) {
+  const ids = [...workspaceIds];
+  const [members, invited] = await Promise.all([
+    rawDatabase(db)
+      .select({ workspaceId: workspaceMembers.workspaceId, count: count() })
+      .from(workspaceMembers)
+      .where(inArray(workspaceMembers.workspaceId, ids))
+      .groupBy(workspaceMembers.workspaceId),
+    rawDatabase(db)
+      .select({ workspaceId: invitations.workspaceId, count: count() })
+      .from(invitations)
+      .where(and(inArray(invitations.workspaceId, ids), eq(invitations.status, "pending")))
+      .groupBy(invitations.workspaceId),
+  ]);
+  const byWorkspace = (rows: typeof members) => new Map(rows.map((row) => [row.workspaceId, row.count]));
+  return { members: byWorkspace(members), pendingInvitations: byWorkspace(invited) };
+}
+
+/**
+ * Exempt: a page of the platform billing console. What each workspace has still
+ * to pay, a row for each currency, the one owed longest first.
+ */
+export function sumUnpaidInvoicesByWorkspace(db: Database, workspaceIds: readonly string[]) {
+  const unpaid = (status: "open" | "overdue") => sql<number>`count(*) filter (where ${eq(workspaceInvoices.status, status)})::int`;
+  return rawDatabase(db)
+    .select({
+      workspaceId: workspaceInvoices.workspaceId,
+      currency: workspaceInvoices.currency,
+      amountCents: sum(workspaceInvoices.amountCents).mapWith(Number),
+      open: unpaid("open"),
+      overdue: unpaid("overdue"),
+      oldestDueAt: min(workspaceInvoices.dueAt),
+    })
+    .from(workspaceInvoices)
+    .where(and(inArray(workspaceInvoices.workspaceId, [...workspaceIds]), inArray(workspaceInvoices.status, ["open", "overdue"])))
+    .groupBy(workspaceInvoices.workspaceId, workspaceInvoices.currency)
+    .orderBy(min(workspaceInvoices.dueAt), workspaceInvoices.currency);
 }
 
 /** Exempt: the janitor walks every workspace's abandoned upload sessions, then works inside each one. */

@@ -10,8 +10,10 @@ import {
   eq,
   notifications,
   outboxEvents,
+  projectFileMedia,
   projectFiles,
   projects,
+  rawFolders,
   storageUsageSnapshots,
   users,
   versions,
@@ -60,9 +62,10 @@ afterAll(async () => {
 /** Bills exactly `bytes` for workspace A: one project file. */
 async function store(bytes: number) {
   const { db } = database.migrator;
+  const id = randomUUID();
   await db.delete(projectFiles);
   await db.insert(projectFiles).values({
-    id: randomUUID(),
+    id,
     workspaceId: "a",
     projectId: "p-a",
     name: "raw.mov",
@@ -72,6 +75,7 @@ async function store(bytes: number) {
     objectKey: "workspaces/a/uploads/x/original",
     uploadedBy: "owner",
   });
+  return id;
 }
 const plan = (set: Partial<typeof DEFAULT_PLAN_CONFIG>) =>
   database.migrator.db
@@ -90,7 +94,7 @@ beforeEach(async () => {
 });
 
 describe("the snapshot", () => {
-  it("holds the number computed by hand, deleted rows in and previews apart", async () => {
+  it("holds the number computed by hand, raw and deleted rows in and previews apart", async () => {
     const { db } = database.migrator;
     const version = (n: number, sizeBytes: number, originalKey = `workspaces/a/uploads/${n}/original`, deletedAt: Date | null = null) => ({
       id: `v-${n}`, workspaceId: "a", deliverableId: "d-a", versionNumber: n, originalKey, sizeBytes, uploadedBy: "owner", deletedAt,
@@ -101,11 +105,15 @@ describe("the snapshot", () => {
       version(3, 999, "workspaces/a/previews/3.mp4"),
     ]);
     await db.insert(workspaceResources).values({ id: "r", workspaceId: "a", title: "LUT", fileName: "l", url: "https://x.test/l", sizeBytes: 20 });
-    await store(300);
-    expect(await computeWorkspaceStorageUsage(handle.db, "a", START)).toMatchObject({ billedBytes: 460, previewBytes: 999 });
+    const raw = await store(300);
+    const folder = randomUUID();
+    await db.insert(rawFolders).values({ id: folder, workspaceId: "a", projectId: "p-a", depth: 1, name: "Day 1" });
+    await db.update(projectFiles).set({ rawFolderId: folder }).where(eq(projectFiles.id, raw));
+    await db.insert(projectFileMedia).values({ projectFileId: raw, workspaceId: "a", status: "ready", sizeBytes: 1_000 });
+    expect(await computeWorkspaceStorageUsage(handle.db, "a", START)).toMatchObject({ billedBytes: 460, previewBytes: 1_999 });
     const rows = await handle.db.select().from(storageUsageSnapshots);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ workspaceId: "a", billedBytes: 460, previewBytes: 999, snapshotDate: "2026-12-01" });
+    expect(rows[0]).toMatchObject({ workspaceId: "a", billedBytes: 460, previewBytes: 1_999, snapshotDate: "2026-12-01" });
   });
 
   it("is one row a day, rewritten by a second run, even when two run at once", async () => {

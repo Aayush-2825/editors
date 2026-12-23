@@ -58,6 +58,7 @@ import { containers as commands } from "../commands/containers.js";
 import type { AuditSource } from "../commands/support.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
+import { containing } from "../lib/search.js";
 import { idempotently } from "../lib/idempotency.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { AuthzDeniedError, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
@@ -135,7 +136,7 @@ export function createHierarchyRoutes(deps: HierarchyRoutesDeps): FastifyPluginA
           and(
             // A manager sees every client; anyone else those with a project of theirs.
             placed && inArray(clients.id, repo.select({ id: projects.clientId }).from(projects).where(placed)),
-            search === undefined ? undefined : ilike(clients.name, `%${search.replace(/[\\%_]/g, "\\$&")}%`),
+            search === undefined ? undefined : ilike(clients.name, containing(search)),
             keys.after,
           ),
         )

@@ -14,7 +14,7 @@ import { RESTRICTED_EDITOR_CATEGORIES } from "@repo/shared";
 import { ALLOW, deny, type Action, type Decision } from "../actions.js";
 import { isManager, type Actor, type MemberRole } from "../actor.js";
 import { domainActorFor, findSeat } from "../actor-classes.js";
-import type { PolicyContext, ReviewRequestFacts } from "../policy-context.js";
+import type { PolicyContext, ReviewRequestFacts, ShareLinkFacts } from "../policy-context.js";
 import type { Target } from "./target.js";
 
 /**
@@ -272,12 +272,17 @@ function download(ctx: PolicyContext, target: Target): Decision {
   return version.processingStatus === "uploading" ? deny("state") : ALLOW;
 }
 
+/** What a link lets its guests do, whoever they are: a ceiling, never a grant (§5.6). */
+export function linkPermits(link: Pick<ShareLinkFacts, "mode" | "canComment" | "canApprove">, action: "comment" | "decide"): boolean {
+  return link.mode === "review" && (action === "comment" ? link.canComment : link.canApprove);
+}
+
 function comment(ctx: PolicyContext, target: Target): Decision {
   const { actor } = ctx;
   if (actor.kind === "guest") {
     const link = ctx.shareLinks.get(actor.shareLinkId);
     // Someone who has not given a name may only view and download.
-    if (actor.anonymous || !link || link.mode !== "review" || !link.canComment) return deny("link_permission");
+    if (actor.anonymous || !link || !linkPermits(link, "comment")) return deny("link_permission");
   }
   // A reply inherits its parent's audience (D9); visibility already hid
   // internal threads from clients and guests. Tombstones take no replies.
@@ -348,7 +353,7 @@ function decide(ctx: PolicyContext, target: Target): Decision {
   if (actor.kind === "guest") {
     const link = ctx.shareLinks.get(actor.shareLinkId);
     // The link is a ceiling: it never grants more than the assignment (§5.6).
-    if (!link || link.mode !== "review" || !link.canApprove) return deny("link_permission");
+    if (!link || !linkPermits(link, "decide")) return deny("link_permission");
     // Before the seat: whoever only typed an address must not learn that it has one.
     if (!actor.emailVerified) return deny("email_unverified");
   } else if (version.uploadedBy === actor.userId) {

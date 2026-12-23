@@ -968,6 +968,23 @@ describe("apps/api Invitation role & security integration tests", () => {
     }
   }, 120_000);
 
+  it("nobody joins a workspace that is locked; the invitation waits, and the refusal does not speak of money", async () => {
+    const invitee = await invitedSession("locked");
+    const setStatus = (status: "active" | "read_only") =>
+      dbHandle.db.update(workspaces).set({ status, lockSource: status === "active" ? null : "overdue" }).where(eq(workspaces.id, workspaceId));
+    await setStatus("read_only");
+    try {
+      const refused = await accept(invitee.id, invitee.cookie);
+      expect([refused.statusCode, refused.json<{ code: string }>().code]).toEqual([403, "WORKSPACE_READ_ONLY"]);
+      expect(refused.body).not.toMatch(/bill|invoice|pay|overdue|grace|money/i);
+      expect(await membersOfUser(invitee.userId)).toEqual([]);
+      expect(await statusOf(invitee.id)).toBe("pending");
+    } finally {
+      await setStatus("active");
+    }
+    expect((await accept(invitee.id, invitee.cookie)).statusCode).toBe(200);
+  });
+
   it("a stale accept answers 409 INVITATION_NOT_PENDING even when the invitation has also expired", async () => {
     const invitee = await invitedSession("stale-expired");
     expect((await accept(invitee.id, invitee.cookie)).statusCode).toBe(200);

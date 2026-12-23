@@ -1,5 +1,5 @@
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, authorize, domainActorFor, toPerm, type PolicyContext, type ResourceAction } from "@repo/authz";
+import { actorUserId, authorize, domainActorFor, linkPermits, toPerm, type PolicyContext, type ResourceAction } from "@repo/authz";
 import type { ShareTokens } from "@repo/commands";
 import {
   and,
@@ -32,9 +32,11 @@ import {
   decideReviewRequestSchema,
   guestCodeSchema,
   guestSessionSchema,
+  isWorkspaceWritable,
   revokeShareLinkSchema,
   shareLinkListQuerySchema,
   updateShareLinkSchema,
+  type WorkspaceStatus,
 } from "@repo/shared";
 import {
   getQuantizedPresignTtl,
@@ -181,6 +183,19 @@ export function createShareLinkRoutes(
 
     return { assets, versions: shared, nextCursor };
   }
+
+  /**
+   * What the link offers its visitor, so a page shows only actions that can work.
+   * Never says who was asked to decide: that needs a proven address (D10), and
+   * `requiresGuestEntry` and `verification` say which step is still missing.
+   */
+  function visitorRights(link: ShareLinkRow, workspace: { status: WorkspaceStatus }, showsVersion: boolean) {
+    const open = showsVersion && isWorkspaceWritable(workspace.status);
+    return { canComment: open && linkPermits(link, "comment"), canDecide: open && linkPermits(link, "decide") };
+  }
+
+  /** Whether the workspace takes changes. That a bill is late (`past_due`) is not a visitor's to know. */
+  const outsideStatus = (workspace: { status: WorkspaceStatus }) => (isWorkspaceWritable(workspace.status) ? "active" : "read_only");
 
   const guests = new WeakMap<FastifyRequest, Promise<GuestSession | null>>();
 
@@ -534,6 +549,9 @@ export function createShareLinkRoutes(
             versions: [],
             comments: [],
             nextCursor: null,
+            canComment: false,
+            canDecide: false,
+            workspaceStatus: outsideStatus(workspace),
           };
         }
 
@@ -561,6 +579,8 @@ export function createShareLinkRoutes(
           versions: media.versions,
           comments: media.comments,
           nextCursor,
+          ...visitorRights(link, workspace, media.versions.length > 0),
+          workspaceStatus: outsideStatus(workspace),
         };
       },
     );

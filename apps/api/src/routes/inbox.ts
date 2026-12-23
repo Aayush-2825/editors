@@ -5,7 +5,7 @@
  * longer see it is told nothing of it.
  */
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, authorize, toPerm, type PolicyContext, type PolicyRefs, type ResourceRef } from "@repo/authz";
+import { actorUserId, authorize, toPerm, type PolicyContext, type PolicyRefs, type ResourceRef, visibleRequestCondition } from "@repo/authz";
 import {
   and,
   channels,
@@ -66,9 +66,10 @@ const TARGET_REFS = {
 } as const satisfies Partial<Record<Target, keyof PolicyRefs>>;
 const isPolicyTarget = (type: string | null): type is keyof typeof TARGET_REFS => type !== null && type in TARGET_REFS;
 
-/** Open requests on a live video where this person's own answer is missing. */
-const waitingFor = (userId: string) =>
+/** Open requests on a live video they may see where this person's own answer is missing: the list and its count. */
+const waitingFor = (userId: string, scope: PolicyContext) =>
   and(
+    visibleRequestCondition(scope),
     eq(reviewRequestReviewers.userId, userId),
     eq(reviewRequestReviewers.state, "pending"),
     eq(reviewRequests.status, "open"),
@@ -97,11 +98,11 @@ const actorIdOf = ({ actor }: Row): string[] =>
 export function createInboxRoutes(deps: InboxRoutesDeps): FastifyPluginAsyncZod {
   const own = async (request: FastifyRequest) => {
     const authz = await requireRequestAuthz(deps, request);
-    await authz.authorize({ kind: "workspace", id: authz.repo.workspaceId }, "manage_notifications");
-    return { authz, userId: actorUserId(authz.actor)! };
+    const scope = await authz.authorize({ kind: "workspace", id: authz.repo.workspaceId }, "manage_notifications");
+    return { authz, scope, userId: actorUserId(authz.actor)! };
   };
 
-  async function reviews(authz: RequestAuthz, userId: string, page: Page): Promise<InboxResponse> {
+  async function reviews(authz: RequestAuthz, scope: PolicyContext, userId: string, page: Page): Promise<InboxResponse> {
     const { repo, actor } = authz;
     const keys = keyset({ list: "inbox-reviews", sortBy: reviewRequests.createdAt, id: reviewRequests.id, direction: "desc", ...page });
     const rows = await repo
@@ -122,7 +123,7 @@ export function createInboxRoutes(deps: InboxRoutesDeps): FastifyPluginAsyncZod 
       .innerJoin(versions, eq(versions.id, reviewRequests.versionId))
       .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
       .innerJoin(projects, eq(projects.id, deliverables.projectId))
-      .where(and(waitingFor(userId), keys.after))
+      .where(and(waitingFor(userId, scope), keys.after))
       .orderBy(...keys.orderBy)
       .limit(keys.fetch);
     const { items, nextCursor } = keys.page(rows, (row) => row.id);
@@ -228,13 +229,13 @@ export function createInboxRoutes(deps: InboxRoutesDeps): FastifyPluginAsyncZod 
 
   return async (app) => {
     app.get("/api/v1/workspace/inbox", { schema: { querystring: inboxQuerySchema } }, async (request): Promise<InboxResponse> => {
-      const { authz, userId } = await own(request);
+      const { authz, scope, userId } = await own(request);
       const { tab, ...page } = request.query;
-      return tab === "needs_review" ? reviews(authz, userId, page) : told(authz, userId, tab, page);
+      return tab === "needs_review" ? reviews(authz, scope, userId, page) : told(authz, userId, tab, page);
     });
 
     app.get("/api/v1/workspace/inbox/count", async (request): Promise<InboxCountResponse> => {
-      const { authz, userId } = await own(request);
+      const { authz, scope, userId } = await own(request);
       const { repo } = authz;
       const unread = (tab: InboxNotificationTab) => countWhere(inArray(notifications.type, [...INBOX_TAB_TYPES[tab]]));
       const [told] = await repo
@@ -248,7 +249,7 @@ export function createInboxRoutes(deps: InboxRoutesDeps): FastifyPluginAsyncZod 
         .innerJoin(versions, eq(versions.id, reviewRequests.versionId))
         .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
         .innerJoin(projects, eq(projects.id, deliverables.projectId))
-        .where(waitingFor(userId));
+        .where(waitingFor(userId, scope));
       return { counts: { needs_review: waiting!.requests, ...told! } };
     });
 
