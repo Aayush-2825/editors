@@ -7,6 +7,7 @@ import { ilike, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { TEXT_SORT_KEY_LENGTH, type EditedStatus } from "@repo/shared";
 import type { NamedSortKey } from "./pagination.js";
 import {
+  auditLogs,
   clients,
   comments,
   deliverables,
@@ -19,6 +20,7 @@ import {
   tasks,
   versions,
   workflowStatuses,
+  workspaceMembers,
 } from "./schema/tables.js";
 
 /**
@@ -175,6 +177,19 @@ export const versionOpenedNow = () => sql<Date>`clock_timestamp()`;
 /** A version whose opening now is to be written down. */
 export const versionOpeningDue = () =>
   sql`(${versions.externalOpenedAt} is null or ${versions.externalOpenedAt} < now() - ${VERSION_OPENED_EVERY_SECONDS} * interval '1 second')`;
+
+/**
+ * The outer comment's author has left the workspace, and was a client as far as
+ * is known: their removal says which role they had. One it says nothing about
+ * counts as a client, so that a note is never taken back wrongly.
+ */
+export const commentAuthorLeftOutside = () =>
+  sql`(${comments.authorUserId} is not null
+    and not exists (select 1 from ${workspaceMembers} where ${workspaceMembers.workspaceId} = ${comments.workspaceId} and ${workspaceMembers.userId} = ${comments.authorUserId})
+    and coalesce((select ${auditLogs.metadata} ->> 'removedRole' from ${auditLogs}
+      where ${auditLogs.workspaceId} = ${comments.workspaceId} and ${auditLogs.action} = 'member.removed'
+        and ${auditLogs.metadata} ->> 'removedUserId' = ${comments.authorUserId}
+      order by ${auditLogs.createdAt} desc limit 1), 'client_reviewer') = 'client_reviewer')`;
 
 /** The version was opened by someone outside after this comment on it was written, or may have been. */
 export const versionOpenedSinceComment = () =>

@@ -3,9 +3,9 @@
  * with the replies chosen for it; back it goes only while no client or guest has
  * opened the version since it was written.
  */
-import { and, auditLogs, comments, eq, generateId, inArray, sql, VERSION_OPENED_EVERY_SECONDS, versions, workspaces } from "@repo/db/testing";
+import { and, auditLogs, comments, eq, generateId, inArray, sql, VERSION_OPENED_EVERY_SECONDS, versions, workspaceMembers, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { app, handle } from "../test/fixtures.js";
+import { app, handle, inviteUser } from "../test/fixtures.js";
 import { Browser, makeLink } from "../test/guest-browser.js";
 import { inOrder } from "../test/in-order.js";
 import { as, HEADERS, ids, json, startReviewsHarness, stopHarness, versionRow, world, type Who } from "../test/reviews-harness.js";
@@ -181,6 +181,36 @@ describe("a client note back to the team", () => {
     await note(versionId, "client", { parentId: answered, authorUserId: ids.client });
     await setOpened(versionId, null);
     for (const id of [byGuest, byClient, answered]) expect(codeOf(await change(id, "internal"))).toEqual(SEEN);
+  });
+});
+
+describe("what someone wrote who has left since", () => {
+  /** Joins, writes in the thread, and is removed by the owner. */
+  async function left(role: "client_reviewer" | "editor", versionId: string, parentId: string) {
+    const { userId } = await inviteUser({ email: `${generateId()}@starship.test`, name: "Leaver", headers: HEADERS });
+    const memberId = generateId();
+    await handle.db.insert(workspaceMembers).values({ id: memberId, workspaceId: "a", userId, role, clientId: role === "client_reviewer" ? "client-a" : null });
+    const id = await note(versionId, "client", { parentId, authorUserId: userId });
+    const removed = await as("owner", "DELETE", `/members/${memberId}`);
+    expect(removed.statusCode, removed.body).toBe(200);
+    return id;
+  }
+
+  it("a removed client's note stays theirs, alone or in the thread", async () => {
+    const { versionId } = await world();
+    const top = await note(versionId, "client");
+    const reply = await left("client_reviewer", versionId, top);
+    expect(codeOf(await change(reply, "internal"))).toEqual(SEEN);
+    expect(codeOf(await change(top, "internal"))).toEqual(SEEN);
+    expect(await audiences(top, reply)).toEqual(["client", "client"]);
+  });
+
+  it("a removed editor's goes back with the thread", async () => {
+    const { versionId } = await world();
+    const top = await note(versionId, "client");
+    const reply = await left("editor", versionId, top);
+    expect((await change(top, "internal")).statusCode).toBe(200);
+    expect(await audiences(top, reply)).toEqual(["internal", "internal"]);
   });
 });
 
