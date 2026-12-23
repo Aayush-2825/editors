@@ -29,13 +29,19 @@ const URL_STATE = {
 };
 
 /**
+ * On a project, who may name an assignee, which is who may ask whose the footage is. The server
+ * checks `assign_raw` for that and never lists it there; `assign` has the same rule (`@repo/authz`).
+ */
+export const ASSIGNS = "assign";
+
+/**
  * Where one is in the raw tree and whose items one sees, all of it in the address. For
  * someone who works here but assigns nothing, an editor, "whose" is "me" until they
  * choose, if anything is assigned to them; `owner` is undefined until that is known.
  */
 export function useRawPlace(projectId: string, perm: Perm, limited: boolean) {
   const [url, setUrl] = useQueryStates(URL_STATE);
-  const asks = !limited && url.owner === null && !offers(perm, "assign_raw");
+  const asks = !limited && url.owner === null && !offers(perm, ASSIGNS);
   const mine = useQuery({
     queryKey: ["raw", projectId, "mine"],
     queryFn: ({ signal }) => api.listRaw(projectId, { owner: "me", limit: 10 }, signal),
