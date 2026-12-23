@@ -1,3 +1,4 @@
+import { toWorkspaceWire } from "../lib/media-wire.js";
 import {
   type AppAuth,
   type SendAuthEmailFn,
@@ -92,7 +93,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
       const billing = authorize(policy, ref, "view_billing").allow ? { planConfig, setupFeeStatus, lockSource } : {};
 
       return {
-        workspace: { ...shared, ...billing },
+        workspace: { ...toWorkspaceWire(shared), ...billing },
         actor: {
           userId: user.userId,
           email: user.email,

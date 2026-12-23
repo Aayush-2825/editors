@@ -130,3 +130,17 @@ export function toCommentWire(
 export function shareScopeWire(scopeType: ShareLinkScopeType): "video" | "folder" {
   return scopeType === "deliverable" ? "video" : "folder";
 }
+
+/** A task as its routes return it: without what the server keeps for itself. */
+export function toTaskWire<T extends object>(row: T): Omit<T, "uploadSessionId"> {
+  const wire: T & { uploadSessionId?: unknown } = { ...row };
+  delete wire.uploadSessionId;
+  return wire;
+}
+
+/** A workspace as routes return it whole: its time zone has routes of its own. */
+export function toWorkspaceWire<T extends object>(row: T): Omit<T, "timeZone"> {
+  const wire: T & { timeZone?: unknown } = { ...row };
+  delete wire.timeZone;
+  return wire;
+}

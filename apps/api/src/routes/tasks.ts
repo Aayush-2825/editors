@@ -38,6 +38,7 @@ import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { createComment } from "../commands/comments.js";
 import { tasks as taskCommands } from "../commands/index.js";
+import { toTaskWire } from "../lib/media-wire.js";
 import { announceAssignee } from "../commands/tasks.js";
 import { ApiHttpError, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
 import { orderKeyAtEnd, orderKeyAtIndex } from "../lib/order-keys.js";
@@ -372,7 +373,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           return row;
         });
 
-        return reply.status(201).send({ task: created });
+        return reply.status(201).send({ task: toTaskWire(created!) });
       },
     );
 
@@ -502,7 +503,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
               action: "task.updated",
             },
           });
-          return { task: result.task };
+          return { task: toTaskWire(result.task) };
         }
 
         const position =
@@ -542,7 +543,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           metadata: { statusId: existing.task.statusId },
         });
 
-        return { task: updated };
+        return { task: toTaskWire(updated!) };
       },
     );
 
@@ -578,7 +579,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           },
         });
 
-        return { task: updated };
+        return { task: toTaskWire(updated!) };
       },
     );
 
