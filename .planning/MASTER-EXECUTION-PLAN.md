@@ -364,6 +364,8 @@ Detail: B3-PLAN, B6-PLAN, STORYBOARDS-PLAN §2.3 (CMT1), ROADMAP B4.
 
 **Verification:** B6-PLAN §8 in full: guest decide × revoke, two wrong codes on the fourth try, two sends of one version, delete × decide. `payable_editor` and ledger tests unchanged. Mutations: seat check, re-check of the link inside the decision, session binding, audience filter.
 
+**Follow-up, server, in P3-A1:** the share view (`GET /share/:token`) says what its link allows, `canComment` and `canDecide`, so that a visitor who has not given a name is offered only what the link permits; until then the guest page keeps its buttons as P2-B built them.
+
 #### Follow-up after P2-A: every edited upload has a task (server, small)
 
 Decided on 23 Dec 2026, after P1-B. A video uploaded into Edited without a planned one (`new_deliverable`) gets no task today, so nobody can set its status, and P2-A cannot reopen it. The upload should probably create the task. Raw uploads (`project_file`) never do. Its own PR, once P2-A is merged.
