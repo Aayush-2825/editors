@@ -63,7 +63,6 @@ const BY_CODE: Record<string, string> = {
   SYSTEM_TRANSITION: "This status is set by the review flow.",
   INVALID_TRANSITION: "Not available in its current state.",
   SHARE_LINK_EXPIRED: "This link has expired. Ask the studio for a new one.",
-  EMAIL_UNVERIFIED: "Enter the code we sent you first.",
   CODE_INVALID: "That code is not right. Check the email and try again.",
   CODE_EXPIRED: "That code no longer works. Send a new one.",
   CODE_LOCKED: "That code no longer works. Send a new one.",
@@ -138,6 +137,7 @@ export function errorCopy(error: unknown, fallback: string = GENERIC_ERROR): str
   if (error instanceof CopyError) return error.message;
   if (!(error instanceof ApiClientError)) return fallback;
   if (error.reason === "read_only") return READ_ONLY;
+  if (error.reason === "email_unverified") return "Confirm your email first.";
   // The same code for a minute's wait and for a day's.
   if (error.code === "CODE_RATE_LIMITED" && (error.retryAfterSeconds ?? Infinity) <= 60) {
     return "A code was sent a moment ago. Try again in a minute.";

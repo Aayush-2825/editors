@@ -317,6 +317,17 @@ describe("deciding", () => {
     expect(api.decideAsGuest).toHaveBeenCalledTimes(1);
   });
 
+  it("asks for the code again when the browser holds another guest by now", async () => {
+    await mount(verified(), unverified());
+    api.decideAsGuest.mockRejectedValue(new ApiClientError(403, "FORBIDDEN", "server words", "email_unverified"));
+    await press("Approve v3");
+    await press("Confirm approval");
+    expect(said()).toEqual(["Confirm your email first."]);
+    expect(api.getShareView).toHaveBeenCalledTimes(2);
+    await press("Approve v3");
+    expect(screen.getByRole("dialog", { name: "Enter your code to approve v3" })).toBeDefined();
+  });
+
   it("gives way to the closed link when it was revoked meanwhile", async () => {
     await mount(verified(), refusal(404, "SHARE_LINK_NOT_FOUND"));
     api.decideAsGuest.mockRejectedValue(refusal(404, "SHARE_LINK_NOT_FOUND"));

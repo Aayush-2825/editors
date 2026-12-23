@@ -23,7 +23,9 @@ export interface DecideActionsProps {
   startAsking?: boolean;
 }
 
-const hasChanged = (error: unknown) => error instanceof ApiClientError && (error.status === 409 || error.status === 404);
+/** `email_unverified`: the browser holds another guest by now, and the page still shows the one before. */
+const hasChanged = (error: unknown) =>
+  error instanceof ApiClientError && (error.status === 409 || error.status === 404 || error.reason === "email_unverified");
 
 /** Request changes and Approve. Approve is the one primary action of the page while it is offered. */
 export function DecideActions({ versionNumber, perm, expectedRowVersion, send, refresh, startAsking = false }: DecideActionsProps) {
