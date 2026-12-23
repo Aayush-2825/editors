@@ -8,6 +8,11 @@ export const STORAGE_WARN_PERCENT = 80;
 export const STORAGE_SOFT_LIMIT_PERCENT = 100;
 export const GRACE_PERIOD_DAYS = 7;
 
+/** What the owners are told of an overdue plan invoice before it locks the workspace, each once for an invoice. */
+export const GRACE_REMINDERS = ["overdue", "three_days_left"] as const;
+export type GraceReminder = (typeof GRACE_REMINDERS)[number];
+export const GRACE_LAST_DAYS = 3;
+
 export const BILLING_PROVIDERS = ["stripe", "razorpay", "manual"] as const;
 export type BillingProviderName = (typeof BILLING_PROVIDERS)[number];
 

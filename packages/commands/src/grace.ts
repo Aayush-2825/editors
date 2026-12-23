@@ -12,17 +12,20 @@ import {
   auditLogs,
   eq,
   generateId,
+  gte,
   inArray,
   invoiceLocksAt,
   isNotNull,
   isNull,
   lt,
+  lte,
+  outboxEvents,
   workspaceInvoices,
   workspaces,
   type ScopedRepository,
 } from "@repo/db";
 import { SYSTEM_ACTOR, overdueLockPath, workspaceBillingMachine } from "@repo/domain";
-import { GRACE_PERIOD_DAYS } from "@repo/shared";
+import { GRACE_LAST_DAYS, GRACE_PERIOD_DAYS, GRACE_REMINDERS, type GraceReminder } from "@repo/shared";
 import { appendEvent } from "./events.js";
 
 const DAY_MS = 86_400_000;
@@ -139,6 +142,68 @@ export async function runGraceCheck(
       payload: { invoiceIds },
     });
     return { overdueCount: due.length, invoiceIds, transitionedToReadOnly: true };
+  });
+}
+
+export interface SentGraceReminder {
+  readonly invoiceId: string;
+  readonly kind: GraceReminder;
+}
+
+/** What each unpaid plan invoice that is past due, but not past its grace, still has to be told of. */
+async function graceRemindersDue(repo: ScopedRepository, now: Date): Promise<SentGraceReminder[]> {
+  const invoices = await repo
+    .select({ id: workspaceInvoices.id, locksAt: invoiceLocksAt() })
+    .from(workspaceInvoices)
+    .where(
+      and(
+        isNull(workspaceInvoices.storageGb),
+        inArray(workspaceInvoices.status, ["open", "overdue"]),
+        lte(workspaceInvoices.dueAt, now),
+        gte(invoiceLocksAt(), now),
+      ),
+    )
+    .orderBy(workspaceInvoices.id);
+  if (invoices.length === 0) return [];
+  const sent = await repo
+    .select({ invoiceId: outboxEvents.aggregateId, order: outboxEvents.aggregateSeq })
+    .from(outboxEvents)
+    .where(and(eq(outboxEvents.type, "billing.grace_reminder"), inArray(outboxEvents.aggregateId, invoices.map((invoice) => invoice.id))));
+  return invoices
+    .map(({ id, locksAt }): SentGraceReminder => {
+      const last = new Date(locksAt).getTime() - now.getTime() <= GRACE_LAST_DAYS * DAY_MS;
+      return { invoiceId: id, kind: last ? "three_days_left" : "overdue" };
+    })
+    .filter(({ invoiceId, kind }) => !sent.some((event) => event.invoiceId === invoiceId && event.order === GRACE_REMINDERS.indexOf(kind)));
+}
+
+/**
+ * Tells the owners, by Inbox and email, of an overdue plan invoice while there is
+ * still time: once when it becomes overdue and once when three days are left, by
+ * whatever date it has then. Each is told once for an invoice, however often this
+ * runs: checks of one workspace take turns, and the event is what remembers.
+ */
+export async function remindOfGrace(repo: ScopedRepository, now: Date = new Date()): Promise<SentGraceReminder[]> {
+  if ((await graceRemindersDue(repo, now)).length === 0) return [];
+  return repo.transaction(async (tx) => {
+    const [workspace] = await tx
+      .select({ status: workspaces.status })
+      .from(workspaces)
+      .where(eq(workspaces.id, tx.workspaceId))
+      .limit(1)
+      .for("no key update");
+    if (!workspace || workspace.status === "read_only" || workspace.status === "suspended") return [];
+    const due = await graceRemindersDue(tx, now);
+    for (const payload of due) {
+      await appendEvent(tx, {
+        type: "billing.grace_reminder",
+        // Invoices have no `event_seq`; the kind tells their reminders apart.
+        aggregate: { id: payload.invoiceId, seq: GRACE_REMINDERS.indexOf(payload.kind) },
+        actor: { kind: "system", id: "grace-check" },
+        payload,
+      });
+    }
+    return due;
   });
 }
 

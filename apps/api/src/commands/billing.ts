@@ -3,13 +3,14 @@
  * What the owners hear of them goes through the outbox, in the same transaction.
  */
 import { getBillingProvider } from "@repo/billing";
-import { appendEvent, runGraceCheck as graceCheck } from "@repo/commands";
+import { appendEvent, remindOfGrace, runGraceCheck as graceCheck } from "@repo/commands";
 import {
   addStorageQuota,
   and,
   auditLogs,
   eq,
   generateId,
+  gt,
   inArray,
   invoiceLocksAt,
   isNotNull,
@@ -184,21 +185,21 @@ export async function storagePrice(repo: ScopedRepository, gigabytes: number) {
 export const BILLING = { kind: "system", id: "billing" } as const;
 
 /**
- * Reminds the owners of the open plan invoices, once for each number of days left.
+ * Reminds the owners of the open plan invoices that are not due yet, once for each number of days left.
  * Storage is optional: an unpaid storage invoice is never chased or locks anyone.
  */
 async function remindOfOpenInvoices(tx: ScopedRepository): Promise<void> {
   const open = await tx
     .select({ id: workspaceInvoices.id, dueAt: workspaceInvoices.dueAt })
     .from(workspaceInvoices)
-    .where(and(eq(workspaceInvoices.status, "open"), isNull(workspaceInvoices.storageGb)))
+    .where(and(eq(workspaceInvoices.status, "open"), isNull(workspaceInvoices.storageGb), gt(workspaceInvoices.dueAt, new Date())))
     .orderBy(workspaceInvoices.id);
   const reminders = await tx
     .select({ invoiceId: outboxEvents.aggregateId, daysLeft: outboxEvents.aggregateSeq })
     .from(outboxEvents)
     .where(and(eq(outboxEvents.type, "billing.payment_due"), inArray(outboxEvents.aggregateId, open.map((invoice) => invoice.id))));
   for (const { id: invoiceId, dueAt } of open) {
-    const daysLeft = Math.max(0, Math.ceil((dueAt.getTime() - Date.now()) / 86_400_000));
+    const daysLeft = Math.ceil((dueAt.getTime() - Date.now()) / 86_400_000);
     if (reminders.some((sent) => sent.invoiceId === invoiceId && sent.daysLeft === daysLeft)) continue;
     // Invoices have no `event_seq`; the days left tell their reminders apart.
     await appendEvent(tx, { type: "billing.payment_due", aggregate: { id: invoiceId, seq: daysLeft }, actor: BILLING, payload: { invoiceId, daysLeft } });
@@ -206,8 +207,8 @@ async function remindOfOpenInvoices(tx: ScopedRepository): Promise<void> {
 }
 
 /**
- * Reminds owners of open invoices and, past the grace period, marks them
- * overdue and locks the workspace (§4.4) in one transaction.
+ * Past the grace period, marks plan invoices overdue and locks the workspace
+ * (§4.4); reminds the owners of the others. In one transaction.
  */
 export async function runGraceCheck(repo: ScopedRepository, audit: AuditSource) {
   return repo.transaction(async (tx) => {
@@ -216,6 +217,7 @@ export async function runGraceCheck(repo: ScopedRepository, audit: AuditSource) 
     await remindOfOpenInvoices(tx);
     // The one grace check, shared with the worker, overdue invoices included.
     const { transitionedToReadOnly, overdueCount } = await graceCheck(tx, audit);
+    await remindOfGrace(tx);
     return { transitionedToReadOnly, overdueCount };
   });
 }

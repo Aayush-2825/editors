@@ -14,7 +14,7 @@ import {
   type TestDatabase,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { enforceOverdueGracePeriods, voidStaleStorageInvoicesOf } from "./metering.js";
+import { enforceOverdueGracePeriods, remindOfGracePeriods, voidStaleStorageInvoicesOf } from "./metering.js";
 
 let database: TestDatabase;
 let handle: DbClientHandle;
@@ -91,6 +91,13 @@ describe("the hourly grace job", () => {
 
   it("finds nothing the second time", async () => {
     expect(await enforceOverdueGracePeriods(handle.db)).toEqual([]);
+  });
+});
+
+describe("the hourly reminders", () => {
+  it("name each overdue plan invoice inside its grace, once", async () => {
+    expect(await remindOfGracePeriods(handle.db)).toEqual([{ invoiceId: "i-recent", kind: expect.any(String) }]);
+    expect(await remindOfGracePeriods(handle.db)).toEqual([]);
   });
 });
 

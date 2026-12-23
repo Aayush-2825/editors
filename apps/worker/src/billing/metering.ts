@@ -1,4 +1,4 @@
-import { appendEvent, runGraceCheck, voidStaleStorageInvoices } from "@repo/commands";
+import { appendEvent, remindOfGrace, runGraceCheck, voidStaleStorageInvoices, type SentGraceReminder } from "@repo/commands";
 import {
   createRepository,
   desc,
@@ -104,6 +104,16 @@ export async function enforceOverdueGracePeriods(db: Database): Promise<string[]
     if (result.transitionedToReadOnly) transitioned.push(workspaceId);
   }
   return transitioned;
+}
+
+/** Hourly: the owners are told of an overdue plan invoice that is still inside its grace. Returns what was told now. */
+export async function remindOfGracePeriods(db: Database): Promise<SentGraceReminder[]> {
+  const repository = createRepository(db);
+  const reminded: SentGraceReminder[] = [];
+  for (const { workspaceId } of await listWorkspaceIds(db)) {
+    reminded.push(...(await remindOfGrace(repository.systemScope(workspaceId, "remind of overdue invoices"))));
+  }
+  return reminded;
 }
 
 /** Hourly: storage purchases unpaid after 7 days become `void`. Never plan invoices. Returns the voided ids. */

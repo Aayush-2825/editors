@@ -95,7 +95,7 @@ void scheduleDailyDigest(redis)
 
 const graceWorker = createGraceWorker({ connection: redis, db: dbHandle.db });
 
-graceWorker.on("completed", (job, locked) => {
+graceWorker.on("completed", (job, { locked }) => {
   if (locked.length > 0) {
     console.log(`[worker] Grace check ${job.id ?? "unknown"} locked ${locked.length} workspace(s)`);
   }

@@ -329,6 +329,7 @@ Failing first; exact status codes.
 |---|---|---|
 | Q1 | Who may take console actions? | Platform admins as today. A second approver for money is later |
 | Q2 | Does a failed payment get its own grace? | No: 7 days from the due date, extendable by hand |
+| Q2b | Is an overdue plan invoice still inside its grace chased? | **Decided 23 Dec 2026 for P3-A1; the client may change it.** Yes, twice, by Inbox and email: once when it becomes overdue (its due date has passed) and once when three days of grace remain. Once for each invoice and kind, whatever the job repeats or the grace is extended to. Not once the workspace is locked |
 | Q3 | Money arrives for a voided storage order | Honour it: mark paid, add the space, audit. Refusing a real payment is worse |
 | Q4 | One hard stop: fixed 110% or the plan's burst? | The plan's `burstPercent`; 110% is its default |
 | Q5 | An upload that started before the lock | May complete; new ones are refused. The file is already in storage |

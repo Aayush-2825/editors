@@ -17,7 +17,8 @@ import {
 import { runGraceCheck as sharedGraceCheck, voidStaleStorageInvoices } from "@repo/commands";
 import { createRepository } from "@repo/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { eventRows, runInbox } from "../test/consume.js";
+import { consumeEmail, type OutgoingEmail } from "@repo/events/consumers";
+import { consumerEventOf, eventRows, runInbox } from "../test/consume.js";
 import { app, cookie, handle, signedWebhook, startHarness, stopHarness } from "../test/fixtures.js";
 import { inOrder } from "../test/in-order.js";
 
@@ -137,7 +138,7 @@ describe("what the owners are told", () => {
     expect([a.statusCode, b.statusCode, (await runGrace()).statusCode]).toEqual([200, 200, 200]);
     expect((await eventRows(handle, ["remind", "remind-late", "remind-storage"])).map((row) => row.payload)).toEqual([
       { invoiceId: "remind", daysLeft: 3 },
-      { invoiceId: "remind-late", daysLeft: 0 },
+      { invoiceId: "remind-late", kind: "overdue" },
     ]);
     // The next day is another reminder.
     await handle.db.update(workspaceInvoices).set({ dueAt: new Date(Date.now() + 2 * DAY) }).where(eq(workspaceInvoices.id, "remind"));
@@ -145,6 +146,29 @@ describe("what the owners are told", () => {
     expect(await eventRows(handle, ["remind"])).toHaveLength(2);
     // Two reminders of one invoice fold; both are still rows.
     expect(await titles("remind", "remind-late")).toEqual(["Invoice due in 2 days", "Invoice due in 3 days", "Payment overdue — grace period running"]);
+  });
+
+  it("an overdue invoice inside its grace, in the Inbox and by email, with the day it locks", async () => {
+    await planInvoice("grace-mail", "overdue", 5);
+    await runGrace();
+    const [event, ...more] = await eventRows(handle, ["grace-mail"]);
+    expect([event!.payload, more]).toEqual([{ invoiceId: "grace-mail", kind: "three_days_left" }, []]);
+    const mails: OutgoingEmail[] = [];
+    // The mail is sent once, however often its job is tried.
+    const send = () => consumeEmail({ db: handle.db, deliver: async (mail) => (mails.push(mail), {}) }, consumerEventOf(event!));
+    await send();
+    await send();
+    const day = new Date(Date.now() + 2 * DAY).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+    expect(mails).toMatchObject([{ to: "maya@starship.test", subject: "Pay soon to keep the workspace writable", body: expect.stringContaining(day) }]);
+    expect(await titles("grace-mail")).toEqual(["Pay soon to keep the workspace writable"]);
+    // Paid before the mail went: nobody is chased.
+    await planInvoice("grace-paid", "overdue", 1);
+    await runGrace();
+    const [late] = await eventRows(handle, ["grace-paid"]);
+    await pay("grace-paid");
+    mails.length = 0;
+    await consumeEmail({ db: handle.db, deliver: async (mail) => (mails.push(mail), {}) }, consumerEventOf(late!));
+    expect(mails).toEqual([]);
   });
 
   it("the end of the grace period, by whichever check found it", async () => {

@@ -16,11 +16,13 @@ export { accrueDeliverableEarning, accrueTaskEarning, type DeliverableEarningInp
 export { ReviewNotFoundError } from "./errors.js";
 export { evaluateRequest } from "./evaluate.js";
 export {
+  remindOfGrace,
   runGraceCheck,
   STALE_STORAGE_INVOICE_DAYS,
   voidStaleStorageInvoices,
   type GraceAuditSource,
   type GraceCheckResult,
+  type SentGraceReminder,
 } from "./grace.js";
 export {
   lockReviewChain,
