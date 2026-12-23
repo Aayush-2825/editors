@@ -337,7 +337,8 @@ Reading stays allowed, including studio, team, payout and billing pages (A5.3b).
 | Role changed | `permission_epoch++`; cached decisions invalidated; the user's pending reviewer assignments on open requests become `ineligible` if the new role cannot decide (e.g. PM → editor); ALL-rule requests recompute over eligible reviewers and, if none remain, the PM is notified (request stays open) |
 | Share link revoked | New guest sessions and new playback/download authorizations denied immediately; already-issued signed URLs stay valid until their expiry (≤ 15 min playlist/segment TTL, ≤ 5 min download TTL) |
 | Version made internal | Removed from portal/link listings; next playlist authorization denied |
-| Workspace suspended | No new playback or upload authorization |
+| Workspace suspended | No new playback or upload authorization; its sockets are disconnected |
+| Workspace locked or unlocked | `workspace.status_changed`, written in the command's transaction, reaches every realtime node through the realtime-access consumer within seconds. A `/yjs` connection whose right to write no longer matches is closed with 4423; the editor connects again by itself, read-only or writable |
 
 Requests carry the actor's `epoch`; if it differs from the current one, the server reloads the context (no stale grants).
 

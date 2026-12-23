@@ -151,6 +151,17 @@ export function createRealtimeServer(options?: {
     subscriber: accessEventsClient,
     // Open script documents are not Socket.IO sockets: ask them again too.
     afterChange: (event) => scriptSync.recheck(event),
+    onWorkspaceStatus: async (workspaceId) => {
+      const [workspace] = await repository
+        .systemScope(workspaceId, "realtime workspace status")
+        .select({ status: workspaces.status })
+        .from(workspaces)
+        .limit(1);
+      const status = workspace?.status ?? "suspended";
+      scriptSync.recheckWorkspace(workspaceId, status);
+      // Chat asks for the status at every event; a suspended workspace is not listened to either.
+      if (status === "suspended") io.local.in(`ws:${workspaceId}`).disconnectSockets(true);
+    },
     channelIdsForProjects: async (workspaceId, projectIds) => {
       if (projectIds.length === 0) return [];
       const rows = await repository

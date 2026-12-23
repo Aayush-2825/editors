@@ -23,7 +23,7 @@ import {
   type Database,
 } from "@repo/db";
 import { findScriptWorkspace } from "@repo/db/lookups";
-import { canEditScript, canViewScriptByVisibility, type AccessChangedEvent, type WorkspaceRole } from "@repo/shared";
+import { canEditScript, canViewScriptByVisibility, isWorkspaceWritable, type AccessChangedEvent, type WorkspaceRole, type WorkspaceStatus } from "@repo/shared";
 import { Hocuspocus, type Connection, type Document } from "@hocuspocus/server";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import * as Y from "yjs";
@@ -31,6 +31,7 @@ import { fillEmptyScript, scriptPlainText } from "./script-text.js";
 import {
   CLOSE_DOCUMENT_TOO_LARGE,
   CLOSE_FORBIDDEN,
+  CLOSE_WORKSPACE_STATUS,
   DEFAULT_YJS_LIMITS,
   isAllowedYjsOrigin,
   parseScriptDocumentName,
@@ -164,9 +165,8 @@ export function createScriptSync(options: ScriptSyncOptions) {
       pendingByDocument.set(ctx.documentName, (pendingByDocument.get(ctx.documentName) ?? 0) + 1);
       try {
         // There is a window between this check and the connection being registered
-        // (when `onAuthenticate` returns). An access-changed event handled in it finds
-        // no connection to evict and is not replayed: the person is re-checked on the
-        // next access change for them (`recheck`).
+        // (when `onAuthenticate` returns). A change handled in it finds no connection
+        // to close and is not replayed, so `connected` asks once more.
         const access = await authorizeScript(session.user.id, scriptId);
         if (!access.ok) throw new Error(access.reason);
 
@@ -184,6 +184,11 @@ export function createScriptSync(options: ScriptSyncOptions) {
         if (left <= 0) pendingByDocument.delete(ctx.documentName);
         else pendingByDocument.set(ctx.documentName, left);
       }
+    },
+    async connected({ connection, context }) {
+      const access = await authorizeScript(context.userId, context.scriptId);
+      if (!access.ok) evict(connection, CLOSE_FORBIDDEN, access.reason);
+      else if (access.readOnly && !connection.readOnly) evict(connection, CLOSE_WORKSPACE_STATUS, "WORKSPACE_STATUS_CHANGED");
     },
     async onLoadDocument(ctx) {
       const scriptId = parseScriptDocumentName(ctx.documentName);
@@ -293,6 +298,21 @@ export function createScriptSync(options: ScriptSyncOptions) {
           const access = await answers.get(key)!;
           if (!access.ok) evict(connection, CLOSE_FORBIDDEN, access.reason);
           else if (access.readOnly) connection.readOnly = true;
+        }
+      }
+    },
+
+    /**
+     * The workspace's status changed: whoever may write in a locked workspace, or
+     * not in an open one, is closed. The editor connects again by itself and the
+     * same rule as ever says what it may do, which it cannot be told otherwise.
+     */
+    recheckWorkspace(workspaceId: string, status: WorkspaceStatus): void {
+      const writable = isWorkspaceWritable(status);
+      for (const document of [...hocuspocus.documents.values()]) {
+        for (const connection of document.getConnections()) {
+          if ((connection.context as Partial<ConnectionContext> | undefined)?.workspaceId !== workspaceId) continue;
+          if (status === "suspended" || connection.readOnly === writable) evict(connection, CLOSE_WORKSPACE_STATUS, "WORKSPACE_STATUS_CHANGED");
         }
       }
     },

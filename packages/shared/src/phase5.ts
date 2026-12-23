@@ -254,6 +254,13 @@ export const accessChangedEventSchema = z.object({
 });
 export type AccessChangedEvent = z.infer<typeof accessChangedEventSchema>;
 
+/** On the same channel, about the whole workspace: each node reads what the status is now. */
+export const workspaceStatusMessageSchema = z.object({
+  workspaceId: z.string().min(1),
+  change: z.literal("workspace_status"),
+});
+export type WorkspaceStatusMessage = z.infer<typeof workspaceStatusMessageSchema>;
+
 export const notificationServerEventSchema = z.object({
   workspaceId: z.string().trim().min(1),
   userId: z.string().trim().min(1),
