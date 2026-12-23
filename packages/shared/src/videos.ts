@@ -184,6 +184,12 @@ export const createVideoCommentSchema = z.object({
   annotation: z.unknown().optional(),
 });
 
+/** A comment on a task: always the team's, so neither a frame nor an audience (P2-A). */
+export const createTaskCommentSchema = z.strictObject({
+  body: createVideoCommentSchema.shape.body,
+  parentId: createVideoCommentSchema.shape.parentId,
+});
+
 export const createShareLinkSchema = z.object({
   scope: shareLinkScopeSchema,
   mode: shareLinkModeSchema.default("review"),

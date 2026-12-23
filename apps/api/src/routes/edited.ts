@@ -45,8 +45,6 @@ import { idempotently } from "../lib/idempotency.js";
 import { durationMsOf } from "../lib/media-wire.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
-import type { NotificationService } from "../services/notifications.js";
-import { notifyTaskAssigned } from "../services/task-assigned.js";
 import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
 
 export interface EditedRoutesDeps {
@@ -54,7 +52,6 @@ export interface EditedRoutesDeps {
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
   storage?: StorageClient;
-  notificationService?: NotificationService;
 }
 
 const params = z.object({ projectId: z.string().min(1) });
@@ -219,14 +216,7 @@ export function createEditedRoutes(deps: EditedRoutesDeps): FastifyPluginAsyncZo
         const userId = actorUserId(authz.actor)!;
         return idempotently(repo, request, reply, userId, async (complete) => {
           const audit = { actorUserId: userId, ipAddress: getClientIp(request), userAgent: getUserAgent(request) };
-          const planned = await planVideo(repo, { projectId, statusId: status.id, video, audit }, complete);
-          await notifyTaskAssigned(
-            deps.notificationService,
-            repo,
-            { id: planned.taskId, projectId, title: video.name, description: video.description, assigneeId: video.assigneeId },
-            userId,
-          );
-          return planned;
+          return planVideo(repo, { projectId, statusId: status.id, video, audit }, complete);
         });
       },
     );

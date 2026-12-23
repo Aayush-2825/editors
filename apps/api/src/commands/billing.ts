@@ -1,9 +1,9 @@
 /**
- * Billing commands behind the platform console (F11), and the owner notices
- * they share with the provider webhook.
+ * Billing commands behind the platform console (F11) and the provider webhook.
+ * What the owners hear of them goes through the outbox, in the same transaction.
  */
 import { getBillingProvider } from "@repo/billing";
-import { runGraceCheck as graceCheck } from "@repo/commands";
+import { appendEvent, runGraceCheck as graceCheck } from "@repo/commands";
 import {
   addStorageQuota,
   and,
@@ -16,44 +16,17 @@ import {
   lt,
   not,
   or,
+  outboxEvents,
   workspaceInvoices,
-  workspaceMembers,
   workspaces,
-  type createRepository,
   type ScopedRepository,
 } from "@repo/db";
 import { BYTES_PER_GB_DECIMAL, GRACE_PERIOD_DAYS, type BillingProviderName } from "@repo/shared";
 import { buildWorkspaceAppUrl, type DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import type { Complete } from "../lib/idempotency.js";
-import type { NotificationService } from "../services/notifications.js";
 import type { AuditSource } from "./support.js";
 import { workspaces as workspaceCommands } from "./workspaces.js";
-
-export interface OwnerNotice {
-  readonly type: "payment_overdue" | "billing" | "storage_alert";
-  readonly title: string;
-  readonly body: string;
-  readonly linkUrl?: string;
-  readonly dedupeKey?: string;
-}
-
-export function ownerNotifier(
-  repository: ReturnType<typeof createRepository>,
-  notifications: NotificationService | undefined,
-) {
-  return async (workspaceId: string, notice: OwnerNotice): Promise<void> => {
-    if (!notifications) return;
-    const owners = await repository
-      .systemScope(workspaceId, "notify workspace owners")
-      .select({ userId: workspaceMembers.userId })
-      .from(workspaceMembers)
-      .where(eq(workspaceMembers.role, "agency_owner"));
-    for (const owner of owners) {
-      await notifications.notify({ workspaceId, userId: owner.userId, ...notice });
-    }
-  };
-}
 
 export interface NewInvoice {
   readonly amountCents: number;
@@ -190,52 +163,43 @@ export async function storagePrice(repo: ScopedRepository, gigabytes: number) {
   };
 }
 
+const BILLING = { kind: "system", id: "billing" } as const;
+
+/**
+ * Reminds the owners of the open plan invoices, once for each number of days left.
+ * Storage is optional: an unpaid storage invoice is never chased or locks anyone.
+ */
+async function remindOfOpenInvoices(tx: ScopedRepository): Promise<void> {
+  const open = await tx
+    .select({ id: workspaceInvoices.id, dueAt: workspaceInvoices.dueAt })
+    .from(workspaceInvoices)
+    .where(and(eq(workspaceInvoices.status, "open"), isNull(workspaceInvoices.storageGb)))
+    .orderBy(workspaceInvoices.id);
+  const reminders = await tx
+    .select({ invoiceId: outboxEvents.aggregateId, daysLeft: outboxEvents.aggregateSeq })
+    .from(outboxEvents)
+    .where(and(eq(outboxEvents.type, "billing.payment_due"), inArray(outboxEvents.aggregateId, open.map((invoice) => invoice.id))));
+  for (const { id: invoiceId, dueAt } of open) {
+    const daysLeft = Math.max(0, Math.ceil((dueAt.getTime() - Date.now()) / 86_400_000));
+    if (reminders.some((sent) => sent.invoiceId === invoiceId && sent.daysLeft === daysLeft)) continue;
+    // Invoices have no `event_seq`; the days left tell their reminders apart.
+    await appendEvent(tx, { type: "billing.payment_due", aggregate: { id: invoiceId, seq: daysLeft }, actor: BILLING, payload: { invoiceId, daysLeft } });
+  }
+}
+
 /**
  * Reminds owners of open invoices and, past the grace period, marks them
  * overdue and locks the workspace (§4.4) in one transaction.
  */
-export async function runGraceCheck(
-  repo: ScopedRepository,
-  notify: ReturnType<typeof ownerNotifier>,
-  audit: AuditSource,
-) {
-  const { workspaceId } = repo;
-  // Storage is optional: an unpaid storage invoice is never chased or locks anyone.
-  const dunned = and(eq(workspaceInvoices.status, "open"), isNull(workspaceInvoices.storageGb));
-  const open = await repo
-    .select({ id: workspaceInvoices.id, dueAt: workspaceInvoices.dueAt })
-    .from(workspaceInvoices)
-    .where(dunned);
-
-  // Remind the owner while the grace period is still running.
-  for (const invoice of open) {
-    const days = Math.max(0, Math.ceil((invoice.dueAt.getTime() - Date.now()) / 86_400_000));
-    const due = `${days} day${days === 1 ? "" : "s"}`;
-    await notify(workspaceId, {
-      type: "payment_overdue",
-      title: days > 0 ? `Invoice due in ${due}` : "Payment overdue — grace period running",
-      body:
-        days > 0
-          ? `Payment for invoice ${invoice.id} is due in ${due}. The workspace stays writable until the grace period ends.`
-          : `Payment for invoice ${invoice.id} is overdue. After ${GRACE_PERIOD_DAYS} days the workspace becomes read-only until the payment is confirmed.`,
-      linkUrl: "/billing",
-      dedupeKey: `billing-reminder:${invoice.id}:${days}`,
-    });
-  }
-
-  // The one grace check, shared with the worker: workspace lock first, overdue invoices included.
-  const result = await graceCheck(repo, audit);
-  if (result.transitionedToReadOnly) {
-    await notify(workspaceId, {
-      type: "payment_overdue",
-      title: "Workspace is now read-only",
-      body: `The grace period of ${GRACE_PERIOD_DAYS} days ended with ${result.overdueCount} unpaid invoice${result.overdueCount === 1 ? "" : "s"}. Uploads, edits and comments are paused until the payment is confirmed. Existing files and playback stay available.`,
-      linkUrl: "/billing",
-      dedupeKey: `billing-read-only:${result.invoiceIds.join("-")}`,
-    });
-  }
-
-  return { transitionedToReadOnly: result.transitionedToReadOnly, overdueCount: result.overdueCount };
+export async function runGraceCheck(repo: ScopedRepository, audit: AuditSource) {
+  return repo.transaction(async (tx) => {
+    // Checks of one workspace take turns, or two would both remind; a payment waits for the whole of one.
+    await lockWorkspace(tx);
+    await remindOfOpenInvoices(tx);
+    // The one grace check, shared with the worker, overdue invoices included.
+    const { transitionedToReadOnly, overdueCount } = await graceCheck(tx, audit);
+    return { transitionedToReadOnly, overdueCount };
+  });
 }
 
 export interface PaymentEvent {
@@ -328,11 +292,14 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
       },
       { actorUserId: null, action: "workspace.payment_recorded", metadata: { eventId: event.eventId } },
     );
-    return {
-      outcome: "paid",
-      storageGb: paid.storageGb,
-      restored: before.status === "read_only" && after.status === "active",
-    };
+    const restored = before.status === "read_only" && after.status === "active";
+    await appendEvent(tx, {
+      type: "billing.payment_confirmed",
+      aggregate: { id: paid.id, seq: 0 },
+      actor: BILLING,
+      payload: { invoiceId: paid.id, storageGb: paid.storageGb, restored },
+    });
+    return { outcome: "paid", storageGb: paid.storageGb, restored };
   });
 }
 
@@ -361,6 +328,7 @@ export async function failPayment(repo: ScopedRepository, eventId: string, invoi
       (row) => (row.status === "active" ? ["mark_past_due"] : []),
       { actorUserId: null, action: "workspace.past_due", metadata: { eventId, invoiceId } },
     );
+    await appendEvent(tx, { type: "billing.payment_failed", aggregate: { id: invoiceId, seq: 0 }, actor: BILLING, payload: { invoiceId } });
     return true;
   });
 }

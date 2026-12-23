@@ -33,19 +33,17 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { tasks as taskCommands } from "../commands/index.js";
+import { announceAssignee } from "../commands/tasks.js";
 import { ApiHttpError, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
 import { orderKeyAtEnd, orderKeyAtIndex } from "../lib/order-keys.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
-import type { NotificationService } from "../services/notifications.js";
-import { notifyTaskAssigned } from "../services/task-assigned.js";
 
 export interface TaskRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
-  notificationService?: NotificationService;
 }
 
 export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
@@ -331,41 +329,43 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
 
         const now = new Date();
         const taskId = generateId();
-        const [created] = await repo
-          .insert(tasks)
-          .values({
-            id: taskId,
+        const audit = { actorUserId: userId, ipAddress: getClientIp(request), userAgent: getUserAgent(request) };
+        const created = await repo.transaction(async (tx) => {
+          const [row] = await tx
+            .insert(tasks)
+            .values({
+              id: taskId,
+              workspaceId: workspaceId,
+              projectId: project.id,
+              statusId: targetStatus.id,
+              assigneeId: request.body.assigneeId ?? null,
+              createdById: userId,
+              title: request.body.title,
+              description: request.body.description ?? null,
+              priority: request.body.priority,
+              dueAt: request.body.dueAt ? new Date(request.body.dueAt) : null,
+              position,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .returning();
+
+          await tx.insert(auditLogs).values({
+            id: generateId(),
             workspaceId: workspaceId,
-            projectId: project.id,
-            statusId: targetStatus.id,
-            assigneeId: request.body.assigneeId ?? null,
-            createdById: userId,
-            title: request.body.title,
-            description: request.body.description ?? null,
-            priority: request.body.priority,
-            dueAt: request.body.dueAt ? new Date(request.body.dueAt) : null,
-            position,
-            createdAt: now,
-            updatedAt: now,
-          })
-          .returning();
+            ...audit,
+            action: "task.created",
+            targetType: "task",
+            targetId: taskId,
+            metadata: {
+              projectId: project.id,
+              statusId: targetStatus.id,
+            },
+          });
 
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: workspaceId,
-          actorUserId: userId,
-          action: "task.created",
-          targetType: "task",
-          targetId: taskId,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: {
-            projectId: project.id,
-            statusId: targetStatus.id,
-          },
+          await announceAssignee(tx, row!, audit);
+          return row;
         });
-
-        await notifyTaskAssigned(deps.notificationService, repo, { ...request.body, id: taskId }, userId);
 
         return reply.status(201).send({ task: created });
       },

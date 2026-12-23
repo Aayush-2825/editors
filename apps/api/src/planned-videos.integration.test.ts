@@ -34,6 +34,7 @@ import {
   WORK,
   type Who,
 } from "../test/hierarchy-harness.js";
+import { deliverAll } from "../test/consume.js";
 import { queriesOf } from "../test/queries.js";
 import { bothOrders, lastAudit, outcome } from "../test/raw-tree.js";
 
@@ -156,8 +157,10 @@ describe("planning a video", () => {
   });
 
   it("tells the assignee once, and never the person who planned it", async () => {
-    const told = async (taskId: string) =>
-      (await handle.db.select().from(notifications).where(eq(notifications.type, "task_assigned"))).filter((row) => row.linkUrl?.includes(projectId) && row.title.includes(taskId));
+    const told = async (taskId: string) => {
+      await deliverAll(handle, "a");
+      return (await handle.db.select().from(notifications).where(eq(notifications.type, "task_assigned"))).filter((row) => row.linkUrl?.includes(projectId) && row.title.includes(taskId));
+    };
     const name = randomUUID();
     const headers = { "idempotency-key": randomUUID() };
     for (let i = 0; i < 2; i++) expect((await plan({ name, assigneeId: userIds.editor }, "pm", projectId, headers)).statusCode).toBe(201);

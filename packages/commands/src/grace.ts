@@ -22,6 +22,7 @@ import {
 } from "@repo/db";
 import { SYSTEM_ACTOR, overdueLockPath, workspaceBillingMachine } from "@repo/domain";
 import { GRACE_PERIOD_DAYS } from "@repo/shared";
+import { appendEvent } from "./events.js";
 
 const DAY_MS = 86_400_000;
 
@@ -131,6 +132,12 @@ export async function runGraceCheck(
         },
       });
     }
+    await appendEvent(tx, {
+      type: "workspace.grace_ended",
+      aggregate: { id: row.id, seq: row.eventSeq },
+      actor: { kind: "system", id: "grace-check" },
+      payload: { invoiceIds },
+    });
     return { overdueCount: due.length, invoiceIds, transitionedToReadOnly: true };
   });
 }

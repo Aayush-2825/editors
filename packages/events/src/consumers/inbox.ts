@@ -5,11 +5,12 @@
  * nothing. The unique `(workspace, user, source_event, type)` index backs that
  * up if `processed_events` ever misses. The badge update goes out after commit.
  */
-import { generateId, notifications, type Database } from "@repo/db";
+import { and, eq, generateId, gt, inArray, isNull, notifications, or, type Database, type ScopedRepository } from "@repo/db";
 import { runConsumer } from "@repo/db/outbox";
 import { NOTIFICATIONS_CHANNEL } from "@repo/shared";
 import type { ConsumerEvent } from "./envelope.js";
-import { resolveDeliveries } from "./deliveries.js";
+import { resolveDeliveries, type ResolvedDelivery } from "./deliveries.js";
+import { CONVERSATION_WINDOW_MS, lockRecipients } from "./recipients.js";
 
 export const INBOX_CONSUMER = "inbox";
 
@@ -28,13 +29,40 @@ export interface InboxResult {
   readonly inserted: number;
 }
 
+/**
+ * The unread items this one takes the place of (F10): about the same thing, to
+ * the same person, from the last ten minutes. Locked, as they may be read or
+ * archived right now; what was acted on first is left alone.
+ */
+async function standing(repo: ScopedRepository, d: ResolvedDelivery, now: Date): Promise<string[]> {
+  const rows = await repo
+    .select({ id: notifications.id })
+    .from(notifications)
+    .where(
+      and(
+        eq(notifications.userId, d.userId),
+        eq(notifications.groupKey, d.groupKey),
+        isNull(notifications.readAt),
+        isNull(notifications.archivedAt),
+        isNull(notifications.groupedIntoId),
+        gt(notifications.createdAt, new Date(now.getTime() - CONVERSATION_WINDOW_MS)),
+      ),
+    )
+    .orderBy(notifications.id)
+    .for("update");
+  return rows.map((row) => row.id);
+}
+
 export async function consumeInbox(deps: InboxDeps, event: ConsumerEvent): Promise<InboxResult> {
   const run = await runConsumer(deps.db, INBOX_CONSUMER, { id: event.eventId, workspaceId: event.workspaceId }, async (repo) => {
     const deliveries = await resolveDeliveries(repo, event);
+    // Two events about one thing take turns, or each would miss the other's item.
+    await lockRecipients(repo, deliveries.map((d) => d.userId));
     const stored: { userId: string; payload: Record<string, unknown> }[] = [];
     for (const d of deliveries) {
       const id = generateId();
       const createdAt = new Date();
+      const older = await standing(repo, d, createdAt);
       const rows = await repo
         .insert(notifications)
         .values({
@@ -57,6 +85,12 @@ export async function consumeInbox(deps: InboxDeps, event: ConsumerEvent): Promi
         .onConflictDoNothing()
         .returning({ id: notifications.id });
       if (rows.length === 0) continue;
+      if (older.length > 0) {
+        await repo
+          .update(notifications)
+          .set({ groupedIntoId: id })
+          .where(or(inArray(notifications.id, older), inArray(notifications.groupedIntoId, older)));
+      }
       stored.push({
         userId: d.userId,
         payload: { id, type: d.type, title: d.title, body: d.body, linkUrl: d.linkUrl, isRead: false, createdAt: createdAt.toISOString() },

@@ -8,25 +8,22 @@ import { computeStorageQuotaState, createInvoiceSchema } from "@repo/shared";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { createInvoice, ownerNotifier, runGraceCheck } from "../commands/billing.js";
+import { createInvoice, runGraceCheck } from "../commands/billing.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { idempotently } from "../lib/idempotency.js";
 import { getClientIp, getUserAgent, requireAuthenticatedActor } from "../middleware/auth-tenant.js";
-import type { NotificationService } from "../services/notifications.js";
 
 export interface PlatformBillingRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
-  notificationService?: NotificationService;
 }
 
 const params = z.object({ workspaceId: z.string().min(1) });
 
 export function createPlatformBillingRoutes(deps: PlatformBillingRoutesDeps): FastifyPluginAsyncZod {
   const repository = createRepository(deps.db);
-  const notify = ownerNotifier(repository, deps.notificationService);
   const base = "/api/v1/platform/workspaces/:workspaceId/billing";
 
   /** The platform admin's scope on one existing workspace. */
@@ -80,7 +77,7 @@ export function createPlatformBillingRoutes(deps: PlatformBillingRoutesDeps): Fa
 
     app.post(`${base}/run-grace-check`, { schema: { params } }, async (request) => {
       const { repo, audit } = await open(request, request.params.workspaceId);
-      return runGraceCheck(repo, notify, audit);
+      return runGraceCheck(repo, audit);
     });
   };
 }

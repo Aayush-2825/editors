@@ -16,6 +16,7 @@ import {
   isNotNull,
   isNull,
   or,
+  tasks,
   versionOpenedNow,
   versionOpenedSinceComment,
   versionOpeningDue,
@@ -23,6 +24,7 @@ import {
   workspaceMembers,
   type ScopedRepository,
 } from "@repo/db";
+import { appendEvent } from "@repo/commands";
 import type { CommentAudience } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import { guestIdentityFor } from "./guests.js";
@@ -50,6 +52,8 @@ export interface VersionComment extends CommentText {
   readonly frame: number | null;
   /** Honoured only for a top-level comment by a PM or owner. */
   readonly requestedAudience?: CommentAudience;
+  /** Seeded history tells nobody. */
+  readonly silent?: boolean;
 }
 
 export interface TaskComment extends CommentText {
@@ -90,9 +94,13 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
   const place = placeOf(input);
 
   return repo.transaction(async (tx) => {
-    // Locks (MASTER §5): guest identity → version → the parent, whose audience a manager may be changing.
+    // Locks (MASTER §5): guest identity → version or task → the parent, whose audience a manager may be changing.
     const guest = author.kind === "guest" ? await guestIdentityFor(tx, tx.workspaceId, author) : null;
     let inherited: CommentAudience | undefined;
+    if (subject.kind === "task") {
+      const [task] = await tx.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, subject.id)).for("key share");
+      if (!task) throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
+    }
     if (input.parentId) {
       if (subject.kind === "version") await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("key share");
       const [parent] = await tx
@@ -135,7 +143,32 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       })
       .returning();
 
+    if (subject.kind === "version" && !(input as VersionComment).silent) await announce(tx, comment!, author);
     return { comment: comment! };
+  });
+}
+
+/** Tells the outbox. A guest's comment and one on a task notify nobody yet, so they have no event. */
+async function announce(tx: ScopedRepository, comment: typeof comments.$inferSelect, author: CommentAuthor): Promise<void> {
+  if (author.kind === "guest" || comment.versionId === null) return;
+  const [video] = await tx
+    .select({ id: deliverables.id, projectId: deliverables.projectId })
+    .from(versions)
+    .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
+    .where(eq(versions.id, comment.versionId))
+    .limit(1);
+  await appendEvent(tx, {
+    type: "comment.created",
+    aggregate: { id: comment.id, seq: 0 },
+    actor: { kind: author.kind === "client" ? "client" : "member", id: author.userId },
+    payload: {
+      commentId: comment.id,
+      versionId: comment.versionId,
+      deliverableId: video!.id,
+      projectId: video!.projectId,
+      audience: comment.audience,
+      parentId: comment.parentId,
+    },
   });
 }
 

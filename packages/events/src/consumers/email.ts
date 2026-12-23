@@ -10,6 +10,8 @@
  *    `sending`. It commits before anything is sent.
  * 2. Each claimed row is sent outside any transaction, then marked `sent` (the
  *    row id is the SMTP `Message-ID`) or `failed`.
+ *    A conversation (chat, the comments of a version) mails each person once in
+ *    ten minutes; the Inbox has the rest.
  * 3. If any row failed, the job throws and BullMQ retries; a retry claims only
  *    `failed` rows, so a sent mail is never sent again.
  * 4. Only when every row of the event is final (`sent`, `suppressed` or
@@ -25,8 +27,10 @@ import {
   emailDeliveries,
   eq,
   generateId,
+  gt,
   inArray,
   notificationPreferences,
+  outboxEvents,
   users,
   workspaceMembers,
   type Database,
@@ -35,7 +39,8 @@ import {
 import { isEventProcessed, markEventProcessed } from "@repo/db/outbox";
 import { emailAllowedByPreferences, type NotificationType } from "@repo/shared";
 import type { ConsumerEvent } from "./envelope.js";
-import { resolveDeliveries, resolveGuestMails, type GuestMail, type ResolvedDelivery } from "./deliveries.js";
+import { conversationOf, resolveDeliveries, resolveGuestMails, type GuestMail, type ResolvedDelivery } from "./deliveries.js";
+import { CONVERSATION_WINDOW_MS, lockRecipients } from "./recipients.js";
 
 export const EMAIL_CONSUMER = "email";
 
@@ -97,11 +102,32 @@ interface Wanted {
   readonly prepare: () => Promise<Unsent | string>;
 }
 
-function toMember(repo: ScopedRepository, delivery: ResolvedDelivery, now: Date): Wanted {
+/** Who has just been mailed about the event's conversation, as `recipient:template`. */
+async function justMailed(repo: ScopedRepository, event: ConsumerEvent, userIds: readonly string[], now: Date): Promise<Set<string>> {
+  const conversation = conversationOf(event);
+  if (conversation === null || userIds.length === 0) return new Set();
+  // Two events of one conversation take turns, or both would find no mail yet.
+  await lockRecipients(repo, userIds);
+  const rows = await repo
+    .select({ recipient: emailDeliveries.recipient, template: emailDeliveries.template, type: outboxEvents.type, payload: outboxEvents.payload })
+    .from(emailDeliveries)
+    .innerJoin(outboxEvents, eq(outboxEvents.id, emailDeliveries.eventId))
+    .where(
+      and(
+        inArray(emailDeliveries.recipient, [...userIds]),
+        inArray(emailDeliveries.status, ["sending", "sent", "unknown"]),
+        gt(emailDeliveries.createdAt, new Date(now.getTime() - CONVERSATION_WINDOW_MS)),
+      ),
+    );
+  return new Set(rows.filter((row) => conversationOf(row) === conversation).map((row) => `${row.recipient}:${row.template}`));
+}
+
+function toMember(repo: ScopedRepository, delivery: ResolvedDelivery, now: Date, mailed: ReadonlySet<string>): Wanted {
   const { userId } = delivery;
   return {
     row: { recipientKind: "user", recipient: userId, template: delivery.type },
     prepare: async () => {
+      if (mailed.has(`${userId}:${delivery.type}`)) return "mailed about this conversation in the last ten minutes";
       const [user] = await repo
         .select({ email: users.email, name: users.name, deletedAt: users.deletedAt })
         .from(workspaceMembers)
@@ -148,8 +174,9 @@ function toGuest(repo: ScopedRepository, mail: GuestMail): Wanted {
 async function claim(repo: ScopedRepository, event: ConsumerEvent, now: Date): Promise<{ claims: Claim[]; suppressed: number }> {
   const eventId = BigInt(event.eventId);
   const members = (await resolveDeliveries(repo, event)).filter((delivery) => delivery.email);
+  const mailed = await justMailed(repo, event, members.map((delivery) => delivery.userId), now);
   const mails = [
-    ...members.map((delivery) => toMember(repo, delivery, now)),
+    ...members.map((delivery) => toMember(repo, delivery, now, mailed)),
     ...(await resolveGuestMails(repo, event)).map((mail) => toGuest(repo, mail)),
   ];
   const wanted = new Map(mails.map((mail) => [`${mail.row.recipient}:${mail.row.template}`, mail]));

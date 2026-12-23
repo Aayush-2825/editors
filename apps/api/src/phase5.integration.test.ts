@@ -17,6 +17,7 @@ import {
   testDatabaseUrls,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { runInbox } from "../test/consume.js";
 import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
@@ -296,6 +297,7 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
     });
     expect(sendMsg.statusCode).toBe(201);
     const sentMessageId = sendMsg.json<{ message: { id: string } }>().message.id;
+    await runInbox(dbHandle, [sentMessageId]);
 
     const scriptNotifs = await app.inject({
       method: "GET",

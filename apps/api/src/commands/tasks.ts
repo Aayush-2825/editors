@@ -1,3 +1,4 @@
+import { appendEvent, eventActorOf } from "@repo/commands";
 import {
   auditLogs,
   eq,
@@ -21,6 +22,17 @@ import { lockDelivered } from "./deliverables.js";
 import { assertFresh, assertWritableFor, versioned, type AuditSource } from "./support.js";
 
 export type TaskRow = typeof tasksTable.$inferSelect;
+
+/** Tells the outbox that a new task is someone's; the consumer leaves out whoever took it themself. */
+export async function announceAssignee(tx: ScopedRepository, task: TaskRow, source: AuditSource): Promise<void> {
+  if (task.assigneeId === null) return;
+  await appendEvent(tx, {
+    type: "task.assigned",
+    aggregate: { id: task.id, seq: task.eventSeq },
+    actor: eventActorOf(source),
+    payload: { taskId: task.id, projectId: task.projectId, assigneeId: task.assigneeId },
+  });
+}
 
 /** Plain field edits a PATCH may carry alongside a status change. */
 export type TaskEdits = Partial<

@@ -72,7 +72,6 @@ import { createWorkflowRoutes } from "./routes/workflow.js";
 import { createWorkloadRoutes } from "./routes/workload.js";
 import { createWorkspaceRoutes } from "./routes/workspace.js";
 import type { VideoQueueHandle } from "./services/video-queue.js";
-import { createNotificationService, type NotificationService } from "./services/notifications.js";
 import {
   createWorkspaceSlugCache,
   type WorkspaceSlugCache,
@@ -109,7 +108,6 @@ export interface BuildApiServerDeps {
   logger?: Parameters<typeof loggerOptions>[0];
   storage?: StorageClient;
   videoQueue?: VideoQueueHandle;
-  notificationService?: NotificationService;
   publishChatEvent?: (event: import("@repo/shared").ChatServerEvent) => void | Promise<void>;
   /** Sees every route as it is registered; the tenant fuzz suite collects them. */
   onRoute?: (route: { method: string | string[]; url: string }) => void;
@@ -153,13 +151,6 @@ export async function buildApiServer(
 
   const workspaceCache =
     deps.workspaceCache ?? createWorkspaceSlugCache(deps.db, deps.redis);
-
-  const notificationService =
-    deps.notificationService ??
-    createNotificationService({
-      db: deps.db,
-      redis: deps.redis,
-    });
 
   await app.register(helmet, {
     contentSecurityPolicy: false,
@@ -323,7 +314,6 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
-      notificationService,
     }),
   );
 
@@ -403,7 +393,6 @@ export async function buildApiServer(
       auth: deps.auth,
       domainConfig: deps.domainConfig,
       storage: deps.storage,
-      notificationService,
     }),
   );
 
@@ -429,7 +418,6 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
-      notificationService,
     }),
   );
 
@@ -440,7 +428,6 @@ export async function buildApiServer(
       domainConfig: deps.domainConfig,
       storage: deps.storage,
       videoQueue: deps.videoQueue,
-      notificationService,
     }),
   );
 
@@ -515,7 +502,6 @@ export async function buildApiServer(
         if (!deps.redis) return;
         await deps.redis.publish(CHAT_EVENTS_CHANNEL, JSON.stringify(event));
       }),
-      notificationService,
     }),
   );
 
@@ -558,7 +544,6 @@ export async function buildApiServer(
       auth: deps.auth,
       domainConfig: deps.domainConfig,
       webhookSecret: deps.billingWebhookSecret ?? process.env.BILLING_WEBHOOK_SECRET,
-      notificationService,
     }),
   );
 

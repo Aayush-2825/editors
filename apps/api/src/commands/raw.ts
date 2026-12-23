@@ -7,6 +7,7 @@
  *
  * Lock order: members → project → folders → files → assignments.
  */
+import { appendEvent, eventActorOf } from "@repo/commands";
 import {
   and,
   auditLogs,
@@ -377,6 +378,20 @@ async function assign(
         .onConflictDoNothing()
         .returning(changed);
       await log("raw.assigned", added);
+      for (const memberId of [...new Set(added.map((row) => row.memberId))].sort()) {
+        const given = added.filter((row) => row.memberId === memberId);
+        await appendEvent(tx, {
+          type: "raw.assigned",
+          aggregate: { id: projectId, seq: 0 },
+          actor: eventActorOf(audit),
+          payload: {
+            projectId,
+            memberId,
+            folderIds: given.flatMap((row) => row.folderId ?? []).sort(),
+            fileIds: given.flatMap((row) => row.fileId ?? []).sort(),
+          },
+        });
+      }
     }
   });
 }

@@ -166,6 +166,7 @@ export async function seedReviewHistory(repo: ScopedRepository, input: SeedRevie
         body: note.text,
         frame: Math.round((note.atMs * input.fps) / 1000),
         parentId,
+        silent: true,
       });
       await tx
         .update(comments)

@@ -10,7 +10,6 @@ import { buildApiServer } from "./app.js";
 import { loadApiEnv, validateApiEnv } from "./env.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { createBullmqEmailQueue } from "./services/email-queue.js";
-import { createNotificationService } from "./services/notifications.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
 import { createBullmqVideoQueue } from "./services/video-queue.js";
 import { createWorkspaceSlugCache } from "./services/workspace-cache.js";
@@ -113,22 +112,6 @@ const app = await buildApiServer({
   authMethods,
   storage,
   videoQueue,
-  notificationService: createNotificationService({
-    db: dbHandle.db,
-    redis,
-    enqueueEmail: async (job) => {
-      await emailQueue.sendNotificationEmail({
-        to: job.to,
-        recipientName: job.recipientName,
-        subject: job.subject,
-        body: job.body,
-        linkUrl: job.linkUrl,
-        notificationType: job.notificationType,
-        workspaceId: job.workspaceId,
-        userId: job.userId,
-      });
-    },
-  }),
   checkPostgres: async () => {
     await pingDatabase(dbHandle.db);
   },

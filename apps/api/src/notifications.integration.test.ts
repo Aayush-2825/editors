@@ -14,10 +14,10 @@ import {
   testDatabaseUrls,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { deliverAll } from "../test/consume.js";
 import { createMailbox, signUpInvited } from "../test/invited-user.js";
 import { buildApiServer } from "./app.js";
 import type { DomainConfig } from "./lib/domain.js";
-import { createNotificationService } from "./services/notifications.js";
 import { toAuthRedisAdapter } from "./services/redis-adapter.js";
 
 
@@ -71,17 +71,6 @@ describe("apps/api notification pipeline integration tests", () => {
       sendEmail: async () => undefined,
       redis,
       rateLimitMax: 500,
-      notificationService: createNotificationService({
-        db: dbHandle.db,
-        redis,
-        enqueueEmail: async (job) => {
-          queuedEmails.push({
-            to: job.to,
-            subject: job.subject,
-            type: job.notificationType,
-          });
-        },
-      }),
     });
 
     await dbHandle.db.insert(workspaces).values({
@@ -197,6 +186,7 @@ describe("apps/api notification pipeline integration tests", () => {
       payload: { body: "Please review @Owner this cut." },
     });
     expect(message.statusCode).toBe(201);
+    await deliverAll(dbHandle, workspaceId, (mail) => queuedEmails.push({ to: mail.to, subject: mail.subject, type: mail.notificationType }));
 
     const list = await app.inject({
       method: "GET",
@@ -214,7 +204,7 @@ describe("apps/api notification pipeline integration tests", () => {
     const target = body.notifications.find((n) => n.type === "mention");
     expect(target).toBeTruthy();
 
-    // The same event is queued for asynchronous email delivery.
+    // The same event is delivered by email.
     expect(
       queuedEmails.some(
         (email) => email.type === "mention" && email.to === ownerEmail,

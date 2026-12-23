@@ -70,7 +70,6 @@ import {
   rewriteVttSprite,
 } from "../services/hls-rewriter.js";
 import type { VideoQueueHandle } from "../services/video-queue.js";
-import type { NotificationService } from "../services/notifications.js";
 
 export interface VideoRoutesDeps {
   db: Database;
@@ -78,7 +77,6 @@ export interface VideoRoutesDeps {
   domainConfig: DomainConfig;
   storage?: StorageClient;
   videoQueue?: VideoQueueHandle;
-  notificationService?: NotificationService;
 }
 
 
@@ -764,43 +762,6 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           requestedAudience: request.body.visibility,
         });
         const commentId = comment.id;
-        const [author] = await repo
-          .select({ name: users.name })
-          .from(workspaceMembers)
-          .innerJoin(users, eq(users.id, workspaceMembers.userId))
-          .where(eq(workspaceMembers.userId, userId))
-          .limit(1);
-
-        // The uploader and the project team need to know that feedback landed.
-        const reviewerRecipients = new Set<string>();
-        if (row.version.uploadedBy !== userId) {
-          reviewerRecipients.add(row.version.uploadedBy);
-        }
-        if (row.asset.createdById && row.asset.createdById !== userId) {
-          reviewerRecipients.add(row.asset.createdById);
-        }
-        for (const recipientId of reviewerRecipients) {
-          // users is global, so read it through the asset that named this person.
-          const [recipient] = await repo
-            .select({ id: users.id, name: users.name, email: users.email })
-            .from(deliverables)
-            .innerJoin(users, eq(users.id, recipientId))
-            .where(eq(deliverables.id, row.asset.id))
-            .limit(1);
-          if (!recipient) continue;
-          await deps.notificationService?.notify({
-            workspaceId: repo.workspaceId,
-            userId: recipient.id,
-            type: "video_comment",
-            title: `${author?.name ?? "Someone"} commented on ${row.asset.name}`,
-            body: request.body.body.slice(0, 140),
-            linkUrl: `/projects/${encodeURIComponent(row.asset.projectId)}/videos/${encodeURIComponent(row.version.id)}`,
-            recipientEmail: recipient.email,
-            recipientName: recipient.name,
-            dedupeKey: `video-comment:${commentId}:${recipient.id}`,
-          });
-        }
-
         if (actor.kind === "client") {
           const media = await externalMedia(authz, {
             deliverableIds: [row.asset.id],

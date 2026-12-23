@@ -188,6 +188,7 @@ describe("Gate 1 scenario (ARCHITECTURE §12.1)", () => {
     const mine = await as("editor", "GET", `/tasks?assigneeId=${ids.editor}`);
     expect(mine.statusCode, mine.body).toBe(200);
     expect(json(mine).tasks.map((t: { id: string }) => t.id)).toContain(s.taskId);
+    await runInbox(handle, [s.taskId]);
     expect((await inbox("editor")).map((n) => n.type)).toContain("task_assigned");
   });
 

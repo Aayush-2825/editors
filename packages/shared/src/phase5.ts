@@ -33,6 +33,8 @@ export const NOTIFICATION_TYPES = [
   "project_access_decided",
   // F8: the final files were handed over.
   "delivered",
+  // P2-A: raw footage was given to someone.
+  "raw_assigned",
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 

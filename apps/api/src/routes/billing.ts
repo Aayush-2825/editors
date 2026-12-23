@@ -36,7 +36,6 @@ import {
   confirmPayment,
   createInvoice,
   failPayment,
-  ownerNotifier,
   planPrice,
   storagePrice,
 } from "../commands/billing.js";
@@ -44,7 +43,6 @@ import { ApiHttpError } from "../lib/errors.js";
 import { idempotently } from "../lib/idempotency.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
-import type { NotificationService } from "../services/notifications.js";
 
 export interface BillingRoutesDeps {
   db: Database;
@@ -52,7 +50,6 @@ export interface BillingRoutesDeps {
   domainConfig: DomainConfig;
   /** No secret: every delivery is refused (401), in every environment. */
   webhookSecret?: string;
-  notificationService?: NotificationService;
 }
 
 /** Raw webhook bodies, kept by the webhook route's parser for the signature check. */
@@ -60,8 +57,6 @@ const rawBodies = new WeakMap<FastifyRequest, string>();
 
 export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsyncZod {
   const repository = createRepository(deps.db);
-
-  const notifyWorkspaceOwners = ownerNotifier(repository, deps.notificationService);
 
   /** Who may read billing (§5.6 `view_billing`), and what they may do there. */
   const billingReader = async (request: FastifyRequest) => {
@@ -336,48 +331,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
           if (outcome.kind === "no_workspace") return { ok: true, deduplicated: false };
           if (outcome.kind === "duplicate") return { ok: true, deduplicated: true };
 
-          // Notifications only once the change has committed.
-          let applied = true;
-          if (outcome.kind === "paid") {
-            const { result } = outcome;
-            applied = result.outcome === "paid";
-            if (result.outcome === "paid") {
-              await notifyWorkspaceOwners(workspaceId, {
-                type: "billing",
-                title: result.restored
-                  ? "Payment confirmed — workspace access restored"
-                  : "Payment confirmed",
-                body: result.restored
-                  ? "The outstanding invoice was paid. Uploads, edits and comments are available again."
-                  : "The invoice was paid and recorded on your workspace account.",
-                linkUrl: "/billing",
-                dedupeKey: `billing-paid:${provider}:${eventId}`,
-              });
-              if (result.storageGb) {
-                await notifyWorkspaceOwners(workspaceId, {
-                  type: "storage_alert",
-                  title: "Storage capacity added",
-                  body: `${result.storageGb} GB was added to the workspace storage entitlement.`,
-                  linkUrl: "/billing",
-                  dedupeKey: `billing-storage:${invoiceId}`,
-                });
-              }
-            }
-          } else if (outcome.kind === "failed") {
-            applied = outcome.applied;
-            if (applied) {
-              await notifyWorkspaceOwners(workspaceId, {
-                type: "payment_overdue",
-                title: "Payment failed",
-                body: `The payment for invoice ${invoiceId} did not go through. Update the payment method to keep the workspace writable during the grace period.`,
-                linkUrl: "/billing",
-                dedupeKey: `billing-failed:${provider}:${eventId}`,
-              });
-            }
-          } else {
-            applied = outcome.applied;
-          }
-
+          const applied = outcome.kind === "paid" ? outcome.result.outcome === "paid" : outcome.applied;
           return { ok: true, deduplicated: false, applied };
         },
       );
