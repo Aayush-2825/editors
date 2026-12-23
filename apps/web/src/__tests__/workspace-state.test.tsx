@@ -47,12 +47,8 @@ describe("workspace state banner", () => {
 
   it("gives the owner the lock date of the oldest unpaid plan invoice, seven days after it was due", async () => {
     show({ status: "past_due", isOwner: true });
-    const locks = new Date("2026-12-08T12:00:00.000Z").toLocaleDateString(undefined, {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-    });
-    await waitFor(() => expect(said()).toContain(locks));
+    // Written out: the app says dates one way whatever the machine's own locale.
+    await waitFor(() => expect(said()).toContain("8 Dec 2026"));
   });
 
   it("shows nobody else anything while a payment is only overdue", () => {
