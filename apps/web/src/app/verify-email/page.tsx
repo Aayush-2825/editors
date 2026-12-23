@@ -4,27 +4,14 @@ import * as React from "react";
 import { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import {
-  AlertCircleIcon,
-  ArrowRightIcon,
-  CheckCircle2Icon,
-  MailCheckIcon,
-  RefreshCwIcon,
-} from "lucide-react";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-  Button,
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-  Input,
-  Spinner,
-  toast,
-} from "@repo/ui";
-import { AuthFrame } from "@/components/auth/auth-frame";
+import { AuthCard } from "@/components/auth/auth-card";
+import { authAction, authLink, AuthNotice } from "@/components/auth/auth-parts";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
+import { useToast } from "@/components/ui/toast";
+import { cn } from "@/lib/cn";
 import { authClient } from "@/lib/auth-client";
 import { formatAuthLinkError, authErrorMessage } from "@/lib/auth-errors";
 import { resolveHostContext } from "@/lib/tenant";
@@ -73,6 +60,7 @@ function getWorkspaceDestination(): string {
 }
 
 function VerifyEmailContent() {
+  const { push } = useToast();
   const searchParams = useSearchParams();
   const token = searchParams.get("token");
   const errorParam = searchParams.get("error");
@@ -135,7 +123,7 @@ function VerifyEmailContent() {
           setHasSession(Boolean(user));
           if (user?.email) setSessionEmail(user.email);
           setStatus("verified");
-          toast.success("Email address verified.");
+          push({ message: "Email address verified.", tone: "success" });
         })
         .catch((err) => {
           if (!active) return;
@@ -177,7 +165,7 @@ function VerifyEmailContent() {
     return () => {
       active = false;
     };
-  }, [token, errorParam, verifiedParam, pendingParam]);
+  }, [token, errorParam, verifiedParam, pendingParam, push]);
 
   const sendVerificationLink = async (targetEmail: string) => {
     const normalized = targetEmail.trim().toLowerCase();
@@ -198,7 +186,7 @@ function VerifyEmailContent() {
       setEmail(normalized);
       setJustSent(true);
       setStatus("pending");
-      toast.success("Verification email sent.");
+      push({ message: "Verification email sent.", tone: "success" });
     } catch (err) {
       setErrorMsg(
         errorCopy(err, "Failed to send verification email."),
@@ -222,7 +210,7 @@ function VerifyEmailContent() {
         setHasSession(true);
         setSessionEmail(user.email);
         setStatus("verified");
-        toast.success("Email address verified.");
+        push({ message: "Email address verified.", tone: "success" });
         return;
       }
       setErrorMsg(
@@ -234,41 +222,21 @@ function VerifyEmailContent() {
   };
 
   if (status === "verifying" || status === "checking") {
-    return (
-      <div className="flex items-center gap-3 py-4 text-sm text-muted-foreground">
-        <Spinner />
-        <span>
-          {status === "verifying"
-            ? "Checking your verification link..."
-            : "Checking your verification status..."}
-        </span>
-      </div>
-    );
+    return <Waiting words={status === "verifying" ? "Checking your verification link..." : "Checking your verification status..."} />;
   }
 
   if (status === "verified") {
     return (
       <div className="flex flex-col gap-4">
-        <Alert variant="success">
-          <CheckCircle2Icon />
-          <AlertTitle>Email verified</AlertTitle>
-          <AlertDescription>
-            Your studio email is confirmed. You can now continue to your workspace.
-          </AlertDescription>
-        </Alert>
-        <Button variant="brand" size="lg" asChild>
-          {hasSession ? (
-            <Link href={getWorkspaceDestination()}>
-              Open workspace
-              <ArrowRightIcon data-icon="inline-end" />
-            </Link>
-          ) : (
-            <Link href="/sign-in">
-              Continue to sign in
-              <ArrowRightIcon data-icon="inline-end" />
-            </Link>
-          )}
-        </Button>
+        <AuthNotice tone="success" title="Email verified">
+          Your studio email is confirmed. You can now continue to your workspace.
+        </AuthNotice>
+        <Link
+          href={hasSession ? getWorkspaceDestination() : "/sign-in"}
+          className={cn(buttonVariants({ variant: "primary" }), authAction)}
+        >
+          {hasSession ? "Open workspace" : "Continue to sign in"}
+        </Link>
       </div>
     );
   }
@@ -277,81 +245,52 @@ function VerifyEmailContent() {
     const activeEmail = (email || sessionEmail || "").trim().toLowerCase();
 
     return (
-      <div className="flex flex-col gap-5">
-        <Alert variant={justSent ? "success" : "warning"}>
-          <MailCheckIcon />
-          <AlertTitle>
-            {justSent ? "Check your inbox" : "Verification pending"}
-          </AlertTitle>
-          <AlertDescription>
-            {activeEmail ? (
-              <>
-                Open the verification link sent to{" "}
-                <span className="font-mono text-foreground">{activeEmail}</span>{" "}
-                to confirm your email address.
-              </>
-            ) : (
-              "Open the verification link in your inbox to confirm your email address."
-            )}
-          </AlertDescription>
-        </Alert>
+      <div className="flex flex-col gap-4">
+        <AuthNotice tone={justSent ? "success" : "attention"} title={justSent ? "Check your inbox" : "Verification pending"}>
+          {activeEmail ? (
+            <>
+              Open the verification link sent to <span className="font-semibold">{activeEmail}</span> to confirm your email
+              address.
+            </>
+          ) : (
+            "Open the verification link in your inbox to confirm your email address."
+          )}
+        </AuthNotice>
 
-        {errorMsg ? (
-          <Alert variant="destructive">
-            <AlertCircleIcon />
-            <AlertTitle>Not verified yet</AlertTitle>
-            <AlertDescription>{errorMsg}</AlertDescription>
-          </Alert>
-        ) : null}
+        <div aria-live="polite">
+          {errorMsg ? (
+            <AuthNotice tone="urgent" title="Not verified yet">
+              {errorMsg}
+            </AuthNotice>
+          ) : null}
+        </div>
 
         <div className="flex flex-col gap-2">
           {hasSession ? (
             <Button
-              type="button"
-              variant="brand"
-              size="lg"
-              disabled={checkingStatus || sending}
+              variant="primary"
+              className={authAction}
+              loading={checkingStatus}
+              inert={sending}
               onClick={() => void handleCheckVerificationStatus()}
             >
-              {checkingStatus ? (
-                <>
-                  <Spinner data-icon="inline-start" />
-                  Checking verification...
-                </>
-              ) : (
-                <>
-                  <RefreshCwIcon data-icon="inline-start" />
-                  Check verification status
-                </>
-              )}
+              Check verification status
             </Button>
           ) : null}
 
           {activeEmail ? (
             <Button
-              type="button"
-              variant={hasSession ? "outline" : "brand"}
-              size="lg"
-              disabled={sending || checkingStatus}
+              variant={hasSession ? "secondary" : "primary"}
+              className={authAction}
+              loading={sending}
+              inert={checkingStatus}
               onClick={() => void sendVerificationLink(activeEmail)}
             >
-              {sending ? (
-                <>
-                  <Spinner data-icon="inline-start" />
-                  Sending verification...
-                </>
-              ) : (
-                <>
-                  <MailCheckIcon data-icon="inline-start" />
-                  Resend verification email
-                </>
-              )}
+              Resend verification email
             </Button>
           ) : (
             <Button
-              type="button"
-              variant="outline"
-              size="lg"
+              className={authAction}
               onClick={() => {
                 setJustSent(false);
                 setErrorMsg(null);
@@ -367,82 +306,60 @@ function VerifyEmailContent() {
   }
 
   return (
-    <form onSubmit={handleResendSubmit} className="flex flex-col gap-5">
-      {errorMsg ? (
-        <Alert variant="destructive">
-          <AlertCircleIcon />
-          <AlertTitle>
-            {status === "error" ? "Verification link failed" : "Verification needed"}
-          </AlertTitle>
-          <AlertDescription>{errorMsg}</AlertDescription>
-        </Alert>
-      ) : null}
+    <form onSubmit={handleResendSubmit} className="flex flex-col gap-4">
+      <div aria-live="polite">
+        {errorMsg ? (
+          <AuthNotice tone="urgent" title={status === "error" ? "Verification link failed" : "Verification needed"}>
+            {errorMsg}
+          </AuthNotice>
+        ) : null}
+      </div>
 
-      <FieldGroup>
-        <Field>
-          <FieldLabel htmlFor="verify-email">Account email</FieldLabel>
-          <Input
-            id="verify-email"
-            type="email"
-            autoComplete="email"
-            required
-            placeholder="you@agency.studio"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            disabled={sending}
-          />
-          <FieldDescription>
-            Request a fresh email verification link if your previous link expired.
-          </FieldDescription>
-        </Field>
-      </FieldGroup>
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="verify-email">Account email</Label>
+        <Input
+          id="verify-email"
+          type="email"
+          autoComplete="email"
+          required
+          placeholder="you@agency.studio"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          readOnly={sending}
+        />
+        <p className="text-caption text-fg-muted">Request a fresh verification link if your previous one expired.</p>
+      </div>
 
-      <Button
-        type="submit"
-        variant="brand"
-        size="lg"
-        disabled={sending || !email.trim()}
-      >
-        {sending ? (
-          <>
-            <Spinner data-icon="inline-start" />
-            Sending verification...
-          </>
-        ) : (
-          <>
-            <MailCheckIcon data-icon="inline-start" />
-            {status === "error" ? "Send a new link" : "Resend verification email"}
-          </>
-        )}
+      <Button type="submit" variant="primary" className={authAction} loading={sending} inert={!email.trim()}>
+        {status === "error" ? "Send a new link" : "Resend verification email"}
       </Button>
     </form>
   );
 }
 
+function Waiting({ words }: { words: string }) {
+  return (
+    <div className="flex items-center gap-3 py-4 text-body-sm text-fg-secondary">
+      <Spinner />
+      <span>{words}</span>
+    </div>
+  );
+}
+
 export default function VerifyEmailPage() {
   return (
-    <AuthFrame
+    <AuthCard
       title="Verify your email"
-      subtitle="Confirm ownership of your studio email address to secure notifications and password recovery."
+      subtitle="Confirm that this email address is yours, for notices and password recovery."
       footer={
-        <Link
-          href="/sign-in"
-          className="text-foreground underline-offset-4 hover:underline"
-        >
+        <Link href="/sign-in" className={authLink}>
           Back to sign in
         </Link>
       }
     >
-      <Suspense
-        fallback={
-          <div className="flex items-center gap-3 py-4 text-sm text-muted-foreground">
-            <Spinner />
-            <span>Checking your verification status...</span>
-          </div>
-        }
-      >
+      <Suspense fallback={<Waiting words="Checking your verification status..." />}>
         <VerifyEmailContent />
       </Suspense>
-    </AuthFrame>
+    </AuthCard>
   );
 }

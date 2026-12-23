@@ -3,46 +3,19 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  AlertCircleIcon,
-  ArrowRightIcon,
-  Building2Icon,
-  LogOutIcon,
-  RefreshCwIcon,
-} from "lucide-react";
-import { isInternalTenantRole, type WorkspaceStatus } from "@repo/shared";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-  Button,
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-  RoleBadge,
-  Spinner,
-  StatusBadge,
-  type StudioStatusKind,
-  toast,
-} from "@repo/ui";
+import { isInternalTenantRole } from "@repo/shared";
+import { authAction, AuthNotice } from "@/components/auth/auth-parts";
+import { WORKSPACE_STATUS } from "@/components/platform/status";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
+import { StatusLabel } from "@/components/ui/status-label";
+import { useToast } from "@/components/ui/toast";
+import { cn } from "@/lib/cn";
+import { roleLabel } from "@/lib/role-label";
 import { api, type MeResponse } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
 import { buildWorkspaceOrigin } from "@/lib/tenant";
 import { errorCopy } from "@/lib/reason-copy";
-
-function toStudioStatus(status: WorkspaceStatus): StudioStatusKind {
-  switch (status) {
-    case "active":
-      return "active";
-    case "past_due":
-      return "past_due";
-    case "read_only":
-      return "read_only";
-    case "suspended":
-      return "suspended";
-  }
-}
 
 export interface WorkspacePickerProps {
   onNavigateExternal?: (url: string) => void;
@@ -52,6 +25,7 @@ export function WorkspacePicker({
   onNavigateExternal,
 }: WorkspacePickerProps = {}) {
   const router = useRouter();
+  const { push } = useToast();
   const routerRef = React.useRef(router);
 
   React.useEffect(() => {
@@ -163,17 +137,17 @@ export function WorkspacePicker({
     setSigningOut(true);
     try {
       await authClient.signOut();
-      toast.success("Signed out.");
+      push({ message: "Signed out.", tone: "success" });
       router.replace("/sign-in");
     } catch {
-      toast.error("Could not sign out. Try again.");
+      push({ message: "Could not sign out. Try again.", tone: "urgent" });
       setSigningOut(false);
     }
   };
 
   if (loading) {
     return (
-      <div className="flex items-center gap-3 py-4 text-sm text-muted-foreground">
+      <div className="flex items-center gap-3 py-4 text-body-sm text-fg-secondary">
         <Spinner />
         <span>Loading your workspaces...</span>
       </div>
@@ -183,18 +157,10 @@ export function WorkspacePicker({
   if (loadError) {
     return (
       <div className="flex flex-col gap-4">
-        <Alert variant="destructive">
-          <AlertCircleIcon />
-          <AlertTitle>Could not load workspaces</AlertTitle>
-          <AlertDescription>{loadError}</AlertDescription>
-        </Alert>
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          onClick={handleRetry}
-        >
-          <RefreshCwIcon data-icon="inline-start" />
+        <AuthNotice tone="urgent" title="Could not load workspaces">
+          {loadError}
+        </AuthNotice>
+        <Button className={authAction} onClick={handleRetry}>
           Try again
         </Button>
       </div>
@@ -207,26 +173,15 @@ export function WorkspacePicker({
 
   if (me.memberships.length === 0 && !me.user.isPlatformAdmin) {
     return (
-      <div className="flex flex-col gap-5">
-        <Empty>
-          <EmptyHeader>
-            <EmptyTitle>No workspace access</EmptyTitle>
-            <EmptyDescription>
-              You are not a member of any studio workspace yet. Ask your
-              studio&apos;s owner or project manager for an invitation, then
-              open the link in that email.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          disabled={signingOut}
-          onClick={() => void handleSignOut()}
-        >
-          <LogOutIcon data-icon="inline-start" />
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-1">
+          <p className="font-semibold text-fg-strong">No workspace access</p>
+          <p className="text-body-sm text-fg-secondary">
+            You are not a member of any studio workspace yet. Ask your studio&apos;s owner or project manager for an
+            invitation, then open the link in that email.
+          </p>
+        </div>
+        <Button className={authAction} loading={signingOut} onClick={() => void handleSignOut()}>
           Sign out
         </Button>
       </div>
@@ -234,74 +189,43 @@ export function WorkspacePicker({
   }
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       {handoffError ? (
-        <Alert variant="destructive">
-          <AlertCircleIcon />
-          <AlertTitle>Could not open workspace</AlertTitle>
-          <AlertDescription>{handoffError}</AlertDescription>
-        </Alert>
+        <AuthNotice tone="urgent" title="Could not open workspace">
+          {handoffError}
+        </AuthNotice>
       ) : null}
 
-      <div className="flex flex-col gap-3">
-        {me.memberships.map((membership) => {
-          const isOpening = handoffSlug === membership.workspaceSlug;
-          return (
-            <div
-              key={membership.id}
-              className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4"
+      <ul aria-label="Workspaces" className="divide-y divide-subtle">
+        {me.memberships.map((membership) => (
+          <li key={membership.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+            <span className="flex min-w-0 flex-col gap-1">
+              <span className="font-semibold break-words text-fg-strong">{membership.workspaceName}</span>
+              <span className="flex items-center gap-3 text-caption text-fg-secondary">
+                {roleLabel(membership.role)}
+                <StatusLabel {...WORKSPACE_STATUS[membership.workspaceStatus]} />
+              </span>
+            </span>
+            <Button
+              className="pointer-coarse:min-h-11"
+              aria-label={`Open workspace ${membership.workspaceName}`}
+              loading={handoffSlug === membership.workspaceSlug}
+              inert={handoffSlug !== null || signingOut}
+              onClick={() => void openWorkspace(membership)}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-medium text-foreground">
-                  {membership.workspaceName}
-                </p>
-                <StatusBadge status={toStudioStatus(membership.workspaceStatus)} />
-              </div>
-
-              <div className="flex items-center justify-between gap-3">
-                <RoleBadge role={membership.role} />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={handoffSlug !== null || signingOut}
-                  onClick={() => void openWorkspace(membership)}
-                >
-                  {isOpening ? (
-                    <>
-                      <Spinner data-icon="inline-start" />
-                      Opening...
-                    </>
-                  ) : (
-                    <>
-                      Open workspace
-                      <ArrowRightIcon data-icon="inline-end" />
-                    </>
-                  )}
-                </Button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+              Open workspace
+            </Button>
+          </li>
+        ))}
+      </ul>
 
       {me.user.isPlatformAdmin ? (
-        <Button variant="brand" size="lg" asChild>
-          <Link href="/admin">
-            <Building2Icon data-icon="inline-start" />
-            Open Platform Admin
-          </Link>
-        </Button>
+        <Link href="/admin" className={cn(buttonVariants({ variant: "primary" }), authAction)}>
+          Open Platform Admin
+        </Link>
       ) : null}
 
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        disabled={handoffSlug !== null || signingOut}
-        onClick={() => void handleSignOut()}
-      >
-        <LogOutIcon data-icon="inline-start" />
+      <Button variant="ghost" className={authAction} inert={handoffSlug !== null} loading={signingOut} onClick={() => void handleSignOut()}>
         Sign out
       </Button>
     </div>
