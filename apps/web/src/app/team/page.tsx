@@ -3,7 +3,6 @@
 import * as React from "react";
 import Link from "next/link";
 import {
-  ActivityIcon,
   AlertCircleIcon,
   BriefcaseIcon,
   BuildingIcon,
@@ -23,7 +22,6 @@ import {
   defaultEmploymentTypeForRole,
   EMPLOYMENT_TYPES,
   TENANT_ROLES,
-  type AuditLogEntry,
   type EmploymentType,
   type TenantRole,
 } from "@repo/shared";
@@ -83,7 +81,6 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  formatAuditActionLabel,
   formatEmploymentLabel,
   formatRoleLabel,
   getClipColor,
@@ -109,39 +106,8 @@ import { buildControlPlaneOrigin } from "@/lib/tenant";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { errorCopy, READ_ONLY, CopyError } from "@/lib/reason-copy";
 import { Button as FlatButton } from "@/components/ui/button";
+import { AuditList } from "@/components/audit/audit-list";
 import { useWorkspaceSession } from "@/components/providers";
-function formatDayHeading(iso: string): string {
-  const d = new Date(iso);
-  const now = new Date();
-  const isToday =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-  if (isToday) return "Today";
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  const isYesterday =
-    d.getFullYear() === yesterday.getFullYear() &&
-    d.getMonth() === yesterday.getMonth() &&
-    d.getDate() === yesterday.getDate();
-  if (isYesterday) return "Yesterday";
-  return new Intl.DateTimeFormat("en-US", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-  }).format(d);
-}
-
-function formatRelativeTime(iso: string): string {
-  const diffMs = Date.now() - new Date(iso).getTime();
-  const mins = Math.max(0, Math.floor(diffMs / 60000));
-  if (mins < 1) return "Just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
-}
-
 const membersOf = (page: { members: WorkspaceMemberRow[] }) => page.members;
 const invitationsOf = (page: { invitations: WorkspaceInvitationRow[] }) => page.invitations;
 
@@ -168,7 +134,6 @@ export default function TeamManagementPage() {
   const clients: WorkspaceClientRow[] = clientQuery.data?.items ?? [];
   /** What the server says may be done with the team (Invariant 11). */
   const teamActions: string[] = invitationList.first?._perm?.actions ?? [];
-  const [auditLogs, setAuditLogs] = React.useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 
@@ -220,8 +185,7 @@ export default function TeamManagementPage() {
       throw new CopyError("Sign in on your workspace subdomain to manage team access.");
     }
     const wsCurrent = await api.getCurrentWorkspace();
-    const aRes = await api.listAuditLogs(50, 0);
-    return { wsCurrent, aRes };
+    return { wsCurrent };
   }, []);
 
   const { reload: reloadMembers } = memberList;
@@ -232,14 +196,13 @@ export default function TeamManagementPage() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [{ wsCurrent, aRes }] = await Promise.all([
+      const [{ wsCurrent }] = await Promise.all([
         fetchWorkspaceData(),
         reloadMembers(),
         reloadInvitations(),
         reloadClients(),
       ]);
       setCurrent(wsCurrent);
-      setAuditLogs(aRes.auditLogs);
     } catch (err) {
       setErrorMsg(
         errorCopy(err, "Owner or Project Manager access on a workspace subdomain is required."),
@@ -252,10 +215,9 @@ export default function TeamManagementPage() {
   React.useEffect(() => {
     let active = true;
     fetchWorkspaceData()
-      .then(({ wsCurrent, aRes }) => {
+      .then(({ wsCurrent }) => {
         if (!active) return;
         setCurrent(wsCurrent);
-        setAuditLogs(aRes.auditLogs);
       })
       .catch((err) => {
         if (!active) return;
@@ -924,7 +886,6 @@ export default function TeamManagementPage() {
               </TabsTrigger>
               <TabsTrigger value="audit" variant="playhead">
                 <span>Audit log</span>
-                <CountNumeral value={auditLogs.length} className="text-caption text-muted-foreground" />
               </TabsTrigger>
             </TabsList>
 
@@ -1209,67 +1170,7 @@ export default function TeamManagementPage() {
 
             {/* AUDIT LOG */}
             <TabsContent value="audit" className="pt-4">
-              {auditLogs.length === 0 ? (
-                <Empty className="rounded-lg border border-border bg-card">
-                  <EmptyHeader>
-                    <FilmLeader size={160} />
-                    <EmptyTitle>No activity yet</EmptyTitle>
-                  </EmptyHeader>
-                </Empty>
-              ) : (
-                <div className="flex flex-col gap-6">
-                  {Array.from(
-                    auditLogs.reduce((map, entry) => {
-                      const day = formatDayHeading(entry.createdAt);
-                      const list = map.get(day) ?? [];
-                      list.push(entry);
-                      map.set(day, list);
-                      return map;
-                    }, new Map<string, AuditLogEntry[]>()),
-                  ).map(([dayHeading, entries]) => (
-                    <section key={dayHeading} className="flex flex-col gap-2">
-                      <h3 className="sticky top-12 z-10 bg-background py-1.5 text-caption font-medium text-muted-foreground">
-                        {dayHeading}
-                      </h3>
-                      <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
-                        {entries.map((entry) => {
-                          const clip = getClipColor(entry.action);
-                          const isInvite = entry.action.includes("invit");
-                          return (
-                            <div
-                              key={entry.id}
-                              className="flex h-12 items-center justify-between gap-3 px-4"
-                            >
-                              <div className="flex min-w-0 items-center gap-3">
-                                <span
-                                  aria-hidden="true"
-                                  style={{
-                                    backgroundColor: clip.softBg,
-                                    color: clip.textHex,
-                                  }}
-                                  className="flex size-7 shrink-0 items-center justify-center rounded-md"
-                                >
-                                  {isInvite ? (
-                                    <UserPlusIcon strokeWidth={ICON_STROKE} className="size-4" />
-                                  ) : (
-                                    <ActivityIcon strokeWidth={ICON_STROKE} className="size-4" />
-                                  )}
-                                </span>
-                                <span className="truncate text-body text-foreground">
-                                  {formatAuditActionLabel(entry.action)}
-                                </span>
-                              </div>
-                              <span className="studio-tabular shrink-0 text-caption text-tertiary-foreground">
-                                {formatRelativeTime(entry.createdAt)}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  ))}
-                </div>
-              )}
+              <AuditList />
             </TabsContent>
           </Tabs>
         </div>

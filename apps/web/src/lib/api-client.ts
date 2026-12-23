@@ -1236,6 +1236,12 @@ export const api = {
       { workspaceSlug: slug },
     ),
 
+  pageAuditLogs: (cursor?: string, signal?: AbortSignal) =>
+    apiRequest<{ auditLogs: AuditLogEntry[]; nextCursor: string | null }>(
+      `/api/v1/workspace/audit-logs${queryString({ cursor })}`,
+      { signal },
+    ),
+
   // Tree A: clients, folders and projects
   listHierarchyClients: (query: PageParams & { search?: string } = {}, signal?: AbortSignal) =>
     apiRequest<{

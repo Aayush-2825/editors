@@ -8,13 +8,14 @@ import { useWorkspaceSession } from "@/components/providers";
 import { cn } from "@/lib/cn";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 
-export type SettingsPane = "security" | "notifications" | "billing";
+export type SettingsPane = "security" | "notifications" | "billing" | "audit";
 
 /** `needs`: the workspace action that shows the entry. Without one it is there for whoever `inStudio` says. */
 const PANES: readonly { id: SettingsPane; label: string; inStudio?: boolean; needs?: string }[] = [
   { id: "security", label: "Security" },
   { id: "notifications", label: "Notifications", inStudio: true },
   { id: "billing", label: "Billing and storage", needs: "view_billing" },
+  { id: "audit", label: "Audit log", needs: "view_team" },
 ];
 
 export function SettingsPanes({ current, children }: { current: SettingsPane | null; children?: React.ReactNode }) {

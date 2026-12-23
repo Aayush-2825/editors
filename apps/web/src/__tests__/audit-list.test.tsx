@@ -1,0 +1,80 @@
+/** B8: every row says who and what, and nothing a workspace user may not read. */
+import { cleanup, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AuditLogEntry } from "@repo/shared";
+import { AuditList } from "@/components/audit/audit-list";
+import { renderWithTooltips } from "./render";
+
+const mocks = vi.hoisted(() => ({ pageAuditLogs: vi.fn() }));
+vi.mock("@/lib/api-client", () => ({ api: mocks }));
+
+const entry = (over: Partial<AuditLogEntry> & Pick<AuditLogEntry, "id" | "action">): AuditLogEntry => ({
+  workspaceId: "w1",
+  actorUserId: null,
+  targetType: "project",
+  targetId: "p1",
+  ipAddress: null,
+  userAgent: null,
+  metadata: {},
+  createdAt: "2026-12-20T10:00:00.000Z",
+  actor: { kind: "member", id: "u1", name: "Maya" },
+  target: { type: "project", id: "p1", name: "Launch", projectId: "p1", projectName: "Launch", deliverableId: null, versionId: null },
+  change: null,
+  ...over,
+});
+
+const rows = async (...auditLogs: AuditLogEntry[]) => {
+  mocks.pageAuditLogs.mockResolvedValue({ auditLogs, nextCursor: null });
+  renderWithTooltips(<AuditList />);
+  return within(await screen.findByRole("list", { name: "Audit log" })).getAllByRole("listitem");
+};
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe("audit log", () => {
+  it("says who did what to what, with a link and before and after", async () => {
+    const [row] = await rows(entry({ id: "1", action: "project.updated", change: { from: "planning", to: "in_progress" } }));
+    expect(row!.textContent).toContain("Maya updated Launch");
+    expect(row!.textContent).toContain("planning → in progress");
+    expect(within(row!).getByRole("link", { name: "Launch" }).getAttribute("href")).toBe("/projects/p1");
+  });
+
+  it("names no platform person, address, reason or payment reference, whatever a row carries", async () => {
+    const [row] = await rows(
+      entry({
+        id: "1",
+        action: "workspace.status_updated",
+        actor: { kind: "platform", id: "admin-1", name: "Adele Admin" },
+        ipAddress: "203.0.113.9",
+        userAgent: "Mozilla/5.0 secret",
+        metadata: { reason: "chargeback fraud", externalId: "pi_123", note: "internal" },
+        target: { type: "workspace", id: "w1", name: null, projectId: null, projectName: null, deliverableId: null, versionId: null },
+      }),
+    );
+    expect(row!.textContent).toContain("Codec support changed the workspace status");
+    for (const hidden of ["Adele", "203.0.113.9", "Mozilla", "chargeback", "pi_123", "internal", "admin-1"]) {
+      expect(document.body.textContent).not.toContain(hidden);
+    }
+  });
+
+  it("has an actor and a target on every row, whatever is unknown", async () => {
+    const gone = { name: null, projectId: null, projectName: null, deliverableId: null, versionId: null };
+    const [removed, guest, unknown] = await rows(
+      entry({ id: "1", action: "task.deleted", actor: { kind: "member", id: "u9", name: null }, target: { type: "task", id: "t1", ...gone } }),
+      entry({ id: "2", action: "comment.created", actor: { kind: "guest", id: "g1", name: null }, target: { type: "comment", id: "c1", ...gone } }),
+      entry({ id: "3", action: "something.new", actor: { kind: "system", id: "cron", name: null }, target: { type: "odd", id: "o1", ...gone } }),
+    );
+    expect(removed!.textContent).toContain("A former member deleted a task");
+    expect(guest!.textContent).toContain("A guest commented on a comment");
+    expect(unknown!.textContent).toContain("Codec Studio made a change to something");
+    expect(unknown!.textContent).not.toContain("something.new");
+  });
+
+  it("shows an amount only where the server sent one", async () => {
+    const [paid] = await rows(entry({ id: "1", action: "billing.invoice_paid", metadata: { amountCents: 5000, currency: "USD" } }));
+    expect(paid!.textContent).toMatch(/50\.00/);
+  });
+});
