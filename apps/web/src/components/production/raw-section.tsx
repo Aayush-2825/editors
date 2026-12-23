@@ -93,6 +93,16 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
     enabled: perm.actions.includes(ASSIGNS),
   });
 
+  // The files one steps through are those of the list, so never one that is not shown to this person.
+  const { items: files, hasMore, loadMore } = list;
+  const shownAt = open?.action === "show" ? files.findIndex(({ id }) => id === open.file.id) : -1;
+  const isLastShown = shownAt >= 0 && shownAt === files.length - 1;
+  // Once for each last file: after a failure it is the person who asks again.
+  React.useEffect(() => {
+    if (isLastShown && hasMore) loadMore();
+  }, [isLastShown, hasMore, loadMore]);
+  const stepTo = (file: RawFileRow | undefined) => (file ? () => setOpen({ action: "show", file }) : undefined);
+
   const path = list.first?.path ?? [];
   const entries = entriesOf(list.first?.folders ?? [], list.items);
   // What is selected stays with the place it was selected in, and with what is still there.
@@ -386,7 +396,17 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
       ) : open?.action === "show" ? (
         <RawFileDialog
           projectId={projectId}
-          file={open.file}
+          file={files[shownAt] ?? open.file}
+          steps={
+            shownAt >= 0 && (files.length > 1 || hasMore)
+              ? {
+                  position: `${shownAt + 1} of ${files.length}${hasMore ? "+" : ""}`,
+                  onPrevious: stepTo(files[shownAt - 1]),
+                  onNext: stepTo(files[shownAt + 1]) ?? (hasMore ? loadMore : undefined),
+                  isLoadingNext: isLastShown && list.loadingMore,
+                }
+              : undefined
+          }
           onDownload={() => void download(open.file)}
           onClose={() => setOpen(null)}
         />

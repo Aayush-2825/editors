@@ -24,6 +24,8 @@ function look(name: string): { Icon: LucideIcon; kind: ProjectFileKind; shape: G
 /** What a new file is, judged by its name. */
 export const kindOfFile = (name: string) => look(name).kind;
 
+export const isPicture = (name: string) => look(name).shape === "image";
+
 export function RawFileIcon({ name }: { name: string }) {
   const { Icon } = look(name);
   return <Icon aria-hidden="true" strokeWidth={ICON_STROKE} />;
