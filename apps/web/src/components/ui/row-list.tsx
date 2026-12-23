@@ -49,14 +49,17 @@ export type RowProps = {
   current?: boolean;
   /** From `useDragMove`. */
   dragProps?: DragProps;
-} & ({ href: string; onSelect?: never } | { onSelect: () => void; href?: never }) &
+} & (
+  | { href: string; /** Beside following the link. */ onOpen?: () => void; onSelect?: never }
+  | { onSelect: () => void; href?: never; onOpen?: never }
+) &
   (
     | { selected: boolean; onSelectedChange: (selected: boolean) => void }
     | { selected?: never; onSelectedChange?: never }
   );
 
 /** One line, 36 or 44px by density and never below 44px on touch, with hover from edge to edge. */
-export function Row({ title, meta, leading, trailing, current = false, dragProps, href, onSelect, selected, onSelectedChange }: RowProps) {
+export function Row({ title, meta, leading, trailing, current = false, dragProps, href, onOpen, onSelect, selected, onSelectedChange }: RowProps) {
   const target = {
     "data-row-target": "",
     "aria-current": current || undefined,
@@ -94,7 +97,7 @@ export function Row({ title, meta, leading, trailing, current = false, dragProps
           {content}
         </button>
       ) : (
-        <Link href={href} {...target}>
+        <Link href={href} onClick={onOpen} {...target}>
           {content}
         </Link>
       )}

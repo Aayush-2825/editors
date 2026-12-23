@@ -18,7 +18,7 @@ import { authClient } from "@/lib/auth-client";
 
 /** A fake server, installed before the clients are created: they keep their `fetch`. */
 const server = vi.hoisted(() => {
-  const state = { user: "maya" as string | null, hold: false, expired: false, versionRequests: 0 };
+  const state = { user: "maya" as string | null, hold: false, expired: false, versionRequests: 0, countRequests: 0 };
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const version = {
@@ -64,8 +64,9 @@ const server = vi.hoisted(() => {
         decisions: [],
       });
     }
-    if (url.pathname.endsWith("/notifications")) {
-      return json({ notifications: [{ id: "n1" }], unreadCount: 1 });
+    if (url.pathname.endsWith("/inbox/count")) {
+      server.countRequests += 1;
+      return json({ counts: { needs_review: 4, mentions: 1, assigned: 0, updates: 1 } });
     }
     if (url.pathname.endsWith("/workspace/current")) {
       return json({
@@ -108,7 +109,7 @@ beforeAll(() => {
   })) as unknown as typeof matchMedia;
   HTMLMediaElement.prototype.pause = () => {};
 });
-beforeEach(() => Object.assign(server, { user: "maya", hold: false, expired: false, versionRequests: 0 }));
+beforeEach(() => Object.assign(server, { user: "maya", hold: false, expired: false, versionRequests: 0, countRequests: 0 }));
 afterEach(cleanup);
 
 /** What a page of the studio is wrapped in. */
@@ -293,19 +294,15 @@ describe("root-level state at a boundary", () => {
     expect(name).toBeUndefined();
   });
 
-  it("stops the notification spinner and ignores what the old socket still sends", async () => {
-    let state = { count: -1, loading: false };
-    let refresh!: () => Promise<void>;
-    let socket: unknown;
-    const note = (next: typeof state, again: () => Promise<void>, current: unknown) => {
-      state = next;
-      refresh = again;
-      socket = current;
+  it("drops the unread count and the old socket at sign-out", async () => {
+    let state: { count: number; socket: unknown } = { count: -1, socket: null };
+    const note = (count: number, socket: unknown) => {
+      state = { count, socket };
     };
     function Bell() {
-      const { notifications, isLoading, refresh: again } = useWorkspaceNotifications();
-      const { socket: current } = useChatRealtime();
-      React.useEffect(() => note({ count: notifications.length, loading: isLoading }, again, current));
+      const { unreadCount } = useWorkspaceNotifications();
+      const { socket } = useChatRealtime();
+      React.useEffect(() => note(unreadCount, socket), [unreadCount, socket]);
       return null;
     }
     render(
@@ -313,17 +310,17 @@ describe("root-level state at a boundary", () => {
         <Bell />
       </AppProviders>,
     );
-    await waitFor(() => expect(state.count).toBe(1));
-    await waitFor(() => expect(socket).not.toBeNull());
-    const late = sockets.handlers.get("notification:new")!;
+    // The four reviews that wait are not news.
+    await waitFor(() => expect(state.count).toBe(2));
+    await waitFor(() => expect(state.socket).not.toBeNull());
+    const asked = server.countRequests;
+    act(() => sockets.handlers.get("notification:new")!({ id: "n9" }));
+    await waitFor(() => expect(server.countRequests).toBe(asked + 1));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(server.countRequests).toBe(asked + 2));
     server.hold = true;
-    act(() => void refresh());
-    expect(state.loading).toBe(true);
     await act(() => authClient.signOut());
-    expect(state).toEqual({ count: 0, loading: false });
-    expect(socket).toBeNull();
-    act(() => late({ id: "n9" }));
-    expect(state.count).toBe(0);
+    expect(state).toEqual({ count: 0, socket: null });
   });
 
   it("removes stored email keys as soon as the app mounts", () => {
@@ -334,27 +331,6 @@ describe("root-level state at a boundary", () => {
 });
 
 describe("other state that names a user", () => {
-  it("drops the notification list at sign-out", async () => {
-    let count = -1;
-    const note = (length: number) => {
-      count = length;
-    };
-    function Bell() {
-      const { length } = useWorkspaceNotifications().notifications;
-      React.useEffect(() => note(length), [length]);
-      return null;
-    }
-    render(
-      <AppProviders>
-        <Bell />
-      </AppProviders>,
-    );
-    await waitFor(() => expect(count).toBe(1));
-    server.hold = true;
-    await act(() => authClient.signOut());
-    expect(count).toBe(0);
-  });
-
   it("removes stored keys that carry an email address", async () => {
     window.localStorage.setItem("codec.rail.pinned.maya@x.test", "1");
     window.localStorage.setItem("codec.rail.pinned.u1", "1");

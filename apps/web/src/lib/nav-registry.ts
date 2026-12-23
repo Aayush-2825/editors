@@ -10,8 +10,8 @@ import type { TenantRole } from "@repo/shared";
 /** Feature flags. An entry whose flag is off is never rendered. */
 export const NAV_FLAGS = {
   always: true,
-  /** Off until the Inbox page exists; the rail badge reads the notification count. */
-  inbox: false,
+  /** The rail badge is what is unread in it. */
+  inbox: true,
 } as const;
 
 export type NavFlag = keyof typeof NAV_FLAGS;

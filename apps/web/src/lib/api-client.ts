@@ -50,6 +50,9 @@ import type {
   UpdateShareLinkInput,
   UpdateTaskInput,
   UpdateWorkflowStatusInput,
+  InboxCountResponse,
+  InboxResponse,
+  InboxTab,
   UpdateNotificationPreferencesInput,
   UpsertCompensationProfileInput,
   UpdateAccessRequestInput,
@@ -2038,30 +2041,16 @@ export const api = {
       `/api/v1/workspace/messages/${encodeURIComponent(messageId)}/pin`,
       { method: "PATCH", body: JSON.stringify({ pinned }), workspaceSlug: slug },
     ),
-  listNotifications: (slug?: string | null) =>
-    apiRequest<{
-      notifications: Array<{
-        id: string;
-        type: string;
-        title: string;
-        body: string;
-        linkUrl: string | null;
-        isRead: boolean;
-        createdAt: string;
-      }>;
-      unreadCount: number;
-    }>("/api/v1/workspace/notifications", { workspaceSlug: slug }),
-  markNotificationRead: (notificationId: string, slug?: string | null) =>
-    apiRequest<{ ok?: boolean }>(
-      `/api/v1/workspace/notifications/${encodeURIComponent(notificationId)}/read`,
-      { method: "POST", body: "{}", workspaceSlug: slug },
-    ),
-  markAllNotificationsRead: (slug?: string | null) =>
-    apiRequest<{ ok?: boolean }>("/api/v1/workspace/notifications/read-all", {
+  getInbox: (query: { tab: InboxTab; cursor?: string }, signal?: AbortSignal) =>
+    apiRequest<InboxResponse>(`/api/v1/workspace/inbox${queryString(query)}`, { signal }),
+  getInboxCount: () => apiRequest<InboxCountResponse>("/api/v1/workspace/inbox/count"),
+  readInboxItem: (id: string, read: boolean) =>
+    apiRequest<{ ok: true }>(`/api/v1/workspace/inbox/${encodeURIComponent(id)}/read`, {
       method: "POST",
-      body: "{}",
-      workspaceSlug: slug,
+      body: JSON.stringify({ read }),
     }),
+  archiveInboxItem: (id: string) =>
+    apiRequest<{ ok: true }>(`/api/v1/workspace/inbox/${encodeURIComponent(id)}/archive`, { method: "POST" }),
   getNotificationPreferences: (slug?: string | null) =>
     apiRequest<{ preferences: NotificationPreferencesRow; _perm: Perm }>(
       "/api/v1/workspace/notification-preferences",
