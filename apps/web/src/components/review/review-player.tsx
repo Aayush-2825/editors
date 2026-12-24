@@ -1,17 +1,15 @@
 "use client";
 
 import * as React from "react";
-import Hls from "hls.js";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/cn";
+import { usePlaybackSource } from "./use-playback-source";
 
 export interface ReviewPlayerProps {
   src: string;
   onVideo: (video: HTMLVideoElement | null) => void;
   onToggle: () => void;
 }
-
-const setSource = (video: HTMLVideoElement, src: string) => {
-  video.src = src;
-};
 
 /**
  * The stage: the preview, letterboxed on `--media-stage`, short enough that the
@@ -27,32 +25,29 @@ export function ReviewPlayer({ src, onVideo, onToggle }: ReviewPlayerProps) {
     },
     [onVideo],
   );
-
-  React.useEffect(() => {
-    if (!video) return;
-    if (Hls.isSupported()) {
-      const hls = new Hls({
-        xhrSetup: (xhr, url) => {
-          xhr.withCredentials = url.includes("/api/v1/");
-        },
-      });
-      hls.loadSource(src);
-      hls.attachMedia(video);
-      return () => hls.destroy();
-    }
-    if (video.canPlayType("application/vnd.apple.mpegurl")) setSource(video, src);
-    return undefined;
-  }, [video, src]);
+  const { failed, reload } = usePlaybackSource(video, src);
 
   return (
     <div className="flex w-full justify-center bg-media-stage">
+      {/* Hidden rather than removed: it holds the time to go on from. */}
       <video
         ref={attach}
         preload="auto"
         playsInline
         onClick={onToggle}
-        className="review-stage object-contain"
+        className={cn("review-stage object-contain", failed && "hidden")}
       />
+      {failed ? (
+        <div
+          role="alert"
+          className="review-stage flex flex-col items-center justify-center gap-3 text-body text-fg-secondary"
+        >
+          <p>The video stopped loading.</p>
+          <Button flat className="min-h-11" onClick={reload}>
+            Reload video
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
