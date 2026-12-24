@@ -47,8 +47,8 @@ async function signIn(email: string) {
 
 /** The harness of `fixtures.ts` with one signed-in person of each kind in workspace "a". */
 export const startHierarchyHarness = () => startHierarchyHarnessWith(undefined);
-export async function startHierarchyHarnessWith(storage: StorageClient | undefined) {
-  await startHarnessWith(undefined, storage, undefined, { rateLimitMax: 100_000 });
+export async function startHierarchyHarnessWith(storage: StorageClient | undefined, serverOptions: Parameters<typeof startHarnessWith>[3] = {}) {
+  await startHarnessWith(undefined, storage, undefined, { rateLimitMax: 100_000, ...serverOptions });
   for (const who of Object.keys(PEOPLE) as (keyof typeof PEOPLE)[]) {
     const email = `${who}@starship.test`;
     userIds[who] = (await inviteUser({ email, name: `Person ${who}`, headers: HEADERS })).userId;

@@ -23,6 +23,7 @@ import {
   projectFileMedia,
   projectFileName,
   projectFiles,
+  rawFolders,
   type Database,
   type RawOwnerFilter,
   type ScopedRepository,
@@ -37,10 +38,13 @@ import {
   RAW_FOLDERS_SHOWN,
   rawAssigneesQuerySchema,
   rawListQuerySchema,
+  rawManifestQuerySchema,
   renameRawFileSchema,
   renameRawFolderSchema,
+  sanitizeFileName,
   type RawFileItem,
   type RawFolderItem,
+  type RawManifest,
   type RawOwner,
 } from "@repo/shared";
 import { isWorkspaceObjectKey, type InlineAs, type StorageClient } from "@repo/storage";
@@ -120,6 +124,18 @@ function assertFile(
 ): void {
   authz.assert(policy, { kind: "project_file", id: fileId }, action);
   if (policy.projectFiles.get(fileId)!.projectId !== projectId) throw notFound();
+}
+
+/**
+ * Allows whoever has a place in the studio and in this project to ask for its raw
+ * files. Everyone else gets the one answer of an unknown project: also a client who
+ * may see the project itself, and whoever is not on it (`not_member` would tell them
+ * that there is one).
+ */
+function assertRawOf(authz: RequestAuthz, policy: PolicyContext, projectId: string): void {
+  const project = authorize(policy, { kind: "project", id: projectId }, "view");
+  if (!project.allow && project.status !== 404) throw new AuthzDeniedError(project);
+  if (!project.allow || !authorize(policy, { kind: "workspace", id: authz.repo.workspaceId }, "view_studio").allow) throw notFound();
 }
 
 type Owners = Pick<RawFolderItem, "owners" | "othersCount" | "ownersFrom">;
@@ -258,6 +274,81 @@ export function createRawRoutes(deps: RawRoutesDeps): FastifyPluginAsyncZod {
           ),
           nextCursor,
         };
+      },
+    );
+
+    // Every file below a folder, to be written to a disk. In the order they were uploaded:
+    // unlike a name or a path, that does not change while someone reads the pages.
+    app.get(
+      "/api/v1/workspace/projects/:projectId/raw/manifest",
+      { schema: { params: projectParams, querystring: rawManifestQuerySchema } },
+      async (request): Promise<RawManifest> => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const { projectId } = request.params;
+        const { folderId = null, cursor, limit } = request.query;
+        const policy = await authz.load({ projectIds: [projectId], rawFolderIds: folderId === null ? [] : [folderId] });
+        assertRawOf(authz, policy, projectId);
+        if (folderId !== null) assertFolder(authz, policy, projectId, folderId, "view");
+
+        const visible = visibleRawCondition(policy, projectId);
+        const keys = keyset({
+          list: "raw-manifest",
+          filters: { projectId, folderId: folderId ?? undefined },
+          sortBy: projectFiles.createdAt,
+          id: projectFiles.id,
+          direction: "asc",
+          limit,
+          cursor,
+        });
+        const rows = await repo
+          .select({
+            id: projectFiles.id,
+            name: projectFiles.name,
+            sizeBytes: projectFiles.sizeBytes,
+            folderId: projectFiles.rawFolderId,
+            cursorKey: keys.key,
+          })
+          .from(projectFiles)
+          .where(
+            and(
+              eq(projectFiles.projectId, projectId),
+              isNull(projectFiles.deletedAt),
+              // Any name, which is asked of every depth below the place.
+              repo.raw.files({ projectId, folderId, visible, namePattern: "%" }),
+              keys.after,
+            ),
+          )
+          .orderBy(...keys.orderBy)
+          .limit(keys.fetch);
+        const { items, nextCursor } = keys.page(rows, (row) => row.id);
+
+        // Only the folders the caller sees (at most 2,000): a path cannot name one above them.
+        const seen = await repo
+          .select({ id: rawFolders.id, parentId: rawFolders.parentId, name: rawFolders.name })
+          .from(rawFolders)
+          .where(and(eq(rawFolders.projectId, projectId), isNull(rawFolders.deletedAt), visible?.folders));
+        const folders = new Map(seen.map((row) => [row.id, row]));
+        /** Null: moved out of the folder asked for since the page was read. */
+        const pathOf = (file: (typeof items)[number]): string | null => {
+          const parts = [sanitizeFileName(file.name)];
+          let at = file.folderId;
+          while (at !== folderId) {
+            const folder = at === null ? undefined : folders.get(at);
+            if (!folder) return folderId === null ? parts.join("/") : null;
+            parts.unshift(sanitizeFileName(folder.name));
+            at = folder.parentId;
+          }
+          return parts.join("/");
+        };
+
+        const perms = await authz.load({ projectFileIds: items.map((file) => file.id) });
+        const files = items.flatMap((file) => {
+          const path = pathOf(file);
+          if (path === null || !authorize(perms, { kind: "project_file", id: file.id }, "download").allow) return [];
+          return [{ id: file.id, path, sizeBytes: file.sizeBytes }];
+        });
+        return { files, nextCursor };
       },
     );
 
