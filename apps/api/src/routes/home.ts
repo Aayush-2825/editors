@@ -23,10 +23,11 @@ import {
   workspaces,
   type Database,
 } from "@repo/db";
-import { dayIn, storageHardStopBytes, type HomeWidgetType, type TenantRole } from "@repo/shared";
+import { dayIn, storageHardStopBytes, type HomeWidgetType } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { editorBalances } from "../lib/editor-balances.js";
+import { homeLayout } from "../lib/home-layout.js";
 import { hasAlert, OPEN_CATEGORIES, summaryOf, teamNumbers, wirePerson, workspaceZone } from "../lib/team-numbers.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
 
@@ -35,35 +36,6 @@ export interface HomeRoutesDeps {
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
 }
-
-type Placed = readonly [HomeWidgetType, "half" | "full"];
-
-const MANAGER: readonly Placed[] = [
-  ["needs_attention", "full"],
-  ["kpi_summary", "full"],
-  ["team_table", "full"],
-  ["upload_cadence", "half"],
-];
-const MAKER: readonly Placed[] = [
-  ["clips_needing_revision", "full"],
-  ["due_this_week", "half"],
-  ["my_tasks", "full"],
-];
-const LAYOUTS: Partial<Record<TenantRole, readonly Placed[]>> = {
-  agency_owner: [...MANAGER, ["storage_meter", "half"]],
-  project_manager: MANAGER,
-  editor: [...MAKER, ["upload_cadence", "half"], ["my_earnings", "half"]],
-  scriptwriter: MAKER,
-};
-
-/** What a reader must be allowed for a widget to be theirs; every Home needs `view_studio`. */
-const WIDGET_ACTION: Partial<Record<HomeWidgetType, Action>> = {
-  needs_attention: "view_team_workload",
-  kpi_summary: "view_team_workload",
-  team_table: "view_team_workload",
-  storage_meter: "view_billing",
-  my_earnings: "view_payouts",
-};
 
 const ROWS = 10;
 const CADENCE_DAYS = 14;
@@ -79,9 +51,7 @@ export function createHomeRoutes(deps: HomeRoutesDeps): FastifyPluginAsyncZod {
       const userId = actorUserId(authz.actor)!;
       const may = (action: Action) => authorize(policy, ref, action as "view_studio").allow;
       const seesEveryone = may("view_team_workload");
-      const layout = (authz.actor.kind === "member" ? (LAYOUTS[authz.actor.role] ?? []) : []).filter(
-        ([type]) => !WIDGET_ACTION[type] || may(WIDGET_ACTION[type]),
-      );
+      const layout = authz.actor.kind === "member" ? homeLayout(authz.actor.role, may) : [];
 
       const now = new Date();
       let team: ReturnType<typeof teamNumbers> | undefined;
