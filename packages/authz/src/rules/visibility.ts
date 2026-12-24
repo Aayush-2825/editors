@@ -38,7 +38,7 @@ export function visibility(ctx: PolicyContext, target: Target): Decision {
   if (target.deleted) return deletedVisibility(ctx, target.deleted);
 
   // Members and clients know their workspace exists; what they may do there is a role rule.
-  if (target.ref.kind === "workspace") return actor.kind === "guest" ? deny("visibility") : ALLOW;
+  if (target.ref.kind === "workspace" || target.ref.kind === "own_view") return actor.kind === "guest" ? deny("visibility") : ALLOW;
 
   switch (actor.kind) {
     case "member":

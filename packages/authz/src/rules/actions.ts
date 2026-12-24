@@ -189,6 +189,7 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "request_payout":
       return allowRoles(actor, ["editor"]);
     case "manage_notifications":
+    case "save_view_preferences":
       return actor.kind === "member" || actor.kind === "client" ? ALLOW : deny("role");
   }
 }

@@ -34,7 +34,7 @@ const tenantReads = (ws: "a" | "b") =>
     .filter((route) => route.method === "GET" && route.url.startsWith("/api/v1/workspace"))
     .map((route) =>
       route.url.replace(/:(\w+)/g, (_match, name: string) =>
-        name === "variantName" ? "720p.m3u8" : `${PARAMS[name] ?? name}-${ws}`,
+        name === "variantName" ? "720p.m3u8" : name === "scope" ? "tasks" : `${PARAMS[name] ?? name}-${ws}`,
       ),
     )
     .map((url) => (url.endsWith("/search") ? `${url}?q=note` : url))

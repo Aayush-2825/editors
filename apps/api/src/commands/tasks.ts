@@ -229,7 +229,12 @@ async function record(tx: ScopedRepository, input: TransitionTaskInput, taskId: 
  */
 export async function reorder(
   repo: ScopedRepository,
-  input: Neighbours & { taskId: string; visible: ReturnType<typeof and>; workspaceStatus: WorkspaceStatus },
+  input: Neighbours & {
+    taskId: string;
+    visible: ReturnType<typeof and>;
+    workspaceStatus: WorkspaceStatus;
+    guard: (task: TaskRow) => void;
+  },
 ): Promise<TaskRow> {
   assertWritableFor(null, null, input.workspaceStatus);
 
@@ -238,6 +243,7 @@ export async function reorder(
     if (!locked) throw taskNotFound();
     const task: TaskRow & { category?: TaskCategory } = locked;
     delete task.category;
+    input.guard(task);
     const position = await orderKeyBetween(tx, { ...input, statusId: task.statusId });
     if (position === null) throw neighbourMoved();
     if (position === task.position) return task;

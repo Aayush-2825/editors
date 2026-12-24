@@ -21,8 +21,6 @@ import {
   inLiveProject
 } from "@repo/db";
 import {
-  businessHoursBetween,
-  DEFAULT_INACTIVITY_BUSINESS_HOURS,
   storageHardStopBytes,
   toCsvString,
 } from "@repo/shared";
@@ -30,6 +28,7 @@ import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
+import { teamNumbers } from "../lib/team-numbers.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
 
 export interface WorkloadRoutesDeps {
@@ -37,8 +36,6 @@ export interface WorkloadRoutesDeps {
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
 }
-
-const TERMINAL_CATEGORIES = new Set(["approved", "delivered", "archived"]);
 
 const booleanQueryParam = z
   .union([z.boolean(), z.enum(["true", "false", "1", "0"])])
@@ -146,21 +143,19 @@ export function createWorkloadRoutes(
               ),
             );
 
+    // The numbers are the dashboard's (lib/team-numbers.ts): one definition each.
     const now = new Date();
-    const dueSoonCutoff = new Date(now.getTime() + 48 * 60 * 60 * 1000);
-    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const numbers = await teamNumbers(
+      repo,
+      { userIds: members.map((m) => m.userId), ...(scopedProjectIds ? { projectIds: scopedProjectIds } : {}) },
+      now,
+    );
+    const numbersOf = new Map(numbers.people.map((person) => [person.userId, person]));
 
-    // Recent uploads for cadence + inactivity
+    // Recent uploads for cadence
     const fourteenDaysAgo = new Date(now.getTime() - 13 * 24 * 60 * 60 * 1000);
     const versionRows = await repo
-      .select({
-        id: versions.id,
-        createdById: versions.uploadedBy,
-        createdAt: versions.createdAt,
-        assetId: deliverables.id,
-        assetTitle: deliverables.name,
-        projectId: deliverables.projectId,
-      })
+      .select({ createdAt: versions.createdAt })
       .from(versions)
       .innerJoin(deliverables, eq(versions.deliverableId, deliverables.id))
       .where(
@@ -171,87 +166,36 @@ export function createWorkloadRoutes(
           inLiveProject(deliverables.projectId),
           ...(!seesEveryone ? [eq(versions.uploadedBy, userId)] : []),
         ),
-      )
-      .orderBy(desc(versions.createdAt));
+      );
 
-    const lastUploadByUser = new Map<string, Date>();
     const cadenceMap = new Map<string, number>();
     for (let d = 0; d < 14; d += 1) {
       const day = new Date(fourteenDaysAgo.getTime() + d * 24 * 60 * 60 * 1000);
       cadenceMap.set(day.toISOString().slice(0, 10), 0);
     }
     for (const v of versionRows) {
-      if (v.createdById) {
-        const prev = lastUploadByUser.get(v.createdById);
-        if (!prev || v.createdAt > prev) {
-          lastUploadByUser.set(v.createdById, v.createdAt);
-        }
-      }
       const key = v.createdAt.toISOString().slice(0, 10);
       if (cadenceMap.has(key)) {
         cadenceMap.set(key, (cadenceMap.get(key) ?? 0) + 1);
       }
     }
 
-    const visibleMembers = seesEveryone
-      ? members
-      : members.filter((m) => m.userId === userId);
-
-    const editors = visibleMembers.map((member) => {
-      const memberTasks = taskRows.filter((t) => t.assigneeId === member.userId);
-      let activeCount = 0;
-      let overdue = 0;
-      let dueSoon = 0;
-      let inReview = 0;
-      let deliveredThisWeek = 0;
-      let lastActivity: Date | null = lastUploadByUser.get(member.userId) ?? null;
-
-      for (const t of memberTasks) {
-        if (!lastActivity || t.updatedAt > lastActivity) {
-          lastActivity = t.updatedAt;
-        }
-        const isTerminal = TERMINAL_CATEGORIES.has(t.systemCategory);
-        if (!isTerminal) {
-          activeCount += 1;
-          if (t.dueAt) {
-            if (t.dueAt < now) {
-              overdue += 1;
-            } else if (t.dueAt <= dueSoonCutoff) {
-              dueSoon += 1;
-            }
-          }
-        }
-        if (t.systemCategory === "in_review") {
-          inReview += 1;
-        }
-        if (
-          (t.systemCategory === "delivered" || t.systemCategory === "approved") &&
-          t.updatedAt >= weekAgo
-        ) {
-          deliveredThisWeek += 1;
-        }
-      }
-
-      const inactiveBusinessHours = lastActivity
-        ? businessHoursBetween(lastActivity, now, { timeZone: "UTC" })
-        : 0;
-      const isInactive48h =
-        activeCount > 0 &&
-        inactiveBusinessHours >= DEFAULT_INACTIVITY_BUSINESS_HOURS;
-
+    const editors = members.map((member) => {
+      // Absent when the projects asked about hold none of their work.
+      const person = numbersOf.get(member.userId);
       return {
         userId: member.userId,
         name: member.name,
         email: member.email,
         role: member.role,
-        activeCount,
-        overdue,
-        dueSoon,
-        inReview,
-        deliveredThisWeek,
-        lastActivityAt: lastActivity ? lastActivity.toISOString() : null,
-        inactiveBusinessHours,
-        isInactive48h,
+        activeCount: person?.workload ?? 0,
+        overdue: person?.overdue ?? 0,
+        dueSoon: person?.dueSoon ?? 0,
+        inReview: person?.inReview ?? 0,
+        deliveredThisWeek: person?.deliveredThisWeek ?? 0,
+        lastActivityAt: person?.lastActivityAt?.toISOString() ?? null,
+        inactiveBusinessHours: person?.inactiveBusinessHours ?? 0,
+        isInactive48h: person?.inactive ?? false,
       };
     });
 

@@ -97,6 +97,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`POST ${WORKSPACE}/notifications/:notificationId/read`]: undefined,
   [`POST ${WORKSPACE}/inbox/:notificationId/read`]: { read: true },
   [`POST ${WORKSPACE}/inbox/:notificationId/archive`]: undefined,
+  [`GET ${WORKSPACE}/team-dashboard/:userId`]: undefined,
   [`PUT ${WORKSPACE}/payouts/profiles/:userId`]: {
     rateMode: "per_deliverable",
     rateCents: 100,
@@ -246,6 +247,10 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
       "POST /api/v1/share/:token/review-requests/:requestId/decisions",
       "GET /api/v1/share/:token/versions/:versionId/download",
     ],
+  },
+  {
+    reason: "`:scope` is the name of a list, not an id: the row is the caller's own in the workspace of the request.",
+    routes: [`GET ${WORKSPACE}/me/view-preferences/:scope`, `PUT ${WORKSPACE}/me/view-preferences/:scope`],
   },
   {
     reason: "Public: unsubscribe links are followed from email; the token is the credential.",

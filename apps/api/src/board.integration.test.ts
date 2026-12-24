@@ -248,6 +248,15 @@ describe("reorder", () => {
     }
   });
 
+  it("is told when both sides name one card", async () => {
+    const here = await lane();
+    const [first, second] = [await card(here, "a1"), await card(here, "a2")];
+    const response = await reorder("pm", second, first, first);
+    status(response, 409);
+    expect(json(response).code).toBe("NEIGHBOUR_MOVED");
+    expect((await row(second)).position).toBe("a2");
+  });
+
   it("names no card the caller cannot see", async () => {
     const here = await lane();
     const hidden = await card(here, "a1", { projectId: "board-hidden" });
@@ -308,6 +317,28 @@ describe("PATCH under the task's lock", () => {
   });
 });
 
+describe("a task taken from someone who only had the task", () => {
+  const writes: [string, (id: string, statusId: string) => ReturnType<typeof as>][] = [
+    ["PATCH", (id) => as("editor2", "PATCH", `/tasks/${id}`, { title: "Renamed" })],
+    ["reorder", (id) => reorder("editor2", id, null, null)],
+    ["transition", (id) => transition("editor2", id, { toStatusId: STATUS.inProgress, expectedRowVersion: 0 })],
+    ["move", (id, statusId) => as("editor2", "POST", `/tasks/${id}/move`, { statusId, expectedRowVersion: 0 })],
+  ];
+  it.each(writes)("%s waiting for it changes nothing", async (_name, write) => {
+    const here = await lane();
+    const task = await card(here, "a1", { assigneeId: ids.editor2, projectId: "board-hidden" });
+    const before = await row(task);
+    const [answer] = await held(
+      "tasks",
+      task,
+      [() => write(task, here)],
+      (holder) => holder.query("UPDATE tasks SET assignee_id = $1 WHERE id = $2", [ids.editor, task]),
+    );
+    status(answer!, 404);
+    expect(await row(task)).toEqual({ ...before, assigneeId: ids.editor });
+  });
+});
+
 describe("a delete × what else touches a video", () => {
   async function video() {
     const w = await world();
@@ -364,7 +395,7 @@ describe("a delete × what else touches a video", () => {
       expect(after.currentVersionId).toBe(w.versionId);
     } else {
       // Ready and current first: deleting the current version is judged on that.
-      expect(results[0]).toBe("ready");
+      expect(results).toEqual(["ready", 200]);
       expect(second!.deletedAt === null ? second!.id : w.versionId).toBe(after.currentVersionId);
     }
   });
@@ -388,6 +419,16 @@ describe("one lane at a time", () => {
       cursor = page.nextCursor;
     }
     expect(seen).toEqual(wanted);
+  });
+
+  it("orders cards of one place by id in byte order, as its cursor compares them", async () => {
+    const here = await lane();
+    const tag = randomUUID();
+    const [lower, upper] = [await card(here, "a1", { id: `${tag}-a` }), await card(here, "a1", { id: `${tag}-B` })];
+    expect(await order(here)).toEqual([upper, lower]);
+    const first = json(await as("pm", "GET", `/tasks/kanban/columns/${here}?limit=1`));
+    const next = json(await as("pm", "GET", `/tasks/kanban/columns/${here}?limit=1&cursor=${first.nextCursor}`));
+    expect([...first.tasks, ...next.tasks].map((task: { id: string }) => task.id)).toEqual([upper, lower]);
   });
 
   it("refuses a cursor of other filters, and a lane that is not there", async () => {
