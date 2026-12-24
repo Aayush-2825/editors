@@ -3,7 +3,7 @@
  * may download each of them (FOLDERS-V2-AND-HIERARCHY-PLAN §9).
  */
 import { randomUUID } from "node:crypto";
-import { eq, projectFiles, projects, tasks, workspaceMembers } from "@repo/db/testing";
+import { and, eq, projectFiles, projects, tasks, workspaceMembers } from "@repo/db/testing";
 import type { RawManifestFile } from "@repo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, handle, RAW_FOLDER_B, stopHarness } from "../test/fixtures.js";
@@ -41,6 +41,14 @@ describe("the manifest", () => {
     const crossed = await manifest("owner", `folderId=${folder.day.id}`, otherProjectId);
     expect([crossed.statusCode, crossed.body]).toEqual([404, unknown.body]);
     expect((await manifest("editor", "", otherProjectId)).statusCode).toBe(404);
+  });
+
+  it("passes over a deleted file between two others, and still fills the page", async () => {
+    const own = await makeProject({ clientId: null });
+    for (const name of ["1.mov", "2.mov", "3.mov"]) await makeRawFile({ projectId: own, name });
+    await handle.db.update(projectFiles).set({ deletedAt: new Date(), purgeAfter: new Date() }).where(and(eq(projectFiles.projectId, own), eq(projectFiles.name, "2.mov")));
+    const { files, nextCursor } = await manifestOf("pm", "limit=2", own);
+    expect([files.map((entry) => entry.path), nextCursor]).toEqual([["1.mov", "3.mov"], null]);
   });
 
   it("neither skips nor repeats a file when others are renamed and moved between two pages", async () => {
