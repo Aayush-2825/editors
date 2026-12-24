@@ -36,9 +36,9 @@ We cannot settle these for you, or a wrong guess is expensive to change.
 
 | # | Question | If you do not answer | If the answer is the other one | Needed in |
 |---|---|---|---|---|
-| 3.1 | Do you agree that our [scope list](CLIENT-SCOPE.md) is the full list of what launch contains, with the canvas added on 21 December? | **Yes.** Anything not on it waits until after launch | **No:** tell us what is missing; each addition moves the launch or replaces something | Phase 3 |
+| 3.1 | Do you agree that the rows marked "L-Must" in our [scope list](CLIENT-SCOPE.md), plus the canvas added on 21 December, are everything launch must contain? | **Yes.** Rows marked "L-Should" come only if time allows; rows marked "Post", and anything not listed, wait until after launch | **No:** tell us what is missing; each addition moves the launch or replaces something | Phase 3 |
 | 3.2 | Is it right that a project page has exactly two tabs, Normal (edited videos, raw footage and script on one page) and Canvas (a free board)? | **Yes.** Canvas appears in Phase 5; until then there is only Normal | **No:** the project page is designed again, and Phases 4 and 5 wait for it | Phase 3 |
-| 3.3 | Should a share link have a setting that hides guests' names from each other? | **No.** Guests on the same link see the name on each other's comments, as today | **Yes:** the person who makes a link can switch it on, and guests then see "Guest" instead of a name | Phase 3 |
+| 3.3 | Should an agency be able to hide guests' names from other guests and clients? | **No.** Everyone who can open the video from outside (guests on any link to it, and the agency's clients) sees the name on each guest's comments, as today | **Yes:** we add a setting that shows "Guest" instead of a name to other guests and clients; the team still sees the names | Phase 3 |
 | 3.4 | Should a link to a whole project or folder also show videos that are released to the client later? | **Yes**, as today; the window that makes the link says so | **No:** a link shows only what was there when it was made, and the agency sends a new one each time | Phase 3 |
 | 3.5 | Two old to-do items, "B1c-b" and "B1c-c", stand beside the sign-in screens, but nobody wrote down what they are. Do you miss anything there? We have: sign in, two-step code, accept an invitation, forgotten password, confirm email, choose a workspace, ask for access, expired link | **No.** We delete both items | **Yes:** tell us what is missing, and we plan it | Phase 3 |
 | 3.6 | Should the team be able to download a whole Raw folder, with every folder inside it, in one go? | **Yes**, scheduled right after Gate 1 (the check that ends Phase 3), before pilot agencies are onboarded | **No:** we drop the planned download-folder work; files stay one at a time | Phase 3 |
@@ -77,6 +77,7 @@ We cannot settle these for you, or a wrong guess is expensive to change.
 | 3.29 | Should editors see how they compare with other editors? | **No.** Only owners and managers see the team table | **Yes:** we add a comparison to the editor's page | Phase 3 |
 | 3.30 | Is a plain number of open tasks enough to show how busy someone is? | **Yes** | **No:** the agency enters how much each person can take on, and we show a percentage | Phase 3 |
 | 3.31 | Should the agency's owner choose the time zone for the whole workspace? | **Yes**; we suggest the one of their browser | **No:** tell us who should; "late" and "this week" depend on it | Phase 3 |
+| 3.32 | Should a guest who only comments be able to ask for an email when someone replies? | **No.** Guests get email only when they are asked to review or have decided | **Yes:** we add a tick box for it, with a link to stop the emails | Phase 3 |
 
 ---
 
@@ -126,7 +127,7 @@ We cannot settle these for you, or a wrong guess is expensive to change.
 | 5.13 | Is it fine that a client can look at and comment on a canvas, but not approve it? | **Yes.** They approve videos, scripts and storyboards | **No:** we add approval for the canvas | Phase 5 |
 | 5.14 | Should "Undo" take back only your own last step, and not a colleague's? | **Yes** | **No:** a shared history is a large extra piece of work | Phase 5 |
 | 5.15 | Do you need to see colleagues' mouse pointers moving on the canvas at launch? | **No**, after launch | **Yes:** it is added to Phase 5 | Phase 5 |
-| 5.16 | Do you need to draw by hand on the canvas, or drop pictures straight onto it, at launch? | **No.** A picture is uploaded to the project first and then placed | **Yes:** it is added to Phase 5 | Phase 5 |
+| 5.16 | Do you need to draw by hand on the canvas, or drop pictures straight onto it, at launch? | **No.** A picture is uploaded to the project first and then placed | **Yes:** tell us which (drawing, dropping pictures, or both); it is added to Phase 5 | Phase 5 |
 | 5.17 | Do you need to group things on the canvas at launch? | **No**, after launch | **Yes:** it is added to Phase 5 | Phase 5 |
 | 5.18 | Do you need to save the canvas as a picture or PDF at launch? | **No**, after launch | **Yes:** it is added to Phase 5 | Phase 5 |
 
@@ -221,7 +222,7 @@ Nothing here is started, and nothing else waits for it.
 
 | # | Question | If you do not answer | If the answer is the other one | Needed in |
 |---|---|---|---|---|
-| I.1 | Has a person (you or your lawyer) read the Adobe developer terms and the Frame.io terms, and do they allow copying an agency's work into Codec? | **No.** We build no import. Agencies download their files there and upload them here, with our guide | **Yes:** send us your written yes, and we can start | Import, before any work on it |
+| I.1 | Has a person (you or your lawyer) read the Adobe developer terms and the Frame.io terms, and do they allow copying an agency's work into Codec? | **No.** We build no import. Agencies download their files there and upload them here, with our guide | **Yes:** send us your written yes and a Frame.io test account, and we can start | Import, before any work on it |
 | I.2 | Should imported comments be for the team only? | **Yes.** Frame.io does not tell us which ones the client was meant to see | **No:** clients may read comments that were written for the team | Import |
 | I.3 | Must an imported video still be approved by someone other than the person it is listed under? | **Yes**, the same rule as for every upload | **No:** imported videos are an exception to the rule | Import |
 | I.4 | Should only the agency's owner be able to import? | **Yes.** It opens an outside account and can fill the storage | **No:** managers can too | Import |
