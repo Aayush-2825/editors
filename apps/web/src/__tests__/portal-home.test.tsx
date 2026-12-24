@@ -16,7 +16,14 @@ vi.mock("@/lib/api-client", async (importOriginal) => {
   return { ...actual, api: { ...actual.api, ...mocks.api } };
 });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }) }));
-vi.mock("@/lib/auth-client", () => ({ hasActiveSession: mocks.hasActiveSession, authClient: { signOut: vi.fn() }, getApiBaseUrl: () => "" }));
+vi.mock("@/lib/auth-client", () => ({
+  hasActiveSession: mocks.hasActiveSession,
+  authClient: {
+    signOut: vi.fn(),
+    getSession: async () => ({ data: (await mocks.hasActiveSession()) ? { user: { id: "u1" } } : null, error: null }),
+  },
+  getApiBaseUrl: () => "",
+}));
 
 const { api } = mocks;
 interface Video {
