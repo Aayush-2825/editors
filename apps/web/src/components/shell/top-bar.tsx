@@ -24,7 +24,7 @@ export function SearchField({ onOpen }: { onOpen: () => void }) {
         flat
         aria-label="Search, Command K"
         onClick={onOpen}
-        className="font-normal text-fg-secondary max-md:px-2 md:min-w-56 md:justify-start"
+        className="font-normal text-fg-secondary max-md:border-transparent max-md:px-2 md:min-w-56 md:justify-start"
       >
         <SearchIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-4 shrink-0" />
         <span className="max-md:hidden">Search or Cmd+K</span>

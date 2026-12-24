@@ -25,7 +25,7 @@ const rowClass = (pinned: boolean, active = false) =>
     "relative flex min-h-11 w-full items-center justify-center gap-3 text-body-sm transition-colors duration-120 -outline-offset-2",
     "hover:bg-raised hover:text-fg-strong aria-expanded:bg-raised aria-expanded:text-fg-strong",
     active ? "font-semibold text-fg-strong" : "text-fg-secondary",
-    pinned && "xl:justify-start xl:px-4",
+    pinned && "xl:justify-start xl:gap-4 xl:px-4",
   );
 
 /** Labels show from 1280px (xl). Between 1024 and 1279 the rail has icons only, so the tooltip stays there. */

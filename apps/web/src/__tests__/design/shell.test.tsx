@@ -395,6 +395,18 @@ describe("the flat staff shell", () => {
     for (const label of within(bar()).getAllByText(long)) expect(classesOf(label)).toEqual(expect.arrayContaining(["max-w-full", "truncate"]));
   });
 
+  it("keeps a pinned label clear of the count, which reaches 12px past the icon", () => {
+    window.localStorage.setItem("codec.rail.pinned.u1", "1");
+    shell();
+    expect(classesOf(within(rail()).getByText("99+"))).toContain("-right-3");
+    expect(classesOf(within(rail()).getByRole("link", { name: /Inbox/ }))).toContain("xl:gap-4");
+  });
+
+  it("draws no edge around the search icon when it stands alone on a phone", () => {
+    shell();
+    expect(classesOf(screen.getByRole("button", { name: /Search/ }))).toEqual(expect.arrayContaining(["border-control", "max-md:border-transparent"]));
+  });
+
   it("holds the same for the files as they are written, states that no test draws included", () => {
     for (const name of ["app-shell", "bottom-tab-bar", "rail", "sidebar", "top-bar"]) {
       const source = readFileSync(path.resolve(import.meta.dirname, `../../components/shell/${name}.tsx`), "utf8");
