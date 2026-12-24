@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ActivityIcon,
-  AlertCircleIcon,
   ArrowRightIcon,
   Building2Icon,
   ExternalLinkIcon,
@@ -15,9 +14,6 @@ import {
 } from "lucide-react";
 import type { AuditLogEntry } from "@repo/shared";
 import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
   BrandMark,
   Button,
   CountNumeral,
@@ -269,17 +265,6 @@ export function WorkspaceHomeClient({
           email: actor.email,
           role: actor.role ?? undefined,
         }}
-        banner={
-          workspace.status === "read_only" ? (
-            <Alert variant="warning">
-              <AlertCircleIcon />
-              <AlertTitle>Workspace is in read-only grace period</AlertTitle>
-              <AlertDescription>
-                Existing cuts, scripts, and client review links remain playable while mutations are paused.
-              </AlertDescription>
-            </Alert>
-          ) : null
-        }
       >
         <div className="flex flex-col gap-4">
           {/* Header: Display greeting + Caption Date + Actions */}

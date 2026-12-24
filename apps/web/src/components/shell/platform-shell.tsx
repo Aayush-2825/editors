@@ -46,13 +46,11 @@ export function PlatformShell({
 
   return (
     <TooltipProvider>
-    <div data-density="compact" className="flex min-h-dvh flex-col bg-canvas text-fg-primary">
+    <div data-density="console" className="flex min-h-dvh flex-col bg-canvas text-fg-primary">
       <div aria-hidden="true" className="h-0.75 shrink-0 bg-status-info" />
-      <header className="flex h-topbar shrink-0 items-center gap-3 px-gutter">
+      <header className="flex h-topbar shrink-0 items-center gap-3 border-b border-subtle px-gutter">
         <span className="text-h3 text-fg-strong">Codec Studio</span>
-        <span className="rounded-full bg-selected px-2.5 py-0.5 text-caption text-fg-secondary">
-          Platform admin
-        </span>
+        <span className="text-body-sm font-semibold text-status-info-fg">Platform admin</span>
         <div className="flex-1" />
         {user ? (
           <AvatarMenu
@@ -63,7 +61,7 @@ export function PlatformShell({
         ) : null}
       </header>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <nav aria-label="Platform sections" className="shrink-0 px-gutter pb-3 md:w-52 md:pr-0 md:pb-0">
+        <nav aria-label="Platform sections" className="shrink-0 px-gutter py-2 md:w-52 md:pr-0">
           <ul className="flex gap-1 md:flex-col">
             {SECTIONS.map((section) => (
               <li key={section.id}>
@@ -71,8 +69,8 @@ export function PlatformShell({
                   href={section.href}
                   aria-current="page"
                   className={cn(
-                    "flex min-h-9 items-center rounded-tile pointer-coarse:min-h-11 px-3 text-body-sm font-semibold",
-                    "bg-selected text-fg-strong",
+                    "flex min-h-11 items-center border-b-2 border-fg-strong px-2 text-body-sm font-semibold text-fg-strong",
+                    "md:border-b-0 md:border-l-2",
                   )}
                 >
                   {section.label}
@@ -81,7 +79,7 @@ export function PlatformShell({
             ))}
           </ul>
         </nav>
-        <main className="min-w-0 flex-1 px-gutter pb-6">{children}</main>
+        <main className="min-w-0 flex-1 px-gutter py-2 pb-6">{children}</main>
       </div>
     </div>
     </TooltipProvider>

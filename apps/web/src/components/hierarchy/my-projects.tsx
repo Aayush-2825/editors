@@ -7,7 +7,8 @@ import { Button, EmptyState, InlineSelect, Input, LoadMore, Row, RowList, Sectio
 import { api, type WorkspaceProjectRow } from "@/lib/api-client";
 import { crumbHref, dueText, plural, PROJECT_STATUS } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
-import { errorCopy } from "@/lib/reason-copy";
+import { disabledCopy, errorCopy } from "@/lib/reason-copy";
+import { locked, offers } from "@/lib/perm";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { LoadFailure } from "./not-available";
 
@@ -34,7 +35,8 @@ export function MyProjects() {
   if (list.error && !first) return <LoadFailure error={list.error} onRetry={() => void list.reload()} />;
   if (list.loading) return <SkeletonRows />;
 
-  const canClaim = first?._perm?.actions.includes("claim_project") ?? false;
+  const canClaim = offers(first?._perm, "claim_project");
+  const claimLocked = locked(first?._perm, "claim_project") ? disabledCopy("claim_project", "read_only") : undefined;
   const others = items.some((project) => !project.isAssignedToMe);
   const scope = others ? (chosenScope ?? (items.some((project) => project.isAssignedToMe) ? "mine" : "all")) : "all";
   const words = search.trim().toLowerCase();
@@ -147,6 +149,7 @@ export function MyProjects() {
                   size="sm"
                   aria-label={`Claim ${project.name}`}
                   loading={claiming === project.id}
+                  disabledReason={claimLocked}
                   onClick={() => void claim(project)}
                 >
                   Claim

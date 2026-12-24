@@ -8,7 +8,8 @@ import { ApiClientError } from "@/lib/api-client";
 
 export const GENERIC_ERROR = "Something went wrong. Try again.";
 
-const READ_ONLY = "This workspace is read-only until billing is settled.";
+/** Staff of every role read this, and a lock may be support's: billing is named only in the owner's banner. */
+export const READ_ONLY = "This workspace is read-only. Contact your workspace owner.";
 /** For clients and guests: why is the studio's own business. */
 export const OUTSIDE_READ_ONLY = "This workspace is read-only right now. You can still watch.";
 
@@ -54,6 +55,7 @@ const BY_CODE: Record<string, string> = {
   RATE_LIMITED: "Too many attempts. Try again in a few minutes.",
   AUTH_TEMPORARILY_UNAVAILABLE: "Sign-in is briefly unavailable. Try again in a minute.",
   EMAIL_NOT_VERIFIED: "Verify your email first.",
+  EMAIL_UNVERIFIED: "Confirm your email first: open the link we sent you, then accept the invitation.",
   INVITE_REQUIRED: "Sign-up needs a valid invitation.",
   INVITE_ONLY: "Sign-up needs a valid invitation.",
   INVALID_NAME: "Use a name of 1 to 100 characters without links or special characters.",
@@ -76,6 +78,15 @@ const BY_CODE: Record<string, string> = {
   LEDGER_ENTRIES_EXIST: "This has payout ledger entries and cannot be deleted.",
   PROJECT_HAS_REVIEW_HISTORY: "This project has review history and cannot be deleted.",
   PROJECT_HAS_APPROVED_DELIVERABLES: "This project has approved videos and cannot be deleted.",
+  INVOICE_NOT_PAYABLE: "This invoice is already paid or void.",
+  INVOICE_NOT_VOIDABLE: "A paid invoice cannot be voided.",
+  INVOICE_NOT_FOUND: "That invoice is no longer there.",
+  GRACE_NOT_LATER: "Choose a later day than the one it locks on now.",
+  WORKSPACE_SLUG_EXISTS: "That address is already taken.",
+  WORKSPACE_NOT_FOUND: "That workspace is no longer there.",
+  INVITATION_NOT_PENDING: "There is no invitation to send again. This workspace may already have an owner.",
+  INVITATION_NOT_FOUND: "That invitation is no longer there.",
+  INVITATION_SEND_CONFLICT: "It was being sent at the same moment. Try again.",
   STORAGE_INVOICE_LIMIT: "There are too many open storage invoices. Settle one first.",
   PLAN_PRICE_NOT_SET: "Your plan has no price yet. Contact support to arrange payment.",
   STORAGE_PRICE_NOT_SET: "Extra storage has no price yet. Contact support to add it.",

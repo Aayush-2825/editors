@@ -37,7 +37,7 @@ describe("tenant shell navigation", () => {
       </AppStudioFrame>,
     );
     expect(screen.getByText("page")).toBeDefined();
-    for (const href of ["/payouts", "/team", "/billing"]) expect([href, link(href) !== null]).toEqual([href, shown]);
+    for (const href of ["/payouts", "/team", "/settings/billing"]) expect([href, link(href) !== null]).toEqual([href, shown]);
     expect(link("/admin")).toBeNull();
   });
 });

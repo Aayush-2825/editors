@@ -25,6 +25,8 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     const onArrival = () => {
       readAgain();
       void client.invalidateQueries({ queryKey: ["edited"] });
+      // The Edited section reads each video's task beside it, for its status.
+      void client.invalidateQueries({ queryKey: ["tasks", "of-project"] });
     };
     window.addEventListener("focus", readAgain);
     socket?.on("notification:new", onArrival);

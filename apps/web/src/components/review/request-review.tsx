@@ -33,8 +33,11 @@ interface ReviewedVersion {
 export function RequestReview({
   version,
   available,
+  hasPrimary = false,
   refresh,
 }: {
+  /** The page already offers its one primary action elsewhere. */
+  hasPrimary?: boolean;
   version: ReviewedVersion;
   /** False while a review is open, the file is not ready or the video is archived. */
   available: boolean;
@@ -45,7 +48,7 @@ export function RequestReview({
   // A denial for the version's state is worth words only where a new version is the way on.
   const isShown = available && (offers(perm, "request_review_internal") || reviewStatus === "changes_requested");
   // One primary action: where the team's review may be skipped, that is "Send to client".
-  const variant = offersSendToClient(perm) ? "secondary" : "primary";
+  const variant = hasPrimary || offersSendToClient(perm) ? "secondary" : "primary";
   return (
     <>
       {isShown ? (

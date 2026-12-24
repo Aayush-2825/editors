@@ -24,8 +24,9 @@ export function InboxPreview({ item, onOpen, onRead, onDone }: InboxPreviewProps
         <>
           <h2 className="text-section break-words text-fg-strong">{item.title}</h2>
           <div className="flex flex-col gap-1 text-body-sm break-words text-fg-secondary">
-            {wordsOf(item).map((words) => (
-              <p key={words}>{words}</p>
+            {wordsOf(item).map((words, line) => (
+              // A project and a body can read the same.
+              <p key={`${line}:${words}`}>{words}</p>
             ))}
             <p className="text-fg-muted">{`${since(item.createdAt)} ago`}</p>
           </div>

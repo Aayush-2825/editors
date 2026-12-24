@@ -138,6 +138,38 @@
   --control-h-flat: 36px;
 }
 
+/*
+ * The platform console (B7c): every control is 44px, at any pointer. Its menus
+ * open outside its own element, so their items are reached from the body.
+ */
+[data-density="console"] {
+  --row-h: 44px;
+  --card-pad: 12px;
+  --control-h: 44px;
+  --row-h-flat: 44px;
+  --control-h-flat: 44px;
+}
+
+body:has([data-density="console"]) [role="menuitem"] {
+  min-height: 44px;
+}
+
+/* A data table names its own density; inside the console it stays 44px. */
+[data-density="console"] [data-density] {
+  --row-h: 44px;
+  --control-h: 44px;
+  --row-h-flat: 44px;
+  --control-h-flat: 44px;
+}
+
+/* A toast's 20px close button, hit over 44px without being drawn larger. It sits in the
+   screen's corner, so the area grows mostly into the toast. */
+body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::after {
+  content: "";
+  position: absolute;
+  inset: -6px -19px -20px -7px;
+}
+
 [data-density="compact"] {
   --row-h: 44px;
   --card-pad: 12px;

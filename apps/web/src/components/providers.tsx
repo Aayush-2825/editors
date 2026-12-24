@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
   type MeResponse,
@@ -9,6 +9,7 @@ import {
 } from "@/lib/api-client";
 import { hasActiveSession } from "@/lib/auth-client";
 import { resolveHostContext } from "@/lib/tenant";
+import { STATE_POLL_MS } from "@/lib/state-poll";
 import { canConnectToWorkspaceRealtime } from "@repo/shared";
 import { onSessionBoundary } from "@/lib/session-boundary";
 import { ChatRealtimeProvider } from "@/components/chat/chat-realtime-provider";
@@ -39,6 +40,7 @@ function WorkspaceSessionProvider({ children }: { children: React.ReactNode }) {
   // old results from the context.
   const [, renderAgain] = React.useReducer((count: number) => count + 1, 0);
   React.useEffect(() => onSessionBoundary(renderAgain), []);
+  const queryClient = useQueryClient();
 
   const { data: sessionActive } = useQuery({
     queryKey: ["auth-session-active", hostCtx.slug ?? "control"],
@@ -60,8 +62,17 @@ function WorkspaceSessionProvider({ children }: { children: React.ReactNode }) {
     queryFn: () => api.getCurrentWorkspace(hostCtx.slug!),
     enabled: Boolean(sessionActive && hostCtx.mode === "tenant" && hostCtx.slug),
     staleTime: 60_000,
+    refetchInterval: STATE_POLL_MS,
     retry: false,
   });
+
+  // A new state changes what every `_perm` says: read it all again.
+  const status = currentWs?.workspace.status;
+  const known = React.useRef(status);
+  React.useEffect(() => {
+    if (known.current && status && known.current !== status) void queryClient.invalidateQueries();
+    known.current = status;
+  }, [status, queryClient]);
 
   const value = React.useMemo<WorkspaceSessionContextValue>(
     () => ({

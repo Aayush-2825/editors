@@ -27,7 +27,8 @@ import {
 import { api, type Perm, type ShareLinkRow } from "@/lib/api-client";
 import { endOfDay, plural, today } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
-import { errorCopy } from "@/lib/reason-copy";
+import { disabledCopy, errorCopy } from "@/lib/reason-copy";
+import { locked, offers } from "@/lib/perm";
 import { since } from "@/lib/since";
 import { useCursorList } from "@/lib/use-cursor-list";
 
@@ -126,9 +127,14 @@ export function ProjectSharesPanel({ projectId, forGroup }: ProjectSharesPanelPr
   return (
     <div className="flex flex-col gap-3">
       <p className="text-body-sm text-fg-secondary">A link shows a video, or a group of them, to someone without an account.</p>
-      {perm?.actions.includes("share_link_create") ? (
+      {offers(perm, "share_link_create") ? (
         <div>
-          <Button flat size="sm" onClick={() => setOpen({ what: "new" })}>
+          <Button
+            flat
+            size="sm"
+            disabledReason={locked(perm, "share_link_create") ? disabledCopy("share_link_create", "read_only") : undefined}
+            onClick={() => setOpen({ what: "new" })}
+          >
             New share link
           </Button>
         </div>
