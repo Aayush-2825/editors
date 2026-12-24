@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
     voidPlatformInvoice: vi.fn(),
     extendInvoiceGrace: vi.fn(),
     resendOwnerInvitation: vi.fn(),
+    updateAccessRequest: vi.fn(),
   },
   push: vi.fn(),
 }));
@@ -159,5 +160,39 @@ describe("44px in the console, whatever is inside it", () => {
 
   it("holds for the close button of a toast, which is drawn outside it", () => {
     expect(rule('body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::after')).toContain("inset: -6px -19px -20px -7px");
+  });
+});
+
+describe("a currency without a price", () => {
+  it("is refused in words, not saved and dropped", async () => {
+    await open();
+    type("Currency", "EUR");
+    expect(screen.getByRole("alert").textContent).toBe("Enter a price per period to change the currency.");
+    type("Price per extra GB", "2");
+    expect(screen.getByRole("button", { name: "Save prices" }).getAttribute("aria-disabled")).toBe("true");
+    type("Price per period", "90");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await press("Save prices");
+    await press("Confirm €90.00 for Acme Post");
+    expect(api.updateWorkspaceSettings).toHaveBeenCalledExactlyOnceWith("w1", { priceCents: 9000, currency: "EUR", storagePricePerGbCents: 200 });
+  });
+});
+
+describe("access requests", () => {
+  it.each([
+    ["Approve", "approved"],
+    ["Reject", "rejected"],
+    ["Archive", "archived"],
+  ])("%s takes a second press", async (label, status) => {
+    api.listAccessRequests.mockResolvedValue({
+      accessRequests: [{ id: "r1", agencyName: "Nova", name: "N", email: "n@nova.test", buyingRoute: "agency", teamSize: "5", status: "pending", createdAt: "2026-12-01T00:00:00Z" }],
+    });
+    api.updateAccessRequest.mockResolvedValue({});
+    renderWithTooltips(<PlatformConsole />);
+    await screen.findByText("Nova");
+    await press(label);
+    expect(api.updateAccessRequest).not.toHaveBeenCalled();
+    await press(`Confirm: ${label.toLowerCase()} Nova`);
+    expect(api.updateAccessRequest).toHaveBeenCalledExactlyOnceWith("r1", { status });
   });
 });

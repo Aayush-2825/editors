@@ -349,7 +349,10 @@ function Plan({ workspace, command }: { workspace: Billing; command: Command }) 
   const [reference, setReference] = React.useState("");
   const priceCents = price.trim() ? toCents(price) : undefined;
   const storagePricePerGbCents = storage.trim() ? toCents(storage) : undefined;
+  // A currency goes with a price: alone it would be dropped, and "Prices saved" would be untrue.
+  const isCurrencyAlone = currency !== (planConfig.currency ?? "USD") && !priceCents;
   const isReady =
+    !isCurrencyAlone &&
     priceCents !== null &&
     storagePricePerGbCents !== null &&
     (priceCents !== undefined || storagePricePerGbCents !== undefined) &&
@@ -365,6 +368,11 @@ function Plan({ workspace, command }: { workspace: Billing; command: Command }) 
       <Field label="Price per extra GB">
         {(id) => <Input flat id={id} inputMode="decimal" value={storage} onChange={(event) => setStorage(event.target.value)} />}
       </Field>
+      {isCurrencyAlone ? (
+        <p role="alert" className="text-caption text-status-urgent-fg">
+          Enter a price per period to change the currency.
+        </p>
+      ) : null}
       <ConfirmButton
         flat
         variant="secondary"

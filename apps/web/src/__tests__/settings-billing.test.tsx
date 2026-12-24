@@ -1,5 +1,5 @@
 /** B7e: the Settings list by role, the storage meter and the states that take paying away. */
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltips } from "./render";
 import BillingPage from "@/app/billing/page";
@@ -112,6 +112,20 @@ describe("billing pane", () => {
     renderWithTooltips(<BillingSettings />);
     expect(await screen.findByText("Online payment is not set up yet. Contact support to pay an invoice.")).toBeDefined();
     expect(screen.queryAllByRole("button", { name: /pay/i })).toHaveLength(0);
+  });
+
+  it("orders storage once however fast it is pressed", async () => {
+    mocks.purchaseStorage.mockReturnValue(new Promise(() => {}));
+    renderWithTooltips(<BillingSettings />);
+    const add = await screen.findByRole("button", { name: "Add storage" });
+    // Both presses in one batch: nothing has been drawn again between them.
+    act(() => {
+      add.click();
+      add.click();
+    });
+    await waitFor(() => expect(mocks.purchaseStorage).toHaveBeenCalled());
+    fireEvent.click(add);
+    expect(mocks.purchaseStorage).toHaveBeenCalledTimes(1);
   });
 
   it("opens no page after ordering storage", async () => {

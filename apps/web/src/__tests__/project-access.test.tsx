@@ -74,7 +74,7 @@ describe("request access state", () => {
     state();
     fireEvent.click(await screen.findByRole("button", ASK));
     await waitFor(() =>
-      expect(mocks.push).toHaveBeenCalledWith({ message: "This workspace is read-only until billing is settled.", tone: "urgent" }),
+      expect(mocks.push).toHaveBeenCalledWith({ message: "This workspace is read-only. Contact your workspace owner.", tone: "urgent" }),
     );
     expect(screen.getByRole("button", ASK)).toBeTruthy();
   });

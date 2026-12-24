@@ -75,6 +75,8 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
   const intent = useIntent();
   const [gigabytes, setGigabytes] = React.useState("100");
   const [busy, setBusy] = React.useState(false);
+  // Set at once, unlike `busy`: a second press can land before the button is drawn busy.
+  const isOrdering = React.useRef(false);
 
   if (billing.error) {
     return <ErrorState flat message={errorCopy(billing.error, "Billing could not be loaded.")} onRetry={() => void billing.refetch()} />;
@@ -94,6 +96,8 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
 
   /** A request: the space is added when support records the payment. */
   const orderStorage = async () => {
+    if (isOrdering.current) return;
+    isOrdering.current = true;
     setBusy(true);
     try {
       await intent({ gigabytes: gb, provider: "manual" as const }, (body, key) => api.purchaseStorage(body, key));
@@ -103,6 +107,7 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
     }
     await client.invalidateQueries({ queryKey: ["billing"] });
     await invoices.reload();
+    isOrdering.current = false;
     setBusy(false);
   };
 

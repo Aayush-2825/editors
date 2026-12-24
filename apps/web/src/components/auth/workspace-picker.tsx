@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { isInternalTenantRole } from "@repo/shared";
 import { authAction, AuthNotice } from "@/components/auth/auth-parts";
 import { WORKSPACE_STATUS } from "@/components/platform/status";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button, flatButtonVariants } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { StatusLabel } from "@/components/ui/status-label";
 import { useToast } from "@/components/ui/toast";
@@ -160,7 +160,7 @@ export function WorkspacePicker({
         <AuthNotice tone="urgent" title="Could not load workspaces">
           {loadError}
         </AuthNotice>
-        <Button className={authAction} onClick={handleRetry}>
+        <Button flat className={authAction} onClick={handleRetry}>
           Try again
         </Button>
       </div>
@@ -181,7 +181,7 @@ export function WorkspacePicker({
             invitation, then open the link in that email.
           </p>
         </div>
-        <Button className={authAction} loading={signingOut} onClick={() => void handleSignOut()}>
+        <Button flat className={authAction} loading={signingOut} onClick={() => void handleSignOut()}>
           Sign out
         </Button>
       </div>
@@ -206,7 +206,7 @@ export function WorkspacePicker({
                 <StatusLabel {...WORKSPACE_STATUS[membership.workspaceStatus]} />
               </span>
             </span>
-            <Button
+            <Button flat
               className="pointer-coarse:min-h-11"
               aria-label={`Open workspace ${membership.workspaceName}`}
               loading={handoffSlug === membership.workspaceSlug}
@@ -220,12 +220,12 @@ export function WorkspacePicker({
       </ul>
 
       {me.user.isPlatformAdmin ? (
-        <Link href="/admin" className={cn(buttonVariants({ variant: "primary" }), authAction)}>
+        <Link href="/admin" className={cn(flatButtonVariants({ variant: "primary" }), authAction)}>
           Open Platform Admin
         </Link>
       ) : null}
 
-      <Button variant="ghost" className={authAction} inert={handoffSlug !== null} loading={signingOut} onClick={() => void handleSignOut()}>
+      <Button flat variant="ghost" className={authAction} inert={handoffSlug !== null} loading={signingOut} onClick={() => void handleSignOut()}>
         Sign out
       </Button>
     </div>

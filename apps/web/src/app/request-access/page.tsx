@@ -10,7 +10,7 @@ import {
 } from "@repo/shared";
 import { AuthCard } from "@/components/auth/auth-card";
 import { authAction, AuthError, authLink, AuthNotice } from "@/components/auth/auth-parts";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button, flatButtonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -107,7 +107,7 @@ export default function RequestAccessPage() {
           <AuthNotice tone="success" title="We will be in touch">
             Your request is queued for review. If your email already has a pending request, we will use that one instead.
           </AuthNotice>
-          <Link href="/" className={cn(buttonVariants(), authAction)}>
+          <Link href="/" className={cn(flatButtonVariants(), authAction)}>
             Back to Codec Studio
           </Link>
         </div>
@@ -191,7 +191,7 @@ export default function RequestAccessPage() {
             </label>
           </div>
 
-          <Button type="submit" variant="primary" className={authAction} loading={pending}>
+          <Button flat type="submit" variant="primary" className={authAction} loading={pending}>
             Request access
           </Button>
         </form>

@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { AccessRequestStatus } from "@repo/shared";
-import { Button } from "@/components/ui/button";
+import { ConfirmButton } from "@/components/ui/confirm-button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Section } from "@/components/ui/section";
 import { SkeletonRows } from "@/components/ui/skeleton";
@@ -44,21 +44,22 @@ export function AccessRequests() {
               {request.status === "pending" ? (
                 <div className="flex flex-wrap gap-1">
                   {DECISIONS.map(({ status, label }) => (
-                    <Button
+                    <ConfirmButton
                       flat
                       size="sm"
+                      variant={status === "rejected" ? "destructive" : "secondary"}
                       key={status}
+                      label={label}
+                      confirmLabel={`Confirm: ${label.toLowerCase()} ${request.agencyName}`}
                       loading={command.busy}
-                      onClick={() =>
-                        void command.run(
+                      onConfirm={async () => {
+                        await command.run(
                           { request: request.id, status },
                           () => api.updateAccessRequest(request.id, { status }),
                           `${request.agencyName} is marked ${status}.`,
-                        )
-                      }
-                    >
-                      {label}
-                    </Button>
+                        );
+                      }}
+                    />
                   ))}
                 </div>
               ) : (

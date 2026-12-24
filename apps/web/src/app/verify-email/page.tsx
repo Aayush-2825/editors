@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AuthCard } from "@/components/auth/auth-card";
 import { authAction, authLink, AuthNotice } from "@/components/auth/auth-parts";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button, flatButtonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
@@ -233,7 +233,7 @@ function VerifyEmailContent() {
         </AuthNotice>
         <Link
           href={hasSession ? getWorkspaceDestination() : "/sign-in"}
-          className={cn(buttonVariants({ variant: "primary" }), authAction)}
+          className={cn(flatButtonVariants({ variant: "primary" }), authAction)}
         >
           {hasSession ? "Open workspace" : "Continue to sign in"}
         </Link>
@@ -267,7 +267,7 @@ function VerifyEmailContent() {
 
         <div className="flex flex-col gap-2">
           {hasSession ? (
-            <Button
+            <Button flat
               variant="primary"
               className={authAction}
               loading={checkingStatus}
@@ -279,7 +279,7 @@ function VerifyEmailContent() {
           ) : null}
 
           {activeEmail ? (
-            <Button
+            <Button flat
               variant={hasSession ? "secondary" : "primary"}
               className={authAction}
               loading={sending}
@@ -289,7 +289,7 @@ function VerifyEmailContent() {
               Resend verification email
             </Button>
           ) : (
-            <Button
+            <Button flat
               className={authAction}
               onClick={() => {
                 setJustSent(false);
@@ -330,7 +330,7 @@ function VerifyEmailContent() {
         <p className="text-caption text-fg-muted">Request a fresh verification link if your previous one expired.</p>
       </div>
 
-      <Button type="submit" variant="primary" className={authAction} loading={sending} inert={!email.trim()}>
+      <Button flat type="submit" variant="primary" className={authAction} loading={sending} inert={!email.trim()}>
         {status === "error" ? "Send a new link" : "Resend verification email"}
       </Button>
     </form>
