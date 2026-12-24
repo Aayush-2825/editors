@@ -164,7 +164,7 @@ Names only. The values go into `.env.production` on the server. Never commit tha
 
 ### Step 1. The server
 
-1. Order the VPS with a current Ubuntu LTS and no commitment. Install Docker Engine and its Compose plugin from Docker's own repository, and the AWS CLI for the backups.
+1. Order the VPS with a current Ubuntu LTS and no commitment. Install Docker Engine and its Compose plugin (2.24.4 or later) from Docker's own repository, and the AWS CLI for the backups.
 2. Sign in with an SSH key, turn off password sign-in, and turn on automatic security updates.
 3. Allow inbound only 22, 80 and 443 (TCP) and 443 (UDP). Ports that Docker publishes bypass `ufw` [S28]. That is safe here only because `docker-compose.prod.yml` publishes nothing but Caddy's ports; never add `ports:` to Postgres or Redis.
 
@@ -191,7 +191,7 @@ services:
       API_URL: "http://api:4000"
 ```
 
-> **Do not skip the `API_URL` override.** Browsers send every API request to the page's own host, and the web container passes it on to `API_URL`. If that is the public address, Caddy replaces `X-Forwarded-For` with the address of the container, so **all friends share one rate limit of 120 requests a minute**, wherever they are. This comes from reading the code; step 8 checks it.
+> **Do not skip the `API_URL` override.** Browsers send every API request to the page's own host, and the web container passes it on to `API_URL`. If that is the public address, Caddy replaces `X-Forwarded-For` with a Docker address and `X-Forwarded-Host` with the API's own host, so **all friends share one rate limit of 120 requests a minute**, wherever they are, and the API no longer sees which workspace host a request came from. This comes from reading the code; step 8 checks it.
 
 **`Caddyfile.demo`**: copy the repository's `Caddyfile` and change only the site blocks. Keep the `log` block at the top, because it keeps share tokens out of the logs. **UNTESTED**:
 
@@ -337,25 +337,26 @@ The worker goes before the API because an older worker does not know the event `
 Only one order is safe:
 
 1. Build the new images, change `TAG`, check out the same commit, and run `dc pull`.
-2. Take a backup (section 8).
-3. Close the site and stop everything that writes: `dc stop caddy web realtime api worker`. The worker matters most: its hourly job voids old storage orders.
+2. Close the site and stop everything that writes: `dc stop caddy web realtime api worker`. The worker matters most: its hourly job voids old storage orders.
+3. Take a backup (section 8). Postgres is still running, and nothing can be written after the backup and lost in a restore.
 4. **Only if migration 0025 has not run on this database yet:** count the void invoices. The answer must be `0`; if not, stop and report. Delete nothing. **UNTESTED here** (the query is the checklist's):
 
    ```sql
    SELECT count(*) FROM workspace_invoices WHERE status = 'void';
    ```
 5. Run the migrations (step 4 of section 5).
-6. **Before the first deploy that contains the grace check** (every current image does): list the workspaces it would lock. This query only reads. Extend the grace of any workspace in the answer that must stay writable. **UNTESTED here:**
+6. **Before the first deploy that contains the grace check** (every current image does): list the workspaces it would lock. This query only reads. On a demo it should return no rows. If it does return some, stop: extending grace needs the platform console (section 8). **UNTESTED here:**
 
    ```sql
    SELECT w.id, w.slug, w.status, w.lock_source, count(*) AS due, min(i.due_at) AS oldest
      FROM workspaces w JOIN workspace_invoices i ON i.workspace_id = w.id
     WHERE i.storage_gb IS NULL AND i.status IN ('open', 'overdue')
-      AND i.due_at < now() - interval '7 days' AND w.status IN ('active', 'past_due')
+      AND coalesce(i.grace_until, i.due_at + interval '7 days') < now()
+      AND w.status IN ('active', 'past_due')
     GROUP BY w.id ORDER BY oldest;
    ```
 
-   It comes from the description of [Aayush-2825/editors#89](https://github.com/Aayush-2825/editors/pull/89).
+   It uses the same date as the lock itself (`invoiceLocksAt` in `packages/db/src/expressions.ts`), and is adapted from the description of [Aayush-2825/editors#89](https://github.com/Aayush-2825/editors/pull/89).
 7. Start the **worker**, then the API, then the rest (section 5, step 7).
 8. If the API went first by mistake, run `events:replay` as the checklist describes.
 
@@ -367,9 +368,11 @@ Use this when no VPS can be ordered, or for a single evening. Everything in sect
 
 > **Protect your development setup.** `docker-compose.yml` and `docker-compose.prod.yml` both have services named `postgres` and `redis`. In one folder they also share one project name, so starting the demo could replace your development database container. Use a **separate clone in another folder**, and set `COMPOSE_PROJECT_NAME`. Check with `docker compose ls` that the demo is a project of its own.
 
+On Windows, run the commands of this file in WSL2 or Git Bash, not in PowerShell: they are written for Bash. The PC needs Docker Compose 2.24.4 or later too.
+
 Differences from section 5:
 
-1. **No server and no `A` records.** In the Cloudflare dashboard, create a tunnel and copy its token into `.env.production` as `TUNNEL_TOKEN`. Add the public hostnames `app`, `api`, `ws` and `starship`, each to `http://caddy:80`. The dashboard creates the DNS records.
+1. **No server and no `A` records.** In the Cloudflare dashboard, create a tunnel and copy its token into `.env.tunnel` (mode `600`) as `TUNNEL_TOKEN`, not into `.env.production`: every service would receive it. Add the public hostnames `app`, `api`, `ws` and `starship`, each to `http://caddy:80`. The dashboard creates the DNS records.
 2. **Add the tunnel and close Caddy's ports** in `docker-compose.demo.yml`. **UNTESTED**:
 
    ```yaml
@@ -385,8 +388,8 @@ Differences from section 5:
        image: cloudflare/cloudflared:latest
        restart: unless-stopped
        command: tunnel --no-autoupdate run
-       environment:
-         TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set it in .env.production}
+       env_file:
+         - .env.tunnel
        networks:
          default:
            ipv4_address: 172.30.0.12
@@ -459,7 +462,7 @@ Do this when the demo ends. An idle demo still costs money and still has open ac
 1. Tell your friends, and close the site: `dc stop caddy` (and `cloudflared` in the fallback).
 2. Delete the containers and the demo database: `dc down --volumes`. First run `docker compose ls`: the project must be the demo, never your development one.
 3. Empty and delete both R2 buckets, then delete their tokens.
-4. Delete `.env.production`. On a VPS, delete or reinstall the server, then end the service and switch off its renewal in the provider's panel. Turning a server off does not always stop the bill; Hetzner, for one, charges until the server is deleted [S3].
+4. Delete `.env.production`, and `.env.tunnel` in the fallback. On a VPS, delete or reinstall the server, then end the service and switch off its renewal in the provider's panel. Turning a server off does not always stop the bill; Hetzner, for one, charges until the server is deleted [S3].
 5. Delete the Resend API key, and the tunnel if you used one.
 6. Remove the DNS records. Turn off the domain's renewal if you do not want to keep it.
 7. Remove the three Actions variables in GitHub and the read-only package token.
