@@ -1,0 +1,262 @@
+/**
+ * The team dashboard, its drill-in and CSV, and Home (DASHBOARDS-CUSTOMISATION-PLAN
+ * §5, §8): one definition of each number, and nobody told more than they may load.
+ */
+import {
+  and,
+  auditLogs,
+  deliverables,
+  eq,
+  generateId,
+  projects,
+  tasks,
+  workflowStatuses,
+  workspaceMembers,
+  workspaces,
+} from "@repo/db/testing";
+import { startOfWeek } from "@repo/shared";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { handle } from "../test/fixtures.js";
+import { as, ids, json, startReviewsHarness, stopHarness, world, type Who } from "../test/reviews-harness.js";
+
+const ZONE = "Asia/Kolkata";
+const HOUR = 3_600_000;
+const week = () => startOfWeek(new Date(), ZONE).getTime();
+
+async function task(assignee: Who, category: string, due: number | null = null) {
+  const id = generateId();
+  await handle.db.insert(tasks).values({
+    id,
+    workspaceId: "a",
+    projectId: "project-a",
+    statusId: `status-a-${category}`,
+    assigneeId: ids[assignee],
+    title: `${assignee} ${category}`,
+    dueAt: due === null ? null : new Date(Date.now() + due * HOUR),
+  });
+  return id;
+}
+
+async function delivery(at: number, payee: Who | null, taskId: string | null = null) {
+  const id = generateId();
+  await handle.db.insert(deliverables).values({
+    id,
+    workspaceId: "a",
+    projectId: "project-a",
+    taskId,
+    name: `cut ${id}`,
+    payableEditorId: payee ? ids[payee] : null,
+    deliveredAt: new Date(at),
+  });
+  return id;
+}
+
+let approved = "";
+
+beforeAll(async () => {
+  await startReviewsHarness();
+  await handle.db.update(workspaces).set({ timeZone: ZONE }).where(eq(workspaces.id, "a"));
+  await world();
+  await task("editor", "in_progress", -2);
+  await task("editor", "changes_requested", 5);
+  await task("editor", "in_review", 100);
+  await task("editor2", "in_progress", 1);
+  approved = await task("editor2", "approved", -30);
+  // This week: one for the payee, one for the task's assignee. Last week: one.
+  await delivery(week() + 1000, "editor");
+  await delivery(week() + 1000, null, approved);
+  await delivery(week() - 1000, "editor");
+}, 120_000);
+afterAll(stopHarness);
+
+interface Person {
+  userId: string;
+  name: string;
+  inProgress: number;
+  inReview: number;
+  overdue: number;
+  dueSoon: number;
+  deliveredThisWeek: number;
+  workload: number;
+  inactive: boolean;
+  lastActivityAt: string | null;
+}
+
+const get = async (who: Who, url: string) => {
+  const response = await as(who, "GET", url);
+  expect(response.statusCode, `${url} ${response.body}`).toBe(200);
+  return json(response);
+};
+const dashboard = async (query = "limit=100") => (await get("pm", `/team-dashboard?${query}`)) as {
+  people: Person[];
+  nextCursor: string | null;
+  summary: Record<string, number> & { alerts: Record<string, number> };
+};
+const personOf = (people: Person[], who: Who) => people.find((person) => person.userId === ids[who])!;
+
+/** The same numbers, counted in memory from every row. */
+async function counted(userId: string) {
+  const statuses = new Map((await handle.db.select().from(workflowStatuses)).map((s) => [s.id, s.systemCategory]));
+  const all = (await handle.db.select().from(tasks).where(eq(tasks.workspaceId, "a"))).filter((t) => t.projectId);
+  const gone = new Set((await handle.db.select().from(projects)).filter((p) => p.deletedAt).map((p) => p.id));
+  const mine = all.filter((t) => t.assigneeId === userId && !gone.has(t.projectId));
+  const open = mine.filter((t) => !["approved", "delivered", "archived"].includes(statuses.get(t.statusId)!));
+  const delivered = (await handle.db.select().from(deliverables).where(eq(deliverables.workspaceId, "a"))).filter(
+    (d) =>
+      !d.deletedAt &&
+      !gone.has(d.projectId) &&
+      d.deliveredAt &&
+      d.deliveredAt.getTime() >= week() &&
+      (d.payableEditorId ?? all.find((t) => t.id === d.taskId)?.assigneeId) === userId,
+  );
+  const now = Date.now();
+  return {
+    inProgress: mine.filter((t) => ["in_progress", "changes_requested"].includes(statuses.get(t.statusId)!)).length,
+    inReview: mine.filter((t) => statuses.get(t.statusId) === "in_review").length,
+    overdue: open.filter((t) => t.dueAt && t.dueAt.getTime() < now).length,
+    dueSoon: open.filter((t) => t.dueAt && t.dueAt.getTime() >= now && t.dueAt.getTime() <= now + 48 * HOUR).length,
+    deliveredThisWeek: delivered.length,
+    workload: open.length,
+  };
+}
+
+describe("team dashboard numbers", () => {
+  it("equal a count of the rows, for each person", async () => {
+    const { people } = await dashboard();
+    const members = (await handle.db.select().from(workspaceMembers).where(eq(workspaceMembers.workspaceId, "a"))).filter(
+      (m) => m.role !== "client_reviewer",
+    );
+    expect(people.map((p) => p.userId).sort()).toEqual(members.map((m) => m.userId).sort());
+    for (const person of people) expect(person, person.name).toMatchObject(await counted(person.userId));
+    expect(personOf(people, "editor").deliveredThisWeek).toBe(1);
+    expect(personOf(people, "editor2").deliveredThisWeek).toBe(1);
+  });
+
+  it("do not change when an approved task is edited", async () => {
+    const before = personOf((await dashboard()).people, "editor2");
+    await handle.db.update(tasks).set({ title: "Edited", updatedAt: new Date() }).where(eq(tasks.id, approved));
+    expect(personOf((await dashboard()).people, "editor2")).toEqual(before);
+  });
+
+  it("take last activity from one's own acts, not from another's edit", async () => {
+    const before = personOf((await dashboard()).people, "editor2");
+    await handle.db.update(tasks).set({ updatedAt: new Date(Date.now() + HOUR) }).where(eq(tasks.assigneeId, ids.editor2));
+    expect(personOf((await dashboard()).people, "editor2").lastActivityAt).toBe(before.lastActivityAt);
+    const at = new Date();
+    await handle.db.insert(auditLogs).values({
+      id: generateId(),
+      workspaceId: "a",
+      actorUserId: ids.editor2,
+      action: "task.moved",
+      targetType: "task",
+      targetId: approved,
+      createdAt: at,
+    });
+    expect(personOf((await dashboard()).people, "editor2").lastActivityAt).toBe(at.toISOString());
+  });
+
+  it("are the same in the drill-in, the CSV and the person's own Home", async () => {
+    const row = personOf((await dashboard()).people, "editor");
+    const drill = await get("pm", `/team-dashboard/${ids.editor}`);
+    expect(drill.person).toEqual(row);
+    expect(drill.tasks.map((t: { id: string }) => t.id).length).toBe(row.workload);
+    expect(drill.deliverables.length).toBeGreaterThanOrEqual(row.deliveredThisWeek);
+
+    const csv = await as("pm", "GET", "/team-dashboard/export.csv");
+    expect(csv.statusCode).toBe(200);
+    expect(csv.body).toContain(
+      `${row.name},editor,${row.inProgress},${row.inReview},${row.overdue},${row.dueSoon},${row.deliveredThisWeek},${row.workload},`,
+    );
+    const home = await get("editor", "/home");
+    const own = home.widgets.find((w: { type: string }) => w.type === "my_tasks").data;
+    expect(own).toMatchObject({
+      inProgress: row.inProgress,
+      inReview: row.inReview,
+      overdue: row.overdue,
+      dueSoon: row.dueSoon,
+      deliveredThisWeek: row.deliveredThisWeek,
+      workload: row.workload,
+    });
+  });
+});
+
+describe("team dashboard pages", () => {
+  const sorts = ["name", "role", "inProgress", "inReview", "overdue", "dueSoon", "delivered", "workload", "lastActivity"];
+  it.each(sorts)("cover everyone once, sorted by %s", async (sort) => {
+    const everyone = (await dashboard()).people.map((p) => p.userId).sort();
+    for (const direction of ["asc", "desc"]) {
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const page = await dashboard(`limit=2&sort=${sort}&direction=${direction}${cursor ? `&cursor=${cursor}` : ""}`);
+        seen.push(...page.people.map((p) => p.userId));
+        cursor = page.nextCursor;
+      } while (cursor);
+      expect([...seen].sort(), direction).toEqual(everyone);
+    }
+  });
+
+  it("refuse a cursor of another order or filter", async () => {
+    const { nextCursor } = await dashboard("limit=1");
+    for (const query of ["sort=overdue", "role=editor", "direction=desc"]) {
+      expect((await as("pm", "GET", `/team-dashboard?limit=1&${query}&cursor=${nextCursor}`)).statusCode, query).toBe(400);
+    }
+    expect((await as("pm", "GET", "/team-dashboard?cursor=nonsense")).statusCode).toBe(400);
+  });
+
+  it("filter by role, alert and project", async () => {
+    expect((await dashboard("role=editor")).people.map((p) => p.userId).sort()).toEqual([ids.editor, ids.editor2].sort());
+    const late = await dashboard("alert=overdue");
+    expect(late.people.map((p) => p.userId)).toEqual([ids.editor]);
+    expect(late.summary.alerts.overdue).toBe(1);
+    expect((await dashboard("projectId=nothing")).people).toEqual([]);
+  });
+
+  it("ask the database the same number of times for one person as for all", async () => {
+    const statements = async (url: string) => {
+      const spy = vi.spyOn(handle.pool, "query");
+      await get("pm", url);
+      const count = spy.mock.calls.length;
+      spy.mockRestore();
+      return count;
+    };
+    expect(await statements("/team-dashboard?role=agency_owner")).toBe(await statements("/team-dashboard"));
+  });
+});
+
+describe("who is told what", () => {
+  it("gives a manager no email and no money", async () => {
+    for (const url of ["/team-dashboard", `/team-dashboard/${ids.editor}`, "/team-dashboard/export.csv", "/home"]) {
+      const { body, statusCode } = await as("pm", "GET", url);
+      expect(statusCode, url).toBe(200);
+      expect(body, url).not.toMatch(/@|email|payout|cents|ledger|storage|usedBytes|quota/i);
+    }
+  });
+
+  it("shows storage to the owner only, and records the export", async () => {
+    const home = await get("owner", "/home");
+    expect(home.widgets.map((w: { type: string }) => w.type)).toContain("storage_meter");
+    const rows = () =>
+      handle.db.select().from(auditLogs).where(and(eq(auditLogs.action, "team_dashboard.exported"), eq(auditLogs.actorUserId, ids.owner)));
+    const before = (await rows()).length;
+    await as("owner", "GET", "/team-dashboard/export.csv");
+    expect((await rows()).length).toBe(before + 1);
+  });
+
+  it("keeps the dashboard from staff and clients, and an editor's Home to themselves", async () => {
+    for (const url of ["/team-dashboard", `/team-dashboard/${ids.editor2}`, "/team-dashboard/export.csv"]) {
+      expect((await as("editor", "GET", url)).statusCode, url).toBe(403);
+      expect((await as("client", "GET", url)).statusCode, url).not.toBe(200);
+    }
+    expect((await as("client", "GET", "/home")).statusCode).toBe(403);
+    const home = await as("editor", "GET", "/home");
+    expect(home.statusCode).toBe(200);
+    for (const other of [ids.editor2, ids.pm, ids.owner]) expect(home.body).not.toContain(other);
+    expect(home.body).not.toContain("editor2 in_progress");
+    expect(json(home).widgets.map((w: { type: string }) => w.type)).not.toContain("team_table");
+  });
+
+  it("answers 404 for someone who is not of the team", async () => {
+    for (const id of [ids.client, "nobody"]) expect((await as("pm", "GET", `/team-dashboard/${id}`)).statusCode).toBe(404);
+  });
+});

@@ -97,6 +97,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`POST ${WORKSPACE}/notifications/:notificationId/read`]: undefined,
   [`POST ${WORKSPACE}/inbox/:notificationId/read`]: { read: true },
   [`POST ${WORKSPACE}/inbox/:notificationId/archive`]: undefined,
+  [`GET ${WORKSPACE}/team-dashboard/:userId`]: undefined,
   [`PUT ${WORKSPACE}/payouts/profiles/:userId`]: {
     rateMode: "per_deliverable",
     rateCents: 100,

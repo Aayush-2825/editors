@@ -52,8 +52,17 @@ export interface BusinessHoursOptions {
   timeZone?: string;
 }
 
-function getTimePartsInZone(date: Date, timeZone: string) {
-  const formatter = new Intl.DateTimeFormat("en-US", {
+const zoneFormats = new Map<string, Intl.DateTimeFormat>();
+
+function zoneFormat(timeZone: string) {
+  // Building one is far dearer than using it, and a month of quarter hours uses it thousands of times.
+  let format = zoneFormats.get(timeZone);
+  if (!format) zoneFormats.set(timeZone, (format = newZoneFormat(timeZone)));
+  return format;
+}
+
+function newZoneFormat(timeZone: string) {
+  return new Intl.DateTimeFormat("en-US", {
     timeZone,
     year: "numeric",
     month: "2-digit",
@@ -63,7 +72,10 @@ function getTimePartsInZone(date: Date, timeZone: string) {
     minute: "2-digit",
     hour12: false,
   });
-  const parts = formatter.formatToParts(date);
+}
+
+function getTimePartsInZone(date: Date, timeZone: string) {
+  const parts = zoneFormat(timeZone).formatToParts(date);
   const map = new Map(parts.map((p) => [p.type, p.value]));
   const weekdayMap: Record<string, number> = {
     Sun: 0,

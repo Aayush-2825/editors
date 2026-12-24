@@ -32,3 +32,20 @@ export const viewPreferenceSchemas: Record<ViewPreferenceScope, z.ZodType<Record
 
 /** An IANA zone name is far shorter. */
 export const TIME_ZONE_LENGTH = 64;
+
+/** The sections a Home can hold (DASHBOARDS-CUSTOMISATION-PLAN §5.3). */
+export const HOME_WIDGET_TYPES = [
+  "needs_attention",
+  "kpi_summary",
+  "team_table",
+  "alerts",
+  "upload_cadence",
+  "clips_needing_revision",
+  "my_tasks",
+  "my_reviews",
+  "due_this_week",
+  "my_earnings",
+  "storage_meter",
+  "recent_activity",
+] as const;
+export type HomeWidgetType = (typeof HOME_WIDGET_TYPES)[number];

@@ -250,3 +250,11 @@ export const actorRemovedRole = () => {
 /** The version was opened by someone outside after this comment on it was written, or may have been. */
 export const versionOpenedSinceComment = () =>
   sql`(${versions.externalOpenedAt} is not null and ${versions.externalOpenedAt} > ${comments.createdAt} - ${OPENED_MARGIN_SECONDS} * interval '1 second')`;
+
+/** The latest of a timestamp column over the group. */
+export function latest(column: AnyColumn): SQL<Date | null> {
+  return sql<Date | null>`max(${column})`.mapWith((value: string) => column.mapFromDriverValue(value) as Date);
+}
+
+/** Who a delivery counts for: the editor it pays, else its task's assignee. The query joins the task. */
+export const deliveryCredit: SQL<string | null> = sql<string | null>`coalesce(${deliverables.payableEditorId}, ${tasks.assigneeId})`;

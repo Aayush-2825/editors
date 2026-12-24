@@ -71,6 +71,8 @@ import { createTaskRoutes } from "./routes/tasks.js";
 import { createUploadRoutes } from "./routes/uploads.js";
 import { createVideoRoutes } from "./routes/videos.js";
 import { createViewPreferenceRoutes } from "./routes/view-preferences.js";
+import { createTeamDashboardRoutes } from "./routes/team-dashboard.js";
+import { createHomeRoutes } from "./routes/home.js";
 import { createWorkflowRoutes } from "./routes/workflow.js";
 import { createWorkloadRoutes } from "./routes/workload.js";
 import { createWorkspaceRoutes } from "./routes/workspace.js";
@@ -528,6 +530,10 @@ export async function buildApiServer(
       shareTokens,
     }),
   );
+
+  await app.register(createTeamDashboardRoutes({ db: deps.db, auth: deps.auth, domainConfig: deps.domainConfig }));
+
+  await app.register(createHomeRoutes({ db: deps.db, auth: deps.auth, domainConfig: deps.domainConfig }));
 
   await app.register(createViewPreferenceRoutes({ db: deps.db, auth: deps.auth, domainConfig: deps.domainConfig }));
 

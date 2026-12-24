@@ -15,9 +15,6 @@ import {
   workspaceMembers,
   workspaces,
   type Database,
-  type ScopedRepository,
-  sumOrZero,
-  gte,
 } from "@repo/db";
 import {
   createLedgerAdjustmentSchema,
@@ -34,68 +31,13 @@ import { assertInWorkspace } from "../lib/assert-in-workspace.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
+import { editorBalances } from "../lib/editor-balances.js";
 import { assertAllowed, requireRequestAuthz } from "../middleware/authz.js";
 
 export interface PayoutRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
-}
-
-/** Balances for a set of editors in a fixed number of queries. */
-async function editorBalances(
-  repo: Pick<ScopedRepository, "select">,
-  editorUserIds: readonly string[],
-) {
-  const monthStart = new Date();
-  monthStart.setUTCDate(1);
-  monthStart.setUTCHours(0, 0, 0, 0);
-
-  const ofLedger = inArray(editorLedgerEntries.editorUserId, [...editorUserIds]);
-  const earned = await repo
-    .select({
-      userId: editorLedgerEntries.editorUserId,
-      entryType: editorLedgerEntries.entryType,
-      total: sumOrZero(editorLedgerEntries.amountCents),
-    })
-    .from(editorLedgerEntries)
-    .where(ofLedger)
-    .groupBy(editorLedgerEntries.editorUserId, editorLedgerEntries.entryType);
-  const thisMonth = await repo
-    .select({
-      userId: editorLedgerEntries.editorUserId,
-      total: sumOrZero(editorLedgerEntries.amountCents),
-    })
-    .from(editorLedgerEntries)
-    .where(and(ofLedger, gte(editorLedgerEntries.createdAt, monthStart)))
-    .groupBy(editorLedgerEntries.editorUserId);
-  const claimed = await repo
-    .select({
-      userId: payoutRequests.editorUserId,
-      total: sumOrZero(payoutRequests.amountCents),
-    })
-    .from(payoutRequests)
-    .where(
-      and(
-        inArray(payoutRequests.editorUserId, [...editorUserIds]),
-        inArray(payoutRequests.status, ["pending", "approved", "paid"]),
-      ),
-    )
-    .groupBy(payoutRequests.editorUserId);
-
-  return (userId: string) => {
-    const mine = earned.filter((row) => row.userId === userId);
-    const totalEarnedCents = mine.reduce((sum, row) => sum + Number(row.total), 0);
-    const totalTipsCents = Number(mine.find((row) => row.entryType === "tip")?.total ?? 0);
-    const totalClaimedCents = Number(claimed.find((row) => row.userId === userId)?.total ?? 0);
-    return {
-      totalEarnedCents,
-      totalTipsCents,
-      totalClaimedCents,
-      approvedThisMonthCents: Number(thisMonth.find((row) => row.userId === userId)?.total ?? 0),
-      owedNowCents: Math.max(0, totalEarnedCents - totalClaimedCents),
-    };
-  };
 }
 
 export function createPayoutRoutes(

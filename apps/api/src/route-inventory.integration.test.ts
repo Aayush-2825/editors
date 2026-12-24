@@ -359,6 +359,10 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     url: "/custom-fields",
     payload: { name: "Codec", key: "codec", fieldType: "text" },
   },
+  [`GET ${WORKSPACE}/home`]: { url: "/home" },
+  [`GET ${WORKSPACE}/team-dashboard`]: { url: "/team-dashboard" },
+  [`GET ${WORKSPACE}/team-dashboard/export.csv`]: { url: "/team-dashboard/export.csv" },
+  [`GET ${WORKSPACE}/team-dashboard/:userId`]: { url: "/team-dashboard/user-a" },
   [`GET ${WORKSPACE}/workload`]: { url: "/workload" },
   [`GET ${WORKSPACE}/workload/export.csv`]: { url: "/workload/export.csv" },
   // Billing.
