@@ -10,6 +10,7 @@ import {
   generateId,
   projects,
   tasks,
+  users,
   workflowStatuses,
   workspaceMembers,
   workspaces,
@@ -297,5 +298,45 @@ describe("who is told what", () => {
 
   it("answers 404 for someone who is not of the team", async () => {
     for (const id of [ids.client, "nobody"]) expect((await as("pm", "GET", `/team-dashboard/${id}`)).statusCode).toBe(404);
+  });
+});
+
+// Last: it fills the workspace.
+describe("query counts", () => {
+  it("do not grow from one editor's work to fifty more people's", async () => {
+    const statements = async (who: Who, url: string) => {
+      const spy = vi.spyOn(handle.pool, "query");
+      await get(who, url);
+      const count = spy.mock.calls.length;
+      spy.mockRestore();
+      return count;
+    };
+    const reads: [Who, string][] = [
+      ["pm", "/team-dashboard?limit=100"],
+      ["pm", `/team-dashboard/${ids.editor}?limit=100`],
+      ["owner", "/home"],
+      ["pm", "/home"],
+      ["editor", "/home"],
+      ["pm", "/workload"],
+    ];
+    const counts = async () => {
+      const result: number[] = [];
+      for (const [who, url] of reads) result.push(await statements(who, url));
+      return result;
+    };
+    const before = await counts();
+    for (const count of before) expect(count).toBeGreaterThan(0);
+
+    for (let i = 0; i < 50; i += 1) {
+      const userId = generateId();
+      await handle.db.insert(users).values({ id: userId, name: `Extra ${i}`, email: `extra${i}@starship.test` });
+      await handle.db.insert(workspaceMembers).values({ id: generateId(), workspaceId: "a", userId, role: "editor" });
+      for (const assignee of [userId, ids.editor]) {
+        const id = generateId();
+        await handle.db.insert(tasks).values({ id, workspaceId: "a", projectId: "project-a", statusId: "status-a-changes_requested", assigneeId: assignee, title: "More" });
+        await delivery(week() + 1000, null, id);
+      }
+    }
+    expect(await counts()).toEqual(before);
   });
 });
