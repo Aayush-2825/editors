@@ -2,6 +2,8 @@
 
 Checks that CI cannot make: they need real infrastructure (R2, SMTP, a second realtime node, the Caddy proxy chain). Tick each one on staging before the first production deploy that depends on it, and record the date and who ran it. Add new items here when a milestone finds one.
 
+Hosting a small demo for friends: [DEMO-RUNBOOK.md](DEMO-RUNBOOK.md) (cheap setup, costs, deploy order, safety checklist).
+
 ## Production configuration (before deploy)
 
 - [ ] **R2 CORS** (before A7a deploys): the bucket's CORS rule allows `PUT`, `POST`, `DELETE`, `GET` and `HEAD` from the app origins, allows the `Content-Type` header, and exposes `ETag`. Multipart create and abort are `POST` and `DELETE`; without them uploads fail at the preflight.
@@ -17,6 +19,8 @@ Checks that CI cannot make: they need real infrastructure (R2, SMTP, a second re
 - [ ] **The first deploy with the grace check of #76** starts locking workspaces that were never locked. List them first (the read-only query is in the description of the P3-A1 pull request) and extend the grace of those that should stay writable.
 - [ ] **Cloudflare proxied DNS** (A9, only if records are proxied): Caddy's `servers { trusted_proxies static <Cloudflare ranges>; trusted_proxies_strict }` lists every range from cloudflare.com/ips (IPv4 and IPv6), and the API side matches the hops that append to `X-Forwarded-For` (see "A9 notes: the proxy chain" below). Without it every request appears to come from a Cloudflare edge address.
 
+- [ ] **Shared-IP rate limit** (P3-B1): open portal, guest and staff pages ask for the workspace status every 10 seconds, about 6 requests a minute for each visible tab. The API allows `RATE_LIMIT_MAX` requests (120 by default) per `RATE_LIMIT_WINDOW_MS` (a minute) for each IP address, so everyone behind one network shares them. Size `RATE_LIMIT_MAX` before a demo or an office with several people behind one address; the sign-in limits are separate and fixed in code. A realtime status event (server work) should replace the polling.
+
 ## Staging runs
 
 - [ ] **One real R2 upload** (R2, not MinIO or RustFS; CI uses a fake): a part over 32 MiB; `ETag` is readable by the browser; the `POST` and `DELETE` preflights pass; `HeadObject` reports the expected content type; abort deletes the object.
@@ -28,6 +32,12 @@ Checks that CI cannot make: they need real infrastructure (R2, SMTP, a second re
 - [ ] **Unsigned billing webhook** (A9): `POST /api/v1/webhooks/billing/manual` without a signature gets `401 INVALID_SIGNATURE` and changes nothing.
 - [ ] **`ANALYZE` after a restore or bulk load**: run `ANALYZE;` on the database after any restore from backup or bulk load (seed import, `pnpm events:replay` on large data, a data migration). Fresh planner statistics are missing until then, and the authz loader and list queries can pick a bad plan.
 
+
+## P3-B1 notes: what shipped and what did not
+
+- **Polling and the rate limit:** see "Shared-IP rate limit" above; the demo numbers are in [DEMO-RUNBOOK.md](DEMO-RUNBOOK.md#rate-limits).
+- **Audit log:** it ships as a plain list, newest first, with a "Load more" button. Table paging and filters are deferred, and so are the row expand, the CSV export and the project Activity tab.
+- **B1c-b and B1c-c:** never defined in any file of the repository or its history, so there is nothing to deploy or test for them. Only B1c-d shipped (verify email, workspace picker, request access).
 
 ## A9 notes: the proxy chain
 
@@ -49,4 +59,5 @@ The API takes the client address from `X-Forwarded-For`, reading it right to lef
      - **Recommended:** send the API one address. In the API and web site blocks, `reverse_proxy api:4000 { header_up X-Forwarded-For {client_ip} }` (and the same for `web:3000`). Caddy has already resolved `{client_ip}` through the trusted Cloudflare hop, so `TRUST_PROXY` stays `172.30.0.10,172.30.0.11`.
      - Or keep Caddy appending (the header reaches the API as `client, cloudflare-edge`) and add every Cloudflare range to `TRUST_PROXY` as well, so the edge entry is skipped. Keep the two lists identical.
   3. Never trust `CF-Connecting-IP` or `X-Forwarded-For` from anything but the Cloudflare ranges: a request that reaches the VPS directly (bypassing Cloudflare) must not be believed. Firewalling 80/443 to the Cloudflare ranges is the simplest guard.
+- **With a Cloudflare Tunnel** (no open ports): Caddy's direct peer is the `cloudflared` container, so trust only its fixed address, not Cloudflare's ranges, and send `{client_ip}` as in step 2. `TRUST_PROXY` stays the same. An example is in [DEMO-RUNBOOK.md](DEMO-RUNBOOK.md#7-fallback-your-own-pc-and-a-cloudflare-tunnel).
 - **Check on staging** (the "Client IP through the proxy chain" item above): two networks give two different `ip_address` values in `auth.session.created` and in `member.invited` audit rows, both the real public addresses; neither is a Cloudflare or Docker address; a forged `X-Forwarded-For: 1.2.3.4` from the browser never appears.
