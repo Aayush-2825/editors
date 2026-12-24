@@ -86,7 +86,7 @@ async function pageOf(
     ),
   );
   // The order of the queries: (deleted_at, id), both descending, ids by bytes.
-  const newest = found.flat().sort((a, b) => (a.cursorKey === b.cursorKey ? (a.id < b.id ? 1 : -1) : a.cursorKey < b.cursorKey ? 1 : -1));
+  const newest = found.flat().sort((a, b) => (a.cursorKey === b.cursorKey ? (a.id < b.id ? 1 : a.id > b.id ? -1 : 0) : a.cursorKey < b.cursorKey ? 1 : -1));
   const { items, nextCursor } = keysetOf(sources[0]![0]).page(newest.slice(0, limit + 1), (row) => row.id);
   return { ...(await answer(authz, items)), nextCursor };
 }
