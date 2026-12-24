@@ -348,19 +348,33 @@ describe("the tray", () => {
     expect(screen.getByRole("status").textContent).toBe("Download finished: 5 downloaded.");
   });
 
-  it("resumes at once without one try undoing the other", async () => {
+  it("resumes at once without the cancelled try taking the new file away", async () => {
     show();
-    manifest(many(3));
-    const open = held();
+    // One file, so that there is room to begin it a second time.
+    manifest(many(1));
+    // Half of it arrives, and no more.
+    mocks.fetch.mockImplementation((_url: string, { signal }: RequestInit) => {
+      const body = new ReadableStream({
+        start(stream) {
+          stream.enqueue(new TextEncoder().encode("half"));
+          signal!.addEventListener("abort", () => stream.error(new DOMException("x", "AbortError")));
+        },
+      });
+      return Promise.resolve(new Response(body));
+    });
     await start();
-    await waitFor(() => expect(open).toHaveLength(3));
+    await waitFor(() => expect(Object.keys(disk.tree())).toHaveLength(1));
+    let tidied = () => {};
+    disk.tidying = new Promise((resolve) => (tidied = resolve));
     mocks.fetch.mockImplementation((url: string) => Promise.resolve(new Response(`bytes of ${idOf(url)}`)));
     act(() => {
       download.cancel();
       download.resume();
     });
-    await says("3 downloaded");
-    expect(disk.tree()).toEqual({ "Day 1/f0.mov": "bytes of f0", "Day 1/f1.mov": "bytes of f1", "Day 1/f2.mov": "bytes of f2" });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    await act(async () => tidied());
+    await says("1 downloaded");
+    expect(disk.tree()).toEqual({ "Day 1/f0.mov": "bytes of f0" });
   });
 
   it("says you are offline and keeps the rest to resume, instead of failing every file", async () => {
@@ -388,6 +402,24 @@ describe("the tray", () => {
     await press("Retry failed files");
     await says("3 downloaded");
     expect(fetched()).toEqual(["b"]);
+  });
+
+  it("leaves what was cancelled alone when the failed files are tried again", async () => {
+    show();
+    manifest(many(6));
+    const open = held();
+    const waiting = mocks.fetch.getMockImplementation()!;
+    mocks.fetch.mockImplementation((url: string, init: RequestInit) =>
+      idOf(url) === "f0" ? Promise.resolve(new Response("no", { status: 404 })) : waiting(url, init),
+    );
+    await start();
+    await waitFor(() => expect(open).toHaveLength(3));
+    await press("Cancel");
+    await says("1 failed");
+    mocks.fetch.mockReset().mockImplementation((url: string) => Promise.resolve(new Response(`bytes of ${idOf(url)}`)));
+    await press("Retry failed files");
+    await says("Stopped: 1 of 6 downloaded");
+    expect(fetched()).toEqual(["f0"]);
   });
 
   it("stops with the reason when the links are refused, not once for every file", async () => {

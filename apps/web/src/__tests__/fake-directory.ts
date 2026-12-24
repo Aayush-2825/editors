@@ -17,6 +17,8 @@ export class FakeDirectory {
   /** Thrown by the next write of a file with this name, or when a folder with it is next made. */
   readonly broken = new Map<string, string>();
   readonly asked: string[] = [];
+  /** How long it takes to drop a file that was not finished. */
+  tidying: Promise<void> = Promise.resolve();
 
   constructor(
     readonly name = "Disk",
@@ -55,7 +57,8 @@ export class FakeDirectory {
       this.inside.set(name.toLowerCase(), file);
     }
     const target = file;
-    const { broken } = this.top ?? this;
+    const disk = this.top ?? this;
+    const { broken } = disk;
     return {
       createWritable: async () => {
         // Like the browser, which shows what was written only once it is closed.
@@ -70,7 +73,7 @@ export class FakeDirectory {
             text += new TextDecoder().decode(chunk);
           },
           close: async () => void (target.text = text),
-          abort: async () => {},
+          abort: () => disk.tidying,
         };
       },
     };
