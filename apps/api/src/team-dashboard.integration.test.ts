@@ -272,6 +272,27 @@ describe("who is told what", () => {
     for (const other of [ids.editor2, ids.pm, ids.owner]) expect(home.body).not.toContain(other);
     expect(home.body).not.toContain("editor2 in_progress");
     expect(json(home).widgets.map((w: { type: string }) => w.type)).not.toContain("team_table");
+    // Their own uploads only: another's does not move the count.
+    const uploads = async (who: Who) =>
+      (await get(who, "/home")).widgets
+        .find((w: { type: string }) => w.type === "upload_cadence")
+        .data.days.reduce((total: number, day: { count: number }) => total + day.count, 0);
+    const [own, all] = [await uploads("editor"), await uploads("pm")];
+    await world({ uploader: "editor2" });
+    expect(await uploads("editor")).toBe(own);
+    expect(await uploads("pm")).toBe(all + 1);
+  });
+
+  it("gives each role its own sections, and earnings only where the workspace pays", async () => {
+    const types = async (who: Who) => (await get(who, "/home")).widgets.map((w: { type: string }) => w.type);
+    const managers = ["needs_attention", "kpi_summary", "team_table", "upload_cadence"];
+    const makers = ["clips_needing_revision", "due_this_week", "my_tasks"];
+    expect(await types("owner")).toEqual([...managers, "storage_meter"]);
+    expect(await types("pm")).toEqual(managers);
+    expect(await types("writer")).toEqual(makers);
+    expect(await types("editor")).toEqual([...makers, "upload_cadence"]);
+    await handle.db.update(workspaces).set({ payoutsEnabled: true }).where(eq(workspaces.id, "a"));
+    expect(await types("editor")).toEqual([...makers, "upload_cadence", "my_earnings"]);
   });
 
   it("answers 404 for someone who is not of the team", async () => {
