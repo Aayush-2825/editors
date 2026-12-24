@@ -61,3 +61,35 @@ export function clampFrame(frame: number, durationFrames: number | null): number
   const upper = durationFrames ? durationFrames - 1 : frame;
   return Math.max(0, Math.min(frame, upper));
 }
+
+/** Year, month, day, weekday (Monday 0) and clock offset of an instant in a zone. */
+function inZone(date: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+  }).formatToParts(date);
+  const part = (type: string) => Number(parts.find((p) => p.type === type)!.value);
+  const day = Date.UTC(part("year"), part("month") - 1, part("day"));
+  const wall = day + ((part("hour") * 60 + part("minute")) * 60 + part("second")) * 1000;
+  return { day, weekday: (new Date(day).getUTCDay() + 6) % 7, offset: wall - Math.floor(date.getTime() / 1000) * 1000 };
+}
+
+/** The calendar day of an instant in a zone, `YYYY-MM-DD`. */
+export function dayIn(date: Date, timeZone: string): string {
+  return new Date(inZone(date, timeZone).day).toISOString().slice(0, 10);
+}
+
+/** Monday 00:00 of the week `now` is in, by the clocks of `timeZone`. */
+export function startOfWeek(now: Date, timeZone: string): Date {
+  const { day, weekday } = inZone(now, timeZone);
+  const monday = day - weekday * 86_400_000;
+  // The offset at midnight may differ from the one at the first guess (daylight saving).
+  const guess = monday - inZone(new Date(monday), timeZone).offset;
+  return new Date(monday - inZone(new Date(guess), timeZone).offset);
+}
