@@ -24,6 +24,24 @@ function look(name: string): { Icon: LucideIcon; kind: ProjectFileKind; shape: G
 /** What a new file is, judged by its name. */
 export const kindOfFile = (name: string) => look(name).kind;
 
+export const isPicture = (name: string) => look(name).shape === "image";
+
+const DRAWN = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+
+/** The element that shows a type, or null: an SVG or a page could run a script, and a HEIC is not drawn. */
+export function playerOf(mimeType = ""): "video" | "audio" | "image" | null {
+  if (mimeType.startsWith("video/")) return "video";
+  if (mimeType.startsWith("audio/")) return "audio";
+  return DRAWN.has(mimeType) ? "image" : null;
+}
+
+/** What the server plays of a file stored without a type: `PLAYABLE_EXTENSIONS` of its raw routes. */
+const PLAYED = words("jpg jpeg png webp gif mp3 wav m4a ogg");
+
+/** Whether it is worth asking for an address to show it from. The server has the last word. */
+export const mayPlay = ({ name, mimeType, media }: RawFileRow) =>
+  media.status === "ready" || playerOf(mimeType) !== null || PLAYED.has(fileExtension(name));
+
 export function RawFileIcon({ name }: { name: string }) {
   const { Icon } = look(name);
   return <Icon aria-hidden="true" strokeWidth={ICON_STROKE} />;

@@ -5,14 +5,15 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { FolderIcon } from "lucide-react";
 import { RAW_FOLDER_LIMITS } from "@repo/shared";
 import { MoveTreeDialog } from "@/components/hierarchy/move-tree-dialog";
-import { Button, Checkbox, Dialog, DialogContent, ErrorState, Field, FormDialog, Input, SkeletonRows, type TreeNode } from "@/components/ui";
-import { api, type RawFileRow, type RawFolderRow } from "@/lib/api-client";
+import { Button, Checkbox, Dialog, DialogContent, ErrorState, Field, FormDialog, Input, Skeleton, SkeletonRows, type TreeNode } from "@/components/ui";
+import { api, ApiClientError, type RawFileRow, type RawFolderRow } from "@/lib/api-client";
+import { cn } from "@/lib/cn";
 import { fileSize } from "@/lib/file-size";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { offers } from "@/lib/perm";
 import { errorCopy } from "@/lib/reason-copy";
 import { roleLabel } from "@/lib/role-label";
-import { RawFilePicture } from "./raw-file-look";
+import { isPicture, mayPlay, playerOf, RawFilePicture } from "./raw-file-look";
 import { nameOf, type RawEntry } from "./use-raw";
 
 const ROOT = "root";
@@ -163,23 +164,36 @@ export function OwnersDialog({ projectId, entries, onSave, onClose }: OwnersDial
   );
 }
 
+/** Where a file stands among those of its folder that one may see. */
+export interface RawFileSteps {
+  /** "2 of 14". */
+  position: string;
+  /** Left out at that end of the folder. */
+  onPrevious?: () => void;
+  onNext?: () => void;
+  isLoadingNext: boolean;
+}
+
 export interface RawFileDialogProps {
   projectId: string;
   file: RawFileRow;
+  /** Left out for a file that is alone. */
+  steps?: RawFileSteps;
   onDownload: () => void;
   onClose: () => void;
 }
 
-/** Plays or shows a file, as far as a browser can. */
-export function RawFileDialog({ projectId, file, onDownload, onClose }: RawFileDialogProps) {
-  const playback = useQuery({
-    queryKey: ["raw", projectId, "playback", file.id],
-    queryFn: ({ signal }) => api.getRawFileUrl(projectId, file.id, "playback", signal),
-    // The address is signed for a quarter of an hour.
-    staleTime: 10 * 60_000,
-    retry: false,
-  });
-  const { url, mimeType = "" } = playback.data ?? {};
+/** Plays or shows a file, as far as a browser can. The arrows go to the files beside it. */
+export function RawFileDialog({ projectId, file, steps, onDownload, onClose }: RawFileDialogProps) {
+  const canDownload = offers(file._perm, "download");
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    // A player has its own use for the arrows, and so has the browser with a modifier.
+    if (event.target instanceof HTMLMediaElement || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const step = event.key === "ArrowLeft" ? steps?.onPrevious : event.key === "ArrowRight" ? steps?.onNext : undefined;
+    if (!step) return;
+    event.preventDefault();
+    step();
+  };
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogContent
@@ -187,30 +201,155 @@ export function RawFileDialog({ projectId, file, onDownload, onClose }: RawFileD
         className="max-w-4xl"
         title={file.name}
         description={fileSize(file.sizeBytes)}
+        onKeyDown={onKeyDown}
         footer={
-          offers(file._perm, "download") ? (
-            <Button flat variant="primary" onClick={onDownload}>
-              Download
-            </Button>
+          steps || canDownload ? (
+            <>
+              {steps ? (
+                <div className="mr-auto flex items-center gap-2">
+                  <Button flat inert={!steps.onPrevious} onClick={steps.onPrevious}>
+                    Previous
+                  </Button>
+                  <Button flat inert={!steps.onNext} loading={steps.isLoadingNext} onClick={steps.onNext}>
+                    Next
+                  </Button>
+                  <p role="status" className="text-body-sm text-fg-secondary">
+                    <span className="sr-only">{`${file.name}, `}</span>
+                    {steps.position}
+                  </p>
+                </div>
+              ) : null}
+              {canDownload ? (
+                <Button flat variant="primary" onClick={onDownload}>
+                  Download
+                </Button>
+              ) : null}
+            </>
           ) : null
         }
       >
-        {url && mimeType.startsWith("video/") ? (
-          <video src={url} controls aria-label={file.name} className="max-h-96 w-full bg-media-stage" />
-        ) : url && mimeType.startsWith("audio/") ? (
-          <audio src={url} controls aria-label={file.name} className="w-full" />
-        ) : url ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={url} alt={file.name} className="max-h-96 w-full object-contain" />
-        ) : playback.isPending ? (
-          <SkeletonRows />
-        ) : (
-          <>
-            <RawFilePicture file={file} />
-            <p className="pt-3 text-body-sm text-fg-secondary">{errorCopy(playback.error, "There is no preview of this file.")}</p>
-          </>
-        )}
+        <RawFileView key={file.id} projectId={projectId} file={file} />
       </DialogContent>
     </Dialog>
+  );
+}
+
+const STAGE = "aspect-video w-full bg-media-stage object-contain";
+
+function RawFileView({ projectId, file }: { projectId: string; file: RawFileRow }) {
+  // The one it was opened with: the list signs a new address each time it is read.
+  const [poster, setPoster] = React.useState(isPicture(file.name) ? file.media.posterUrl : null);
+  const [wantsOriginal, setWantsOriginal] = React.useState(poster === null);
+  // Of an address, not of the file: a new address starts afresh.
+  const [loadedUrl, setLoadedUrl] = React.useState<string | null>(null);
+  const [brokenUrl, setBrokenUrl] = React.useState<string | null>(null);
+  const [hasRetried, setHasRetried] = React.useState(false);
+  const [isRetrying, setIsRetrying] = React.useState(false);
+  const isPlayable = mayPlay(file);
+  const { data, error, isFetching, refetch } = useQuery({
+    queryKey: ["raw", projectId, "playback", file.id],
+    queryFn: ({ signal }) => api.getRawFileUrl(projectId, file.id, "playback", signal),
+    enabled: wantsOriginal && isPlayable,
+    // The address is signed for a quarter of an hour. A new one would start a player again.
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  });
+  const player = playerOf(data?.mimeType);
+  const isBroken = data !== undefined && data.url === brokenUrl;
+  const url = wantsOriginal && player && !isBroken ? data?.url : undefined;
+  const isWaiting = wantsOriginal && isPlayable && !url && (isRetrying || (!data && !error) || (isBroken && isFetching));
+  const isRefused = error instanceof ApiClientError && error.code === "MEDIA_UNAVAILABLE";
+
+  const retry = async () => {
+    setIsRetrying(true);
+    const { isSuccess } = await refetch();
+    // The same address again is worth another try too.
+    if (isSuccess) setBrokenUrl(null);
+    setIsRetrying(false);
+  };
+  /** Most likely the address has expired, so a new one is asked for, once. */
+  const onBroken = () => {
+    setBrokenUrl(url ?? null);
+    if (hasRetried || isFetching) return;
+    setHasRetried(true);
+    void retry();
+  };
+
+  let shown: React.ReactNode;
+  if (url && player === "video") {
+    shown = <video src={url} controls aria-label={file.name} onError={onBroken} className={STAGE} />;
+  } else if (url && player === "audio") {
+    shown = (
+      <>
+        <RawFilePicture file={file} />
+        <audio src={url} controls aria-label={file.name} onError={onBroken} className="mt-3 w-full" />
+      </>
+    );
+  } else if (url || poster) {
+    const isCovered = poster !== null && loadedUrl !== url;
+    shown = (
+      <>
+        {poster && (isCovered || !url) ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={poster}
+            alt={file.name}
+            onError={() => {
+              setPoster(null);
+              setWantsOriginal(true);
+            }}
+            className={STAGE}
+          />
+        ) : null}
+        {url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={url}
+            alt={file.name}
+            onLoad={() => setLoadedUrl(url)}
+            onError={onBroken}
+            className={cn(STAGE, isCovered && "hidden")}
+          />
+        ) : null}
+      </>
+    );
+  } else if (isWaiting && (isPicture(file.name) || !file.media.posterUrl)) {
+    shown = (
+      <div aria-busy="true">
+        <Skeleton className="aspect-video w-full" />
+        <span className="sr-only">Loading</span>
+      </div>
+    );
+  } else {
+    shown = <RawFilePicture file={file} />;
+  }
+
+  return (
+    <>
+      {shown}
+      {!wantsOriginal || url || isWaiting ? null : !isPlayable || isRefused || (data && !player) ? (
+        <p className="pt-3 text-body-sm text-fg-secondary">
+          {poster ? "The original cannot be shown here." : "There is no preview of this file."}
+        </p>
+      ) : (
+        <ErrorState
+          flat
+          message={error ? errorCopy(error, "Could not load this file.") : "This file could not be shown."}
+          onRetry={() => void retry()}
+        />
+      )}
+      {poster ? (
+        <div className="flex items-center gap-3 pt-3">
+          <Button flat onClick={() => setWantsOriginal(!wantsOriginal)}>
+            {wantsOriginal ? "View preview" : "View original"}
+          </Button>
+          {isWaiting || (url && loadedUrl !== url) ? (
+            <p className="text-body-sm text-fg-secondary">Loading the original</p>
+          ) : null}
+        </div>
+      ) : null}
+    </>
   );
 }
