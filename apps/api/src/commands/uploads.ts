@@ -652,6 +652,15 @@ export async function completeUpload(
     let deliverable: typeof deliverables.$inferSelect | undefined;
     /** The folder it is meant for, if that is still there. */
     let folder: { id: string } | undefined;
+    // Every intent: the project is held before anything below it (MASTER §5), so a delete of it
+    // is over before this reads it, or waits for this commit.
+    const [project] = await tx
+      .select({ deletedAt: projects.deletedAt })
+      .from(projects)
+      .where(eq(projects.id, session.projectId))
+      .limit(1)
+      .for("share");
+    if (!project || project.deletedAt !== null) throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
     if (session.intent === "new_version") {
       [deliverable] = await tx
         .select()
@@ -664,23 +673,14 @@ export async function completeUpload(
       }
       const denial = stateDenial(deliverable);
       if (denial) throw denial;
-    } else {
-      const [project] = await tx
-        .select({ deletedAt: projects.deletedAt })
-        .from(projects)
-        .where(eq(projects.id, session.projectId))
+    } else if (session.rawFolderId) {
+      // No folder is deleted while the project is held, so this answer lasts until the commit.
+      [folder] = await tx
+        .select({ id: rawFolders.id })
+        .from(rawFolders)
+        .where(and(eq(rawFolders.id, session.rawFolderId), eq(rawFolders.projectId, session.projectId), isNull(rawFolders.deletedAt)))
         .limit(1)
-        .for("share");
-      if (!project || project.deletedAt !== null) throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
-      if (session.rawFolderId) {
-        // No folder is deleted while the project is held, so this answer lasts until the commit.
-        [folder] = await tx
-          .select({ id: rawFolders.id })
-          .from(rawFolders)
-          .where(and(eq(rawFolders.id, session.rawFolderId), eq(rawFolders.projectId, session.projectId), isNull(rawFolders.deletedAt)))
-          .limit(1)
-          .for("key share");
-      }
+        .for("key share");
     }
 
     const [locked] = await tx.select().from(uploadSessions).where(eq(uploadSessions.id, id)).limit(1).for("update");

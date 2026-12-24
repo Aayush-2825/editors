@@ -384,6 +384,8 @@ export function createShareLinkRoutes(
     app.get("/api/v1/workspace/share-links/:shareLinkId", { schema: { params: linkParams } }, async (request) => {
       const authz = await openRegistry(request);
       const link = await loadLink(authz.repo, request.params.shareLinkId);
+      // As the list: a link to something deleted is not shown until the restore.
+      if (!(await showsSomethingLive(authz.repo, link))) throw new ApiHttpError(404, "SHARE_LINK_NOT_FOUND", "Share link not found.");
       const policy = await authz.load({ shareLinkIds: [link.id] });
       const [item] = await registryItems(authz, policy, [link]);
       return { shareLink: { ...item!, ...(await registryGuests(authz.repo, link.id)) } };

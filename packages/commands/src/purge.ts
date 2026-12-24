@@ -129,6 +129,9 @@ async function purgeVersion(tx: ScopedRepository, id: string, deliverableId: str
   if (!video) return false;
   const [version] = await tx.select().from(versions).where(and(eq(versions.id, id), lte(versions.purgeAfter, now))).for("update");
   if (!version) return false;
+  // This version's own reviews: the video's others do not keep it.
+  const [reviewed] = await tx.select({ id: reviewRequests.id }).from(reviewRequests).where(eq(reviewRequests.versionId, id)).limit(1);
+  if (reviewed) throw new Error("has review history");
   await deleteMedia(await mediaOf(tx, [version], []));
   if (video.currentVersionId === id) await tx.update(deliverables).set({ currentVersionId: null }).where(eq(deliverables.id, video.id));
   await tx.delete(versions).where(eq(versions.id, id));

@@ -21,6 +21,7 @@ import {
   versions,
   workflowStatuses,
   workspaces,
+  shareLinks,
 } from "@repo/db/testing";
 import { createFakeStorage } from "@repo/storage/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -384,6 +385,81 @@ describe("another workspace's deleted items", () => {
   });
 });
 
+describe("review findings on a deleted project", () => {
+  it("cannot be claimed", async () => {
+    const projectId = await makeProject({ clientId: null });
+    ok(await as("pm", "DELETE", `/projects/${projectId}`));
+    const response = await as("pm", "POST", `/projects/${projectId}/claim`);
+    expect(response.statusCode, response.body).toBe(404);
+  });
+
+  it("records when it will be purged", async () => {
+    const projectId = await makeProject({ clientId: null });
+    ok(await as("pm", "DELETE", `/projects/${projectId}`));
+    const [entry] = await handle.db.select().from(auditLogs).where(and(eq(auditLogs.action, "project.deleted"), eq(auditLogs.targetId, projectId)));
+    expect(entry!.metadata).toMatchObject({ purgeAfter: (await projectRow(projectId)).purgeAfter!.toISOString() });
+  });
+
+  it("shows no detail of a link to it", async () => {
+    const projectId = await staffed();
+    const shown = await video(projectId);
+    await handle.db.update(versions).set({ isClientVisible: true }).where(eq(versions.id, shown.versions[0]!));
+    const made = await as("pm", "POST", "/share-links", { scope: "folder", projectId });
+    expect(made.statusCode, made.body).toBe(201);
+    const [link] = await handle.db.select().from(shareLinks).where(eq(shareLinks.projectId, projectId));
+    ok(await as("pm", "GET", `/share-links/${link!.id}`));
+    await handle.db.update(projects).set({ deletedAt: new Date(), purgeAfter: new Date(Date.now() + 30 * DAY) }).where(eq(projects.id, projectId));
+    const response = await as("pm", "GET", `/share-links/${link!.id}`);
+    expect(response.statusCode, response.body).toBe(404);
+  });
+});
+
+describe("the deleted lists in pages", () => {
+  const gone = (ago: number) => ({ deletedAt: new Date(Date.now() - ago), purgeAfter: new Date(Date.now() + 30 * DAY) });
+  async function walk(url: string, limit: number) {
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const response = await as("pm", "GET", `${url}?limit=${limit}${cursor ? `&cursor=${cursor}` : ""}`);
+      ok(response);
+      const page = body(response) as { items: { id: string }[]; nextCursor: string | null };
+      expect(page.items.length).toBeLessThanOrEqual(limit);
+      seen.push(...page.items.map((item) => item.id));
+      cursor = page.nextCursor;
+    } while (cursor);
+    return seen;
+  }
+
+  it("hand out every item once, newest first, across kinds and ties", async () => {
+    const projectId = await staffed();
+    const tie = gone(5_000);
+    await handle.db.insert(deliverables).values([
+      { id: `${projectId}-a`, workspaceId: "a", projectId, name: "A", ...gone(1_000) },
+      { id: `${projectId}-b`, workspaceId: "a", projectId, name: "B", ...tie },
+      { id: `${projectId}-c`, workspaceId: "a", projectId, name: "C", ...tie },
+    ]);
+    const folder = await makeRawFolder({ projectId });
+    await handle.db.update(rawFolders).set({ ...gone(3_000), deletionId: `${projectId}-d` }).where(eq(rawFolders.id, folder.id));
+    const seen = await walk(`/projects/${projectId}/deleted`, 1);
+    expect(seen).toEqual([`${projectId}-a`, folder.id, `${projectId}-c`, `${projectId}-b`]);
+
+    // The workspace list holds what other tests deleted too.
+    const all = await walk("/deleted", 3);
+    expect(all.length).toBeGreaterThan(3);
+    expect(new Set(all).size).toBe(all.length);
+  });
+
+  it("stay readable for a manager in a read-only workspace, and for no one else", async () => {
+    await handle.db.update(workspaces).set({ status: "read_only" }).where(eq(workspaces.id, "a"));
+    try {
+      ok(await as("pm", "GET", "/deleted"));
+      expect((await as("editor", "GET", "/deleted")).statusCode).toBe(403);
+    } finally {
+      await handle.db.update(workspaces).set({ status: "active" }).where(eq(workspaces.id, "a"));
+    }
+  });
+});
+
 describe("past its purge date", () => {
   // The purge may already have taken some of its objects.
   it("an item is neither listed nor restored", async () => {
@@ -419,10 +495,10 @@ describe("query counts", () => {
     // The workspace list holds projects: one, then many more of them.
     await handle.db.update(projects).set(gone()).where(eq(projects.id, one));
     let held = 0;
-    const first = await counted("/deleted", (length) => (held = length));
+    const first = await counted("/deleted?limit=100", (length) => (held = length));
     await handle.db.insert(projects).values(Array.from({ length: 50 }, (_, n) => ({ id: `${one}-p${n}`, workspaceId: "a", name: `P${n}`, ...gone() })));
     await analyzeTestDatabase();
-    expect(await counted("/deleted", (length) => expect(length).toBe(held + 50))).toBe(first);
+    expect(await counted("/deleted?limit=100", (length) => expect(length).toBe(held + 50))).toBe(first);
   });
 });
 

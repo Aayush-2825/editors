@@ -4,7 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import {
-  and, asc, auditLogs, deliverables, eq, outboxEvents, tasks, uploadSessions, versions, waitForLockWaits, workflowStatuses,
+  and, asc, auditLogs, deliverables, eq, outboxEvents, projects, tasks, uploadSessions, versions, waitForLockWaits, workflowStatuses,
 } from "@repo/db/testing";
 import { createFakeStorage } from "@repo/storage/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -108,5 +108,34 @@ describe("a new edited video", () => {
     const onTask = await completed(await uploaded("On a task", { taskId: task!.id }));
     expect((await videoOf(onTask.deliverableId)).taskId).toBe(task!.id);
     expect(await count()).toBe(before);
+  });
+});
+
+describe("a new version of a video whose project was just deleted", () => {
+  it("waits for the delete and is told the project is gone", async () => {
+    const projectId = `going-${randomUUID()}`;
+    await handle.db.insert(projects).values({ id: projectId, workspaceId: "a", name: "Going" });
+    const first = await completed(await uploaded("Going cut", { projectId }));
+    const next = await uploaded("Going cut", { projectId, intent: "new_version", newDeliverableName: undefined, targetDeliverableId: first.deliverableId });
+
+    // The delete holds the project and is not committed when the completion starts.
+    const holder = await handle.pool.connect();
+    let answer;
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT id FROM projects WHERE id = $1 FOR UPDATE", [projectId]);
+      await holder.query("UPDATE projects SET deleted_at = now(), purge_after = now() + interval '30 days' WHERE id = $1", [projectId]);
+      const sent = Promise.resolve(complete(next));
+      // It either waits for the delete, or goes through without asking.
+      await Promise.race([sent, waitForLockWaits(handle.pool, 1)]);
+      await holder.query("COMMIT");
+      answer = await sent;
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
+    expect(answer.statusCode, answer.body).toBe(404);
+    expect(answer.json()).toMatchObject({ code: "PROJECT_NOT_FOUND" });
+    expect(await handle.db.select().from(versions).where(eq(versions.deliverableId, first.deliverableId))).toHaveLength(1);
   });
 });

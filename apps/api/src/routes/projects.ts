@@ -603,7 +603,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
               .update(projects)
               .set(deletion({ actorUserId: actorUserId(authz.actor) }))
               .where(and(eq(projects.id, request.params.projectId), eq(projects.workspaceId, workspaceId)))
-              .returning({ id: projects.id, name: projects.name });
+              .returning({ id: projects.id, name: projects.name, purgeAfter: projects.purgeAfter });
             if (row) {
               await tx.insert(auditLogs).values({
                 id: generateId(),
@@ -614,7 +614,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
                 targetId: row.id,
                 ipAddress: getClientIp(request),
                 userAgent: getUserAgent(request),
-                metadata: { name: row.name },
+                metadata: { name: row.name, purgeAfter: row.purgeAfter },
               });
             }
             return row;
@@ -654,6 +654,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
             and(
               eq(projects.id, request.params.projectId),
               eq(projects.workspaceId, workspaceId),
+              isNull(projects.deletedAt),
             ),
           )
           .limit(1);

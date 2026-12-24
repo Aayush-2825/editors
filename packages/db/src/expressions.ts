@@ -139,6 +139,14 @@ export function inLiveProject(projectId: AnyColumn): SQL {
   return sql`(select ${projects.deletedAt} from ${projects} where ${projects.id} = ${projectId}) is null`;
 }
 
+/**
+ * An id as text in byte order: one keyset over rows of several tables, whose ids
+ * are of different types, compares and merges them the same way.
+ */
+export function textId(column: AnyColumn): AnyColumn {
+  return sql`${column}::text collate "C"` as unknown as AnyColumn;
+}
+
 /** The outer `share_links` row points at nothing deleted. */
 export function linkTargetIsLive(): SQL {
   return sql`${inLiveProject(shareLinks.projectId)} and not exists (select 1 from ${deliverables}

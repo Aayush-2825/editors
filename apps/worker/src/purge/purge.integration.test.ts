@@ -2,8 +2,13 @@
  * The purge (HUB-PLAN §6): what was deleted long enough ago goes, its objects
  * first and then its row. A row whose objects could not be deleted stays.
  */
+import { randomUUID } from "node:crypto";
+import { purgeWorkspace } from "@repo/commands";
 import {
   auditLogs,
+  createRepository,
+  reviewRequests,
+  type ScopedRepository,
   createTestDatabase,
   deliverables,
   eq,
@@ -131,6 +136,57 @@ describe("the purge", () => {
     expect(await runPurge(handle.db, storage)).toEqual({ purged: 1, failed: 0 });
     expect(await idsIn(deliverables)).toEqual([]);
     expect(left()).toEqual([]);
+  });
+
+  it("takes the objects before it deletes any row, inside each transaction", async () => {
+    await handle.db.insert(projects).values({ id: "old", workspaceId: "a", name: "Old", ...expired() });
+    await video("gone", [["v-gone", undefined]], expired());
+    await video("live", [["v-1", expired()], ["v-2", undefined]]);
+    await file(5, { ...expired(), deletionId: "d5" });
+
+    const transactions: string[][] = [];
+    const repo = createRepository(handle.db).systemScope("a", "purge order test");
+    const watched = new Proxy(repo, {
+      get: (target, key) =>
+        key !== "transaction"
+          ? Reflect.get(target, key)
+          : (work: (tx: ScopedRepository) => Promise<unknown>) =>
+              target.transaction((tx) => {
+                const steps: string[] = [];
+                transactions.push(steps);
+                return work(
+                  new Proxy(tx, {
+                    get: (inner, name) =>
+                      name !== "delete"
+                        ? Reflect.get(inner, name)
+                        : (table: Parameters<ScopedRepository["delete"]>[0]) => {
+                            steps.push("row");
+                            return inner.delete(table);
+                          },
+                  }),
+                );
+              }),
+    });
+    await purgeWorkspace(watched, async () => void transactions.at(-1)!.push("objects"));
+
+    expect(transactions).toHaveLength(4);
+    for (const steps of transactions) expect(steps.slice(0, 2)).toEqual(["objects", "row"]);
+  });
+
+  it("keeps a deleted version that has review history, objects and all", async () => {
+    await video("live", [["v-1", expired()], ["v-2", undefined]]);
+    await video("other", [["v-old", expired()], ["v-new", undefined]]);
+    const request = (deliverableId: string, versionId: string) => ({
+      id: randomUUID(), workspaceId: "a", projectId: "p", deliverableId, versionId,
+      stage: "internal" as const, status: "cancelled" as const, statusBefore: "draft" as const, requestedBy: "u", closedAt: new Date(),
+    });
+    await handle.db.insert(reviewRequests).values([request("live", "v-1"), request("other", "v-new")]);
+
+    expect(await runPurge(handle.db, storage)).toEqual({ purged: 1, failed: 1 });
+
+    expect(await idsIn(versions)).toEqual(["v-1", "v-2", "v-new"]);
+    expect(left()).toEqual([...objectsOf("v-1"), ...objectsOf("v-2"), ...objectsOf("v-new")].sort());
+    await handle.db.delete(reviewRequests);
   });
 
   it("removes one expired version and leaves its video", async () => {
