@@ -13,12 +13,15 @@ import {
   deliveryCredit,
   eq,
   gte,
+  hasField,
   inArray,
   isNotNull,
   isNull,
   latest,
   lt,
   lte,
+  or,
+  projectFiles,
   projects,
   tasks,
   users,
@@ -111,19 +114,24 @@ export async function teamNumbers(repo: ScopedRepository, scope: TeamScope = {},
     .groupBy(deliveryCredit);
 
   // What the person did themself: an upload, a comment, a task they moved. Never another's edit.
+  // A PATCH moves a task only where its audit row says which status it went to.
   const uploaded = await repo
     .select({ userId: versions.uploadedBy, at: latest(versions.createdAt) })
     .from(versions)
     .groupBy(versions.uploadedBy);
+  const filed = await repo
+    .select({ userId: projectFiles.uploadedBy, at: latest(projectFiles.createdAt) })
+    .from(projectFiles)
+    .groupBy(projectFiles.uploadedBy);
   const said = await repo.select({ userId: comments.authorUserId, at: latest(comments.createdAt) }).from(comments).groupBy(comments.authorUserId);
   const moved = await repo
     .select({ userId: auditLogs.actorUserId, at: latest(auditLogs.createdAt) })
     .from(auditLogs)
-    .where(eq(auditLogs.action, "task.moved"))
+    .where(or(eq(auditLogs.action, "task.moved"), and(eq(auditLogs.action, "task.updated"), hasField(auditLogs.metadata, "toStatusId"))))
     .groupBy(auditLogs.actorUserId);
 
   const acted = new Map<string, Date>();
-  for (const { userId, at } of [...uploaded, ...said, ...moved]) {
+  for (const { userId, at } of [...uploaded, ...filed, ...said, ...moved]) {
     if (userId && at && at > (acted.get(userId) ?? new Date(0))) acted.set(userId, at);
   }
   const workedBy = new Map(worked.map((row) => [row.userId, row]));

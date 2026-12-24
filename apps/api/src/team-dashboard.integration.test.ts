@@ -8,6 +8,7 @@ import {
   deliverables,
   eq,
   generateId,
+  projectFiles,
   projects,
   tasks,
   users,
@@ -298,6 +299,63 @@ describe("who is told what", () => {
 
   it("answers 404 for someone who is not of the team", async () => {
     for (const id of [ids.client, "nobody"]) expect((await as("pm", "GET", `/team-dashboard/${id}`)).statusCode).toBe(404);
+  });
+});
+
+describe("one's own acts that are not a move or a video (M1, L1)", () => {
+  let mine = "";
+  const inactive = async () => {
+    const row = personOf((await dashboard()).people, "writer");
+    const csv = (await as("pm", "GET", "/team-dashboard/export.csv")).body.split("\r\n").find((line) => line.startsWith(`${row.name},`))!;
+    const home = (await get("pm", "/home")).widgets.find((w: { type: string }) => w.type === "needs_attention").data;
+    const old = (await get("pm", "/workload")).editors.find((e: { userId: string }) => e.userId === ids.writer);
+    return {
+      at: row.lastActivityAt,
+      flags: [
+        row.inactive,
+        csv.endsWith(",YES"),
+        home.inactive.some((p: { userId: string }) => p.userId === ids.writer),
+        old.isInactive48h,
+      ],
+    };
+  };
+  const long = () => new Date(Date.now() - 60 * 24 * HOUR);
+
+  beforeAll(async () => {
+    await handle.db.update(workspaceMembers).set({ createdAt: long() }).where(eq(workspaceMembers.userId, ids.writer));
+    mine = await task("writer", "in_progress");
+    await handle.db.insert(workflowStatuses).values({ id: "status-a-doing", workspaceId: "a", label: "Doing", systemCategory: "in_progress", position: 20 });
+  });
+
+  it("do not include an edit of a task's words", async () => {
+    expect((await as("writer", "PATCH", `/tasks/${mine}`, { title: "Renamed", description: "More" })).statusCode).toBe(200);
+    expect(await inactive()).toEqual({ at: null, flags: [true, true, true, true] });
+  });
+
+  it("include a status moved by PATCH, everywhere the number is read", async () => {
+    const moved = await as("writer", "PATCH", `/tasks/${mine}`, { statusId: "status-a-doing", expectedRowVersion: 0 });
+    expect(moved.statusCode, moved.body).toBe(200);
+    const after = await inactive();
+    expect(after.at).not.toBeNull();
+    expect(after.flags).toEqual([false, false, false, false]);
+  });
+
+  it("include a raw file they uploaded", async () => {
+    const at = new Date(Date.now() + 1000);
+    const id = generateId();
+    await handle.db.insert(projectFiles).values({
+      id,
+      workspaceId: "a",
+      projectId: "project-a",
+      name: "take.mov",
+      kind: "raw",
+      mimeType: "video/quicktime",
+      sizeBytes: 1,
+      objectKey: `a/files/${id}`,
+      uploadedBy: ids.writer,
+      createdAt: at,
+    });
+    expect((await inactive()).at).toBe(at.toISOString());
   });
 });
 

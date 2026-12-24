@@ -258,3 +258,8 @@ export function latest(column: AnyColumn): SQL<Date | null> {
 
 /** Who a delivery counts for: the editor it pays, else its task's assignee. The query joins the task. */
 export const deliveryCredit: SQL<string | null> = sql<string | null>`coalesce(${deliverables.payableEditorId}, ${tasks.assigneeId})`;
+
+/** The JSON object in `column` has a value under `key`. */
+export function hasField(column: AnyColumn, key: string): SQL {
+  return sql`${column} ->> ${key} is not null`;
+}
