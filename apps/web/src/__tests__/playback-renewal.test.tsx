@@ -131,7 +131,18 @@ const refuseFragment = (code = 403) =>
   emit("hlsError", { type: "networkError", details: "fragLoadError", fatal: false, response: { code } });
 const failManifest = (code: number) =>
   emit("hlsError", { type: "networkError", details: "manifestLoadError", fatal: true, response: { code } });
-const buffer = () => emit("hlsFragBuffered", { frag: { start: 0 } });
+/**
+ * A fragment hls.js asks for again itself for half a minute, without a word, before it gives up.
+ * It is first asked for before the one ahead of it is said to be buffered.
+ */
+const giveUpOnFragment = async (code = 503) => {
+  emit("hlsFragLoading", { frag: { sn: 2 } });
+  emit("hlsFragLoading", { frag: { sn: 3 } });
+  emit("hlsFragBuffered", { frag: { sn: 2 } });
+  await pass(35_000);
+  emit("hlsError", { type: "networkError", details: "fragLoadError", fatal: true, frag: { sn: 3 }, response: { code } });
+};
+const buffer = () => emit("hlsFragBuffered", { frag: { sn: 0 } });
 /** Plays from `at`, as after a while of watching. */
 const watch = async (at: number) => {
   buffer();
@@ -193,6 +204,17 @@ describe("an expired address", () => {
       refuseFragment();
       await pass(100);
       expect(loads()).toHaveLength(1 + quarter);
+    }
+    expect(reloadButton()).toBeNull();
+  });
+
+  it("is renewed as often after server errors that lie far apart", async () => {
+    open();
+    for (let turn = 1; turn <= 6; turn++) {
+      await watch(turn * 900);
+      await giveUpOnFragment();
+      await pass(100);
+      expect(loads()).toHaveLength(1 + turn);
     }
     expect(reloadButton()).toBeNull();
   });
@@ -264,6 +286,31 @@ describe("an address that stays refused", () => {
     await exhaust(() => failManifest(500));
     expect(loads()).toHaveLength(4);
     expect(reloadButton()).not.toBeNull();
+  });
+
+  it("is not asked for without end when hls.js takes long to give up on a fragment", async () => {
+    open();
+    await watch(42);
+    for (let turn = 0; turn < 10; turn++) {
+      await giveUpOnFragment();
+      await pass(10_000);
+    }
+    // The first follows a long good run and starts the count.
+    expect(loads()).toHaveLength(4);
+    expect(reloadButton()).not.toBeNull();
+  });
+
+  it("leaves the keyboard on the player when its button goes", async () => {
+    open();
+    await watch(42);
+    await exhaust();
+    reloadButton()!.focus();
+    act(() => void fireEvent.click(reloadButton()!));
+    await pass(100);
+    expect(reloadButton()).toBeNull();
+    const focused = document.activeElement!;
+    expect(focused).toBe(screen.getByRole("group", { name: "Video player" }));
+    expect(focused.contains(video())).toBe(true);
   });
 
   it("starts again where it was, playing, when the button is pressed", async () => {

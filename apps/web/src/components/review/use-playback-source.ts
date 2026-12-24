@@ -11,7 +11,7 @@ import Hls from "hls.js";
 
 /** Before each of the loads that may follow a failure. After the last, the viewer is asked. */
 const RETRY_DELAYS_MS = [0, 1_000, 4_000];
-/** A source that served for this long had expired; one refused sooner is refused for good. */
+/** A source that failed after this long was a good one; one that fails sooner may never be. */
 const SERVED_MS = 30_000;
 /** Safely less than the links last. */
 const LONG_PAUSE_MS = 10 * 60_000;
@@ -52,6 +52,8 @@ export function usePlaybackSource(video: HTMLVideoElement | null, src: string) {
     let retries = 0;
     let loadedAt = 0;
     let hasServed = false;
+    /** When each fragment still awaited was first asked for: hls.js can take minutes to give up on one. */
+    const asked = new Map<number | string, number>();
     let hasFailed = false;
     /** Where a new source has yet to be taken to: the element itself is back at 0. */
     let resumeAt = 0;
@@ -66,6 +68,7 @@ export function usePlaybackSource(video: HTMLVideoElement | null, src: string) {
       resumeAt = video.currentTime || resumeAt;
       resumes = false;
       hasServed = false;
+      asked.clear();
       loadedAt = Date.now();
       idleSince = isPlaying ? null : loadedAt;
       if (hls) {
@@ -77,10 +80,10 @@ export function usePlaybackSource(video: HTMLVideoElement | null, src: string) {
       if (isPlaying) playOn(video, speed);
     };
 
-    const onFailure = (isRefused: boolean) => {
+    const onFailure = (since = Date.now()) => {
       // One failure is often told several times: by the picture, the sound and each quality.
       if (timer !== undefined || hasFailed) return;
-      if (isRefused && hasServed && Date.now() - loadedAt > SERVED_MS) retries = 0;
+      if (hasServed && since - loadedAt > SERVED_MS) retries = 0;
       hls?.stopLoad();
       if (retries < RETRY_DELAYS_MS.length) {
         timer = setTimeout(load, RETRY_DELAYS_MS[retries++]);
@@ -116,17 +119,19 @@ export function usePlaybackSource(video: HTMLVideoElement | null, src: string) {
     });
 
     if (hls) {
-      hls.on(Hls.Events.FRAG_BUFFERED, () => {
-        hasServed = true;
+      hls.on(Hls.Events.FRAG_LOADING, (_event, { frag }) => {
+        if (!asked.has(frag.sn)) asked.set(frag.sn, Date.now());
       });
-      hls.on(Hls.Events.ERROR, (_event, { type, details, fatal, response }) => {
+      hls.on(Hls.Events.FRAG_BUFFERED, (_event, { frag }) => {
+        hasServed = true;
+        asked.delete(frag.sn);
+      });
+      hls.on(Hls.Events.ERROR, (_event, { type, details, fatal, frag, response }) => {
         if (type !== Hls.ErrorTypes.NETWORK_ERROR) return;
         const code = response?.code;
         const isRefused = code !== undefined && REFUSED.includes(code);
         // Not left to hls.js, which would go through the other qualities first.
-        if (!fatal && !(isRefused && details === Hls.ErrorDetails.FRAG_LOAD_ERROR)) return;
-        // A refusal without CORS headers is hidden from scripts: its status is 0.
-        onFailure(isRefused || code === 0);
+        if (fatal || (isRefused && details === Hls.ErrorDetails.FRAG_LOAD_ERROR)) onFailure(frag && asked.get(frag.sn));
       });
     } else {
       listen("loadeddata", () => {
@@ -136,7 +141,7 @@ export function usePlaybackSource(video: HTMLVideoElement | null, src: string) {
         if (resumeAt) setTime(video, resumeAt);
       });
       // No status here: the likeliest reason is taken to be the one.
-      listen("error", () => onFailure(true));
+      listen("error", () => onFailure());
     }
 
     load();

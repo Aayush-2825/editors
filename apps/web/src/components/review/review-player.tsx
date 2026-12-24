@@ -26,9 +26,10 @@ export function ReviewPlayer({ src, onVideo, onToggle }: ReviewPlayerProps) {
     [onVideo],
   );
   const { failed, reload } = usePlaybackSource(video, src);
+  const stage = React.useRef<HTMLDivElement>(null);
 
   return (
-    <div className="flex w-full justify-center bg-media-stage">
+    <div ref={stage} role="group" aria-label="Video player" tabIndex={-1} className="flex w-full justify-center bg-media-stage">
       {/* Hidden rather than removed: it holds the time to go on from. */}
       <video
         ref={attach}
@@ -43,7 +44,15 @@ export function ReviewPlayer({ src, onVideo, onToggle }: ReviewPlayerProps) {
           className="review-stage flex flex-col items-center justify-center gap-3 text-body text-fg-secondary"
         >
           <p>The video stopped loading.</p>
-          <Button flat className="min-h-11" onClick={reload}>
+          <Button
+            flat
+            className="min-h-11"
+            onClick={() => {
+              // The button is about to go, and would take the keyboard's place with it.
+              stage.current?.focus();
+              reload();
+            }}
+          >
             Reload video
           </Button>
         </div>
