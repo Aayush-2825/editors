@@ -61,3 +61,66 @@ export function clampFrame(frame: number, durationFrames: number | null): number
   const upper = durationFrames ? durationFrames - 1 : frame;
   return Math.max(0, Math.min(frame, upper));
 }
+
+const zoneFormats = new Map<string, Intl.DateTimeFormat>();
+
+function zoneFormat(timeZone: string) {
+  // Building one is far dearer than using it.
+  let format = zoneFormats.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    });
+    zoneFormats.set(timeZone, format);
+  }
+  return format;
+}
+
+/**
+ * The calendar day of an instant in a zone (as that date's UTC midnight), its
+ * weekday (Monday 0) and the zone's offset from UTC then.
+ */
+export function inZone(date: Date, timeZone: string) {
+  const parts = zoneFormat(timeZone).formatToParts(date);
+  const part = (type: string) => Number(parts.find((p) => p.type === type)!.value);
+  const day = Date.UTC(part("year"), part("month") - 1, part("day"));
+  const wall = day + ((part("hour") * 60 + part("minute")) * 60 + part("second")) * 1000;
+  return { day, weekday: (new Date(day).getUTCDay() + 6) % 7, offset: wall - Math.floor(date.getTime() / 1000) * 1000 };
+}
+
+/** The calendar day of an instant in a zone, `YYYY-MM-DD`. */
+export function dayIn(date: Date, timeZone: string): string {
+  return new Date(inZone(date, timeZone).day).toISOString().slice(0, 10);
+}
+
+/** Monday 00:00 of the week `now` is in, by the clocks of `timeZone`. */
+export function startOfWeek(now: Date, timeZone: string): Date {
+  const { day, weekday } = inZone(now, timeZone);
+  return instantAt(day - weekday * 86_400_000, timeZone);
+}
+
+/** The instant the clocks of `timeZone` show `wall`, a date and time written as if UTC. */
+export function instantAt(wall: number, timeZone: string): Date {
+  // The offset there may differ from the one at the first guess (daylight saving).
+  const guess = wall - inZone(new Date(wall), timeZone).offset;
+  return new Date(wall - inZone(new Date(guess), timeZone).offset);
+}
+
+/** Monday 00:00 of the week after the one `now` is in. */
+export function startOfNextWeek(now: Date, timeZone: string): Date {
+  // Eight days on is in the next week, however long this week's days were.
+  return startOfWeek(new Date(startOfWeek(now, timeZone).getTime() + 8 * 86_400_000), timeZone);
+}
+
+/** The `count` calendar days of a zone that end on the day `now` is in, oldest first. */
+export function lastDays(now: Date, count: number, timeZone: string): string[] {
+  const today = inZone(now, timeZone).day;
+  return Array.from({ length: count }, (_, i) => new Date(today - (count - 1 - i) * 86_400_000).toISOString().slice(0, 10));
+}

@@ -87,6 +87,8 @@ export const ACTIONS = [
   "request_payout",
   "view_billing",
   "manage_notifications",
+  /** How a person likes to see their lists: their own, and nothing of the workspace. */
+  "save_view_preferences",
   "save_dashboard",
   "manage_library",
   "manage_guides",
@@ -114,6 +116,7 @@ export const RESOURCE_KINDS = [
   "raw_folder",
   "project_file",
   "deleted_item",
+  "own_view",
   "workspace",
 ] as const;
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -192,6 +195,11 @@ export const RESOURCE_ACTIONS = {
    * `_perm` of a live row speaks of restoring.
    */
   deleted_item: ["restore"],
+  /**
+   * The caller's own saved view of the lists (`id` is the workspace id). A kind
+   * of its own, so that no `_perm` of the workspace grows by it.
+   */
+  own_view: ["save_view_preferences"],
   /**
    * The workspace itself (`id` is the workspace id): what a role may do that no
    * single row decides. `view` is any member or client.

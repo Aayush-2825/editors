@@ -22,6 +22,7 @@ import {
   editorLedgerEntries,
   inArray,
   taskPlace,
+  textId,
   versions,
 } from "@repo/db";
 import { getQuantizedPresignTtl, type StorageClient } from "@repo/storage";
@@ -163,7 +164,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
       list: "tasks-lane",
       filters: { statusId: page.statusId, projectId, assigneeId, priority, search },
       sortBy: taskPlace,
-      id: tasks.id,
+      id: textId(tasks.id),
       direction: "asc",
       limit: page.limit,
       cursor: page.cursor,
@@ -563,6 +564,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           reason: request.body.reason,
           edits,
           guard: (task) => {
+            stillUpdates(authz, policy, task);
             if (request.body.assigneeId !== undefined && request.body.assigneeId !== task.assigneeId) {
               authz.assert(policy, ref, "assign");
             }
@@ -575,6 +577,24 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         return { task: toTaskWire(updated!) };
       },
     );
+
+    /**
+     * Throws unless the caller may still change the task as it is under its lock: one
+     * who holds it only as its assignee loses it with the assignment.
+     */
+    const stillUpdates = (authz: RequestAuthz, policy: PolicyContext, task: { id: string; assigneeId: string | null }) => {
+      const facts = policy.tasks.get(task.id)!;
+      const mine = task.assigneeId === actorUserId(authz.actor);
+      authz.assert(
+        {
+          ...policy,
+          tasks: new Map(policy.tasks).set(task.id, { ...facts, assigneeId: task.assigneeId }),
+          assignedTaskIds: mine ? policy.assignedTaskIds : new Set([...policy.assignedTaskIds].filter((id) => id !== task.id)),
+        },
+        { kind: "task", id: task.id },
+        "update",
+      );
+    };
 
     const actorOn = (authz: RequestAuthz, facts: ReturnType<PolicyContext["tasks"]["get"]>) => (task: { assigneeId: string | null }) =>
       domainActorFor(authz.actor, { task: facts && { ...facts, assigneeId: task.assigneeId } })!;
@@ -600,6 +620,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           expectedRowVersion,
           reason,
           ...(named ? { between: { beforeId, afterId } } : { position: Number.MAX_SAFE_INTEGER }),
+          guard: (task) => stillUpdates(authz, policy, task),
           visible: visibleTaskCondition(policy),
           actor: actorOn(authz, policy.tasks.get(ref.id)),
           workspaceStatus: policy.workspace.status,
@@ -624,6 +645,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         const task = await taskCommands.reorder(authz.repo, {
           taskId: request.params.taskId,
           ...request.body,
+          guard: (task) => stillUpdates(authz, policy, task),
           visible: visibleTaskCondition(policy),
           workspaceStatus: policy.workspace.status,
         });
@@ -653,6 +675,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           expectedRowVersion: request.body.expectedRowVersion,
           position: request.body.position,
           reason: request.body.reason,
+          guard: (task) => stillUpdates(authz, policy, task),
           actor: actorOn(authz, policy.tasks.get(ref.id)),
           workspaceStatus: policy.workspace.status,
           audit: auditOf(authz, request),

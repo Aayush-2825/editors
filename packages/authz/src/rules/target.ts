@@ -89,6 +89,7 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
       const deleted = ctx.deleted.get(ref.id);
       return deleted ? { ref, deleted } : null;
     }
+    case "own_view":
     case "workspace":
       return ref.id === ctx.workspace.id ? { ref } : null;
     case "payout_request": {

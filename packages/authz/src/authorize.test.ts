@@ -345,7 +345,7 @@ describe("read-only workspace (§5.7)", () => {
 describe("platform admins (D17) and system callers", () => {
   const every = function* () {
     for (const kind of RESOURCE_KINDS) {
-      const id = { project: "p-1", task: "t-1", deliverable: "d-1", version: "v-1", comment: "c-client", review_request: "r-1", share_link: "l-1", payout_request: "po-1", member: "m-ed", project_container: "pc-1", raw_folder: "rf-1", project_file: "pf-1", deleted_item: "deliverable:d-gone", workspace: WS }[kind];
+      const id = { project: "p-1", task: "t-1", deliverable: "d-1", version: "v-1", comment: "c-client", review_request: "r-1", share_link: "l-1", payout_request: "po-1", member: "m-ed", project_container: "pc-1", raw_folder: "rf-1", project_file: "pf-1", deleted_item: "deliverable:d-gone", own_view: WS, workspace: WS }[kind];
       for (const action of RESOURCE_ACTIONS[kind] as readonly Action[]) yield { ref: { kind, id }, action };
     }
   };

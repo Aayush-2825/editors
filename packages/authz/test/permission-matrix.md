@@ -205,6 +205,22 @@ The same actions with the workspace in `read_only` (§5.7).
 | write_script | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 | approve_script | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 
+### One's own view preferences (MASTER P3-A2)
+
+Anyone in the workspace, about their own saved views; a guest has none.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| save_view_preferences | ✅ | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND |
+
+### One's own view preferences: read-only workspace (MASTER P3-A2)
+
+Anyone in the workspace, about their own saved views; a guest has none.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| save_view_preferences | ✅ | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND |
+
 ### Project: assigned (A5.3b)
 
 Editors and scriptwriters are assigned to the project; the client holds a grant.

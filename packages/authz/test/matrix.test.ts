@@ -605,7 +605,9 @@ describe("generated permission matrix", () => {
         const actor = actorFor(profile);
         for (const action of Object.keys(WORKSPACE_RULES) as (keyof typeof WORKSPACE_RULES)[]) {
           checked++;
-          check(mismatches, actor, (w) => base(w, workspace), { kind: "workspace", id: WS }, action, expectedWorkspace(profile, action, workspace), () =>
+          // Asked on its own kind, so the workspace's `_perm` does not grow by it.
+          const kind = action === "save_view_preferences" ? "own_view" : "workspace";
+          check(mismatches, actor, (w) => base(w, workspace), { kind, id: WS }, action, expectedWorkspace(profile, action, workspace), () =>
             workspace,
           );
         }
@@ -1156,18 +1158,29 @@ it("permission-matrix.md matches the rules", async () => {
     table(
       "Workspace: actions no single row decides (A5.3b)",
       "What a role may do in an active workspace.",
-      Object.keys(WORKSPACE_RULES) as (keyof typeof WORKSPACE_RULES)[],
+      Object.keys(WORKSPACE_RULES).filter((action) => action !== "save_view_preferences") as (keyof typeof WORKSPACE_RULES)[],
       { kind: "workspace", id: WS },
       () => () => {},
     ),
     table(
       "Workspace: read-only",
       "The same actions with the workspace in `read_only` (§5.7).",
-      Object.keys(WORKSPACE_RULES) as (keyof typeof WORKSPACE_RULES)[],
+      Object.keys(WORKSPACE_RULES).filter((action) => action !== "save_view_preferences") as (keyof typeof WORKSPACE_RULES)[],
       { kind: "workspace", id: WS },
       () => (w) => {
         w.workspace.status = "read_only";
       },
+    ),
+    ...(["active", "read_only"] as const).map((workspace) =>
+      table(
+        `One's own view preferences${workspace === "read_only" ? ": read-only workspace" : ""} (MASTER P3-A2)`,
+        "Anyone in the workspace, about their own saved views; a guest has none.",
+        ["save_view_preferences"],
+        { kind: "own_view", id: WS },
+        () => (w) => {
+          w.workspace.status = workspace;
+        },
+      ),
     ),
     table(
       "Project: assigned (A5.3b)",
