@@ -4,7 +4,8 @@ import * as React from "react";
 import { DuplicateDialog } from "@/components/video/duplicate-dialog";
 import { Button } from "@/components/ui/button";
 import { isOpen, type UploadQueue, type UploadRow } from "@/lib/upload-queue";
-import { useUploadQueue } from "./uploads-provider";
+import { DownloadTray } from "./download-tray";
+import { useFolderDownload, useUploadQueue } from "./uploads-provider";
 
 /** Rows shown at once; a drop may have 2,000 files. */
 const SHOWN = 100;
@@ -12,10 +13,16 @@ const ORDER: Record<UploadRow["state"], number> = { failed: 0, uploading: 1, wai
 
 const STATE_TEXT = { waiting: "Waiting", done: "Uploaded", failed: "Not uploaded", cancelled: "Cancelled" };
 
-/** What is being uploaded, at the bottom of every page of the workspace. Nothing when there is nothing. */
+/** What is being uploaded or downloaded, at the bottom of every page of the workspace. Nothing when there is nothing. */
 export function UploadTray() {
   const queue = useUploadQueue();
-  return queue ? <Tray queue={queue} /> : null;
+  const download = useFolderDownload();
+  return (
+    <div className="sticky bottom-14 z-20 mt-auto bg-canvas lg:bottom-0">
+      {download ? <DownloadTray download={download} /> : null}
+      {queue ? <Tray queue={queue} /> : null}
+    </div>
+  );
 }
 
 function Tray({ queue }: { queue: UploadQueue }) {
@@ -44,10 +51,7 @@ function Tray({ queue }: { queue: UploadQueue }) {
   const sorted = [...rows].sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.id - b.id);
 
   return (
-    <section
-      aria-label="Uploads"
-      className="sticky bottom-14 z-20 mt-auto border-t border-subtle bg-canvas px-gutter py-1 lg:bottom-0"
-    >
+    <section aria-label="Uploads" className="border-t border-subtle px-gutter py-1">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <p className="text-body-sm font-semibold text-fg-strong tabular-nums">{summary}</p>
         {open > 0 && failed > 0 ? <p className="text-body-sm text-status-urgent-fg">{`${failed} failed`}</p> : null}
