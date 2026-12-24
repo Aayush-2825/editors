@@ -151,7 +151,7 @@ describe("duplicate suggestion on initiate", () => {
   it("leaves out archived, delivered, deleted and other projects' deliverables", async () => {
     await existing("Archived cut", { set: { isArchived: true }, hashAt: 1 });
     await existing("Delivered cut", { set: { status: "approved", deliveredAt: new Date() } });
-    await existing("Deleted cut", { set: { deletedAt: new Date() } });
+    await existing("Deleted cut", { set: { deletedAt: new Date(), purgeAfter: new Date() } });
     await existing("Elsewhere cut", { projectId: "project-a2", hashAt: 1 });
     for (const name of ["Archived cut", "Delivered cut", "Deleted cut", "Elsewhere cut"]) {
       expect(await suggestion("pm", name, { partialHash: HASH }), name).toBeNull();

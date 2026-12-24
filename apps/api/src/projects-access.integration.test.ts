@@ -3,7 +3,7 @@
  * workload. One denial per route, lists scoped to what `view` allows, and list
  * cost that does not grow.
  */
-import {
+import { isNull, and,
   clientProjectAccess,
   deliverables,
   editorLedgerEntries,
@@ -302,7 +302,7 @@ describe("deleting a project with finished work", () => {
     return id;
   }
   const exists = async (id: string) =>
-    (await handle.db.select().from(projects).where(eq(projects.id, id))).length === 1;
+    (await handle.db.select().from(projects).where(and(eq(projects.id, id), isNull(projects.deletedAt)))).length === 1;
 
   it.each([
     ["approved", { status: "approved" as const }],

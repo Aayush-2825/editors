@@ -1,3 +1,4 @@
+import { toWorkspaceWire } from "../lib/media-wire.js";
 import {
   type AppAuth,
   type SendAuthEmailFn,
@@ -92,7 +93,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
       const billing = authorize(policy, ref, "view_billing").allow ? { planConfig, setupFeeStatus, lockSource } : {};
 
       return {
-        workspace: { ...shared, ...billing },
+        workspace: { ...toWorkspaceWire(shared), ...billing },
         actor: {
           userId: user.userId,
           email: user.email,
@@ -141,7 +142,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): FastifyPluginA
       const candidates = await repo
         .select({ id: projects.id })
         .from(projects)
-        .where(or(eq(projects.clientId, actor.clientId), isNull(projects.clientId)))
+        .where(and(isNull(projects.deletedAt), or(eq(projects.clientId, actor.clientId), isNull(projects.clientId))))
         .orderBy(desc(projects.updatedAt));
       const projectIds = candidates.map((p) => p.id);
 

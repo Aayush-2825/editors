@@ -20,6 +20,7 @@ import {
   writeAuditLog,
   type Database,
   type ScopedRepository,
+  inLiveProject
 } from "@repo/db";
 import {
   approveScriptSchema,
@@ -92,7 +93,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
       const [script] = await repo
         .select()
         .from(scripts)
-        .where(and(eq(scripts.id, scriptId), eq(scripts.workspaceId, ctx.workspaceId)))
+        .where(and(eq(scripts.id, scriptId), eq(scripts.workspaceId, ctx.workspaceId), inLiveProject(scripts.projectId)))
         .limit(1);
       if (!script) {
         throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
@@ -123,6 +124,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           .where(
             and(
               eq(scripts.workspaceId, workspaceId),
+              inLiveProject(scripts.projectId),
               request.query.projectId === undefined ? undefined : eq(scripts.projectId, request.query.projectId),
             ),
           )
@@ -191,6 +193,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             and(
               eq(scripts.id, request.params.scriptId),
               eq(scripts.workspaceId, workspaceId),
+              inLiveProject(scripts.projectId),
             ),
           )
           .limit(1);
@@ -449,6 +452,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             and(
               eq(scripts.id, request.params.scriptId),
               eq(scripts.workspaceId, workspaceId),
+              inLiveProject(scripts.projectId),
             ),
           )
           .limit(1);
@@ -511,6 +515,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             and(
               eq(scripts.id, request.params.scriptId),
               eq(scripts.workspaceId, workspaceId),
+              inLiveProject(scripts.projectId),
             ),
           )
           .limit(1);

@@ -458,6 +458,14 @@ describe("the frozen writes", () => {
       await write(`${name}: finish again`, "editor", "POST", `/uploads/${upload.id}/complete`, {});
       await write(`${name}: read`, "editor", "GET", `/uploads/${upload.id}`);
     }
+    // P3-A2: the edited video upload makes its task (FH §15, a named change). It is taken off the
+    // table again, so the writes below meet the board they were recorded on.
+    const made = await ownerPool().query<{ id: string }>("SELECT id FROM tasks WHERE upload_session_id IS NOT NULL");
+    if (!commit) expect(made.rowCount).toBe(1);
+    for (const task of made.rows) {
+      await ownerPool().query("UPDATE deliverables SET task_id = NULL WHERE task_id = $1", [task.id]);
+      await ownerPool().query("DELETE FROM tasks WHERE id = $1", [task.id]);
+    }
     const dropped = await start("cancelled", kinds[0]![1]);
     await write("cancelled: cancel", "editor", "POST", `/uploads/${dropped.id}/abort`);
     await write("cancelled: read", "editor", "GET", `/uploads/${dropped.id}`);

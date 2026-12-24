@@ -4,6 +4,7 @@ import {
   and,
   auditLogs,
   deliverables,
+  projects,
   eq,
   generateId,
   guestSessions,
@@ -292,6 +293,14 @@ export async function create(repo: ScopedRepository, input: CreateShareLinkInput
     if (deliverableId) {
       const [video] = await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.id, deliverableId)).for("key share");
       if (!video) throw scopeGone();
+      // A project delete holds its videos, so this read is current.
+      const [shared] = await tx
+        .select({ deletedAt: projects.deletedAt })
+        .from(deliverables)
+        .innerJoin(projects, eq(projects.id, deliverables.projectId))
+        .where(eq(deliverables.id, deliverableId))
+        .limit(1);
+      if (!shared || shared.deletedAt !== null) throw scopeGone();
     }
     await assertSomethingToShow(tx, input.values);
     return insertLink(tx, input);

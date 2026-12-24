@@ -48,12 +48,12 @@ describe("storageUsage", () => {
     const weigh = (preview: boolean) =>
       KEYS.reduce((sum, key, n) => (isDerivedPreviewKey(key) === preview ? sum + 2 ** n : sum), 0);
     expect(weigh(true)).toBeGreaterThan(0);
-    expect(await scope("a").storageUsage()).toEqual({ billedBytes: weigh(false), previewBytes: weigh(true) });
+    expect(await scope("a").storageUsage()).toEqual({ billedBytes: weigh(false), deletedBytes: 0, previewBytes: weigh(true) });
   });
 
   it("is zero for a workspace with nothing, and past 32 bits for one with terabytes", async () => {
-    expect(await scope("empty").storageUsage()).toEqual({ billedBytes: 0, previewBytes: 0 });
-    expect(await scope("b").storageUsage()).toEqual({ billedBytes: 3_000_000_000_000, previewBytes: 0 });
+    expect(await scope("empty").storageUsage()).toEqual({ billedBytes: 0, deletedBytes: 0, previewBytes: 0 });
+    expect(await scope("b").storageUsage()).toEqual({ billedBytes: 3_000_000_000_000, deletedBytes: 0, previewBytes: 0 });
   });
 
   it("counts the previews of project files as previews, and their originals as stored", async () => {
@@ -62,7 +62,7 @@ describe("storageUsage", () => {
     await db.insert(projects).values({ id: "p-empty", workspaceId: "empty", name: "P" });
     await db.insert(projectFiles).values({ id: "00000000-0000-4000-8000-0000000000f1", workspaceId: "empty", projectId: "p-empty", name: "clip.mov", kind: "raw", mimeType: "video/quicktime", sizeBytes: 5, objectKey: "workspaces/empty/uploads/f/original", uploadedBy: "u" });
     await db.insert(projectFileMedia).values({ projectFileId: "00000000-0000-4000-8000-0000000000f1", workspaceId: "empty", status: "ready", sizeBytes: 3 });
-    expect(await scope("empty").storageUsage()).toEqual({ billedBytes: before.billedBytes + 5, previewBytes: before.previewBytes + 3 });
+    expect(await scope("empty").storageUsage()).toEqual({ billedBytes: before.billedBytes + 5, deletedBytes: 0, previewBytes: before.previewBytes + 3 });
     await db.delete(projects).where(eq(projects.id, "p-empty"));
     expect(await scope("empty").storageUsage()).toEqual(before);
   });
@@ -77,7 +77,7 @@ describe("storageUsage", () => {
   it("sees what its own transaction wrote", async () => {
     await scope("empty").transaction(async (tx) => {
       await tx.insert(workspaceResources).values({ id: "r", title: "LUT", fileName: "l", url: "https://x.test/l", sizeBytes: 9 });
-      expect(await tx.storageUsage()).toEqual({ billedBytes: 9, previewBytes: 0 });
+      expect(await tx.storageUsage()).toEqual({ billedBytes: 9, deletedBytes: 0, previewBytes: 0 });
     });
   });
 });

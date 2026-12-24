@@ -10,7 +10,7 @@ import {
   notificationPreferences,
   notifications,
   type Database,
-  createRepository,
+  createRepository, inLiveProject
 } from "@repo/db";
 import { findEmailDeliveryById, findNotificationPreferencesByToken } from "@repo/db/lookups";
 import { updateNotificationPreferencesSchema } from "@repo/shared";
@@ -92,6 +92,7 @@ export function createNotificationRoutes(
           and(
             eq(notifications.workspaceId, workspaceId),
             eq(notifications.userId, userId),
+            inLiveProject(notifications.projectId),
           ),
         )
         .orderBy(desc(notifications.createdAt))

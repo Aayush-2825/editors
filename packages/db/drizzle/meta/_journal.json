@@ -183,6 +183,13 @@
       "when": 1798010827043,
       "tag": "0025_p3a1_invoice_states",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798040580419,
+      "tag": "0026_p3a2_operations",
+      "breakpoints": true
     }
   ]
 }

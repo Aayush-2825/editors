@@ -1,8 +1,7 @@
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, authorize, domainActorFor, loadViewData, toPerm, toStaffView, visibleTaskCondition } from "@repo/authz";
+import { actorUserId, authorize, domainActorFor, loadViewData, toPerm, toStaffView, visibleDeliverableCondition, visibleTaskCondition, type PolicyContext } from "@repo/authz";
 import {
   and,
-  asc,
   auditLogs,
   comments,
   desc,
@@ -21,12 +20,19 @@ import {
   count,
   deliverables,
   editorLedgerEntries,
+  inArray,
+  taskPlace,
+  versions,
 } from "@repo/db";
+import { getQuantizedPresignTtl, type StorageClient } from "@repo/storage";
 import {
   commentPageQuerySchema,
   createTaskCommentSchema,
   createTaskSchema,
   kanbanBoardQuerySchema,
+  kanbanColumnQuerySchema,
+  reorderTaskSchema,
+  transitionTaskSchema,
   RESTRICTED_EDITOR_CATEGORIES,
   moveTaskSchema,
   taskListQuerySchema,
@@ -38,9 +44,11 @@ import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { createComment } from "../commands/comments.js";
 import { tasks as taskCommands } from "../commands/index.js";
+import { derivedKeyOrNull } from "../lib/derived-keys.js";
+import { toTaskWire } from "../lib/media-wire.js";
 import { announceAssignee } from "../commands/tasks.js";
 import { ApiHttpError, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
-import { orderKeyAtEnd, orderKeyAtIndex } from "../lib/order-keys.js";
+import { orderKeyAtEnd } from "../lib/order-keys.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
@@ -49,7 +57,15 @@ export interface TaskRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
+  /** Signs the posters on board cards; without it they are left out. */
+  storage?: StorageClient;
 }
+
+const auditOf = (authz: RequestAuthz, request: FastifyRequest) => ({
+  actorUserId: actorUserId(authz.actor)!,
+  ipAddress: getClientIp(request),
+  userAgent: getUserAgent(request),
+});
 
 export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
   const repository = createRepository(deps.db);
@@ -115,7 +131,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
     const authz = await requireRequestAuthz(deps, request);
     const policy = await authz.authorize({ kind: "workspace", id: authz.repo.workspaceId }, "view_studio");
     if (projectId) await authz.authorize({ kind: "project", id: projectId }, "view");
-    return { authz, repo: authz.repo, workspaceId: authz.repo.workspaceId, visible: visibleTaskCondition(policy) };
+    return { authz, repo: authz.repo, policy, workspaceId: authz.repo.workspaceId, visible: visibleTaskCondition(policy) };
   }
 
   /**
@@ -130,6 +146,107 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
       ...row,
       _perm: toPerm(authz.allowedActions(policy, { kind: "task", id: row.id }), row.rowVersion),
     }));
+  }
+
+  /**
+   * A page of one lane, by place and then id. The board and the lane route share
+   * it, so a cursor the board hands out reads on from there.
+   */
+  async function laneOf(
+    repo: RequestAuthz["repo"],
+    conditions: (ReturnType<typeof and> | undefined)[],
+    filters: { projectId?: string; assigneeId?: string; priority?: string; search?: string },
+    page: { statusId: string; limit: number; cursor?: string },
+  ) {
+    const { projectId, assigneeId, priority, search } = filters;
+    const keys = keyset({
+      list: "tasks-lane",
+      filters: { statusId: page.statusId, projectId, assigneeId, priority, search },
+      sortBy: taskPlace,
+      id: tasks.id,
+      direction: "asc",
+      limit: page.limit,
+      cursor: page.cursor,
+    });
+    const inLane = and(...conditions, eq(tasks.statusId, page.statusId));
+    const [countRow] = await repo.select({ count: count() }).from(tasks).where(inLane);
+    const rows = await repo
+      .select({
+        id: tasks.id,
+        workspaceId: tasks.workspaceId,
+        projectId: tasks.projectId,
+        projectName: projects.name,
+        statusId: tasks.statusId,
+        statusLabel: workflowStatuses.label,
+        statusColor: workflowStatuses.color,
+        systemCategory: workflowStatuses.systemCategory,
+        assigneeId: tasks.assigneeId,
+        assigneeName: users.name,
+        title: tasks.title,
+        description: tasks.description,
+        priority: tasks.priority,
+        dueAt: tasks.dueAt,
+        position: tasks.position,
+        rowVersion: tasks.rowVersion,
+        createdAt: tasks.createdAt,
+        updatedAt: tasks.updatedAt,
+        cursorKey: keys.key,
+      })
+      .from(tasks)
+      .innerJoin(projects, eq(tasks.projectId, projects.id))
+      .innerJoin(workflowStatuses, eq(tasks.statusId, workflowStatuses.id))
+      .leftJoin(users, eq(tasks.assigneeId, users.id))
+      .where(and(inLane, keys.after))
+      .orderBy(...keys.orderBy)
+      .limit(keys.fetch);
+    const { items, nextCursor } = keys.page(rows, (row) => row.id);
+    return { tasks: items, hasMore: nextCursor !== null, nextCursor, totalCount: countRow?.count ?? 0 };
+  }
+
+  /** Each card with `_perm` and what the caller sees of its videos, in as many queries for one card as for fifty. */
+  async function boardCards<T extends { id: string; rowVersion: number }>(authz: RequestAuthz, policy: PolicyContext, rows: T[]) {
+    const videos = rows.length
+      ? await authz.repo
+          .select({ id: deliverables.id, taskId: deliverables.taskId })
+          .from(deliverables)
+          .where(and(inArray(deliverables.taskId, rows.map((row) => row.id)), visibleDeliverableCondition(policy)))
+      : [];
+    const cut = videos.length
+      ? await authz.repo
+          .select({
+            deliverableId: versions.deliverableId,
+            versionNumber: versions.versionNumber,
+            posterKey: versions.posterKey,
+            reviewStatus: versions.reviewStatus,
+            isClientVisible: versions.isClientVisible,
+          })
+          .from(versions)
+          .where(and(inArray(versions.deliverableId, videos.map((video) => video.id)), isNull(versions.deletedAt)))
+          .orderBy(desc(versions.createdAt), desc(versions.id))
+      : [];
+    const taskOf = new Map(videos.map((video) => [video.id, video.taskId!]));
+    const newest = new Map<string, (typeof cut)[number]>();
+    for (const version of cut) {
+      const taskId = taskOf.get(version.deliverableId)!;
+      if (!newest.has(taskId)) newest.set(taskId, version);
+    }
+    const summary = async (taskId: string) => {
+      const version = newest.get(taskId);
+      const key = derivedKeyOrNull(version?.posterKey, authz.repo.workspaceId);
+      return {
+        count: videos.filter((video) => video.taskId === taskId).length,
+        latest: version
+          ? {
+              versionNumber: version.versionNumber,
+              posterUrl: key && deps.storage ? await deps.storage.presignGetObject(key, getQuantizedPresignTtl()) : null,
+              reviewStatus: version.reviewStatus,
+              isClientVisible: version.isClientVisible,
+            }
+          : null,
+      };
+    };
+    const cards = await withPerm(authz, rows);
+    return Promise.all(cards.map(async (card) => ({ ...card, deliverables: await summary(card.id) })));
   }
 
   return async (app) => {
@@ -195,7 +312,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
       },
       async (request) => {
         const q = request.query;
-        const { authz, repo, workspaceId, visible } = await taskList(request, q.projectId);
+        const { authz, repo, policy, workspaceId, visible } = await taskList(request, q.projectId);
         const statuses = await ensureWorkspaceWorkflowStatuses(repo);
 
         const baseFilters = buildTaskFilters(workspaceId, {
@@ -206,88 +323,41 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         });
         if (visible) baseFilters.push(visible);
 
-        const columns: Record<
-          string,
-          {
-            tasks: Array<{
-              id: string;
-              workspaceId: string;
-              projectId: string;
-              projectName: string;
-              statusId: string;
-              statusLabel: string;
-              statusColor: string;
-              systemCategory: string;
-              assigneeId: string | null;
-              assigneeName: string | null;
-              title: string;
-              description: string | null;
-              priority: string;
-              dueAt: Date | null;
-              position: string;
-              rowVersion: number;
-              createdAt: Date;
-              updatedAt: Date;
-            }>;
-            hasMore: boolean;
-            totalCount: number;
-          }
-        > = {};
-
-        await Promise.all(
+        const columns = await Promise.all(
           statuses.map(async (status) => {
-            const colWhere = and(...baseFilters, eq(tasks.statusId, status.id));
-
-            const [countRow] = await repo
-              .select({ count: count() })
-              .from(tasks)
-              .where(colWhere);
-
-            const colRows = await repo
-              .select({
-                id: tasks.id,
-                workspaceId: tasks.workspaceId,
-                projectId: tasks.projectId,
-                projectName: projects.name,
-                statusId: tasks.statusId,
-                statusLabel: workflowStatuses.label,
-                statusColor: workflowStatuses.color,
-                systemCategory: workflowStatuses.systemCategory,
-                assigneeId: tasks.assigneeId,
-                assigneeName: users.name,
-                title: tasks.title,
-                description: tasks.description,
-                priority: tasks.priority,
-                dueAt: tasks.dueAt,
-                position: tasks.position,
-                rowVersion: tasks.rowVersion,
-                createdAt: tasks.createdAt,
-                updatedAt: tasks.updatedAt,
-              })
-              .from(tasks)
-              .innerJoin(projects, eq(tasks.projectId, projects.id))
-              .innerJoin(workflowStatuses, eq(tasks.statusId, workflowStatuses.id))
-              .leftJoin(users, eq(tasks.assigneeId, users.id))
-              .where(colWhere)
-              .orderBy(asc(tasks.position), desc(tasks.updatedAt))
-              .limit(q.limitPerColumn + 1);
-
-            const hasMore = colRows.length > q.limitPerColumn;
-            columns[status.id] = {
-              tasks: hasMore ? colRows.slice(0, q.limitPerColumn) : colRows,
-              hasMore,
-              totalCount: countRow?.count ?? 0,
-            };
+            const lane = await laneOf(repo, baseFilters, q, { statusId: status.id, limit: q.limitPerColumn });
+            return [status.id, lane] as const;
           }),
         );
-
-        const cards = await withPerm(authz, Object.values(columns).flatMap((column) => column.tasks));
+        const cards = await boardCards(authz, policy, columns.flatMap(([, lane]) => lane.tasks));
         const byId = new Map(cards.map((card) => [card.id, card]));
-        for (const column of Object.values(columns)) {
-          column.tasks = column.tasks.map((task) => byId.get(task.id)!);
-        }
+        return {
+          statuses,
+          columns: Object.fromEntries(
+            columns.map(([id, lane]) => [id, { ...lane, tasks: lane.tasks.map((task) => byId.get(task.id)!) }]),
+          ),
+        };
+      },
+    );
 
-        return { statuses, columns };
+    // The next cards of one lane, with the board's filters.
+    app.get(
+      "/api/v1/workspace/tasks/kanban/columns/:statusId",
+      {
+        schema: {
+          params: z.object({ statusId: z.string().min(1) }),
+          querystring: kanbanColumnQuerySchema,
+        },
+      },
+      async (request) => {
+        const q = request.query;
+        const { authz, repo, policy, workspaceId, visible } = await taskList(request, q.projectId);
+        const { statusId } = request.params;
+        const [status] = await repo.select({ id: workflowStatuses.id }).from(workflowStatuses).where(eq(workflowStatuses.id, statusId)).limit(1);
+        if (!status) throw new ApiHttpError(404, "STATUS_NOT_FOUND", "Workflow status not found in this workspace.");
+        const conditions = [...buildTaskFilters(workspaceId, { ...q, statusId: undefined }), visible];
+        const lane = await laneOf(repo, conditions, q, { statusId, limit: q.limit, cursor: q.cursor });
+        return { ...lane, tasks: await boardCards(authz, policy, lane.tasks) };
       },
     );
 
@@ -372,7 +442,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           return row;
         });
 
-        return reply.status(201).send({ task: created });
+        return reply.status(201).send({ task: toTaskWire(created!) });
       },
     );
 
@@ -438,7 +508,6 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         const authz = await requireRequestAuthz(deps, request);
         const { repo } = authz;
         const workspaceId = repo.workspaceId;
-        const userId = actorUserId(authz.actor)!;
         const ref = { kind: "task", id: request.params.taskId } as const;
         const policy = await authz.authorize(ref, "update");
 
@@ -484,65 +553,81 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
             : {}),
         };
 
-        // A status change is a state command (§4.3, §6.6); never accrues (D6).
-        if (request.body.statusId && request.body.statusId !== existing.task.statusId) {
-          const result = await taskCommands.transition(repo, {
-            taskId: existing.task.id,
-            toStatusId: request.body.statusId,
-            expectedRowVersion: request.body.expectedRowVersion!,
-            position: request.body.position,
-            reason: request.body.reason,
-            edits,
-            actor: domainActorFor(authz.actor, { task: policy.tasks.get(ref.id) })!,
-            workspaceStatus: policy.workspace.status,
-            audit: {
-              actorUserId: userId,
-              ipAddress: getClientIp(request),
-              userAgent: getUserAgent(request),
-              action: "task.updated",
-            },
-          });
-          return { task: result.task };
-        }
-
-        const position =
-          request.body.position === undefined
-            ? existing.task.position
-            : await orderKeyAtIndex(repo, {
-                statusId: existing.task.statusId,
-                taskId: existing.task.id,
-                index: request.body.position,
-                current: existing.task.position,
-              });
-
-        const [updated] = await repo
-          .update(tasks)
-          .set({
-            ...edits,
-            position,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(tasks.id, existing.task.id),
-              eq(tasks.workspaceId, workspaceId),
-            ),
-          )
-          .returning();
-
-        await repo.insert(auditLogs).values({
-          id: generateId(),
-          workspaceId: workspaceId,
-          actorUserId: userId,
-          action: "task.updated",
-          targetType: "task",
-          targetId: existing.task.id,
-          ipAddress: getClientIp(request),
-          userAgent: getUserAgent(request),
-          metadata: { statusId: existing.task.statusId },
+        // Under the task's lock: a status change is a state command (§4.3, §6.6; never accrues, D6),
+        // and the assignee sent back is judged against who holds the task now.
+        const { task: updated } = await taskCommands.transition(repo, {
+          taskId: existing.task.id,
+          toStatusId: request.body.statusId,
+          expectedRowVersion: request.body.expectedRowVersion ?? 0,
+          position: request.body.position,
+          reason: request.body.reason,
+          edits,
+          guard: (task) => {
+            if (request.body.assigneeId !== undefined && request.body.assigneeId !== task.assigneeId) {
+              authz.assert(policy, ref, "assign");
+            }
+          },
+          actor: actorOn(authz, policy.tasks.get(ref.id)),
+          workspaceStatus: policy.workspace.status,
+          audit: { ...auditOf(authz, request), action: "task.updated" },
+          auditSameStatus: true,
         });
+        return { task: toTaskWire(updated!) };
+      },
+    );
 
-        return { task: updated };
+    const actorOn = (authz: RequestAuthz, facts: ReturnType<PolicyContext["tasks"]["get"]>) => (task: { assigneeId: string | null }) =>
+      domainActorFor(authz.actor, { task: facts && { ...facts, assigneeId: task.assigneeId } })!;
+
+    app.post(
+      "/api/v1/workspace/tasks/:taskId/transition",
+      {
+        schema: {
+          params: z.object({ taskId: z.string().min(1) }),
+          body: transitionTaskSchema,
+        },
+      },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const ref = { kind: "task", id: request.params.taskId } as const;
+        const policy = await authz.authorize(ref, "update");
+        const { toStatusId, expectedRowVersion, reason, beforeId = null, afterId = null } = request.body;
+        const named = request.body.beforeId !== undefined || request.body.afterId !== undefined;
+
+        const { task } = await taskCommands.transition(authz.repo, {
+          taskId: request.params.taskId,
+          toStatusId,
+          expectedRowVersion,
+          reason,
+          ...(named ? { between: { beforeId, afterId } } : { position: Number.MAX_SAFE_INTEGER }),
+          visible: visibleTaskCondition(policy),
+          actor: actorOn(authz, policy.tasks.get(ref.id)),
+          workspaceStatus: policy.workspace.status,
+          audit: auditOf(authz, request),
+        });
+        return { task: toTaskWire(task) };
+      },
+    );
+
+    app.post(
+      "/api/v1/workspace/tasks/:taskId/reorder",
+      {
+        schema: {
+          params: z.object({ taskId: z.string().min(1) }),
+          body: reorderTaskSchema,
+        },
+      },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const ref = { kind: "task", id: request.params.taskId } as const;
+        const policy = await authz.authorize(ref, "update");
+        const task = await taskCommands.reorder(authz.repo, {
+          taskId: request.params.taskId,
+          ...request.body,
+          visible: visibleTaskCondition(policy),
+          workspaceStatus: policy.workspace.status,
+        });
+        return { task: toTaskWire(task) };
       },
     );
 
@@ -557,7 +642,6 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
       async (request) => {
         const authz = await requireRequestAuthz(deps, request);
         const { repo } = authz;
-        const userId = actorUserId(authz.actor)!;
         const ref = { kind: "task", id: request.params.taskId } as const;
         const policy = await authz.authorize(ref, "update");
 
@@ -569,16 +653,12 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           expectedRowVersion: request.body.expectedRowVersion,
           position: request.body.position,
           reason: request.body.reason,
-          actor: domainActorFor(authz.actor, { task: policy.tasks.get(ref.id) })!,
+          actor: actorOn(authz, policy.tasks.get(ref.id)),
           workspaceStatus: policy.workspace.status,
-          audit: {
-            actorUserId: userId,
-            ipAddress: getClientIp(request),
-            userAgent: getUserAgent(request),
-          },
+          audit: auditOf(authz, request),
         });
 
-        return { task: updated };
+        return { task: toTaskWire(updated!) };
       },
     );
 

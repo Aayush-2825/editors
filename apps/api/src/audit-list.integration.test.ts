@@ -8,6 +8,8 @@ import { auditLogs, comments, createRepository, eq, payoutRequests, projects, sc
 import { SYSTEM_SOURCE, writeReviewAudit } from "@repo/commands";
 import type { StorageClient } from "@repo/storage";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { PolicyContext } from "@repo/authz";
+import { auditPage } from "./lib/audit-view.js";
 import { app, guestCodes, handle, ownerPool } from "../test/fixtures.js";
 import { Browser, makeLink } from "../test/guest-browser.js";
 import { queriesOf } from "../test/queries.js";
@@ -294,6 +296,28 @@ describe("what it was done to, and what changed", () => {
     expect(rows.find((row) => row.action === "member.removed")!.target).toMatchObject({ id: "m-gone2", name: "gone2" });
     expect(rows.find((row) => row.action === "project_file.renamed")).toMatchObject({ target: { projectId: "project-a" }, change: { from: "a.mov", to: "b.mov" } });
     expect(rows.find((row) => row.action === "project.deleted")!.target).toMatchObject({ id: "nowhere", name: "Old film" });
+  });
+});
+
+describe("a project that was deleted for good", () => {
+  /** What the row noted about a thing in a project that no longer exists. */
+  const noted = () =>
+    insert({ action: "project_file.renamed", targetType: "project_file", targetId: "gone-file", metadata: { projectId: "gone-project", name: "Secret cut.mov" } });
+  const targetFor = async (memberProjectIds: string[] | null) => {
+    const policy = { actor: { kind: "member" }, memberProjectIds, taskProjectIds: [] } as unknown as PolicyContext;
+    const repo = createRepository(handle.db).systemScope("a", "test");
+    return (await auditPage(repo, policy, { owner: false, limit: 10 })).entries[0]!.target;
+  };
+  const nowhere = { projectId: null, projectName: null, deliverableId: null, versionId: null };
+
+  it("keeps what was noted for who sees every project, and links nowhere", async () => {
+    await noted();
+    expect(await targetFor(null)).toMatchObject({ name: "Secret cut.mov", ...nowhere });
+  });
+
+  it("names nothing in it to who does not see every project", async () => {
+    await noted();
+    expect(await targetFor(["project-a"])).toMatchObject({ name: null, ...nowhere });
   });
 });
 

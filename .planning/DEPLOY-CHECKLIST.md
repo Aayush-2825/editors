@@ -6,6 +6,8 @@ Hosting a small demo for friends: [DEMO-RUNBOOK.md](DEMO-RUNBOOK.md) (cheap setu
 
 ## Production configuration (before deploy)
 
+Still open from P3-A1 (recorded again when P3-A2 started): migration 0025 needs 0 void invoices with the worker stopped; the grace-check query runs on staging and on production; the worker is deployed before the API. They are the three items below that name them.
+
 - [ ] **R2 CORS** (before A7a deploys): the bucket's CORS rule allows `PUT`, `POST`, `DELETE`, `GET` and `HEAD` from the app origins, allows the `Content-Type` header, and exposes `ETag`. Multipart create and abort are `POST` and `DELETE`; without them uploads fail at the preflight.
 - [ ] **`BILLING_WEBHOOK_SECRET`** is set. The API refuses to start in production without it, and the webhook answers `401` to any delivery that is unsigned, badly signed or outside the ±5 minute timestamp window (A9).
 - [ ] **`SHARE_LINK_TOKEN_KEYS`** is set, the same for the API and the worker: `<id>:<secret of 32 or more characters>[,…]`, the current key first. Both refuse to start in production without it. A key that links were made with stays in the list (P2-A).
@@ -15,8 +17,9 @@ Hosting a small demo for friends: [DEMO-RUNBOOK.md](DEMO-RUNBOOK.md) (cheap setu
 - [ ] **Trusted proxy hops**: `TRUST_PROXY` names the proxy hops in front of the API (Caddy and the web container; see the A9 notes below). Never `true`.
 - [ ] **Migration 0019** (A9.1, invitations pending unique index): run it with writes quiesced; the index build takes a SHARE lock.
 - [ ] **Migration 0025** (P3-A1, invoice states): `SELECT count(*) FROM workspace_invoices WHERE status = 'void';` is 0 just before it runs, with the worker stopped: its hourly job voids old storage orders, and a void invoice without `voided_at` fails the new check. If it is not 0, stop and report; nothing is deleted.
+- [ ] **Migration 0026** (P3-A2, soft delete): `SELECT (SELECT count(*) FROM deliverables WHERE deleted_at IS NOT NULL) d, (SELECT count(*) FROM versions WHERE deleted_at IS NOT NULL) v;` is 0 and 0 before it runs (nothing wrote the column until now). A row there fails the new check: stop and report.
 - [ ] **Worker before the API** (P3-A1): a worker of the version before does not know `workspace.status_changed` and marks it `dead`, so open scripts would wait for the realtime sweep (a minute). If the API went first, run `pnpm events:replay --consumer realtime-access --include-dead` afterwards.
-- [ ] **The first deploy with the grace check of #76** starts locking workspaces that were never locked. List them first (the read-only query is in the description of the P3-A1 pull request) and extend the grace of those that should stay writable.
+- [ ] **The first deploy with the grace check of #76** starts locking workspaces that were never locked. List them first (the read-only query is in the description of the P3-A1 pull request), **on staging and on production**, and extend the grace of those that should stay writable.
 - [ ] **Cloudflare proxied DNS** (A9, only if records are proxied): Caddy's `servers { trusted_proxies static <Cloudflare ranges>; trusted_proxies_strict }` lists every range from cloudflare.com/ips (IPv4 and IPv6), and the API side matches the hops that append to `X-Forwarded-For` (see "A9 notes: the proxy chain" below). Without it every request appears to come from a Cloudflare edge address.
 
 - [ ] **Shared-IP rate limit** (P3-B1): open portal, guest and staff pages ask for the workspace status every 10 seconds, about 6 requests a minute for each visible tab. The API allows `RATE_LIMIT_MAX` requests (120 by default) per `RATE_LIMIT_WINDOW_MS` (a minute) for each IP address, so everyone behind one network shares them. Size `RATE_LIMIT_MAX` before a demo or an office with several people behind one address; the sign-in limits are separate and fixed in code. A realtime status event (server work) should replace the polling.

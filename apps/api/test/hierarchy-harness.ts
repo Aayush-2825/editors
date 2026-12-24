@@ -198,7 +198,7 @@ export async function addVideo(projectId: string, work: (typeof WORK)[number], a
     projectId,
     name: `Video ${id.slice(0, 8)}`,
     isArchived: archived,
-    deletedAt: work === "deletedVideo" ? new Date() : null,
+    deletedAt: work === "deletedVideo" ? new Date() : null, purgeAfter: work === "deletedVideo" ? new Date() : null,
   });
   if (work === "planned") return id;
   await handle.db.insert(versions).values({
@@ -210,7 +210,7 @@ export async function addVideo(projectId: string, work: (typeof WORK)[number], a
     uploadedBy: userIds.pm,
     processingStatus: work === "trashed" ? "trashed" : "ready",
     isClientVisible: work !== "internal",
-    deletedAt: work === "deletedVersion" ? new Date() : null,
+    deletedAt: work === "deletedVersion" ? new Date() : null, purgeAfter: work === "deletedVersion" ? new Date() : null,
   });
   return id;
 }

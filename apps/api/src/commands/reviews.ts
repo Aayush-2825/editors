@@ -27,7 +27,9 @@ import {
 import {
   and,
   clientProjectAccess,
+  coalesceNow,
   comments,
+  notifications,
   deliverables,
   eq,
   generateId,
@@ -359,6 +361,26 @@ export interface AroundRequest<Held, Extra extends object> {
 }
 
 /** `reviews.request` (§4.2): opens a request, moves the version, deliverable and task. */
+/**
+ * The version is on its way to the client: "Ready to send to the client" is done
+ * for everyone who was told. An item already put away keeps its times.
+ */
+async function putAwayReadyItems(tx: ScopedRepository, versionId: string): Promise<void> {
+  await tx
+    .update(notifications)
+    .set({ readAt: coalesceNow(notifications.readAt), archivedAt: coalesceNow(notifications.archivedAt) })
+    .where(
+      and(
+        eq(notifications.type, "send_to_client_ready"),
+        eq(notifications.targetType, "review_request"),
+        inArray(
+          notifications.targetId,
+          tx.select({ id: reviewRequests.id }).from(reviewRequests).where(eq(reviewRequests.versionId, versionId)),
+        ),
+      ),
+    );
+}
+
 export async function requestReview<Held = void, Extra extends object = object>(
   repo: ScopedRepository,
   input: RequestReviewInput,
@@ -490,6 +512,8 @@ export async function requestReview<Held = void, Extra extends object = object>(
           seatIds,
         },
       });
+
+      if (body.stage === "client") await putAwayReadyItems(tx, version.id);
 
       const extra = await around?.after(tx, { chain, requestId, held: held as Held });
       const response = {

@@ -127,6 +127,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
         planConfig,
         workspaceStatus: ws[0]?.status ?? "active",
         billedBytes: usage.billedBytes,
+        deletedBytes: usage.deletedBytes,
         previewBytes: usage.previewBytes,
         quotaState,
         snapshots,

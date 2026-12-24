@@ -26,7 +26,7 @@ import {
   versions,
   workspaceMembers,
   type Database,
-  type ScopedRepository,
+  type ScopedRepository, inLiveProject
 } from "@repo/db";
 import {
   INBOX_TAB_TYPES,
@@ -79,8 +79,14 @@ const waitingFor = (userId: string, scope: PolicyContext) =>
     not(eq(projects.status, "archived")),
   );
 
+/** A deleted project's notices are out of the list and its counts until it is restored. */
 const unarchived = (userId: string) =>
-  and(eq(notifications.userId, userId), isNull(notifications.archivedAt), isNull(notifications.groupedIntoId));
+  and(
+    eq(notifications.userId, userId),
+    isNull(notifications.archivedAt),
+    isNull(notifications.groupedIntoId),
+    inLiveProject(notifications.projectId),
+  );
 
 /** The names of the people here, by user id. */
 async function namesOf(repo: ScopedRepository, userIds: readonly string[]): Promise<Map<string, string>> {

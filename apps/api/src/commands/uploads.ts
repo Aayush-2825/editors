@@ -57,6 +57,8 @@ import { ApiHttpError } from "../lib/errors.js";
 import { AuthzDeniedError, assertAllowed, type RequestAuthz } from "../middleware/authz.js";
 import { moveProcessing } from "./versions.js";
 import { payableEditorFor } from "./deliverables.js";
+import { orderKeyAtEnd } from "../lib/order-keys.js";
+import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
 import { DUPLICATE_NAME_RATIO, nameSimilarity } from "../lib/duplicate-match.js";
 import type { AuditSource } from "./support.js";
 
@@ -632,6 +634,10 @@ export async function completeUpload(
   }
   const actualBytes = stat.contentLength;
 
+  // A new video without a planned one gets a task in the first status (P3-A2).
+  const firstStatusId =
+    session.intent === "new_deliverable" && !session.taskId ? (await ensureWorkspaceWorkflowStatuses(repo))[0]!.id : null;
+
   // 3. Commit: project → raw folder, or deliverable → session → versions → task.
   let result: UploadResult | { replayOf: Session };
   try {
@@ -646,6 +652,15 @@ export async function completeUpload(
     let deliverable: typeof deliverables.$inferSelect | undefined;
     /** The folder it is meant for, if that is still there. */
     let folder: { id: string } | undefined;
+    // Every intent: the project is held before anything below it (MASTER §5), so a delete of it
+    // is over before this reads it, or waits for this commit.
+    const [project] = await tx
+      .select({ deletedAt: projects.deletedAt })
+      .from(projects)
+      .where(eq(projects.id, session.projectId))
+      .limit(1)
+      .for("share");
+    if (!project || project.deletedAt !== null) throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
     if (session.intent === "new_version") {
       [deliverable] = await tx
         .select()
@@ -658,23 +673,14 @@ export async function completeUpload(
       }
       const denial = stateDenial(deliverable);
       if (denial) throw denial;
-    } else {
-      const [project] = await tx
-        .select({ id: projects.id })
-        .from(projects)
-        .where(eq(projects.id, session.projectId))
+    } else if (session.rawFolderId) {
+      // No folder is deleted while the project is held, so this answer lasts until the commit.
+      [folder] = await tx
+        .select({ id: rawFolders.id })
+        .from(rawFolders)
+        .where(and(eq(rawFolders.id, session.rawFolderId), eq(rawFolders.projectId, session.projectId), isNull(rawFolders.deletedAt)))
         .limit(1)
-        .for("share");
-      if (!project) throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
-      if (session.rawFolderId) {
-        // No folder is deleted while the project is held, so this answer lasts until the commit.
-        [folder] = await tx
-          .select({ id: rawFolders.id })
-          .from(rawFolders)
-          .where(and(eq(rawFolders.id, session.rawFolderId), eq(rawFolders.projectId, session.projectId), isNull(rawFolders.deletedAt)))
-          .limit(1)
-          .for("key share");
-      }
+        .for("key share");
     }
 
     const [locked] = await tx.select().from(uploadSessions).where(eq(uploadSessions.id, id)).limit(1).for("update");
@@ -745,6 +751,7 @@ export async function completeUpload(
           if (!task) throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
           assigneeId = task.assigneeId;
         }
+        if (!taskId) taskId = await taskForNewVideo(tx, session, firstStatusId!, audit);
         await tx.insert(deliverables).values({
           id: deliverableId,
           workspaceId: repo.workspaceId,
@@ -804,7 +811,8 @@ export async function completeUpload(
       }
 
       // F2: an upload starts the task (backlog) or resumes it (changes requested).
-      if (taskId) {
+      // One it has just made stays in the first status.
+      if (taskId && (deliverable || session.taskId)) {
         const command = task?.category === "backlog" ? "start" : task?.category === "changes_requested" ? "resume" : null;
         if (command) await moveTaskAsSystem(tx, taskId, command, undefined, { actorUserId: null, cause: "upload_completed" });
       }
@@ -860,6 +868,38 @@ export async function completeUpload(
     return { status: "completed", actualBytes: bytes, result: rest };
   }
   return { status: "completed", actualBytes, result };
+}
+
+/**
+ * The task of a video that nobody planned: its name, nobody assigned. The unique
+ * `upload_session_id` lets one upload make one, however often it is completed.
+ * Inserted before the deliverable that points at it; a new row cannot be waited
+ * for, so this does not go against the lock order (MASTER §5, rule 5).
+ */
+async function taskForNewVideo(tx: ScopedRepository, session: Session, statusId: string, audit: AuditSource): Promise<string> {
+  const taskId = generateId();
+  await tx.insert(tasks).values({
+    id: taskId,
+    workspaceId: tx.workspaceId,
+    projectId: session.projectId,
+    statusId,
+    createdById: session.userId,
+    title: session.newDeliverableName ?? session.fileName,
+    position: await orderKeyAtEnd(tx, statusId),
+    uploadSessionId: session.id,
+  });
+  await tx.insert(auditLogs).values({
+    id: generateId(),
+    workspaceId: tx.workspaceId,
+    actorUserId: audit.actorUserId,
+    ipAddress: audit.ipAddress ?? null,
+    userAgent: audit.userAgent ?? null,
+    action: "task.created",
+    targetType: "task",
+    targetId: taskId,
+    metadata: { projectId: session.projectId, uploadSessionId: session.id },
+  });
+  return taskId;
 }
 
 // ------------------------------------------------------------------- abort

@@ -56,6 +56,20 @@ export interface PolicyContext {
   /** Live folders and files of Tree B asked about. */
   readonly rawFolders: ReadonlyMap<string, RawFolderFacts>;
   readonly projectFiles: ReadonlyMap<string, ProjectFileFacts>;
+  /** Soft-deleted items asked about, by `<kind>:<id>`: what `restore` is decided on. */
+  readonly deleted: ReadonlyMap<string, DeletedFacts>;
+}
+
+export const DELETED_KINDS = ["deliverable", "version", "project_file", "raw_folder", "project_container", "project"] as const;
+export type DeletedKind = (typeof DELETED_KINDS)[number];
+
+export interface DeletedFacts {
+  readonly kind: DeletedKind;
+  /** Null for a container, which belongs to no project. */
+  readonly projectId: string | null;
+  /** The task of the video, or of the version's video. */
+  readonly taskId: string | null;
+  readonly deletedById: string | null;
 }
 
 export interface WorkspaceFacts {

@@ -14,6 +14,7 @@ export {
   type ClassSubject,
 } from "./actor-classes.js";
 export * from "./load/index.js";
+export { DELETED_KINDS, type DeletedFacts, type DeletedKind } from "./policy-context.js";
 export { authorize } from "./authorize.js";
 export { allowedActions, toPerm, type AllowedActions } from "./allowed-actions.js";
 export { linkPermits } from "./rules/actions.js";

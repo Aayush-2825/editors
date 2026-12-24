@@ -89,7 +89,7 @@ async function deliverTask(tx: ScopedRepository, taskId: string, input: Paramete
     taskId,
     toStatusId,
     expectedRowVersion: task.rowVersion,
-    actor: input.actor,
+    actor: () => input.actor,
     workspaceStatus: input.workspaceStatus,
     audit: { ...input.audit, metadata: { cause: "deliverable_delivered", deliverableId: input.deliverableId } },
   });

@@ -16,6 +16,16 @@ export async function lockMemberRows(tx: ScopedRepository, memberIds: readonly s
 }
 
 /**
+ * What a member may see changed without a grant row moving (the triggers of 0014
+ * see those only). The rows are the locked ones, so each epoch is current.
+ */
+export async function bumpPermissionEpochs(tx: ScopedRepository, locked: readonly MemberRow[]): Promise<void> {
+  for (const row of locked) {
+    await tx.update(workspaceMembers).set({ permissionEpoch: row.permissionEpoch + 1 }).where(eq(workspaceMembers.id, row.id));
+  }
+}
+
+/**
  * The target and every owner of the workspace, locked together in ascending id, so
  * the owner count read afterwards cannot change under a concurrent demotion or removal.
  */

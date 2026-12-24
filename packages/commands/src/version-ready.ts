@@ -61,7 +61,7 @@ export async function markVersionReadyIn(
   if (deliverable.taskId) await lockTask(tx, deliverable.taskId);
 
   const version = all.find((row) => row.id === input.versionId);
-  if (!version) throw new ReviewNotFoundError("version");
+  if (!version) return "skipped"; // deleted while transcoding: it never becomes current
   if (!versionProcessingMachine.allowedCommands(version.processingStatus, SYSTEM_ACTOR).includes("mark_ready")) {
     return "skipped"; // a retried job, or the version was trashed while transcoding
   }

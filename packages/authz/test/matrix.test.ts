@@ -24,6 +24,8 @@ import {
   COMMENT_RULES,
   CONTAINER_CASES,
   CONTAINER_RULES,
+  DELETED_CASES,
+  expectedRestore,
   DELIVERABLE_RULES,
   PROFILES,
   TASK_CATEGORIES,
@@ -101,6 +103,20 @@ const rawWorld =
     w.memberProjectIds = item.project === "assigned" ? ["p-1"] : [];
     w.tasks.forEach((task, n) => (task.assigneeId = item.project === "task" && n === 0 ? actor.userId : SOMEONE));
   };
+/** The deleted item `x` as one of the cases of the spec describes it. */
+const deletedWorld =
+  (item: (typeof DELETED_CASES)[number], workspace: VersionState["workspace"]) =>
+  (actor: Actor) =>
+  (w: World): void => {
+    w.workspace.status = workspace;
+    const by = item.own && actor.kind === "member" ? actor.userId : SOMEONE;
+    const projectId = item.kind === "project_container" ? null : "p-1";
+    w.deleted = [{ id: "x", kind: item.kind, projectId, taskId: item.onTask ? "t-1" : null, deletedById: by }];
+    if (actor.kind !== "member" || w.memberProjectIds === null) return;
+    w.memberProjectIds = item.project === "assigned" ? ["p-1"] : [];
+    w.tasks.forEach((task, n) => (task.assigneeId = item.project === "task" && n === 0 ? actor.userId : SOMEONE));
+  };
+const DELETED = { kind: "deleted_item", id: "x" } as const;
 /** A comment `c-x` on the task `t-1`, reached as the case says. */
 const taskCommentWorld =
   (s: { deleted?: boolean; access?: "project" | "task" | "none"; workspace?: VersionState["workspace"] }) =>
@@ -546,6 +562,21 @@ describe("generated permission matrix", () => {
             );
           }
     report(mismatches, checked, 1800);
+  });
+
+  it("restore: every profile, however they have what was deleted", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const item of DELETED_CASES)
+        for (const workspace of WORKSPACES) {
+          const actor = actorFor(profile);
+          checked++;
+          check(mismatches, actor, deletedWorld(item, workspace)(actor), DELETED, "restore", expectedRestore(profile, item, workspace), () =>
+            `${item.label} ${workspace}`,
+          );
+        }
+    report(mismatches, checked, 150);
   });
 
   it("the raw action of a project is asked for, never listed: `_perm` of a project is a frozen answer (#67)", () => {
@@ -1171,6 +1202,13 @@ it("permission-matrix.md matches the rules", async () => {
             edit: rawWorld(item, workspace),
           })),
         ),
+      ),
+    ),
+    ...(["active", "read_only"] as const).map((workspace) =>
+      stateTable(
+        `Restore${workspace === "read_only" ? ": read-only workspace" : ""} (MASTER P3-A2)`,
+        "Owners, PMs, and whoever deleted it while they still see where it was.",
+        DELETED_CASES.map((item) => ({ label: item.label, ref: DELETED, action: "restore" as const, edit: deletedWorld(item, workspace) })),
       ),
     ),
     ...(["update_member", "remove_member"] as const).map((action) =>

@@ -4,9 +4,9 @@
  * and then waits for the work, so a command that may insert one takes the project
  * first too (MASTER §5). FOR KEY SHARE waits for a delete and for nothing else.
  */
-import { deliverables, inArray, projects, reviewRequests, type ScopedRepository } from "@repo/db";
+import { and, deliverables, inArray, isNull, projects, reviewRequests, type ScopedRepository } from "@repo/db";
 
-/** Locks the projects of this work, in ascending id; returns the ids that still exist. */
+/** Locks the projects of this work, in ascending id; returns the ids that still exist, deleted ones left out. */
 export async function lockProjectsOf(
   tx: ScopedRepository,
   of: { readonly deliverableIds: readonly string[] } | { readonly requestId: string } | { readonly projectId: string },
@@ -17,6 +17,6 @@ export async function lockProjectsOf(
       : "requestId" in of
         ? tx.select({ id: reviewRequests.projectId }).from(reviewRequests).where(inArray(reviewRequests.id, [of.requestId]))
         : tx.select({ id: deliverables.projectId }).from(deliverables).where(inArray(deliverables.id, [...of.deliverableIds]));
-  const rows = await tx.select({ id: projects.id }).from(projects).where(inArray(projects.id, wanted)).orderBy(projects.id).for("key share");
+  const rows = await tx.select({ id: projects.id }).from(projects).where(and(inArray(projects.id, wanted), isNull(projects.deletedAt))).orderBy(projects.id).for("key share");
   return rows.map((row) => row.id);
 }

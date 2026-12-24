@@ -11,6 +11,7 @@ import {
   keyset,
   projectMemberAssignments,
   projects,
+  reviewRequests,
   tasks,
   workflowStatuses,
   workspaceMembers,
@@ -20,6 +21,7 @@ import {
   deliverables,
   not,
   or,
+  isNull,
 } from "@repo/db";
 import { actorUserId, authorize, loadPolicyContext, toPerm, visibleProjectIds, visibleTaskCondition } from "@repo/authz";
 import { createProjectSchema, pageQuerySchema, updateProjectSchema } from "@repo/shared";
@@ -30,13 +32,17 @@ import type { DomainConfig } from "../lib/domain.js";
 import { toProjectWire } from "../lib/media-wire.js";
 import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
 import { assertPlaceFor, lockRoots } from "../commands/containers.js";
-import { lockMemberRows } from "../commands/member-locks.js";
+import { bumpPermissionEpochs, lockMemberRows } from "../commands/member-locks.js";
 import { lockLinksOf } from "../commands/share-links.js";
 import { reviewSeats } from "../commands/reviews.js";
-import { ApiHttpError, isForeignKeyViolation, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
+import { deletion } from "../commands/support.js";
+import { ApiHttpError, isLedgerForeignKeyViolation, ledgerEntriesExist } from "../lib/errors.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
 import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
+
+const reviewHistory = () =>
+  new ApiHttpError(409, "PROJECT_HAS_REVIEW_HISTORY", "This project has review history, so it cannot be deleted. Archive it instead.");
 
 export interface ProjectRoutesDeps {
   db: Database;
@@ -82,6 +88,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
         .where(
           and(
             eq(projects.workspaceId, workspaceId),
+            isNull(projects.deletedAt),
             visible === null ? undefined : inArray(projects.id, visible),
             keys.after,
           ),
@@ -423,7 +430,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
             .where(and(eq(projects.id, existing.id), eq(projects.workspaceId, workspaceId)))
             .limit(1)
             .for("update");
-          if (!locked) {
+          if (!locked || locked.deletedAt !== null) {
             throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
           }
           // Another request changed the client since the read above: the rows held are not that client's.
@@ -528,12 +535,14 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
               tx.select({ id: clientProjectAccess.memberId }).from(clientProjectAccess).where(eq(clientProjectAccess.projectId, request.params.projectId)),
               tx.select({ id: projectMemberAssignments.memberId }).from(projectMemberAssignments).where(eq(projectMemberAssignments.projectId, request.params.projectId)),
             ]);
-            await lockMemberRows(tx, holders.flat().map((row) => row.id));
-            await tx
-              .select({ id: projects.id })
+            const members = await lockMemberRows(tx, holders.flat().map((row) => row.id));
+            const [found] = await tx
+              .select({ deletedAt: projects.deletedAt })
               .from(projects)
               .where(eq(projects.id, request.params.projectId))
               .for("update");
+            if (!found || found.deletedAt !== null) return undefined;
+            await bumpPermissionEpochs(tx, members);
             await lockLinksOf(tx, { projectId: request.params.projectId });
             const work = await tx
               .select({ status: deliverables.status, deliveredAt: deliverables.deliveredAt })
@@ -581,15 +590,20 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
               .limit(1);
             if (entry) throw ledgerEntriesExist("project");
 
+            // Review records are permanent, and a mark trips no foreign key.
+            const [request_] = await tx
+              .select({ id: reviewRequests.id })
+              .from(reviewRequests)
+              .where(eq(reviewRequests.projectId, request.params.projectId))
+              .limit(1);
+            if (request_) throw reviewHistory();
+
+            // Marked, not removed: everything under it is gone with it, and comes back with it.
             const [row] = await tx
-              .delete(projects)
-              .where(
-                and(
-                  eq(projects.id, request.params.projectId),
-                  eq(projects.workspaceId, workspaceId),
-                ),
-              )
-              .returning({ id: projects.id, name: projects.name });
+              .update(projects)
+              .set(deletion({ actorUserId: actorUserId(authz.actor) }))
+              .where(and(eq(projects.id, request.params.projectId), eq(projects.workspaceId, workspaceId)))
+              .returning({ id: projects.id, name: projects.name, purgeAfter: projects.purgeAfter });
             if (row) {
               await tx.insert(auditLogs).values({
                 id: generateId(),
@@ -600,7 +614,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
                 targetId: row.id,
                 ipAddress: getClientIp(request),
                 userAgent: getUserAgent(request),
-                metadata: { name: row.name },
+                metadata: { name: row.name, purgeAfter: row.purgeAfter },
               });
             }
             return row;
@@ -608,14 +622,6 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
           .catch((error: unknown) => {
             // The ledger is append-only (Invariant 14), so its rows block the delete.
             if (isLedgerForeignKeyViolation(error)) throw ledgerEntriesExist("project");
-            // Review records have no cascade either.
-            if (isForeignKeyViolation(error)) {
-              throw new ApiHttpError(
-                409,
-                "PROJECT_HAS_REVIEW_HISTORY",
-                "This project has review history, so it cannot be deleted. Archive it instead.",
-              );
-            }
             throw error;
           });
 
@@ -648,6 +654,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
             and(
               eq(projects.id, request.params.projectId),
               eq(projects.workspaceId, workspaceId),
+              isNull(projects.deletedAt),
             ),
           )
           .limit(1);

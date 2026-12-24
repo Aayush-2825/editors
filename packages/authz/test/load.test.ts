@@ -242,11 +242,11 @@ describe("changes are picked up", () => {
     expect(ctx.comments.get("c-client")).toMatchObject({ deleted: true });
     await seed.update(comments).set({ deletedAt: null }).where(eq(comments.id, "c-client"));
 
-    await seed.update(versions).set({ deletedAt: new Date() }).where(eq(versions.id, "v-1"));
+    await seed.update(versions).set({ deletedAt: new Date(), purgeAfter: new Date() }).where(eq(versions.id, "v-1"));
     expect(await decide(actor, { kind: "comment", id: "c-client" }, { commentIds: ["c-client"] })).toMatchObject({
       reason: "not_found",
     });
-    await seed.update(versions).set({ deletedAt: null }).where(eq(versions.id, "v-1"));
+    await seed.update(versions).set({ deletedAt: null, purgeAfter: null }).where(eq(versions.id, "v-1"));
   });
 
   it("deletes only a deliverable with no review request or ledger row", async () => {

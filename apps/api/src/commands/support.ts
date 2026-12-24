@@ -1,6 +1,6 @@
 import { StaleRowError } from "@repo/db";
 import { StaleResourceError, type AnyMachine } from "@repo/domain";
-import { isWorkspaceWritable, type WorkspaceStatus } from "@repo/shared";
+import { isWorkspaceWritable, PURGE_AFTER_DAYS, type WorkspaceStatus } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 
 /** Who and where, for the audit row a command writes in its transaction. */
@@ -9,6 +9,21 @@ export interface AuditSource {
   readonly ipAddress?: string | null;
   readonly userAgent?: string | null;
 }
+
+/** What a soft delete writes: the row stays restorable for thirty days, then the worker removes it. */
+export function deletion(audit: AuditSource) {
+  const deletedAt = new Date();
+  return {
+    deletedAt,
+    deletedById: audit.actorUserId,
+    purgeAfter: new Date(deletedAt.getTime() + PURGE_AFTER_DAYS * 24 * 60 * 60 * 1000),
+  };
+}
+
+export const NOT_DELETED = { deletedAt: null, deletedById: null, purgeAfter: null } as const;
+
+/** An item comes back to a live place only (MASTER P3-A2). */
+export const restoreConflict = (message: string) => new ApiHttpError(409, "RESTORE_CONFLICT", message);
 
 /**
  * A state command may run when the workspace is writable, or when it is

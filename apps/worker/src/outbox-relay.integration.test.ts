@@ -220,7 +220,7 @@ describe("the encode claim", () => {
 
   it("skips a trashed version without touching it", async () => {
     const { versionId } = await requested();
-    await handle.db.update(versions).set({ deletedAt: new Date() }).where(eq(versions.id, versionId));
+    await handle.db.update(versions).set({ deletedAt: new Date(), purgeAfter: new Date() }).where(eq(versions.id, versionId));
     const result = await processorFor()({ id: "j", data: payloadFor(versionId) });
     expect(result).toMatchObject({ skipped: true });
     expect((await versionRow(versionId)).transcodeAttempts).toBe(0);

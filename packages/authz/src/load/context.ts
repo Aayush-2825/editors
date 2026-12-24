@@ -44,6 +44,7 @@ import type {
 } from "../policy-context.js";
 import { cachedGrants, loadActor, NO_GRANTS, type Grants } from "./actor.js";
 import { among, anyOf, unique } from "./conditions.js";
+import { loadDeleted } from "./deleted.js";
 import { placedProjectCondition } from "./scope.js";
 
 /** The resources a request or list page is about. */
@@ -66,6 +67,8 @@ export interface PolicyRefs {
   readonly rawFolderIds?: readonly string[];
   /** `project_files.id`. */
   readonly projectFileIds?: readonly string[];
+  /** Soft-deleted items, each `<kind>:<id>` (`DELETED_KINDS`). */
+  readonly deletedIds?: readonly string[];
 }
 
 /**
@@ -159,6 +162,7 @@ function emptyContext(actor: Actor, workspaceId: string): PolicyContext {
     containers: new Map(),
     rawFolders: new Map(),
     projectFiles: new Map(),
+    deleted: new Map(),
   };
 }
 
@@ -346,7 +350,8 @@ export async function loadPolicyContext(
             inArray(shareLinks.id, linkIds),
           ),
         )
-        .where(projectFilter)
+        // A deleted project is gone, with everything that is decided through it.
+        .where(and(projectFilter, isNull(projects.deletedAt)))
     : [];
 
   // 4. Requested versions with their asked-for comments, plus the client-visible
@@ -566,5 +571,6 @@ export async function loadPolicyContext(
     containers: new Map(containerRows.map((row) => [row.id, row])),
     rawFolders: rawFolderFacts,
     projectFiles: projectFileFacts,
+    deleted: await loadDeleted(repo, unique(refs.deletedIds)),
   };
 }

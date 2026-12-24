@@ -35,6 +35,7 @@ import { z } from "zod";
 import { CONSOLE_ACTOR } from "../lib/audit-view.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { workspaces as workspaceCommands } from "../commands/index.js";
+import { toWorkspaceWire } from "../lib/media-wire.js";
 import { INVITE_TTL_MS } from "../commands/invitations.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { containing } from "../lib/search.js";
@@ -195,7 +196,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
       const { members, pendingInvitations } = await countPeopleByWorkspace(deps.db, rows.map((ws) => ws.id));
       return {
         workspaces: rows.map((ws) => ({
-          ...ws,
+          ...toWorkspaceWire(ws),
           memberCount: members.get(ws.id) ?? 0,
           pendingInvitationCount: pendingInvitations.get(ws.id) ?? 0,
         })),
@@ -294,7 +295,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
 
         await deps.workspaceCache.invalidate(existing.slug);
 
-        return { workspace: updated };
+        return { workspace: toWorkspaceWire(updated!) };
       },
     );
 
@@ -388,7 +389,7 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
             return row;
           });
 
-        return { workspace: updated };
+        return { workspace: toWorkspaceWire(updated!) };
       },
     );
   };

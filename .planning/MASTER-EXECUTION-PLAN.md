@@ -11,7 +11,7 @@
 | Status | planning only; nothing was run |
 | Approved, 22 Dec 2026 | all eight decisions of §10 and amendments A1 to A10 of §9 |
 
-**In one line:** seven phases with fifteen PRs, after a carry-over step C0 of three small PRs. One docs-only PR during P3 is not counted.
+**In one line:** seven phases with seventeen PRs, after a carry-over step C0 of three small PRs. One docs-only PR during P3 is not counted. On 23 Dec 2026 P3-B was split into P3-B1 and P3-B2, and RD1 was added (fifteen became seventeen).
 
 ---
 
@@ -86,7 +86,9 @@ At a review point the agent pushes, asks for a review and **does not start the n
 | P2-B | the end (portal and guest trees, no staff provider) |
 | P3-A1 | **W1** (storage check, billing lock mode) · **W2** (console commands and their locks) · **W3** (read-only enforcement) |
 | P3-A2 | **W1** and **W2** (delete, restore, purge and their locks; every reader) · **W3** (board locks) · **W4** (team and Home projections) |
-| P3-B | the end, before the Gate 1 run |
+| P3-B1 | the end |
+| P3-B2 | the end, before the Gate 1 run |
+| RD1 | **the batch presign endpoint**, with an Antigravity review of that path |
 | P4-A | **the RG1 commit** · `authz: scripts` · **W5** (script review locks) · **W6** (portal and share) |
 | P4-B | the mention server commits (candidates, who may be mentioned) · the end |
 | P5-A | **W3** (board review locks) · **W4** (canvas authorization and lock order) · **W5** (publication and external view) |
@@ -113,7 +115,7 @@ A PR **splits** when it passes roughly **25 commits or 8,000 added non-test line
 | **C0** carry-over | B6a, B7d, SV1b | `feat/b6a-guest-sessions`, `phase-4.5/B7d-one-storage-number`, `phase-4.5/SV1b-script-single-writer` | nothing | | an honest storage number; scripts that do not lose edits |
 | **P1** Clients, folders, production workspace | P1-A, P1-B | `phase-1/hierarchy-raw-server`, `phase-1/production-workspace-web` | B7d merged before P1-A; SV1b merged before P1-B | | Demo 1 |
 | **P2** Review, send to client, Inbox | P2-A, P2-B | `phase-2/review-sharing-server`, `phase-2/review-inbox-web` | P2-A: B6a, P1-A; P2-B: P2-A, P1-B | | Demo 2 |
-| **P3** Running the agency | P3-A1, P3-A2, P3-B (+ docs) | `phase-3/billing-console-server`, `phase-3/operations-server`, `phase-3/operations-web` | P3-A1: P2-A; P3-B: P2-B, P3-A2 | **Gate 1** | Demo 3 |
+| **P3** Running the agency | P3-A1, P3-A2, P3-B1, P3-B2, RD1 (+ docs) | `phase-3/billing-console-server`, `phase-3/operations-server`, `phase-3/operations-web-1`, `phase-3/operations-web`, `phase-3/raw-folder-download` | P3-A1: P2-A; P3-B1: P2-B, P3-A1; P3-B2: P3-B1, P3-A2; RD1: after Gate 1 | **Gate 1** | Demo 3 |
 | **P4** Scripts and mentions | P4-A, P4-B | `phase-4/scripts-engine-server`, `phase-4/scripts-mentions-web` | P3 | | Demo 4 |
 | **P5** Storyboards and canvas | P5-A, P5-B | `phase-5/storyboards-canvas-server`, `phase-5/storyboards-canvas-web` | P4 | | Demo 5 |
 | **P6** Chat, DMs, Client Chat | P6-A, P6-B | `phase-6/chat-server`, `phase-6/chat-web` | P5 | **Gate 2** | Demo 6 |
@@ -124,8 +126,8 @@ Every PR targets `main` and starts from the `main` that holds the PRs it needs.
 ```
 B7d ─→ P1-A ─┬────────────┐
 SV1b ────────┴→ P1-B ─────│──────┐
-B6a ──────────────────────┴→ P2-A ┴→ P2-B ─────────────────→ P3-B → P4-A → P4-B → P5-A → P5-B → P6-A → P6-B → P7-A → P7-B
-                              └→ P3-A1 → P3-A2 ────┘
+B6a ──────────────────────┴→ P2-A ┴→ P2-B ─────────────────→ P3-B2 → RD1 → P4-A → P4-B → P5-A → P5-B → P6-A → P6-B → P7-A → P7-B
+                              └→ P3-A1 → P3-A2 ────┘   (P3-A1 → P3-B1 → P3-B2)
                                                               Gate 1                             Gate 2          Gate 3
                                              docs in P3: the two Phase 7 plans ───────────────────────────────────→ P7-A
 ```
@@ -365,15 +367,13 @@ Detail: B3-PLAN, B6-PLAN, STORYBOARDS-PLAN §2.3 (CMT1), ROADMAP B4.
 
 **Verification:** B6-PLAN §8 in full: guest decide × revoke, two wrong codes on the fourth try, two sends of one version, delete × decide. `payable_editor` and ledger tests unchanged. Mutations: seat check, re-check of the link inside the decision, session binding, audience filter.
 
-**Follow-up, server, in P3-A1:** the share view (`GET /api/v1/share/:token`) gains `canComment`, `canDecide` and `workspaceStatus`, so that a visitor who has not given a name is offered only what the link permits and the workspace allows. The guest page switches its buttons and shows the `OUTSIDE_READ_ONLY` banner in P3-B; until then it stays as P2-B built it.
+**Follow-up, server, in P3-A1:** the share view (`GET /api/v1/share/:token`) gains `canComment`, `canDecide` and `workspaceStatus`, so that a visitor who has not given a name is offered only what the link permits and the workspace allows. The guest page switches its buttons and shows the `OUTSIDE_READ_ONLY` banner in P3-B1; until then it stays as P2-B built it.
 
 #### Follow-up after P2-A: every edited upload has a task (server, small)
 
 Decided on 23 Dec 2026, after P1-B. A video uploaded into Edited without a planned one (`new_deliverable`) gets no task today, so nobody can set its status, and P2-A cannot reopen it. The upload should probably create the task. Raw uploads (`project_file`) never do. Its own PR, once P2-A is merged.
 
-To decide in that PR:
-- the first status (Backlog, or In progress because a cut exists) and the assignee (the uploader, or nobody);
-- whether videos that already have no task get one, and in which status.
+**Built in P3-A2** (decided on 23 Dec 2026): the task takes the video's name, the first workflow status and no assignee; the upload does not start it. A unique `tasks.upload_session_id` lets one upload make one task. **No backfill**: videos that already have none keep none.
 
 It can also put the task's `rowVersion` and the editor's id into `GET …/edited`, so that the Edited section no longer reads the task list beside it.
 
@@ -431,19 +431,32 @@ Detail: HUB-PLAN (K1, K2, HUB2b, HUB3), B7-PLAN, DASHBOARDS-PLAN D1 to D3, ROADM
 
 **Verification:** HUB-PLAN §8. A soft-deleted file still counts in `storageUsage` until it is purged, and is shown as its own line. Restore re-checks `owners()` and the deleted-ancestor case, with a test: an item comes back to a live place only, and the assignments kept through its deletion say again whose it is. Races: restore × purge, delete × request review, move × recompute. Mutations: drop the deleted condition from the portal, from the share view, from the tree; purge the row before the object.
 
-#### P3-B `phase-3/operations-web`, no migration, base `main` with P3-A2
+#### P3-B1 `phase-3/operations-web-1`, no migration, base `main` with P2-B and P3-A1
 
 **P3-B1 `phase-3/operations-web-1`** (web only; base `main` with P3-A1, P2-B and P1-B; built beside P3-A2): P2-B review lows, the guest page's share rights, platform console (B7c), Billing and Storage settings (B7e), read-only in every shell (B7f web), audit log (B8), sign-in screens B1c-d (B1c-b and B1c-c not built: nothing in the repo defines them). Deferred: inline disabled reasons on Library, Guides and Scripts.
 
-Board with drag and keyboard (K1b, `@dnd-kit`), task inspector with comments and attachments (K2), Recently deleted (HUB3b), saved view choices, platform console (B7c), settings shell with Billing and Storage (B7e), read-only banner and reasons (B7f), audit log (B8), team page (B8a), Home for owner, manager and editor and the team dashboard (B8b, D2, D3; Puck removed), the remaining sign-in screens (B1c-b, B1c-c, B1c-d), and the **Gate 1 run** (B9).
+#### P3-B2 `phase-3/operations-web`, no migration, base `main` with P3-B1 and P3-A2
+
+Board with drag and keyboard (K1b, `@dnd-kit`), task inspector with comments and attachments (K2), Recently deleted (HUB3b), saved view choices, team page (B8a), Home for owner, manager and editor and the team dashboard (B8b, D2, D3; Puck removed), and the **Gate 1 run** (B9).
 
 > **Demo 3 and Gate 1.** An owner sees who is late and what is waiting. A manager drags a task. A deleted video comes back. An unpaid workspace turns read-only everywhere within seconds. ARCHITECTURE §12 is green on a fresh seed, with the browser run at desktop and phone size.
+
+#### RD1 `phase-3/raw-folder-download`, no migration, right after Gate 1 and before pilot agencies are onboarded
+
+Download a whole raw folder, with its subfolders, to the disk.
+
+- **Manifest:** the files of one raw folder with their paths below it, for a caller who may see each of them.
+- **Batch presign:** one endpoint that signs download links for a list of file ids. **Every item is authorized on its own**; a denied, deleted or unknown id gets no link and no name. A cap on the items of one batch and a short link lifetime.
+- **Web:** `showDirectoryPicker` writes the tree; where the browser has none (not Chromium), a fallback that downloads the files one by one or as a list.
+- **Leak rules:** those of Tree B. Clients and guests have no route to it.
+
+**Mandatory review:** the presign path, by Antigravity, read-only.
 
 ---
 
 #### P3 docs `phase-3/p7-plans`, docs only, before P7
 
-Two short plans in the form of B3-PLAN, each ending with its open questions, each merged and approved before P7-A starts: `COMPARISON-VIEWER-PLAN.md` (the comparison viewer) and `BILLING-AUTOMATION-PLAN.md` (metering, monthly invoices, Razorpay and Stripe). Today both have only roadmap lines. This PR is not one of the fifteen.
+Two short plans in the form of B3-PLAN, each ending with its open questions, each merged and approved before P7-A starts: `COMPARISON-VIEWER-PLAN.md` (the comparison viewer) and `BILLING-AUTOMATION-PLAN.md` (metering, monthly invoices, Razorpay and Stripe). Today both have only roadmap lines. This PR is not one of the seventeen.
 
 - **`COMPARISON-VIEWER-PLAN.md`** (reconciled with this file): P7-A W5; the viewer has no table, action, endpoint or lock and changes no frozen contract, while the drawings of W5 need one database `CHECK` (size of `video_annotations.elements`), which is part of the one migration in W1; its extra review points are the two-stream spike, the client and guest view, and the drawings.
 - **`BILLING-AUTOMATION-PLAN.md`** (reconciled with this file): P7-A W1 (tables, in the one migration) and W4; adds a review point after the monthly invoice; the golden test allows `kind`, `periodStart`, `periodEnd` and `number` on `GET /workspace/billing/invoices` (#71); its §13 amendments, the lock order among them, are applied by the first commit of P7-A (§2), before any of its tables.
@@ -617,7 +630,9 @@ Row-level security on every tenant table as a second wall; load test (100 editor
 | B7b, B7f server, B8 server, the check of B7d, #76's deferred items | P3-A1 |
 | K1a, HUB2b server, HUB3a, K2 server, B8a server, D1, D2, D3 server | P3-A2 |
 | Plans for the comparison viewer and automatic billing | P3 docs |
-| K1b, HUB2b web, HUB3b, K2 web, B7c, B7e, B7f web, B8, B8a, B8b, D2, D3 web, B1c-b, B1c-c, B1c-d, B9 | P3-B |
+| B7c, B7e, B7f web, B8, B1c-b, B1c-c, B1c-d | P3-B1 |
+| K1b, HUB2b web, HUB3b, K2 web, B8a, B8b, D2, D3 web, B9 | P3-B2 |
+| Whole-folder Raw download (new) | RD1 |
 | RG1, RG2, SV2 to SV7 server | P4-A |
 | SV2 to SV7 web, CV1 to CV4 | P4-B |
 | S1 to S7 | P5-A, P5-B |
@@ -664,4 +679,4 @@ Rows 1 to 8 were answered **yes to the recommended default**; row 9 was decided 
 | 7 | One script in the `Normal` tab, or several? | **One shown by default, with a picker when the project has more** | exactly one: old extra scripts need a home |
 | 8 | When does a client see the canvas? | **Only when a manager publishes it, and only items the client may already open; by portal or share link** | never outside in the first release: saves the publication half of P5 |
 | 9 | Must P2-A wait for the production workspace on the web (P1-B)? | **No. Its base is `main` with C0 and P1-A.** It is server only and needs P1-A's tables, tree and raw assignments, none of P1-B's screens. P2-B still needs both | base `main` with all of P1: the server work waits for screens it does not use |
-| 10 | Must P3-A1 wait for the review and Inbox screens (P2-B)? | **No. Its base is `main` with P2-A.** It is server only: billing, platform console, read-only enforcement and the audit list use none of P2-B's screens. P3-B still needs P2-B | base `main` with all of P2: the server work waits for screens it does not use |
+| 10 | Must P3-A1 wait for the review and Inbox screens (P2-B)? | **No. Its base is `main` with P2-A.** It is server only: billing, platform console, read-only enforcement and the audit list use none of P2-B's screens. P3-B1 still needs P2-B | base `main` with all of P2: the server work waits for screens it does not use |

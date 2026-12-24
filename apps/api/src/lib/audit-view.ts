@@ -235,8 +235,10 @@ async function targetsOf(repo: ScopedRepository, policy: PolicyContext, rows: re
   return places.map((place, index) => {
     const row = rows[index]!;
     const deliverable = deliverablesFound.get(deliverableIdOf(place) ?? "");
-    const project = projectsFound.get(projectIdOf(place) ?? "");
-    const shown = !project?.projectId || visible === null || visible.includes(project.projectId);
+    const named = projectIdOf(place);
+    const project = projectsFound.get(named ?? "");
+    // Judged by the id the row names: a project deleted for good is still not everyone's.
+    const shown = !named || visible === null || visible.includes(named);
     return {
       type: row.targetType ?? "workspace",
       id: row.targetId ?? repo.workspaceId,

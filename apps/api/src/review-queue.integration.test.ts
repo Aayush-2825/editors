@@ -115,7 +115,7 @@ async function item(options: Options): Promise<Made> {
     name,
     createdById: ids.editor,
     isArchived: options.archived ?? false,
-    deletedAt: options.deleted ? new Date() : null,
+    deletedAt: options.deleted ? new Date() : null, purgeAfter: options.deleted ? new Date() : null,
     deliveredAt: kind === "delivered" ? new Date() : null,
   });
   const reviewStatus = {
@@ -427,7 +427,7 @@ describe("review queue rows", () => {
     expect(body.items).toHaveLength(1);
     expect(body.items[0].deliverableId).not.toBe(hidden.id);
     expect(signed).not.toContain(hidden.posterKey);
-    await handle.db.update(deliverables).set({ deletedAt: new Date() }).where(eq(deliverables.id, hidden.id));
+    await handle.db.update(deliverables).set({ deletedAt: new Date(), purgeAfter: new Date() }).where(eq(deliverables.id, hidden.id));
   });
 });
 

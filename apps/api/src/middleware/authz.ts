@@ -72,6 +72,7 @@ const REF_KEYS = {
   project_container: "containerIds",
   raw_folder: "rawFolderIds",
   project_file: "projectFileIds",
+  deleted_item: "deletedIds",
   workspace: null, // Every context carries the workspace.
 } as const satisfies Record<ResourceKind, keyof PolicyRefs | null>;
 

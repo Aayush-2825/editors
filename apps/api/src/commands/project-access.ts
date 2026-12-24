@@ -15,6 +15,7 @@ import {
   users,
   workspaceMembers,
   type ScopedRepository,
+  isNull
 } from "@repo/db";
 import { CURRENT_SCHEMA_VERSION, EVENT_CATALOGUE } from "@repo/events";
 import {
@@ -105,9 +106,12 @@ export async function listProjectAccessRequests(
     .innerJoin(users, eq(users.id, projectAccessRequests.userId))
     .leftJoin(workspaceMembers, eq(workspaceMembers.userId, projectAccessRequests.userId))
     .where(
-      "id" in filter
-        ? eq(projectAccessRequests.id, filter.id)
-        : and(eq(projectAccessRequests.status, filter.status), keys.after),
+      and(
+        isNull(projects.deletedAt),
+        "id" in filter
+          ? eq(projectAccessRequests.id, filter.id)
+          : and(eq(projectAccessRequests.status, filter.status), keys.after),
+      ),
     )
     .orderBy(...keys.orderBy)
     .limit(keys.fetch);
@@ -156,7 +160,7 @@ export async function decideProjectAccess(
         .where(eq(workspaceMembers.userId, request.userId))
         .limit(1)
         .for("update");
-      await tx.select({ id: projects.id }).from(projects).where(eq(projects.id, request.projectId)).for("share");
+      await tx.select({ id: projects.id }).from(projects).where(and(eq(projects.id, request.projectId), isNull(projects.deletedAt))).for("share");
     }
     const [row] = await tx
       .select()

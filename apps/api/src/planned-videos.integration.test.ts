@@ -234,7 +234,7 @@ describe("who is paid for a planned video", () => {
   it("the first version ever, not the first that is left: a deleted v1 still counts", async () => {
     const made = await planned();
     const { versionId } = await upload("pm", made.deliverableId);
-    await handle.db.update(versions).set({ deletedAt: new Date() }).where(eq(versions.id, versionId));
+    await handle.db.update(versions).set({ deletedAt: new Date(), purgeAfter: new Date() }).where(eq(versions.id, versionId));
     expect(await video(made.deliverableId)).toMatchObject({ currentVersionId: null, payableEditorId: null });
     expect((await upload("editor", made.deliverableId)).versionNumber).toBe(2);
     expect(await payee(made.deliverableId)).toBeNull();
@@ -324,8 +324,9 @@ describe("races", () => {
       (fixture) => ({ table: "projects", id: fixture.projectId }),
     );
     expect([first.a, first.b, second.a, second.b]).toEqual([201, 200, "404 PROJECT_NOT_FOUND", 200]);
-    for (const { fixture } of [first, second]) {
-      expect(await handle.db.select().from(tasks).where(eq(tasks.projectId, fixture.projectId))).toEqual([]);
+    // The delete marks the project: a plan made first stays under it, one made after never is.
+    for (const [{ fixture }, made] of [[first, 1], [second, 0]] as const) {
+      expect(await handle.db.select().from(tasks).where(eq(tasks.projectId, fixture.projectId))).toHaveLength(made);
     }
   });
 });

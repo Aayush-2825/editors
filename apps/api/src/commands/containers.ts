@@ -13,6 +13,7 @@ import {
   eq,
   generateId,
   inArray,
+  isNotNull,
   isNull,
   projectContainers,
   projects,
@@ -23,7 +24,7 @@ import { CONTAINER_LIMITS, NO_CLIENT_ROOT } from "@repo/shared";
 import { ApiHttpError, isUniqueViolation } from "../lib/errors.js";
 import type { Complete } from "../lib/idempotency.js";
 import { AuthzDeniedError } from "../middleware/authz.js";
-import { assertFresh, versioned, type AuditSource } from "./support.js";
+import { assertFresh, NOT_DELETED, restoreConflict, versioned, type AuditSource } from "./support.js";
 
 type ContainerRow = typeof projectContainers.$inferSelect;
 
@@ -217,7 +218,8 @@ async function remove(repo: ScopedRepository, input: Change) {
         .from(projectContainers)
         .where(and(eq(projectContainers.parentId, row.id), isNull(projectContainers.deletedAt)))
         .limit(1),
-      tx.select({ id: projects.id }).from(projects).where(eq(projects.containerId, row.id)).limit(1),
+      // A deleted project is not inside: restoring it files it under the client.
+      tx.select({ id: projects.id }).from(projects).where(and(eq(projects.containerId, row.id), isNull(projects.deletedAt))).limit(1),
     ]);
     if (inside.flat().length > 0) {
       throw new ApiHttpError(409, "CONTAINER_NOT_EMPTY", "Move or delete what is inside first.");
@@ -237,6 +239,44 @@ async function remove(repo: ScopedRepository, input: Change) {
 }
 
 /**
+ * Back under the parent it was detached from while that one is live and has room
+ * and no folder of that name; else under the client, where a taken name refuses.
+ */
+async function restore(repo: ScopedRepository, input: { containerId: string; audit: AuditSource }) {
+  const gone = and(eq(projectContainers.id, input.containerId), isNotNull(projectContainers.deletedAt));
+  return uniqueName(() =>
+    repo.transaction(async (tx) => {
+      const [seen] = await tx.select().from(projectContainers).where(gone).limit(1);
+      if (!seen) throw containerGone();
+      await lockRoots(tx, [seen.clientId]);
+      const [row] = await tx.select().from(projectContainers).where(gone).limit(1);
+      if (!row) throw containerGone();
+
+      const live = await tx
+        .select({ id: projectContainers.id, parentId: projectContainers.parentId, depth: projectContainers.depth, name: projectContainers.name })
+        .from(projectContainers)
+        .where(and(eq(projectContainers.rootKey, row.clientId ?? NO_CLIENT_ROOT), isNull(projectContainers.deletedAt)));
+      if (live.length >= CONTAINER_LIMITS.perClient) {
+        throw restoreConflict("This folder cannot be restored: the client has too many folders.");
+      }
+      const siblings = (parentId: string | null) => live.filter((other) => other.parentId === parentId);
+      const fits = (parentId: string | null) =>
+        siblings(parentId).length < CONTAINER_LIMITS.perParent &&
+        !siblings(parentId).some((other) => other.name.toLowerCase() === row.name.toLowerCase());
+      const former = live.find((other) => other.id === row.deletedFromId);
+      const parent = former && former.depth < CONTAINER_LIMITS.depth && fits(former.id) ? former : null;
+      if (!parent && !fits(null)) {
+        throw restoreConflict("This folder cannot be restored: a folder of that name is in its place.");
+      }
+
+      await update(tx, row, { ...NOT_DELETED, parentId: parent?.id ?? null, depth: (parent?.depth ?? 0) + 1, deletedFromId: null });
+      await writeAudit(tx, input.audit, "project_container.restored", { type: "project_container", id: row.id }, { name: row.name, parentId: parent?.id ?? null });
+      return { restored: true, containerId: row.id };
+    }),
+  );
+}
+
+/**
  * Files a project in a container of its own client, or directly under it. It is no
  * work on the project, so `updated_at` and the order of `GET /projects` stay.
  */
@@ -251,7 +291,7 @@ async function place(
     const [seen] = await tx.select(where).from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!seen) throw gone();
     await lockRoots(tx, [seen.clientId]);
-    const [project] = await tx.select(where).from(projects).where(eq(projects.id, projectId)).limit(1).for("update");
+    const [project] = await tx.select(where).from(projects).where(and(eq(projects.id, projectId), isNull(projects.deletedAt))).limit(1).for("update");
     if (!project) throw gone();
     // Another client since the read above: the lock held is not that client's.
     if (project.clientId !== seen.clientId || project.containerId !== input.expectedContainerId) throw projectMoved();
@@ -264,4 +304,4 @@ async function place(
   });
 }
 
-export const containers = { create, rename, move, remove, place };
+export const containers = { create, rename, move, remove, restore, place };

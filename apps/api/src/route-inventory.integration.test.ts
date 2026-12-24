@@ -10,7 +10,17 @@
 import { createAuth } from "@repo/auth";
 import type { FastifyRequest, InjectOptions } from "fastify";
 import { randomUUID } from "node:crypto";
-import { eq, workspaces } from "@repo/db/testing";
+import {
+  deliverables,
+  eq,
+  projectContainers,
+  projectFiles,
+  projects,
+  rawFolders,
+  versions,
+  workspaceMembers,
+  workspaces,
+} from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACCESS_A, asOwnerA, CONTAINER_A, FILE_A, RAW_FOLDER_A, handle, routes, ownerPool, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
@@ -99,6 +109,15 @@ const PLATFORM_ROUTES = [
   `POST ${PLATFORM}/workspaces/:workspaceId/owner-invitation/resend`,
 ];
 
+/** One deleted item of each kind in workspace "a", for the restore routes to find. */
+const GONE = {
+  video: "gone-video",
+  version: "gone-version",
+  file: "00000000-0000-4000-8000-0000000000f9",
+  folder: "00000000-0000-4000-8000-0000000000e9",
+  container: "00000000-0000-4000-8000-0000000000d9",
+  project: "gone-project",
+};
 /**
  * Tenant routes on `authorize`, with a request (as workspace A's owner) that
  * reaches the check. `url` is relative to `/api/v1/workspace`.
@@ -253,6 +272,15 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   },
   [`GET ${WORKSPACE}/projects/:projectId/workspace`]: { url: "/projects/project-a/workspace" },
   [`GET ${WORKSPACE}/portal/hierarchy`]: { url: "/portal/hierarchy" },
+  // Recently deleted.
+  [`GET ${WORKSPACE}/deleted`]: { url: "/deleted" },
+  [`GET ${WORKSPACE}/projects/:projectId/deleted`]: { url: "/projects/project-a/deleted" },
+  [`POST ${WORKSPACE}/videos/assets/:assetId/restore`]: { url: `/videos/assets/${GONE.video}/restore` },
+  [`POST ${WORKSPACE}/videos/versions/:versionId/restore`]: { url: `/videos/versions/${GONE.version}/restore` },
+  [`POST ${WORKSPACE}/projects/:projectId/raw/files/:fileId/restore`]: { url: `/projects/project-a/raw/files/${GONE.file}/restore` },
+  [`POST ${WORKSPACE}/projects/:projectId/raw/folders/:folderId/restore`]: { url: `/projects/project-a/raw/folders/${GONE.folder}/restore` },
+  [`POST ${WORKSPACE}/hierarchy/containers/:containerId/restore`]: { url: `/hierarchy/containers/${GONE.container}/restore` },
+  [`POST ${WORKSPACE}/projects/:projectId/restore`]: { url: `/projects/${GONE.project}/restore` },
   // Projects and tasks.
   [`GET ${WORKSPACE}/projects`]: { url: "/projects" },
   [`POST ${WORKSPACE}/projects`]: { url: "/projects", payload: { name: "New" } },
@@ -303,6 +331,12 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`GET ${WORKSPACE}/projects/:projectId/members`]: { url: "/projects/project-a/members" },
   [`GET ${WORKSPACE}/tasks`]: { url: "/tasks" },
   [`GET ${WORKSPACE}/tasks/kanban`]: { url: "/tasks/kanban" },
+  [`GET ${WORKSPACE}/tasks/kanban/columns/:statusId`]: { url: "/tasks/kanban/columns/status-a" },
+  [`POST ${WORKSPACE}/tasks/:taskId/transition`]: {
+    url: "/tasks/task-a/transition",
+    payload: { toStatusId: "status-a", expectedRowVersion: 0 },
+  },
+  [`POST ${WORKSPACE}/tasks/:taskId/reorder`]: { url: "/tasks/task-a/reorder", payload: { beforeId: null, afterId: null } },
   [`GET ${WORKSPACE}/tasks/export.csv`]: { url: "/tasks/export.csv" },
   [`POST ${WORKSPACE}/tasks/:taskId/move`]: {
     url: "/tasks/task-a/move",
@@ -488,6 +522,25 @@ const domainConfig: DomainConfig = {
   apiUrl: "http://localhost:4000",
 };
 
+async function seedDeleted(): Promise<void> {
+  const gone = { deletedAt: new Date(), purgeAfter: new Date(Date.now() + 86_400_000) };
+  const { db } = handle;
+  const [owner] = await db.select().from(workspaceMembers).where(eq(workspaceMembers.id, "member-a"));
+  const by = owner!.userId;
+  await db.insert(projects).values({ id: GONE.project, workspaceId: "a", name: "Gone", ...gone });
+  await db.insert(deliverables).values([
+    { id: GONE.video, workspaceId: "a", projectId: "project-a", name: "Gone", ...gone },
+    { id: "kept-video", workspaceId: "a", projectId: "project-a", name: "Kept" },
+  ]);
+  await db.insert(versions).values({ id: GONE.version, workspaceId: "a", deliverableId: "kept-video", versionNumber: 1, originalKey: "a/g.mp4", uploadedBy: by, ...gone });
+  await db.insert(projectFiles).values({
+    id: GONE.file, workspaceId: "a", projectId: "project-a", name: "gone.mov", kind: "raw", mimeType: "video/quicktime", sizeBytes: 1,
+    objectKey: `workspaces/a/uploads/${GONE.file}/original`, uploadedBy: by, ...gone,
+  });
+  await db.insert(rawFolders).values({ id: GONE.folder, workspaceId: "a", projectId: "project-a", depth: 1, name: "Gone", deletionId: "gone-deletion", ...gone });
+  await db.insert(projectContainers).values({ id: GONE.container, workspaceId: "a", clientId: null, depth: 1, name: "Gone", ...gone });
+}
+
 beforeAll(async () => {
   await startHarnessWith((app) => {
     app.post(`${PROBE}/unchecked`, async () => ({ done: true }));
@@ -508,6 +561,7 @@ beforeAll(async () => {
     app.post(`${PROBE}/checked`, asks("manage_team"));
     app.post(`${PROBE}/viewer`, asks("view_studio"));
   });
+  await seedDeleted();
 }, 60_000);
 afterAll(stopHarness);
 beforeEach(() => {

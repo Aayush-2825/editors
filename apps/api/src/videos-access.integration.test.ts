@@ -2,7 +2,7 @@
  * A5.3b PR 2: who may upload, list, archive and delete videos, and who may name
  * a task assignee. One denial per route, and list cost that does not grow.
  */
-import {
+import { isNull, and,
   auditLogs,
   clientProjectAccess,
   deliverables,
@@ -198,7 +198,7 @@ async function make(
 }
 
 const exists = async (assetId: string) =>
-  (await handle.db.select().from(deliverables).where(eq(deliverables.id, assetId))).length === 1;
+  (await handle.db.select().from(deliverables).where(and(eq(deliverables.id, assetId), isNull(deliverables.deletedAt)))).length === 1;
 
 describe("upload scope", () => {
   it("needs the project or the task", async () => {

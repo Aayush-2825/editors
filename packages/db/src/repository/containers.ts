@@ -6,7 +6,7 @@
  * it), and the query climbs from them. Names of hidden branches never leave the
  * database. `undefined` is a manager: every container, empty ones too.
  */
-import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { Database } from "../client.js";
 import { clients, deliverables, projectContainers, projects } from "../schema/tables.js";
 
@@ -85,6 +85,7 @@ export function containerQueries(executor: Pick<Database, "execute">, workspaceI
       eq(projects.workspaceId, workspaceId),
       rootKey === undefined ? undefined : eq(projects.rootKey, rootKey),
       sql`${projects.containerId} IS NOT NULL`,
+      isNull(projects.deletedAt),
       placed && sql`(${placed})`,
     )!;
 

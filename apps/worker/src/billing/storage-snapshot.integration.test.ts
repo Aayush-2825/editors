@@ -97,7 +97,7 @@ describe("the snapshot", () => {
   it("holds the number computed by hand, raw and deleted rows in and previews apart", async () => {
     const { db } = database.migrator;
     const version = (n: number, sizeBytes: number, originalKey = `workspaces/a/uploads/${n}/original`, deletedAt: Date | null = null) => ({
-      id: `v-${n}`, workspaceId: "a", deliverableId: "d-a", versionNumber: n, originalKey, sizeBytes, uploadedBy: "owner", deletedAt,
+      id: `v-${n}`, workspaceId: "a", deliverableId: "d-a", versionNumber: n, originalKey, sizeBytes, uploadedBy: "owner", deletedAt, purgeAfter: deletedAt,
     });
     await db.insert(versions).values([
       version(1, 100),

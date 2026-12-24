@@ -1,10 +1,12 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import type { Database } from "../client.js";
-import { projectFileMedia, projectFiles, versions, workspaceResources } from "../schema/tables.js";
+import { deliverables, projectFileMedia, projectFiles, projects, versions, workspaceResources } from "../schema/tables.js";
 
 export interface StorageUsage {
   /** Originals, library resources and project files; deleted ones too, until they are purged. */
   readonly billedBytes: number;
+  /** The part of `billedBytes` that is deleted and waits for its purge. */
+  readonly deletedBytes: number;
   /** Derived preview files: shown, never billed. */
   readonly previewBytes: number;
 }
@@ -21,27 +23,36 @@ export async function sumBilledStorage(
   of?: string | readonly string[],
 ): Promise<(StorageUsage & { readonly workspaceId: string })[]> {
   if (typeof of === "object" && of.length === 0) return [];
-  const inWorkspace =
-    of === undefined ? sql`true` : typeof of === "string" ? sql`workspace_id = ${of}` : sql`workspace_id IN ${[...of]}`;
-  const { rows } = await executor.execute<{ workspace_id: string; billed: string; previews: string }>(sql`
+  const inWorkspace = (column: SQL) =>
+    of === undefined ? sql`true` : typeof of === "string" ? sql`${column} = ${of}` : sql`${column} IN ${[...of]}`;
+  const { rows } = await executor.execute<{ workspace_id: string; billed: string; deleted: string; previews: string }>(sql`
     SELECT workspace_id,
            coalesce(sum(size_bytes) FILTER (WHERE NOT is_preview), 0)::bigint AS billed,
+           coalesce(sum(size_bytes) FILTER (WHERE is_deleted AND NOT is_preview), 0)::bigint AS deleted,
            coalesce(sum(size_bytes) FILTER (WHERE is_preview), 0)::bigint AS previews
       FROM (
-        SELECT workspace_id, size_bytes,
-               (original_key LIKE '%/previews/%' OR ltrim(original_key, '/') LIKE 'previews/%') AS is_preview
-          FROM ${versions} WHERE ${inWorkspace}
+        SELECT v.workspace_id, v.size_bytes,
+               (v.original_key LIKE '%/previews/%' OR ltrim(v.original_key, '/') LIKE 'previews/%') AS is_preview,
+               (v.deleted_at IS NOT NULL OR d.deleted_at IS NOT NULL OR p.deleted_at IS NOT NULL) AS is_deleted
+          FROM ${versions} v
+          JOIN ${deliverables} d ON d.id = v.deliverable_id
+          JOIN ${projects} p ON p.id = d.project_id
+         WHERE ${inWorkspace(sql`v.workspace_id`)}
         UNION ALL
-        SELECT workspace_id, size_bytes, false FROM ${workspaceResources} WHERE ${inWorkspace}
+        SELECT workspace_id, size_bytes, false, false FROM ${workspaceResources} WHERE ${inWorkspace(sql`workspace_id`)}
         UNION ALL
-        SELECT workspace_id, size_bytes, false FROM ${projectFiles} WHERE ${inWorkspace}
+        SELECT f.workspace_id, f.size_bytes, false, (f.deleted_at IS NOT NULL OR p.deleted_at IS NOT NULL)
+          FROM ${projectFiles} f
+          JOIN ${projects} p ON p.id = f.project_id
+         WHERE ${inWorkspace(sql`f.workspace_id`)}
         UNION ALL
-        SELECT workspace_id, size_bytes, true FROM ${projectFileMedia} WHERE ${inWorkspace}
+        SELECT workspace_id, size_bytes, true, false FROM ${projectFileMedia} WHERE ${inWorkspace(sql`workspace_id`)}
       ) AS stored
      GROUP BY workspace_id`);
   return rows.map((row) => ({
     workspaceId: row.workspace_id,
     billedBytes: Number(row.billed),
+    deletedBytes: Number(row.deleted),
     previewBytes: Number(row.previews),
   }));
 }
@@ -49,5 +60,5 @@ export async function sumBilledStorage(
 /** One workspace's storage; zeros when it stores nothing. */
 export async function storageUsage(executor: Pick<Database, "execute">, workspaceId: string): Promise<StorageUsage> {
   const [row] = await sumBilledStorage(executor, workspaceId);
-  return { billedBytes: row?.billedBytes ?? 0, previewBytes: row?.previewBytes ?? 0 };
+  return { billedBytes: row?.billedBytes ?? 0, deletedBytes: row?.deletedBytes ?? 0, previewBytes: row?.previewBytes ?? 0 };
 }

@@ -147,7 +147,7 @@ export function createHierarchyRoutes(deps: HierarchyRoutesDeps): FastifyPluginA
       const totals = await repo
         .select({ clientId: projects.clientId, total: count() })
         .from(projects)
-        .where(and(or(inArray(projects.clientId, items.map((row) => row.id)), isNull(projects.clientId)), placed))
+        .where(and(or(inArray(projects.clientId, items.map((row) => row.id)), isNull(projects.clientId)), isNull(projects.deletedAt), placed))
         .groupBy(projects.clientId);
       const totalOf = new Map(totals.map((row) => [row.clientId, row.total]));
       // The "No client" root shows when it holds something the caller sees; an empty container is a manager's.
@@ -215,6 +215,7 @@ export function createHierarchyRoutes(deps: HierarchyRoutesDeps): FastifyPluginA
           and(
             eq(projects.rootKey, rootKey),
             parentId === null ? isNull(projects.containerId) : eq(projects.containerId, parentId),
+            isNull(projects.deletedAt),
             placed,
             keys.after,
           ),

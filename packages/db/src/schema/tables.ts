@@ -32,6 +32,10 @@ import {
   VOID_REASON_LENGTH,
   WORKSPACE_LOCK_SOURCES,
   WORKSPACE_STATUSES,
+  TIME_ZONE_LENGTH,
+  VIEW_PREFERENCE_BYTES,
+  VIEW_PREFERENCE_SCOPES,
+  type ViewPreferenceScope,
   type ApprovalRuleValue,
   type DecidedByKind,
   type EmailDeliveryStatus,
@@ -129,6 +133,12 @@ const treeDeletionColumns = () => ({
   deletedById: text("deleted_by_id").references(() => users.id, { onDelete: "set null" }),
   purgeAfter: timestamp("purge_after", { withTimezone: true }),
   deletedFromId: text("deleted_from_id"),
+});
+
+/** A deletion that can be undone until `purge_after`; the worker then removes the row. */
+const softDeletionColumns = () => ({
+  deletedById: text("deleted_by_id").references(() => users.id, { onDelete: "set null" }),
+  purgeAfter: timestamp("purge_after", { withTimezone: true }),
 });
 
 /** `column IN (...)` over a shared status list, so the database and the domain agree. */
@@ -265,6 +275,8 @@ export const workspaces = pgTable(
       .notNull()
       .default("pending"),
     payoutsEnabled: boolean("payouts_enabled").notNull().default(false),
+    /** IANA name; what "today" and "late" mean for this team. */
+    timeZone: text("time_zone").notNull().default("UTC"),
     ...versionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -273,6 +285,7 @@ export const workspaces = pgTable(
     index("workspaces_status_idx").on(table.status),
     check("workspaces_status_check", sql`${table.status} IN (${oneOf(WORKSPACE_STATUSES)})`),
     check("workspaces_lock_source_check", sql`${table.lockSource} IN (${oneOf(WORKSPACE_LOCK_SOURCES)})`),
+    check("workspaces_time_zone_check", sql`char_length(${table.timeZone}) BETWEEN 1 AND ${sql.raw(String(TIME_ZONE_LENGTH))}`),
   ],
 );
 
@@ -529,6 +542,9 @@ export const projectContainers = pgTable(
     uniqueIndex("project_containers_live_name_uidx")
       .on(table.workspaceId, table.rootKey, sql`coalesce(${table.parentId}, '')`, sql`lower(${table.name})`)
       .where(sql`${table.deletedAt} IS NULL`),
+    index("project_containers_purge_idx")
+      .on(table.workspaceId, table.purgeAfter)
+      .where(sql`${table.deletedAt} IS NOT NULL`),
     index("project_containers_live_parent_idx")
       .on(table.workspaceId, table.rootKey, table.parentId)
       .where(sql`${table.deletedAt} IS NULL`),
@@ -553,10 +569,16 @@ export const projects = pgTable(
     createdById: text("created_by_id").references(() => users.id, {
       onDelete: "set null",
     }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    ...softDeletionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    check("projects_deleted_check", sql`(${table.deletedAt} IS NULL) = (${table.purgeAfter} IS NULL)`),
+    index("projects_purge_idx")
+      .on(table.workspaceId, table.purgeAfter)
+      .where(sql`${table.deletedAt} IS NOT NULL`),
     index("projects_workspace_updated_idx").on(table.workspaceId, table.updatedAt),
     index("projects_workspace_client_idx").on(table.workspaceId, table.clientId),
     index("projects_workspace_status_idx").on(table.workspaceId, table.status),
@@ -625,11 +647,14 @@ export const tasks = pgTable(
     dueAt: timestamp("due_at", { withTimezone: true }),
     /** Kanban order within a status column: a fractional-indexing key. */
     position: orderKey("position").notNull().default("a0"),
+    /** The upload that made this task for its new video; unique, so it makes one. No key: sessions are removed. */
+    uploadSessionId: text("upload_session_id"),
     ...versionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    unique("tasks_ws_upload_session_key").on(table.workspaceId, table.uploadSessionId),
     index("tasks_workspace_status_due_idx").on(
       table.workspaceId,
       table.statusId,
@@ -861,6 +886,7 @@ export const deliverables = pgTable(
     /** Delivered when set; reopening clears it (audited). */
     deliveredAt: timestamp("delivered_at", { withTimezone: true }),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    ...softDeletionColumns(),
     ...versionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -876,6 +902,13 @@ export const deliverables = pgTable(
     // deliverables_ws_task_fk: ON DELETE SET NULL (task_id), raw SQL in 0008.
     // deliverables_name_fts_idx: GIN full-text index on name, raw SQL (0007, renamed in 0011).
     check("deliverables_status_check", sql`${table.status} IN (${oneOf(REVIEW_STATUSES)})`),
+    check("deliverables_deleted_check", sql`(${table.deletedAt} IS NULL) = (${table.purgeAfter} IS NULL)`),
+    index("deliverables_purge_idx")
+      .on(table.workspaceId, table.purgeAfter)
+      .where(sql`${table.deletedAt} IS NOT NULL`),
+    index("deliverables_delivered_idx")
+      .on(table.workspaceId, table.deliveredAt)
+      .where(sql`${table.deliveredAt} IS NOT NULL`),
     index("deliverables_workspace_project_updated_idx").on(
       table.workspaceId,
       table.projectId,
@@ -929,11 +962,16 @@ export const versions = pgTable(
       .notNull()
       .references(() => users.id),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    ...softDeletionColumns(),
     ...versionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    check("versions_deleted_check", sql`(${table.deletedAt} IS NULL) = (${table.purgeAfter} IS NULL)`),
+    index("versions_purge_idx")
+      .on(table.workspaceId, table.purgeAfter)
+      .where(sql`${table.deletedAt} IS NOT NULL`),
     unique("versions_ws_id_key").on(table.workspaceId, table.id),
     unique("versions_ws_deliv_id").on(table.workspaceId, table.deliverableId, table.id),
     foreignKey({
@@ -2273,6 +2311,9 @@ export const rawFolders = pgTable(
       columns: [table.workspaceId, table.projectId, table.parentId, table.parentDepth],
       foreignColumns: [table.workspaceId, table.projectId, table.id, table.depth],
     }),
+    index("raw_folders_purge_idx")
+      .on(table.workspaceId, table.purgeAfter)
+      .where(sql`${table.deletedAt} IS NOT NULL`),
     uniqueIndex("raw_folders_live_name_uidx")
       .on(table.workspaceId, table.projectId, sql`coalesce(${table.parentId}, '')`, sql`lower(${table.name})`)
       .where(sql`${table.deletedAt} IS NULL`),
@@ -2323,6 +2364,9 @@ export const projectFiles = pgTable(
     }).onDelete("cascade"),
     check("project_files_kind_check", sql`${table.kind} IN (${oneOf(PROJECT_FILE_KINDS)})`),
     index("project_files_ws_project_idx").on(table.workspaceId, table.projectId, table.createdAt),
+    index("project_files_purge_idx")
+      .on(table.workspaceId, table.purgeAfter)
+      .where(sql`${table.deletedAt} IS NOT NULL`),
     index("project_files_live_folder_idx")
       .on(table.workspaceId, table.projectId, table.rawFolderId, table.createdAt)
       .where(sql`${table.deletedAt} IS NULL`),
@@ -2524,5 +2568,32 @@ export const idempotencyKeys = pgTable(
       sql`${table.status} IN (${oneOf(IDEMPOTENCY_KEY_STATUSES)})`,
     ),
     uniqueIndex("idem_unique").on(table.workspaceId, table.actorId, table.key),
+  ],
+);
+
+/**
+ * How one person likes to see one list: choices only, never an id of a project
+ * or folder, so it cannot keep a name for someone who lost access (HUB-PLAN §2.1).
+ */
+export const userViewPreferences = pgTable(
+  "user_view_preferences",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    scope: text("scope").$type<ViewPreferenceScope>().notNull(),
+    prefs: jsonb("prefs").$type<Record<string, unknown>>().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.userId, table.scope] }),
+    check("user_view_preferences_scope_check", sql`${table.scope} IN (${oneOf(VIEW_PREFERENCE_SCOPES)})`),
+    check(
+      "user_view_preferences_prefs_check",
+      sql`jsonb_typeof(${table.prefs}) = 'object' AND pg_column_size(${table.prefs}) <= ${sql.raw(String(VIEW_PREFERENCE_BYTES))}`,
+    ),
   ],
 );

@@ -3,6 +3,7 @@
  * command locks the workspace row before the invoice (§6.6), as a payment does,
  * and answers the workspace as it then is.
  */
+import { toWorkspaceWire } from "../lib/media-wire.js";
 import { appendEvent } from "@repo/commands";
 import { auditLogs, eq, generateId, invoiceLocksAt, workspaceInvoices, workspaces, type ScopedRepository } from "@repo/db";
 import type { ExtendGraceInput, RecordPaymentInput, RecordSetupFeeInput, VoidInvoiceInput } from "@repo/shared";
@@ -126,7 +127,7 @@ export const recordSetupFee = (repo: ScopedRepository, input: RecordSetupFeeInpu
       to: input.status,
       reference: input.reference ?? null,
     });
-    const body = { workspace };
+    const body = { workspace: toWorkspaceWire(workspace) };
     await complete(tx, body);
     return body;
   });

@@ -120,10 +120,11 @@ export function createScriptSync(options: ScriptSyncOptions) {
     let isArchived = false;
     if (script.projectId) {
       const [project] = await repo
-        .select({ status: projects.status })
+        .select({ status: projects.status, deletedAt: projects.deletedAt })
         .from(projects)
         .where(eq(projects.id, script.projectId))
         .limit(1);
+      if (project?.deletedAt) return { ok: false, reason: "FORBIDDEN" };
       isArchived = project?.status === "archived";
       const [assignment] = await repo
         .select({ id: projectMemberAssignments.id })

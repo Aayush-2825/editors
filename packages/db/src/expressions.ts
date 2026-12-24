@@ -15,6 +15,7 @@ import {
   emailDeliveries,
   guestIdentities,
   guestSessions,
+  shareLinks,
   projectFiles,
   projects,
   reviewRequests,
@@ -46,6 +47,12 @@ export const projectName = byName("project_name", projects.name);
 export const clientName = byName("client_name", clients.name);
 export const projectFileName = byName("project_file_name", projectFiles.name);
 export const deliverableName = byName("deliverable_name", deliverables.name);
+/** A card's place in its lane (HUB-PLAN §2.3a): the key itself, in byte order. */
+export const taskPlace: NamedSortKey = {
+  name: "task_place",
+  kind: "text",
+  expression: sql`(left(${tasks.position}, ${sql.raw(String(TEXT_SORT_KEY_LENGTH))}) collate "C")`,
+};
 
 /** `count(*)` of the rows that match `condition`. */
 export function countWhere(condition: SQL): SQL<number> {
@@ -113,7 +120,7 @@ export function shownToClients(): SQL {
 
 /** The outer `projects` row holds something a client may open: a live deliverable that is `shownToClients`. */
 export function projectHasClientVisibleWork(): SQL {
-  return sql`exists (select 1 from ${deliverables} where ${deliverables.workspaceId} = ${projects.workspaceId}
+  return sql`${projects.deletedAt} is null and exists (select 1 from ${deliverables} where ${deliverables.workspaceId} = ${projects.workspaceId}
     and ${deliverables.projectId} = ${projects.id} and ${deliverables.deletedAt} is null
     and ${shownToClients()})`;
 }
@@ -128,6 +135,32 @@ export function hasVersion(): SQL {
 }
 
 /**
+ * The outer row's project is not deleted; a row without a project passes. For a
+ * query that does not join `projects`: one that does asks `projects.deleted_at`.
+ *
+ * A scalar subquery on purpose: `not exists` becomes a join, which reorders rows
+ * that tie on a list's sort column, and a limit then returns other rows.
+ */
+export function inLiveProject(projectId: AnyColumn): SQL {
+  return sql`(select ${projects.deletedAt} from ${projects} where ${projects.id} = ${projectId}) is null`;
+}
+
+/**
+ * An id as text in byte order: one keyset over rows of several tables, whose ids
+ * are of different types, compares and merges them the same way.
+ */
+export function textId(column: AnyColumn): AnyColumn {
+  return sql`${column}::text collate "C"` as unknown as AnyColumn;
+}
+
+/** The outer `share_links` row points at nothing deleted. */
+export function linkTargetIsLive(): SQL {
+  return sql`${inLiveProject(shareLinks.projectId)} and not exists (select 1 from ${deliverables}
+    where ${deliverables.id} = ${shareLinks.deliverableId}
+    and (${deliverables.deletedAt} is not null or not (${inLiveProject(deliverables.projectId)})))`;
+}
+
+/**
  * Where a video stands: approved inside and not sent to the client yet; else its
  * task's category or, without a task, its review in the same words. The query
  * left-joins `tasks` and `workflow_statuses`.
@@ -138,11 +171,11 @@ export const videoStatus: SQL<EditedStatus> = sql<EditedStatus>`case when ${deli
   when ${hasVersion()} then 'in_progress'
   else 'backlog' end) end`;
 
-/** The project of the outer `deliverables` row has no client, or is this client's. */
+/** The project of the outer `deliverables` row is live, and has no client or is this client's. */
 export function deliverableProjectOpenToClient(clientId: string): SQL {
   return sql`exists (select 1 from ${projects} where ${projects.workspaceId} = ${deliverables.workspaceId}
     and ${projects.id} = ${deliverables.projectId}
-    and (${projects.clientId} is null or ${projects.clientId} = ${clientId}))`;
+    and ${projects.deletedAt} is null and (${projects.clientId} is null or ${projects.clientId} = ${clientId}))`;
 }
 
 /** The outer `email_deliveries` row is the last mail to its recipient about its share link. */
@@ -199,7 +232,7 @@ export const commentAuthorLeftOutside = () =>
     and coalesce((select ${auditLogs.metadata} ->> 'removedRole' from ${auditLogs}
       where ${auditLogs.workspaceId} = ${comments.workspaceId} and ${auditLogs.action} = 'member.removed'
         and ${auditLogs.metadata} ->> 'removedUserId' = ${comments.authorUserId}
-      order by ${auditLogs.createdAt} desc limit 1), 'client_reviewer') = 'client_reviewer')`;
+      order by ${auditLogs.createdAt} desc, ${auditLogs.id} desc limit 1), 'client_reviewer') = 'client_reviewer')`;
 
 /** The name of the person an outer `member.removed` audit row took out of the workspace; their membership is gone. */
 export const removedMemberName = () =>
@@ -211,7 +244,7 @@ export const actorRemovedRole = () => {
   return sql<string | null>`(select ${removal.metadata} ->> 'removedRole' from ${auditLogs} as ${removal}
     where ${removal.workspaceId} = ${auditLogs.workspaceId} and ${removal.action} = 'member.removed'
       and ${removal.metadata} ->> 'removedUserId' = ${auditLogs.actorUserId}
-    order by ${removal.createdAt} desc limit 1)`;
+    order by ${removal.createdAt} desc, ${removal.id} desc limit 1)`;
 };
 
 /** The version was opened by someone outside after this comment on it was written, or may have been. */

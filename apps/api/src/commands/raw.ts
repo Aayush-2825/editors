@@ -15,6 +15,7 @@ import {
   eq,
   generateId,
   inArray,
+  isNotNull,
   isNull,
   or,
   projectFiles,
@@ -28,7 +29,7 @@ import { RAW_FOLDER_LIMITS } from "@repo/shared";
 import { ApiHttpError, isUniqueViolation } from "../lib/errors.js";
 import type { Complete } from "../lib/idempotency.js";
 import { AuthzDeniedError } from "../middleware/authz.js";
-import { assertFresh, versioned, type AuditSource } from "./support.js";
+import { assertFresh, NOT_DELETED, restoreConflict, versioned, type AuditSource } from "./support.js";
 
 type FolderRow = typeof rawFolders.$inferSelect;
 type FileRow = typeof projectFiles.$inferSelect;
@@ -45,8 +46,15 @@ const toFolderWire = (row: FolderRow) => ({ id: row.id, parentId: row.parentId, 
 const toFileWire = (row: FileRow) => ({ id: row.id, folderId: row.rawFolderId, name: row.name, rowVersion: row.rowVersion });
 
 async function lockProject(tx: ScopedRepository, projectId: string, strength: "no key update" | "share"): Promise<void> {
-  const [row] = await tx.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).for(strength);
+  const [row] = await tx.select({ deletedAt: projects.deletedAt }).from(projects).where(eq(projects.id, projectId)).for(strength);
+  if (!row || row.deletedAt !== null) throw itemGone();
+}
+
+/** As `lockProject`, for an item that wants to come back into it. */
+async function lockProjectToRestore(tx: ScopedRepository, projectId: string, strength: "no key update" | "share"): Promise<void> {
+  const [row] = await tx.select({ deletedAt: projects.deletedAt }).from(projects).where(eq(projects.id, projectId)).for(strength);
   if (!row) throw itemGone();
+  if (row.deletedAt !== null) throw restoreConflict("This item cannot be restored: its project was removed.");
 }
 
 /** The live folder of this project, read under the project's lock. */
@@ -292,6 +300,88 @@ async function removeFile(repo: ScopedRepository, input: FileChange) {
 }
 
 /**
+ * Back into the folder it was deleted from while that one is live, else into the
+ * project itself. A file that went with its folder comes back with the folder.
+ */
+async function restoreFile(repo: ScopedRepository, input: { projectId: string; fileId: string; audit: AuditSource }) {
+  const { projectId, fileId } = input;
+  return repo.transaction(async (tx) => {
+    await lockProjectToRestore(tx, projectId, "share");
+    const [row] = await tx
+      .select()
+      .from(projectFiles)
+      .where(and(eq(projectFiles.id, fileId), eq(projectFiles.projectId, projectId), isNotNull(projectFiles.deletedAt), isNull(projectFiles.rawFolderId)))
+      .for("update");
+    if (!row) throw itemGone();
+    // A folder delete holds the project against the share lock above, so this stays true.
+    const [folder] =
+      row.deletedFromId === null
+        ? []
+        : await tx
+            .select({ id: rawFolders.id })
+            .from(rawFolders)
+            .where(and(eq(rawFolders.id, row.deletedFromId), eq(rawFolders.projectId, projectId), isNull(rawFolders.deletedAt)));
+    await updateFile(tx, row, { ...NOT_DELETED, deletionId: null, deletedFromId: null, rawFolderId: folder?.id ?? null });
+    await writeAudit(tx, input.audit, "project_file.restored", { type: "project_file", id: row.id }, { projectId, name: row.name, folderId: folder?.id ?? null });
+    return { restored: true, fileId: row.id };
+  });
+}
+
+/**
+ * The whole deletion: the folder, what was below it and their files. It goes back
+ * where it hung while that place is live and has room for it, else under the
+ * project; a name taken there too refuses the restore.
+ */
+async function restoreFolder(repo: ScopedRepository, input: { projectId: string; folderId: string; audit: AuditSource }) {
+  const { projectId, folderId } = input;
+  return uniqueName(() =>
+    repo.transaction(async (tx) => {
+      await lockProjectToRestore(tx, projectId, "no key update");
+      const [root] = await tx
+        .select()
+        .from(rawFolders)
+        .where(and(eq(rawFolders.id, folderId), eq(rawFolders.projectId, projectId), isNotNull(rawFolders.deletedAt), isNull(rawFolders.parentId)));
+      if (!root) throw itemGone();
+      const deletionId = root.deletionId!;
+      const gone = await tx
+        .select({ depth: rawFolders.depth })
+        .from(rawFolders)
+        .where(eq(rawFolders.deletionId, deletionId))
+        .orderBy(rawFolders.id)
+        .for("update");
+      await tx.select({ id: projectFiles.id }).from(projectFiles).where(eq(projectFiles.deletionId, deletionId)).orderBy(projectFiles.id).for("update");
+
+      const live = await tx
+        .select({ id: rawFolders.id, parentId: rawFolders.parentId, depth: rawFolders.depth, name: rawFolders.name })
+        .from(rawFolders)
+        .where(and(eq(rawFolders.projectId, projectId), isNull(rawFolders.deletedAt)));
+      if (live.length + gone.length > RAW_FOLDER_LIMITS.perProject) {
+        throw restoreConflict("This folder cannot be restored: the project has too many folders.");
+      }
+      const height = Math.max(...gone.map((row) => row.depth));
+      const siblings = (parentId: string | null) => live.filter((row) => row.parentId === parentId);
+      const taken = (parentId: string | null) => siblings(parentId).some((row) => row.name.toLowerCase() === root.name.toLowerCase());
+      const fits = (parentId: string | null) => !taken(parentId) && siblings(parentId).length < RAW_FOLDER_LIMITS.perParent;
+      const former = live.find((row) => row.id === root.deletedFromId);
+      const target = former && former.depth + height <= RAW_FOLDER_LIMITS.depth && fits(former.id) ? former : null;
+      if (!target && !fits(null)) {
+        throw restoreConflict("This folder cannot be restored: a folder of that name is in its place.");
+      }
+
+      const counts = await tx.raw.restore({ deletionId, rootId: root.id, parentId: target?.id ?? null, shift: target?.depth ?? 0 });
+      await writeAudit(
+        tx,
+        input.audit,
+        "raw_folder.restored",
+        { type: "raw_folder", id: root.id },
+        { name: root.name, projectId, parentId: target?.id ?? null, deletionId, ...counts },
+      );
+      return { restored: true, folderId: root.id, counts };
+    }),
+  );
+}
+
+/**
  * Says whose these items are (§8). The people must already see the project: this is
  * no way into it. Their rows are held, so nobody assigned here is being removed.
  */
@@ -396,4 +486,4 @@ async function assign(
   });
 }
 
-export const raw = { createFolder, renameFolder, moveFolder, removeFolder, renameFile, moveFiles, removeFile, assign };
+export const raw = { createFolder, renameFolder, moveFolder, removeFolder, renameFile, moveFiles, removeFile, restoreFile, restoreFolder, assign };

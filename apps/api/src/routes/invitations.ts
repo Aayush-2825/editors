@@ -13,6 +13,7 @@ import {
   inArray,
   projects,
   users,
+  isNull
 } from "@repo/db";
 import { findInvitationById } from "@repo/db/lookups";
 import type { InvitationConflictCode } from "@repo/shared";
@@ -249,7 +250,7 @@ export function createInvitationRoutes(deps: InvitationRoutesDeps): FastifyPlugi
               const remaining = await tx
                 .select({ id: projects.id })
                 .from(projects)
-                .where(inArray(projects.id, locked.projectIds))
+                .where(and(inArray(projects.id, locked.projectIds), isNull(projects.deletedAt)))
                 .orderBy(projects.id);
               for (const { id: projectId } of remaining) {
                 await tx
