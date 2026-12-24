@@ -395,7 +395,7 @@ describe("a delete × what else touches a video", () => {
       expect(after.currentVersionId).toBe(w.versionId);
     } else {
       // Ready and current first: deleting the current version is judged on that.
-      expect(results[0]).toBe("ready");
+      expect(results).toEqual(["ready", 200]);
       expect(second!.deletedAt === null ? second!.id : w.versionId).toBe(after.currentVersionId);
     }
   });
