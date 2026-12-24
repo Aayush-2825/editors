@@ -5,14 +5,10 @@ import Link from "next/link";
 import { SearchIcon } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "./menu";
+import { Button } from "@/components/ui/button";
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
+import { Tooltip } from "@/components/ui/tooltip";
+import { ICON_STROKE } from "@/lib/icon-stroke";
 import type {
   ShellCrumb,
   ShellMenuLink,
@@ -20,17 +16,20 @@ import type {
   ShellWorkspaceOption,
 } from "./types";
 
-export function SearchPill({ onOpen }: { onOpen: () => void }) {
+/** Reads as a field and opens the search dialog. Below 768px it is the icon alone, so its name is in a tooltip there. */
+export function SearchField({ onOpen }: { onOpen: () => void }) {
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-label="Search, Command K"
-      className="flex h-control min-h-9 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center items-center gap-2 rounded-full border border-control bg-raised px-3 text-body-sm text-fg-secondary hover:bg-selected md:min-w-56"
-    >
-      <SearchIcon aria-hidden="true" className="size-4 shrink-0" />
-      <span className="hidden flex-1 text-left md:inline">Search or Cmd+K</span>
-    </button>
+    <Tooltip content="Search" side="bottom" contentClassName="md:hidden">
+      <Button
+        flat
+        aria-label="Search, Command K"
+        onClick={onOpen}
+        className="font-normal text-fg-secondary max-md:px-2 md:min-w-56 md:justify-start"
+      >
+        <SearchIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-4 shrink-0" />
+        <span className="max-md:hidden">Search or Cmd+K</span>
+      </Button>
+    </Tooltip>
   );
 }
 
@@ -43,44 +42,44 @@ export interface AvatarMenuProps {
 
 export function AvatarMenu({ user, workspaces = [], links = [], onSignOut }: AvatarMenuProps) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
+    <Menu>
+      <MenuTrigger
         aria-label="Account menu"
-        className="inline-flex size-11 items-center justify-center rounded-full"
+        className="inline-flex size-11 shrink-0 items-center justify-center rounded-control"
       >
         <Avatar name={user.name} src={user.avatarUrl} />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64">
-        <DropdownMenuLabel className="flex flex-col gap-0.5 normal-case">
+      </MenuTrigger>
+      <MenuContent align="end" className="w-64">
+        <MenuLabel className="flex flex-col">
           <span className="truncate text-body-sm font-semibold text-fg-primary">{user.name}</span>
           <span className="truncate text-caption text-fg-muted">{user.email}</span>
-        </DropdownMenuLabel>
+        </MenuLabel>
         {workspaces.length > 1 ? (
           <>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
+            <MenuSeparator />
+            <MenuLabel>Workspaces</MenuLabel>
             {workspaces.map((ws) => (
-              <DropdownMenuItem key={ws.id} onSelect={() => void ws.onSelect()}>
+              <MenuItem key={ws.id} onSelect={() => void ws.onSelect()}>
                 <span className="flex-1 truncate">{ws.name}</span>
                 {ws.active ? <span className="text-caption text-fg-muted">Current</span> : null}
-              </DropdownMenuItem>
+              </MenuItem>
             ))}
           </>
         ) : null}
-        {links.length > 0 ? <DropdownMenuSeparator /> : null}
+        {links.length > 0 ? <MenuSeparator /> : null}
         {links.map((link) => (
-          <DropdownMenuItem key={link.href} asChild>
+          <MenuItem key={link.href} asChild>
             <Link href={link.href}>{link.label}</Link>
-          </DropdownMenuItem>
+          </MenuItem>
         ))}
         {onSignOut ? (
           <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={onSignOut}>Sign out</DropdownMenuItem>
+            <MenuSeparator />
+            <MenuItem onSelect={onSignOut}>Sign out</MenuItem>
           </>
         ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </MenuContent>
+    </Menu>
   );
 }
 
@@ -96,13 +95,13 @@ export interface TopBarProps {
 }
 
 /**
- * 52px top bar. No back or forward arrows (the browser has them) and no bell
+ * 52px top bar with a hairline below. No back or forward arrows (the browser has them) and no bell
  * (the Inbox rail icon carries the unread badge). "Customize" is not here: it
  * belongs on Home, once Home customization exists.
  */
 export function TopBar({ brand, breadcrumbs, start, onSearch, actions, menu }: TopBarProps) {
   return (
-    <header className="sticky top-0 z-30 flex h-topbar shrink-0 items-center gap-3 bg-canvas px-gutter">
+    <header className="sticky top-0 z-30 flex h-topbar shrink-0 items-center gap-3 border-b border-subtle bg-canvas px-gutter">
       {start ? (
         <>
           {start}
@@ -112,14 +111,13 @@ export function TopBar({ brand, breadcrumbs, start, onSearch, actions, menu }: T
         </>
       ) : (
         <>
-          <span className="text-h3 text-fg-strong lg:hidden">{brand}</span>
+          <span className="min-w-0 flex-1 truncate text-h3 text-fg-strong lg:hidden">{brand}</span>
           <div className="hidden min-w-0 flex-1 lg:block">
             <Breadcrumbs items={breadcrumbs} />
           </div>
-          <div className="flex-1 lg:hidden" />
         </>
       )}
-      {onSearch ? <SearchPill onOpen={onSearch} /> : null}
+      {onSearch ? <SearchField onOpen={onSearch} /> : null}
       {actions}
       {menu ? <AvatarMenu {...menu} /> : null}
     </header>
