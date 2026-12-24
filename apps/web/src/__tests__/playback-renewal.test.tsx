@@ -135,12 +135,12 @@ const failManifest = (code: number) =>
  * A fragment hls.js asks for again itself for half a minute, without a word, before it gives up.
  * It is first asked for before the one ahead of it is said to be buffered.
  */
-const giveUpOnFragment = async (code = 503) => {
-  emit("hlsFragLoading", { frag: { sn: 2 } });
-  emit("hlsFragLoading", { frag: { sn: 3 } });
-  emit("hlsFragBuffered", { frag: { sn: 2 } });
+const giveUpOnFragment = async (sn = 3) => {
+  emit("hlsFragLoading", { frag: { sn: sn - 1 } });
+  emit("hlsFragLoading", { frag: { sn } });
+  emit("hlsFragBuffered", { frag: { sn: sn - 1 } });
   await pass(35_000);
-  emit("hlsError", { type: "networkError", details: "fragLoadError", fatal: true, frag: { sn: 3 }, response: { code } });
+  emit("hlsError", { type: "networkError", details: "fragLoadError", fatal: true, frag: { sn }, response: { code: 503 } });
 };
 const buffer = () => emit("hlsFragBuffered", { frag: { sn: 0 } });
 /** Plays from `at`, as after a while of watching. */
@@ -212,8 +212,20 @@ describe("an expired address", () => {
     open();
     for (let turn = 1; turn <= 6; turn++) {
       await watch(turn * 900);
-      await giveUpOnFragment();
+      await giveUpOnFragment(turn * 225);
       await pass(100);
+      expect(loads()).toHaveLength(1 + turn);
+    }
+    expect(reloadButton()).toBeNull();
+  });
+
+  it("is renewed as often when it is one fragment that fails, but loads in between", async () => {
+    open();
+    for (let turn = 1; turn <= 6; turn++) {
+      await watch(900);
+      await giveUpOnFragment(225);
+      await pass(100);
+      emit("hlsFragBuffered", { frag: { sn: 225 } });
       expect(loads()).toHaveLength(1 + turn);
     }
     expect(reloadButton()).toBeNull();
@@ -297,6 +309,45 @@ describe("an address that stays refused", () => {
     }
     // The first follows a long good run and starts the count.
     expect(loads()).toHaveLength(4);
+    expect(reloadButton()).not.toBeNull();
+  });
+
+  it("is not asked for without end when two fragments fail in turn, each slowly", async () => {
+    open();
+    for (let turn = 0; turn < 10; turn++) {
+      await giveUpOnFragment(turn % 2 ? 13 : 3);
+      await pass(10_000);
+    }
+    expect(loads()).toHaveLength(4);
+    expect(reloadButton()).not.toBeNull();
+  });
+
+  /** Buffers for a while, paused, before it comes to the broken fragment. */
+  const reachBrokenFragment = async () => {
+    buffer();
+    await pass(40_000);
+    await giveUpOnFragment(9);
+    await pass(10_000);
+  };
+
+  it("is not asked for without end when a paused viewer is far from the broken fragment", async () => {
+    open();
+    for (let turn = 0; turn < 10; turn++) await reachBrokenFragment();
+    expect(loads()).toHaveLength(4);
+    expect(reloadButton()).not.toBeNull();
+  });
+
+  it("gets every retry again after Reload video, for the same fragment too", async () => {
+    open();
+    for (let turn = 0; turn < 10; turn++) await reachBrokenFragment();
+    act(() => void fireEvent.click(reloadButton()!));
+    const pressed = loads().length;
+    // One retry goes to the playlist; then the source serves well, up to the same fragment.
+    failManifest(500);
+    await pass(100);
+    expect(loads()).toHaveLength(pressed + 1);
+    for (let turn = 0; turn < 10; turn++) await reachBrokenFragment();
+    expect(loads()).toHaveLength(pressed + 1 + 3);
     expect(reloadButton()).not.toBeNull();
   });
 

@@ -54,6 +54,8 @@ export function usePlaybackSource(video: HTMLVideoElement | null, src: string) {
     let hasServed = false;
     /** When each fragment still awaited was first asked for: hls.js can take minutes to give up on one. */
     const asked = new Map<number | string, number>();
+    /** The last fragment to fail, until it loads: a paused viewer can be minutes away from a broken one. */
+    let failedSn: number | string | undefined;
     let hasFailed = false;
     /** Where a new source has yet to be taken to: the element itself is back at 0. */
     let resumeAt = 0;
@@ -80,10 +82,11 @@ export function usePlaybackSource(video: HTMLVideoElement | null, src: string) {
       if (isPlaying) playOn(video, speed);
     };
 
-    const onFailure = (since = Date.now()) => {
+    const onFailure = (since = Date.now(), sn?: number | string) => {
       // One failure is often told several times: by the picture, the sound and each quality.
       if (timer !== undefined || hasFailed) return;
-      if (hasServed && since - loadedAt > SERVED_MS) retries = 0;
+      if (hasServed && since - loadedAt > SERVED_MS && (sn === undefined || sn !== failedSn)) retries = 0;
+      failedSn = sn ?? failedSn;
       hls?.stopLoad();
       if (retries < RETRY_DELAYS_MS.length) {
         timer = setTimeout(load, RETRY_DELAYS_MS[retries++]);
@@ -97,6 +100,7 @@ export function usePlaybackSource(video: HTMLVideoElement | null, src: string) {
 
     restart.current = () => {
       hasFailed = false;
+      failedSn = undefined;
       retries = 0;
       setFailed(false);
       load();
@@ -125,13 +129,14 @@ export function usePlaybackSource(video: HTMLVideoElement | null, src: string) {
       hls.on(Hls.Events.FRAG_BUFFERED, (_event, { frag }) => {
         hasServed = true;
         asked.delete(frag.sn);
+        if (frag.sn === failedSn) failedSn = undefined;
       });
       hls.on(Hls.Events.ERROR, (_event, { type, details, fatal, frag, response }) => {
         if (type !== Hls.ErrorTypes.NETWORK_ERROR) return;
         const code = response?.code;
         const isRefused = code !== undefined && REFUSED.includes(code);
         // Not left to hls.js, which would go through the other qualities first.
-        if (fatal || (isRefused && details === Hls.ErrorDetails.FRAG_LOAD_ERROR)) onFailure(frag && asked.get(frag.sn));
+        if (fatal || (isRefused && details === Hls.ErrorDetails.FRAG_LOAD_ERROR)) onFailure(frag && asked.get(frag.sn), frag?.sn);
       });
     } else {
       listen("loadeddata", () => {
