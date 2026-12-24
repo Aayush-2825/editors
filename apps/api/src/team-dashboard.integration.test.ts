@@ -155,6 +155,24 @@ describe("team dashboard numbers", () => {
     expect(personOf((await dashboard()).people, "editor2").lastActivityAt).toBe(at.toISOString());
   });
 
+  it("are the same on the workload page, which an edit no longer moves", async () => {
+    await handle.db.update(tasks).set({ updatedAt: new Date(Date.now() + HOUR) }).where(eq(tasks.id, approved));
+    const rows = (await dashboard()).people;
+    const { editors } = await get("pm", "/workload");
+    for (const row of rows) {
+      const old = editors.find((e: { userId: string }) => e.userId === row.userId);
+      expect(old, row.name).toMatchObject({
+        activeCount: row.workload,
+        overdue: row.overdue,
+        dueSoon: row.dueSoon,
+        inReview: row.inReview,
+        deliveredThisWeek: row.deliveredThisWeek,
+        lastActivityAt: row.lastActivityAt,
+        isInactive48h: row.inactive,
+      });
+    }
+  });
+
   it("are the same in the drill-in, the CSV and the person's own Home", async () => {
     const row = personOf((await dashboard()).people, "editor");
     const drill = await get("pm", `/team-dashboard/${ids.editor}`);
