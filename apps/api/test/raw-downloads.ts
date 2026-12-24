@@ -1,6 +1,6 @@
 /** What the two suites of RD1 share: a whole raw folder to the disk. */
 import { eq, projectFiles, rawFolders, workspaces } from "@repo/db/testing";
-import type { RawManifest, RawManifestFile } from "@repo/shared";
+import type { RawLinks, RawManifest, RawManifestFile } from "@repo/shared";
 import { createStorageClient } from "@repo/storage";
 import { expect } from "vitest";
 import { analyzeTestDatabase, handle } from "./fixtures.js";
@@ -49,7 +49,9 @@ export async function startFilm() {
 }
 
 export const manifest = (who: Who, query = "", id = projectId) => as(who, "GET", `/projects/${id}/raw/manifest?${query}`);
+export const links = (who: Who, fileIds: string[], id = projectId) => as(who, "POST", `/projects/${id}/raw/files/download-links`, { fileIds });
 export const manifestOf = async (...args: Parameters<typeof manifest>) => (await manifest(...args)).json() as RawManifest;
+export const linksOf = async (...args: Parameters<typeof links>) => (await links(...args)).json() as RawLinks;
 
 export async function whileLocked(work: () => Promise<void>) {
   const set = (status: "active" | "read_only") =>
@@ -70,7 +72,9 @@ export async function walk(who: Who, query = "", limit = 2, id = projectId) {
     const response = await manifest(who, `${query}&limit=${limit}${cursor}`, id);
     expect(response.statusCode, response.body).toBe(200);
     const page = response.json() as RawManifest;
-    expect(page.files.length).toBeLessThanOrEqual(limit);
+    // Full but for the last: nothing was found and then taken out.
+    if (page.nextCursor) expect(page.files).toHaveLength(limit);
+    else expect(page.files.length).toBeLessThanOrEqual(limit);
     found.push(...page.files);
     cursor = page.nextCursor ? `&cursor=${page.nextCursor}` : "";
   } while (cursor);

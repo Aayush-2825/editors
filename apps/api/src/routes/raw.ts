@@ -18,6 +18,7 @@ import {
   and,
   eq,
   ilike,
+  inArray,
   isNull,
   keyset,
   projectFileMedia,
@@ -36,7 +37,9 @@ import {
   moveRawFilesSchema,
   moveRawFolderSchema,
   RAW_FOLDERS_SHOWN,
+  RAW_LINK_TTL_SECONDS,
   rawAssigneesQuerySchema,
+  rawLinksSchema,
   rawListQuerySchema,
   rawManifestQuerySchema,
   renameRawFileSchema,
@@ -44,6 +47,8 @@ import {
   sanitizeFileName,
   type RawFileItem,
   type RawFolderItem,
+  type RawLink,
+  type RawLinks,
   type RawManifest,
   type RawOwner,
 } from "@repo/shared";
@@ -58,6 +63,7 @@ import { ApiHttpError } from "../lib/errors.js";
 import { containing } from "../lib/search.js";
 import { idempotently } from "../lib/idempotency.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
+import { rateLimited } from "../plugins/auth-rate-limit.js";
 import { AuthzDeniedError, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 
 export interface RawRoutesDeps {
@@ -68,6 +74,8 @@ export interface RawRoutesDeps {
 }
 
 const RAW_URL_TTL_SECONDS = 900;
+/** Batches of links one person may ask for: at 200 files each, 6,000 files a minute. */
+const LINK_BATCHES = { max: 30, timeWindow: 60_000 };
 /** People offered at once; `q` finds the others. */
 const ASSIGNEES_SHOWN = 50;
 /** What a player shows. Anything else is only ever downloaded: a page or an SVG could run a script. */
@@ -167,6 +175,12 @@ export async function ownersOf(
 
 export function createRawRoutes(deps: RawRoutesDeps): FastifyPluginAsyncZod {
   return async (app) => {
+    /** On top of the limit per address, which people in one office share. */
+    const countLinkBatch = app.createRateLimit({
+      ...LINK_BATCHES,
+      keyGenerator: async (request) => `raw-links:${actorUserId((await requireRequestAuthz(deps, request)).actor)}`,
+    });
+
     app.get(
       "/api/v1/workspace/projects/:projectId/raw",
       { schema: { params: projectParams, querystring: rawListQuerySchema } },
@@ -497,6 +511,51 @@ export function createRawRoutes(deps: RawRoutesDeps): FastifyPluginAsyncZod {
         }
         if (!PLAYABLE.test(file.mimeType)) throw unavailable();
         return { id: file.id, source: "original", mimeType: file.mimeType, ...(await sign(file.objectKey)) };
+      },
+    );
+
+    // Links to many originals at once. Whoever holds one has the file, so they are short,
+    // go into the answer alone, and are never logged or stored: no idempotency key either,
+    // for that would keep the answer.
+    app.post(
+      "/api/v1/workspace/projects/:projectId/raw/files/download-links",
+      { schema: { params: projectParams, body: rawLinksSchema } },
+      async (request): Promise<RawLinks> => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const { projectId } = request.params;
+        const { fileIds } = request.body;
+        const policy = await authz.load({ projectIds: [projectId], projectFileIds: fileIds });
+        assertRawOf(authz, policy, projectId);
+        const batch = await countLinkBatch(request);
+        if (!batch.isAllowed && batch.isExceeded) throw rateLimited(batch.ttl / 1000);
+        const { storage } = deps;
+        if (!storage) throw new ApiHttpError(503, "STORAGE_UNAVAILABLE", "Object storage client is not configured.");
+
+        const allowed = fileIds.filter(
+          (id) =>
+            authorize(policy, { kind: "project_file", id }, "download").allow && policy.projectFiles.get(id)?.projectId === projectId,
+        );
+        const rows = await repo
+          .select({ id: projectFiles.id, name: projectFiles.name, objectKey: projectFiles.objectKey })
+          .from(projectFiles)
+          .where(and(eq(projectFiles.projectId, projectId), inArray(projectFiles.id, allowed), isNull(projectFiles.deletedAt)));
+        const byId = new Map(rows.map((row) => [row.id, row]));
+        const files = await Promise.all(
+          fileIds.map(async (id): Promise<RawLink> => {
+            const file = byId.get(id);
+            if (!file) return { id, denied: "not_found" };
+            // A stored key is data: never sign one that leaves this workspace.
+            if (!isWorkspaceObjectKey(file.objectKey, repo.workspaceId)) return { id, denied: "unavailable" };
+            // Never empty, for without a name the link would open the file in place.
+            const fileName = sanitizeFileName(file.name);
+            return { id, fileName, url: await storage.presignGetObject(file.objectKey, RAW_LINK_TTL_SECONDS, fileName) };
+          }),
+        );
+        // Before the answer: without its row, no one gets a link.
+        const count = files.filter((file) => "url" in file).length;
+        await commands.auditLinks(repo, { projectId, count, audit: auditOf(authz, request) });
+        return { files, expiresInSeconds: RAW_LINK_TTL_SECONDS };
       },
     );
 
