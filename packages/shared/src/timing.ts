@@ -93,3 +93,15 @@ export function startOfWeek(now: Date, timeZone: string): Date {
   const guess = monday - inZone(new Date(monday), timeZone).offset;
   return new Date(monday - inZone(new Date(guess), timeZone).offset);
 }
+
+/** Monday 00:00 of the week after the one `now` is in. */
+export function startOfNextWeek(now: Date, timeZone: string): Date {
+  // Eight days on is in the next week, however long this week's days were.
+  return startOfWeek(new Date(startOfWeek(now, timeZone).getTime() + 8 * 86_400_000), timeZone);
+}
+
+/** The `count` calendar days of a zone that end on the day `now` is in, oldest first. */
+export function lastDays(now: Date, count: number, timeZone: string): string[] {
+  const today = inZone(now, timeZone).day;
+  return Array.from({ length: count }, (_, i) => new Date(today - (count - 1 - i) * 86_400_000).toISOString().slice(0, 10));
+}

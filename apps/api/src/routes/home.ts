@@ -23,7 +23,7 @@ import {
   workspaces,
   type Database,
 } from "@repo/db";
-import { dayIn, storageHardStopBytes, type HomeWidgetType } from "@repo/shared";
+import { dayIn, lastDays, startOfNextWeek, storageHardStopBytes, type HomeWidgetType } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { editorBalances } from "../lib/editor-balances.js";
@@ -100,10 +100,9 @@ export function createHomeRoutes(deps: HomeRoutesDeps): FastifyPluginAsyncZod {
         },
         clips_needing_revision: async () => ({ tasks: await myTasks(undefined, "changes_requested") }),
         // Before next Monday in the workspace's zone, so what is already late is here too.
-        due_this_week: async () => ({ tasks: await myTasks(new Date((await everyone()).weekStart.getTime() + 7 * DAY_MS)) }),
+        due_this_week: async () => ({ tasks: await myTasks(startOfNextWeek(now, await workspaceZone(repo))) }),
         upload_cadence: async () => {
           const zone = await workspaceZone(repo);
-          const since = new Date(now.getTime() - (CADENCE_DAYS - 1) * DAY_MS);
           const uploads = await repo
             .select({ at: versions.createdAt })
             .from(versions)
@@ -113,11 +112,12 @@ export function createHomeRoutes(deps: HomeRoutesDeps): FastifyPluginAsyncZod {
                 isNull(versions.deletedAt),
                 isNull(deliverables.deletedAt),
                 inLiveProject(deliverables.projectId),
-                gte(versions.createdAt, new Date(since.getTime() - DAY_MS)),
+                // A day to spare: some of these days are longer than 24 hours.
+                gte(versions.createdAt, new Date(now.getTime() - (CADENCE_DAYS + 1) * DAY_MS)),
                 seesEveryone ? undefined : eq(versions.uploadedBy, userId),
               ),
             );
-          const days = new Map(Array.from({ length: CADENCE_DAYS }, (_, i) => [dayIn(new Date(since.getTime() + i * DAY_MS), zone), 0]));
+          const days = new Map(lastDays(now, CADENCE_DAYS, zone).map((day) => [day, 0]));
           for (const { at } of uploads) {
             const day = dayIn(at, zone);
             if (days.has(day)) days.set(day, days.get(day)! + 1);
