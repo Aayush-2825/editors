@@ -131,9 +131,12 @@ export function hasVersion(): SQL {
 /**
  * The outer row's project is not deleted; a row without a project passes. For a
  * query that does not join `projects`: one that does asks `projects.deleted_at`.
+ *
+ * A scalar subquery on purpose: `not exists` becomes a join, which reorders rows
+ * that tie on a list's sort column, and a limit then returns other rows.
  */
 export function inLiveProject(projectId: AnyColumn): SQL {
-  return sql`not exists (select 1 from ${projects} where ${projects.id} = ${projectId} and ${projects.deletedAt} is not null)`;
+  return sql`(select ${projects.deletedAt} from ${projects} where ${projects.id} = ${projectId}) is null`;
 }
 
 /** The outer `share_links` row points at nothing deleted. */
