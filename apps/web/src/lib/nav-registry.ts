@@ -138,7 +138,7 @@ export const NAV_REGISTRY: readonly NavEntry[] = [
     id: "billing",
     label: "Billing",
     shortLabel: "Billing",
-    href: "/billing",
+    href: "/settings/billing",
     icon: "billing",
     roles: ["agency_owner"],
     flag: "always",
@@ -193,7 +193,9 @@ export function visibleNavEntries(
 
 export function isNavActive(entry: NavEntry, pathname: string): boolean {
   if (entry.exact) return pathname === entry.href;
-  const base = entry.href.startsWith("/settings") ? "/settings" : entry.href;
+  // Billing is a pane of Settings with its own entry: only that one lights up there.
+  if (entry.id === "settings" && pathname.startsWith("/settings/billing")) return false;
+  const base = entry.id === "settings" ? "/settings" : entry.href;
   return pathname === base || pathname.startsWith(`${base}/`);
 }
 

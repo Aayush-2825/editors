@@ -6,7 +6,7 @@
 import * as React from "react";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import BillingPage from "@/app/billing/page";
+import { BillingSettings as BillingPage } from "@/components/settings/billing-settings";
 import TeamManagementPage from "@/app/team/page";
 import { PayoutsWorkspaceClient } from "@/components/payouts/payouts-workspace-client";
 import { ProjectMembersPanel } from "@/components/projects/project-members-panel";
@@ -174,6 +174,7 @@ it("billing invoices load more", async () => {
   });
   const invoices = twoPages("invoices", [invoice(1)], [invoice(2)], { _perm: { actions: [] } });
   api.listBillingInvoices.mockImplementation((_slug, page: { cursor?: string } = {}) => invoices(page.cursor));
+  api.getCurrentWorkspace.mockResolvedValue({ workspace: { name: "S", status: "active" }, _perm: { actions: ["view_billing"] } });
   api.getWorkspaceBilling.mockResolvedValue({
     planConfig: { tierName: "standard", storageQuotaBytes: 1e9, burstPercent: 10, overageEnabled: false },
     workspaceStatus: "active",

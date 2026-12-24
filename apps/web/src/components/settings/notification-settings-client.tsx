@@ -32,6 +32,7 @@ import {
   toast,
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
+import { SettingsPanes } from "@/components/settings/settings-panes";
 import { api, type MeResponse, type NotificationPreferencesRow } from "@/lib/api-client";
 import { hasActiveSession } from "@/lib/auth-client";
 
@@ -170,6 +171,7 @@ export function NotificationSettingsClient({
           : null
       }
     >
+      <SettingsPanes current="notifications">
       <div className="mx-auto w-full max-w-3xl space-y-6">
         <header>
           <h1 className="text-lg font-semibold text-foreground">
@@ -329,6 +331,7 @@ export function NotificationSettingsClient({
           </CardContent>
         </Card>
       </div>
+      </SettingsPanes>
     </AppStudioFrame>
   );
 }

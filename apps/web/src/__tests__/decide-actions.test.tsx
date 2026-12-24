@@ -46,7 +46,7 @@ describe("who may decide", () => {
 
   it.each([
     ["state", "You have already decided on this review."],
-    ["read_only", "This workspace is read-only until billing is settled."],
+    ["read_only", "This workspace is read-only. Contact your workspace owner."],
   ])("shows both disabled for %s, and says why", async (reason, copy) => {
     mount({ actions: ["view"], denied: { approve: reason, request_changes: reason } });
     for (const name of ["Approve v2", "Request changes"]) {

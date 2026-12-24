@@ -1,7 +1,7 @@
 import * as React from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { AuthFrame } from "@/components/auth/auth-frame";
+import { AuthCard } from "@/components/auth/auth-card";
 import { SignInForm } from "@/components/auth/sign-in-form";
 import { ClientPortalShell } from "@/components/shell/client-portal-shell";
 
@@ -89,15 +89,14 @@ describe("@repo/web auth and portal components", () => {
     });
   });
 
-  it("renders AuthFrame with isolated session copy, login method tabs, and rememberMe toggle", async () => {
+  it("renders the sign-in card with isolated session copy, login method tabs, and rememberMe toggle", async () => {
     render(
-      <AuthFrame
+      <AuthCard
         title="Sign in to acme"
         subtitle="Studio access"
-        workspaceSlug="acme"
       >
         <SignInForm workspaceSlug="acme" />
-      </AuthFrame>,
+      </AuthCard>,
     );
 
     await waitFor(() => {

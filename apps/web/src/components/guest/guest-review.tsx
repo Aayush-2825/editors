@@ -67,9 +67,10 @@ export function GuestReview() {
         deliverableId={deliverable.id}
         viewer="external"
         canChooseAudience={false}
-        {...commentAccess(version._perm, disabledCopy)}
+        // Read-only, the shell has said so: no composer stands there unusable.
+        {...(share.workspaceStatus === "read_only" ? { canComment: false } : commentAccess(version._perm, disabledCopy))}
         beforeCommenting={
-          share.requiresGuestEntry ? (
+          share.requiresGuestEntry && share.canComment ? (
             <Button flat className="w-full" onClick={() => setEntering(true)}>
               Add your name to comment
             </Button>
@@ -86,7 +87,7 @@ export function GuestReview() {
               status={version._perm.actions.includes("approve") ? WAITING_FOR_YOU : CLIENT_REVIEW_STATUS[version.reviewStatus]}
             >
               {/* By version: a press on one must not carry over to another. */}
-              {isReview ? <GuestDecide key={version.id} version={version} /> : null}
+              {isReview && share.canDecide ? <GuestDecide key={version.id} version={version} /> : null}
             </ReviewBar>
             {request ? <RequestStrip request={request} /> : null}
           </>
@@ -96,7 +97,7 @@ export function GuestReview() {
             await api.postShareComment(token, version.id, draft);
           } catch (error) {
             // Out of the link, or without a session any more: the page has to say so.
-            if (error instanceof ApiClientError && [401, 404, 410].includes(error.status)) await reload().catch(() => undefined);
+            if (error instanceof ApiClientError && [401, 403, 404, 410].includes(error.status)) await reload().catch(() => undefined);
             throw error;
           }
           // The note is saved, whether or not it can be read back now.

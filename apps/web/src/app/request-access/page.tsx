@@ -3,35 +3,19 @@
 import * as React from "react";
 import Link from "next/link";
 import {
-  AlertCircleIcon,
-  ArrowRightIcon,
-  CheckCircle2Icon,
-} from "lucide-react";
-import {
   ACCESS_REQUEST_BUYING_ROUTES,
   ACCESS_REQUEST_TEAM_SIZES,
   type AccessRequestBuyingRoute,
   type AccessRequestTeamSize,
 } from "@repo/shared";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-  Button,
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-  Input,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Spinner,
-  Textarea,
-} from "@repo/ui";
-import { AuthFrame } from "@/components/auth/auth-frame";
+import { AuthCard } from "@/components/auth/auth-card";
+import { authAction, AuthError, authLink, AuthNotice } from "@/components/auth/auth-parts";
+import { Button, flatButtonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/cn";
 import { api } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
 
@@ -94,7 +78,7 @@ export default function RequestAccessPage() {
   };
 
   return (
-    <AuthFrame
+    <AuthCard
       title={submitted ? "Request received" : "Request studio access"}
       subtitle={
         submitted
@@ -105,19 +89,13 @@ export default function RequestAccessPage() {
         <div className="flex flex-col gap-2">
           <span>
             Already invited?{" "}
-            <Link
-              href="/accept-invite"
-              className="text-foreground underline-offset-4 hover:underline"
-            >
+            <Link href="/accept-invite" className={authLink}>
               Accept invitation
             </Link>
           </span>
           <span>
             Have an account?{" "}
-            <Link
-              href="/sign-in"
-              className="text-foreground underline-offset-4 hover:underline"
-            >
+            <Link href="/sign-in" className={authLink}>
               Sign in
             </Link>
           </span>
@@ -126,158 +104,107 @@ export default function RequestAccessPage() {
     >
       {submitted ? (
         <div className="flex flex-col gap-4">
-          <Alert variant="success">
-            <CheckCircle2Icon />
-            <AlertTitle>We will be in touch</AlertTitle>
-            <AlertDescription>
-              Your request is queued for review. If your email already has a
-              pending request, we will use that one instead.
-            </AlertDescription>
-          </Alert>
-          <Button asChild variant="outline">
-            <Link href="/">Back to Codec Studio</Link>
-          </Button>
+          <AuthNotice tone="success" title="We will be in touch">
+            Your request is queued for review. If your email already has a pending request, we will use that one instead.
+          </AuthNotice>
+          <Link href="/" className={cn(flatButtonVariants(), authAction)}>
+            Back to Codec Studio
+          </Link>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
-          {errorMsg ? (
-            <Alert variant="destructive">
-              <AlertCircleIcon />
-              <AlertTitle>Request not sent</AlertTitle>
-              <AlertDescription>{errorMsg}</AlertDescription>
-            </Alert>
-          ) : null}
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <AuthError title="Request not sent" message={errorMsg} />
 
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="access-name">Your name</FieldLabel>
-              <Input
-                id="access-name"
-                autoComplete="name"
-                required
-                value={name}
-                onChange={(event) => setName(event.target.value)}
+          <Labelled id="access-name" label="Your name">
+            <Input id="access-name" autoComplete="name" required value={name} onChange={(event) => setName(event.target.value)} readOnly={pending} />
+          </Labelled>
+          <Labelled id="access-email" label="Work email">
+            <Input
+              id="access-email"
+              type="email"
+              autoComplete="email"
+              required
+              placeholder="you@agency.studio"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              readOnly={pending}
+            />
+          </Labelled>
+          <Labelled id="access-agency" label="Agency name">
+            <Input
+              id="access-agency"
+              autoComplete="organization"
+              required
+              value={agencyName}
+              onChange={(event) => setAgencyName(event.target.value)}
+              readOnly={pending}
+            />
+          </Labelled>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Labelled id="access-team-size" label="Team size">
+              <Select
+                id="access-team-size"
+                value={teamSize}
+                onChange={(event) => setTeamSize(event.target.value as AccessRequestTeamSize)}
                 disabled={pending}
-              />
-            </Field>
-
-            <Field>
-              <FieldLabel htmlFor="access-email">Work email</FieldLabel>
-              <Input
-                id="access-email"
-                type="email"
-                autoComplete="email"
-                required
-                placeholder="you@agency.studio"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
+              >
+                {ACCESS_REQUEST_TEAM_SIZES.map((size) => (
+                  <option key={size} value={size}>
+                    {TEAM_SIZE_LABELS[size]}
+                  </option>
+                ))}
+              </Select>
+            </Labelled>
+            <Labelled id="access-route" label="Starting point">
+              <Select
+                id="access-route"
+                value={buyingRoute}
+                onChange={(event) => setBuyingRoute(event.target.value as AccessRequestBuyingRoute)}
                 disabled={pending}
-              />
-            </Field>
+              >
+                {ACCESS_REQUEST_BUYING_ROUTES.map((route) => (
+                  <option key={route} value={route}>
+                    {ROUTE_LABELS[route]}
+                  </option>
+                ))}
+              </Select>
+            </Labelled>
+          </div>
 
-            <Field>
-              <FieldLabel htmlFor="access-agency">Agency name</FieldLabel>
-              <Input
-                id="access-agency"
-                autoComplete="organization"
-                required
-                value={agencyName}
-                onChange={(event) => setAgencyName(event.target.value)}
-                disabled={pending}
-              />
-            </Field>
+          <Labelled id="access-message" label="What are you trying to improve?">
+            <Textarea
+              id="access-message"
+              rows={4}
+              placeholder="Client review, version tracking, editor workload..."
+              value={message}
+              onChange={(event) => setMessage(event.target.value)}
+              readOnly={pending}
+            />
+            <p className="text-caption text-fg-muted">Optional. Keep it short; we will follow up with a walkthrough.</p>
+          </Labelled>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field>
-                <FieldLabel htmlFor="access-team-size">Team size</FieldLabel>
-                <Select
-                  value={teamSize}
-                  onValueChange={(value) =>
-                    setTeamSize(value as AccessRequestTeamSize)
-                  }
-                  disabled={pending}
-                >
-                  <SelectTrigger id="access-team-size">
-                    <SelectValue placeholder="Select team size" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ACCESS_REQUEST_TEAM_SIZES.map((size) => (
-                      <SelectItem key={size} value={size}>
-                        {TEAM_SIZE_LABELS[size]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
+          <div aria-hidden="true" className="hidden">
+            <label>
+              Website
+              <input autoComplete="off" tabIndex={-1} value={website} onChange={(event) => setWebsite(event.target.value)} />
+            </label>
+          </div>
 
-              <Field>
-                <FieldLabel htmlFor="access-route">Starting point</FieldLabel>
-                <Select
-                  value={buyingRoute}
-                  onValueChange={(value) =>
-                    setBuyingRoute(value as AccessRequestBuyingRoute)
-                  }
-                  disabled={pending}
-                >
-                  <SelectTrigger id="access-route">
-                    <SelectValue placeholder="Select route" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ACCESS_REQUEST_BUYING_ROUTES.map((route) => (
-                      <SelectItem key={route} value={route}>
-                        {ROUTE_LABELS[route]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-            </div>
-
-            <Field>
-              <FieldLabel htmlFor="access-message">
-                What are you trying to improve?
-              </FieldLabel>
-              <Textarea
-                id="access-message"
-                rows={4}
-                placeholder="Client review, version tracking, editor workload..."
-                value={message}
-                onChange={(event) => setMessage(event.target.value)}
-                disabled={pending}
-              />
-              <FieldDescription>
-                Optional. Keep it short; we will follow up with a walkthrough.
-              </FieldDescription>
-            </Field>
-
-            <div aria-hidden="true" className="hidden">
-              <label>
-                Website
-                <input
-                  autoComplete="off"
-                  tabIndex={-1}
-                  value={website}
-                  onChange={(event) => setWebsite(event.target.value)}
-                />
-              </label>
-            </div>
-          </FieldGroup>
-
-          <Button type="submit" variant="brand" disabled={pending}>
-            {pending ? (
-              <>
-                <Spinner data-icon="inline-start" />
-                Sending request...
-              </>
-            ) : (
-              <>
-                Request access
-                <ArrowRightIcon data-icon="inline-end" />
-              </>
-            )}
+          <Button flat type="submit" variant="primary" className={authAction} loading={pending}>
+            Request access
           </Button>
         </form>
       )}
-    </AuthFrame>
+    </AuthCard>
+  );
+}
+
+function Labelled({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <Label htmlFor={id}>{label}</Label>
+      {children}
+    </div>
   );
 }

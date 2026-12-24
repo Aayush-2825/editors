@@ -6,15 +6,15 @@ import { LockIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
 
 export interface ReadOnlyBannerProps {
-  /** Why the workspace is read-only, from the fixed copy map. */
-  reason: string;
+  /** What is true of the workspace, in fixed words. */
+  message: string;
   /** Owners get a link to Billing; leave it out for everyone else. */
   billingHref?: string;
   className?: string;
 }
 
 /** Below the top bar. Not dismissible: it states why and, for owners, where to fix it. */
-export function ReadOnlyBanner({ reason, billingHref, className }: ReadOnlyBannerProps) {
+export function ReadOnlyBanner({ message, billingHref, className }: ReadOnlyBannerProps) {
   const ref = React.useRef<HTMLDivElement>(null);
   // The review screen subtracts `--banner-h` from the room it has (theme.css).
   React.useLayoutEffect(() => {
@@ -40,9 +40,7 @@ export function ReadOnlyBanner({ reason, billingHref, className }: ReadOnlyBanne
       )}
     >
       <LockIcon aria-hidden="true" className="size-4 shrink-0" />
-      <p className="flex-1">
-        <span className="font-semibold">Read-only.</span> {reason}
-      </p>
+      <p className="flex-1">{message}</p>
       {billingHref ? (
         <Link href={billingHref} className="font-semibold underline underline-offset-2">
           Go to Billing

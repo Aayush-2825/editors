@@ -1,16 +1,19 @@
 import type * as React from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { OUTSIDE_READ_ONLY } from "@/lib/reason-copy";
 import { OutsideCopy } from "@/lib/use-copy";
 
 export interface GuestShellProps {
   workspaceName?: string;
   /** "Reviewing as <name>" once the guest has said who they are. */
   reviewerName?: string | null;
+  /** The studio takes no changes. Said without why. */
+  readOnly?: boolean;
   children: React.ReactNode;
 }
 
 /** Guest Share shell: no navigation and no account, just the studio's name, who is reviewing, and the content. */
-export function GuestShell({ workspaceName, reviewerName, children }: GuestShellProps) {
+export function GuestShell({ workspaceName, reviewerName, readOnly, children }: GuestShellProps) {
   return (
     <OutsideCopy>
       <TooltipProvider>
@@ -21,7 +24,14 @@ export function GuestShell({ workspaceName, reviewerName, children }: GuestShell
               {reviewerName ? <span className="truncate text-body text-fg-secondary">Reviewing as {reviewerName}</span> : null}
             </div>
           </header>
-          <main className="mx-auto flex min-h-0 w-full max-w-portal flex-1 flex-col px-gutter py-4 text-body-lg">{children}</main>
+          <main className="mx-auto flex min-h-0 w-full max-w-portal flex-1 flex-col px-gutter py-4 text-body-lg">
+            {readOnly ? (
+              <p role="status" className="pb-4 text-body text-fg-secondary">
+                {OUTSIDE_READ_ONLY}
+              </p>
+            ) : null}
+            {children}
+          </main>
         </div>
       </TooltipProvider>
     </OutsideCopy>

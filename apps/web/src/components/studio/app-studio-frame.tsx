@@ -23,7 +23,7 @@ import { api, type MeResponse } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
 import { useWorkspaceSession } from "@/components/providers";
 import { useWorkspaceNotifications } from "@/components/notifications/notification-provider";
-import { ReadOnlyBanner } from "@/components/ui/read-only-banner";
+import { workspaceStateBanner } from "@/components/studio/workspace-state-banner";
 import { AppShell } from "@/components/shell/app-shell";
 import { ContextPanel } from "@/components/shell/context-panel";
 import type { SidebarContent } from "@/components/shell/sidebar";
@@ -60,12 +60,9 @@ export interface AppStudioFrameProps {
   headerActions?: React.ReactNode;
   sidebar?: SidebarContent;
   inspector?: React.ReactNode;
-  banner?: React.ReactNode;
   children: React.ReactNode;
 }
 
-const READ_ONLY_REASON =
-  "Existing cuts and review links stay playable while changes are paused.";
 
 /**
  * The staff App shell wrapper: resolves session, role and `_perm` into the
@@ -83,7 +80,6 @@ export function AppStudioFrame({
   headerActions,
   sidebar,
   inspector,
-  banner,
   density,
   children,
 }: AppStudioFrameProps) {
@@ -108,7 +104,7 @@ export function AppStudioFrame({
       ? (sessionCtx?.currentWorkspace?.workspace.name ?? workspaceName)
       : workspaceName;
   const effectiveWorkspaceStatus =
-    workspaceStatus ?? sessionCtx?.currentWorkspace?.workspace.status;
+    sessionCtx?.currentWorkspace?.workspace.status ?? workspaceStatus;
   const effectiveUser =
     user ??
     (mode === "tenant" && sessionCtx?.currentWorkspace
@@ -235,13 +231,13 @@ export function AppStudioFrame({
 
   const controlPlane = mode === "control-plane";
   const resolvedBanner =
-    banner ??
-    (effectiveWorkspaceStatus === "read_only" && !controlPlane ? (
-      <ReadOnlyBanner
-        reason={READ_ONLY_REASON}
-        billingHref={actions.includes("view_billing") ? "/billing" : undefined}
-      />
-    ) : undefined);
+    controlPlane
+      ? undefined
+      : workspaceStateBanner({
+          status: effectiveWorkspaceStatus,
+          isOwner: actions.includes("view_billing"),
+          lockSource: sessionCtx?.currentWorkspace?.workspace.lockSource,
+        });
 
   return (
     <AppShell
@@ -397,9 +393,9 @@ function controlPlaneItems(
       id: "billing",
       label: "Billing",
       shortLabel: "Billing",
-      href: "/billing",
+      href: "/settings/billing",
       icon: "billing",
-      active: pathname.startsWith("/billing"),
+      active: pathname.startsWith("/settings/billing"),
       section: "utility",
     });
   }
@@ -409,7 +405,7 @@ function controlPlaneItems(
     shortLabel: "Settings",
     href: "/settings/security",
     icon: "settings",
-    active: pathname.startsWith("/settings"),
+    active: pathname.startsWith("/settings") && !pathname.startsWith("/settings/billing"),
     section: "utility",
   });
   return items;

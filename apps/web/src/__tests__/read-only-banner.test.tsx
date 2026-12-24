@@ -13,7 +13,7 @@ const published = () => document.documentElement.style.getPropertyValue("--banne
 describe("ReadOnlyBanner", () => {
   it("publishes its height while it is on screen", () => {
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(37);
-    const view = render(<ReadOnlyBanner reason="Paused." />);
+    const view = render(<ReadOnlyBanner message="Paused." />);
     expect(published()).toBe("37px");
     view.unmount();
     expect(published()).toBe("");

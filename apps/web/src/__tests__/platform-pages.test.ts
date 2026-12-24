@@ -1,5 +1,5 @@
 /** D17: the platform console reads and writes through `/api/v1/platform/*` only. */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api-client";
@@ -7,10 +7,17 @@ import { api } from "../lib/api-client";
 /** The signed-in user's own identity: no tenant data. */
 const IDENTITY = ["/api/v1/me"];
 
-const methodsUsedBy = (file: string) => {
-  const source = readFileSync(path.resolve(__dirname, "..", file), "utf8");
-  return [...new Set([...source.matchAll(/(?<!typeof )\bapi\.(\w+)\(/g)].map((m) => m[1]!))];
-};
+const read = (file: string) => readFileSync(path.resolve(__dirname, "..", file), "utf8");
+
+/** The page and everything it is made of. */
+const CONSOLE = [
+  "app/admin/page.tsx",
+  ...readdirSync(path.resolve(__dirname, "../components/platform")).map((file) => `components/platform/${file}`),
+];
+
+const methodsUsedBy = (...files: string[]) => [
+  ...new Set(files.flatMap((file) => [...read(file).matchAll(/(?<!typeof )\bapi\.(\w+)\(/g)].map((m) => m[1]!))),
+];
 
 /** The path each client method requests. */
 async function pathsOf(methods: string[]): Promise<string[]> {
@@ -28,16 +35,15 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("platform console API calls", () => {
   it("the page calls only platform routes", async () => {
-    const methods = methodsUsedBy("app/admin/page.tsx");
-    expect(methods.length).toBeGreaterThan(5);
+    const methods = methodsUsedBy(...CONSOLE);
+    expect(methods.length).toBeGreaterThan(12);
     const paths = await pathsOf(methods);
     expect(paths).toHaveLength(methods.length);
     expect(paths.filter((p) => !p.startsWith("/api/v1/platform/") && !IDENTITY.includes(p))).toEqual([]);
   });
 
   it("its own shell calls no tenant route", async () => {
-    const source = readFileSync(path.resolve(__dirname, "..", "app/admin/page.tsx"), "utf8");
-    expect(source).not.toContain("AppStudioFrame");
+    for (const file of CONSOLE) expect(read(file)).not.toContain("AppStudioFrame");
     const paths = await pathsOf(methodsUsedBy("components/shell/platform-shell.tsx"));
     expect(paths.filter((p) => !IDENTITY.includes(p))).toEqual([]);
     // No search box, workspace switcher or notification feed to reach one with.

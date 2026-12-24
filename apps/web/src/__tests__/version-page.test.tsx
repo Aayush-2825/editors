@@ -355,6 +355,39 @@ describe("the client switch", () => {
   });
 });
 
+describe("an approved version", () => {
+  const primaries = () => screen.getAllByRole("button").filter((button) => button.className.includes("bg-accent-bg"));
+  const approved = (perm: object, assetPerm: object) => {
+    const base = detail();
+    return {
+      ...base,
+      asset: { ...base.asset, _perm: { rowVersion: 7, ...assetPerm } },
+      version: { ...base.version, reviewStatus: "approved", isClientVisible: true, _perm: { rowVersion: 3, ...perm } },
+    };
+  };
+  const ASKS = ["request_review_internal", "request_review_client", "set_client_visible", "set_download_access"];
+
+  it("has Deliver as its one primary action in a read-only workspace", async () => {
+    mocks.getVideoVersionDetail.mockResolvedValue(
+      approved(
+        { actions: ["view"], denied: Object.fromEntries(ASKS.map((action) => [action, "read_only"])) },
+        { actions: ["view"], denied: { deliver: "read_only" } },
+      ),
+    );
+    open();
+    expect(await screen.findByRole("button", { name: "Deliver" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Send to client" }).getAttribute("aria-disabled")).toBe("true");
+    expect(primaries().map((button) => button.textContent)).toEqual(["Deliver"]);
+  });
+
+  it("has Deliver as its one primary action where the client may also be asked again", async () => {
+    mocks.getVideoVersionDetail.mockResolvedValue(approved({ actions: ["view", ...ASKS] }, { actions: ["view", "deliver"] }));
+    open();
+    expect(await screen.findByRole("button", { name: "Deliver" })).toBeTruthy();
+    expect(primaries().map((button) => button.textContent)).toEqual(["Deliver"]);
+  });
+});
+
 describe("loading and refusal", () => {
   it("sends a client to the portal", async () => {
     mocks.getVideoVersionDetail.mockResolvedValue({ deliverable: {}, version: {} });

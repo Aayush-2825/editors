@@ -37,17 +37,25 @@ export interface SendToClientProps {
   available: boolean;
   /** Whether links may be made to this video: an address gets one. */
   canInvite: boolean;
+  /** The page already offers its one primary action elsewhere. */
+  hasPrimary?: boolean;
   refresh: () => Promise<unknown>;
 }
 
 /** "Send to client": shows the version to the client and asks for their review, in one step. */
-export function SendToClient({ version, available, canInvite, refresh }: SendToClientProps) {
+export function SendToClient({ version, available, canInvite, hasPrimary = false, refresh }: SendToClientProps) {
   const [asking, setAsking] = React.useState(false);
   const [sent, setSent] = React.useState<{ to: string; url: string } | null>(null);
   return (
     <>
       {available && offersSendToClient(version._perm) ? (
-        <ActionButton flat action="request_review_client" perm={version._perm} variant="primary" onPress={() => setAsking(true)}>
+        <ActionButton
+          flat
+          action="request_review_client"
+          perm={version._perm}
+          variant={hasPrimary ? "secondary" : "primary"}
+          onPress={() => setAsking(true)}
+        >
           Send to client
         </ActionButton>
       ) : null}
@@ -65,7 +73,7 @@ function SendDialog({
   refresh,
   onSent,
   onClose,
-}: Omit<SendToClientProps, "available"> & { onSent: (sent: { to: string; url: string }) => void; onClose: () => void }) {
+}: Omit<SendToClientProps, "available" | "hasPrimary"> & { onSent: (sent: { to: string; url: string }) => void; onClose: () => void }) {
   const { push } = useToast();
   const intent = useIntent();
   const contacts = useCandidates(version.id, "client");
