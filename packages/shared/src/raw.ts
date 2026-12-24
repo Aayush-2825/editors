@@ -11,6 +11,11 @@ export const RAW_FOLDER_LIMITS = { depth: 8, perParent: 500, perProject: 2000 } 
 /** Folders of one answer of `GET /raw`. */
 export const RAW_FOLDERS_SHOWN = 500;
 export const RAW_BATCH_LIMIT = 100;
+/** Files of one page of `GET /raw/manifest`. */
+export const RAW_MANIFEST_LIMIT = 500;
+/** Files of one `POST /raw/files/download-links`. */
+export const RAW_LINKS_LIMIT = 200;
+export const RAW_LINK_TTL_SECONDS = 300;
 
 export const rawListQuerySchema = pageQuerySchema.extend({
   /** Left out: the raw root or, for someone with only a task here, what is assigned to them. */
@@ -70,7 +75,48 @@ export const assignRawSchema = z
     path: ["remove"],
   });
 
+export const rawManifestQuerySchema = pageQuerySchema.extend({
+  /** Left out: the raw root or, for someone with only a task here, what is assigned to them. */
+  folderId: id.optional(),
+  limit: z.coerce.number().int().min(1).max(RAW_MANIFEST_LIMIT).default(RAW_MANIFEST_LIMIT),
+});
+
+/** Each file is judged on its own: one that is refused does not refuse the others. */
+export const rawLinksSchema = z.object({
+  fileIds: z.array(id).min(1).max(RAW_LINKS_LIMIT).refine(distinct, { message: "Name each file once." }),
+});
+
 export const rawAssigneesQuerySchema = z.object({ q: text(120).optional() });
+
+export interface RawManifestFile {
+  id: string;
+  /**
+   * From below the folder asked for, `/` between parts, each part safe as a name on
+   * disk. Two files may share one: names are not unique, so whoever writes them
+   * keeps them apart.
+   */
+  path: string;
+  sizeBytes: number;
+}
+
+export interface RawManifest {
+  files: RawManifestFile[];
+  nextCursor: string | null;
+}
+
+/**
+ * `not_found` is every file the caller may not have, whether or not there is one.
+ * `unavailable` is one they may have, whose original cannot be handed out.
+ */
+export type RawLinkDenial = "not_found" | "unavailable";
+/** The link is a credential: whoever holds it has the file. Never log or store it. */
+export type RawLink = { id: string; fileName: string; url: string } | { id: string; denied: RawLinkDenial };
+
+export interface RawLinks {
+  /** In the order asked. */
+  files: RawLink[];
+  expiresInSeconds: number;
+}
 
 /** Never an email. */
 export interface RawOwner {

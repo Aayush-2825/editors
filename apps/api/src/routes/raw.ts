@@ -18,11 +18,13 @@ import {
   and,
   eq,
   ilike,
+  inArray,
   isNull,
   keyset,
   projectFileMedia,
   projectFileName,
   projectFiles,
+  rawFolders,
   type Database,
   type RawOwnerFilter,
   type ScopedRepository,
@@ -35,12 +37,19 @@ import {
   moveRawFilesSchema,
   moveRawFolderSchema,
   RAW_FOLDERS_SHOWN,
+  RAW_LINK_TTL_SECONDS,
   rawAssigneesQuerySchema,
+  rawLinksSchema,
   rawListQuerySchema,
+  rawManifestQuerySchema,
   renameRawFileSchema,
   renameRawFolderSchema,
+  sanitizeFileName,
   type RawFileItem,
   type RawFolderItem,
+  type RawLink,
+  type RawLinks,
+  type RawManifest,
   type RawOwner,
 } from "@repo/shared";
 import { isWorkspaceObjectKey, type InlineAs, type StorageClient } from "@repo/storage";
@@ -54,6 +63,7 @@ import { ApiHttpError } from "../lib/errors.js";
 import { containing } from "../lib/search.js";
 import { idempotently } from "../lib/idempotency.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
+import { rateLimited } from "../plugins/auth-rate-limit.js";
 import { AuthzDeniedError, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 
 export interface RawRoutesDeps {
@@ -64,6 +74,8 @@ export interface RawRoutesDeps {
 }
 
 const RAW_URL_TTL_SECONDS = 900;
+/** Batches of links one person may ask for: at 200 files each, 6,000 files a minute. */
+const LINK_BATCHES = { max: 30, timeWindow: 60_000 };
 /** People offered at once; `q` finds the others. */
 const ASSIGNEES_SHOWN = 50;
 /** What a player shows. Anything else is only ever downloaded: a page or an SVG could run a script. */
@@ -122,6 +134,18 @@ function assertFile(
   if (policy.projectFiles.get(fileId)!.projectId !== projectId) throw notFound();
 }
 
+/**
+ * Allows whoever has a place in the studio and in this project to ask for its raw
+ * files. Everyone else gets the one answer of an unknown project: also a client who
+ * may see the project itself, and whoever is not on it (`not_member` would tell them
+ * that there is one).
+ */
+function assertRawOf(authz: RequestAuthz, policy: PolicyContext, projectId: string): void {
+  const project = authorize(policy, { kind: "project", id: projectId }, "view");
+  if (!project.allow && project.status !== 404) throw new AuthzDeniedError(project);
+  if (!project.allow || !authorize(policy, { kind: "workspace", id: authz.repo.workspaceId }, "view_studio").allow) throw notFound();
+}
+
 type Owners = Pick<RawFolderItem, "owners" | "othersCount" | "ownersFrom">;
 
 /** Who each item belongs to, as this caller may know it (§9 "Audience rules"). */
@@ -151,6 +175,12 @@ export async function ownersOf(
 
 export function createRawRoutes(deps: RawRoutesDeps): FastifyPluginAsyncZod {
   return async (app) => {
+    /** On top of the limit per address, which people in one office share. */
+    const countLinkBatch = app.createRateLimit({
+      ...LINK_BATCHES,
+      keyGenerator: async (request) => `raw-links:${actorUserId((await requireRequestAuthz(deps, request)).actor)}`,
+    });
+
     app.get(
       "/api/v1/workspace/projects/:projectId/raw",
       { schema: { params: projectParams, querystring: rawListQuerySchema } },
@@ -258,6 +288,81 @@ export function createRawRoutes(deps: RawRoutesDeps): FastifyPluginAsyncZod {
           ),
           nextCursor,
         };
+      },
+    );
+
+    // Every file below a folder, to be written to a disk. In the order they were uploaded:
+    // unlike a name or a path, that does not change while someone reads the pages.
+    app.get(
+      "/api/v1/workspace/projects/:projectId/raw/manifest",
+      { schema: { params: projectParams, querystring: rawManifestQuerySchema } },
+      async (request): Promise<RawManifest> => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const { projectId } = request.params;
+        const { folderId = null, cursor, limit } = request.query;
+        const policy = await authz.load({ projectIds: [projectId], rawFolderIds: folderId === null ? [] : [folderId] });
+        assertRawOf(authz, policy, projectId);
+        if (folderId !== null) assertFolder(authz, policy, projectId, folderId, "view");
+
+        const visible = visibleRawCondition(policy, projectId);
+        const keys = keyset({
+          list: "raw-manifest",
+          filters: { projectId, folderId: folderId ?? undefined },
+          sortBy: projectFiles.createdAt,
+          id: projectFiles.id,
+          direction: "asc",
+          limit,
+          cursor,
+        });
+        const rows = await repo
+          .select({
+            id: projectFiles.id,
+            name: projectFiles.name,
+            sizeBytes: projectFiles.sizeBytes,
+            folderId: projectFiles.rawFolderId,
+            cursorKey: keys.key,
+          })
+          .from(projectFiles)
+          .where(
+            and(
+              eq(projectFiles.projectId, projectId),
+              isNull(projectFiles.deletedAt),
+              // Any name, which is asked of every depth below the place.
+              repo.raw.files({ projectId, folderId, visible, namePattern: "%" }),
+              keys.after,
+            ),
+          )
+          .orderBy(...keys.orderBy)
+          .limit(keys.fetch);
+        const { items, nextCursor } = keys.page(rows, (row) => row.id);
+
+        // Only the folders the caller sees (at most 2,000): a path cannot name one above them.
+        const seen = await repo
+          .select({ id: rawFolders.id, parentId: rawFolders.parentId, name: rawFolders.name })
+          .from(rawFolders)
+          .where(and(eq(rawFolders.projectId, projectId), isNull(rawFolders.deletedAt), visible?.folders));
+        const folders = new Map(seen.map((row) => [row.id, row]));
+        /** Null: moved out of the folder asked for since the page was read. */
+        const pathOf = (file: (typeof items)[number]): string | null => {
+          const parts = [sanitizeFileName(file.name)];
+          let at = file.folderId;
+          while (at !== folderId) {
+            const folder = at === null ? undefined : folders.get(at);
+            if (!folder) return folderId === null ? parts.join("/") : null;
+            parts.unshift(sanitizeFileName(folder.name));
+            at = folder.parentId;
+          }
+          return parts.join("/");
+        };
+
+        const perms = await authz.load({ projectFileIds: items.map((file) => file.id) });
+        const files = items.flatMap((file) => {
+          const path = pathOf(file);
+          if (path === null || !authorize(perms, { kind: "project_file", id: file.id }, "download").allow) return [];
+          return [{ id: file.id, path, sizeBytes: file.sizeBytes }];
+        });
+        return { files, nextCursor };
       },
     );
 
@@ -406,6 +511,51 @@ export function createRawRoutes(deps: RawRoutesDeps): FastifyPluginAsyncZod {
         }
         if (!PLAYABLE.test(file.mimeType)) throw unavailable();
         return { id: file.id, source: "original", mimeType: file.mimeType, ...(await sign(file.objectKey)) };
+      },
+    );
+
+    // Links to many originals at once. Whoever holds one has the file, so they are short,
+    // go into the answer alone, and are never logged or stored: no idempotency key either,
+    // for that would keep the answer.
+    app.post(
+      "/api/v1/workspace/projects/:projectId/raw/files/download-links",
+      { schema: { params: projectParams, body: rawLinksSchema } },
+      async (request): Promise<RawLinks> => {
+        const authz = await requireRequestAuthz(deps, request);
+        const { repo } = authz;
+        const { projectId } = request.params;
+        const { fileIds } = request.body;
+        const policy = await authz.load({ projectIds: [projectId], projectFileIds: fileIds });
+        assertRawOf(authz, policy, projectId);
+        const batch = await countLinkBatch(request);
+        if (!batch.isAllowed && batch.isExceeded) throw rateLimited(batch.ttl / 1000);
+        const { storage } = deps;
+        if (!storage) throw new ApiHttpError(503, "STORAGE_UNAVAILABLE", "Object storage client is not configured.");
+
+        const allowed = fileIds.filter(
+          (id) =>
+            authorize(policy, { kind: "project_file", id }, "download").allow && policy.projectFiles.get(id)?.projectId === projectId,
+        );
+        const rows = await repo
+          .select({ id: projectFiles.id, name: projectFiles.name, objectKey: projectFiles.objectKey })
+          .from(projectFiles)
+          .where(and(eq(projectFiles.projectId, projectId), inArray(projectFiles.id, allowed), isNull(projectFiles.deletedAt)));
+        const byId = new Map(rows.map((row) => [row.id, row]));
+        const files = await Promise.all(
+          fileIds.map(async (id): Promise<RawLink> => {
+            const file = byId.get(id);
+            if (!file) return { id, denied: "not_found" };
+            // A stored key is data: never sign one that leaves this workspace.
+            if (!isWorkspaceObjectKey(file.objectKey, repo.workspaceId)) return { id, denied: "unavailable" };
+            // Never empty, for without a name the link would open the file in place.
+            const fileName = sanitizeFileName(file.name);
+            return { id, fileName, url: await storage.presignGetObject(file.objectKey, RAW_LINK_TTL_SECONDS, fileName) };
+          }),
+        );
+        // Before the answer: without its row, no one gets a link.
+        const count = files.filter((file) => "url" in file).length;
+        await commands.auditLinks(repo, { projectId, count, audit: auditOf(authz, request) });
+        return { files, expiresInSeconds: RAW_LINK_TTL_SECONDS };
       },
     );
 

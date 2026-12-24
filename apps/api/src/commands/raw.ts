@@ -95,7 +95,7 @@ async function uniqueName<T>(work: () => Promise<T>): Promise<T> {
 const auditRow = (
   source: AuditSource,
   action: string,
-  target: { type: "raw_folder" | "project_file"; id: string },
+  target: { type: "raw_folder" | "project_file" | "project"; id: string },
   metadata: Record<string, unknown>,
 ) => ({ ...source, id: generateId(), action, targetType: target.type, targetId: target.id, metadata });
 
@@ -486,4 +486,13 @@ async function assign(
   });
 }
 
-export const raw = { createFolder, renameFolder, moveFolder, removeFolder, renameFile, moveFiles, removeFile, restoreFile, restoreFolder, assign };
+/**
+ * One row for a batch of download links: how many were handed out. Not to which files
+ * by name, and never a link. Whether they were fetched is not known here.
+ */
+async function auditLinks(repo: ScopedRepository, input: { projectId: string; count: number; audit: AuditSource }) {
+  const { projectId, count: links, audit } = input;
+  await writeAudit(repo, audit, "project_file.download_authorized", { type: "project", id: projectId }, { projectId, count: links });
+}
+
+export const raw = { auditLinks, createFolder, renameFolder, moveFolder, removeFolder, renameFile, moveFiles, removeFile, restoreFile, restoreFolder, assign };
