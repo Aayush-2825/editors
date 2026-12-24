@@ -26,15 +26,16 @@ export function createProjectFileRoutes(deps: ProjectFileRoutesDeps): FastifyPlu
   return async (app) => {
     app.get(
       "/api/v1/workspace/projects/:projectId/files",
-      { schema: { params: z.object({ projectId: z.string().min(1) }), querystring: pageQuerySchema } },
+      { schema: { params: z.object({ projectId: z.string().min(1) }), querystring: pageQuerySchema.extend({ taskId: z.string().min(1).optional() }) } },
       async (request) => {
         const authz = await requireRequestAuthz(deps, request);
         const { repo } = authz;
         await authz.authorize({ kind: "project", id: request.params.projectId }, "view_project_files");
 
+        const { taskId } = request.query;
         const keys = keyset({
           list: "project-files",
-          filters: { projectId: request.params.projectId },
+          filters: { projectId: request.params.projectId, taskId },
           sortBy: projectFiles.createdAt,
           id: projectFiles.id,
           direction: "desc",
@@ -56,7 +57,14 @@ export function createProjectFileRoutes(deps: ProjectFileRoutesDeps): FastifyPlu
           })
           .from(projectFiles)
           .leftJoin(users, eq(users.id, projectFiles.uploadedBy))
-          .where(and(eq(projectFiles.projectId, request.params.projectId), isNull(projectFiles.deletedAt), keys.after))
+          .where(
+            and(
+              eq(projectFiles.projectId, request.params.projectId),
+              taskId ? eq(projectFiles.taskId, taskId) : undefined,
+              isNull(projectFiles.deletedAt),
+              keys.after,
+            ),
+          )
           .orderBy(...keys.orderBy)
           .limit(keys.fetch);
         const { items, nextCursor } = keys.page(rows, (row) => row.id);
