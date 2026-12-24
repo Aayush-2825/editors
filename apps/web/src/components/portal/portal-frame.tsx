@@ -4,14 +4,17 @@ import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ClientPortalShell } from "@/components/shell/client-portal-shell";
 import { api } from "@/lib/api-client";
-import { hasActiveSession } from "@/lib/auth-client";
+import { authClient } from "@/lib/auth-client";
 import { STATE_POLL_MS } from "@/lib/state-poll";
 
-/** Who is signed in. Read once: the poll below must cost one request, not three. */
+/** Who is signed in, or null for nobody. A session that could not be read is neither, and throws. */
 async function readUser() {
-  if (!(await hasActiveSession())) return null;
-  return (await api.getMe()).user;
+  const { data, error } = await authClient.getSession();
+  if (error) throw error;
+  return data?.user ? (await api.getMe()).user : null;
 }
+
+const isRefused = (error: unknown) => (error as { status?: number } | null)?.status === 401;
 
 /** Whose portal it is: names and status only, so one video of the list is enough. */
 async function readPortalNames() {
@@ -21,7 +24,17 @@ async function readPortalNames() {
 
 /** The shell of every page below `/portal`. A page says itself when it cannot be shown. */
 export function PortalFrame({ children }: { children: React.ReactNode }) {
-  const { data: user } = useQuery({ queryKey: ["portal", "user"], queryFn: readUser, retry: false });
+  // Asked again until there is an answer, and then no more: the poll below must cost one
+  // request, not three. "Nobody" and a refusal are answers too.
+  const { data: user, error, errorUpdateCount } = useQuery({
+    queryKey: ["portal", "user"],
+    queryFn: readUser,
+    retry: false,
+    refetchInterval: ({ state }) => (state.data !== undefined || isRefused(state.error) ? false : STATE_POLL_MS),
+    refetchIntervalInBackground: false,
+  });
+  // Not `isError`, which is false again each time it asks.
+  const isRetrying = user === undefined && errorUpdateCount > 0 && !isRefused(error);
   const { data } = useQuery({
     queryKey: ["portal", "names"],
     queryFn: readPortalNames,
@@ -45,6 +58,11 @@ export function PortalFrame({ children }: { children: React.ReactNode }) {
       clientName={data?.client?.company ?? data?.client?.name}
       user={user ?? undefined}
     >
+      {isRetrying ? (
+        <p role="status" className="text-body text-fg-secondary">
+          Your account details have not loaded yet. Trying again.
+        </p>
+      ) : null}
       <React.Fragment key={seen.turn}>{children}</React.Fragment>
     </ClientPortalShell>
   );

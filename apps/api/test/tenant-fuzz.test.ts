@@ -124,6 +124,8 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`DELETE ${WORKSPACE}/projects/:projectId/raw/files/:fileId`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/raw/files/:fileId/download`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/raw/files/:fileId/playback`]: undefined,
+  [`GET ${WORKSPACE}/projects/:projectId/raw/manifest`]: undefined,
+  [`POST ${WORKSPACE}/projects/:projectId/raw/files/download-links`]: { fileIds: [FILE_B] },
   [`POST ${WORKSPACE}/projects/:projectId/raw/files/move`]: { files: [{ id: FILE_B, expectedRowVersion: 0 }], folderId: null },
   [`PUT ${WORKSPACE}/projects/:projectId/raw/assignments`]: { targets: [{ kind: "file", id: FILE_B }], add: ["member-b"] },
   [`GET ${WORKSPACE}/projects/:projectId/raw/assignees`]: undefined,
@@ -369,6 +371,7 @@ describe("ids of workspace B in a query or a body", () => {
       ["PUT", "/projects/project-a/placement", { containerId: CONTAINER_B, expectedContainerId: null }],
       ["POST", "/projects", { name: "Taken", containerId: CONTAINER_B }],
       ["GET", `/projects/project-a/raw?folderId=${RAW_FOLDER_B}`],
+      ["GET", `/projects/project-a/raw/manifest?folderId=${RAW_FOLDER_B}`],
       ["POST", "/projects/project-a/raw/folders", { parentId: RAW_FOLDER_B, name: "Taken" }],
       ["POST", `/projects/project-a/raw/folders/${RAW_FOLDER_A}/move`, { parentId: RAW_FOLDER_B, expectedRowVersion: 0 }],
       ["POST", "/projects/project-a/raw/files/move", { files: [{ id: FILE_A, expectedRowVersion: 0 }], folderId: RAW_FOLDER_B }],
@@ -387,6 +390,14 @@ describe("ids of workspace B in a query or a body", () => {
       expect(response.statusCode, `${method} ${url} → ${response.body}`).toBe(404);
       expect(response.body).not.toContain(B_MARK);
     }
+    expect(await snapshotB()).toEqual(before);
+  });
+
+  it("get no link and no name in a batch, as an id that is nowhere", async () => {
+    const before = await snapshotB();
+    const response = await asOwnerA("POST", "/projects/project-a/raw/files/download-links", { fileIds: [FILE_B, "nowhere"] });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toEqual({ expiresInSeconds: 300, files: [{ id: FILE_B, denied: "not_found" }, { id: "nowhere", denied: "not_found" }] });
     expect(await snapshotB()).toEqual(before);
   });
 });

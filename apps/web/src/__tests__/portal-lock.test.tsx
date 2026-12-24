@@ -7,9 +7,9 @@ import { STATE_POLL_MS } from "@/lib/state-poll";
 import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({ getPortalContext: vi.fn(), getMe: vi.fn() }));
-const session = vi.hoisted(() => vi.fn(async () => true));
+const session = vi.hoisted(() => vi.fn(async () => ({ data: { user: { id: "u1" } }, error: null })));
 vi.mock("@/lib/api-client", () => ({ api: mocks }));
-vi.mock("@/lib/auth-client", () => ({ hasActiveSession: session }));
+vi.mock("@/lib/auth-client", () => ({ authClient: { getSession: session } }));
 vi.mock("@/components/shell/client-portal-shell", () => ({
   ClientPortalShell: ({ workspaceStatus, children }: { workspaceStatus?: string; children: React.ReactNode }) => (
     <>

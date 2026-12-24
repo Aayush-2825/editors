@@ -321,6 +321,11 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     url: "/projects/project-a/raw/files/move",
     payload: { files: [{ id: FILE_A, expectedRowVersion: 0 }], folderId: null },
   },
+  [`GET ${WORKSPACE}/projects/:projectId/raw/manifest`]: { url: "/projects/project-a/raw/manifest" },
+  [`POST ${WORKSPACE}/projects/:projectId/raw/files/download-links`]: {
+    url: "/projects/project-a/raw/files/download-links",
+    payload: { fileIds: [FILE_A] },
+  },
   [`GET ${WORKSPACE}/projects/:projectId/raw/files/:fileId/download`]: { url: `/projects/project-a/raw/files/${FILE_A}/download` },
   [`GET ${WORKSPACE}/projects/:projectId/raw/files/:fileId/playback`]: { url: `/projects/project-a/raw/files/${FILE_A}/playback` },
   [`PUT ${WORKSPACE}/projects/:projectId/raw/assignments`]: {
@@ -476,6 +481,7 @@ const OPEN_WHEN_LOCKED: Record<string, string> = {
   [`POST ${WORKSPACE}/uploads/:id/started`]: "one that had started may finish (B7 Q5)",
   [`POST ${WORKSPACE}/uploads/:id/complete`]: "one that had started may finish (B7 Q5)",
   [`POST ${WORKSPACE}/uploads/:id/abort`]: "gives its space back",
+  [`POST ${WORKSPACE}/projects/:projectId/raw/files/download-links`]: "downloads stay open",
   [`POST ${WORKSPACE}/billing/invoices`]: "the owner pays",
   [`POST ${WORKSPACE}/billing/storage`]: "the owner pays",
   [`POST ${WORKSPACE}/inbox/:notificationId/read`]: "the reader's own notices",
@@ -697,6 +703,7 @@ describe("in a locked workspace", () => {
         "POST /inbox/:notificationId/read": 200,
         "POST /notifications/:notificationId/read": 200,
         "POST /notifications/read-all": 200,
+        "POST /projects/:projectId/raw/files/download-links": 500,
         "POST /uploads/:id/abort": 200,
         "POST /uploads/:id/complete": 503,
         "POST /uploads/:id/sign": 500,
