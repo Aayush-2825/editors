@@ -251,6 +251,14 @@ describe("a storage that refuses fresh links", () => {
   });
 });
 
+it("does not blame the storage for a few refused files among many that arrive", async () => {
+  manifest(many(120));
+  for (const id of ["f5", "f40", "f80", "f110"]) trouble.set(id, 403);
+  show();
+  await start();
+  await says("116 downloaded, 4 failed");
+});
+
 describe("a link that runs out", () => {
   it("gets fresh links for what is left of the batch, and goes on", async () => {
     manifest(many(10));
@@ -445,6 +453,7 @@ describe("on the disk", () => {
     await press("Close");
     await act(async () => answer("granted"));
     expect(fetched()).toEqual([]);
+    expect(mocks.getRawManifest).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("region", { name: "Downloads" })).toBeNull();
   });
 

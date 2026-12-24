@@ -23,7 +23,8 @@ export async function steadily<T>(ask: () => Promise<T>, signal: AbortSignal): P
     try {
       return await patiently(ask, signal);
     } catch (error) {
-      if (signal.aborted || again === TRIES_AGAIN || !mayPass(error)) throw error;
+      // Cancelled meanwhile, `patiently` says so before it asks.
+      if (again === TRIES_AGAIN || !mayPass(error)) throw error;
       await pause(TRY_AGAIN_MS * 2 ** again, signal);
     }
   }
