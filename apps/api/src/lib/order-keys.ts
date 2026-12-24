@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, lt, not, tasks, type ScopedRepository } from "@repo/db";
+import { and, asc, desc, eq, gt, inArray, lt, not, tasks, textId, type ScopedRepository } from "@repo/db";
 import { generateKeyBetween } from "fractional-indexing";
 
 /**
@@ -14,7 +14,7 @@ export async function orderKeyAtIndex(
     .select({ id: tasks.id, position: tasks.position })
     .from(tasks)
     .where(eq(tasks.statusId, input.statusId))
-    .orderBy(asc(tasks.position), asc(tasks.id));
+    .orderBy(asc(tasks.position), asc(textId(tasks.id)));
   const keys = rows.filter((row) => row.id !== input.taskId).map((row) => row.position);
 
   const index = Math.min(input.index, keys.length);
@@ -68,7 +68,7 @@ export async function orderKeyBetween(
         .select({ id: tasks.id, position: tasks.position })
         .from(tasks)
         .where(and(others, inArray(tasks.id, named), input.visible))
-        .orderBy(asc(tasks.position), asc(tasks.id))
+        .orderBy(asc(tasks.position), asc(textId(tasks.id)))
     : [];
   if (found.length !== new Set(named).size) return null;
   if (named.length === 2 && found[0]!.id !== input.afterId) return null;

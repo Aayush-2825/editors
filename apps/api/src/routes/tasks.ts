@@ -22,6 +22,7 @@ import {
   editorLedgerEntries,
   inArray,
   taskPlace,
+  textId,
   versions,
 } from "@repo/db";
 import { getQuantizedPresignTtl, type StorageClient } from "@repo/storage";
@@ -163,7 +164,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
       list: "tasks-lane",
       filters: { statusId: page.statusId, projectId, assigneeId, priority, search },
       sortBy: taskPlace,
-      id: tasks.id,
+      id: textId(tasks.id),
       direction: "asc",
       limit: page.limit,
       cursor: page.cursor,

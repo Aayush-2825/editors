@@ -421,6 +421,16 @@ describe("one lane at a time", () => {
     expect(seen).toEqual(wanted);
   });
 
+  it("orders cards of one place by id in byte order, as its cursor compares them", async () => {
+    const here = await lane();
+    const tag = randomUUID();
+    const [lower, upper] = [await card(here, "a1", { id: `${tag}-a` }), await card(here, "a1", { id: `${tag}-B` })];
+    expect(await order(here)).toEqual([upper, lower]);
+    const first = json(await as("pm", "GET", `/tasks/kanban/columns/${here}?limit=1`));
+    const next = json(await as("pm", "GET", `/tasks/kanban/columns/${here}?limit=1&cursor=${first.nextCursor}`));
+    expect([...first.tasks, ...next.tasks].map((task: { id: string }) => task.id)).toEqual([upper, lower]);
+  });
+
   it("refuses a cursor of other filters, and a lane that is not there", async () => {
     const here = await lane();
     await card(here, "a1");
