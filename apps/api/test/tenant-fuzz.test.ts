@@ -246,6 +246,10 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
     ],
   },
   {
+    reason: "`:scope` is the name of a list, not an id: the row is the caller's own in the workspace of the request.",
+    routes: [`GET ${WORKSPACE}/me/view-preferences/:scope`, `PUT ${WORKSPACE}/me/view-preferences/:scope`],
+  },
+  {
     reason: "Public: unsubscribe links are followed from email; the token is the credential.",
     routes: ["GET /api/v1/notifications/unsubscribe/:token", "POST /api/v1/notifications/unsubscribe/:token"],
   },

@@ -70,6 +70,7 @@ import type { SendGuestCode } from "./commands/guest-codes.js";
 import { createTaskRoutes } from "./routes/tasks.js";
 import { createUploadRoutes } from "./routes/uploads.js";
 import { createVideoRoutes } from "./routes/videos.js";
+import { createViewPreferenceRoutes } from "./routes/view-preferences.js";
 import { createWorkflowRoutes } from "./routes/workflow.js";
 import { createWorkloadRoutes } from "./routes/workload.js";
 import { createWorkspaceRoutes } from "./routes/workspace.js";
@@ -527,6 +528,8 @@ export async function buildApiServer(
       shareTokens,
     }),
   );
+
+  await app.register(createViewPreferenceRoutes({ db: deps.db, auth: deps.auth, domainConfig: deps.domainConfig }));
 
   await app.register(createInboxRoutes({ db: deps.db, auth: deps.auth, domainConfig: deps.domainConfig }));
 

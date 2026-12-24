@@ -6,7 +6,7 @@ import type { Action } from "../actions.js";
  * share links, and the owner paying (`billing_pay`, `billing_purchase_storage`):
  * an overdue owner must be able to pay. Reading studio, team, payout and billing
  * pages stays allowed, as do notifications (mark read, archive, preferences)
- * and removing a member (revoking access). Sign-in, sessions, security settings
+ * one's own view preferences, and removing a member (revoking access). Sign-in, sessions, security settings
  * and data export are not resource actions and are handled by their routes.
  * Every other action is blocked.
  */
@@ -26,5 +26,6 @@ export const READ_ONLY_ALLOWED: ReadonlySet<Action> = new Set<Action>([
   "view_all_payouts",
   "view_billing",
   "manage_notifications",
+  "save_view_preferences",
   "remove_member",
 ]);

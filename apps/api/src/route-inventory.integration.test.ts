@@ -125,6 +125,8 @@ const GONE = {
 const TENANT: Record<string, { url: string; payload?: object }> = {
   // Reviews, comments and share links.
   [`GET ${WORKSPACE}/portal`]: { url: "/portal" },
+  [`GET ${WORKSPACE}/me/view-preferences/:scope`]: { url: "/me/view-preferences/tasks" },
+  [`PUT ${WORKSPACE}/me/view-preferences/:scope`]: { url: "/me/view-preferences/tasks", payload: { lens: "list" } },
   [`GET ${VERSION}`]: { url: "/videos/versions/version-a" },
   [`GET ${VERSION}/comments`]: { url: "/videos/versions/version-a/comments" },
   [`GET ${VERSION}/reviewer-candidates`]: { url: "/videos/versions/version-a/reviewer-candidates?stage=internal" },
@@ -465,6 +467,7 @@ const isWrite = (route: string) => !route.startsWith("GET ");
 const OPEN_WHEN_LOCKED: Record<string, string> = {
   [`DELETE ${WORKSPACE}/share-links/:shareLinkId`]: "takes access away",
   [`DELETE ${WORKSPACE}/members/:memberId`]: "takes access away",
+  [`PUT ${WORKSPACE}/me/view-preferences/:scope`]: "one's own view of a list, nothing of the workspace",
   [`POST ${WORKSPACE}/uploads/:id/sign`]: "one that had started may finish (B7 Q5)",
   [`POST ${WORKSPACE}/uploads/:id/started`]: "one that had started may finish (B7 Q5)",
   [`POST ${WORKSPACE}/uploads/:id/complete`]: "one that had started may finish (B7 Q5)",
@@ -694,6 +697,7 @@ describe("in a locked workspace", () => {
         "POST /uploads/:id/complete": 503,
         "POST /uploads/:id/sign": 500,
         "POST /uploads/:id/started": 503,
+        "PUT /me/view-preferences/:scope": 200,
       }
     `);
   });

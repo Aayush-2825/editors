@@ -42,6 +42,7 @@ export const READ_ONLY_ALLOWLIST = [
   "billing_pay",
   "billing_purchase_storage",
   "manage_notifications",
+  "save_view_preferences",
   "remove_member",
 ] as const;
 
@@ -692,6 +693,7 @@ export const WORKSPACE_RULES = {
   billing_pay: OWNER_ONLY,
   billing_purchase_storage: OWNER_ONLY,
   manage_notifications: [...STAFF, "client"],
+  save_view_preferences: [...STAFF, "client"],
   save_dashboard: STAFF,
   manage_library: MANAGERS,
   manage_guides: MANAGERS,
