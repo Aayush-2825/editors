@@ -44,6 +44,28 @@ describe("a task's files", () => {
   });
 
   it("are none for a task that is not of the project, and hidden from whoever is not on it", async () => {
+    // A real task with a real file, in another project: `taskId` narrows the project's list, never replaces it.
+    const made = await as("pm", "POST", "/projects", { name: "Elsewhere" });
+    expect(made.statusCode, made.body).toBeLessThan(300);
+    const projectId: string = json(made).project.id;
+    const other = await as("pm", "POST", "/tasks", { projectId, title: "Not of project-a" });
+    expect(other.statusCode, other.body).toBeLessThan(300);
+    const otherTask: string = json(other).task.id;
+    const id = generateId();
+    await handle.db.insert(projectFiles).values({
+      id,
+      workspaceId: "a",
+      projectId,
+      taskId: otherTask,
+      name: "elsewhere",
+      kind: "raw",
+      mimeType: "video/mp4",
+      sizeBytes: 1,
+      objectKey: `a/files/${id}`,
+      uploadedBy: ids.pm,
+    });
+    expect(json(await list(`taskId=${otherTask}`)).files).toEqual([]);
+    expect(json(await as("pm", "GET", `/projects/${projectId}/files?taskId=${otherTask}`)).files).toHaveLength(1);
     expect(json(await list("taskId=nothing")).files).toEqual([]);
     const outsider = await as("editor2", "GET", `/projects/project-a/files?taskId=${task}`);
     expect(outsider.statusCode).toBe(404);

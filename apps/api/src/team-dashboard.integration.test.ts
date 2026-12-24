@@ -182,8 +182,15 @@ describe("team dashboard numbers", () => {
     expect(drill.tasks.map((t: { id: string }) => t.id).length).toBe(row.workload);
     expect(drill.deliverables.length).toBeGreaterThanOrEqual(row.deliveredThisWeek);
 
+    // Exactly these, so that a rate, an email or a payout added to a row is seen at once.
+    expect(Object.keys(row).sort()).toEqual(
+      ["deliveredThisWeek", "dueSoon", "inProgress", "inReview", "inactive", "lastActivityAt", "name", "overdue", "role", "userId", "workload"],
+    );
     const csv = await as("pm", "GET", "/team-dashboard/export.csv");
     expect(csv.statusCode).toBe(200);
+    expect(csv.body.split("\r\n")[0]).toBe(
+      "Name,Role,In progress,In review,Overdue,Due soon (48h),Delivered this week,Workload,Last activity,Inactive",
+    );
     expect(csv.body).toContain(
       `${row.name},editor,${row.inProgress},${row.inReview},${row.overdue},${row.dueSoon},${row.deliveredThisWeek},${row.workload},`,
     );
@@ -266,7 +273,7 @@ describe("who is told what", () => {
   it("keeps the dashboard from staff and clients, and an editor's Home to themselves", async () => {
     for (const url of ["/team-dashboard", `/team-dashboard/${ids.editor2}`, "/team-dashboard/export.csv"]) {
       expect((await as("editor", "GET", url)).statusCode, url).toBe(403);
-      expect((await as("client", "GET", url)).statusCode, url).not.toBe(200);
+      expect((await as("client", "GET", url)).statusCode, url).toBe(403);
     }
     expect((await as("client", "GET", "/home")).statusCode).toBe(403);
     const home = await as("editor", "GET", "/home");
