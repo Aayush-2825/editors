@@ -317,6 +317,28 @@ describe("PATCH under the task's lock", () => {
   });
 });
 
+describe("a task taken from someone who only had the task", () => {
+  const writes: [string, (id: string, statusId: string) => ReturnType<typeof as>][] = [
+    ["PATCH", (id) => as("editor2", "PATCH", `/tasks/${id}`, { title: "Renamed" })],
+    ["reorder", (id) => reorder("editor2", id, null, null)],
+    ["transition", (id) => transition("editor2", id, { toStatusId: STATUS.inProgress, expectedRowVersion: 0 })],
+    ["move", (id, statusId) => as("editor2", "POST", `/tasks/${id}/move`, { statusId, expectedRowVersion: 0 })],
+  ];
+  it.each(writes)("%s waiting for it changes nothing", async (_name, write) => {
+    const here = await lane();
+    const task = await card(here, "a1", { assigneeId: ids.editor2, projectId: "board-hidden" });
+    const before = await row(task);
+    const [answer] = await held(
+      "tasks",
+      task,
+      [() => write(task, here)],
+      (holder) => holder.query("UPDATE tasks SET assignee_id = $1 WHERE id = $2", [ids.editor, task]),
+    );
+    status(answer!, 404);
+    expect(await row(task)).toEqual({ ...before, assigneeId: ids.editor });
+  });
+});
+
 describe("a delete × what else touches a video", () => {
   async function video() {
     const w = await world();
