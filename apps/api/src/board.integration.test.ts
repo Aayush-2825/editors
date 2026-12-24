@@ -248,6 +248,15 @@ describe("reorder", () => {
     }
   });
 
+  it("is told when both sides name one card", async () => {
+    const here = await lane();
+    const [first, second] = [await card(here, "a1"), await card(here, "a2")];
+    const response = await reorder("pm", second, first, first);
+    status(response, 409);
+    expect(json(response).code).toBe("NEIGHBOUR_MOVED");
+    expect((await row(second)).position).toBe("a2");
+  });
+
   it("names no card the caller cannot see", async () => {
     const here = await lane();
     const hidden = await card(here, "a1", { projectId: "board-hidden" });

@@ -61,6 +61,8 @@ export async function orderKeyBetween(
 ): Promise<string | null> {
   const others = and(eq(tasks.statusId, input.statusId), not(eq(tasks.id, input.taskId)));
   const named = [input.afterId, input.beforeId].filter((id): id is string => id !== null);
+  // One card cannot be both the one above and the one below.
+  if (input.afterId !== null && input.afterId === input.beforeId) return null;
   const found = named.length
     ? await repo
         .select({ id: tasks.id, position: tasks.position })
