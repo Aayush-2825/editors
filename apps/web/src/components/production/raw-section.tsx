@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { FolderIcon, FolderOpenIcon } from "lucide-react";
 import { MAX_PAGE_SIZE } from "@repo/shared";
 import { NameDialog } from "@/components/hierarchy/name-dialog";
+import { useWorkspaceSession } from "@/components/providers";
 import { useUploadQueue } from "@/components/uploads/uploads-provider";
 import {
   ActionMenu,
@@ -34,7 +35,7 @@ import { plural } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import { pickFiles } from "@/lib/pick-files";
-import { disabledCopy, errorCopy } from "@/lib/reason-copy";
+import { disabledCopy, errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { saveFiles } from "@/lib/save-files";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { useDragMove } from "@/lib/use-drag-move";
@@ -66,6 +67,7 @@ export interface RawSectionProps {
 
 /** Section 2 of a project: its footage and other files, in folders of its own. */
 export function RawSection({ projectId, perm, limited }: RawSectionProps) {
+  const isOwner = useWorkspaceSession()?.currentWorkspace?._perm?.actions.includes("view_billing") ?? false;
   const { push } = useToast();
   const uploads = useUploadQueue();
   const { folder, owner, raw: mode, setUrl } = useRawPlace(projectId, perm, limited);
@@ -252,7 +254,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
           ? {
               label: "Upload",
               onClick: () => pickFiles({ multiple: true }, (files) => add(readPicked(files))),
-              disabledReason: locked(perm, "create_folder") ? disabledCopy("create_folder", "read_only") : undefined,
+              disabledReason: locked(perm, "create_folder") ? readOnlyReason(isOwner) : undefined,
             }
           : undefined
       }

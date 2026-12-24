@@ -25,7 +25,7 @@ import { flatButtonVariants } from "@/components/ui/button";
 import { api, type WorkspaceMemberRow } from "@/lib/api-client";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
-import { disabledCopy } from "@/lib/reason-copy";
+import { readOnlyReason } from "@/lib/reason-copy";
 import { fetchAllMembers, fetchAllProjects, MEMBERS_CUT, PROJECTS_CUT } from "@/lib/use-cursor-list";
 import { useStudioOnly } from "@/lib/use-studio-only";
 import { NewTaskDialog, PRIORITIES } from "./new-task-dialog";
@@ -43,11 +43,12 @@ const NOBODY: WorkspaceMemberRow[] = [];
 
 /** `/tasks`: the board and the list of tasks, of one project or of all that this person has. */
 export function TasksPage() {
-  const { isKnown, isStudio } = useStudioOnly();
-  return isKnown && isStudio ? <Tasks /> : null;
+  const { workspace, isKnown, isStudio } = useStudioOnly();
+  const isOwner = workspace?._perm?.actions.includes("view_billing") ?? false;
+  return isKnown && isStudio ? <Tasks isOwner={isOwner} /> : null;
 }
 
-function Tasks() {
+function Tasks({ isOwner }: { isOwner: boolean }) {
   const [url, setUrl] = useQueryStates(URL_STATE);
   const { project, priority, assignee } = url;
   const view = url.view ?? "board";
@@ -78,7 +79,7 @@ function Tasks() {
   const chosen = useQuery({ queryKey: ["project", project], queryFn: () => api.getProject(project!), enabled: project !== null });
   const perm = project ? chosen.data?.project._perm : undefined;
   const canCreate = offers(perm, "create_task");
-  const createLocked = locked(perm, "create_task") ? disabledCopy("create_task", "read_only") : undefined;
+  const createLocked = locked(perm, "create_task") ? readOnlyReason(isOwner) : undefined;
 
   const projectOptions = (projects.data?.items ?? []).map(({ id, name }) => ({ value: id, label: name }));
   if (project && chosen.data && !projectOptions.some(({ value }) => value === project)) {

@@ -8,8 +8,14 @@ import { ApiClientError } from "@/lib/api-client";
 
 export const GENERIC_ERROR = "Something went wrong. Try again.";
 
-/** Staff of every role read this, and a lock may be support's: billing is named only in the owner's banner. */
+/** For staff whose role is not known where it is said; `readOnlyReason` where it is. */
 export const READ_ONLY = "This workspace is read-only. Contact your workspace owner.";
+/**
+ * Why a button is off in a locked workspace. The owner is whoever the workspace's `_perm`
+ * lets see billing (`view_billing`); nobody else is told of it.
+ */
+export const readOnlyReason = (isOwner: boolean): string =>
+  isOwner ? "This workspace is read-only. Open Billing to fix it." : READ_ONLY;
 /** For clients and guests: why is the studio's own business. */
 export const OUTSIDE_READ_ONLY = "This workspace is read-only right now. You can still watch.";
 

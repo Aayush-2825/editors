@@ -2,19 +2,29 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { MoreHorizontalIcon } from "lucide-react";
+import { EllipsisIcon } from "lucide-react";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { cn } from "@/lib/cn";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "./menu";
-import { NAV_ICONS } from "./nav-icons";
+import { ICON_STROKE } from "@/lib/icon-stroke";
 import type { NewMenuEntry } from "@/lib/nav-registry";
-import { formatBadge, type ShellNavItem } from "./types";
+import { NavIcon, navLabel } from "./nav-icons";
+import type { ShellNavItem } from "./types";
 
-/** Below 1024px the rail becomes this bar: Home, Inbox, Projects, Review, More. */
+/** One of equal cells, 44px wide at least. Its focus ring is drawn inside: the screen's edge would cut it off. */
+const cellClass = (active: boolean) =>
+  cn(
+    "relative flex min-h-14 min-w-11 flex-1 flex-col items-center justify-center gap-1 text-caption -outline-offset-2",
+    active ? "text-fg-strong" : "text-fg-secondary",
+  );
+
+const ActiveBar = () => <span data-active-bar aria-hidden="true" className="absolute inset-x-2 top-0 h-0.5 bg-fg-strong" />;
+
+const Word = ({ children }: { children: string }) => <span className="max-w-full truncate px-1">{children}</span>;
+
+/**
+ * Below 1024px the rail becomes this bar. The entries of the list that are a `tab` stand in
+ * it, in their order; the others, such as Team, are under More.
+ */
 export function BottomTabBar({
   items,
   newEntries = [],
@@ -27,64 +37,47 @@ export function BottomTabBar({
   const more = items.filter((i) => !i.tab);
   const moreActive = more.some((i) => i.active);
 
-  const cell =
-    "flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-caption";
-
   return (
     <nav
       aria-label="Primary mobile"
-      className="fixed inset-x-0 bottom-0 z-30 flex border-t border-subtle bg-surface pb-safe lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 flex border-t border-subtle bg-canvas pb-safe lg:hidden"
     >
-      {tabs.map((item) => {
-        const Icon = NAV_ICONS[item.icon];
-        const badge = item.badge && item.badge > 0 ? formatBadge(item.badge) : null;
-        return (
-          <Link
-            key={item.id}
-            href={item.href}
-            aria-current={item.active ? "page" : undefined}
-            aria-label={badge ? `${item.label}, ${badge} unread` : item.label}
-            className={cn(cell, item.active ? "text-fg-strong" : "text-fg-secondary")}
-          >
-            <span className="relative">
-              <Icon aria-hidden="true" className="size-5" />
-              {badge ? (
-                <span
-                  aria-hidden="true"
-                  className="absolute -top-1 left-3 flex h-4 min-w-4 items-center justify-center rounded-full bg-status-urgent px-1 text-caption text-status-urgent-on"
-                >
-                  {badge}
-                </span>
-              ) : null}
-            </span>
-            {item.shortLabel}
-          </Link>
-        );
-      })}
+      {tabs.map((item) => (
+        <Link
+          key={item.id}
+          href={item.href}
+          aria-current={item.active ? "page" : undefined}
+          aria-label={navLabel(item)}
+          className={cellClass(item.active)}
+        >
+          {item.active ? <ActiveBar /> : null}
+          <NavIcon item={item} />
+          <Word>{item.shortLabel}</Word>
+        </Link>
+      ))}
       {more.length > 0 || newEntries.length > 0 ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            className={cn(cell, moreActive ? "text-fg-strong" : "text-fg-secondary")}
-            aria-label="More"
-          >
-            <MoreHorizontalIcon aria-hidden="true" className="size-5" />
-            More
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side="top" align="end">
+        <Menu>
+          <MenuTrigger className={cellClass(moreActive)} aria-label="More">
+            {moreActive ? <ActiveBar /> : null}
+            <EllipsisIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-4.5" />
+            <Word>More</Word>
+          </MenuTrigger>
+          <MenuContent side="top" align="end">
             {newEntries.map((entry) => (
-              <DropdownMenuItem key={entry.id} asChild>
+              <MenuItem key={entry.id} asChild>
                 <Link href={entry.href}>{entry.label}</Link>
-              </DropdownMenuItem>
+              </MenuItem>
             ))}
             {more.map((item) => (
-              <DropdownMenuItem key={item.id} asChild>
-                <Link href={item.href} aria-current={item.active ? "page" : undefined}>
-                  {item.label}
+              <MenuItem key={item.id} asChild>
+                <Link href={item.href} aria-label={item.label} aria-current={item.active ? "page" : undefined}>
+                  <span className="flex-1 truncate">{item.label}</span>
+                  {item.active ? <span className="text-caption text-fg-muted">Current</span> : null}
                 </Link>
-              </DropdownMenuItem>
+              </MenuItem>
             ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+          </MenuContent>
+        </Menu>
       ) : null}
     </nav>
   );

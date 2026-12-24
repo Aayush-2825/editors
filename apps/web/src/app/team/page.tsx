@@ -100,7 +100,7 @@ import {
 import { buildControlPlaneOrigin } from "@/lib/tenant";
 
 import { ICON_STROKE } from "@/lib/icon-stroke";
-import { errorCopy, READ_ONLY, CopyError } from "@/lib/reason-copy";
+import { errorCopy, readOnlyReason, CopyError } from "@/lib/reason-copy";
 import { Button as FlatButton } from "@/components/ui/button";
 import { AuditList } from "@/components/audit/audit-list";
 import { useWorkspaceSession } from "@/components/providers";
@@ -232,6 +232,8 @@ export default function TeamManagementPage() {
   const listError = memberList.error ?? invitationList.error ?? clientQuery.error;
   const actor = current?.actor;
   const isReadOnly = (liveStatus ?? current?.workspace.status) === "read_only";
+  const isOwner = current?._perm?.actions.includes("view_billing") ?? false;
+  const lockedReason = isReadOnly ? readOnlyReason(isOwner) : undefined;
   const clientNameMap = new Map(clients.map((c) => [c.id, c.name]));
 
   const allowedInviteRoles = TENANT_ROLES.filter((roleOption) =>
@@ -508,7 +510,7 @@ export default function TeamManagementPage() {
                 flat
                 variant="secondary"
                 size="sm"
-                disabledReason={isReadOnly ? READ_ONLY : undefined}
+                disabledReason={lockedReason}
                 onClick={() => {
                   setAccessTarget(member);
                   setAccessProjectInput(member.projectIds.join(", "));
@@ -620,7 +622,7 @@ export default function TeamManagementPage() {
               <Dialog open={clientOpen} onOpenChange={setClientOpen}>
                 <DialogTrigger asChild>
                   <FlatButton
-                flat variant="secondary" disabledReason={isReadOnly ? READ_ONLY : undefined}>
+                flat variant="secondary" disabledReason={lockedReason}>
                     <BuildingIcon data-icon="inline-start" />
                     New client
                   </FlatButton>
@@ -697,7 +699,7 @@ export default function TeamManagementPage() {
               <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
                 <DialogTrigger asChild>
                   <FlatButton
-                flat disabledReason={isReadOnly ? READ_ONLY : undefined} variant="primary">
+                flat disabledReason={lockedReason} variant="primary">
                     <UserPlusIcon data-icon="inline-start" />
                     Invite member
                   </FlatButton>
@@ -886,7 +888,7 @@ export default function TeamManagementPage() {
                     <FlatButton
                 flat
                       variant="primary"
-                      disabledReason={isReadOnly ? READ_ONLY : undefined}
+                      disabledReason={lockedReason}
                       onClick={() => setInviteOpen(true)}
                     >
                       <UserPlusIcon data-icon="inline-start" />
@@ -1078,7 +1080,7 @@ export default function TeamManagementPage() {
                     <FlatButton
                 flat
                       variant="primary"
-                      disabledReason={isReadOnly ? READ_ONLY : undefined}
+                      disabledReason={lockedReason}
                       onClick={() => setInviteOpen(true)}
                     >
                       <UserPlusIcon data-icon="inline-start" />

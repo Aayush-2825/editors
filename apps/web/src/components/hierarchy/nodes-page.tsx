@@ -8,7 +8,7 @@ import { api, type HierarchyNodesResponse, type HierarchyPlace } from "@/lib/api
 import { crumbHref, dueText, HIERARCHY_KEY, insideOf, keyOfPlace, plural, PROJECT_STATUS } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
-import { disabledCopy } from "@/lib/reason-copy";
+import { readOnlyReason } from "@/lib/reason-copy";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { useHierarchy, usePlace } from "./hierarchy-context";
 import { LoadFailure } from "./not-available";
@@ -48,7 +48,8 @@ export function NodesPage({ place }: { place: HierarchyPlace }) {
 
   const [client] = path;
   const canCreate = offers(perm, "manage_projects");
-  const disabledReason = locked(perm, "manage_projects") ? disabledCopy("manage_projects", "read_only") : undefined;
+  const isOwner = perm?.actions.includes("view_billing") ?? false;
+  const disabledReason = locked(perm, "manage_projects") ? readOnlyReason(isOwner) : undefined;
   const items: NodeItem[] = [
     ...first.containers.map((folder) => ({
       key: folder.id,

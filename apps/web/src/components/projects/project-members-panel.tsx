@@ -1,11 +1,12 @@
 "use client";
 
 import * as React from "react";
+import { useWorkspaceSession } from "@/components/providers";
 import { Button, ErrorState, LoadMore, SkeletonRows, useToast } from "@/components/ui";
 import { Initial } from "@/components/ui/initial";
 import { api, type Perm, type ProjectMemberRow } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
-import { disabledCopy, errorCopy } from "@/lib/reason-copy";
+import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { roleLabel } from "@/lib/role-label";
 import { useCursorList } from "@/lib/use-cursor-list";
 
@@ -23,6 +24,7 @@ export interface ProjectMembersPanelProps {
 
 /** Who is in the project, and the clients who see it in their portal. */
 export function ProjectMembersPanel({ projectId, perm, onChanged }: ProjectMembersPanelProps) {
+  const isOwner = useWorkspaceSession()?.currentWorkspace?._perm?.actions.includes("view_billing") ?? false;
   const { push } = useToast();
   const [saving, setSaving] = React.useState<string | null>(null);
   const list = useCursorList({
@@ -37,7 +39,7 @@ export function ProjectMembersPanel({ projectId, perm, onChanged }: ProjectMembe
   if (list.loading) return <SkeletonRows />;
 
   const canManage = offers(perm, "manage_access");
-  const disabledReason = locked(perm, "manage_access") ? disabledCopy("manage_access", "read_only") : undefined;
+  const disabledReason = locked(perm, "manage_access") ? readOnlyReason(isOwner) : undefined;
 
   // The answer has the whole studio in it, which is for whoever can add someone.
   const shown = canManage ? list.items : list.items.filter(isInProject);
