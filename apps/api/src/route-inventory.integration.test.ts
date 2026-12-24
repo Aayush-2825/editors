@@ -331,6 +331,12 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`GET ${WORKSPACE}/projects/:projectId/members`]: { url: "/projects/project-a/members" },
   [`GET ${WORKSPACE}/tasks`]: { url: "/tasks" },
   [`GET ${WORKSPACE}/tasks/kanban`]: { url: "/tasks/kanban" },
+  [`GET ${WORKSPACE}/tasks/kanban/columns/:statusId`]: { url: "/tasks/kanban/columns/status-a" },
+  [`POST ${WORKSPACE}/tasks/:taskId/transition`]: {
+    url: "/tasks/task-a/transition",
+    payload: { toStatusId: "status-a", expectedRowVersion: 0 },
+  },
+  [`POST ${WORKSPACE}/tasks/:taskId/reorder`]: { url: "/tasks/task-a/reorder", payload: { beforeId: null, afterId: null } },
   [`GET ${WORKSPACE}/tasks/export.csv`]: { url: "/tasks/export.csv" },
   [`POST ${WORKSPACE}/tasks/:taskId/move`]: {
     url: "/tasks/task-a/move",

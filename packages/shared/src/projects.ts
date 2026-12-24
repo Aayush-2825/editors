@@ -219,6 +219,23 @@ export const moveTaskSchema = z.object({
 
 export type MoveTaskInput = z.infer<typeof moveTaskSchema>;
 
+/** A card, named as a neighbour of a drop; `null` is that end of the lane. */
+const neighbourSchema = z.string().trim().min(1).nullable();
+
+/** A drop into another lane: versioned. With no neighbour named, the card goes to the end. */
+export const transitionTaskSchema = z.object({
+  toStatusId: z.string().trim().min(1),
+  expectedRowVersion: expectedRowVersionSchema,
+  reason: transitionReasonSchema,
+  /** The card it lands above. */
+  beforeId: neighbourSchema.optional(),
+  /** The card it lands below. */
+  afterId: neighbourSchema.optional(),
+});
+
+/** A drop within the lane: a place only, so no version. */
+export const reorderTaskSchema = z.object({ beforeId: neighbourSchema, afterId: neighbourSchema });
+
 export const taskListQuerySchema = z.object({
   projectId: z.string().trim().min(1).optional(),
   statusId: z.string().trim().min(1).optional(),
@@ -239,6 +256,9 @@ export const kanbanBoardQuerySchema = z.object({
 });
 
 export type KanbanBoardQuery = z.infer<typeof kanbanBoardQuerySchema>;
+
+/** One lane of the board, a page at a time, with the board's filters. */
+export const kanbanColumnQuerySchema = kanbanBoardQuerySchema.omit({ limitPerColumn: true }).extend(pageQuerySchema.shape);
 
 export const createCustomFieldDefinitionSchema = z.object({
   name: z.string().trim().min(1).max(80),

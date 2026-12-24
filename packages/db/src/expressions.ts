@@ -47,6 +47,12 @@ export const projectName = byName("project_name", projects.name);
 export const clientName = byName("client_name", clients.name);
 export const projectFileName = byName("project_file_name", projectFiles.name);
 export const deliverableName = byName("deliverable_name", deliverables.name);
+/** A card's place in its lane (HUB-PLAN §2.3a): the key itself, in byte order. */
+export const taskPlace: NamedSortKey = {
+  name: "task_place",
+  kind: "text",
+  expression: sql`(left(${tasks.position}, ${sql.raw(String(TEXT_SORT_KEY_LENGTH))}) collate "C")`,
+};
 
 /** `count(*)` of the rows that match `condition`. */
 export function countWhere(condition: SQL): SQL<number> {
