@@ -47,6 +47,7 @@ import { ASSIGNS, assignEntries, entriesOf, moveEntries, nameOf, useRawChange, u
 
 type Open =
   | { action: "new-folder" }
+  | { action: "replace-download"; folderId: string | null; name: string; leftover: { name: string; files: number | null } }
   | { action: "show"; file: RawFileRow }
   | { action: "rename" | "delete"; entry: RawEntry }
   | { action: "move" | "owners"; entries: readonly RawEntry[] };
@@ -197,11 +198,13 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
   };
 
   /** Null is everything this person sees here, whatever the filter shows. */
-  const downloadFolder = async (folderId: string | null, name: string) => {
+  const downloadFolder = async (folderId: string | null, name: string, isConfirmed = false) => {
     if (!folderDownload) return;
     if (folderDownload.isActive()) {
       return push({ message: "One folder is downloaded at a time. Wait for it, or cancel it.", tone: "urgent" });
     }
+    const leftover = folderDownload.leftover();
+    if (leftover && !isConfirmed) return setOpen({ action: "replace-download", folderId, name, leftover });
     try {
       const into = await pickDirectory();
       folderDownload.start({ projectId, folderId, name, into });
@@ -419,6 +422,19 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
           onSubmit={(name) =>
             change(() => api.createRawFolder(projectId, { parentId: folder, name }, crypto.randomUUID()), "Folder created.")
           }
+        />
+      ) : open?.action === "replace-download" ? (
+        <FormDialog
+          title={`Replace the download of ${open.leftover.name}?`}
+          description={
+            open.leftover.files === null
+              ? "It has not been downloaded yet."
+              : `${plural(open.leftover.files, "file")} of it ${open.leftover.files === 1 ? "has" : "have"} not been downloaded. What has arrived stays on your disk.`
+          }
+          submitLabel="Replace"
+          onClose={() => setOpen(null)}
+          // In the click itself, or the browser opens no picker.
+          onSubmit={() => downloadFolder(open.folderId, open.name, true)}
         />
       ) : open?.action === "show" ? (
         <RawFileDialog

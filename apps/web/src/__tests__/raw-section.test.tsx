@@ -509,6 +509,41 @@ describe("a whole folder to the disk", () => {
     expect(picker).toHaveBeenCalledTimes(1);
   });
 
+  it("asks before it replaces a download that still has files to get", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("no", { status: 404 })));
+    view();
+    await press("Download all");
+    await screen.findByText("0 downloaded, 1 failed");
+
+    await choose("Day 1", "Download folder");
+    let dialog = await screen.findByRole("dialog", { name: "Replace the download of Raw?" });
+    expect(within(dialog).getByText("1 file of it has not been downloaded. What has arrived stays on your disk.")).toBeTruthy();
+    expect(picker).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("button", { name: "Retry failed files" })).toBeTruthy();
+
+    // Confirmed, but then the picker is closed: the old one is still there.
+    picker.mockRejectedValueOnce(new DOMException("x", "AbortError"));
+    await choose("Day 1", "Download folder");
+    dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("button", { name: "Retry failed files" })).toBeTruthy();
+    expect(manifestAsked()).toHaveLength(1);
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("bytes")));
+    await choose("Day 1", "Download folder");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Replace" }));
+    expect(await screen.findByText("1 downloaded")).toBeTruthy();
+    expect(manifestAsked()).toEqual([["p1", {}], ["p1", { folderId: "day1" }]]);
+
+    // Nothing is left of this one, so nothing is asked.
+    await press("Download all");
+    await waitFor(() => expect(manifestAsked()).toHaveLength(3));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("lists the files where the browser has no picker", async () => {
     vi.stubGlobal("showDirectoryPicker", undefined);
     view();
