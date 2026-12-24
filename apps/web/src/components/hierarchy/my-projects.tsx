@@ -7,9 +7,10 @@ import { Button, EmptyState, InlineSelect, Input, LoadMore, Row, RowList, Sectio
 import { api, type WorkspaceProjectRow } from "@/lib/api-client";
 import { crumbHref, dueText, plural, PROJECT_STATUS } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
-import { disabledCopy, errorCopy } from "@/lib/reason-copy";
+import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { locked, offers } from "@/lib/perm";
 import { useCursorList } from "@/lib/use-cursor-list";
+import { useHierarchy } from "./hierarchy-context";
 import { LoadFailure } from "./not-available";
 
 const projectsOf = (page: { projects: WorkspaceProjectRow[] }) => page.projects;
@@ -20,6 +21,7 @@ const STATUSES = Object.entries(PROJECT_STATUS).map(([value, { label }]) => ({ v
  * single tasks it is all that `/projects` has: it names no folder and no other project.
  */
 export function MyProjects() {
+  const isOwner = useHierarchy().perm?.actions.includes("view_billing") ?? false;
   const { push } = useToast();
   const [search, setSearch] = React.useState("");
   const [status, setStatus] = React.useState<ProjectStatus | "all">("all");
@@ -36,7 +38,7 @@ export function MyProjects() {
   if (list.loading) return <SkeletonRows />;
 
   const canClaim = offers(first?._perm, "claim_project");
-  const claimLocked = locked(first?._perm, "claim_project") ? disabledCopy("claim_project", "read_only") : undefined;
+  const claimLocked = locked(first?._perm, "claim_project") ? readOnlyReason(isOwner) : undefined;
   const others = items.some((project) => !project.isAssignedToMe);
   const scope = others ? (chosenScope ?? (items.some((project) => project.isAssignedToMe) ? "mine" : "all")) : "all";
   const words = search.trim().toLowerCase();

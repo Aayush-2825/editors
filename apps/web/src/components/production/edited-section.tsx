@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { BriefcaseIcon, ClapperboardIcon, UserIcon } from "lucide-react";
 import { MAX_PAGE_SIZE } from "@repo/shared";
 import { NameDialog } from "@/components/hierarchy/name-dialog";
+import { useWorkspaceSession } from "@/components/providers";
 import { useUploadQueue } from "@/components/uploads/uploads-provider";
 import {
   ActionMenu,
@@ -32,7 +33,7 @@ import {
 import { api, type EditedVideo, type Perm } from "@/lib/api-client";
 import { dueText, taskHref } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
-import { disabledCopy, errorCopy } from "@/lib/reason-copy";
+import { disabledCopy, errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { planDrop, readPicked, type Dropped } from "@/lib/folder-drop";
 import { locked, offers } from "@/lib/perm";
 import { pickFiles } from "@/lib/pick-files";
@@ -58,6 +59,7 @@ export interface EditedSectionProps {
 
 /** Section 1 of a project: its videos, planned and cut. */
 export function EditedSection({ projectId, perm, canShare, onOpenPanel }: EditedSectionProps) {
+  const isOwner = useWorkspaceSession()?.currentWorkspace?._perm?.actions.includes("view_billing") ?? false;
   const router = useRouter();
   const { push } = useToast();
   const [url, setUrl] = useEditedUrl();
@@ -188,7 +190,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
         value={statuses.valueOf(task)}
         options={options}
         onChange={(statusId) => void statuses.change(task, statusId)}
-        disabledReason={locked(task._perm, "update") ? disabledCopy("update", "read_only") : undefined}
+        disabledReason={locked(task._perm, "update") ? readOnlyReason(isOwner) : undefined}
       />
     );
   };
@@ -216,7 +218,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
           ? {
               label: "Upload",
               onClick: () => pickFiles({ accept: "video/*", multiple: true }, (files) => upload(readPicked(files))),
-              disabledReason: locked(perm, "upload") ? disabledCopy("upload", "read_only") : undefined,
+              disabledReason: locked(perm, "upload") ? readOnlyReason(isOwner) : undefined,
             }
           : undefined
       }

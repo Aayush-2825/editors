@@ -24,7 +24,7 @@ import { api } from "@/lib/api-client";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import { getRealtimeWsOrigin } from "@/lib/realtime-url";
-import { disabledCopy, errorCopy } from "@/lib/reason-copy";
+import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { useNear } from "@/lib/use-near";
 
 const APPROVAL: Record<"draft" | "in_review" | "approved", { label: string; status: StatusName }> = {
@@ -39,6 +39,7 @@ const APPROVAL: Record<"draft" | "in_review" | "approved", { label: string; stat
  * versions and approval stay on the page of the script.
  */
 export function ScriptSection({ projectId }: { projectId: string }) {
+  const isOwner = useWorkspaceSession()?.currentWorkspace?._perm?.actions.includes("view_billing") ?? false;
   const [place, near] = useNear<HTMLDivElement>();
   const { push } = useToast();
   const client = useQueryClient();
@@ -54,7 +55,7 @@ export function ScriptSection({ projectId }: { projectId: string }) {
   const script = scripts.find(({ id }) => id === asked) ?? scripts[0];
   const perm = list.data?._perm;
   const canWrite = offers(perm, "write_script");
-  const readOnly = locked(perm, "write_script") ? disabledCopy("write_script", "read_only") : undefined;
+  const readOnly = locked(perm, "write_script") ? readOnlyReason(isOwner) : undefined;
 
   return (
     <Section

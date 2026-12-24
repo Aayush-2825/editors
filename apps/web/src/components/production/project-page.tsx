@@ -14,7 +14,7 @@ import { ProjectSharesPanel } from "@/components/video/project-shares-panel";
 import { api } from "@/lib/api-client";
 import { crumbHref, dueText, HIERARCHY_KEY, PROJECT_STATUS } from "@/lib/hierarchy";
 import { locked, offers } from "@/lib/perm";
-import { disabledCopy, errorCopy } from "@/lib/reason-copy";
+import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { ArchivedVideosPanel } from "./archived-videos-panel";
 import { EditedSection } from "./edited-section";
 import { NewVideoDialog } from "./new-video-dialog";
@@ -35,7 +35,7 @@ const STATUS_OPTIONS = Object.entries(PROJECT_STATUS).map(([value, option]) => (
 export function ProjectPage({ projectId }: { projectId: string }) {
   const { push } = useToast();
   const queryClient = useQueryClient();
-  const { hasTree } = useHierarchy();
+  const { hasTree, perm: workspacePerm } = useHierarchy();
   const [panel, setPanel] = React.useState<ProjectPanel | null>(null);
   const [planning, setPlanning] = React.useState(false);
   const { data, error, refetch } = useQuery({
@@ -68,7 +68,8 @@ export function ProjectPage({ projectId }: { projectId: string }) {
   // Someone here only through a task gets no place, and is shown nobody else (FH §13).
   const limited = path.length === 0;
   const perm = project._perm;
-  const readOnly = (action: string) => (locked(perm, action) ? disabledCopy(action, "read_only") : undefined);
+  const isOwner = workspacePerm?.actions.includes("view_billing") ?? false;
+  const readOnly = (action: string) => (locked(perm, action) ? readOnlyReason(isOwner) : undefined);
   const due = dueText(project.dueAt);
   const description = details.data?.project.description;
   const toggle = (name: ProjectPanel["name"]) => setPanel((open) => (open?.name === name ? null : { name }));

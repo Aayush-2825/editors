@@ -23,7 +23,7 @@ import { api, type HierarchyClientRow } from "@/lib/api-client";
 import { crumbHref, HIERARCHY_KEY, plural } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
-import { disabledCopy } from "@/lib/reason-copy";
+import { readOnlyReason } from "@/lib/reason-copy";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { useHierarchy, usePlace } from "./hierarchy-context";
 import { MyProjects } from "./my-projects";
@@ -76,7 +76,8 @@ export function ClientsPage() {
     );
   }
 
-  const readOnly = (action: string) => (locked(perm, action) ? disabledCopy(action, "read_only") : undefined);
+  const isOwner = perm?.actions.includes("view_billing") ?? false;
+  const readOnly = (action: string) => (locked(perm, action) ? readOnlyReason(isOwner) : undefined);
   const items: NodeItem[] = [
     ...list.items.map(({ id, name, counts }) => ({ id, name, counts })),
     // It has no name to search for.

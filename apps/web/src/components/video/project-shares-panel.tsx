@@ -4,6 +4,7 @@ import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FolderIcon, LinkIcon, VideoIcon } from "lucide-react";
 import { SHARE_LINK_LABEL_LENGTH, type UpdateShareLinkInput } from "@repo/shared";
+import { useWorkspaceSession } from "@/components/providers";
 import { LinkDialog, useCopyLink } from "@/components/share/link-dialog";
 import { CheckField, isPasscodeOk, LinkSettings, type LinkSettingsValue } from "@/components/share/link-settings";
 import { ShareDialog } from "@/components/share/share-dialog";
@@ -27,7 +28,7 @@ import {
 import { api, type Perm, type ShareLinkRow } from "@/lib/api-client";
 import { endOfDay, plural, today } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
-import { disabledCopy, errorCopy } from "@/lib/reason-copy";
+import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { locked, offers } from "@/lib/perm";
 import { since } from "@/lib/since";
 import { useCursorList } from "@/lib/use-cursor-list";
@@ -76,6 +77,7 @@ export interface ProjectSharesPanelProps {
 
 /** The links that show videos of a project to people without an account. */
 export function ProjectSharesPanel({ projectId, forGroup }: ProjectSharesPanelProps) {
+  const isOwner = useWorkspaceSession()?.currentWorkspace?._perm?.actions.includes("view_billing") ?? false;
   const { push } = useToast();
   const copy = useCopyLink();
   const [open, setOpen] = React.useState<Open | null>(forGroup === undefined ? null : { what: "new" });
@@ -132,7 +134,7 @@ export function ProjectSharesPanel({ projectId, forGroup }: ProjectSharesPanelPr
           <Button
             flat
             size="sm"
-            disabledReason={locked(perm, "share_link_create") ? disabledCopy("share_link_create", "read_only") : undefined}
+            disabledReason={locked(perm, "share_link_create") ? readOnlyReason(isOwner) : undefined}
             onClick={() => setOpen({ what: "new" })}
           >
             New share link

@@ -43,7 +43,7 @@ import {
   type WorkspaceProjectRow,
 } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
-import { errorCopy, READ_ONLY } from "@/lib/reason-copy";
+import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { Button as FlatButton } from "@/components/ui/button";
 import { useWorkspaceSession } from "@/components/providers";
 import { fetchAllMembers, fetchAllProjects, MEMBERS_CUT, PROJECTS_CUT } from "@/lib/use-cursor-list";
@@ -346,6 +346,7 @@ export default function ChatPage() {
   const canCreateCh = offers(perm, "manage_channels");
   const canPin = offers(perm, "moderate_messages");
   const sendLocked = locked(perm, "send_message");
+  const lockReason = readOnlyReason(current?._perm?.actions.includes("view_billing") ?? false);
 
   const handleDraftChange = (val: string) => {
     setDraft(val);
@@ -633,7 +634,7 @@ export default function ChatPage() {
                   size="icon"
                   variant="ghost"
                   aria-label="Create channel"
-                  disabledReason={locked(perm, "manage_channels") ? READ_ONLY : undefined}
+                  disabledReason={locked(perm, "manage_channels") ? lockReason : undefined}
                   onClick={() => setCreateOpen(true)}
                 >
                   <PlusIcon className="size-4" />
@@ -776,7 +777,7 @@ export default function ChatPage() {
                 variant="secondary"
                 onClick={() => void handleStartDm()}
                 inert={!dmUserId}
-                disabledReason={sendLocked ? READ_ONLY : undefined}
+                disabledReason={sendLocked ? lockReason : undefined}
               >
                 DM
               </FlatButton>
@@ -990,7 +991,7 @@ export default function ChatPage() {
                           size="icon"
                           variant="ghost"
                           aria-label="Add reaction"
-                          disabledReason={sendLocked ? READ_ONLY : undefined}
+                          disabledReason={sendLocked ? lockReason : undefined}
                           onClick={() =>
                             setReactPickerMsgId((cur) =>
                               cur === msg.id ? null : msg.id,
@@ -1013,7 +1014,7 @@ export default function ChatPage() {
                             size="icon"
                             variant="ghost"
                             aria-label={msg.isPinned ? "Unpin message" : "Pin message"}
-                            disabledReason={locked(perm, "moderate_messages") ? READ_ONLY : undefined}
+                            disabledReason={locked(perm, "moderate_messages") ? lockReason : undefined}
                             onClick={() => void handleTogglePin(msg)}
                           >
                             <PinIcon className="size-3.5" />
@@ -1025,7 +1026,7 @@ export default function ChatPage() {
                             size="icon"
                             variant="ghost"
                             aria-label="Edit message"
-                            disabledReason={sendLocked ? READ_ONLY : undefined}
+                            disabledReason={sendLocked ? lockReason : undefined}
                             onClick={() => {
                               setEditingId(msg.id);
                               setEditingBody(msg.body);
@@ -1040,7 +1041,7 @@ export default function ChatPage() {
                             size="icon"
                             variant="ghost"
                             aria-label="Delete message"
-                            disabledReason={deleteLocked ? READ_ONLY : undefined}
+                            disabledReason={deleteLocked ? lockReason : undefined}
                             onClick={() => void handleDeleteMessage(msg.id)}
                           >
                             <Trash2Icon className="size-3.5" />
@@ -1198,7 +1199,7 @@ export default function ChatPage() {
                 type="submit"
                 variant="primary"
                 inert={!activeChannelId || !draft.trim() || sending}
-                disabledReason={sendLocked ? READ_ONLY : undefined}
+                disabledReason={sendLocked ? lockReason : undefined}
               >
                 <SendIcon className="size-4" />
                 <span>Send</span>
@@ -1255,7 +1256,7 @@ export default function ChatPage() {
                 disabled={sending || sendLocked}
               />
               <FlatButton
-                flat type="submit" size="sm" inert={!threadDraft.trim() || sending} disabledReason={sendLocked ? READ_ONLY : undefined}>
+                flat type="submit" size="sm" inert={!threadDraft.trim() || sending} disabledReason={sendLocked ? lockReason : undefined}>
                 Reply
               </FlatButton>
             </form>
