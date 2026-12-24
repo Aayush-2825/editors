@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { WorkspaceRole } from "./roles.js";
 import { expectedRowVersionSchema } from "./statuses.js";
+import { inZone, instantAt } from "./timing.js";
 
 export const DEFAULT_INACTIVITY_BUSINESS_HOURS = 48;
 
@@ -41,6 +42,9 @@ export const DASHBOARD_WIDGET_TYPES = [
 export type DashboardWidgetType = (typeof DASHBOARD_WIDGET_TYPES)[number];
 export const dashboardWidgetTypeSchema = z.enum(DASHBOARD_WIDGET_TYPES);
 
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
 export interface BusinessHoursOptions {
   /** 0 = Sunday .. 6 = Saturday. Defaults to Mon-Fri [1,2,3,4,5]. */
   workdays?: readonly number[];
@@ -50,48 +54,6 @@ export interface BusinessHoursOptions {
   endHour?: number;
   /** IANA timezone string (e.g. "America/New_York", "Asia/Kolkata", "UTC"). */
   timeZone?: string;
-}
-
-const zoneFormats = new Map<string, Intl.DateTimeFormat>();
-
-function zoneFormat(timeZone: string) {
-  // Building one is far dearer than using it, and a month of quarter hours uses it thousands of times.
-  let format = zoneFormats.get(timeZone);
-  if (!format) zoneFormats.set(timeZone, (format = newZoneFormat(timeZone)));
-  return format;
-}
-
-function newZoneFormat(timeZone: string) {
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    weekday: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-}
-
-function getTimePartsInZone(date: Date, timeZone: string) {
-  const parts = zoneFormat(timeZone).formatToParts(date);
-  const map = new Map(parts.map((p) => [p.type, p.value]));
-  const weekdayMap: Record<string, number> = {
-    Sun: 0,
-    Mon: 1,
-    Tue: 2,
-    Wed: 3,
-    Thu: 4,
-    Fri: 5,
-    Sat: 6,
-  };
-  const rawHour = Number(map.get("hour") ?? "0");
-  return {
-    weekday: weekdayMap[map.get("weekday") ?? "Mon"] ?? 1,
-    hour: rawHour === 24 ? 0 : rawHour,
-    minute: Number(map.get("minute") ?? "0"),
-  };
 }
 
 /**
@@ -112,26 +74,20 @@ export function businessHoursBetween(
 
   if (endHour <= startHour) return 0;
 
-  // Step in 15-minute increments for exact timezone/DST accuracy without heavy loops
-  // For very long gaps (> 30 days), cap the scan at 30 days (~720h) which is far past 48h.
-  const maxSpanMs = 30 * 24 * 60 * 60 * 1000;
-  const clampedStartMs = Math.max(start.getTime(), end.getTime() - maxSpanMs);
-  const stepMs = 15 * 60 * 1000;
-
-  let businessMinutes = 0;
-  for (let cursor = clampedStartMs; cursor < end.getTime(); cursor += stepMs) {
-    const sliceEnd = Math.min(cursor + stepMs, end.getTime());
-    const sliceMinutes = (sliceEnd - cursor) / 60_000;
-    const midpoint = new Date((cursor + sliceEnd) / 2);
-    const { weekday, hour, minute } = getTimePartsInZone(midpoint, timeZone);
-    if (!workdays.has(weekday)) continue;
-    const hourFraction = hour + minute / 60;
-    if (hourFraction >= startHour && hourFraction < endHour) {
-      businessMinutes += sliceMinutes;
-    }
+  // One step per calendar day of the zone: the overlap with that day's open hours.
+  // Very long gaps are capped at 30 days, far past the 48 working hours asked about.
+  const from = Math.max(start.getTime(), end.getTime() - 30 * DAY_MS);
+  const last = inZone(end, timeZone).day;
+  let open = 0;
+  for (let day = inZone(new Date(from), timeZone).day; day <= last; day += DAY_MS) {
+    // `workdays` counts from Sunday, as `Date` does.
+    if (!workdays.has(new Date(day).getUTCDay())) continue;
+    const opens = instantAt(day + startHour * HOUR_MS, timeZone).getTime();
+    const closes = instantAt(day + endHour * HOUR_MS, timeZone).getTime();
+    open += Math.max(0, Math.min(closes, end.getTime()) - Math.max(opens, from));
   }
 
-  return Math.round((businessMinutes / 60) * 100) / 100;
+  return Math.round((open / HOUR_MS) * 100) / 100;
 }
 
 const FORMULA_INJECTION_PREFIXES = ["=", "+", "-", "@", "\t", "\r"];
