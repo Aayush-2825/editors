@@ -154,15 +154,17 @@ function TrayRow({ row: { path, state, note }, onSave }: { row: DownloadRow; onS
         <p className="truncate text-fg-primary">{path}</p>
         {note ? <p className={state === "failed" ? "text-caption text-status-urgent-fg" : "text-caption text-fg-muted"}>{note}</p> : null}
       </div>
-      {onSave && isOpen ? (
-        <Button flat size="sm" variant="ghost" aria-label={`Save ${path}`} onClick={onSave}>
-          Save
-        </Button>
-      ) : (
+      {onSave && isOpen ? null : (
         <span className={state === "failed" ? "shrink-0 text-status-urgent-fg" : "shrink-0 text-fg-secondary"}>
           {onSave && state === "done" ? "Saved" : STATE_TEXT[state]}
         </span>
       )}
+      {onSave && (isOpen || state === "done") ? (
+        // The browser does not say whether it kept the file.
+        <Button flat size="sm" variant="ghost" aria-label={state === "done" ? `Save ${path} again` : `Save ${path}`} onClick={onSave}>
+          {state === "done" ? "Save again" : "Save"}
+        </Button>
+      ) : null}
     </li>
   );
 }

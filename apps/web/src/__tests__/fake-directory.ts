@@ -17,6 +17,10 @@ export class FakeDirectory {
   /** Thrown by the next write of a file with this name, or when a folder with it is next made. */
   readonly broken = new Map<string, string>();
   readonly asked: string[] = [];
+  /** The answer to a request to write; a promise is a prompt that is still open. */
+  permission: string | Promise<string> = "granted";
+  /** Deleted by the person, in another window. */
+  isGone = false;
   /** How long it takes to drop a file that was not finished. */
   tidying: Promise<void> = Promise.resolve();
 
@@ -26,13 +30,14 @@ export class FakeDirectory {
   ) {}
 
   private look(name: string) {
+    if (this.isGone) throw refusal("NotFoundError");
     if (isUnsafe(name)) throw new TypeError("Name is not allowed.");
     return this.inside.get(name.toLowerCase());
   }
 
   async requestPermission({ mode }: { mode: string }) {
     this.asked.push(mode);
-    return "granted";
+    return this.permission;
   }
 
   async getDirectoryHandle(name: string, { create = false } = {}) {
@@ -79,7 +84,15 @@ export class FakeDirectory {
     };
   }
 
+  /** With all that is in it. */
+  vanish() {
+    this.isGone = true;
+    for (const node of this.inside.values()) if (node instanceof FakeDirectory) node.vanish();
+  }
+
   async removeEntry(name: string) {
+    const found = this.look(name);
+    if (found instanceof FakeDirectory) found.vanish();
     if (!this.inside.delete(name.toLowerCase())) throw refusal("NotFoundError");
   }
 

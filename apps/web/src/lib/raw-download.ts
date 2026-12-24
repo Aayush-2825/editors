@@ -2,8 +2,8 @@
 import type { RawLinkDenial, RawManifestFile } from "@repo/shared";
 import { api } from "./api-client";
 import { diskName, diskPaths } from "./disk-paths";
-import { patiently } from "./patiently";
 import { RawLinkSource } from "./raw-links";
+import { pause, steadily } from "./raw-retry";
 import { CopyError, errorCopy } from "./reason-copy";
 import { saveFiles } from "./save-files";
 
@@ -11,6 +11,8 @@ const AT_ONCE = 3;
 /** Of one file, before it is given up. */
 const TRIES = 3;
 const TRY_AGAIN_MS = 1000;
+/** Files whose renewed link was refused too, with none taken in between: then it is the storage. */
+const REFUSALS = 3;
 /** `Day 1 (2)` and so on, before the chosen folder is refused. */
 const TOP_NAMES = 100;
 
@@ -62,20 +64,16 @@ class Halt extends CopyError {}
 
 const nameOf = (error: unknown) => (error instanceof DOMException || error instanceof Error ? error.name : "");
 
+const NO_PERMISSION = "The browser may no longer write to that folder.";
+
 function diskError(error: unknown): CopyError {
   const name = nameOf(error);
   if (name === "QuotaExceededError") return new Halt("There is no room left on this disk.");
-  if (name === "NotAllowedError") return new Halt("The browser may no longer write to that folder.");
+  if (name === "NotAllowedError") return new Halt(NO_PERMISSION);
   // `getFileHandle` says it of a name.
   if (name === "TypeError") return new CopyError("The browser does not allow a file of this name.");
   return new CopyError("It could not be written to the disk.");
 }
-
-const pause = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
-  });
 
 interface Entry {
   row: DownloadRow;
@@ -88,6 +86,8 @@ interface Job extends DownloadRequest {
   links: RawLinkSource;
   /** Made with the first file, inside the folder that was chosen. */
   top: Promise<FileSystemDirectoryHandle> | null;
+  /** See `REFUSALS`. */
+  refusals: Set<string>;
 }
 
 /** One folder at a time, three of its files at a time. */
@@ -118,11 +118,20 @@ export class FolderDownload {
     return this.snapshot !== null && isUnderWay(this.snapshot);
   }
 
+  /** What a new download would take away: files that could still be retried or resumed. Null when nothing. */
+  leftover(): { name: string; /** Null while they are not known. */ files: number | null } | null {
+    if (!this.job || this.isActive()) return null;
+    const { name } = this.job;
+    if (!this.isListed) return { name, files: null };
+    const files = this.entries.filter(({ row }) => row.state === "failed" || row.state === "stopped").length;
+    return files > 0 ? { name, files } : null;
+  }
+
   start(request: DownloadRequest) {
     this.reset();
     const isNeeded = ({ row }: Entry) => row.state === "loading" || row.state === "waiting";
     const upcoming = () => (request.into ? this.entries.filter(isNeeded).map(({ row }) => row.id) : []);
-    this.job = { ...request, links: new RawLinkSource(request.projectId, upcoming), top: null };
+    this.job = { ...request, links: new RawLinkSource(request.projectId, upcoming), top: null, refusals: new Set() };
     void this.list(this.job);
   }
 
@@ -138,18 +147,17 @@ export class FolderDownload {
   }
 
   retryFailed() {
-    this.again("failed");
+    void this.again("failed");
   }
 
   resume() {
-    if (this.job && !this.isListed) void this.list(this.job);
-    else this.again("stopped");
+    void this.again("stopped");
   }
 
-  /** Without a folder to write to: one file, or the next one. */
+  /** Without a folder to write to: one file, which may have been saved before, or the next one. */
   saveOne(id?: string) {
     const entry = this.entries.find(({ row }) =>
-      id === undefined ? row.state === "stopped" : row.id === id && (row.state === "stopped" || row.state === "failed"),
+      id === undefined ? row.state === "stopped" : row.id === id && ["stopped", "failed", "done"].includes(row.state),
     );
     if (!entry) return;
     this.note = null;
@@ -168,12 +176,17 @@ export class FolderDownload {
     this.emit();
   }
 
-  private again(state: DownloadState) {
-    // In the click itself, for the browser may want to ask.
-    const into = this.job?.into as { requestPermission?: (options: { mode: "readwrite" }) => Promise<unknown> } | null | undefined;
-    // Refused, the next write says so.
-    void into?.requestPermission?.({ mode: "readwrite" }).catch(() => undefined);
+  private async again(state: DownloadState) {
+    const { job } = this;
+    if (!job) return;
+    const { signal } = this.abort;
+    // In the click itself, for the browser may want to ask, and nothing begins before the answer.
+    const isAllowed = await mayWrite(job.into);
+    if (signal.aborted) return;
+    if (!isAllowed) return this.halt(new Halt(NO_PERMISSION));
+    if (!this.isListed) return this.isListing ? undefined : this.list(job);
     this.note = null;
+    job.refusals.clear();
     for (const entry of this.entries) if (entry.row.state === state) this.set(entry, { state: "waiting", note: null });
     this.pump();
   }
@@ -212,7 +225,7 @@ export class FolderDownload {
     let cursor: string | undefined;
     do {
       const query = { ...(folderId === null ? {} : { folderId }), ...(cursor === undefined ? {} : { cursor }) };
-      const page = await patiently(() => api.getRawManifest(projectId, query, signal), signal);
+      const page = await steadily(() => api.getRawManifest(projectId, query, signal), signal);
       for (const file of page.files) if (!files.has(file.id)) files.set(file.id, file);
       cursor = page.nextCursor ?? undefined;
       if (cursor !== undefined && read.has(cursor)) throw new Error("The pages of the manifest go round.");
@@ -267,26 +280,30 @@ export class FolderDownload {
       const outcome = await this.write(job, job.into, entry, link.url, signal);
       if (outcome === "done") return { state: "done" };
       signal.throwIfAborted();
+      if (outcome === "refused" && refused !== undefined) {
+        job.refusals.add(entry.row.id);
+        if (job.refusals.size === REFUSALS) throw new Halt("Storage is refusing the downloads. Try again in a few minutes.");
+      }
       if (outcome === "gone") throw new CopyError("Its original is no longer in storage.");
       if (attempt === TRIES) {
         if (outcome === "refused") throw new CopyError("Storage refused its download link.");
         // Every other file would fail too, and nothing is wrong with them.
         if (!navigator.onLine) throw new Halt("You are offline.");
-        throw new CopyError("The connection was lost.");
+        throw new CopyError(outcome === "partial" ? "It did not arrive whole." : "The connection was lost.");
       }
       if (outcome === "refused") refused = link.url;
       else await pause(TRY_AGAIN_MS * attempt, signal);
     }
   }
 
-  /** `refused` asks for another link, `lost` for another try. A disk that fails is thrown. */
+  /** `refused` asks for another link, `lost` and `partial` for another try. A disk that fails is thrown. */
   private async write(
     job: Job,
     into: FileSystemDirectoryHandle,
     entry: Entry,
     url: string,
     signal: AbortSignal,
-  ): Promise<"done" | "refused" | "gone" | "lost"> {
+  ): Promise<"done" | "refused" | "gone" | "lost" | "partial"> {
     this.progress(entry, 0);
     const response = await fetch(url, { signal, credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" }).catch(() => null);
     if (!response) return "lost";
@@ -296,18 +313,23 @@ export class FolderDownload {
       return [400, 401, 403].includes(response.status) ? "refused" : "lost";
     }
 
+    job.links.worked(entry.row.id);
+    job.refusals.clear();
+
     const reader = response.body.getReader();
     const name = entry.parts.at(-1)!;
     /** Where the file was made, once it was. */
     let place: FileSystemDirectoryHandle | undefined;
     let file: FileSystemWritableFileStream | undefined;
     let isWhole = false;
+    let top: Promise<FileSystemDirectoryHandle> | undefined;
+    let received = 0;
     try {
-      job.top ??= makeTop(into, job.name).catch((error: unknown) => {
+      top = job.top ??= makeTop(into, job.name).catch((error: unknown) => {
         job.top = null;
         throw error;
       });
-      let folder = await job.top;
+      let folder = await top;
       for (const part of entry.parts.slice(0, -1)) folder = await folder.getDirectoryHandle(part, { create: true });
       const handle = await folder.getFileHandle(name, { create: true });
       place = folder;
@@ -317,14 +339,21 @@ export class FolderDownload {
         if (chunk === null) return "lost";
         if (chunk.done) break;
         await file.write(chunk.value);
-        this.progress(entry, entry.loaded + chunk.value.byteLength);
+        received += chunk.value.byteLength;
+        this.progress(entry, received);
       }
+      if (received !== entry.sizeBytes) return "partial";
       signal.throwIfAborted();
       await file.close();
       isWhole = true;
       return "done";
     } catch (error) {
       if (signal.aborted) return "lost";
+      if (nameOf(error) === "NotFoundError" && top && (await isMissing(into, top))) {
+        // Another file may have made a new one meanwhile.
+        if (job.top === top) job.top = null;
+        throw new CopyError("The folder on your disk was moved or deleted. Try again to make a new one.");
+      }
       throw error instanceof CopyError ? error : diskError(error);
     } finally {
       if (!isWhole) {
@@ -372,6 +401,20 @@ export class FolderDownload {
     this.listeners.forEach((listener) => listener());
   }
 }
+
+/** Asks, where the browser can. When it cannot say, the next write will. */
+async function mayWrite(into: FileSystemDirectoryHandle | null): Promise<boolean> {
+  const asking = into as { requestPermission?: (options: { mode: "readwrite" }) => Promise<PermissionState> } | null;
+  const answer = await asking?.requestPermission?.({ mode: "readwrite" }).catch(() => undefined);
+  return answer === undefined || answer === "granted";
+}
+
+/** Whether the folder of this download is gone, and not just one file in it. */
+const isMissing = async (into: FileSystemDirectoryHandle, top: Promise<FileSystemDirectoryHandle>) =>
+  top.then(({ name }) => into.getDirectoryHandle(name)).then(
+    () => false,
+    () => true,
+  );
 
 /** A new folder in the chosen one, so that nothing that is there already is written over. */
 async function makeTop(into: FileSystemDirectoryHandle, wanted: string): Promise<FileSystemDirectoryHandle> {

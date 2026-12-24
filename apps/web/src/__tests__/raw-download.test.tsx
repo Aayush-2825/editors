@@ -18,7 +18,8 @@ vi.mock("@/lib/api-client", async (importOriginal) => {
 vi.mock("@/lib/save-files", () => ({ saveFiles: mocks.saveFiles }));
 
 type ManifestFile = { id: string; path: string; sizeBytes: number };
-const entry = (id: string, path = `${id}.mov`, sizeBytes = 10): ManifestFile => ({ id, path, sizeBytes });
+const bytesOf = (id: string) => `bytes of ${id}`;
+const entry = (id: string, path = `${id}.mov`, sizeBytes = bytesOf(id).length): ManifestFile => ({ id, path, sizeBytes });
 const many = (count: number, from = 0) => Array.from({ length: count }, (_, index) => entry(`f${from + index}`));
 
 let disk: FakeDirectory;
@@ -128,12 +129,13 @@ describe("the manifest and its links", () => {
     expect(asked()).toEqual([]);
   });
 
-  it("starts the list again after it failed", async () => {
+  it("stops at once when the list is refused, and starts it again when asked", async () => {
     manifest([entry("a")]);
-    mocks.getRawManifest.mockRejectedValueOnce(new ApiClientError(503, "STORAGE_UNAVAILABLE", "server words"));
+    mocks.getRawManifest.mockRejectedValueOnce(new ApiClientError(404, "NOT_FOUND", "server words"));
     show();
     await start();
-    await says("Storage is unreachable. Try again.");
+    await says("This is no longer available.");
+    expect(mocks.getRawManifest).toHaveBeenCalledTimes(1);
     await press("Resume remaining");
     await says("1 downloaded");
   });
@@ -147,8 +149,106 @@ it("cancels while the files are listed, and lists them again", async () => {
   await press("Cancel");
   await says("Day 1 was not downloaded");
   manifest([entry("a")]);
-  await press("Resume remaining");
+  mocks.getRawManifest.mockClear();
+  await act(async () => {
+    download.resume();
+    download.resume();
+  });
   await says("1 downloaded");
+  expect(mocks.getRawManifest).toHaveBeenCalledTimes(1);
+});
+
+describe("a server that stumbles", () => {
+  const badGateway = () => new ApiClientError(502, "HTTP_502", "server words");
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+
+  it("asks again for the page of the list that failed, and only for that one", async () => {
+    manifest([entry("a")], [entry("b")]);
+    const answer = mocks.getRawManifest.getMockImplementation()!;
+    let failures = 1;
+    mocks.getRawManifest.mockImplementation((project: string, query: { cursor?: string }) =>
+      query.cursor === "1" && failures-- > 0 ? Promise.reject(badGateway()) : answer(project, query),
+    );
+    show();
+    await start();
+    await wait(1500);
+    expect(within(tray()).getByText("2 downloaded")).toBeTruthy();
+    expect(mocks.getRawManifest.mock.calls.map(([, { cursor }]) => cursor)).toEqual([undefined, "1", "1"]);
+  });
+
+  it("asks again for links when the connection drops while they are renewed", async () => {
+    manifest(many(4));
+    const links = mocks.getRawDownloadLinks.getMockImplementation()!;
+    mocks.fetch.mockImplementation((url: string) =>
+      Promise.resolve(url.endsWith("secret-1") ? new Response("expired", { status: 403 }) : new Response(bytesOf(idOf(url)))),
+    );
+    let asks = 0;
+    mocks.getRawDownloadLinks.mockImplementation((project: string, ids: string[]) => {
+      asks += 1;
+      return asks === 2 ? Promise.reject(new TypeError("Failed to fetch")) : links(project, ids);
+    });
+    show();
+    await start();
+    await wait(1500);
+    expect(within(tray()).getByText("4 downloaded")).toBeTruthy();
+  });
+
+  it.each([
+    ["502", badGateway, "The list of files could not be read."],
+    ["a lost connection", () => new TypeError("Failed to fetch"), "The list of files could not be read."],
+  ])("gives up after three more tries of %s, further apart each time", async (_name, problem, note) => {
+    mocks.getRawManifest.mockImplementation(() => Promise.reject(problem()));
+    show();
+    await start();
+    expect(mocks.getRawManifest).toHaveBeenCalledTimes(1);
+    for (const [ms, calls] of [[1000, 2], [1999, 2], [1, 3], [3999, 3], [1, 4]] as const) {
+      await wait(ms);
+      expect(mocks.getRawManifest).toHaveBeenCalledTimes(calls);
+    }
+    await wait(60_000);
+    expect(mocks.getRawManifest).toHaveBeenCalledTimes(4);
+    expect(within(tray()).getByText(note)).toBeTruthy();
+    expect(within(tray()).getByRole("button", { name: "Resume remaining" })).toBeTruthy();
+  });
+
+  it("does not ask again once it is cancelled", async () => {
+    mocks.getRawManifest.mockImplementation(() => Promise.reject(badGateway()));
+    show();
+    await start();
+    await press("Cancel");
+    await wait(60_000);
+    expect(mocks.getRawManifest).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a storage that refuses fresh links", () => {
+  it("stops with its reason after a few files, whatever the size of the folder", async () => {
+    manifest(many(300));
+    mocks.fetch.mockImplementation(() => Promise.resolve(new Response("no", { status: 403 })));
+    show();
+    await start();
+    await says("Storage is refusing the downloads. Try again in a few minutes.");
+    await says("Stopped: 0 of 300 downloaded");
+    // One batch, then one link for each file that asked.
+    expect(asked().length).toBeLessThanOrEqual(5);
+    expect(asked().slice(1).every((ids) => ids.length === 1)).toBe(true);
+    expect(fetched().length).toBeLessThanOrEqual(9);
+
+    mocks.fetch.mockImplementation((url: string) => Promise.resolve(new Response(bytesOf(idOf(url)))));
+    await press("Resume remaining");
+    await says("300 downloaded");
+  });
+
+  it("asks for the one file alone when only one is refused, and keeps the others' links", async () => {
+    manifest(many(250));
+    trouble.set("f5", 403);
+    show();
+    await start();
+    await says("249 downloaded, 1 failed");
+    expect(asked().filter((ids) => ids.length === 1)).toEqual([["f5"], ["f5"]]);
+    expect(asked()).toHaveLength(4);
+  });
 });
 
 describe("a link that runs out", () => {
@@ -166,10 +266,12 @@ describe("a link that runs out", () => {
     show();
     await start();
     await says("10 downloaded");
-    expect(asked()[0]).toHaveLength(10);
-    expect(asked()).toHaveLength(2);
-    expect(asked()[1]!.length).toBeLessThan(10);
-    expect(asked()[1]).toEqual(expect.arrayContaining(["f7", "f8", "f9"]));
+    // One new link that works shows that the others of its batch are over too.
+    const [batch, alone, ...rest] = asked();
+    expect(batch).toHaveLength(10);
+    expect(alone).toHaveLength(1);
+    expect(asked().length).toBeLessThanOrEqual(5);
+    expect(rest.some((ids) => ids.includes("f8") && ids.includes("f9"))).toBe(true);
     expect(Object.keys(disk.tree())).toHaveLength(10);
   });
 
@@ -260,6 +362,90 @@ describe("on the disk", () => {
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(within(tray()).getByText("1 downloaded, 1 failed")).toBeTruthy();
     expect(disk.tree()).toEqual({ "Day 1/a.mov": "bytes of a" });
+  });
+
+  it("makes a new folder on a retry when the first was deleted", async () => {
+    manifest([entry("a"), entry("b", "Drone/b.mov")]);
+    trouble.set("b", 404);
+    show();
+    await start();
+    await says("1 downloaded, 1 failed");
+    await disk.removeEntry("Day 1");
+    trouble.clear();
+    await press("Retry failed files");
+    await says("Show files");
+    await press("Show files");
+    await says("The folder on your disk was moved or deleted. Try again to make a new one.");
+    await press("Retry failed files");
+    await says("2 downloaded");
+    expect(disk.tree()).toEqual({ "Day 1/Drone/b.mov": "bytes of b" });
+  });
+
+  it("stays in its folder when only one file of it cannot be found", async () => {
+    manifest([entry("a"), entry("b")]);
+    disk.broken.set("a.mov", "NotFoundError");
+    show();
+    await start();
+    await says("1 downloaded, 1 failed");
+    await press("Retry failed files");
+    await says("2 downloaded");
+    expect(disk.tree()).toEqual({ "Day 1/a.mov": "bytes of a", "Day 1/b.mov": "bytes of b" });
+  });
+
+  it.each([
+    ["short", "bytes"],
+    ["long", "bytes of a and of another"],
+  ])("does not take a file that came too %s for a whole one", async (_name, body) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    manifest([entry("a")]);
+    mocks.fetch.mockImplementation(() => Promise.resolve(new Response(body)));
+    show();
+    await start();
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(within(tray()).getByText("0 downloaded, 1 failed")).toBeTruthy();
+    expect(fetched()).toHaveLength(3);
+    expect(disk.tree()).toEqual({});
+    await press("Show files");
+    expect(within(tray()).getByText("It did not arrive whole.")).toBeTruthy();
+  });
+
+  it("waits for the answer when the browser asks whether it may write", async () => {
+    manifest([entry("a"), entry("b")]);
+    disk.broken.set("a.mov", "NotAllowedError");
+    disk.broken.set("b.mov", "NotAllowedError");
+    show();
+    await start();
+    await says("The browser may no longer write to that folder.");
+    disk.broken.clear();
+    mocks.fetch.mockClear();
+
+    disk.permission = "denied";
+    await press("Resume remaining");
+    await says("The browser may no longer write to that folder.");
+    expect(fetched()).toEqual([]);
+
+    let answer: (state: string) => void = () => {};
+    disk.permission = new Promise<string>((resolve) => (answer = resolve));
+    await press("Resume remaining");
+    expect(fetched()).toEqual([]);
+    await act(async () => answer("granted"));
+    await says("2 downloaded");
+  });
+
+  it("starts nothing when it is closed while the browser asks", async () => {
+    manifest([entry("a")]);
+    disk.broken.set("a.mov", "NotAllowedError");
+    show();
+    await start();
+    await says("The browser may no longer write to that folder.");
+    mocks.fetch.mockClear();
+    let answer: (state: string) => void = () => {};
+    disk.permission = new Promise<string>((resolve) => (answer = resolve));
+    await press("Resume remaining");
+    await press("Close");
+    await act(async () => answer("granted"));
+    expect(fetched()).toEqual([]);
+    expect(screen.queryByRole("region", { name: "Downloads" })).toBeNull();
   });
 
   it("stops when the disk is full, says so, and goes on when there is room", async () => {
@@ -489,7 +675,13 @@ describe("a browser that cannot write a folder", () => {
     expect(mocks.fetch).not.toHaveBeenCalled();
     await press("Save next file");
     await says("3 of 3 saved");
-    expect(within(tray()).queryByRole("button", { name: /^(Save|Resume|Retry|Cancel)/ })).toBeNull();
+    expect(within(tray()).queryByRole("button", { name: /^(Save next|Resume|Retry|Cancel)/ })).toBeNull();
+
+    // Whether the browser kept it is not known here.
+    await press("Save c.mov again");
+    await says("3 of 3 saved");
+    expect(asked().at(-1)).toEqual(["c"]);
+    expect(mocks.saveFiles).toHaveBeenCalledTimes(4);
   });
 });
 
