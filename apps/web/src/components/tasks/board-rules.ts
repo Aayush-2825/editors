@@ -44,7 +44,7 @@ export function refusalOf(task: WorkspaceTaskRow, status: WorkflowStatusRow): Re
 function impossible(from: WorkflowSystemCategory, to: WorkflowSystemCategory): Refusal {
   if (to === "delivered") return same("Only an approved task can be delivered.");
   if (to === "backlog") return same("Only an archived task can go back here.");
-  if (from === "archived") return same("Move an archived task back to the start first.");
+  if (from === "archived") return same("A manager has to restore an archived task first.");
   return { lane: "Goes back here by itself with a new version.", drop: BACK_BY_ITSELF };
 }
 

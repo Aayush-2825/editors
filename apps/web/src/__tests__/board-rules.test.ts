@@ -51,6 +51,12 @@ describe("the board's own refusals", () => {
     if (refusal) expect(refusal.drop === SET_BY_REVIEW).toBe(REVIEW_LANES.includes(to));
   });
 
+  it("tell an editor who can bring an archived task back, not to do it", () => {
+    const words = "A manager has to restore an archived task first.";
+    expect(refused("archived", "in_progress")).toEqual({ lane: words, drop: words });
+    expect(into("backlog")).toMatchObject([{ from: '"archived"', command: '"restore"', actors: "MANAGERS" }]);
+  });
+
   it("read the one action that leads to delivered, to archived, and back from delivered", () => {
     expect(into("delivered")).toMatchObject([{ from: '"approved"', command: '"deliver"', actors: "MANAGERS" }]);
     expect(into("archived")).toMatchObject([{ command: '"archive"', actors: "MANAGERS" }]);
