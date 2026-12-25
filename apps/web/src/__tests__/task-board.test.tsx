@@ -505,3 +505,28 @@ describe("what a card says of its videos", () => {
     expect(await show({ count: 0, latest: null })).toMatch(/Medium$/);
   });
 });
+
+describe("who is shown what", () => {
+  it("asks for nothing on behalf of a client, and shows them nothing", async () => {
+    mocks.api.getCurrentWorkspace.mockResolvedValue({ workspace: { name: "W" }, actor: {}, _perm: { actions: ["view"] } });
+    const { container } = view("?project=p1");
+    await waitFor(() => expect(mocks.api.getCurrentWorkspace).toHaveBeenCalled());
+    await settled();
+    expect(container.textContent).toBe("");
+    for (const call of ["getKanbanBoard", "listTasks", "listProjects", "listMembers"] as const) expect(mocks.api[call]).not.toHaveBeenCalled();
+    expect(mocks.request).not.toHaveBeenCalled();
+  });
+
+  it("asks for no names of the team for an editor with one task, and offers only to move and open it", async () => {
+    mocks.api.getKanbanBoard.mockResolvedValue(board({ todo: [task("a", "todo", { _perm: { actions: ["view", "update"] } })] }));
+    view();
+    await handle("a");
+    expect(mocks.api.listMembers).not.toHaveBeenCalled();
+    expect(screen.queryByRole("combobox", { name: "Assignee" })).toBeNull();
+    const buttons = screen.getAllByRole("region").flatMap((one) => within(one).queryAllByRole("button"));
+    expect(buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent!.slice(0, 6))).toEqual(["Task a", "Move Task a"]);
+    await pickUp("a");
+    await press("ArrowRight", "Space");
+    expect(sent()).toEqual([TRANSITION("a"), { toStatusId: "doing", expectedRowVersion: 5 }]);
+  });
+});
