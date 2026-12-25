@@ -139,6 +139,9 @@ export function ProjectPage({ projectId }: { projectId: string }) {
             <Link href={`/tasks?project=${encodeURIComponent(projectId)}`} className={flatButtonVariants({ variant: "ghost" })}>
               Tasks
             </Link>
+            <Link href={`/projects/${encodeURIComponent(projectId)}/deleted`} className={flatButtonVariants({ variant: "ghost" })}>
+              Recently deleted
+            </Link>
             {offers(perm, "create_task") ? (
               <Button flat variant="primary" onClick={() => setPlanning(true)} disabledReason={readOnly("create_task")}>
                 New video

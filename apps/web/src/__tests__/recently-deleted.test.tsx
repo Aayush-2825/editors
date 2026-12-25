@@ -4,15 +4,17 @@ import path from "node:path";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RESTORE_REASONS, restoreErrorCopy } from "@/components/deleted/deleted-api";
+import { ProjectDeletedPage } from "@/components/deleted/project-deleted-page";
+import { HierarchyContext, type HierarchyContextValue } from "@/components/hierarchy/hierarchy-context";
 import { DeletedSettings } from "@/components/settings/deleted-settings";
 import { ApiClientError } from "@/lib/api-client";
 import { renderWithTooltips } from "./render";
 
-const mocks = vi.hoisted(() => ({ request: vi.fn(), toast: vi.fn(), session: { perm: {} as object | undefined } }));
-vi.mock("@/lib/api-client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/api-client")>()),
-  apiRequest: mocks.request,
-}));
+const mocks = vi.hoisted(() => ({ request: vi.fn(), getProjectWorkspace: vi.fn(), toast: vi.fn(), session: { perm: {} as object | undefined } }));
+vi.mock("@/lib/api-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api-client")>();
+  return { ...actual, apiRequest: mocks.request, api: { ...actual.api, getProjectWorkspace: mocks.getProjectWorkspace } };
+});
 vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ push: mocks.toast }) }));
 vi.mock("@/components/providers", () => ({
   useWorkspaceSession: () => ({ currentWorkspace: mocks.session.perm && { workspace: { name: "Starship" }, _perm: mocks.session.perm } }),
@@ -135,6 +137,82 @@ describe("of the workspace", () => {
     await act(async () => {});
     expect(screen.queryByRole("link", { name: "Recently deleted" })).toBeNull();
     expect(asked()).toEqual([]);
+  });
+});
+
+describe("of a project", () => {
+  const OF_PROJECT = "/api/v1/workspace/projects/p1/deleted";
+  const ACME = [{ nodeType: "client", id: "acme", name: "Acme" }];
+  const setPlace = vi.fn();
+  const project = (perm: object, path: object[] = ACME) =>
+    mocks.getProjectWorkspace.mockReset().mockResolvedValue({ project: { id: "p1", name: "Brand film", _perm: perm }, path });
+  const show = (perm: object = MANAGER) =>
+    renderWithTooltips(
+      <HierarchyContext.Provider value={{ perm, hasTree: true, actions: {}, setPlace } as unknown as HierarchyContextValue}>
+        <ProjectDeletedPage projectId="p1" />
+      </HierarchyContext.Provider>,
+    );
+  beforeEach(() => {
+    setPlace.mockReset();
+    project({ actions: ["view"] });
+  });
+
+  it("restores a video, a version, a raw file and a raw folder", async () => {
+    answers[OF_PROJECT] = {
+      items: [item("deliverable", "d1", "Hero"), item("version", "v2", "Teaser v2"), item("project_file", "f1", "A001.mov"), item("raw_folder", "r1", "Day 1")],
+      nextCursor: null,
+    };
+    show();
+    const rows = within(await list()).getAllByRole("listitem");
+    expect(rows.map((row) => /^(.*) · Deleted/.exec(row.textContent!)?.[1])).toEqual(["HeroVideo", "Teaser v2Version", "A001.movRaw file", "Day 1Raw folder"]);
+    for (const name of ["Hero", "Teaser v2", "A001.mov", "Day 1"]) {
+      const before = posts().length;
+      fireEvent.click(screen.getByRole("button", { name: `Restore ${name}` }));
+      await waitFor(() => expect(posts()).toHaveLength(before + 1));
+      await waitFor(() => expect(screen.getByRole("button", { name: `Restore ${name}` }).getAttribute("aria-busy")).not.toBe("true"));
+    }
+    expect(posts()).toEqual([
+      "/api/v1/workspace/videos/assets/d1/restore",
+      "/api/v1/workspace/videos/versions/v2/restore",
+      "/api/v1/workspace/projects/p1/raw/files/f1/restore",
+      "/api/v1/workspace/projects/p1/raw/folders/r1/restore",
+    ]);
+  });
+
+  it("says where it is, and leads back to the project", async () => {
+    show();
+    expect(await screen.findByRole("heading", { level: 1, name: "Recently deleted" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Brand film" }).getAttribute("href")).toBe("/projects/p1");
+    expect(setPlace).toHaveBeenLastCalledWith({ path: [...ACME, { nodeType: "production", id: "p1", name: "Brand film" }] });
+  });
+
+  it("tells who does not manage projects that it is only what they deleted", async () => {
+    const words = /Only what you deleted is listed/;
+    const { unmount } = show({ actions: ["view", "view_studio"] });
+    expect(await screen.findByText(words)).toBeTruthy();
+    unmount();
+    show();
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByText(words)).toBeNull();
+  });
+
+  it("names nothing, and asks for nothing more, of a project this person does not see", async () => {
+    mocks.getProjectWorkspace.mockReset().mockRejectedValue(new ApiClientError(404, "NOT_FOUND", "raw"));
+    show();
+    expect(await screen.findByText("This page is not available to you.")).toBeTruthy();
+    expect(asked()).toEqual([]);
+  });
+
+  it("restores nothing while the workspace is read-only", async () => {
+    project({ actions: ["view"], denied: { update: "read_only" } });
+    answers[OF_PROJECT] = { items: [item("deliverable", "d1", "Hero")], nextCursor: null };
+    show({ actions: ["view", "view_studio", "view_billing"], denied: { manage_projects: "read_only" } });
+    await list();
+    const restore = screen.getByRole("button", { name: "Restore Hero" });
+    fireEvent.click(restore);
+    expect(posts()).toEqual([]);
+    fireEvent.focus(restore);
+    expect((await screen.findByRole("tooltip")).textContent).toContain("This workspace is read-only. Open Billing to fix it.");
   });
 });
 
