@@ -11,13 +11,17 @@ const mocks = vi.hoisted(() => ({
   api: { getCurrentWorkspace: vi.fn(), getKanbanBoard: vi.fn(), listTasks: vi.fn(), listProjects: vi.fn(), listMembers: vi.fn() },
   /** The board's own requests, as they go out. */
   request: vi.fn(),
+  /** Those for what was chosen of the page: apart, as they are no request about a card. */
+  views: vi.fn(),
   toast: vi.fn(),
 }));
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
-  // What was chosen of the page is no request about a card, which is what is counted here.
-  const apiRequest = async (path: string, ...rest: unknown[]) =>
-    path.includes("/view-preferences/") ? { prefs: {} } : mocks.request(path, ...rest);
+  const apiRequest = async (path: string, ...rest: unknown[]) => {
+    if (!path.includes("/view-preferences/")) return mocks.request(path, ...rest);
+    mocks.views(path, ...rest);
+    return { prefs: {} };
+  };
   return { ...actual, apiRequest, api: { ...actual.api, ...mocks.api } };
 });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
@@ -768,12 +772,14 @@ describe("who is shown what", () => {
     expect(container.textContent).toBe("");
     for (const call of ["getKanbanBoard", "listTasks", "listProjects", "listMembers"] as const) expect(mocks.api[call]).not.toHaveBeenCalled();
     expect(mocks.request).not.toHaveBeenCalled();
+    expect(mocks.views).not.toHaveBeenCalled();
   });
 
   it("asks for no names of the team for an editor with one task, and offers only to move and open it", async () => {
     mocks.api.getKanbanBoard.mockResolvedValue(board({ todo: [task("a", "todo", { _perm: { actions: ["view", "update"] } })] }));
     view();
     await handle("a");
+    expect(mocks.views.mock.calls).toEqual([["/api/v1/workspace/me/view-preferences/tasks"]]);
     expect(mocks.api.listMembers).not.toHaveBeenCalled();
     expect(screen.queryByRole("combobox", { name: "Assignee" })).toBeNull();
     const buttons = screen.getAllByRole("region").flatMap((one) => within(one).queryAllByRole("button"));
