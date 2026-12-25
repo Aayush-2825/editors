@@ -26,6 +26,7 @@ import { locked, offers } from "@/lib/perm";
 import { readOnlyReason } from "@/lib/reason-copy";
 import { fetchAllMembers, fetchAllProjects, MEMBERS_CUT, PROJECTS_CUT } from "@/lib/use-cursor-list";
 import { useStudioOnly } from "@/lib/use-studio-only";
+import { useLens } from "@/lib/use-view-preference";
 import { NewTaskDialog, PRIORITIES } from "./new-task-dialog";
 import type { Place } from "./board-places";
 import { isReopening, refusalOf } from "./board-rules";
@@ -36,7 +37,7 @@ import { TaskList } from "./task-list";
 import { useTasks } from "./use-tasks";
 
 const URL_STATE = {
-  view: parseAsStringLiteral(["list"]),
+  view: parseAsStringLiteral(["board", "list"]),
   project: parseAsString,
   priority: parseAsStringLiteral(PRIORITIES.map(({ value }) => value)),
   assignee: parseAsString,
@@ -55,7 +56,7 @@ export function TasksPage() {
 function Tasks({ isOwner }: { isOwner: boolean }) {
   const [url, setUrl] = useQueryStates(URL_STATE);
   const { project, priority, assignee } = url;
-  const view = url.view ?? "board";
+  const { lens: view, isReady, setLens } = useLens("tasks", url.view, (next) => void setUrl({ view: next }), "board");
   const [search, setSearch] = React.useState("");
   const words = React.useDeferredValue(search.trim());
   /** The column it goes into; empty for the usual one. */
@@ -63,7 +64,7 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
   /** A delivered task that was moved back, until it is said why. */
   const [reopening, setReopening] = React.useState<{ task: WorkspaceTaskRow; place: Place } | null>(null);
   const tasks = useTasks(
-    view,
+    isReady ? view : null,
     {
       ...(project ? { projectId: project } : {}),
       ...(priority ? { priority } : {}),
@@ -175,7 +176,7 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
         />
         <UnderlineTabs
           value={view}
-          onValueChange={(next) => void setUrl({ view: next === "list" ? "list" : null })}
+          onValueChange={(next) => setLens(next === "list" ? "list" : "board")}
           className="flex min-w-0 flex-col gap-3"
         >
           <UnderlineTabsList aria-label="View">

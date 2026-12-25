@@ -15,7 +15,10 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
-  return { ...actual, apiRequest: mocks.request, api: { ...actual.api, ...mocks.api } };
+  // What was chosen of the page is no request about a card, which is what is counted here.
+  const apiRequest = async (path: string, ...rest: unknown[]) =>
+    path.includes("/view-preferences/") ? { prefs: {} } : mocks.request(path, ...rest);
+  return { ...actual, apiRequest, api: { ...actual.api, ...mocks.api } };
 });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ push: mocks.toast }) }));

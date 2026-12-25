@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { TasksPage } from "@/components/tasks/tasks-page";
 import { ApiClientError } from "@/lib/api-client";
 import { renderWithTooltips } from "./render";
+import { serveViews, type SavedViews } from "./saved-views";
 
 const mocks = vi.hoisted(() => ({
   api: {
@@ -21,10 +22,13 @@ const mocks = vi.hoisted(() => ({
     deleteTask: vi.fn(),
   },
   toast: vi.fn(),
+  request: vi.fn(),
 }));
+/** What the person chose before, by list. */
+let saved: SavedViews;
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
-  return { ...actual, api: { ...actual.api, ...mocks.api } };
+  return { ...actual, apiRequest: mocks.request, api: { ...actual.api, ...mocks.api } };
 });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ push: mocks.toast }) }));
@@ -76,6 +80,11 @@ beforeAll(() => {
 afterEach(cleanup);
 beforeEach(() => {
   vi.resetAllMocks();
+  saved = {};
+  mocks.request.mockImplementation(async (path: string, init?: RequestInit) =>
+    // The panel of a task asks for its comments.
+    path.includes("/view-preferences/") ? serveViews(saved)(path, init) : { comments: [], files: [], nextCursor: null },
+  );
   const { api } = mocks;
   api.getCurrentWorkspace.mockResolvedValue({ workspace: { name: "W" }, actor: {}, _perm: { actions: ["view_studio"] } });
   api.getKanbanBoard.mockResolvedValue(board([task("t1", "Cut the hero")]));
@@ -144,6 +153,26 @@ describe("what is shown", () => {
     fireEvent.click(screen.getByRole("button", { name: "Load more" }));
     expect(await card("Grade")).toBeTruthy();
     expect(await card("Cut the hero")).toBeTruthy();
+  });
+
+  it("opens as the person left it, and asks for the other view of nothing", async () => {
+    saved = { tasks: { lens: "list", showDetails: true } };
+    const onUrlUpdate = view();
+    expect(await screen.findByRole("list", { name: "Tasks" })).toBeTruthy();
+    expect(mocks.api.getKanbanBoard).not.toHaveBeenCalled();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Board" }), { button: 0 });
+    await waitFor(() => expect(mocks.api.getKanbanBoard).toHaveBeenCalled());
+    expect(onUrlUpdate.mock.lastCall![0].queryString).toBe("?view=board");
+    await waitFor(() => expect(saved).toEqual({ tasks: { lens: "board", showDetails: true } }));
+  });
+
+  it("is what the address says first, which saves nothing", async () => {
+    saved = { tasks: { lens: "list" } };
+    view("?view=board");
+    await card("Cut the hero");
+    expect(mocks.api.getKanbanBoard).toHaveBeenCalled();
+    expect(mocks.api.listTasks).not.toHaveBeenCalled();
+    expect(saved).toEqual({ tasks: { lens: "list" } });
   });
 
   it("says of each task in the list what the board says of it, and marks the one that is open", async () => {
