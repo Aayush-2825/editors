@@ -58,9 +58,12 @@ async function readStudios(): Promise<{ isPlatformAdmin: boolean; studios: Studi
 
 /** A studio is on a domain of its own, so the session is handed to it. Its Home sends a client on to the portal. */
 async function openStudio(slug: string) {
-  const url = `${buildWorkspaceOrigin(slug, window.location.origin)}/`;
-  // When that fails its own sign-in asks for them.
-  await openWorkspaceWithSession(slug, "/").catch(() => window.location.assign(url));
+  const url = await openWorkspaceWithSession(slug, "/").then(
+    () => null,
+    // Its own sign-in asks for them then.
+    () => `${buildWorkspaceOrigin(slug, window.location.origin)}/`,
+  );
+  if (url) window.location.assign(url);
 }
 
 /** The root domain for somebody signed in: which studio to open. */
