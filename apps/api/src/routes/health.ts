@@ -2,6 +2,7 @@ import { authMethodsSummarySchema, type AuthMethodsSummary } from "@repo/shared"
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { evaluateCaddyDomain, type DomainConfig } from "../lib/domain.js";
+import { internalOnly } from "../lib/internal-only.js";
 
 export interface HealthRoutesDeps {
   checkPostgres: () => Promise<void>;
@@ -10,6 +11,9 @@ export interface HealthRoutesDeps {
   isWorkspaceSlugActive: (slug: string) => Promise<boolean>;
   authMethods?: AuthMethodsSummary;
 }
+
+/** The names a certificate can be for: no port, no wildcard. */
+const HOSTNAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.?$/i;
 
 const DEFAULT_AUTH_METHODS: AuthMethodsSummary = {
   emailPassword: true,
@@ -92,7 +96,9 @@ export function createHealthRoutes(deps: HealthRoutesDeps): FastifyPluginAsyncZo
     app.get(
       "/internal/caddy/allow-domain",
       {
-        config: { rateLimit: false },
+        onRequest: internalOnly,
+        // All of them come from the one proxy, which asks for a name it has no certificate for.
+        config: { rateLimit: { max: 300, timeWindow: 60_000 } },
         schema: {
           querystring: z.object({
             domain: z.string().min(1).optional(),
@@ -125,6 +131,9 @@ export function createHealthRoutes(deps: HealthRoutesDeps): FastifyPluginAsyncZo
             domain: "",
             reason: "missing_domain",
           });
+        }
+        if (domain.length > 253 || !HOSTNAME.test(domain)) {
+          return reply.status(400).send({ allowed: false as const, domain: "", reason: "invalid_domain" });
         }
 
         const decision = await evaluateCaddyDomain(

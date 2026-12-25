@@ -198,6 +198,12 @@ services:
 ```caddy
 # Keep the global { log { ... } } block of the repository's Caddyfile above this line.
 
+# Already in the repository's Caddyfile; keep it, and import it in every site.
+(no_internal) {
+	@internal path /internal /internal/*
+	respond @internal 404
+}
+
 (no_console) {
 	# The platform console is not for friends. The API's own check stays the real guard.
 	@console path /admin /admin/* /api/v1/platform /api/v1/platform/*
@@ -205,6 +211,7 @@ services:
 }
 
 {$APP_DOMAIN}, starship.{$ROOT_DOMAIN} {
+	import no_internal
 	import no_console
 	encode zstd gzip
 	handle /socket.io* {
@@ -218,12 +225,14 @@ services:
 }
 
 {$API_DOMAIN} {
+	import no_internal
 	import no_console
 	encode zstd gzip
 	reverse_proxy api:4000
 }
 
 {$REALTIME_DOMAIN} {
+	import no_internal
 	reverse_proxy realtime:4001
 }
 ```

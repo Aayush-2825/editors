@@ -12,8 +12,17 @@
 	}
 }
 
+# `/internal` on the API is for the containers beside it. Caddy's own question about a workspace's
+# address goes to api:4000 and not through here. Every site imports this, and none of them may have a
+# catch-all `handle`: that runs before `respond`.
+(no_internal) {
+	@internal path /internal /internal/*
+	respond @internal 404
+}
+
 # --- Control Plane & Tenant Portal (App Router) ---
 {$APP_DOMAIN:app.yourdomain.com} {
+	import no_internal
 	encode zstd gzip
 	# The session cookie belongs to one host, so chat and live scripts connect on the page's own.
 	handle /socket.io* {
@@ -27,12 +36,14 @@
 
 # --- Fastify API Service ---
 {$API_DOMAIN:api.yourdomain.com} {
+	import no_internal
 	encode zstd gzip
 	reverse_proxy api:4000
 }
 
 # --- Realtime Service (Socket.IO /socket.io + Hocuspocus /yjs) ---
 {$REALTIME_DOMAIN:ws.yourdomain.com} {
+	import no_internal
 	reverse_proxy realtime:4001
 }
 
@@ -44,6 +55,7 @@
 #   Use Cloudflare Proxied DNS (*.yourdomain.com -> VPS) with Cloudflare Origin CA cert
 #   OR build Caddy with caddy-dns/cloudflare for DNS-01 automatic wildcard TLS:
 #   *.{$ROOT_DOMAIN:yourdomain.com} {
+#   	import no_internal
 #   	encode zstd gzip
 #   	handle /socket.io* {
 #   		reverse_proxy realtime:4001
@@ -65,6 +77,7 @@
 #   inside `on_demand_tls { ... }` as the non-deprecated directive equivalent to `ask`.
 #   And add this site block below:
 #   *.{$ROOT_DOMAIN:yourdomain.com} {
+#   	import no_internal
 #   	tls {
 #   		on_demand
 #   	}
