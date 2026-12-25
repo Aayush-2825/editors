@@ -8,6 +8,8 @@
  *
  * Buckets:
  * - per IP and flow (table below), plus a 100/min backstop over all auth paths;
+ * - `get-session` with a session cookie: 100/min for that session and 1,000/min per
+ *   IP, and not in the backstop, which people at one address share with sign-in;
  * - `send`: every flow that sends mail, 5 per 15 min per email;
  * - `verify`: every flow that checks an email-keyed secret, 10 per 15 min per
  *   email and IP, with a 30 per hour per-email ceiling across IPs.
@@ -99,6 +101,12 @@ export const AUTH_FLOW_RULES: Readonly<Record<string, FlowRule>> = {
 export const DEFAULT_AUTH_RULE: FlowRule = { ip: { max: 10, windowMs: MINUTE } };
 
 export const AUTH_BACKSTOP: Limit = { max: 100, windowMs: MINUTE };
+/**
+ * Every page asks who is signed in, and so does every return to a tab. It checks no secret that
+ * can be guessed. The limit per address is for made-up cookies, each of which is a new session here.
+ */
+export const SESSION_READS: Limit = { max: 100, windowMs: MINUTE };
+export const SESSION_READS_PER_IP: Limit = { max: 1_000, windowMs: MINUTE };
 export const SEND_PER_EMAIL: Limit = { max: 5, windowMs: 15 * MINUTE };
 export const VERIFY_PER_EMAIL_AND_IP: Limit = { max: 10, windowMs: 15 * MINUTE };
 export const VERIFY_PER_EMAIL: Limit = { max: 30, windowMs: 60 * MINUTE };
@@ -183,6 +191,12 @@ export function emailKey(email: string): string {
   return createHash("sha256").update(email.trim().toLowerCase()).digest("hex").slice(0, 32);
 }
 
+/** The session a request says it is of, hashed: whether there is one is the library's to find out. */
+function sessionKey(request: FastifyRequest): string | null {
+  const token = /(?:^|;\s*)(?:__Secure-)?better-auth\.session_token=([^;\s]+)/.exec(request.headers.cookie ?? "")?.[1];
+  return token ? createHash("sha256").update(token).digest("hex").slice(0, 32) : null;
+}
+
 export function readBodyEmail(request: FastifyRequest): string | null {
   const body = request.body;
   if (!body || typeof body !== "object") return null;
@@ -265,9 +279,15 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
       const authPath = authPathOf(request.url);
       if (!authPath) return;
       const ip = request.ip;
+      const flow = flowOf(authPath);
+      const session = flow === "/get-session" ? sessionKey(request) : null;
+      if (session) {
+        await consume(`auth:ip:session-reads:${ip}`, SESSION_READS_PER_IP);
+        await consume(`auth:session-reads:${session}`, SESSION_READS);
+        return;
+      }
       await consume(`auth:ip:all:${ip}`, AUTH_BACKSTOP);
 
-      const flow = flowOf(authPath);
       if (!flow) return; // not an enabled endpoint: the auth routes answer 404
       const rule = AUTH_FLOW_RULES[flow] ?? DEFAULT_AUTH_RULE;
       await consume(`auth:ip:${flow}:${ip}`, rule.ip);

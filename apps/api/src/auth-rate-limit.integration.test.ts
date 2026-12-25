@@ -10,7 +10,7 @@ const ORIGIN = { origin: "http://localhost:3000" };
 const KNOWN = "maya@starship.test";
 let n = 0;
 /** A fresh documentation-range address, so tests do not share IP buckets. */
-const nextIp = () => `198.51.100.${++n}`;
+const nextIp = () => `198.51.${100 + (++n >> 8)}.${n & 255}`;
 const fresh = (tag: string) => `${tag}-${++n}@nobody.test`;
 
 const post = (path: string, payload: object, ip: string, extra: Record<string, string> = {}) =>
@@ -160,12 +160,61 @@ describe("default per-IP bucket", () => {
 
 describe("per-IP backstop", () => {
   it("100 auth requests a minute from one IP, on any auth path", async () => {
-    // get-session has no flow limit of its own: only the backstop counts it.
+    // Without a session cookie get-session is counted like any other.
     const ip = nextIp();
     const session = () =>
       app.inject({ method: "GET", url: "/api/auth/get-session", headers: { ...ORIGIN, "x-forwarded-for": ip } });
     for (let i = 0; i < 100; i++) expect((await session()).statusCode).toBe(200);
     expectLimited(await session());
+    expectLimited(await magicLink(fresh("backstop"), ip));
+  });
+});
+
+describe("asking who is signed in, which every page does and every return to a tab", () => {
+  const session = (ip: string, cookie: string) =>
+    app.inject({ method: "GET", url: "/api/auth/get-session", headers: { ...ORIGIN, "x-forwarded-for": ip, cookie } });
+  const newSession = async () => {
+    const signedIn = await signIn(KNOWN, nextIp(), PASSWORD);
+    expect(signedIn.statusCode, signedIn.body).toBe(200);
+    return [signedIn.headers["set-cookie"] ?? []].flat().map((line) => line.split(";")[0]!).join("; ");
+  };
+
+  it("is counted for each session: several people at one address do not use up each other's, nor sign-in's", async () => {
+    const ip = nextIp();
+    const people = [await newSession(), await newSession(), await newSession()];
+    for (let i = 0; i < 60; i++) {
+      for (const cookie of people) expect((await session(ip, cookie)).statusCode).toBe(200);
+    }
+    expect((await signIn(KNOWN, ip, PASSWORD)).statusCode).toBe(200);
+    // Signing in is counted as strictly as before.
+    for (let i = 0; i < 9; i++) expect((await signIn(fresh("shared"), ip)).statusCode).toBe(401);
+    expectLimited(await signIn(fresh("shared"), ip));
+  });
+
+  it("100 a minute for one session, wherever it asks from, and another goes on", async () => {
+    const [one, other] = [await newSession(), await newSession()];
+    const ip = nextIp();
+    for (let i = 0; i < 100; i++) expect((await session(i % 2 ? ip : nextIp(), one)).statusCode).toBe(200);
+    expectLimited(await session(ip, one));
+    expect((await session(ip, other)).statusCode).toBe(200);
+  });
+
+  it("1,000 a minute for one address, so inventing a session for each request gets nobody further", async () => {
+    const ip = nextIp();
+    let i = 0;
+    const invented = () => session(ip, `better-auth.session_token=invented-${i++}`);
+    const answers = new Set<number>();
+    for (let batch = 0; batch < 20; batch++) {
+      for (const { statusCode } of await Promise.all(Array.from({ length: 50 }, invented))) answers.add(statusCode);
+    }
+    expect([...answers]).toEqual([200]);
+    expectLimited(await invented());
+  });
+
+  it.each(["", "theme=dark", "better-auth.session_token="])("without a session (cookie %j) it is counted with everything else", async (cookie) => {
+    const ip = nextIp();
+    for (let i = 0; i < 100; i++) expect((await session(ip, cookie)).statusCode).toBe(200);
+    expectLimited(await session(ip, cookie));
     expectLimited(await magicLink(fresh("backstop"), ip));
   });
 });
