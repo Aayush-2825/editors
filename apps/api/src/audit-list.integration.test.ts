@@ -294,6 +294,25 @@ describe("what it was done to, and what changed", () => {
     expect((await list("pm")).find((row) => row.action === "deliverable.delivered")!.change).toEqual({ from: "approved", to: "delivered" });
   });
 
+  it("a new rate and the payout switch keep what they replaced, and only the owner is shown an amount", async () => {
+    const rate = (rateCents: number) =>
+      as("owner", "PUT", `/payouts/profiles/${ids.editor}`, { rateMode: "per_deliverable", rateCents, currency: "USD" });
+    const [first, second] = [await rate(5000), await rate(7500)];
+    expect([first.statusCode, second.statusCode], second.body).toEqual([200, 200]);
+    for (const payoutsEnabled of [true, false]) {
+      const response = await as("owner", "PATCH", "/payouts/settings", { payoutsEnabled });
+      expect(response.statusCode, response.body).toBe(200);
+    }
+    const stored = await handle.db.select().from(auditLogs).orderBy(auditLogs.createdAt);
+    const of = (action: string) => stored.filter((row) => row.action === action).map((row) => row.metadata);
+    const at = (rateCents: number) => ({ rateMode: "per_deliverable", rateCents, currency: "USD" });
+    expect(of("payout.profile_updated").at(-1)).toMatchObject({ before: at(5000), after: at(7500) });
+    expect(of("payout.settings_updated").at(-1)).toMatchObject({ before: true, after: false });
+    const seen = async (who: Viewer) => JSON.stringify((await list(who)).filter((row) => row.action === "payout.profile_updated"));
+    expect(await seen("owner")).toContain("7500");
+    expect(await seen("pm")).not.toMatch(/5000|7500/);
+  });
+
   it("a role change, a rename and a thing that is gone", async () => {
     expect((await as("owner", "PATCH", "/members/m-gone/role", { role: "scriptwriter" })).statusCode).toBe(200);
     expect((await as("owner", "DELETE", "/members/m-gone2")).statusCode).toBe(200);
