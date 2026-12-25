@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { PURGE_AFTER_DAYS } from "@repo/shared";
 import { Field, FormDialog, Input } from "@/components/ui";
 import type { HierarchyContainerRow, HierarchyProjectRow } from "@/lib/api-client";
 
@@ -12,7 +13,7 @@ export interface DeleteDialogProps {
   onClose: () => void;
 }
 
-/** A folder must be empty. A project goes for good with what is in it, so its name has to be typed. */
+/** A folder must be empty. A project goes with all that is in it, so its name has to be typed. */
 export function DeleteDialog({ node, onDelete, onClose }: DeleteDialogProps) {
   const [typed, setTyped] = React.useState("");
   if (node.nodeType === "container") {
@@ -32,7 +33,7 @@ export function DeleteDialog({ node, onDelete, onClose }: DeleteDialogProps) {
   return (
     <FormDialog
       title={`Delete ${node.name}?`}
-      description="Its videos, raw files and tasks are deleted with it. This cannot be undone."
+      description={`Its videos, raw files and tasks are deleted with it. You can restore it from Recently deleted in Settings for ${PURGE_AFTER_DAYS} days.`}
       submitLabel="Delete project"
       destructive
       ready={typed.trim() === node.name}

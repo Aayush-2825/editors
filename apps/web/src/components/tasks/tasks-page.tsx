@@ -7,8 +7,7 @@ import { DownloadIcon } from "lucide-react";
 import type { TaskPriority } from "@repo/shared";
 import { isHidden, LoadProblem } from "@/components/hierarchy/not-available";
 import { RequestAccessState } from "@/components/projects/request-access-state";
-import { TaskInspectorPanel } from "@/components/projects/task-inspector-panel";
-import { TaskKanbanBoard, TaskListView } from "@/components/projects/task-views";
+import { TaskListView } from "@/components/projects/task-views";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import {
   Button,
@@ -22,13 +21,18 @@ import {
   UnderlineTabsTrigger,
 } from "@/components/ui";
 import { flatButtonVariants } from "@/components/ui/button";
-import { api, type WorkspaceMemberRow } from "@/lib/api-client";
+import { api, type WorkspaceMemberRow, type WorkspaceTaskRow } from "@/lib/api-client";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import { readOnlyReason } from "@/lib/reason-copy";
 import { fetchAllMembers, fetchAllProjects, MEMBERS_CUT, PROJECTS_CUT } from "@/lib/use-cursor-list";
 import { useStudioOnly } from "@/lib/use-studio-only";
 import { NewTaskDialog, PRIORITIES } from "./new-task-dialog";
+import type { Place } from "./board-places";
+import { isReopening, refusalOf } from "./board-rules";
+import { ReopenDialog } from "./reopen-dialog";
+import { TaskBoard } from "./task-board";
+import { TaskInspector } from "./task-inspector";
 import { useTasks } from "./use-tasks";
 
 const URL_STATE = {
@@ -56,6 +60,8 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
   const words = React.useDeferredValue(search.trim());
   /** The column it goes into; empty for the usual one. */
   const [adding, setAdding] = React.useState<{ statusId?: string } | null>(null);
+  /** A delivered task that was moved back, until it is said why. */
+  const [reopening, setReopening] = React.useState<{ task: WorkspaceTaskRow; place: Place } | null>(null);
   const tasks = useTasks(
     view,
     {
@@ -96,14 +102,21 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
     )
   ) : view === "board" ? (
     board.data ? (
-      <TaskKanbanBoard
+      <TaskBoard
         board={board.data}
         selectedTaskId={url.task}
-        canCreate={canCreate && !createLocked}
+        movingId={tasks.movingId}
+        awayId={reopening?.task.id ?? tasks.movingId}
+        readOnly={readOnlyReason(isOwner)}
         showProjectName={project === null}
         onSelectTask={(task) => void setUrl({ task: task.id })}
-        onMoveTask={tasks.move}
-        onAddInColumn={(statusId) => setAdding({ statusId })}
+        readingId={tasks.readingId}
+        onLoadMore={(statusId) => void tasks.loadMore(statusId)}
+        onMove={(task, place) => {
+          if (isReopening(task, place.status) && !refusalOf(task, place.status)) setReopening({ task, place });
+          else void tasks.move(task, place);
+        }}
+        onAddInColumn={canCreate && !createLocked ? (statusId) => setAdding({ statusId }) : undefined}
       />
     ) : (
       <SkeletonRows />
@@ -130,15 +143,16 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
       pageTitle="Tasks"
       inspector={
         tasks.open ? (
-          <TaskInspectorPanel
+          <TaskInspector
             key={tasks.open.id}
             task={tasks.open}
             statuses={tasks.statuses}
-            members={people}
+            people={people}
+            readOnly={readOnlyReason(isOwner)}
             onClose={close}
-            onUpdate={(_, patch) => tasks.update(tasks.open!, patch)}
-            onDelete={async (id) => {
-              if (await tasks.remove(id)) close();
+            onUpdate={(patch) => tasks.update(tasks.open!, patch)}
+            onDelete={async () => {
+              if (await tasks.remove(tasks.open!.id)) close();
             }}
           />
         ) : tasks.isOpenMissing ? (
@@ -214,6 +228,20 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
           </UnderlineTabsContent>
         </UnderlineTabs>
       </div>
+      {reopening ? (
+        <ReopenDialog
+          title={reopening.task.title}
+          to={reopening.place.status.label}
+          isMoving={tasks.movingId === reopening.task.id}
+          onReopen={async (reason) => {
+            const refusal = await tasks.reopen(reopening.task, reopening.place, reason);
+            // Another try is for the card as it is now, which is what the board shows behind the dialog.
+            if (refusal !== null) setReopening((open) => open && (tasks.asItIs(open) ?? open));
+            return refusal;
+          }}
+          onClose={() => setReopening(null)}
+        />
+      ) : null}
       {adding && project ? (
         <NewTaskDialog
           projectId={project}

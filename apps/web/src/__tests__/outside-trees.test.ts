@@ -67,7 +67,7 @@ function reach(start: string[], isLazyFollowed = true) {
 /** The studio's: its providers, its shell and frame, and what only its pages show. */
 const STAFF = [
   /^components\/providers\.tsx$/,
-  /^components\/(chat|inbox|notifications|uploads|studio|hierarchy|projects|production|raw|video|tasks|team|payouts|scripts|share|dashboard|home|settings)\//,
+  /^components\/(chat|inbox|notifications|uploads|studio|hierarchy|projects|production|raw|video|tasks|team|payouts|scripts|share|dashboard|home|settings|deleted)\//,
   /^components\/shell\/(app-shell|rail|sidebar|bottom-tab-bar|context-panel|platform-shell|index)\./,
   /^components\/review\/(version-page|review-queue|send-to-client|deliver-actions|request-review|people-picker|versions-section|details-section)\./,
   /^lib\/(nav-registry|use-studio-only|upload-queue|video-upload|raw-download|raw-links|raw-retry|disk-paths|pick-directory)\./,

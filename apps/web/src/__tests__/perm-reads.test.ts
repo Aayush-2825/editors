@@ -112,6 +112,20 @@ describe("what a screen may read from a _perm", () => {
     );
   });
 
+  it("is kept by the board and the task panel for the kind each `_perm` is of, not only for some kind", () => {
+    const kinds: Record<string, string> = {
+      "components/tasks/task-board.tsx": "task",
+      "components/tasks/board-rules.ts": "task",
+      "components/tasks/task-inspector.tsx": "task",
+      "components/tasks/task-files.tsx": "project",
+    };
+    for (const [name, kind] of Object.entries(kinds)) {
+      const reads = readsIn(parse(path.join(SRC, name)));
+      expect(reads.length, name).toBeGreaterThan(0);
+      expect(reads.filter((read) => !ALL[kind]!.includes(read) || UNLISTED[kind]?.includes(read)), name).toEqual([]);
+    }
+  });
+
   it("is kept by every screen", () => {
     let seen = 0;
     const wrong = files(SRC).flatMap((file) => {

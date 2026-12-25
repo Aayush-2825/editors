@@ -123,6 +123,8 @@ const BY_CODE: Record<string, string> = {
   UPLOAD_COMPLETING: "This upload is being completed.",
   UPLOAD_SIZE_MISMATCH: "The uploaded file does not match the declared size.",
   UPLOAD_TYPE_MISMATCH: "The uploaded file does not match the declared type.",
+  // Which of its reasons it was: `restoreErrorCopy`.
+  RESTORE_CONFLICT: "This cannot be restored: the place it was in is gone or taken.",
   RESTORE_UNAVAILABLE: "Restoring a version is not available yet. The script was not changed.",
   SCRIPT_CONTENT_NOT_ACCEPTED: "A script's text is saved as you type. Reload the page and try again.",
   STORAGE_UNAVAILABLE: "Storage is unreachable. Try again.",

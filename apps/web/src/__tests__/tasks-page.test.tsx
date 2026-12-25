@@ -18,7 +18,6 @@ const mocks = vi.hoisted(() => ({
     getProject: vi.fn(),
     createTask: vi.fn(),
     updateTask: vi.fn(),
-    moveTask: vi.fn(),
     deleteTask: vi.fn(),
   },
   toast: vi.fn(),
@@ -38,7 +37,7 @@ vi.mock("@/components/studio/app-studio-frame", () => ({
   ),
 }));
 
-const status = (id: string, label: string, extra = {}) => ({ id, label, color: "#888888", systemCategory: id, isDefault: false, ...extra });
+const status = (id: string, label: string, extra = {}) => ({ id, label, color: "#888888", systemCategory: id === "todo" ? "backlog" : "in_progress", isDefault: false, ...extra });
 const STATUSES = [status("todo", "To do", { isDefault: true }), status("doing", "In progress")];
 const task = (id: string, title: string, extra = {}) => ({
   id,
@@ -49,7 +48,7 @@ const task = (id: string, title: string, extra = {}) => ({
   statusId: "todo",
   statusLabel: "To do",
   statusColor: "#888888",
-  systemCategory: "todo",
+  systemCategory: "backlog",
   assigneeId: null,
   assigneeName: null,
   priority: "medium",
@@ -92,7 +91,7 @@ beforeEach(() => {
     nextCursor: null,
   });
   api.getProject.mockResolvedValue({ project: { id: "p1", name: "Brand film", _perm: { actions: ["create_task", "assign"] } }, statuses: STATUSES });
-  for (const call of ["createTask", "updateTask", "moveTask", "deleteTask"] as const) api[call].mockResolvedValue({});
+  for (const call of ["createTask", "updateTask", "deleteTask"] as const) api[call].mockResolvedValue({});
 });
 
 const view = (search = "") => {
@@ -104,14 +103,8 @@ const view = (search = "") => {
   );
   return onUrlUpdate;
 };
-const card = (title: string) => screen.findByRole("button", { name: new RegExp(title) });
+const card = (title: string) => screen.findByRole("button", { name: new RegExp(`^${title}`) });
 const details = () => screen.findByRole("complementary", { name: "Details" });
-/** Drops a card on the column that has this name. */
-const drag = async (title: string, column: string) => {
-  fireEvent.dragStart(await card(title));
-  fireEvent.drop(screen.getByText(column));
-};
-
 describe("what is shown", () => {
   it("has the tasks of every project, each with its project, and no way to add one", async () => {
     view();
@@ -195,60 +188,31 @@ describe("a task", () => {
     fireEvent.change(within(panel).getByLabelText("Title"), { target: { value: "Cut the hero v2" } });
     fireEvent.click(within(panel).getByRole("button", { name: "Save notes" }));
     await waitFor(() => expect(mocks.api.updateTask).toHaveBeenCalledWith("t1", { title: "Cut the hero v2", description: null }));
-    fireEvent.keyDown(within(panel).getByRole("combobox", { name: "Status" }), { key: "Enter" });
-    fireEvent.click(await screen.findByRole("option", { name: "In progress" }));
+    fireEvent.change(within(panel).getByRole("combobox", { name: "Status" }), { target: { value: "doing" } });
     await waitFor(() => expect(mocks.api.updateTask).toHaveBeenLastCalledWith("t1", { statusId: "doing", expectedRowVersion: 5 }));
+  });
+
+  // The list is of the task as it was read: somebody else may have moved it since.
+  it.each([
+    ["in_review", "This column is set by the review flow. Request a review on the deliverable instead."],
+    ["in_progress", "A task goes back to this column by itself, when its review is cancelled or a new version is uploaded."],
+  ])("says why the status %s is the system's to set", async (systemCategory, message) => {
+    const statuses = [STATUSES[0]!, status("next", "The next one", { systemCategory })];
+    mocks.api.getKanbanBoard.mockResolvedValue({ ...board([task("t1", "Cut the hero")]), statuses });
+    mocks.api.updateTask.mockRejectedValue(new ApiClientError(409, "SYSTEM_TRANSITION", "raw"));
+    view("?task=t1");
+    fireEvent.change(within(await details()).getByRole("combobox", { name: "Status" }), { target: { value: "next" } });
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ message, tone: "urgent" }));
   });
 
   it("closes when it is deleted", async () => {
     view("?task=t1");
     fireEvent.click(within(await details()).getByRole("button", { name: "Delete task" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Cut the hero?" });
+    expect(mocks.api.deleteTask).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete task" }));
     await waitFor(() => expect(mocks.api.deleteTask).toHaveBeenCalledWith("t1"));
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
-  });
-});
-
-describe("moving a card", () => {
-  it("shows it at once and sends the version it was shown", async () => {
-    let finish!: (value: unknown) => void;
-    mocks.api.moveTask.mockReturnValue(new Promise((resolve) => (finish = resolve)));
-    view("?task=t1");
-    const panel = await details();
-    await drag("Cut the hero", "In progress");
-    await waitFor(() => expect(within(panel).getByRole("combobox", { name: "Status" }).textContent).toBe("In progress"));
-    expect(mocks.api.moveTask).toHaveBeenCalledWith("t1", { statusId: "doing", position: 0, expectedRowVersion: 5 });
-    expect(mocks.toast).not.toHaveBeenCalled();
-    finish({});
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ message: "Moved to In progress.", tone: "success" }));
-  });
-
-  it("puts it back when the review flow owns the column", async () => {
-    mocks.api.moveTask.mockRejectedValue(new ApiClientError(409, "SYSTEM_TRANSITION", "raw"));
-    view("?task=t1");
-    const panel = await details();
-    await drag("Cut the hero", "In progress");
-    await waitFor(() =>
-      expect(mocks.toast).toHaveBeenCalledWith({
-        message: "This column is set by the review flow. Request a review on the deliverable instead.",
-        tone: "urgent",
-      }),
-    );
-    expect(within(panel).getByRole("combobox", { name: "Status" }).textContent).toBe("To do");
-    expect(mocks.api.getKanbanBoard).toHaveBeenCalledTimes(1);
-  });
-
-  it("reads the board again when someone else was first", async () => {
-    mocks.api.moveTask.mockRejectedValue(new ApiClientError(409, "STALE_RESOURCE", "raw"));
-    view();
-    await drag("Cut the hero", "In progress");
-    await waitFor(() => expect(mocks.api.getKanbanBoard).toHaveBeenCalledTimes(2));
-  });
-
-  it("does nothing for someone who may not change it", async () => {
-    mocks.api.getKanbanBoard.mockResolvedValue(board([task("t1", "Cut the hero", { _perm: { actions: ["view"] } })]));
-    view();
-    await drag("Cut the hero", "In progress");
-    expect(mocks.api.moveTask).not.toHaveBeenCalled();
   });
 });
 

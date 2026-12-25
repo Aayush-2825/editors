@@ -194,6 +194,7 @@ describe("the header", () => {
     expect(screen.getByRole("img", { name: "Priya, Editor; 2 others" })).toBeTruthy();
     expect(await screen.findByText("Two minutes, warm.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Tasks" }).getAttribute("href")).toBe("/tasks?project=p1");
+    expect(screen.getByRole("link", { name: "Recently deleted" }).getAttribute("href")).toBe("/projects/p1/deleted");
   });
 
   it("has one primary button and no strip of tabs, and no word of a canvas", async () => {
@@ -508,6 +509,9 @@ describe("Edited", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     await choose("Hero", "Delete");
+    // It is kept: Recently deleted brings it back.
+    expect(screen.getByRole("dialog").textContent).toContain("You can restore it from Recently deleted for 30 days.");
+    expect(screen.getByRole("dialog").textContent).not.toMatch(/undone/);
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(mocks.api.deleteVideoAsset).toHaveBeenCalledWith("d1"));
   });

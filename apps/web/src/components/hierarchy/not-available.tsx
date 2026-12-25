@@ -15,6 +15,8 @@ export const isHidden = (error: unknown) =>
 export interface LoadProblemProps {
   error: unknown;
   onRetry: () => void;
+  /** Fixed copy for a failure that has none of its own. */
+  message?: string;
 }
 
 /** A page of `/projects` that did not load. */
@@ -24,9 +26,9 @@ export function LoadFailure(props: LoadProblemProps) {
 }
 
 /** What did not load. A thing that is deleted, hidden or never was looks the same, and names nothing. */
-export function LoadProblem({ error, onRetry }: LoadProblemProps) {
+export function LoadProblem({ error, onRetry, message = "Could not load this." }: LoadProblemProps) {
   if (isHidden(error)) {
     return <EmptyState flat icon={<FolderXIcon strokeWidth={ICON_STROKE} />} message="This page is not available to you." />;
   }
-  return <ErrorState flat message={errorCopy(error, "Could not load this.")} onRetry={onRetry} />;
+  return <ErrorState flat message={errorCopy(error, message)} onRetry={onRetry} />;
 }
