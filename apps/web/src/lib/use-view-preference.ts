@@ -49,11 +49,17 @@ export function useViewPreference<S extends ViewPreferenceScope>(scope: S, { ena
   const { mutate } = useMutation({
     // One after the other, so that the last choice is the one that stays.
     scope: { id: `view-preference:${scope}` },
+    // Not after its turn: a list that opens before the save is answered shows the choice too.
+    onMutate: async (change: Partial<Prefs>) => {
+      await client.ensureQueryData(query);
+      client.setQueryData<Prefs>(query.queryKey, (known) => known && { ...known, ...change });
+    },
     mutationFn: async (change: Partial<Prefs>) => {
       // The whole of it is sent: what is saved and not known here would be wiped.
       const prefs = { ...(await client.ensureQueryData(query)), ...change };
-      const answer = await apiRequest<{ prefs: Prefs }>(pathOf(scope), { method: "PUT", body: JSON.stringify(prefs) });
-      client.setQueryData(query.queryKey, answer.prefs);
+      // The answer is what was sent, and is not kept: a later choice may have been made, or the
+      // cache emptied for the next person.
+      await apiRequest(pathOf(scope), { method: "PUT", body: JSON.stringify(prefs) });
     },
     onError: () => push({ message: "This view could not be saved for next time.", tone: "attention" }),
   });

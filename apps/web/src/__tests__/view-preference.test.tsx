@@ -1,9 +1,11 @@
 /** What a person chose of a list, kept by the server: the one hook of all seven scopes. */
 import * as React from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { VIEW_PREFERENCE_SCOPES, viewPreferenceSchemas, type ViewPreferenceScope } from "@repo/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BaseProviders } from "@/components/base-providers";
+import { announceSessionBoundary } from "@/lib/session-boundary";
 import { useLens, useViewPreference, type ViewPreferences } from "@/lib/use-view-preference";
 import { ApiClientError } from "@/lib/api-client";
 
@@ -11,6 +13,11 @@ const mocks = vi.hoisted(() => ({ request: vi.fn(), toast: vi.fn() }));
 vi.mock("@/lib/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api-client")>()),
   apiRequest: mocks.request,
+}));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/",
+  useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ push: mocks.toast }) }));
 
@@ -49,6 +56,12 @@ function List({ address = null }: { address?: "grid" | "list" | null }) {
   );
 }
 const show = (ui: React.ReactElement, client = new QueryClient()) => ({ client, ...render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>) });
+/** From here on the server answers each request only when its turn is called. */
+const held = () => {
+  const waiting: (() => void)[] = [];
+  mocks.request.mockImplementation((path: string, init?: RequestInit) => new Promise((resolve) => waiting.push(() => resolve(serve(path, init)))));
+  return waiting;
+};
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
 describe("the lens of a list", () => {
@@ -97,8 +110,7 @@ describe("saving", () => {
   it("is done in the order it was chosen, so the last choice stays", async () => {
     const { client } = show(<List />);
     await screen.findByText("list at null");
-    const waiting: (() => void)[] = [];
-    mocks.request.mockImplementation((path: string, init?: RequestInit) => new Promise((resolve) => waiting.push(() => resolve(serve(path, init)))));
+    const waiting = held();
     press("Grid");
     press("List");
     await waitFor(() => expect(waiting).toHaveLength(1));
@@ -126,6 +138,63 @@ describe("saving", () => {
     press("Grid");
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ message: "This view could not be saved for next time.", tone: "attention" }));
     expect(screen.getByText("grid at grid")).toBeTruthy();
+  });
+
+  it("shows the choice in the next list that opens, before the server has answered", async () => {
+    saved = { clients: { lens: "list" } };
+    const { client, rerender } = show(<List key="first" />);
+    await screen.findByText("list at null");
+    mocks.request.mockImplementation(() => new Promise(() => {}));
+    press("Grid");
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    rerender(<QueryClientProvider client={client}><List key="next" /></QueryClientProvider>);
+    expect(screen.getByText("grid at null")).toBeTruthy();
+  });
+
+  it("does not go back to an earlier choice when that one is answered", async () => {
+    const { client, rerender } = show(<List key="first" />);
+    await screen.findByText("list at null");
+    const waiting = held();
+    press("Grid");
+    press("List");
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    await act(async () => waiting[0]!());
+    await waitFor(() => expect(waiting).toHaveLength(2));
+    rerender(<QueryClientProvider client={client}><List key="next" /></QueryClientProvider>);
+    expect(screen.getByText("list at null")).toBeTruthy();
+  });
+
+  it("keeps a choice that was made before it was known what was saved", async () => {
+    saved = { clients: { sort: "name_asc", lens: "list" } };
+    const waiting = held();
+    const { client, rerender } = show(<List key="first" address="list" />);
+    press("Grid");
+    await act(async () => waiting[0]!());
+    await waitFor(() => expect(puts()).toEqual([[PATH("clients"), { sort: "name_asc", lens: "grid" }]]));
+    rerender(<QueryClientProvider client={client}><List key="next" /></QueryClientProvider>);
+    expect(screen.getByText("grid at null")).toBeTruthy();
+  });
+
+  it("puts nothing back in the cache that was emptied for the next person while it was on its way", async () => {
+    let client!: QueryClient;
+    const keep = (value: QueryClient) => void (client = value);
+    function Probe() {
+      const value = useQueryClient();
+      React.useEffect(() => keep(value), [value]);
+      return null;
+    }
+    const { rerender } = render(<BaseProviders><Probe /><List /></BaseProviders>);
+    await screen.findByText("list at null");
+    const waiting = held();
+    press("Grid");
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    rerender(<BaseProviders><Probe /></BaseProviders>);
+    act(() => announceSessionBoundary("auth"));
+    expect(client.getQueryCache().getAll()).toEqual([]);
+    await act(async () => waiting[0]!());
+    // It was saved, for who chose it.
+    expect(saved.clients).toEqual({ lens: "grid" });
+    expect(client.getQueryCache().getAll()).toEqual([]);
   });
 
   it("takes every scope's own choices, as the server does", async () => {
