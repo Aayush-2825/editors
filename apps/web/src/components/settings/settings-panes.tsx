@@ -7,21 +7,22 @@ import { ChevronLeftIcon } from "lucide-react";
 import { useWorkspaceSession } from "@/components/providers";
 import { cn } from "@/lib/cn";
 import { ICON_STROKE } from "@/lib/icon-stroke";
+import { offers } from "@/lib/perm";
 
-export type SettingsPane = "security" | "notifications" | "billing" | "audit";
+export type SettingsPane = "security" | "notifications" | "billing" | "audit" | "deleted";
 
-/** `needs`: the workspace action that shows the entry. Without one it is there for whoever `inStudio` says. */
+/** `needs`: the workspace action that shows the entry, also while a read-only lock holds it. Without one it is there for whoever `inStudio` says. */
 const PANES: readonly { id: SettingsPane; label: string; inStudio?: boolean; needs?: string }[] = [
   { id: "security", label: "Security" },
   { id: "notifications", label: "Notifications", inStudio: true },
   { id: "billing", label: "Billing and storage", needs: "view_billing" },
   { id: "audit", label: "Audit log", needs: "view_team" },
+  { id: "deleted", label: "Recently deleted", needs: "manage_projects" },
 ];
 
 export function SettingsPanes({ current, children }: { current: SettingsPane | null; children?: React.ReactNode }) {
   const workspace = useWorkspaceSession()?.currentWorkspace;
-  const actions = workspace?._perm?.actions ?? [];
-  const shown = PANES.filter(({ inStudio, needs }) => (!inStudio || workspace) && (!needs || actions.includes(needs)));
+  const shown = PANES.filter(({ inStudio, needs }) => (!inStudio || workspace) && (!needs || offers(workspace?._perm, needs)));
   return (
     <div className="flex w-full flex-col gap-4 md:flex-row md:gap-8">
       {current === null ? null : (
