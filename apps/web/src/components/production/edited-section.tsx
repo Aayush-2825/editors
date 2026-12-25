@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { BriefcaseIcon, ClapperboardIcon, UserIcon } from "lucide-react";
-import { MAX_PAGE_SIZE } from "@repo/shared";
+import { MAX_PAGE_SIZE, PURGE_AFTER_DAYS } from "@repo/shared";
 import { NameDialog } from "@/components/hierarchy/name-dialog";
 import { useWorkspaceSession } from "@/components/providers";
 import { useUploadQueue } from "@/components/uploads/uploads-provider";
@@ -357,7 +357,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
       ) : open?.action === "delete" ? (
         <FormDialog
           title={`Delete ${open.video.name}?`}
-          description="All its versions and comments are deleted with it. This cannot be undone."
+          description={`All its versions and comments are deleted with it. You can restore it from Recently deleted for ${PURGE_AFTER_DAYS} days.`}
           submitLabel="Delete"
           destructive
           onClose={close}

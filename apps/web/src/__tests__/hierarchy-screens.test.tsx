@@ -367,6 +367,8 @@ describe("a client's page and a folder's", () => {
     await waitFor(() => expect(mocks.api.deleteContainer).toHaveBeenCalledWith("autumn", 4));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await choose("Brand film", "Delete");
+    expect(screen.getByRole("dialog").textContent).toContain("You can restore it from Recently deleted in Settings for 30 days.");
+    expect(screen.getByRole("dialog").textContent).not.toMatch(/undone/);
     fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
     expect(mocks.api.deleteProject).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("Type Brand film to confirm"), { target: { value: "Brand film" } });

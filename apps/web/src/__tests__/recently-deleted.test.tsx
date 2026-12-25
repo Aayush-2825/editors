@@ -56,6 +56,7 @@ describe("of the workspace", () => {
       nextCursor: null,
     };
     renderWithTooltips(<DeletedSettings />);
+    expect(screen.getByRole("heading", { level: 1, name: "Recently deleted" })).toBeTruthy();
     const [project, folder] = within(await list()).getAllByRole("listitem");
     expect(project!.textContent).toMatch(/^Brand filmProject · Deleted by Priya 3 days ago · Removed for good in 27 days/);
     expect(project!.querySelectorAll("time")[1]!.title).toBe(

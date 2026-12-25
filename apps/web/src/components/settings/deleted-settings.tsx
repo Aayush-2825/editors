@@ -23,6 +23,7 @@ export function DeletedSettings() {
       breadcrumbs={[{ label: "Settings" }, { label: "Recently deleted" }]}
     >
       <SettingsPanes current="deleted">
+        <h1 className="mb-2 text-h1 text-fg-strong">Recently deleted</h1>
         {!perm ? (
           <SkeletonRows />
         ) : offers(perm, "manage_projects") ? (
