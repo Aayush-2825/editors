@@ -7,7 +7,6 @@ import { DownloadIcon } from "lucide-react";
 import type { TaskPriority } from "@repo/shared";
 import { isHidden, LoadProblem } from "@/components/hierarchy/not-available";
 import { RequestAccessState } from "@/components/projects/request-access-state";
-import { TaskListView } from "@/components/projects/task-views";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import {
   Button,
@@ -33,6 +32,7 @@ import { isReopening, refusalOf } from "./board-rules";
 import { ReopenDialog } from "./reopen-dialog";
 import { TaskBoard } from "./task-board";
 import { TaskInspector } from "./task-inspector";
+import { TaskList } from "./task-list";
 import { useTasks } from "./use-tasks";
 
 const URL_STATE = {
@@ -124,14 +124,14 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
   ) : list.loading ? (
     <SkeletonRows />
   ) : (
-    <TaskListView
+    <TaskList
       tasks={list.items}
-      hasMore={list.hasMore}
-      canCreate={canCreate && !createLocked}
+      selectedTaskId={url.task}
+      isFiltered={project !== null || priority !== null || assignee !== null || words !== ""}
       showProjectName={project === null}
       onSelectTask={(task) => void setUrl({ task: task.id })}
-      onLoadMore={async () => list.loadMore()}
-      onCreateClick={() => setAdding({})}
+      loadingMore={list.loadingMore}
+      onLoadMore={list.hasMore ? list.loadMore : undefined}
     />
   );
 

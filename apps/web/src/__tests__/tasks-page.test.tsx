@@ -141,9 +141,31 @@ describe("what is shown", () => {
     fireEvent.mouseDown(await screen.findByRole("tab", { name: "List" }), { button: 0 });
     await card("Cut the hero");
     expect(onUrlUpdate.mock.lastCall![0].queryString).toBe("?view=list");
-    fireEvent.click(screen.getByRole("button", { name: "Load more tasks" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
     expect(await card("Grade")).toBeTruthy();
     expect(await card("Cut the hero")).toBeTruthy();
+  });
+
+  it("says of each task in the list what the board says of it, and marks the one that is open", async () => {
+    mocks.api.listTasks.mockResolvedValue({
+      tasks: [task("t1", "Cut the hero", { assigneeName: "Rohan", priority: "urgent", dueAt: "2020-08-14T23:59:59Z" }), task("t2", "Grade")],
+      nextCursor: null,
+    });
+    view("?view=list&task=t1");
+    const list = await screen.findByRole("list", { name: "Tasks" });
+    const [hero, grade] = within(list).getAllByRole("listitem");
+    for (const text of ["Brand film", "To do", "Urgent", "Due 14 Aug 2020", "Rohan"]) expect(hero!.textContent).toContain(text);
+    expect(grade!.textContent).toContain("Unassigned");
+    expect((await card("Cut the hero")).getAttribute("aria-current")).toBe("true");
+    expect((await card("Grade")).getAttribute("aria-current")).toBeNull();
+  });
+
+  it("says of an empty list whether there is nothing, or nothing like that", async () => {
+    mocks.api.listTasks.mockResolvedValue({ tasks: [], nextCursor: null });
+    view("?view=list");
+    expect(await screen.findByText("No tasks yet.")).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox", { name: "Priority" }), { target: { value: "urgent" } });
+    expect(await screen.findByText("No tasks match.")).toBeTruthy();
   });
 
   it("offers to ask for a project that is not theirs, and names nothing", async () => {
