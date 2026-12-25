@@ -87,7 +87,7 @@ Each has a test that failed first.
 ## Findings, not fixed
 
 ### 1. Medium: people who are not notified see old data until they reload
-- **Status:** known gap, accepted for Gate 1.
+- **Status:** known gap, accepted for Gate 1. The first step is done in PR #110: staff lists that are older than 30 seconds are read again when their tab gets the focus. The broadcast of §6.3 is still open, so a tab that stays in view does not change.
 - **Where:** §6.3 is not built. No command publishes `queryKeys`; the web app reacts only to `notification:new` (`apps/web/src/components/notifications/notification-provider.tsx`). The fallback on focus is off by default (`apps/web/src/components/base-providers.tsx:40`), and the portal and share pages open no socket (`apps/web/src/components/route-providers.tsx`).
 - **Repro:** open `/tasks` as the Owner. Create a task as the Manager. The Owner's board does not show it, also after leaving the tab and coming back.
 - **Proposal:** after Gate 1, a PR that refetches on focus for chosen queries, done together with finding 5 because it adds requests. Then build §6.3: publish the message after commit, forward it in `apps/realtime` to authorised rooms, and invalidate the keys in the web app.
@@ -108,7 +108,7 @@ Each has a test that failed first.
 - **Proposal:** have `shownOf` read `after.amountCents` and `after.currency` for this action, for owners only, with a test that a manager still sees none.
 
 ### 5. Low: people behind one internet address share a session limit
-- **Status:** planned after Gate 1, in the same PR as the refetch on focus.
+- **Status:** fixed in PR #110: 100 requests a minute for each session, 1,000 for each address (`.planning/DEPLOY-CHECKLIST.md`).
 - **Where:** `/get-session` allows 100 requests a minute per IP address (`AUTH_FLOW_RULES` in `apps/api/src/plugins/auth-rate-limit.ts`).
 - **Repro:** three people at one address opened about 70 full pages in 52 seconds; some requests got 429. No page broke and nobody was signed out.
 - **Proposal:** count this one path per session cookie, with a higher limit per address.
