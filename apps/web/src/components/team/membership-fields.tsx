@@ -24,7 +24,8 @@ export interface Membership {
 export type Clients = Pick<FetchedList<unknown, WorkspaceClientRow>, "items" | "truncated"> | undefined;
 
 /** A client reviewer is one of a client; everybody else is of none. */
-export const isComplete = ({ role, clientId }: Membership) => role !== "client_reviewer" || clientId !== "";
+export const isComplete = ({ role, clientId }: Pick<Membership, "role" | "clientId">) =>
+  role !== "client_reviewer" || clientId !== "";
 
 /** What the server takes: a client and projects only for the role that has them. */
 export const membershipBody = ({ role, employmentType, clientId, projectIds }: Membership) =>

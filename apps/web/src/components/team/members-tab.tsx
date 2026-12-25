@@ -31,7 +31,7 @@ import { isPast, since } from "@/lib/since";
 import { fetchAll, PICKER_CAP, useCursorList } from "@/lib/use-cursor-list";
 import { useMinWidth } from "@/lib/use-min-width";
 import { ChangeRoleDialog, ProjectAccessDialog, RemoveMemberDialog } from "./member-dialogs";
-import { membershipBody, type Clients } from "./membership-fields";
+import { isComplete, membershipBody, type Clients } from "./membership-fields";
 import { EMPLOYMENT_LABEL, inviteErrorCopy, isPrivileged, teamErrorCopy } from "./team-copy";
 import { WithdrawDialog } from "./withdraw-dialog";
 
@@ -287,9 +287,11 @@ function PendingInvitations({
           const mayDecide = canGrantPrivileged || !isPrivileged(invitation.role);
           const inviter = members.find((member) => member.userId === invitation.inviterId)?.name;
           const about = aboutInvitation(invitation, clients, inviter);
+          // Its client may have been deleted since; without one the server takes no client reviewer.
+          const canSend = isComplete({ role: invitation.role, clientId: invitation.clientId ?? "" });
           const menu = permMenu(perm, [
             { label: "Copy link", onSelect: () => void copyLink(invitation.id) },
-            mayDecide && { label: "Send again", needs: "manage_team", onSelect: () => void sendAgain(invitation) },
+            mayDecide && canSend && { label: "Send again", needs: "manage_team", onSelect: () => void sendAgain(invitation) },
             mayDecide && {
               label: "Withdraw invitation",
               needs: "manage_team",

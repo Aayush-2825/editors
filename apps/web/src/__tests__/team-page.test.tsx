@@ -461,6 +461,17 @@ describe("a pending invitation (ARCHITECTURE 6.6)", () => {
     }
   });
 
+  it("is not sent again to a client reviewer whose client is gone", async () => {
+    api.listInvitations.mockResolvedValue({
+      invitations: [invitation("i-gone", "client_reviewer", { employmentType: "client_contact", projectIds: ["p1"] })],
+      nextCursor: null,
+      _perm: { actions: [] },
+    });
+    open();
+    await openMenu(/^Actions for the Client reviewer invitation/);
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Copy link", "Withdraw invitation"]);
+  });
+
   it("is withdrawn after a question", async () => {
     open();
     await choose(/^Actions for the Editor invitation/, "Withdraw invitation");
