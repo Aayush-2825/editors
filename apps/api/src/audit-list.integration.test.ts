@@ -288,8 +288,8 @@ describe("what it was done to, and what changed", () => {
     const w = await world();
     await handle.db.update(versions).set({ reviewStatus: "approved" }).where(eq(versions.id, w.versionId));
     await handle.db.update(deliverables).set({ status: "approved" }).where(eq(deliverables.id, w.deliverableId));
-    const [{ rowVersion }] = (await handle.db.select().from(deliverables).where(eq(deliverables.id, w.deliverableId))) as [{ rowVersion: number }];
-    const delivered = await as("pm", "POST", `/deliverables/${w.deliverableId}/deliver`, { expectedRowVersion: rowVersion });
+    const [row] = await handle.db.select().from(deliverables).where(eq(deliverables.id, w.deliverableId));
+    const delivered = await as("pm", "POST", `/deliverables/${w.deliverableId}/deliver`, { expectedRowVersion: row!.rowVersion });
     expect(delivered.statusCode, delivered.body).toBe(200);
     expect((await list("pm")).find((row) => row.action === "deliverable.delivered")!.change).toEqual({ from: "approved", to: "delivered" });
   });
