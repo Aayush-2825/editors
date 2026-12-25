@@ -189,6 +189,24 @@ describe("what is shown", () => {
     expect((await card("Grade")).getAttribute("aria-current")).toBeNull();
   });
 
+  it("leaves out nothing of a task on a narrow screen: it is a second line there", async () => {
+    mocks.api.listTasks.mockResolvedValue({
+      tasks: [task("t1", "Cut the hero", { assigneeName: "Rohan", priority: "urgent", dueAt: "2020-08-14T23:59:59Z" })],
+      nextCursor: null,
+    });
+    view("?view=list");
+    const row = within(await screen.findByRole("list", { name: "Tasks" })).getByRole("listitem");
+    const texts = ["Due 14 Aug 2020", "Urgent", "Rohan"].map((text) => within(row).getByText(text));
+    for (const text of [...texts, within(row).getByText("To do")]) {
+      for (let at: HTMLElement = text; at !== row; at = at.parentElement!) expect(at.className).not.toMatch(/(^|[\s:])(hidden|sr-only)\b/);
+    }
+    // The three stand together below the title, over the whole width.
+    const line = texts[0]!.parentElement!;
+    for (const text of texts) expect(line.contains(text)).toBe(true);
+    expect(line.closest("[class*='max-lg:basis-full']")).not.toBeNull();
+    expect(line.textContent).not.toContain("To do");
+  });
+
   it("says of an empty list whether there is nothing, or nothing like that", async () => {
     mocks.api.listTasks.mockResolvedValue({ tasks: [], nextCursor: null });
     view("?view=list");

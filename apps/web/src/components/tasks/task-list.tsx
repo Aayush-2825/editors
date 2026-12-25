@@ -3,6 +3,7 @@
 import { ListTodoIcon } from "lucide-react";
 import { EmptyState, InlineLabel, LoadMore, Row, RowList } from "@/components/ui";
 import type { WorkspaceTaskRow } from "@/lib/api-client";
+import { cn } from "@/lib/cn";
 import { dueText } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { PRIORITIES } from "./new-task-dialog";
@@ -41,16 +42,16 @@ export function TaskList({ tasks, selectedTaskId, isFiltered, showProjectName, o
             }
             current={task.id === selectedTaskId}
             onSelect={() => onSelectTask(task)}
-            meta={
+            details={
               <span className="flex items-center gap-4">
-                <span className="w-28 max-lg:hidden">{dueText(task.dueAt)}</span>
-                <span className="w-16 max-md:hidden">{PRIORITIES.find(({ value }) => value === task.priority)?.label}</span>
-                <span className="flex w-36 max-md:hidden">
+                <span className={cn("shrink-0 lg:w-28", task.dueAt === null && "max-lg:hidden")}>{dueText(task.dueAt)}</span>
+                <span className="shrink-0 lg:w-16">{PRIORITIES.find(({ value }) => value === task.priority)?.label}</span>
+                <span className="flex min-w-0 lg:w-36">
                   <InlineLabel label="Assignee" text={task.assigneeName ?? "Unassigned"} person={task.assigneeName !== null} />
                 </span>
-                <span className="w-28 truncate text-right">{task.statusLabel}</span>
               </span>
             }
+            meta={<span className="block max-w-28 truncate text-right lg:w-28">{task.statusLabel}</span>}
           />
         ))}
       </RowList>
