@@ -219,6 +219,56 @@ describe("its deadline", () => {
   });
 });
 
+describe("deleting it", () => {
+  const ask = async () => {
+    const opener = screen.getByRole("button", { name: "Delete task" });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(calls.onDelete).not.toHaveBeenCalled();
+    return screen.findByRole("dialog", { name: "Delete Cut the hero?" });
+  };
+
+  it("is asked first, and says that nothing brings it back", async () => {
+    show();
+    const dialog = await ask();
+    expect(dialog.textContent).toContain("This permanently deletes the task and all its comments.");
+    expect(dialog.textContent).toContain("They cannot be restored from Recently deleted.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete task" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls.onDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["Cancel", (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }))],
+    ["Escape", (dialog: HTMLElement) => fireEvent.keyDown(dialog, { key: "Escape" })],
+  ])("is called off with %s, back at the button", async (_name, callOff) => {
+    show();
+    callOff(await ask());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls.onDelete).not.toHaveBeenCalled();
+    expect(calls.onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete task" })));
+  });
+
+  it("is sent once, however often it is pressed", async () => {
+    calls.onDelete.mockReturnValue(new Promise(() => {}));
+    show();
+    const dialog = await ask();
+    const confirm = within(dialog).getByRole("button", { name: "Delete task" });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(calls.onDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it("is asked in the flat look, with targets of 44px on touch", async () => {
+    show();
+    const dialog = await ask();
+    const drawn = [dialog, ...dialog.querySelectorAll("*")].map((element) => element.getAttribute("class") ?? "").join(" ");
+    expect(drawn).not.toMatch(/rounded-(?!control\b)|\bshadow-|\bbg-card\b/);
+    for (const button of within(dialog).getAllByRole("button")) expect(button.className).toMatch(/pointer-coarse:(min-h|size|min-w)-1[12]/);
+  });
+});
+
 describe("its words", () => {
   it("are saved together, once there is something to save", async () => {
     show();
