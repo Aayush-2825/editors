@@ -1,20 +1,21 @@
 import { ApiClientError } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
 
-/**
- * Message for a refused task move (F9). The board has already snapped back.
- * - SYSTEM_TRANSITION: the column is set by the review flow, not by dragging.
- * - STALE_RESOURCE: someone else changed the task; the caller reloads the board.
- */
-export function taskMoveErrorMessage(err: unknown): string {
-  if (err instanceof ApiClientError) {
-    if (err.code === "SYSTEM_TRANSITION") {
-      return "This column is set by the review flow. Request a review on the deliverable instead.";
-    }
-    if (err.code === "STALE_RESOURCE") {
-      return "This task changed. The board has been refreshed.";
-    }
-    return errorCopy(err, "Could not move the task.");
-  }
-  return "Transition not allowed for your role.";
+/** Said for a refused move, over the board as it was read again (HUB-PLAN §5.4). */
+const MOVE_COPY: Record<string, string> = {
+  /** The column is set by the review flow, not by dragging. */
+  SYSTEM_TRANSITION: "This column is set by the review flow. Request a review on the deliverable instead.",
+  STALE_RESOURCE: "This task changed. The board has been refreshed.",
+  NEIGHBOUR_MOVED: "Someone else moved a card here. Showing the latest order.",
+  INVALID_TRANSITION: "This task cannot go to that column.",
+  TASK_NOT_FOUND: "This task is no longer available.",
+  STATUS_NOT_FOUND: "That column is no longer there.",
+};
+
+/** After a move, agreed to or refused, when there is no latest order to show. */
+export const BOARD_UNREAD = "The board could not be read again. Reload the page to see where the card is.";
+
+export function taskMoveErrorMessage(error: unknown): string {
+  const known = error instanceof ApiClientError ? MOVE_COPY[error.code] : undefined;
+  return known ?? errorCopy(error, "Could not move the task. Try again.");
 }

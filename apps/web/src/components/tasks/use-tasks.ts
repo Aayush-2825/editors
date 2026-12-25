@@ -1,13 +1,16 @@
 "use client";
 
+import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MAX_PAGE_SIZE, type TaskPriority } from "@repo/shared";
-import { useToast } from "@/components/ui";
-import { taskMoveErrorMessage } from "@/components/projects/task-move-errors";
-import { api, ApiClientError, type KanbanBoardResponse, type WorkspaceTaskRow } from "@/lib/api-client";
+import { useToast, type ToastInput } from "@/components/ui";
+import { BOARD_UNREAD, taskMoveErrorMessage } from "@/components/projects/task-move-errors";
+import { api, ApiClientError, type WorkspaceTaskRow } from "@/lib/api-client";
 import { HIERARCHY_KEY } from "@/lib/hierarchy";
 import { errorCopy } from "@/lib/reason-copy";
 import { PICKER_CAP, useCursorList } from "@/lib/use-cursor-list";
+import { reorderTask, transitionTask, type Board } from "./board-api";
+import { findCard, neighboursAt, type Place } from "./board-places";
 
 export interface TaskFilter {
   projectId?: string;
@@ -18,33 +21,6 @@ export interface TaskFilter {
 export type TaskPatch = Parameters<typeof api.updateTask>[1];
 
 const tasksOf = (page: { tasks: WorkspaceTaskRow[] }) => page.tasks;
-const onBoard = (board: KanbanBoardResponse | undefined, id: string) =>
-  Object.values(board?.columns ?? {})
-    .flatMap((column) => column.tasks)
-    .find((task) => task.id === id);
-
-/** The board as it will be once the server agrees: the task first in its new column. */
-export function movedOnBoard(board: KanbanBoardResponse, task: WorkspaceTaskRow, statusId: string): KanbanBoardResponse {
-  const status = board.statuses.find(({ id }) => id === statusId);
-  const from = board.columns[task.statusId];
-  const to = board.columns[statusId];
-  if (!status || !from || !to || from === to) return board;
-  const moved = {
-    ...task,
-    statusId,
-    statusLabel: status.label,
-    statusColor: status.color,
-    systemCategory: status.systemCategory,
-  };
-  return {
-    ...board,
-    columns: {
-      ...board.columns,
-      [task.statusId]: { ...from, tasks: from.tasks.filter(({ id }) => id !== task.id), totalCount: Math.max(0, from.totalCount - 1) },
-      [statusId]: { ...to, tasks: [moved, ...to.tasks], totalCount: to.totalCount + 1 },
-    },
-  };
-}
 
 /** A task that no filter or page in view holds: read from the list, as there is no address for one. */
 async function findTask(id: string, projectId?: string): Promise<WorkspaceTaskRow | null> {
@@ -63,10 +39,11 @@ async function findTask(id: string, projectId?: string): Promise<WorkspaceTaskRo
 export function useTasks(view: "board" | "list", filter: TaskFilter, openId: string | null) {
   const client = useQueryClient();
   const { push } = useToast();
+  const [movingId, setMovingId] = React.useState<string | null>(null);
   const boardKey = ["tasks", "board", filter];
   const board = useQuery({
     queryKey: boardKey,
-    queryFn: () => api.getKanbanBoard(filter),
+    queryFn: () => api.getKanbanBoard(filter) as Promise<Board>,
     enabled: view === "board",
     placeholderData: (previous) => previous,
   });
@@ -82,7 +59,7 @@ export function useTasks(view: "board" | "list", filter: TaskFilter, openId: str
     enabled: view === "list",
   });
 
-  const inView = openId ? (view === "board" ? onBoard(board.data, openId) : list.items.find(({ id }) => id === openId)) : undefined;
+  const inView = openId ? (view === "board" ? findCard(board.data, openId) : list.items.find(({ id }) => id === openId)) : undefined;
   const isReady = view === "board" ? board.data !== undefined : list.first !== undefined;
   const elsewhere = useQuery({
     queryKey: ["tasks", "one", openId, filter.projectId],
@@ -106,24 +83,34 @@ export function useTasks(view: "board" | "list", filter: TaskFilter, openId: str
     isOpenMissing: openId !== null && !inView && elsewhere.data === null,
     refresh,
 
-    /** Shown at once, and put back if the server refuses. */
-    async move(taskId: string, statusId: string) {
-      const before = client.getQueryData<KanbanBoardResponse>(boardKey);
-      const task = onBoard(before, taskId);
-      const target = before?.statuses.find(({ id }) => id === statusId);
-      if (!before || !task || !target || task.statusId === statusId || !task._perm?.actions.includes("update")) return;
-      // An answer that is on its way would bring the old column back.
-      await client.cancelQueries({ queryKey: boardKey });
-      client.setQueryData(boardKey, movedOnBoard(before, task, statusId));
+    /** The card whose move the server has not answered yet. */
+    movingId,
+
+    /** Nothing is shown before the server has agreed: a move is read back, and so is a refusal. */
+    async move(task: WorkspaceTaskRow, place: Place) {
+      if (movingId !== null) return;
+      setMovingId(task.id);
+      const { status, others } = place;
+      const isReorder = status.id === task.statusId;
+      let answer: ToastInput;
       try {
-        await api.moveTask(taskId, { statusId, position: 0, expectedRowVersion: task.rowVersion });
-        push({ message: `Moved to ${target.label}.`, tone: "success" });
-        await refresh();
+        if (isReorder) await reorderTask(task.id, neighboursAt(place));
+        else {
+          await transitionTask(task.id, {
+            toStatusId: status.id,
+            expectedRowVersion: task.rowVersion,
+            // None to name: a filter may hide the cards that are there, and the end is the only place known.
+            ...(others.length > 0 ? neighboursAt(place) : {}),
+          });
+        }
+        answer = { message: `Moved ${isReorder ? "within" : "to"} ${status.label}.`, tone: "success" };
       } catch (error) {
-        client.setQueryData(boardKey, before);
-        push({ message: taskMoveErrorMessage(error), tone: "urgent" });
-        if (error instanceof ApiClientError && error.code === "STALE_RESOURCE") await refresh();
+        answer = { message: taskMoveErrorMessage(error), tone: "urgent" };
       }
+      await refresh();
+      const isRead = client.getQueryState(boardKey)?.status !== "error";
+      push(isRead ? answer : { message: BOARD_UNREAD, tone: "urgent" });
+      setMovingId(null);
     },
 
     async update(task: WorkspaceTaskRow, patch: TaskPatch) {

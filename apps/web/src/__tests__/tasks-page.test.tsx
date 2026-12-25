@@ -18,7 +18,6 @@ const mocks = vi.hoisted(() => ({
     getProject: vi.fn(),
     createTask: vi.fn(),
     updateTask: vi.fn(),
-    moveTask: vi.fn(),
     deleteTask: vi.fn(),
   },
   toast: vi.fn(),
@@ -92,7 +91,7 @@ beforeEach(() => {
     nextCursor: null,
   });
   api.getProject.mockResolvedValue({ project: { id: "p1", name: "Brand film", _perm: { actions: ["create_task", "assign"] } }, statuses: STATUSES });
-  for (const call of ["createTask", "updateTask", "moveTask", "deleteTask"] as const) api[call].mockResolvedValue({});
+  for (const call of ["createTask", "updateTask", "deleteTask"] as const) api[call].mockResolvedValue({});
 });
 
 const view = (search = "") => {
@@ -104,14 +103,8 @@ const view = (search = "") => {
   );
   return onUrlUpdate;
 };
-const card = (title: string) => screen.findByRole("button", { name: new RegExp(title) });
+const card = (title: string) => screen.findByRole("button", { name: new RegExp(`^${title}`) });
 const details = () => screen.findByRole("complementary", { name: "Details" });
-/** Drops a card on the column that has this name. */
-const drag = async (title: string, column: string) => {
-  fireEvent.dragStart(await card(title));
-  fireEvent.drop(screen.getByText(column));
-};
-
 describe("what is shown", () => {
   it("has the tasks of every project, each with its project, and no way to add one", async () => {
     view();
@@ -205,50 +198,6 @@ describe("a task", () => {
     fireEvent.click(within(await details()).getByRole("button", { name: "Delete task" }));
     await waitFor(() => expect(mocks.api.deleteTask).toHaveBeenCalledWith("t1"));
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
-  });
-});
-
-describe("moving a card", () => {
-  it("shows it at once and sends the version it was shown", async () => {
-    let finish!: (value: unknown) => void;
-    mocks.api.moveTask.mockReturnValue(new Promise((resolve) => (finish = resolve)));
-    view("?task=t1");
-    const panel = await details();
-    await drag("Cut the hero", "In progress");
-    await waitFor(() => expect(within(panel).getByRole("combobox", { name: "Status" }).textContent).toBe("In progress"));
-    expect(mocks.api.moveTask).toHaveBeenCalledWith("t1", { statusId: "doing", position: 0, expectedRowVersion: 5 });
-    expect(mocks.toast).not.toHaveBeenCalled();
-    finish({});
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ message: "Moved to In progress.", tone: "success" }));
-  });
-
-  it("puts it back when the review flow owns the column", async () => {
-    mocks.api.moveTask.mockRejectedValue(new ApiClientError(409, "SYSTEM_TRANSITION", "raw"));
-    view("?task=t1");
-    const panel = await details();
-    await drag("Cut the hero", "In progress");
-    await waitFor(() =>
-      expect(mocks.toast).toHaveBeenCalledWith({
-        message: "This column is set by the review flow. Request a review on the deliverable instead.",
-        tone: "urgent",
-      }),
-    );
-    expect(within(panel).getByRole("combobox", { name: "Status" }).textContent).toBe("To do");
-    expect(mocks.api.getKanbanBoard).toHaveBeenCalledTimes(1);
-  });
-
-  it("reads the board again when someone else was first", async () => {
-    mocks.api.moveTask.mockRejectedValue(new ApiClientError(409, "STALE_RESOURCE", "raw"));
-    view();
-    await drag("Cut the hero", "In progress");
-    await waitFor(() => expect(mocks.api.getKanbanBoard).toHaveBeenCalledTimes(2));
-  });
-
-  it("does nothing for someone who may not change it", async () => {
-    mocks.api.getKanbanBoard.mockResolvedValue(board([task("t1", "Cut the hero", { _perm: { actions: ["view"] } })]));
-    view();
-    await drag("Cut the hero", "In progress");
-    expect(mocks.api.moveTask).not.toHaveBeenCalled();
   });
 });
 

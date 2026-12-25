@@ -8,7 +8,7 @@ import type { TaskPriority } from "@repo/shared";
 import { isHidden, LoadProblem } from "@/components/hierarchy/not-available";
 import { RequestAccessState } from "@/components/projects/request-access-state";
 import { TaskInspectorPanel } from "@/components/projects/task-inspector-panel";
-import { TaskKanbanBoard, TaskListView } from "@/components/projects/task-views";
+import { TaskListView } from "@/components/projects/task-views";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import {
   Button,
@@ -29,6 +29,7 @@ import { readOnlyReason } from "@/lib/reason-copy";
 import { fetchAllMembers, fetchAllProjects, MEMBERS_CUT, PROJECTS_CUT } from "@/lib/use-cursor-list";
 import { useStudioOnly } from "@/lib/use-studio-only";
 import { NewTaskDialog, PRIORITIES } from "./new-task-dialog";
+import { TaskBoard } from "./task-board";
 import { useTasks } from "./use-tasks";
 
 const URL_STATE = {
@@ -96,14 +97,15 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
     )
   ) : view === "board" ? (
     board.data ? (
-      <TaskKanbanBoard
+      <TaskBoard
         board={board.data}
         selectedTaskId={url.task}
-        canCreate={canCreate && !createLocked}
+        movingId={tasks.movingId}
+        readOnly={readOnlyReason(isOwner)}
         showProjectName={project === null}
         onSelectTask={(task) => void setUrl({ task: task.id })}
-        onMoveTask={tasks.move}
-        onAddInColumn={(statusId) => setAdding({ statusId })}
+        onMove={(task, place) => void tasks.move(task, place)}
+        onAddInColumn={canCreate && !createLocked ? (statusId) => setAdding({ statusId }) : undefined}
       />
     ) : (
       <SkeletonRows />
