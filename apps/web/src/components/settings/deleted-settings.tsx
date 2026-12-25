@@ -1,10 +1,13 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import { PURGE_AFTER_DAYS } from "@repo/shared";
+import { getDeletedBytes } from "@/components/deleted/deleted-api";
 import { DeletedList } from "@/components/deleted/deleted-list";
 import { useWorkspaceSession } from "@/components/providers";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { SkeletonRows } from "@/components/ui/skeleton";
+import { storageSize } from "@/lib/money";
 import { locked, offers } from "@/lib/perm";
 import { readOnlyReason } from "@/lib/reason-copy";
 import { SettingsPanes } from "./settings-panes";
@@ -28,6 +31,7 @@ export function DeletedSettings() {
               Deleted projects and folders are kept for {PURGE_AFTER_DAYS} days. What was deleted from a project is in that
               project&rsquo;s own list.
             </p>
+            {perm.actions.includes("view_billing") ? <StorageTaken /> : null}
             <DeletedList
               readOnly={locked(perm, "manage_projects") ? readOnlyReason(perm.actions.includes("view_billing")) : undefined}
             />
@@ -38,4 +42,13 @@ export function DeletedSettings() {
       </SettingsPanes>
     </AppStudioFrame>
   );
+}
+
+/** For who sees billing. Nothing is said when there is none or it could not be read: the list does not need it. */
+function StorageTaken() {
+  // Under the lists, which are read again when one of them has been restored.
+  const { data } = useQuery({ queryKey: ["deleted", "bytes"], queryFn: ({ signal }) => getDeletedBytes(signal), staleTime: 0 });
+  return data ? (
+    <p className="text-body-sm text-fg-secondary">{`Deleted files take ${storageSize(data)} of your storage until they are removed for good.`}</p>
+  ) : null;
 }

@@ -140,6 +140,43 @@ describe("of the workspace", () => {
   });
 });
 
+describe("the storage it takes", () => {
+  const BILLING = "/api/v1/workspace/billing";
+
+  it("is told to whoever sees billing, also when the workspace is read-only", async () => {
+    mocks.session.perm = { actions: ["view", "view_studio", "view_billing"], denied: { manage_projects: "read_only" } };
+    answers[BILLING] = { deletedBytes: 12e9 };
+    renderWithTooltips(<DeletedSettings />);
+    expect(await screen.findByText("Deleted files take 12 GB of your storage until they are removed for good.")).toBeTruthy();
+  });
+
+  it("is told to nobody else, and not asked for", async () => {
+    answers[BILLING] = { deletedBytes: 12e9 };
+    renderWithTooltips(<DeletedSettings />);
+    await screen.findByText("Nothing was deleted lately.");
+    expect(asked()).not.toContain(BILLING);
+    expect(screen.queryByText(/of your storage/)).toBeNull();
+  });
+
+  it("is left out when there is none, or it could not be read", async () => {
+    mocks.session.perm = { actions: [...MANAGER.actions, "view_billing"] };
+    answers[BILLING] = { deletedBytes: 0 };
+    const { unmount } = renderWithTooltips(<DeletedSettings />);
+    await screen.findByText("Nothing was deleted lately.");
+    await waitFor(() => expect(asked()).toContain(BILLING));
+    expect(screen.queryByText(/of your storage/)).toBeNull();
+    unmount();
+    mocks.request.mockImplementation(async (at: string) => {
+      if (at === BILLING) throw new ApiClientError(500, "INTERNAL", "raw");
+      return { items: [], nextCursor: null };
+    });
+    renderWithTooltips(<DeletedSettings />);
+    await screen.findByText("Nothing was deleted lately.");
+    expect(screen.queryByText(/of your storage/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
 describe("of a project", () => {
   const OF_PROJECT = "/api/v1/workspace/projects/p1/deleted";
   const ACME = [{ nodeType: "client", id: "acme", name: "Acme" }];

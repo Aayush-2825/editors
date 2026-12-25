@@ -54,3 +54,7 @@ export function restoreErrorCopy(error: unknown): string {
   const known = error instanceof ApiClientError && RESTORE_REASONS.find((reason) => reason === error.message);
   return known || errorCopy(error, "Could not restore this. Try again.");
 }
+
+/** What is deleted counts against the storage until it is purged. Needs `view_billing`. */
+export const getDeletedBytes = async (signal?: AbortSignal) =>
+  (await apiRequest<{ deletedBytes: number }>(`${WORKSPACE}/billing`, { signal })).deletedBytes;
