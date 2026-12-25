@@ -6,7 +6,7 @@ import { FolderIcon, FolderOpenIcon } from "lucide-react";
 import { MAX_PAGE_SIZE } from "@repo/shared";
 import { NameDialog } from "@/components/hierarchy/name-dialog";
 import { useWorkspaceSession } from "@/components/providers";
-import { useUploadQueue } from "@/components/uploads/uploads-provider";
+import { useFolderDownload, useUploadQueue } from "@/components/uploads/uploads-provider";
 import {
   ActionMenu,
   Breadcrumbs,
@@ -34,6 +34,7 @@ import { folderMaker, planDrop, readPicked, type Dropped } from "@/lib/folder-dr
 import { plural } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
+import { isDismissed, pickDirectory } from "@/lib/pick-directory";
 import { pickFiles } from "@/lib/pick-files";
 import { disabledCopy, errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { saveFiles } from "@/lib/save-files";
@@ -46,6 +47,7 @@ import { ASSIGNS, assignEntries, entriesOf, moveEntries, nameOf, useRawChange, u
 
 type Open =
   | { action: "new-folder" }
+  | { action: "replace-download"; folderId: string | null; name: string; leftover: { name: string; files: number | null } }
   | { action: "show"; file: RawFileRow }
   | { action: "rename" | "delete"; entry: RawEntry }
   | { action: "move" | "owners"; entries: readonly RawEntry[] };
@@ -70,6 +72,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
   const isOwner = useWorkspaceSession()?.currentWorkspace?._perm?.actions.includes("view_billing") ?? false;
   const { push } = useToast();
   const uploads = useUploadQueue();
+  const folderDownload = useFolderDownload();
   const { folder, owner, raw: mode, setUrl } = useRawPlace(projectId, perm, limited);
   const { change, changeNow, refresh } = useRawChange(projectId);
   const [open, setOpen] = React.useState<Open | null>(null);
@@ -194,6 +197,22 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
     }
   };
 
+  /** Null is everything this person sees here, whatever the filter shows. */
+  const downloadFolder = async (folderId: string | null, name: string, isConfirmed = false) => {
+    if (!folderDownload) return;
+    if (folderDownload.isActive()) {
+      return push({ message: "One folder is downloaded at a time. Wait for it, or cancel it.", tone: "urgent" });
+    }
+    const leftover = folderDownload.leftover();
+    if (leftover && !isConfirmed) return setOpen({ action: "replace-download", folderId, name, leftover });
+    try {
+      const into = await pickDirectory();
+      folderDownload.start({ projectId, folderId, name, into });
+    } catch (error) {
+      if (!isDismissed(error)) push({ message: "That folder cannot be used. Choose another one.", tone: "urgent" });
+    }
+  };
+
   const viewOf = (entry: RawEntry) => {
     const { kind, key, row } = entry;
     const { _perm } = row;
@@ -221,6 +240,9 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
         ) : null,
       menu: permMenu(_perm, [
         kind === "file" && { label: "Download", needs: "download", onSelect: () => void download(row) },
+        // A folder has no `download` of its own: who sees it may have what they see in it.
+        kind === "folder" &&
+          row.counts.files > 0 && { label: "Download folder", needs: "view", onSelect: () => void downloadFolder(row.id, row.name) },
         { label: "Rename", needs: "update", onSelect: () => setOpen({ action: "rename", entry }) },
         { label: "Move to…", needs: "update", onSelect: () => setOpen({ action: "move", entries: [entry] }) },
         { label: "Owners…", needs: "assign_raw", onSelect: () => setOpen({ action: "owners", entries: [entry] }) },
@@ -241,6 +263,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
   ]);
   const isGone = list.error instanceof ApiClientError && list.error.status === 404 && folder !== null;
   const isFiltered = owner !== "all";
+  const canDownload = list.first !== undefined && !isGone && perm.actions.includes("view") && (entries.length > 0 || isFiltered);
   const canSelect = entries.some(({ row }) => row._perm.actions.includes("update") || row._perm.actions.includes("assign_raw"));
 
   return (
@@ -292,6 +315,11 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
           />
         )}
         <div className="ml-auto flex items-center gap-1">
+          {canDownload ? (
+            <Button flat size="sm" variant="ghost" onClick={() => void downloadFolder(folder, path.at(-1)?.name ?? "Raw")}>
+              {folder === null ? "Download all" : "Download folder"}
+            </Button>
+          ) : null}
           <ViewToggle value={mode} onChange={(raw) => void setUrl({ raw })} />
           {sectionMenu ? <ActionMenu title="Raw">{sectionMenu}</ActionMenu> : null}
         </div>
@@ -394,6 +422,19 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
           onSubmit={(name) =>
             change(() => api.createRawFolder(projectId, { parentId: folder, name }, crypto.randomUUID()), "Folder created.")
           }
+        />
+      ) : open?.action === "replace-download" ? (
+        <FormDialog
+          title={`Replace the download of ${open.leftover.name}?`}
+          description={
+            open.leftover.files === null
+              ? "It has not been downloaded yet."
+              : `${plural(open.leftover.files, "file")} of it ${open.leftover.files === 1 ? "has" : "have"} not been downloaded. What has arrived stays on your disk.`
+          }
+          submitLabel="Replace"
+          onClose={() => setOpen(null)}
+          // In the click itself, or the browser opens no picker.
+          onSubmit={() => downloadFolder(open.folderId, open.name, true)}
         />
       ) : open?.action === "show" ? (
         <RawFileDialog

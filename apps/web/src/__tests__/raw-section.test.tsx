@@ -8,6 +8,7 @@ import { UploadTray } from "@/components/uploads/upload-tray";
 import { UploadsProvider } from "@/components/uploads/uploads-provider";
 import { ApiClientError, type Perm } from "@/lib/api-client";
 import { file as diskFile, fromDisk } from "./disk";
+import { FakeDirectory } from "./fake-directory";
 import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
@@ -21,6 +22,8 @@ const mocks = vi.hoisted(() => ({
     moveRawFiles: vi.fn(),
     assignRaw: vi.fn(),
     getRawFileUrl: vi.fn(),
+    getRawManifest: vi.fn(),
+    getRawDownloadLinks: vi.fn(),
   },
   uploadFile: vi.fn(),
   pickFiles: vi.fn(),
@@ -409,4 +412,143 @@ it.each(["Retry failed", "Retry A001.mov"])("keeps the keyboard in the tray afte
   expect(await screen.findByText("1 uploaded")).toBeTruthy();
   expect(screen.queryByRole("button", { name })).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Hide files" }));
+});
+
+describe("a whole folder to the disk", () => {
+  let disk: FakeDirectory;
+  const picker = vi.fn();
+  beforeEach(() => {
+    disk = new FakeDirectory();
+    picker.mockReset().mockImplementation(async () => disk.handle);
+    vi.stubGlobal("showDirectoryPicker", picker);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("bytes")));
+    mocks.api.getRawManifest.mockResolvedValue({ files: [{ id: "f1", path: "A001.mov", sizeBytes: 5 }], nextCursor: null });
+    mocks.api.getRawDownloadLinks.mockResolvedValue({
+      files: [{ id: "f1", fileName: "A001.mov", url: "https://storage.test/f1" }],
+      expiresInSeconds: 300,
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const press = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
+  const manifestAsked = () => mocks.api.getRawManifest.mock.calls.map(([project, query]) => [project, query]);
+
+  it("takes everything, the open folder, or a folder of the list", async () => {
+    view();
+    await press("Download all");
+    expect(await screen.findByText("1 downloaded")).toBeTruthy();
+    await choose("Day 1", "Download folder");
+    await waitFor(() => expect(Object.keys(disk.tree())).toEqual(["Raw/A001.mov", "Day 1/A001.mov"]));
+    cleanup();
+
+    view(MANAGER, "?folder=day1");
+    await press("Download folder");
+    await waitFor(() => expect(Object.keys(disk.tree())).toContain("Day 1 (2)/A001.mov"));
+    expect(manifestAsked()).toEqual([["p1", {}], ["p1", { folderId: "day1" }], ["p1", { folderId: "day1" }]]);
+    expect(picker).toHaveBeenCalledWith(expect.objectContaining({ mode: "readwrite" }));
+  });
+
+  it("works in a read-only workspace, and for someone with only a task", async () => {
+    const readOnly = { _perm: { actions: ["view"], denied: { update: "read_only", delete: "read_only", assign_raw: "read_only" } } };
+    mocks.api.listRaw.mockResolvedValue(page({ folders: [folder("day1", "Day 1", readOnly)] }));
+    view(LOCKED_MANAGER);
+    expect((await screen.findByRole("button", { name: "Download all" })).getAttribute("aria-disabled")).toBeNull();
+    fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Day 1" }), { key: "Enter" });
+    const item = await screen.findByRole("menuitem", { name: "Download folder" });
+    expect(item.getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(item);
+    expect(await screen.findByText("1 downloaded")).toBeTruthy();
+    cleanup();
+
+    view(TASK_ONLY, "", true);
+    expect(await screen.findByRole("button", { name: "Download all" })).toBeTruthy();
+  });
+
+  it("offers it only where the server lists the right to see it, and where there is something", async () => {
+    view({ actions: [] });
+    await screen.findByRole("button", { name: "Actions for A001.mov" });
+    expect(screen.queryByRole("button", { name: "Download all" })).toBeNull();
+    cleanup();
+
+    const hidden = folder("day3", "Day 3", { _perm: { actions: ["update"] } });
+    mocks.api.listRaw.mockResolvedValue(page({ folders: [hidden, folder("day4", "Day 4", { counts: { folders: 1, files: 0 } })] }));
+    view();
+    for (const name of ["Day 3", "Day 4"]) {
+      fireEvent.keyDown(await screen.findByRole("button", { name: `Actions for ${name}` }), { key: "Enter" });
+      await screen.findByRole("menuitem", { name: "Rename" });
+      expect(screen.queryByRole("menuitem", { name: "Download folder" })).toBeNull();
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    }
+    cleanup();
+
+    mocks.api.listRaw.mockResolvedValue(page());
+    view();
+    await screen.findByText("Nothing here yet. Drop files or folders here.");
+    expect(screen.queryByRole("button", { name: "Download all" })).toBeNull();
+  });
+
+  it("does nothing when the picker is closed, and says so when the folder cannot be used", async () => {
+    picker.mockRejectedValueOnce(new DOMException("x", "AbortError"));
+    view();
+    await press("Download all");
+    await waitFor(() => expect(picker).toHaveBeenCalledTimes(1));
+    expect(mocks.toast).not.toHaveBeenCalled();
+    picker.mockRejectedValueOnce(new DOMException("x", "SecurityError"));
+    await press("Download all");
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ message: "That folder cannot be used. Choose another one.", tone: "urgent" }));
+    expect(mocks.api.getRawManifest).not.toHaveBeenCalled();
+  });
+
+  it("takes one folder at a time", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    view();
+    await press("Download all");
+    await screen.findByText("Downloading Raw: 1 of 1");
+    await press("Download all");
+    expect(mocks.toast).toHaveBeenCalledWith({ message: "One folder is downloaded at a time. Wait for it, or cancel it.", tone: "urgent" });
+    expect(picker).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks before it replaces a download that still has files to get", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("no", { status: 404 })));
+    view();
+    await press("Download all");
+    await screen.findByText("0 downloaded, 1 failed");
+
+    await choose("Day 1", "Download folder");
+    let dialog = await screen.findByRole("dialog", { name: "Replace the download of Raw?" });
+    expect(within(dialog).getByText("1 file of it has not been downloaded. What has arrived stays on your disk.")).toBeTruthy();
+    expect(picker).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("button", { name: "Retry failed files" })).toBeTruthy();
+
+    // Confirmed, but then the picker is closed: the old one is still there.
+    picker.mockRejectedValueOnce(new DOMException("x", "AbortError"));
+    await choose("Day 1", "Download folder");
+    dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("button", { name: "Retry failed files" })).toBeTruthy();
+    expect(manifestAsked()).toHaveLength(1);
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("bytes")));
+    await choose("Day 1", "Download folder");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Replace" }));
+    expect(await screen.findByText("1 downloaded")).toBeTruthy();
+    expect(manifestAsked()).toEqual([["p1", {}], ["p1", { folderId: "day1" }]]);
+
+    // Nothing is left of this one, so nothing is asked.
+    await press("Download all");
+    await waitFor(() => expect(manifestAsked()).toHaveLength(3));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("lists the files where the browser has no picker", async () => {
+    vi.stubGlobal("showDirectoryPicker", undefined);
+    view();
+    await press("Download all");
+    expect(await screen.findByRole("button", { name: "Save A001.mov" })).toBeTruthy();
+    expect(screen.getByText(/^This browser cannot save a whole folder/)).toBeTruthy();
+  });
 });
