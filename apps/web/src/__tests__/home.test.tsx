@@ -242,15 +242,87 @@ describe("the widgets", () => {
     expect(screen.getByText("No open tasks.")).toBeDefined();
   });
 
-  it("give the uploads of every day as text, not as colour alone", async () => {
-    signIn(MANAGER_CAN, [MANAGER[3]!]);
+  it("take the whole row when nothing stands beside them", async () => {
+    const isWide = (title: string) => {
+      const heading = screen.getByRole("heading", { name: title });
+      const cell = [...document.querySelector(".lg\\:grid-cols-2")!.children].find((child) => child.contains(heading))!;
+      return cell.classList.contains("lg:col-span-2");
+    };
+    signIn(MANAGER_CAN, MANAGER);
     open();
     await loaded();
-    const uploads = section("Uploads in 14 days");
-    const items = uploads.getAllByRole("listitem").map((item) => item.textContent);
-    expect(items).toHaveLength(14);
-    expect(items.at(-1)).toMatch(/^4\s*14 Dec$/);
-    expect(uploads.getByText("5 uploads")).toBeDefined();
+    expect(isWide("Uploads in 14 days")).toBe(true);
+    cleanup();
+    signIn(OWNER_CAN, [...MANAGER, STORAGE]);
+    open();
+    await loaded();
+    expect(["Uploads in 14 days", "Storage"].map(isWide)).toEqual([false, false]);
+    cleanup();
+    // What is sent but not shown is no neighbour.
+    signIn(MANAGER_CAN, [...MANAGER, STORAGE]);
+    open();
+    await loaded();
+    expect(isWide("Uploads in 14 days")).toBe(true);
+    cleanup();
+    signIn(EDITOR_CAN, MAKER);
+    open();
+    await loaded();
+    expect(["Due this week", "Waiting on review", "My tasks"].map(isWide)).toEqual([false, false, true]);
+  });
+
+  describe("of the uploads", () => {
+    /** Fourteen days up to Friday 25 December 2026, as the server sends them. */
+    const until25 = (counts: Record<string, number>) => ({
+      type: "upload_cadence",
+      size: "half",
+      data: {
+        days: Array.from({ length: 14 }, (_, index) => {
+          const date = `2026-12-${12 + index}`;
+          return { date, count: counts[date] ?? 0 };
+        }),
+      },
+    });
+    const calendar = async (counts: Record<string, number>) => {
+      signIn(MANAGER_CAN, [until25(counts)]);
+      open();
+      return within(await screen.findByRole("table", { name: "Uploads by day" }));
+    };
+    const day = (table: ReturnType<typeof within>, name: string) =>
+      table.getAllByRole("cell").find((cell: HTMLElement) => cell.textContent?.startsWith(name))!;
+    const shade = (cell: HTMLElement) => /bg-[a-z]+(-\d)?/.exec(cell.innerHTML)?.[0];
+
+    it("stand under their weekday, a week a row", async () => {
+      const table = await calendar({ "2026-12-25": 3 });
+      expect(table.getAllByRole("columnheader").slice(1).map((head) => head.textContent)).toEqual([
+        "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+      ].map((name) => expect.stringContaining(name)));
+      const rows = table.getAllByRole("row").slice(1);
+      expect(rows.map((row) => within(row).getByRole("rowheader").textContent)).toEqual(["7 Dec", "14 Dec", "21 Dec"]);
+      // The 12th is a Saturday and the 25th a Friday; there is nothing before or after them.
+      const texts = (row: HTMLElement) => within(row).getAllByRole("cell").map((cell) => cell.textContent);
+      expect(texts(rows[0]!)).toEqual(["", "", "", "", "", "12 Dec: 0", "13 Dec: 0"]);
+      expect(texts(rows[2]!)).toEqual(["21 Dec: 0", "22 Dec: 0", "23 Dec: 0", "24 Dec: 0", "25 Dec: 3", "", ""]);
+    });
+
+    it("are darker for few than for many, however few the most is", async () => {
+      const quiet = await calendar({ "2026-12-22": 1 });
+      expect(shade(day(quiet, "22 Dec"))).toBe("bg-viz-2");
+      expect(shade(day(quiet, "23 Dec"))).not.toMatch(/viz/);
+      cleanup();
+      const busy = await calendar({ "2026-12-22": 1, "2026-12-23": 12, "2026-12-24": 6 });
+      expect(["22 Dec", "24 Dec", "23 Dec"].map((name) => shade(day(busy, name)))).toEqual(["bg-viz-2", "bg-viz-3", "bg-viz-5"]);
+    });
+
+    it("are summed up in words, with the busiest day when there is one", async () => {
+      await calendar({ "2026-12-22": 1, "2026-12-23": 4 });
+      expect(section("Uploads in 14 days").getByText("5 uploads, most on Wed 23 Dec")).toBeDefined();
+      cleanup();
+      await calendar({ "2026-12-22": 2, "2026-12-23": 2 });
+      expect(section("Uploads in 14 days").getByText("4 uploads")).toBeDefined();
+      cleanup();
+      await calendar({});
+      expect(section("Uploads in 14 days").getByText("No uploads")).toBeDefined();
+    });
   });
 
   it("keep Home when only the review queue fails", async () => {

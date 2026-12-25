@@ -89,27 +89,36 @@ function Widgets({ workspace }: { workspace: WorkspaceCurrentResponse }) {
       <SkeletonRows />
     );
   }
+  const cells = home.data.widgets
+    .filter((widget) => isShown(widget, workspace._perm))
+    .flatMap((widget) => {
+      const review = REVIEW_AFTER[widget.type];
+      return [
+        { key: widget.type as string, size: widget.size, block: <Shown {...widget} /> },
+        ...(review ? [{ key: "review", size: review.size, block: <ReviewWaiting isMine={review.isMine} /> }] : []),
+      ];
+    });
+  const sizes = filledRows(cells.map(({ size }) => size));
   return (
     <div className="grid min-w-0 gap-x-12 gap-y-8 lg:grid-cols-2">
-      {home.data.widgets
-        .filter((widget) => isShown(widget, workspace._perm))
-        .map((widget) => {
-          const review = REVIEW_AFTER[widget.type];
-          return (
-            <React.Fragment key={widget.type}>
-              <Cell size={widget.size}>
-                <Shown {...widget} />
-              </Cell>
-              {review ? (
-                <Cell size={review.size}>
-                  <ReviewWaiting isMine={review.isMine} />
-                </Cell>
-              ) : null}
-            </React.Fragment>
-          );
-        })}
+      {cells.map(({ key, block }, index) => (
+        <div key={key} className={cn("min-w-0 border-t border-subtle pt-4", sizes[index] === "full" && "lg:col-span-2")}>
+          {block}
+        </div>
+      ))}
     </div>
   );
+}
+
+/** Two halves share a row; a half with nothing beside it takes the whole of its row. */
+function filledRows(sizes: readonly HomeWidget["size"][]) {
+  const filled: HomeWidget["size"][] = [];
+  while (filled.length < sizes.length) {
+    const at = filled.length;
+    if (sizes[at] === "half" && sizes[at + 1] === "half") filled.push("half", "half");
+    else filled.push("full");
+  }
+  return filled;
 }
 
 function Shown({ type, data }: HomeWidget) {
@@ -117,7 +126,3 @@ function Shown({ type, data }: HomeWidget) {
   const Show = WIDGETS[type].show as React.ComponentType<{ data: typeof data }>;
   return <Show data={data} />;
 }
-
-const Cell = ({ size, children }: { size: HomeWidget["size"]; children: React.ReactNode }) => (
-  <div className={cn("min-w-0 border-t border-subtle pt-4", size === "full" && "lg:col-span-2")}>{children}</div>
-);
