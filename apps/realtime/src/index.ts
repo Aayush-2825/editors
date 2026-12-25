@@ -9,6 +9,7 @@ import {
   eq,
   inArray,
   isNull,
+  isWorkspaceSlugActive,
   users,
   workspaceMembers,
   workspaces,
@@ -33,7 +34,8 @@ import { canWriteWorkspaceRealtime } from "./realtime-policy.js";
 import { validateRealtimeEnv } from "./env.js";
 import { createScriptSync } from "./script-sync.js";
 import { sweepWorkspaces } from "./status-sweep.js";
-import type { YjsLimits } from "./yjs-guard.js";
+import { isAllowedSocketOrigin } from "./socket-origin.js";
+import type { YjsLimits, YjsOriginConfig } from "./yjs-guard.js";
 
 const port = Number(process.env.REALTIME_PORT ?? process.env.PORT ?? 4001);
 const host = process.env.HOST ?? "0.0.0.0";
@@ -98,16 +100,23 @@ export function createRealtimeServer(options?: {
     sendEmail: async () => undefined,
   });
 
+  const origins: YjsOriginConfig = {
+    rootDomain: effectiveEnv.ROOT_DOMAIN!,
+    appUrl: effectiveEnv.APP_URL!,
+    apiUrl: effectiveEnv.API_URL!,
+    ...(effectiveEnv.REALTIME_DOMAIN ? { realtimeDomain: effectiveEnv.REALTIME_DOMAIN.toLowerCase() } : {}),
+  };
+  const mayConnect = (origin: string | undefined) =>
+    isAllowedSocketOrigin(origin, origins, (slug) => isWorkspaceSlugActive(dbHandle.db, slug)).catch((error: unknown) => {
+      console.error("[realtime] Could not check an origin:", error instanceof Error ? error.message : String(error));
+      return false;
+    });
+
   const scriptSync = createScriptSync({
     db: dbHandle.db,
     repository,
     auth,
-    origins: {
-      rootDomain: effectiveEnv.ROOT_DOMAIN!,
-      appUrl: effectiveEnv.APP_URL!,
-      apiUrl: effectiveEnv.API_URL!,
-      ...(effectiveEnv.REALTIME_DOMAIN ? { realtimeDomain: effectiveEnv.REALTIME_DOMAIN.toLowerCase() } : {}),
-    },
+    origins,
     ...(options?.yjsLimits ? { limits: options.yjsLimits } : {}),
   });
 
@@ -124,10 +133,12 @@ export function createRealtimeServer(options?: {
 
   const io = new Server(httpServer, {
     path: "/socket.io",
+    // Who may read an answer. A WebSocket is not held to it, so the handshake itself is refused too.
     cors: {
-      origin: true,
+      origin: (origin, answer) => void mayConnect(origin).then((allowed) => answer(null, allowed && origin !== undefined)),
       credentials: true,
     },
+    allowRequest: (req, answer) => void mayConnect(req.headers.origin).then((allowed) => answer(null, allowed)),
   });
 
   io.adapter(createAdapter(pubClient, subClient));
