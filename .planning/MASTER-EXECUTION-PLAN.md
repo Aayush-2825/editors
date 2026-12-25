@@ -433,7 +433,7 @@ Detail: HUB-PLAN (K1, K2, HUB2b, HUB3), B7-PLAN, DASHBOARDS-PLAN D1 to D3, ROADM
 
 #### P3-B1 `phase-3/operations-web-1`, no migration, base `main` with P2-B and P3-A1
 
-**P3-B1 `phase-3/operations-web-1`** (web only; base `main` with P3-A1, P2-B and P1-B; built beside P3-A2): P2-B review lows, the guest page's share rights, platform console (B7c), Billing and Storage settings (B7e), read-only in every shell (B7f web), audit log (B8), sign-in screens B1c-d (B1c-b and B1c-c not built: nothing in the repo defines them). Deferred: inline disabled reasons on Library, Guides and Scripts.
+**P3-B1 `phase-3/operations-web-1`** (web only; base `main` with P3-A1, P2-B and P1-B; built beside P3-A2): P2-B review lows, the guest page's share rights, platform console (B7c), Billing and Storage settings (B7e), read-only in every shell (B7f web), audit log (B8), sign-in screens B1c-d. **B1c-b and B1c-c are dropped from the MVP:** no file of the repository or its history ever defined them. The inline disabled reasons on Library, Guides and Scripts move to **P4-B**, which rebuilds the script screens.
 
 #### P3-B2 `phase-3/operations-web`, no migration, base `main` with P3-B1 and P3-A2
 
