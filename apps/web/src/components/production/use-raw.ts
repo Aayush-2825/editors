@@ -25,7 +25,7 @@ const URL_STATE = {
   folder: parseAsString,
   /** `all`, `me`, `none` or a member id. */
   owner: parseAsString,
-  raw: parseAsStringLiteral(["grid", "list"]).withDefault("grid"),
+  raw: parseAsStringLiteral(["grid", "list"]),
 };
 
 /**

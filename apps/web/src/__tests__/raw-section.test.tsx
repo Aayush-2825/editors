@@ -10,6 +10,7 @@ import { ApiClientError, type Perm } from "@/lib/api-client";
 import { file as diskFile, fromDisk } from "./disk";
 import { FakeDirectory } from "./fake-directory";
 import { renderWithTooltips } from "./render";
+import { serveViews, type SavedViews } from "./saved-views";
 
 const mocks = vi.hoisted(() => ({
   api: {
@@ -29,10 +30,13 @@ const mocks = vi.hoisted(() => ({
   pickFiles: vi.fn(),
   saveFiles: vi.fn(),
   toast: vi.fn(),
+  request: vi.fn(),
 }));
+/** What the person chose before, by list. */
+let saved: SavedViews;
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
-  return { ...actual, api: { ...actual.api, ...mocks.api } };
+  return { ...actual, apiRequest: mocks.request, api: { ...actual.api, ...mocks.api } };
 });
 vi.mock("@/lib/video-upload", () => ({ uploadFile: mocks.uploadFile }));
 vi.mock("@/lib/pick-files", () => ({ pickFiles: mocks.pickFiles }));
@@ -101,6 +105,8 @@ const files = [
 ];
 beforeEach(() => {
   vi.resetAllMocks();
+  saved = {};
+  mocks.request.mockImplementation((path: string, init?: RequestInit) => serveViews(saved)(path, init));
   mocks.api.listRaw.mockImplementation((_project: string, { folderId }: { folderId?: string }) =>
     Promise.resolve(
       folderId === "day1"
@@ -550,5 +556,25 @@ describe("a whole folder to the disk", () => {
     await press("Download all");
     expect(await screen.findByRole("button", { name: "Save A001.mov" })).toBeTruthy();
     expect(screen.getByText(/^This browser cannot save a whole folder/)).toBeTruthy();
+  });
+});
+
+describe("how the raw files are shown", () => {
+  const press = (name: string) => fireEvent.click(within(screen.getByRole("group", { name: "View" })).getByRole("button", { name }));
+  const isRows = async () => (await screen.findByLabelText("Raw files")).querySelector("[data-row-target]") !== null;
+
+  it("is as the person left it, also while the workspace is read-only, and the address goes first", async () => {
+    view(LOCKED_MANAGER);
+    expect(await isRows()).toBe(false);
+    press("List");
+    expect(await isRows()).toBe(true);
+    await waitFor(() => expect(saved).toEqual({ raw: { lens: "list" } }));
+    cleanup();
+    view(LOCKED_MANAGER);
+    expect(await isRows()).toBe(true);
+    cleanup();
+    view(LOCKED_MANAGER, "?raw=grid");
+    expect(await isRows()).toBe(false);
+    expect(saved).toEqual({ raw: { lens: "list" } });
   });
 });

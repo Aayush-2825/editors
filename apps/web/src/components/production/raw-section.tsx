@@ -41,6 +41,7 @@ import { saveFiles } from "@/lib/save-files";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { useDragMove } from "@/lib/use-drag-move";
 import { useFileDrop } from "@/lib/use-file-drop";
+import { useLens } from "@/lib/use-view-preference";
 import { OwnersDialog, RawFileDialog, RawMoveDialog } from "./raw-dialogs";
 import { isPreviewComing, kindOfFile, RawFileIcon, RawFilePicture, typeOf } from "./raw-file-look";
 import { ASSIGNS, assignEntries, entriesOf, moveEntries, nameOf, useRawChange, useRawPlace, type RawEntry } from "./use-raw";
@@ -73,7 +74,8 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
   const { push } = useToast();
   const uploads = useUploadQueue();
   const folderDownload = useFolderDownload();
-  const { folder, owner, raw: mode, setUrl } = useRawPlace(projectId, perm, limited);
+  const { folder, owner, raw, setUrl } = useRawPlace(projectId, perm, limited);
+  const { lens, isReady, setLens } = useLens("raw", raw, (next) => void setUrl({ raw: next }), "grid");
   const { change, changeNow, refresh } = useRawChange(projectId);
   const [open, setOpen] = React.useState<Open | null>(null);
   const place = `${folder ?? ""} ${owner ?? ""}`;
@@ -320,7 +322,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
               {folder === null ? "Download all" : "Download folder"}
             </Button>
           ) : null}
-          <ViewToggle value={mode} onChange={(raw) => void setUrl({ raw })} />
+          <ViewToggle value={lens} onChange={setLens} />
           {sectionMenu ? <ActionMenu title="Raw">{sectionMenu}</ActionMenu> : null}
         </div>
       </div>
@@ -348,7 +350,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
         />
       ) : list.error && !list.first ? (
         <ErrorState flat message={errorCopy(list.error, "Could not load the raw files.")} onRetry={() => void list.reload()} />
-      ) : list.loading ? (
+      ) : list.loading || !isReady ? (
         <SkeletonRows />
       ) : entries.length === 0 ? (
         <EmptyState
@@ -362,7 +364,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
                 : "Nothing here yet."
           }
         />
-      ) : mode === "grid" ? (
+      ) : lens === "grid" ? (
         <MediaGrid aria-label="Raw files" selectable={canSelect} selecting={selected.length > 0}>
           {entries.map((entry) => {
             const { onOpen, detail, owners, menu, dragProps, picking } = viewOf(entry);
