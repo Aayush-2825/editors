@@ -125,7 +125,7 @@ export function useTasks(view: "board" | "list", filter: TaskFilter, openId: str
         }
         answer = { message: `Moved ${isReorder ? "within" : "to"} ${status.label}.`, tone: "success" };
       } catch (error) {
-        answer = { message: taskMoveErrorMessage(error), tone: "urgent" };
+        answer = { message: taskMoveErrorMessage(error, status.systemCategory), tone: "urgent" };
       }
       await refresh();
       const isRead = client.getQueryState(boardKey)?.status !== "error";
@@ -140,7 +140,8 @@ export function useTasks(view: "board" | "list", filter: TaskFilter, openId: str
         push({ message: "Task updated.", tone: "success" });
       } catch (error) {
         const isMove = error instanceof ApiClientError && (error.code === "SYSTEM_TRANSITION" || error.code === "STALE_RESOURCE");
-        push({ message: isMove ? taskMoveErrorMessage(error) : errorCopy(error, "Could not update task."), tone: "urgent" });
+        const to = (board.data ?? statuses.data)?.statuses.find(({ id }) => id === patch.statusId)?.systemCategory;
+        push({ message: isMove ? taskMoveErrorMessage(error, to) : errorCopy(error, "Could not update task."), tone: "urgent" });
       }
       await refresh();
     },

@@ -193,6 +193,19 @@ describe("a task", () => {
     await waitFor(() => expect(mocks.api.updateTask).toHaveBeenLastCalledWith("t1", { statusId: "doing", expectedRowVersion: 5 }));
   });
 
+  it.each([
+    ["in_review", "This column is set by the review flow. Request a review on the deliverable instead."],
+    ["in_progress", "A task goes back to this column by itself, when its review is cancelled or a new version is uploaded."],
+  ])("says why the status %s is the system's to set", async (systemCategory, message) => {
+    const statuses = [STATUSES[0]!, status("next", "The next one", { systemCategory })];
+    mocks.api.getKanbanBoard.mockResolvedValue({ ...board([task("t1", "Cut the hero")]), statuses });
+    mocks.api.updateTask.mockRejectedValue(new ApiClientError(409, "SYSTEM_TRANSITION", "raw"));
+    view("?task=t1");
+    fireEvent.keyDown(within(await details()).getByRole("combobox", { name: "Status" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "The next one" }));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ message, tone: "urgent" }));
+  });
+
   it("closes when it is deleted", async () => {
     view("?task=t1");
     fireEvent.click(within(await details()).getByRole("button", { name: "Delete task" }));

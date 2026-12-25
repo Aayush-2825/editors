@@ -265,7 +265,7 @@ describe("when the server refuses", () => {
   it.each([
     ["STALE_RESOURCE", "This task changed. The board has been refreshed."],
     ["NEIGHBOUR_MOVED", "Someone else moved a card here. Showing the latest order."],
-    ["SYSTEM_TRANSITION", "This column is set by the review flow. Request a review on the deliverable instead."],
+    ["SYSTEM_TRANSITION", "A task goes back to this column by itself, when its review is cancelled or a new version is uploaded."],
     ["INVALID_TRANSITION", "This task cannot go to that column."],
     ["TASK_NOT_FOUND", "This task is no longer available."],
     ["STATUS_NOT_FOUND", "That column is no longer there."],
@@ -423,6 +423,19 @@ describe("a lane that cannot take the card", () => {
     expect(await reasons()).toEqual(expected);
     await press("Escape");
     expect(await reasons()).toEqual([null, null, null, null, null]);
+  });
+
+  it("says so of a way back that nobody can take, whatever the server lists for the card", async () => {
+    mocks.api.getKanbanBoard.mockResolvedValue(flow("approved", { actions: ["view", "update", "deliver", "archive"] }));
+    view();
+    await pickUp("a");
+    expect(await reasons()).toEqual(["Goes back here by itself with a new version.", REVIEW, null, null, null]);
+    await press("ArrowLeft", "ArrowLeft", "Space");
+    expect(mocks.toast).toHaveBeenCalledWith({
+      message: "A task goes back to this column by itself, when its review is cancelled or a new version is uploaded.",
+      tone: "urgent",
+    });
+    expect(mocks.request).not.toHaveBeenCalled();
   });
 
   it("refuses the drop with the whole sentence and asks the server for nothing", async () => {

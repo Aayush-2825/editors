@@ -3,7 +3,10 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { REVIEW_LANES } from "@/components/tasks/board-rules";
+import { WORKFLOW_SYSTEM_CATEGORIES } from "@repo/shared";
+import { REVIEW_LANES, SET_BY_REVIEW } from "@/components/projects/task-move-errors";
+import { refusalOf } from "@/components/tasks/board-rules";
+import type { WorkflowStatusRow, WorkspaceTaskRow } from "@/lib/api-client";
 
 const FILE = path.resolve(import.meta.dirname, "../../../../packages/domain/src/machines/task.ts");
 
@@ -31,6 +34,21 @@ describe("the board's own refusals", () => {
     const lanes = [...new Set(rows.map(({ to }) => to!.slice(1, -1)))];
     const systemOnly = lanes.filter((lane) => into(lane).every(({ actors }) => actors === '["system"]'));
     expect(systemOnly.sort()).toEqual([...REVIEW_LANES].sort());
+  });
+
+  /** Every action that the server lists for a task: what is refused all the same, nobody can do. */
+  const ALL = ["view", "update", "delete", "deliver", "reopen", "archive", "assign"];
+  const refused = (from: string, to: string) =>
+    refusalOf({ systemCategory: from, _perm: { actions: ALL } } as WorkspaceTaskRow, { systemCategory: to } as WorkflowStatusRow);
+  const pairs = WORKFLOW_SYSTEM_CATEGORIES.flatMap((from) => WORKFLOW_SYSTEM_CATEGORIES.map((to) => [from, to] as const));
+
+  it.each(pairs)("take %s to %s as the machine does", (from, to) => {
+    const byPeople = into(to).filter((row) => row.from!.includes(`"${from}"`) && row.actors !== '["system"]');
+    const refusal = refused(from, to);
+    // Two lanes of one category are no transition; who may do that is asked of the server.
+    expect(refusal === null).toBe(from === to || byPeople.length > 0);
+    // Only a lane of the review flow sends people to ask for a review.
+    if (refusal) expect(refusal.drop === SET_BY_REVIEW).toBe(REVIEW_LANES.includes(to));
   });
 
   it("read the one action that leads to delivered, to archived, and back from delivered", () => {
