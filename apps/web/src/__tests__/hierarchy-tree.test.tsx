@@ -178,16 +178,36 @@ describe("the tree", () => {
     expect((await rowOf("Show all")).getAttribute("href")).toBe("/projects/clients/acme");
   });
 
-  it("can be put away, and stays so", async () => {
+  it("can be put away, and stays so on every machine of this person", async () => {
     view(spring);
     await tree();
     const toggle = screen.getByRole("button", { name: "Hide the project tree" });
     fireEvent.click(toggle);
     expect(screen.queryByRole("tree")).toBeNull();
+    await waitFor(() => expect(saved.tree).toEqual({ collapsed: true }));
+    // It is of the person in this workspace: nothing of it stays in the browser.
+    expect(Object.keys(window.localStorage)).toEqual([]);
     cleanup();
     view(spring);
     fireEvent.click(await screen.findByRole("button", { name: "Show the project tree" }));
     expect(await tree()).toBeTruthy();
+    await waitFor(() => expect(saved.tree).toEqual({ collapsed: false }));
+  });
+
+  it("is not drawn before it is known whether it was put away", async () => {
+    let answer = () => {};
+    mocks.request.mockImplementation((path: string, init?: RequestInit) =>
+      path.endsWith("/tree")
+        ? new Promise((resolve) => (answer = () => resolve({ scope: "tree", prefs: { collapsed: true } })))
+        : serveViews(saved)(path, init),
+    );
+    view(spring);
+    await screen.findByRole("link", { name: /Brand film/ });
+    expect(screen.queryByRole("tree")).toBeNull();
+    expect(screen.queryByRole("button", { name: /the project tree/ })).toBeNull();
+    answer();
+    expect(await screen.findByRole("button", { name: "Show the project tree" })).toBeTruthy();
+    expect(screen.queryByRole("tree")).toBeNull();
   });
 
   it("is a drawer on a narrow screen", async () => {

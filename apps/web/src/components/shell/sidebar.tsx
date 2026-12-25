@@ -14,17 +14,19 @@ export interface SidebarContent {
   /** What it is, inside a sentence: "the project tree". */
   name: string;
   content: React.ReactNode;
+  /** Whether it was put away, when the page keeps that itself. */
+  collapse?: { collapsed: boolean; onChange: (collapsed: boolean) => void };
 }
 
-/** `userKey` is an id: whether someone put it away is kept in the browser for each person. */
-export function useSidebar(userKey: string) {
+/** `userKey` is an id: without a `collapse`, whether someone put it away is kept in the browser for each person. */
+export function useSidebar(userKey: string, collapse?: SidebarContent["collapse"]) {
   const pathname = usePathname();
-  const [hidden, setHidden] = usePersistedFlag(`codec.sidebar.hidden.${userKey}`);
+  const [putAway, setPutAway] = usePersistedFlag(`codec.sidebar.hidden.${userKey}`);
   // Open for one address, so that following a link in it closes it.
   const [openAt, setOpenAt] = React.useState<string | null>(null);
   return {
-    hidden,
-    setHidden,
+    hidden: collapse?.collapsed ?? putAway,
+    setHidden: collapse?.onChange ?? setPutAway,
     drawerOpen: openAt !== null && openAt === pathname,
     setDrawerOpen: (open: boolean) => setOpenAt(open ? pathname : null),
   };

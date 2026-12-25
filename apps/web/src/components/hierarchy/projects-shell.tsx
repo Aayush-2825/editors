@@ -8,6 +8,7 @@ import { api } from "@/lib/api-client";
 import { crumbHref, HIERARCHY_KEY } from "@/lib/hierarchy";
 import { offers } from "@/lib/perm";
 import { useStudioOnly } from "@/lib/use-studio-only";
+import { useViewPreference } from "@/lib/use-view-preference";
 import { HierarchyContext, type Place } from "./hierarchy-context";
 import { ProjectsTree, treeId } from "./projects-tree";
 import { useNodeActions } from "./use-node-actions";
@@ -61,6 +62,7 @@ export function ProjectsShell({ children }: { children: React.ReactNode }) {
     offers(perm, "manage_projects") || clients.isError
       ? true
       : clients.data && (clients.data.clients.length > 0 || clients.data.unassigned !== null);
+  const { prefs, isReady, save } = useViewPreference("tree", { enabled: isKnown && isStudio });
   const { dialog, ...actions } = useNodeActions();
 
   if (!isStudio) return null;
@@ -72,10 +74,11 @@ export function ProjectsShell({ children }: { children: React.ReactNode }) {
         workspaceStatus={workspace?.workspace.status}
         breadcrumbs={crumbsOf(place)}
         sidebar={
-          hasTree && clients.data
+          hasTree && clients.data && isReady
             ? {
                 title: "Projects",
                 name: "the project tree",
+                collapse: { collapsed: prefs.collapsed ?? false, onChange: (collapsed) => save({ collapsed }) },
                 content: (
                   <ProjectsTree
                     clients={clients.data}

@@ -261,6 +261,7 @@ describe("a client", () => {
       expect(call).not.toHaveBeenCalled();
     }
     expect(document.body.textContent).toBe("");
+    expect(mocks.request).not.toHaveBeenCalled();
   });
 });
 
