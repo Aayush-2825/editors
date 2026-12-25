@@ -16,7 +16,7 @@ export interface Lane {
   totalCount: number;
   hasMore: boolean;
   nextCursor: string | null;
-  /** How many pages of it are here; one, when it is left out. */
+  /** How many pages of it are here or on their way; one, when it is left out. */
   pages?: number;
 }
 export interface Board {
@@ -47,21 +47,27 @@ export const readLane = (statusId: string, filter: TaskFilter, cursor: string) =
 export const longer = (lane: Lane, next: Lane): Lane => ({
   ...next,
   tasks: [...new Map([...lane.tasks, ...next.tasks].map((task) => [task.id, task])).values()],
-  pages: (lane.pages ?? 1) + 1,
+  pages: lane.pages,
 });
 
-/** The board, each lane as long as it was in `before`. */
-export async function readBoard(filter: TaskFilter, before: Board | undefined): Promise<Board> {
-  const board = (await api.getKanbanBoard(filter)) as Board;
-  const columns = await Promise.all(
-    Object.entries(board.columns).map(async ([statusId, first]) => {
-      let lane = first;
-      const pages = before?.columns[statusId]?.pages ?? 1;
-      while ((lane.pages ?? 1) < pages && lane.nextCursor) lane = longer(lane, await readLane(statusId, filter, lane.nextCursor));
-      return [statusId, lane] as const;
-    }),
-  );
-  return { ...board, columns: Object.fromEntries(columns) };
+/** The board, each lane as long as `shown` has it by the end: more of one may be asked for while this reads. */
+export async function readBoard(filter: TaskFilter, shown: () => Board | undefined): Promise<Board> {
+  const board = { ...((await api.getKanbanBoard(filter)) as Board) };
+  for (;;) {
+    const short = Object.entries(board.columns).flatMap(([statusId, lane]) => {
+      const pages = (lane.pages ?? 1) + 1;
+      const isShort = pages <= (shown()?.columns[statusId]?.pages ?? 1);
+      return isShort && lane.nextCursor ? [{ statusId, lane, pages, cursor: lane.nextCursor }] : [];
+    });
+    if (short.length === 0) return board;
+    const read = await Promise.all(
+      short.map(async ({ statusId, lane, pages, cursor }) => {
+        const next = await readLane(statusId, filter, cursor);
+        return [statusId, { ...longer(lane, next), pages }] as const;
+      }),
+    );
+    board.columns = { ...board.columns, ...Object.fromEntries(read) };
+  }
 }
 
 const post = (taskId: string, command: string, body: object) =>

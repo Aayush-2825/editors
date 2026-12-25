@@ -9,7 +9,7 @@ import { api, ApiClientError, type WorkspaceTaskRow } from "@/lib/api-client";
 import { HIERARCHY_KEY } from "@/lib/hierarchy";
 import { errorCopy } from "@/lib/reason-copy";
 import { PICKER_CAP, useCursorList } from "@/lib/use-cursor-list";
-import { longer, readBoard, readLane, reorderTask, transitionTask, type Board, type TaskFilter } from "./board-api";
+import { longer, readBoard, readLane, reorderTask, transitionTask, type Board, type Lane, type TaskFilter } from "./board-api";
 import { findCard, neighboursAt, type Place } from "./board-places";
 import { refusalOf } from "./board-rules";
 
@@ -40,7 +40,7 @@ export function useTasks(view: "board" | "list", filter: TaskFilter, openId: str
   const boardKey = ["tasks", "board", filter];
   const board = useQuery({
     queryKey: boardKey,
-    queryFn: () => readBoard(filter, client.getQueryData<Board>(boardKey)),
+    queryFn: () => readBoard(filter, () => client.getQueryData<Board>(boardKey)),
     enabled: view === "board",
     placeholderData: (previous) => previous,
   });
@@ -71,6 +71,15 @@ export function useTasks(view: "board" | "list", filter: TaskFilter, openId: str
     await client.invalidateQueries({ queryKey: ["tasks"] });
   };
 
+  /** Changes a lane that still ends at `cursor`; false when it was read again since. */
+  const changeLane = (statusId: string, cursor: string, change: (lane: Lane) => Lane) => {
+    const now = client.getQueryData<Board>(boardKey);
+    const lane = now?.columns[statusId];
+    if (!now || lane?.nextCursor !== cursor) return false;
+    client.setQueryData<Board>(boardKey, { ...now, columns: { ...now.columns, [statusId]: change(lane) } });
+    return true;
+  };
+
   return {
     board,
     list,
@@ -86,16 +95,14 @@ export function useTasks(view: "board" | "list", filter: TaskFilter, openId: str
       const cursor = client.getQueryData<Board>(boardKey)?.columns[statusId]?.nextCursor;
       if (!cursor || readingId !== null) return;
       setReadingId(statusId);
+      // Known from now on, so that the board brings the page too if it is read again in the meantime.
+      changeLane(statusId, cursor, (lane) => ({ ...lane, pages: (lane.pages ?? 1) + 1 }));
       try {
         const next = await readLane(statusId, filter, cursor);
-        client.setQueryData<Board>(boardKey, (now) => {
-          const lane = now?.columns[statusId];
-          // Read again in the meantime, so that this page no longer follows it.
-          if (!now || lane?.nextCursor !== cursor) return now;
-          return { ...now, columns: { ...now.columns, [statusId]: longer(lane, next) } };
-        });
+        changeLane(statusId, cursor, (lane) => longer(lane, next));
       } catch (error) {
-        push({ message: errorCopy(error, "The rest of this column could not be loaded. Try again."), tone: "urgent" });
+        const isMissing = changeLane(statusId, cursor, (lane) => ({ ...lane, pages: (lane.pages ?? 1) - 1 }));
+        if (isMissing) push({ message: errorCopy(error, "The rest of this column could not be loaded. Try again."), tone: "urgent" });
       }
       setReadingId(null);
     },

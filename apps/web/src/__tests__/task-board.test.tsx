@@ -374,6 +374,59 @@ describe("a lane longer than a page", () => {
     expect(await titles("To do")).toHaveLength(5);
   });
 
+  describe("asked for its next page while the board is read again after a move", () => {
+    const FIVE = ["Task a", "Task b", "Task c", "Task d", "Task e"];
+    /** Moves a card, and asks for the page while the new order is on its way. */
+    const during = async (page: () => Promise<unknown>) => {
+      let show!: () => void;
+      const again = long(START.todo);
+      again.columns.todo!.nextCursor = "after-c-now" as never;
+      mocks.api.getKanbanBoard.mockResolvedValueOnce(long(START.todo)).mockReturnValue(new Promise((resolve) => (show = () => resolve(again))));
+      mocks.request.mockImplementation(async (path: string) => {
+        if (!path.startsWith(LANE)) return { task: {} };
+        return path.includes("after-c-now") ? rest : page();
+      });
+      view();
+      await pickUp("c");
+      await press("ArrowUp", "Space");
+      await waitFor(() => expect(mocks.api.getKanbanBoard).toHaveBeenCalledTimes(2));
+      fireEvent.click(await screen.findByRole("button", { name: "Load more in To do" }));
+      return { show };
+    };
+    const over = () => waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ message: "Moved within To do.", tone: "success" }));
+
+    it("keeps the page that came first", async () => {
+      const { show } = await during(async () => rest);
+      await waitFor(async () => expect(await titles("To do")).toEqual(FIVE));
+      show();
+      await over();
+      await settled();
+      expect(await titles("To do")).toEqual(FIVE);
+    });
+
+    it("has the page that comes last, too", async () => {
+      let send!: () => void;
+      const { show } = await during(() => new Promise((resolve) => (send = () => resolve(rest))));
+      show();
+      await over();
+      send();
+      await settled();
+      expect(await titles("To do")).toEqual(FIVE);
+      expect(mocks.toast).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not complain of a page that the new order has brought", async () => {
+      let fail!: () => void;
+      const { show } = await during(() => new Promise((_, reject) => (fail = () => reject(new ApiClientError(400, "INVALID_CURSOR", "raw")))));
+      show();
+      await over();
+      fail();
+      await settled();
+      expect(await titles("To do")).toEqual(FIVE);
+      expect(mocks.toast).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("says when it cannot be read, and keeps what is there", async () => {
     mocks.api.getKanbanBoard.mockResolvedValue(long(START.todo));
     mocks.request.mockRejectedValue(new ApiClientError(400, "INVALID_CURSOR", "raw"));
