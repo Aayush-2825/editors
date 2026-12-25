@@ -237,6 +237,32 @@ describe("by mouse", () => {
   });
 });
 
+describe("by finger", () => {
+  /** A touch, which goes to where it began for as long as it lasts. */
+  const swipe = async (from: Element, x: number, y: number) => {
+    const at = (clientX: number, clientY: number) => ({ touches: [{ clientX, clientY }], changedTouches: [{ clientX, clientY }] });
+    fireEvent.touchStart(from, at(10, 10));
+    fireEvent.touchMove(from, at(30, 30));
+    await settled();
+    fireEvent.touchMove(from, at(x, y));
+    await settled();
+    fireEvent.touchEnd(from, { ...at(x, y), touches: [] });
+    await settled();
+  };
+
+  it("takes the card by its handle to where it is let go", async () => {
+    view();
+    await swipe(await handle("a"), WIDTH + 50, 100 + HEIGHT + 10);
+    expect(sent()).toEqual([TRANSITION("a"), { toStatusId: "doing", expectedRowVersion: 5, afterId: "x", beforeId: "y" }]);
+  });
+
+  it("leaves the rest of the card to scroll by", async () => {
+    view();
+    await swipe(await screen.findByRole("button", { name: /^Task a/ }), WIDTH + 50, 100 + HEIGHT + 10);
+    expect(mocks.request).not.toHaveBeenCalled();
+  });
+});
+
 describe("until the server has agreed", () => {
   it("shows the card where it was, and that it is moving", async () => {
     let agree!: (value: unknown) => void;
@@ -634,15 +660,20 @@ describe("a lane that cannot take the card", () => {
     it("keeps the reason until the server has agreed, and asks again for the card as it is now", async () => {
       const answer = waiting();
       const dialog = await reopen();
+      const behind = vi.fn();
+      screen.getByRole("button", { name: "Move Task a", hidden: true }).addEventListener("focus", behind);
       say(dialog, "New logo");
+      // A tap on the words of the dialog leaves the focus nowhere.
+      (document.activeElement as HTMLElement).blur();
       await settled();
       expect(screen.getByRole("dialog")).toBe(dialog);
       mocks.api.getKanbanBoard.mockResolvedValue(now("delivered", REOPENER, [task("x", "doing")]));
       answer.refuse(stale());
       expect((await within(dialog).findByRole("alert")).textContent).toBe(CHANGED);
       expect(within(dialog).getByLabelText<HTMLTextAreaElement>("Reason").value).toBe("New logo");
-      // Said once, where the person is.
+      // Said once, where the person is; the board behind does not take them away.
       expect(mocks.toast).not.toHaveBeenCalled();
+      expect(behind).not.toHaveBeenCalled();
 
       fireEvent.click(within(dialog).getByRole("button", { name: "Reopen task" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
