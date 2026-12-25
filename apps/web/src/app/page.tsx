@@ -41,10 +41,5 @@ export default async function HomePage({
     }
   }
 
-  return (
-    <WorkspaceHomeClient
-      mode={hostCtx.mode}
-      tenantSlug={hostCtx.slug}
-    />
-  );
+  return <WorkspaceHomeClient mode={hostCtx.mode} />;
 }
