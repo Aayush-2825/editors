@@ -36,6 +36,13 @@ export function placeOf(board: Board, heldId: string, slotId: string): Place | n
   return null;
 }
 
+/** A place on the board as it is now: above the card that it was above, or else at the end of its lane. */
+export function placeNow(board: Board, heldId: string, { status, others, index }: Place): Place | null {
+  const next = others[index];
+  const above = next ? placeOf(board, heldId, slotAbove(next.id)) : null;
+  return above?.status.id === status.id ? above : placeOf(board, heldId, slotAtEnd(status.id));
+}
+
 /** The slot a card is in before it is moved. */
 export function ownSlot(board: Board, task: WorkspaceTaskRow): string {
   const tasks = board.columns[task.statusId]?.tasks ?? [];

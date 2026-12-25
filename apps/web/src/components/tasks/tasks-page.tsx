@@ -106,6 +106,7 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
         board={board.data}
         selectedTaskId={url.task}
         movingId={tasks.movingId}
+        awayId={reopening?.task.id ?? tasks.movingId}
         readOnly={readOnlyReason(isOwner)}
         showProjectName={project === null}
         onSelectTask={(task) => void setUrl({ task: task.id })}
@@ -229,7 +230,14 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
       {reopening ? (
         <ReopenDialog
           title={reopening.task.title}
-          onReopen={(reason) => void tasks.move(reopening.task, reopening.place, reason)}
+          to={reopening.place.status.label}
+          isMoving={tasks.movingId === reopening.task.id}
+          onReopen={async (reason) => {
+            const refusal = await tasks.reopen(reopening.task, reopening.place, reason);
+            // Another try is for the card as it is now, which is what the board shows behind the dialog.
+            if (refusal !== null) setReopening((open) => open && (tasks.asItIs(open) ?? open));
+            return refusal;
+          }}
           onClose={() => setReopening(null)}
         />
       ) : null}

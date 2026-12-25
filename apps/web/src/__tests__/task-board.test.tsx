@@ -599,6 +599,92 @@ describe("a lane that cannot take the card", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     });
 
+    const MOVING = "Moving Task a to In progress.";
+    const CHANGED = "This task changed. The board has been refreshed.";
+    /** The board with the card as somebody else has left it. */
+    const now = (statusId: string, perm: object = REOPENER, doing: object[] = []) => {
+      const all = flow(statusId, perm);
+      Object.assign(all.columns[statusId]!.tasks[0]!, { rowVersion: 6 });
+      all.columns.doing!.tasks.unshift(...(doing as never[]));
+      return all;
+    };
+    const say = (dialog: HTMLElement, reason: string) => {
+      fireEvent.change(within(dialog).getByLabelText("Reason"), { target: { value: reason } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Reopen task" }));
+    };
+    /** The server's answer, when it is time for it. */
+    const waiting = () => {
+      const answer = {} as { agree: (value: unknown) => void; refuse: (error: Error) => void };
+      mocks.request.mockReturnValueOnce(new Promise((agree, refuse) => Object.assign(answer, { agree, refuse })));
+      return answer;
+    };
+    const stale = () => new ApiClientError(409, "STALE_RESOURCE", "raw");
+
+    it("says that it is moving once it is asked for, not when the question is", async () => {
+      const answer = waiting();
+      const dialog = await reopen();
+      expect(screen.queryByText(MOVING)).toBeNull();
+      say(dialog, "New logo");
+      expect((await within(dialog).findByText(MOVING)).getAttribute("role")).toBe("status");
+      answer.agree({ task: {} });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(screen.queryByText(MOVING)).toBeNull();
+    });
+
+    it("keeps the reason until the server has agreed, and asks again for the card as it is now", async () => {
+      const answer = waiting();
+      const dialog = await reopen();
+      say(dialog, "New logo");
+      await settled();
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      mocks.api.getKanbanBoard.mockResolvedValue(now("delivered", REOPENER, [task("x", "doing")]));
+      answer.refuse(stale());
+      expect((await within(dialog).findByRole("alert")).textContent).toBe(CHANGED);
+      expect(within(dialog).getByLabelText<HTMLTextAreaElement>("Reason").value).toBe("New logo");
+      // Said once, where the person is.
+      expect(mocks.toast).not.toHaveBeenCalled();
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Reopen task" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      const again = JSON.parse(mocks.request.mock.calls[1]![1].body);
+      expect(again).toEqual({ toStatusId: "doing", expectedRowVersion: 6, reason: "New logo", afterId: "x", beforeId: null });
+      expect(mocks.toast.mock.calls).toEqual([[{ message: "Moved to In progress.", tone: "success" }]]);
+    });
+
+    it("says so when somebody else has reopened it, and does not ask for it again", async () => {
+      const answer = waiting();
+      const dialog = await reopen();
+      say(dialog, "New logo");
+      mocks.api.getKanbanBoard.mockResolvedValue(now("doing"));
+      answer.refuse(stale());
+      await within(dialog).findByText(CHANGED);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Reopen task" }));
+      expect(await within(dialog).findByText("This task is no longer delivered.")).toBeTruthy();
+      expect(mocks.request).toHaveBeenCalledTimes(1);
+    });
+
+    it("still says what went wrong to who has closed the dialog", async () => {
+      const answer = waiting();
+      const dialog = await reopen();
+      say(dialog, "New logo");
+      await settled();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      answer.refuse(stale());
+      await waitFor(() => expect(mocks.toast.mock.calls).toEqual([[{ message: CHANGED, tone: "urgent" }]]));
+      await settled();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("takes the focus to the card in its new lane", async () => {
+      const dialog = await reopen();
+      mocks.api.getKanbanBoard.mockResolvedValue(now("doing"));
+      say(dialog, "New logo");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(await titles("In progress")).toEqual(["Task a"]);
+      await waitFor(async () => expect(document.activeElement).toBe(await handle("a")));
+    });
+
     it("leaves it delivered when nobody says why", async () => {
       const dialog = await reopen();
       fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));

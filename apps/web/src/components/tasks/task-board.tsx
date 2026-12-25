@@ -25,7 +25,7 @@ import { locked, offers } from "@/lib/perm";
 import { REVIEW_STATUS } from "@/lib/review-status";
 import type { Board, BoardTask, Lane } from "./board-api";
 import { findCard, ownSlot, placeOf, slotAbove, slotAtEnd, slotUnder, step, type Place, type Slot } from "./board-places";
-import { refusalOf } from "./board-rules";
+import { isReopening, refusalOf } from "./board-rules";
 import { PRIORITIES } from "./new-task-dialog";
 
 /** A press that moves less than this is a click. */
@@ -47,6 +47,8 @@ export interface TaskBoardProps {
   selectedTaskId: string | null;
   /** The card whose move the server has not answered yet. */
   movingId: string | null;
+  /** The card that is being moved or asked about: the focus comes back to it when that is over. */
+  awayId: string | null;
   /** Why no card can be moved in a workspace that is read-only. */
   readOnly: string;
   showProjectName: boolean;
@@ -63,11 +65,11 @@ export interface TaskBoardProps {
  * The lanes of the workflow. A line shows where a held card would land; the card itself
  * stays where it is until the server has agreed and the board is read again.
  */
-export function TaskBoard({ board, movingId, onMove, ...shown }: TaskBoardProps) {
+export function TaskBoard({ board, movingId, awayId, onMove, ...shown }: TaskBoardProps) {
   const [heldId, setHeldId] = React.useState<string | null>(null);
   /** Where the arrows have led; the mouse has its own way of finding a place. */
   const reached = React.useRef<string | null>(null);
-  const lanes = useFocusOnMoved(movingId);
+  const lanes = useFocusOnMoved(awayId);
   const held = heldId === null ? undefined : findCard(board, heldId);
 
   const lead: KeyboardCoordinateGetter = (event, { context: { droppableContainers, droppableRects } }) => {
@@ -121,7 +123,9 @@ export function TaskBoard({ board, movingId, onMove, ...shown }: TaskBoardProps)
       const task = findCard(board, String(active.id));
       if (!task) return undefined;
       const place = newPlace(task, over ? String(over.id) : undefined);
-      return place && !refusalOf(task, place.status) ? `Moving ${task.title} to ${place.status.label}.` : `${task.title} was put back.`;
+      if (!place || refusalOf(task, place.status)) return `${task.title} was put back.`;
+      // Not moving yet: a dialog opens to ask why, and says so once it has the answer.
+      return isReopening(task, place.status) ? undefined : `Moving ${task.title} to ${place.status.label}.`;
     },
     onDragCancel: ({ active }) => {
       const task = findCard(board, String(active.id));
@@ -169,23 +173,23 @@ export function TaskBoard({ board, movingId, onMove, ...shown }: TaskBoardProps)
 }
 
 /** A card that went to another lane is a new element there: the focus that was on its handle goes with it. */
-function useFocusOnMoved(movingId: string | null) {
+function useFocusOnMoved(awayId: string | null) {
   const board = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
-    if (movingId === null) return;
+    if (awayId === null) return;
     const lanes = board.current;
     // Once the move is over, and the board shows it.
     return () => {
       // Whoever went on to something else in the meantime keeps it.
       if (document.activeElement !== document.body) return;
       const handles = lanes?.querySelectorAll<HTMLElement>("[data-move]") ?? [];
-      [...handles].find((handle) => handle.dataset.move === movingId)?.focus();
+      [...handles].find((handle) => handle.dataset.move === awayId)?.focus();
     };
-  }, [movingId]);
+  }, [awayId]);
   return board;
 }
 
-interface LaneProps extends Omit<TaskBoardProps, "board" | "onMove"> {
+interface LaneProps extends Omit<TaskBoardProps, "board" | "awayId" | "onMove"> {
   lane: Lane;
   /** Which lane it is, from the left. */
   at: number;

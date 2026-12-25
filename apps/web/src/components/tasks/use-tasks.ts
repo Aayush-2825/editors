@@ -10,8 +10,8 @@ import { HIERARCHY_KEY } from "@/lib/hierarchy";
 import { errorCopy } from "@/lib/reason-copy";
 import { PICKER_CAP, useCursorList } from "@/lib/use-cursor-list";
 import { longer, readBoard, readLane, reorderTask, transitionTask, type Board, type Lane, type TaskFilter } from "./board-api";
-import { findCard, neighboursAt, type Place } from "./board-places";
-import { refusalOf } from "./board-rules";
+import { findCard, neighboursAt, placeNow, type Place } from "./board-places";
+import { isReopening, refusalOf } from "./board-rules";
 
 export type TaskPatch = Parameters<typeof api.updateTask>[1];
 
@@ -84,6 +84,38 @@ export function useTasks(view: "board" | "list", filter: TaskFilter, openId: str
   const wantMore = (statusId: string, cursor: string) =>
     changeLane(statusId, cursor, (lane) => ({ ...lane, pages: (lane.pages ?? 1) + 1 }));
 
+  /** Nothing is shown before the server has agreed: a move is read back, and so is a refusal. */
+  const send = async (task: WorkspaceTaskRow, place: Place, reason?: string): Promise<{ isMoved: boolean; toast: ToastInput }> => {
+    const { status, others } = place;
+    setMovingId(task.id);
+    const isReorder = status.id === task.statusId;
+    let isMoved = false;
+    let toast: ToastInput;
+    try {
+      if (isReorder) await reorderTask(task.id, neighboursAt(place));
+      else {
+        await transitionTask(task.id, {
+          toStatusId: status.id,
+          expectedRowVersion: task.rowVersion,
+          ...(reason ? { reason } : {}),
+          // None to name: a filter may hide the cards that are there, and the end is the only place known.
+          ...(others.length > 0 ? neighboursAt(place) : {}),
+        });
+        // Under the last card that is shown is where the next page begins, and that is where it went.
+        const cursor = client.getQueryData<Board>(boardKey)?.columns[status.id]?.nextCursor;
+        if (cursor && place.index === others.length) wantMore(status.id, cursor);
+      }
+      isMoved = true;
+      toast = { message: `Moved ${isReorder ? "within" : "to"} ${status.label}.`, tone: "success" };
+    } catch (error) {
+      toast = { message: taskMoveErrorMessage(error, status.systemCategory), tone: "urgent" };
+    }
+    await refresh();
+    if (client.getQueryState(boardKey)?.status === "error") toast = { message: BOARD_UNREAD, tone: "urgent" };
+    setMovingId(null);
+    return { isMoved, toast };
+  };
+
   return {
     board,
     list,
@@ -113,37 +145,29 @@ export function useTasks(view: "board" | "list", filter: TaskFilter, openId: str
     /** The card whose move the server has not answered yet. */
     movingId,
 
-    /** Nothing is shown before the server has agreed: a move is read back, and so is a refusal. */
-    async move(task: WorkspaceTaskRow, place: Place, reason?: string) {
+    async move(task: WorkspaceTaskRow, place: Place) {
       if (movingId !== null) return;
-      const { status, others } = place;
-      const refusal = refusalOf(task, status);
-      if (refusal) return push({ message: refusal.drop, tone: "urgent" });
-      setMovingId(task.id);
-      const isReorder = status.id === task.statusId;
-      let answer: ToastInput;
-      try {
-        if (isReorder) await reorderTask(task.id, neighboursAt(place));
-        else {
-          await transitionTask(task.id, {
-            toStatusId: status.id,
-            expectedRowVersion: task.rowVersion,
-            ...(reason ? { reason } : {}),
-            // None to name: a filter may hide the cards that are there, and the end is the only place known.
-            ...(others.length > 0 ? neighboursAt(place) : {}),
-          });
-          // Under the last card that is shown is where the next page begins, and that is where it went.
-          const cursor = client.getQueryData<Board>(boardKey)?.columns[status.id]?.nextCursor;
-          if (cursor && place.index === others.length) wantMore(status.id, cursor);
-        }
-        answer = { message: `Moved ${isReorder ? "within" : "to"} ${status.label}.`, tone: "success" };
-      } catch (error) {
-        answer = { message: taskMoveErrorMessage(error, status.systemCategory), tone: "urgent" };
-      }
-      await refresh();
-      const isRead = client.getQueryState(boardKey)?.status !== "error";
-      push(isRead ? answer : { message: BOARD_UNREAD, tone: "urgent" });
-      setMovingId(null);
+      const refusal = refusalOf(task, place.status);
+      push(refusal ? { message: refusal.drop, tone: "urgent" } : (await send(task, place)).toast);
+    },
+
+    /** Resolves to why it was refused, for the dialog to say while it keeps the reason; null once it is moved. */
+    async reopen(task: WorkspaceTaskRow, place: Place, reason: string): Promise<string | null> {
+      if (!isReopening(task, place.status)) return "This task is no longer delivered.";
+      const refusal = refusalOf(task, place.status);
+      if (refusal) return refusal.drop;
+      const { isMoved, toast } = await send(task, place, reason);
+      if (!isMoved) return toast.message;
+      push(toast);
+      return null;
+    },
+
+    /** A card and the place it was headed for, on the board as it was last read; null when either is gone. */
+    asItIs({ task: { id }, place }: { task: WorkspaceTaskRow; place: Place }) {
+      const now = client.getQueryData<Board>(boardKey);
+      const task = findCard(now, id);
+      const there = now && task ? placeNow(now, id, place) : null;
+      return task && there ? { task, place: there } : null;
     },
 
     async update(task: WorkspaceTaskRow, patch: TaskPatch) {
