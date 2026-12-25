@@ -116,6 +116,11 @@ const titles = async (label: string) =>
     .map((item) => within(item).getAllByRole("button")[0]!.textContent!.match(/^Task [a-z]/)![0]);
 const handle = (id: string) => screen.findByRole("button", { name: `Move Task ${id}` });
 const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+/**
+ * dnd-kit stops every click on the page for 50 ms after a drag, the next test's included.
+ * Its timer was set first, so it has run when this one does, on any machine.
+ */
+const released = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
 
 async function press(...codes: string[]) {
   for (const code of codes) {
@@ -137,7 +142,7 @@ async function dragTo(id: string, x: number, y: number) {
   fireEvent.mouseMove(document, { clientX: x, clientY: y });
   await settled();
   fireEvent.mouseUp(document, { clientX: x, clientY: y });
-  await settled();
+  await released();
 }
 /** The one request that was made: its address and its body. */
 const sent = () => {
@@ -247,7 +252,7 @@ describe("by finger", () => {
     fireEvent.touchMove(from, at(x, y));
     await settled();
     fireEvent.touchEnd(from, { ...at(x, y), touches: [] });
-    await settled();
+    await released();
   };
 
   it("takes the card by its handle to where it is let go", async () => {
