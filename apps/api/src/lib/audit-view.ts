@@ -221,7 +221,7 @@ async function targetsOf(repo: ScopedRepository, policy: PolicyContext, rows: re
       projectId: own?.projectId ?? text(metadata.projectId),
       deliverableId: own?.deliverableId ?? text(metadata.deliverableId) ?? text(metadata.assetId),
       versionId: own?.versionId ?? text(metadata.versionId),
-      taskId: own?.taskId ?? null,
+      taskId: own?.taskId ?? text(metadata.taskId),
     };
   });
   const versionsFound = await find(repo, "version", places.map((place) => place.versionId));

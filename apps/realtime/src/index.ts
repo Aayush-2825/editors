@@ -8,6 +8,9 @@ import {
   createDb,
   eq,
   inArray,
+  isNull,
+  isWorkspaceSlugActive,
+  users,
   workspaceMembers,
   workspaces,
 } from "@repo/db";
@@ -31,7 +34,8 @@ import { canWriteWorkspaceRealtime } from "./realtime-policy.js";
 import { validateRealtimeEnv } from "./env.js";
 import { createScriptSync } from "./script-sync.js";
 import { sweepWorkspaces } from "./status-sweep.js";
-import type { YjsLimits } from "./yjs-guard.js";
+import { isAllowedSocketOrigin } from "./socket-origin.js";
+import type { YjsLimits, YjsOriginConfig } from "./yjs-guard.js";
 
 const port = Number(process.env.REALTIME_PORT ?? process.env.PORT ?? 4001);
 const host = process.env.HOST ?? "0.0.0.0";
@@ -96,16 +100,23 @@ export function createRealtimeServer(options?: {
     sendEmail: async () => undefined,
   });
 
+  const origins: YjsOriginConfig = {
+    rootDomain: effectiveEnv.ROOT_DOMAIN!,
+    appUrl: effectiveEnv.APP_URL!,
+    apiUrl: effectiveEnv.API_URL!,
+    ...(effectiveEnv.REALTIME_DOMAIN ? { realtimeDomain: effectiveEnv.REALTIME_DOMAIN.toLowerCase() } : {}),
+  };
+  const mayConnect = (origin: string | undefined) =>
+    isAllowedSocketOrigin(origin, origins, (slug) => isWorkspaceSlugActive(dbHandle.db, slug)).catch((error: unknown) => {
+      console.error("[realtime] Could not check an origin:", error instanceof Error ? error.message : String(error));
+      return false;
+    });
+
   const scriptSync = createScriptSync({
     db: dbHandle.db,
     repository,
     auth,
-    origins: {
-      rootDomain: effectiveEnv.ROOT_DOMAIN!,
-      appUrl: effectiveEnv.APP_URL!,
-      apiUrl: effectiveEnv.API_URL!,
-      ...(effectiveEnv.REALTIME_DOMAIN ? { realtimeDomain: effectiveEnv.REALTIME_DOMAIN.toLowerCase() } : {}),
-    },
+    origins,
     ...(options?.yjsLimits ? { limits: options.yjsLimits } : {}),
   });
 
@@ -122,10 +133,12 @@ export function createRealtimeServer(options?: {
 
   const io = new Server(httpServer, {
     path: "/socket.io",
+    // Who may read an answer. A WebSocket is not held to it, so the handshake itself is refused too.
     cors: {
-      origin: true,
+      origin: (origin, answer) => void mayConnect(origin).then((allowed) => answer(null, allowed && origin !== undefined)),
       credentials: true,
     },
+    allowRequest: (req, answer) => void mayConnect(req.headers.origin).then((allowed) => answer(null, allowed)),
   });
 
   io.adapter(createAdapter(pubClient, subClient));
@@ -222,6 +235,22 @@ export function createRealtimeServer(options?: {
     );
   });
 
+  /**
+   * The person's place in the workspace as the database has it now, or null once they left it or
+   * deleted their account. A session cookie is good for five minutes after either, and a deleted
+   * account keeps its memberships.
+   */
+  const memberOf = async (workspaceId: string, userId: string) => {
+    const [member] = await repository
+      .systemScope(workspaceId, "realtime handshake")
+      .select({ role: workspaceMembers.role })
+      .from(workspaceMembers)
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
+      .where(and(eq(workspaceMembers.userId, userId), isNull(users.deletedAt)))
+      .limit(1);
+    return member ?? null;
+  };
+
   io.use(async (socket, next) => {
     try {
       const cookieHeader = socket.handshake.headers.cookie ?? "";
@@ -249,18 +278,7 @@ export function createRealtimeServer(options?: {
         return next(new Error("WORKSPACE_UNAVAILABLE"));
       }
 
-      const repo = repository.systemScope(ws.workspaceId, "realtime handshake");
-      const [member] = await repo
-        .select({ role: workspaceMembers.role })
-        .from(workspaceMembers)
-        .where(
-          and(
-            eq(workspaceMembers.workspaceId, ws.workspaceId),
-            eq(workspaceMembers.userId, sessionResult.user.id),
-          ),
-        )
-        .limit(1);
-
+      const member = await memberOf(ws.workspaceId, sessionResult.user.id);
       if (!member || !canConnectToWorkspaceRealtime(member.role)) {
         return next(new Error("FORBIDDEN"));
       }
@@ -291,6 +309,16 @@ export function createRealtimeServer(options?: {
     const wsRoom = `ws:${data.workspaceId}`;
     void socket.join(wsRoom);
     void socket.join(`${wsRoom}:user:${data.userId}`);
+    // A change between the handshake's check and this moment found no socket here to put out.
+    memberOf(data.workspaceId, data.userId).then(
+      (member) => {
+        if (member?.role !== data.role) socket.disconnect(true);
+      },
+      (error: unknown) => {
+        console.error("[realtime] Could not check a connection again:", error instanceof Error ? error.message : String(error));
+        socket.disconnect(true);
+      },
+    );
 
     let wsOnline = onlineByWorkspace.get(data.workspaceId);
     if (!wsOnline) {

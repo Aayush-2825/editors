@@ -79,6 +79,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
     fetchPage: (cursor: string | undefined, signal: AbortSignal) =>
       api.listEdited(projectId, { ...filter, cursor, limit: MAX_PAGE_SIZE / 2 }, signal),
     itemsOf: videosOf,
+    isReadOnReturn: true,
   });
   const statuses = useVideoStatus(projectId, list.items.some(({ taskId }) => taskId !== null));
   const close = () => setOpen(null);

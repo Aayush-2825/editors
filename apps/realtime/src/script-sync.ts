@@ -14,9 +14,11 @@ import type { AppAuth } from "@repo/auth";
 import {
   and,
   eq,
+  isNull,
   projectMemberAssignments,
   projects,
   scripts,
+  users,
   workspaceMembers,
   workspaces,
   type createRepository,
@@ -112,7 +114,9 @@ export function createScriptSync(options: ScriptSyncOptions) {
     const [member] = await repo
       .select({ id: workspaceMembers.id, role: workspaceMembers.role })
       .from(workspaceMembers)
-      .where(and(eq(workspaceMembers.workspaceId, script.workspaceId), eq(workspaceMembers.userId, userId)))
+      // A deleted account keeps its memberships, and its session cookie is good for five minutes more.
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
+      .where(and(eq(workspaceMembers.workspaceId, script.workspaceId), eq(workspaceMembers.userId, userId), isNull(users.deletedAt)))
       .limit(1);
     if (!member) return { ok: false, reason: "FORBIDDEN" };
 

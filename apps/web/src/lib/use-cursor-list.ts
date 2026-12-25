@@ -3,6 +3,7 @@ import * as React from "react";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { COMMENT_PAGE_SIZE, MAX_PAGE_SIZE } from "@repo/shared";
 import { api } from "@/lib/api-client";
+import { onReturn } from "@/lib/refetch-on-return";
 
 interface Page {
   nextCursor: string | null;
@@ -89,6 +90,7 @@ export function useCursorList<P extends Page, T extends { id: string }>({
   itemsOf,
   enabled = true,
   refetchInterval,
+  isReadOnReturn = false,
 }: {
   queryKey: readonly unknown[];
   /** Pass `signal` to the request, so a list left behind stops asking. */
@@ -98,6 +100,8 @@ export function useCursorList<P extends Page, T extends { id: string }>({
   enabled?: boolean;
   /** How long until the pages shown are read again, for rows that change by themselves. */
   refetchInterval?: (items: T[]) => number | false;
+  /** Read again on coming back to the tab (`onReturn`): a list of the staff that others change. */
+  isReadOnReturn?: boolean;
 }) {
   const query = useInfiniteQuery({
     queryKey,
@@ -110,6 +114,7 @@ export function useCursorList<P extends Page, T extends { id: string }>({
     staleTime: 0,
     enabled,
     refetchInterval: ({ state }) => refetchInterval?.(state.data?.pages.flatMap(itemsOf) ?? []) ?? false,
+    ...(isReadOnReturn ? onReturn : {}),
   });
   const pages = query.data?.pages;
   const items = React.useMemo(() => unique(pages?.flatMap(itemsOf) ?? []), [pages, itemsOf]);

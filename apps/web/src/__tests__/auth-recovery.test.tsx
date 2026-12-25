@@ -316,7 +316,11 @@ describe("A9 auth recovery & verification UI", () => {
 
   describe("/auth/workspaces", () => {
     it("renders multi-workspace picker and routes client_reviewer to /portal via handoff", async () => {
-      const onNavigateExternal = vi.fn();
+      // As the browser would send it: where to, how, and with what.
+      const sent: object[] = [];
+      vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(function (this: HTMLFormElement) {
+        sent.push({ method: this.method, action: this.action, isConnected: this.isConnected, ...Object.fromEntries(new FormData(this)) });
+      });
       mocks.hasActiveSession.mockResolvedValue(true);
       mocks.getMe.mockResolvedValue({
         user: {
@@ -358,7 +362,7 @@ describe("A9 auth recovery & verification UI", () => {
         targetSlug: "nimbus",
       });
 
-      render(<WorkspacePicker onNavigateExternal={onNavigateExternal} />);
+      render(<WorkspacePicker />);
 
       expect(await screen.findByText("Starship Studio")).toBeTruthy();
       expect(screen.getByText("Nimbus Brand")).toBeTruthy();
@@ -374,10 +378,12 @@ describe("A9 auth recovery & verification UI", () => {
           "nimbus",
           "/portal",
         );
-        expect(onNavigateExternal).toHaveBeenCalledWith(
-          "http://nimbus.localhost:3000/api/v1/auth/handoff/consume?token=handoff-tok-1",
-        );
+        expect(sent).toEqual([
+          { method: "post", action: "http://nimbus.localhost:3000/api/v1/auth/handoff/consume", isConnected: true, token: "handoff-tok-1" },
+        ]);
       });
+      // The token is in no address, and not left in the page.
+      expect(document.body.innerHTML).not.toContain("handoff-tok-1");
     });
 
     it("shows empty state when user has no workspace memberships", async () => {

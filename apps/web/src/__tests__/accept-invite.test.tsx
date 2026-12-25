@@ -138,6 +138,25 @@ describe("accept-invite email verification", () => {
     });
   });
 
+  it("takes the consent down once they are in the workspace, which has no record of anybody else", async () => {
+    mocks.getMe.mockResolvedValue(me(true));
+    render(<AcceptInvitePage />);
+    fireEvent.click(await screen.findByRole("button", { name: /accept invitation/i }));
+    await waitFor(() => expect(mocks.recordConsent).toHaveBeenCalledTimes(1));
+    expect(mocks.recordConsent.mock.invocationCallOrder[0]!).toBeGreaterThan(mocks.acceptInvitation.mock.invocationCallOrder[0]!);
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/"));
+  });
+
+  it("takes no consent down when the invitation was refused", async () => {
+    const { ApiClientError } = await import("@/lib/api-client");
+    mocks.getMe.mockResolvedValue({ ...me(true), memberships: [] });
+    mocks.acceptInvitation.mockRejectedValue(new ApiClientError(409, "INVITATION_NOT_PENDING", "server text"));
+    render(<AcceptInvitePage />);
+    fireEvent.click(await screen.findByRole("button", { name: /accept invitation/i }));
+    expect(await screen.findByText(/withdrawn or already used/i)).toBeTruthy();
+    expect(mocks.recordConsent).not.toHaveBeenCalled();
+  });
+
   describe("when the API says the invitation was already acted on", () => {
     const member = (workspaceId: string) => ({
       user: { email, emailVerified: true },

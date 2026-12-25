@@ -4,8 +4,8 @@
  * text, payment references, addresses and the platform's people are nobody's here.
  */
 import { randomUUID } from "node:crypto";
-import { auditLogs, comments, createRepository, deliverables, eq, payoutRequests, projects, scripts, users, versions, workspaceMembers } from "@repo/db/testing";
-import { SYSTEM_SOURCE, writeReviewAudit } from "@repo/commands";
+import { auditLogs, comments, createRepository, deliverables, eq, payoutRequests, projects, scripts, tasks, users, versions, workspaceMembers } from "@repo/db/testing";
+import { accrueTaskEarning, SYSTEM_SOURCE, writeReviewAudit } from "@repo/commands";
 import type { StorageClient } from "@repo/storage";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PolicyContext } from "@repo/authz";
@@ -311,6 +311,31 @@ describe("what it was done to, and what changed", () => {
     const seen = async (who: Viewer) => JSON.stringify((await list(who)).filter((row) => row.action === "payout.profile_updated"));
     expect(await seen("owner")).toContain("7500");
     expect(await seen("pm")).not.toMatch(/5000|7500/);
+  });
+
+  it("an earning for a task names the task and its project, and no task of another workspace", async () => {
+    const w = await world();
+    expect((await as("owner", "PATCH", "/payouts/settings", { payoutsEnabled: true })).statusCode).toBe(200);
+    const rate = await as("owner", "PUT", `/payouts/profiles/${ids.editor}`, { rateMode: "per_task", rateCents: 4200, currency: "USD" });
+    expect(rate.statusCode, rate.body).toBe(200);
+    const [project] = await handle.db.select().from(projects).where(eq(projects.id, "project-a"));
+    const task = { id: w.taskId, projectId: "project-a", assigneeId: ids.editor, title: "Hero film" };
+    const earned = await accrueTaskEarning(createRepository(handle.db).systemScope("a", "test"), { task, source: SYSTEM_SOURCE("task_approved") });
+    expect(earned.status).toBe("accrued");
+    const [foreign] = await handle.db.select().from(tasks).where(eq(tasks.workspaceId, "b")).limit(1);
+    expect(foreign).toBeDefined();
+    await insert({ action: "ledger.earning_accrued", targetType: "ledger_entry", targetId: "foreign", metadata: { taskId: foreign!.id } });
+    for (const who of VIEWERS) {
+      const { body, auditLogs: rows } = await page(who);
+      const targets = rows.filter((row) => row.action === "ledger.earning_accrued").map((row) => row.target);
+      expect(targets).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: "Hero film", projectId: "project-a", projectName: project!.name, deliverableId: null }),
+          expect.objectContaining({ id: "foreign", name: null, projectId: null, projectName: null }),
+        ]),
+      );
+      if (who === "pm") expect(body).not.toContain("4200");
+    }
   });
 
   it("a role change, a rename and a thing that is gone", async () => {

@@ -1,5 +1,5 @@
 /** The panel of one task (K2): what may be changed of it, its files and the team's comments. */
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskInspector } from "@/components/tasks/task-inspector";
 import { ApiClientError, type WorkflowStatusRow, type WorkspaceMemberRow, type WorkspaceTaskRow } from "@/lib/api-client";
@@ -216,6 +216,66 @@ describe("its deadline", () => {
     type("2027-08-15");
     leave();
     expect(sent()).toHaveLength(2);
+  });
+
+  describe("while a new day is on its way", () => {
+    /** Each save is answered only when its turn is called. */
+    const slowly = () => {
+      const answers: (() => void)[] = [];
+      calls.onUpdate.mockImplementation(() => new Promise<void>((resolve) => answers.push(resolve)));
+      return answers;
+    };
+
+    it("is sent again when it is set back to what it was", async () => {
+      const answers = slowly();
+      show();
+      type("2027-08-15");
+      leave();
+      type("2026-08-14");
+      leave();
+      expect(sent()).toEqual([{ dueAt: "2027-08-15T23:59:59.000Z" }, { dueAt: "2026-08-14T23:59:59.000Z" }]);
+      // The same again is not.
+      enter();
+      leave();
+      expect(sent()).toHaveLength(2);
+      await act(async () => answers.forEach((answer) => answer()));
+      expect(field().value).toBe("2026-08-14");
+    });
+
+    it("is sent again when it was being cleared, and when there was none", async () => {
+      slowly();
+      show();
+      type("");
+      leave();
+      type("2026-08-14");
+      leave();
+      expect(sent()).toEqual([{ dueAt: null }, { dueAt: "2026-08-14T23:59:59.000Z" }]);
+      cleanup();
+      calls.onUpdate.mockClear();
+      show({ dueAt: null });
+      type("2027-08-15");
+      leave();
+      type("");
+      leave();
+      expect(sent()).toEqual([{ dueAt: "2027-08-15T23:59:59.000Z" }, { dueAt: null }]);
+    });
+
+    it("sends nothing for another task that is opened meanwhile, nor over a change of someone else's", () => {
+      slowly();
+      const panel = (extra: object) => <TaskInspector task={taskOf(extra)} statuses={STATUSES} people={PEOPLE} readOnly={READ_ONLY} {...calls} />;
+      const { rerender } = renderWithTooltips(panel({}));
+      type("2027-08-15");
+      leave();
+      rerender(panel({ dueAt: "2026-09-01T23:59:59.000Z" }));
+      leave();
+      rerender(panel({ id: "t2", dueAt: "2026-10-01T23:59:59.000Z" }));
+      leave();
+      expect(sent()).toHaveLength(1);
+      // That task's own deadline can be set to the very day that is on its way for the first.
+      type("2027-08-15");
+      leave();
+      expect(sent()).toHaveLength(2);
+    });
   });
 });
 

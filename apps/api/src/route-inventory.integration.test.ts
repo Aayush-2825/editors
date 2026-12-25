@@ -60,7 +60,7 @@ const PUBLIC = [
   "GET /api/v1/auth/methods",
   ...each("/api/auth", ...AUTH_METHODS),
   ...each("/api/auth/*", ...AUTH_METHODS),
-  "GET /api/v1/auth/handoff/consume",
+  "POST /api/v1/auth/handoff/consume",
   "POST /api/v1/public/access-requests",
   "GET /api/v1/notifications/unsubscribe/:token",
   "POST /api/v1/notifications/unsubscribe/:token",
@@ -509,6 +509,7 @@ const OUTSIDE = [
   "POST /api/v1/me/consents",
   "POST /api/v1/me/consent",
   "POST /api/v1/auth/handoff",
+  "POST /api/v1/auth/handoff/consume",
   ...PLATFORM_ROUTES.filter(isWrite),
 ];
 

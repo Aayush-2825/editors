@@ -175,20 +175,22 @@ describe("apps/api Phase 6 + Auth Handoff + Discord Chat RBAC integration tests"
     expect(token.length).toBeGreaterThan(10);
 
     const consumeRes = await app.inject({
-      method: "GET",
-      url: `/api/v1/auth/handoff/consume?token=${encodeURIComponent(token)}`,
-      headers: { host: `${workspaceSlug}.localhost:4000` },
+      method: "POST",
+      url: "/api/v1/auth/handoff/consume",
+      headers: { host: `${workspaceSlug}.localhost:4000`, origin: "http://localhost:3000", "content-type": "application/x-www-form-urlencoded" },
+      payload: `token=${encodeURIComponent(token)}`,
     });
-    expect(consumeRes.statusCode, consumeRes.body).toBe(302);
+    expect(consumeRes.statusCode, consumeRes.body).toBe(303);
     const setCookies = consumeRes.headers["set-cookie"];
     expect(setCookies).toBeDefined();
     const rawCookieStr = Array.isArray(setCookies) ? setCookies.join(";") : String(setCookies);
     expect(rawCookieStr).not.toContain("Domain=");
 
     const replayRes = await app.inject({
-      method: "GET",
-      url: `/api/v1/auth/handoff/consume?token=${encodeURIComponent(token)}`,
-      headers: { host: `${workspaceSlug}.localhost:4000` },
+      method: "POST",
+      url: "/api/v1/auth/handoff/consume",
+      headers: { host: `${workspaceSlug}.localhost:4000`, origin: "http://localhost:3000", "content-type": "application/x-www-form-urlencoded" },
+      payload: `token=${encodeURIComponent(token)}`,
     });
     expect(replayRes.statusCode).toBe(401);
   });
@@ -203,12 +205,13 @@ describe("apps/api Phase 6 + Auth Handoff + Discord Chat RBAC integration tests"
     const { token } = handoffRes.json() as { token: string };
     const consume = () =>
       app.inject({
-        method: "GET",
-        url: `/api/v1/auth/handoff/consume?token=${encodeURIComponent(token)}`,
-        headers: { host: `${workspaceSlug}.localhost:4000` },
+        method: "POST",
+        url: "/api/v1/auth/handoff/consume",
+        headers: { host: `${workspaceSlug}.localhost:4000`, origin: "http://localhost:3000", "content-type": "application/x-www-form-urlencoded" },
+        payload: `token=${encodeURIComponent(token)}`,
       });
     const results = await Promise.all([consume(), consume(), consume()]);
-    expect(results.map((r) => r.statusCode).sort()).toEqual([302, 401, 401]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([303, 401, 401]);
   });
 
   it("enforces Discord-like chat RBAC across channels, reactions, edits, deletes, and pins", async () => {

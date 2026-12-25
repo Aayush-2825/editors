@@ -11,11 +11,9 @@ import {
   createTestDatabase,
   eq,
   generateId,
-  invitations,
   projectMemberAssignments,
   projects,
   scripts,
-  users,
   waitForLockWaits,
   workspaceMembers,
   workspaces,
@@ -25,13 +23,13 @@ import { carriesScriptContent, REALTIME_ACCESS_CHANNEL, updateScriptSchema, type
 import WebSocket from "ws";
 import * as Y from "yjs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createPerson as signUpPerson, type Person } from "../test/people.js";
 import { createRealtimeServer } from "./index.js";
 import { fillEmptyScript, scriptPlainText } from "./script-text.js";
 
 const SECRET = "realtime-sync-test-secret-0123456789abcdef";
 const REDIS_URL = process.env.REDIS_URL ?? "redis://127.0.0.1:6379";
 const ORIGIN = "http://sync-a.localhost:3000";
-const PASSWORD = "SyncTest!Password123";
 const LIMITS = { documentBytes: 20_000, messageBytes: 100_000, connectionsPerDocument: 3 };
 
 let database: TestDatabase;
@@ -41,57 +39,8 @@ let redis: ReturnType<typeof createRedisClient>;
 const mailbox: AuthEmailPayload[] = [];
 
 const ids = { wsA: randomUUID(), wsB: randomUUID(), project: randomUUID(), script: randomUUID(), scriptB: randomUUID() };
-type Person = { userId: string; memberId: string; cookie: string };
 const people: Record<"owner" | "writer" | "editor" | "other", Person> = {} as never;
 const disposables: Array<() => void> = [];
-
-const cookiesOf = (response: Response) =>
-  response.headers
-    .getSetCookie()
-    .map((line) => line.split(";")[0]!)
-    .filter((pair) => !pair.endsWith("="))
-    .join("; ");
-
-async function createPerson(auth: ReturnType<typeof createAuth>, name: string, workspaceId: string, role: "agency_owner" | "scriptwriter" | "editor") {
-  const { db } = database.migrator;
-  const email = `${name}-${randomUUID()}@sync.test`;
-  const inviterId = generateId();
-  await db.insert(users).values({ id: inviterId, name: "Inviter", email: `inviter-${randomUUID()}@sync.test`, emailVerified: true });
-  const invitationId = generateId();
-  await db.insert(invitations).values({
-    id: invitationId,
-    workspaceId,
-    email,
-    role,
-    inviterId,
-    expiresAt: new Date(Date.now() + 86_400_000),
-  });
-  const headers = { "content-type": "application/json", origin: "http://localhost:3000" };
-  const signUp = await auth.handler(
-    new Request("http://localhost:4000/api/auth/sign-up/email", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ name, email, password: PASSWORD, invitationId }),
-    }),
-  );
-  expect(signUp.status, await signUp.clone().text()).toBe(200);
-  const mail = [...mailbox].reverse().find((m) => m.type === "verification" && m.to === email) as { url: string } | undefined;
-  expect(mail, "verification email").toBeDefined();
-  const verified = await auth.handler(new Request(mail!.url, { headers: { ...headers, cookie: cookiesOf(signUp) }, redirect: "manual" }));
-  expect(verified.status).toBe(302);
-  const signIn = await auth.handler(
-    new Request("http://localhost:4000/api/auth/sign-in/email", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ email, password: PASSWORD }),
-    }),
-  );
-  expect(signIn.status, await signIn.clone().text()).toBe(200);
-  const [user] = await db.select({ id: users.id }).from(users).where(eq(users.email, email));
-  const memberId = generateId();
-  await db.insert(workspaceMembers).values({ id: memberId, workspaceId, userId: user!.id, role, employmentType: "in_house" });
-  return { userId: user!.id, memberId, cookie: cookiesOf(signIn) } satisfies Person;
-}
 
 beforeAll(async () => {
   database = await createTestDatabase("realtime_sync");
@@ -110,10 +59,11 @@ beforeAll(async () => {
       mailbox.push(payload);
     },
   });
-  people.owner = await createPerson(auth, "owner", ids.wsA, "agency_owner");
-  people.writer = await createPerson(auth, "writer", ids.wsA, "scriptwriter");
-  people.editor = await createPerson(auth, "editor", ids.wsA, "editor");
-  people.other = await createPerson(auth, "other", ids.wsB, "agency_owner");
+  const createPerson = signUpPerson.bind(null, { database, mailbox, auth });
+  people.owner = await createPerson("owner", ids.wsA, "agency_owner");
+  people.writer = await createPerson("writer", ids.wsA, "scriptwriter");
+  people.editor = await createPerson("editor", ids.wsA, "editor");
+  people.other = await createPerson("other", ids.wsB, "agency_owner");
   await db.insert(projects).values({ id: ids.project, workspaceId: ids.wsA, name: "Film" });
   await db
     .insert(projectMemberAssignments)

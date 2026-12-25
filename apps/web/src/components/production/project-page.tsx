@@ -15,6 +15,7 @@ import { api } from "@/lib/api-client";
 import { crumbHref, dueText, HIERARCHY_KEY, PROJECT_STATUS } from "@/lib/hierarchy";
 import { locked, offers } from "@/lib/perm";
 import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
+import { onReturn } from "@/lib/refetch-on-return";
 import { ArchivedVideosPanel } from "./archived-videos-panel";
 import { EditedSection } from "./edited-section";
 import { NewVideoDialog } from "./new-video-dialog";
@@ -42,6 +43,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
     queryKey: [...HIERARCHY_KEY, "project", projectId],
     queryFn: ({ signal }) => api.getProjectWorkspace(projectId, signal),
     retry: (count, reason) => !isHidden(reason) && count < 1,
+    ...onReturn,
   });
   // The header's own answer has no description.
   const details = useQuery({

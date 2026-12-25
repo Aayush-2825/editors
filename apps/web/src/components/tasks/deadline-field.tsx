@@ -26,8 +26,8 @@ export function DeadlineField({ task, onSave }: DeadlineFieldProps) {
   const [draft, setDraft] = React.useState<string | null>(null);
   const basis = `${task.id} ${saved}`;
   const [seen, setSeen] = React.useState(basis);
-  /** On its way to the server: leaving the field after Enter does not send it again. */
-  const sending = React.useRef<string | null>(null);
+  /** On its way to the server, and of which task: what the field is compared with until it is answered. */
+  const sending = React.useRef<{ taskId: string; day: string } | null>(null);
 
   if (seen !== basis) {
     setSeen(basis);
@@ -43,10 +43,14 @@ export function DeadlineField({ task, onSave }: DeadlineFieldProps) {
       setDraft(null);
       return;
     }
-    if (day === saved || day === sending.current) return;
-    sending.current = day;
+    // Left alone, it shows what is saved, which someone else may have changed meanwhile.
+    if (draft === null) return;
+    const latest = sending.current?.taskId === task.id ? sending.current.day : saved;
+    if (day === latest) return;
+    const sent = { taskId: task.id, day };
+    sending.current = sent;
     await onSave({ dueAt: endOfDay(day) });
-    if (sending.current === day) sending.current = null;
+    if (sending.current === sent) sending.current = null;
     // Saved, it is the task's own by now; refused, the field goes back to what is.
     setDraft((now) => (now === day ? null : now));
   };

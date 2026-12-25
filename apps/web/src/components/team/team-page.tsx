@@ -32,17 +32,12 @@ const TAB = parseAsStringLiteral(["members", "workload"]).withDefault("members")
 
 /** `/team`: who works here and with whom (HUB-PLAN B8a), and what they have on (B8b). */
 export function TeamPage() {
-  const queryClient = useQueryClient();
-  const { workspace, isKnown, isStudio } = useStudioOnly();
-  if (!isKnown || !isStudio) return null;
+  const { workspace, isStudio, hasFailed, retry } = useStudioOnly();
+  if (!isStudio && !hasFailed) return null;
   return (
     <AppStudioFrame mode="tenant" workspaceName="Studio" breadcrumbs={[{ label: "Team" }]} pageTitle="Team">
       {workspace === undefined ? (
-        <ErrorState
-          flat
-          message="Could not load the team."
-          onRetry={() => void queryClient.invalidateQueries({ queryKey: ["workspace-current"] })}
-        />
+        <ErrorState flat message="Could not load the team." onRetry={retry} />
       ) : offers(workspace._perm, "view_team") ? (
         <Team workspace={workspace} />
       ) : (

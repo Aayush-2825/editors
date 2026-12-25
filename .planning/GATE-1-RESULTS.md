@@ -23,7 +23,7 @@ How it was run: a new database, seeded fresh, with its own Redis, storage and ma
 | 9 | Guest comments; approval without a code refused; with the code it counts | Guest | Both | **Pass** | `403 email_unverified`, then approved with the mailed code. Task `approved`, one earning of $75.00. |
 | 10 | Delivered; Client told; download authorised and audited | Manager, Client | Both | **Pass** | Mail "Final files ready", `hero_v2.mov` downloaded, `asset.download_authorized` in the audit log. |
 | 11 | Retry and second tab: no second earning, `REQUEST_CLOSED` | Guest, Client | Both | **Pass** | Same key: the first answer again. Second tab and the Client's old tab: `409 REQUEST_CLOSED`. Still one decision and one earning. |
-| 12a | Every audit entry has actor, target, before and after | Owner, Manager | Both | **Pass after fixes** | No entry of the run lacks an actor or a target. Three changes had no before and after: fixed (B, C). The Manager sees no amounts; Editor and Client are refused. Actions outside the scenario: finding 3. |
+| 12a | Every audit entry has actor, target, before and after | Owner, Manager | Both | **Pass after fixes** | No entry of the run lacks an actor or a target. Three changes had no before and after: fixed (B, C). The old pay rate and the old value of the payout switch are now stored in the metadata of the entry, for Owners only; the API sends them to nobody and no screen shows them yet. The Manager sees no amounts; Editor and Client are refused. Actions outside the scenario: finding 3. |
 | 12b | Other open tabs update without reload | All | Both | **Fail, accepted as a known gap** | Passes for people who are notified, after fix A. An Owner's open project page, version page and task board did not change. The version page catches up when its tab gets the focus; the board needs a reload. Finding 1. |
 
 The Owner's part was to turn payouts on, set the rate, watch open pages, and read the audit log.
@@ -79,7 +79,7 @@ Each has a test that failed first.
 |---|---|---|
 | A | `b959873` | An open version page, the review queue and the tasks did not change when a notification arrived. |
 | B | `fb0714b` | The audit entry of a delivery had no before and after. |
-| C | `2c126b0` | The audit entries of a pay rate and of the payout switch did not keep the old value. |
+| C | `2c126b0` | The audit entries of a pay rate and of the payout switch did not keep the old value. It is stored now (`before` and `after` in the metadata) and not shown yet: the API leaves both out for everyone. If a screen shows them later, it must be to Owners only. |
 | D | `6ced297` | The audit log called an earning, a restore and an exported report "made a change to". |
 
 `d1cb554` corrects a type error in the test of B.
@@ -87,7 +87,7 @@ Each has a test that failed first.
 ## Findings, not fixed
 
 ### 1. Medium: people who are not notified see old data until they reload
-- **Status:** known gap, accepted for Gate 1.
+- **Status:** known gap, accepted for Gate 1. The first step is done in PR #110: staff lists that are older than 30 seconds are read again when their tab gets the focus. The broadcast of §6.3 is still open, so a tab that stays in view does not change.
 - **Where:** §6.3 is not built. No command publishes `queryKeys`; the web app reacts only to `notification:new` (`apps/web/src/components/notifications/notification-provider.tsx`). The fallback on focus is off by default (`apps/web/src/components/base-providers.tsx:40`), and the portal and share pages open no socket (`apps/web/src/components/route-providers.tsx`).
 - **Repro:** open `/tasks` as the Owner. Create a task as the Manager. The Owner's board does not show it, also after leaving the tab and coming back.
 - **Proposal:** after Gate 1, a PR that refetches on focus for chosen queries, done together with finding 5 because it adds requests. Then build §6.3: publish the message after commit, forward it in `apps/realtime` to authorised rooms, and invalidate the keys in the web app.
@@ -108,7 +108,7 @@ Each has a test that failed first.
 - **Proposal:** have `shownOf` read `after.amountCents` and `after.currency` for this action, for owners only, with a test that a manager still sees none.
 
 ### 5. Low: people behind one internet address share a session limit
-- **Status:** planned after Gate 1, in the same PR as the refetch on focus.
+- **Status:** fixed in PR #110: 100 requests a minute for each session, 1,000 for each address (`.planning/DEPLOY-CHECKLIST.md`).
 - **Where:** `/get-session` allows 100 requests a minute per IP address (`AUTH_FLOW_RULES` in `apps/api/src/plugins/auth-rate-limit.ts`).
 - **Repro:** three people at one address opened about 70 full pages in 52 seconds; some requests got 429. No page broke and nobody was signed out.
 - **Proposal:** count this one path per session cookie, with a higher limit per address.

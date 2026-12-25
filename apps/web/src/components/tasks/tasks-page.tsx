@@ -10,6 +10,7 @@ import { RequestAccessState } from "@/components/projects/request-access-state";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import {
   Button,
+  ErrorState,
   InlineSelect,
   Input,
   PageHeader,
@@ -48,9 +49,16 @@ const NOBODY: WorkspaceMemberRow[] = [];
 
 /** `/tasks`: the board and the list of tasks, of one project or of all that this person has. */
 export function TasksPage() {
-  const { workspace, isKnown, isStudio } = useStudioOnly();
+  const { workspace, isStudio, hasFailed, retry } = useStudioOnly();
   const isOwner = workspace?._perm?.actions.includes("view_billing") ?? false;
-  return isKnown && isStudio ? <Tasks isOwner={isOwner} /> : null;
+  if (hasFailed) {
+    return (
+      <AppStudioFrame mode="tenant" workspaceName="Studio" breadcrumbs={[{ label: "Tasks" }]} pageTitle="Tasks">
+        <ErrorState flat message="Could not load the tasks." onRetry={retry} />
+      </AppStudioFrame>
+    );
+  }
+  return isStudio ? <Tasks isOwner={isOwner} /> : null;
 }
 
 function Tasks({ isOwner }: { isOwner: boolean }) {

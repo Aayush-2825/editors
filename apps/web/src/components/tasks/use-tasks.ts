@@ -8,6 +8,7 @@ import { BOARD_UNREAD, taskMoveErrorMessage } from "@/components/projects/task-m
 import { api, ApiClientError, type WorkspaceTaskRow } from "@/lib/api-client";
 import { HIERARCHY_KEY } from "@/lib/hierarchy";
 import { errorCopy } from "@/lib/reason-copy";
+import { onReturn } from "@/lib/refetch-on-return";
 import { PICKER_CAP, useCursorList } from "@/lib/use-cursor-list";
 import { longer, readBoard, readLane, reorderTask, transitionTask, type Board, type Lane, type TaskFilter } from "./board-api";
 import { findCard, neighboursAt, placeNow, type Place } from "./board-places";
@@ -43,12 +44,14 @@ export function useTasks(view: "board" | "list" | null, filter: TaskFilter, open
     queryFn: () => readBoard(filter, () => client.getQueryData<Board>(boardKey)),
     enabled: view === "board",
     placeholderData: (previous) => previous,
+    ...onReturn,
   });
   const list = useCursorList({
     queryKey: ["tasks", "list", filter],
     fetchPage: (cursor: string | undefined) => api.listTasks({ ...filter, cursor, limit: MAX_PAGE_SIZE / 2 }),
     itemsOf: tasksOf,
     enabled: view === "list",
+    isReadOnReturn: true,
   });
   const statuses = useQuery({
     queryKey: ["tasks", "statuses"],

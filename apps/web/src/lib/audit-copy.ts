@@ -32,6 +32,7 @@ const DID: Record<string, string> = {
   "guest.verified": "confirmed the address of",
   "invitation.resent": "sent the invitation again to",
   "ledger.earning_accrued": "recorded an earning for",
+  "media.purged": "permanently deleted the files of",
   "member.access_changed": "changed the access of",
   "member.client_access_updated": "changed the projects of",
   "member.invitation_accepted": "accepted the invitation of",
@@ -110,7 +111,9 @@ const DID: Record<string, string> = {
 /** Folders and files share their verbs. */
 const DID_TO: Record<string, string> = { created: "created", uploaded: "uploaded", renamed: "renamed", moved: "moved", deleted: "deleted" };
 
-export function auditDid(action: string): string {
+export function auditDid(action: string, targetType?: string): string {
+  // Of a raw file there is nothing but the file.
+  if (action === "media.purged" && targetType === "project_file") return "permanently deleted";
   if (action.startsWith("payout.request")) return "moved a payout request of";
   if (action.startsWith("project.access_request_")) return "answered an access request for";
   if (Object.hasOwn(DID, action)) return DID[action]!;

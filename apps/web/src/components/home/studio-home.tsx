@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { ErrorState, PageHeader, SkeletonRows } from "@/components/ui";
 import { api, type Perm, type WorkspaceCurrentResponse } from "@/lib/api-client";
@@ -9,6 +9,7 @@ import { cn } from "@/lib/cn";
 import type { HomeData, HomeWidget } from "@/lib/home-wire";
 import { offers } from "@/lib/perm";
 import { errorCopy } from "@/lib/reason-copy";
+import { onReturn } from "@/lib/refetch-on-return";
 import { useStudioOnly } from "@/lib/use-studio-only";
 import {
   ClipsNeedingRevision,
@@ -57,8 +58,7 @@ const isShown = ({ type }: HomeWidget, perm: Perm | undefined) => {
 };
 
 export function StudioHome() {
-  const queryClient = useQueryClient();
-  const { workspace, isKnown, isStudio } = useStudioOnly();
+  const { workspace, isKnown, isStudio, hasFailed, retry } = useStudioOnly();
   if (isKnown && !isStudio) return null;
   return (
     <AppStudioFrame mode="tenant" workspaceName="Studio" breadcrumbs={[{ label: "Home" }]} pageTitle="Home">
@@ -66,12 +66,8 @@ export function StudioHome() {
         <PageHeader flat title="Home" />
         {workspace ? (
           <Widgets workspace={workspace} />
-        ) : isKnown ? (
-          <ErrorState
-            flat
-            message="Could not load Home."
-            onRetry={() => void queryClient.invalidateQueries({ queryKey: ["workspace-current"] })}
-          />
+        ) : hasFailed ? (
+          <ErrorState flat message="Could not load Home." onRetry={retry} />
         ) : (
           <SkeletonRows />
         )}
@@ -81,7 +77,7 @@ export function StudioHome() {
 }
 
 function Widgets({ workspace }: { workspace: WorkspaceCurrentResponse }) {
-  const home = useQuery({ queryKey: ["home"], queryFn: ({ signal }) => api.getHome(signal), staleTime: 0 });
+  const home = useQuery({ queryKey: ["home"], queryFn: ({ signal }) => api.getHome(signal), staleTime: 0, ...onReturn });
   if (!home.data) {
     return home.error ? (
       <ErrorState flat message={errorCopy(home.error, "Could not load Home.")} onRetry={() => void home.refetch()} />

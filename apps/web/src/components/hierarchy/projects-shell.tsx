@@ -4,6 +4,7 @@ import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { MAX_PAGE_SIZE } from "@repo/shared";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
+import { ErrorState } from "@/components/ui";
 import { api } from "@/lib/api-client";
 import { crumbHref, HIERARCHY_KEY } from "@/lib/hierarchy";
 import { offers } from "@/lib/perm";
@@ -33,7 +34,7 @@ function crumbsOf(place: Place | null) {
  * person works here, and a client is sent to the portal.
  */
 export function ProjectsShell({ children }: { children: React.ReactNode }) {
-  const { workspace, isKnown, isStudio } = useStudioOnly();
+  const { workspace, isKnown, isStudio, hasFailed, retry } = useStudioOnly();
 
   const [place, showPlace] = React.useState<Place | null>(null);
   const [open, setOpen] = React.useState<ReadonlySet<string>>(new Set());
@@ -55,17 +56,17 @@ export function ProjectsShell({ children }: { children: React.ReactNode }) {
   const clients = useQuery({
     queryKey: [...HIERARCHY_KEY, "level", "clients"],
     queryFn: ({ signal }) => api.listHierarchyClients({ limit: MAX_PAGE_SIZE }, signal),
-    enabled: isKnown && isStudio,
+    enabled: isStudio,
   });
   const perm = workspace?._perm;
   const hasTree =
     offers(perm, "manage_projects") || clients.isError
       ? true
       : clients.data && (clients.data.clients.length > 0 || clients.data.unassigned !== null);
-  const { prefs, isReady, save } = useViewPreference("tree", { enabled: isKnown && isStudio });
+  const { prefs, isReady, save } = useViewPreference("tree", { enabled: isStudio });
   const { dialog, ...actions } = useNodeActions();
 
-  if (!isStudio) return null;
+  if (isKnown && !isStudio) return null;
   return (
     <HierarchyContext.Provider value={{ perm, hasTree, actions, setPlace }}>
       <AppStudioFrame
@@ -92,7 +93,8 @@ export function ProjectsShell({ children }: { children: React.ReactNode }) {
             : undefined
         }
       >
-        {isKnown ? children : null}
+        {isStudio ? children : null}
+        {hasFailed ? <ErrorState flat message="Could not load the projects." onRetry={retry} /> : null}
         {dialog}
       </AppStudioFrame>
     </HierarchyContext.Provider>
