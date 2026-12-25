@@ -73,6 +73,12 @@ describe("audit log", () => {
     expect(unknown!.textContent).not.toContain("something.new");
   });
 
+  it("says that raw files were asked for, not that they arrived", async () => {
+    const [row] = await rows(entry({ id: "1", action: "project_file.download_authorized", metadata: { count: 200 } }));
+    expect(row!.textContent).toContain("Maya requested raw file downloads from Launch");
+    expect(row!.textContent).not.toContain("made a change");
+  });
+
   it("shows an amount only where the server sent one", async () => {
     const [paid] = await rows(entry({ id: "1", action: "billing.invoice_paid", metadata: { amountCents: 5000, currency: "USD" } }));
     expect(paid!.textContent).toMatch(/50\.00/);

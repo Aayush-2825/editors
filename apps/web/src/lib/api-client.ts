@@ -82,6 +82,8 @@ import type {
   PlanVideoInput,
   RawFileItem,
   RawFolderItem,
+  RawLinks,
+  RawManifest,
   RawOwner,
   ProjectSection,
   ProjectTab,
@@ -1315,6 +1317,12 @@ export const api = {
   /** The original to save, or what a browser can show of it. */
   getRawFileUrl: (projectId: string, fileId: string, use: "download" | "playback", signal?: AbortSignal) =>
     apiRequest<{ url: string; mimeType?: string }>(rawPath(projectId, `/files/${encodeURIComponent(fileId)}/${use}`), { signal }),
+  /** Every file below a folder, or all there are, with its path. */
+  getRawManifest: (projectId: string, query: { folderId?: string; cursor?: string } = {}, signal?: AbortSignal) =>
+    apiRequest<RawManifest>(rawPath(projectId, `/manifest${queryString(query)}`), { signal }),
+  /** At most `RAW_LINKS_LIMIT` files. The answer holds credentials: never log or cache it. */
+  getRawDownloadLinks: (projectId: string, fileIds: readonly string[], signal?: AbortSignal) =>
+    apiRequest<RawLinks>(rawPath(projectId, "/files/download-links"), { method: "POST", body: JSON.stringify({ fileIds }), signal }),
   /** `workspace_members.id`s. */
   assignRaw: (projectId: string, input: { targets: RawTarget[]; add: string[]; remove: string[] }) =>
     apiRequest<unknown>(rawPath(projectId, "/assignments"), { method: "PUT", body: JSON.stringify(input) }),
