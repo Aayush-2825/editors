@@ -2,8 +2,14 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskInspector } from "@/components/tasks/task-inspector";
-import type { WorkflowStatusRow, WorkspaceMemberRow, WorkspaceTaskRow } from "@/lib/api-client";
+import { ApiClientError, type WorkflowStatusRow, type WorkspaceMemberRow, type WorkspaceTaskRow } from "@/lib/api-client";
 import { renderWithTooltips } from "./render";
+
+const mocks = vi.hoisted(() => ({ request: vi.fn() }));
+vi.mock("@/lib/api-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api-client")>()),
+  apiRequest: mocks.request,
+}));
 
 const READ_ONLY = "This workspace is read-only. Contact your workspace owner.";
 const STATUSES = [
@@ -39,7 +45,11 @@ const calls = { onClose: vi.fn(), onUpdate: vi.fn(), onDelete: vi.fn() };
 const show = (extra: object = {}) =>
   renderWithTooltips(<TaskInspector task={taskOf(extra)} statuses={STATUSES} people={PEOPLE} readOnly={READ_ONLY} {...calls} />);
 
+/** What the server has, by path without its query; anything else is an empty page. */
+const answers: Record<string, unknown> = {};
 beforeEach(() => {
+  for (const path of Object.keys(answers)) delete answers[path];
+  mocks.request.mockReset().mockImplementation(async (path: string) => answers[path.split("?")[0]!] ?? { comments: [], files: [], nextCursor: null });
   for (const call of Object.values(calls)) call.mockReset().mockResolvedValue(undefined);
 });
 afterEach(cleanup);
@@ -130,4 +140,104 @@ it("closes, and names the task and its project", () => {
   expect(screen.getByText("Brand film")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Close task" }));
   expect(calls.onClose).toHaveBeenCalled();
+});
+
+describe("the comments", () => {
+  const COMMENTS = "/api/v1/workspace/tasks/t1/comments";
+  const comment = (id: string, text: string, extra: object = {}) => ({
+    id,
+    parentId: null,
+    plainText: text,
+    author: { kind: "member", name: "Priya", role: "editor" },
+    createdAt: "2026-08-01T10:00:00.000Z",
+    deleted: false,
+    ...extra,
+  });
+  const list = () => screen.findByRole("list", { name: "Comments" });
+  const posted = () => mocks.request.mock.calls.filter(([, init]) => init?.method === "POST").map(([path, init]) => [path, JSON.parse(init.body)]);
+  const write = (text: string, kind: "comment" | "reply" = "comment") => {
+    fireEvent.change(screen.getByRole("textbox", { name: kind === "reply" ? /^Reply/ : "Comment" }), { target: { value: text } });
+    fireEvent.click(screen.getByRole("button", { name: `Post ${kind}` }));
+  };
+
+  it("are all there, however many pages, each answer under what it answers", async () => {
+    mocks.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith(COMMENTS)) return { files: [], nextCursor: null };
+      return path.includes("cursor=next")
+        ? { comments: [comment("c3", "Done", { parentId: "c1", author: { kind: "member", name: "Rohan", role: "pm" } })], nextCursor: null }
+        : { comments: [comment("c1", "Use take 4"), comment("c2", "New logo")], nextCursor: "next" };
+    });
+    show();
+    const items = within(await list()).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      expect.stringMatching(/^Priya.*Use take 4.*Rohan.*Done/),
+      expect.stringMatching(/^Rohan.*Done/),
+      expect.stringMatching(/^Priya.*New logo/),
+    ]);
+  });
+
+  it("say that there are none, and that only the team reads them", async () => {
+    show();
+    expect(await screen.findByText("No comments yet. Only the team sees them.")).toBeTruthy();
+  });
+
+  it("take a new one from whoever sees the task, and read the list again", async () => {
+    show({ _perm: { actions: ["view"] } });
+    await screen.findByText(/^No comments yet/);
+    answers[COMMENTS] = { comments: [comment("c1", "Use take 4")], nextCursor: null };
+    write("  Use take 4 ");
+    expect(within(await list()).getByText("Use take 4")).toBeTruthy();
+    expect(posted()).toEqual([[COMMENTS, { body: "Use take 4" }]]);
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).value).toBe("");
+  });
+
+  it("take an answer to one, which can be called off, and leave alone what is being written below", async () => {
+    answers[COMMENTS] = { comments: [comment("c1", "Use take 4")], nextCursor: null };
+    show();
+    const reply = within(await list()).getByRole("button", { name: "Reply to Priya" });
+    const below = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+    fireEvent.change(below, { target: { value: "Half a thought" } });
+    fireEvent.click(reply);
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Reply to Priya" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel reply" }));
+    expect(screen.queryByRole("textbox", { name: "Reply to Priya" })).toBeNull();
+    expect(document.activeElement).toBe(reply);
+    fireEvent.click(reply);
+    write("Done", "reply");
+    await waitFor(() => expect(posted()).toEqual([[COMMENTS, { body: "Done", parentId: "c1" }]]));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Reply to Priya" })).toBeNull());
+    expect(below.isConnected && below.value).toBe("Half a thought");
+  });
+
+  it("keep the words that were not taken, and say why", async () => {
+    show();
+    await screen.findByText(/^No comments yet/);
+    mocks.request.mockImplementation(async (_path: string, init?: object) => {
+      if (init && "method" in init) throw new ApiClientError(404, "COMMENT_NOT_FOUND", "raw words of the server");
+      return { comments: [], files: [], nextCursor: null };
+    });
+    write("Use take 4");
+    expect((await screen.findByRole("alert")).textContent).toBe("That note is no longer available.");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).value).toBe("Use take 4");
+  });
+
+  it("send nothing that is empty, or in a workspace that is read-only", async () => {
+    const { unmount } = show();
+    write("   ");
+    unmount();
+    show({ _perm: { actions: ["view"], denied: { update: "read_only" } } });
+    write("Use take 4");
+    expect(screen.getByRole("button", { name: "Post comment" }).getAttribute("aria-disabled")).toBe("true");
+    expect(posted()).toEqual([]);
+  });
+
+  it("can be asked for again when they could not be read", async () => {
+    mocks.request.mockRejectedValue(new TypeError("Failed to fetch"));
+    show();
+    expect(await screen.findByText("Could not load the comments.")).toBeTruthy();
+    answers[COMMENTS] = { comments: [comment("c1", "Use take 4")], nextCursor: null };
+    mocks.request.mockImplementation(async (path: string) => answers[path.split("?")[0]!] ?? { files: [], nextCursor: null });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await list()).toBeTruthy();
+  });
 });

@@ -7,9 +7,10 @@ import { Button, Field, IconButton, InlineLabel, InlineSelect, Input, Textarea }
 import type { WorkflowStatusRow, WorkspaceMemberRow, WorkspaceTaskRow } from "@/lib/api-client";
 import { dueText, endOfDay } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
-import { locked, offers } from "@/lib/perm";
+import { isLocked, locked, offers } from "@/lib/perm";
 import { isReopening, refusalOf } from "./board-rules";
 import { PRIORITIES } from "./new-task-dialog";
+import { TaskComments } from "./task-comments";
 import type { TaskPatch } from "./use-tasks";
 
 const NOBODY = "";
@@ -113,6 +114,8 @@ export function TaskInspector({ task, statuses, people, readOnly, onClose, onUpd
       ) : task.description ? (
         <p className="text-body-sm break-words whitespace-pre-wrap text-fg-primary">{task.description}</p>
       ) : null}
+
+      <TaskComments taskId={task.id} readOnly={isLocked(perm) ? readOnly : undefined} />
 
       {offers(perm, "delete") ? (
         <div className="border-t border-subtle pt-3">
