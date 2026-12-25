@@ -117,6 +117,7 @@ describe("what a screen may read from a _perm", () => {
       "components/tasks/task-board.tsx": "task",
       "components/tasks/board-rules.ts": "task",
       "components/tasks/task-inspector.tsx": "task",
+      "components/tasks/task-files.tsx": "project",
     };
     for (const [name, kind] of Object.entries(kinds)) {
       const reads = readsIn(parse(path.join(SRC, name)));

@@ -11,6 +11,7 @@ import { isLocked, locked, offers } from "@/lib/perm";
 import { isReopening, refusalOf } from "./board-rules";
 import { PRIORITIES } from "./new-task-dialog";
 import { TaskComments } from "./task-comments";
+import { TaskFiles } from "./task-files";
 import type { TaskPatch } from "./use-tasks";
 
 const NOBODY = "";
@@ -115,6 +116,7 @@ export function TaskInspector({ task, statuses, people, readOnly, onClose, onUpd
         <p className="text-body-sm break-words whitespace-pre-wrap text-fg-primary">{task.description}</p>
       ) : null}
 
+      <TaskFiles task={task} readOnly={readOnly} />
       <TaskComments taskId={task.id} readOnly={isLocked(perm) ? readOnly : undefined} />
 
       {offers(perm, "delete") ? (

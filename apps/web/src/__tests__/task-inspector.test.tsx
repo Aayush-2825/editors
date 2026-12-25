@@ -5,11 +5,15 @@ import { TaskInspector } from "@/components/tasks/task-inspector";
 import { ApiClientError, type WorkflowStatusRow, type WorkspaceMemberRow, type WorkspaceTaskRow } from "@/lib/api-client";
 import { renderWithTooltips } from "./render";
 
-const mocks = vi.hoisted(() => ({ request: vi.fn() }));
-vi.mock("@/lib/api-client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/api-client")>()),
-  apiRequest: mocks.request,
-}));
+const mocks = vi.hoisted(() => ({ request: vi.fn(), getProject: vi.fn(), add: vi.fn(), save: vi.fn(), toast: vi.fn(), pick: vi.fn() }));
+vi.mock("@/lib/api-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api-client")>();
+  return { ...actual, apiRequest: mocks.request, api: { ...actual.api, getProject: mocks.getProject } };
+});
+vi.mock("@/components/uploads/uploads-provider", () => ({ useUploadQueue: () => ({ add: mocks.add }) }));
+vi.mock("@/lib/pick-files", () => ({ pickFiles: mocks.pick }));
+vi.mock("@/lib/save-files", () => ({ saveFiles: mocks.save }));
+vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ push: mocks.toast }) }));
 
 const READ_ONLY = "This workspace is read-only. Contact your workspace owner.";
 const STATUSES = [
@@ -49,6 +53,8 @@ const show = (extra: object = {}) =>
 const answers: Record<string, unknown> = {};
 beforeEach(() => {
   for (const path of Object.keys(answers)) delete answers[path];
+  for (const mock of [mocks.add, mocks.save, mocks.toast, mocks.pick]) mock.mockReset();
+  mocks.getProject.mockReset().mockResolvedValue({ project: { id: "p1", _perm: { actions: ["view"] } } });
   mocks.request.mockReset().mockImplementation(async (path: string) => answers[path.split("?")[0]!] ?? { comments: [], files: [], nextCursor: null });
   for (const call of Object.values(calls)) call.mockReset().mockResolvedValue(undefined);
 });
@@ -239,5 +245,91 @@ describe("the comments", () => {
     mocks.request.mockImplementation(async (path: string) => answers[path.split("?")[0]!] ?? { files: [], nextCursor: null });
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await list()).toBeTruthy();
+  });
+});
+
+describe("the files", () => {
+  const FILES = "/api/v1/workspace/projects/p1/files";
+  const file = (id: string, name: string) => ({ id, name, sizeBytes: 5 * 1024 * 1024, uploadedByName: "Rohan", createdAt: "2026-08-01T10:00:00.000Z" });
+  const project = (perm: object) => mocks.getProject.mockResolvedValue({ project: { id: "p1", _perm: perm } });
+  const asked = () => mocks.request.mock.calls.map(([path]) => path as string).filter((path) => path.includes("/files"));
+  const list = () => screen.findByRole("list", { name: "Files" });
+  /** The comments are asked for beside the files, so they tell when the panel has settled. */
+  const settled = async () => {
+    await screen.findByText(/^No comments yet/);
+    await waitFor(() => expect(mocks.getProject).toHaveBeenCalledWith("p1"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  it.each([
+    ["to who has the project only through the task", () => project({ actions: ["view"] })],
+    ["while it is not known, or could not be asked", () => mocks.getProject.mockRejectedValue(new ApiClientError(404, "NOT_FOUND", "raw"))],
+  ])("are neither shown nor asked for %s", async (_name, given) => {
+    given();
+    show();
+    await settled();
+    expect(asked()).toEqual([]);
+    expect(screen.queryByRole("heading", { name: "Files" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add files" })).toBeNull();
+  });
+
+  it("are those of this task, a page at a time, and each can be downloaded", async () => {
+    project({ actions: ["view", "view_project_files"] });
+    mocks.request.mockImplementation(async (path: string) => {
+      if (path === `${FILES}/f1/download`) return { url: "https://storage.test/f1", fileName: "Brief.pdf" };
+      if (path.startsWith(`${FILES}?`)) {
+        return path.includes("cursor=next") ? { files: [file("f2", "Logo.svg")], nextCursor: null } : { files: [file("f1", "Brief.pdf")], nextCursor: "next" };
+      }
+      return { comments: [], nextCursor: null };
+    });
+    show();
+    expect((await list()).textContent).toContain("Brief.pdf5.0 MB · Rohan");
+    expect(new URLSearchParams(asked()[0]!.split("?")[1]).get("taskId")).toBe("t1");
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await waitFor(async () => expect(within(await list()).getAllByRole("listitem")).toHaveLength(2));
+    fireEvent.click(screen.getByRole("button", { name: "Download Brief.pdf" }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledWith([{ url: "https://storage.test/f1", fileName: "Brief.pdf" }]));
+    // Who sees them may not always add to them.
+    expect(screen.queryByRole("button", { name: "Add files" })).toBeNull();
+  });
+
+  it("say when one cannot be downloaded", async () => {
+    project({ actions: ["view", "view_project_files"] });
+    answers[FILES] = { files: [file("f1", "Brief.pdf")], nextCursor: null };
+    show();
+    const download = await screen.findByRole("button", { name: "Download Brief.pdf" });
+    mocks.request.mockRejectedValue(new ApiClientError(503, "STORAGE_UNAVAILABLE", "raw words of the server"));
+    fireEvent.click(download);
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ message: "Storage is unreachable. Try again.", tone: "urgent" }));
+  });
+
+  it("are added to the task through the tray, and to the raw files of its project", async () => {
+    project({ actions: ["view", "view_project_files", "upload"] });
+    show();
+    expect(await screen.findByText("No files yet.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+    const [options, picked] = mocks.pick.mock.calls[0]!;
+    expect(options).toEqual({ multiple: true });
+    const brief = new File(["x"], "Brief.pdf");
+    picked([brief]);
+    expect(mocks.add).toHaveBeenCalledTimes(1);
+    const [[job]] = mocks.add.mock.calls[0]!;
+    expect(job.file).toBe(brief);
+    expect(await job.target()).toMatchObject({ intent: "project_file", projectId: "p1", taskId: "t1" });
+  });
+
+  it.each([
+    ["the workspace is read-only", {}, { actions: ["view", "view_project_files"], denied: { upload: "read_only" } }, READ_ONLY],
+    ["the task is closed", { systemCategory: "archived" }, { actions: ["view", "view_project_files", "upload"] }, "Reopen or restore the task to add files."],
+  ])("are still listed when %s, and it says why none can be added", async (_name, extra, perm, reason) => {
+    project(perm);
+    answers[FILES] = { files: [file("f1", "Brief.pdf")], nextCursor: null };
+    show(extra);
+    await list();
+    const add = screen.getByRole("button", { name: "Add files" });
+    fireEvent.click(add);
+    expect(mocks.pick).not.toHaveBeenCalled();
+    fireEvent.focus(add);
+    expect((await screen.findByRole("tooltip")).textContent).toContain(reason);
   });
 });
