@@ -61,9 +61,10 @@ export function MembersTab({ me, perm, clients, onChanged }: MembersTabProps) {
     fetchPage: (cursor: string | undefined, signal: AbortSignal) => api.listMembers(undefined, { cursor }, signal),
     itemsOf: membersOf,
   });
+  const tab = React.useRef<HTMLDivElement>(null);
   return (
-    <div className="flex min-w-0 flex-col">
-      <PendingInvitations perm={perm} clients={clients} members={members.items} onChanged={onChanged} />
+    <div ref={tab} className="flex min-w-0 flex-col">
+      <PendingInvitations {...{ tab, perm, clients, onChanged }} members={members.items} />
       <Section title="Members" divided>
         {members.error && !members.first ? (
           <ErrorState flat message={teamErrorCopy(members.error, "Could not load the members.")} onRetry={() => void members.reload()} />
@@ -183,18 +184,52 @@ const fetchInvitations = () =>
     (page) => page.invitations,
   );
 
+/**
+ * An invitation sent again comes back as another one, and the row whose menu had focus goes.
+ * Focus then moves to the menu of the row for the same address, or to the first heading of the
+ * tab when there is none; not when the reader is somewhere else by then.
+ */
+function useFocusOnReplacement(tab: React.RefObject<HTMLElement | null>, items: readonly WorkspaceInvitationRow[] | undefined) {
+  const rows = React.useRef(new Map<string, HTMLElement>());
+  const sent = React.useRef<{ id: string; address: string } | null>(null);
+  React.useEffect(() => {
+    const old = sent.current;
+    const waiting = items?.filter(({ status }) => status === "pending");
+    if (!old || !waiting || waiting.some(({ id }) => id === old.id)) return;
+    sent.current = null;
+    if (document.activeElement !== document.body) return;
+    const next = waiting.find(({ email }) => email.toLowerCase() === old.address);
+    const button = next && rows.current.get(next.id)?.querySelector("button");
+    if (button) return button.focus();
+    const heading = tab.current?.querySelector("h2");
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus();
+  }, [items, tab]);
+  const rowRef = (id: string) => (row: HTMLElement | null) => {
+    if (row) rows.current.set(id, row);
+    else rows.current.delete(id);
+  };
+  const willBeReplaced = (id: string, address: string) => {
+    sent.current = { id, address: address.toLowerCase() };
+  };
+  return { willBeReplaced, rowRef };
+}
+
 /** Who was asked and has not come yet. Nothing at all when nobody is waited for. */
 function PendingInvitations({
+  tab,
   perm,
   clients,
   members,
   onChanged,
-}: Omit<MembersTabProps, "me"> & { members: readonly WorkspaceMemberRow[] }) {
+}: Omit<MembersTabProps, "me"> & { tab: React.RefObject<HTMLElement | null>; members: readonly WorkspaceMemberRow[] }) {
   const queryClient = useQueryClient();
   const { push } = useToast();
   const [withdrawing, setWithdrawing] = React.useState<WorkspaceInvitationRow | null>(null);
   const [sending, setSending] = React.useState<string | null>(null);
   const list = useQuery({ queryKey: ["team", "invitations"], queryFn: fetchInvitations, staleTime: 0 });
+  const { willBeReplaced, rowRef } = useFocusOnReplacement(tab, list.data?.items);
   const canGrantPrivileged = offers(perm, "grant_privileged_role");
   const waiting = list.data?.items.filter(({ status }) => status === "pending") ?? [];
 
@@ -220,6 +255,7 @@ function PendingInvitations({
   const sendAgain = async ({ id, email, clientId, ...membership }: WorkspaceInvitationRow) => {
     if (sending) return;
     setSending(id);
+    willBeReplaced(id, email);
     try {
       await api.createInvitation({ email, ...membershipBody({ ...membership, clientId: clientId ?? "" }) });
       push({ message: "Invitation sent again.", tone: "success" });
@@ -253,7 +289,7 @@ function PendingInvitations({
             },
           ], lockedReason(perm));
           return (
-            <li key={invitation.id} aria-busy={sending === invitation.id || undefined} className="flex items-center gap-3 py-2">
+            <li key={invitation.id} ref={rowRef(invitation.id)} aria-busy={sending === invitation.id || undefined} className="flex items-center gap-3 py-2">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-body-sm font-semibold text-fg-strong">
                   {[role, scopeOf(invitation, clients)].filter(Boolean).join(" · ")}

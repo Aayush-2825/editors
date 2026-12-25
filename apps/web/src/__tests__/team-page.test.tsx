@@ -348,6 +348,67 @@ describe("a pending invitation (ARCHITECTURE 6.6)", () => {
     );
   });
 
+  describe("sent again by keyboard", () => {
+    /** The server withdraws the old invitation, so the list comes back with another in its place. */
+    const listed = (...invitations: object[]) =>
+      api.createInvitation.mockImplementation(async () => {
+        api.listInvitations.mockResolvedValue({ invitations, nextCursor: null, _perm: { actions: [] } });
+        return {};
+      });
+    const sendAgain = async () => {
+      open();
+      const button = await screen.findByRole("button", { name: /^Actions for the Editor invitation/ });
+      button.focus();
+      fireEvent.keyDown(button, { key: "Enter" });
+      const item = await screen.findByRole("menuitem", { name: "Send again" });
+      item.focus();
+      fireEvent.keyDown(item, { key: "Enter" });
+      await waitFor(() => expect(button.isConnected).toBe(false));
+      return button;
+    };
+
+    it("leaves focus on the menu of the invitation that took its place", async () => {
+      listed(invitation("i-owner", "agency_owner"), invitation("i-new", "editor", { email: "I-Editor@invited.test" }));
+      await sendAgain();
+      const [, replacement] = within(await pending()).getAllByRole("listitem");
+      await waitFor(() => expect(document.activeElement).toBe(within(replacement!).getByRole("button")));
+    });
+
+    it("leaves focus on the heading when none took its place", async () => {
+      listed(invitation("i-owner", "agency_owner"));
+      await sendAgain();
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Pending invitations" })));
+    });
+
+    it("leaves focus on the members when nobody is waited for any more", async () => {
+      listed();
+      await sendAgain();
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Members" })));
+    });
+
+    it("does not take focus from where the reader went meanwhile", async () => {
+      let answer = () => {};
+      api.createInvitation.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            answer = () => {
+              api.listInvitations.mockResolvedValue({ invitations: [invitation("i-new", "editor", { email: "i-editor@invited.test" })], nextCursor: null, _perm: { actions: [] } });
+              resolve({});
+            };
+          }),
+      );
+      open();
+      await choose(/^Actions for the Editor invitation/, "Send again");
+      await waitFor(() => expect(api.createInvitation).toHaveBeenCalled());
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+      const elsewhere = screen.getByRole("button", { name: "Invite member" });
+      elsewhere.focus();
+      answer();
+      await waitFor(async () => expect(within(await pending()).getAllByRole("listitem")).toHaveLength(1));
+      expect(document.activeElement).toBe(elsewhere);
+    });
+  });
+
   it("offers a manager neither sending nor withdrawing one for an owner", async () => {
     signIn(MANAGER);
     open();
