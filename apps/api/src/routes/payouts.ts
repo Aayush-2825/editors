@@ -243,6 +243,11 @@ export function createPayoutRoutes(
         const { payoutsEnabled } = request.body;
 
         await repo.transaction(async (tx) => {
+          const [replaced] = await tx
+            .select({ payoutsEnabled: workspaces.payoutsEnabled })
+            .from(workspaces)
+            .where(eq(workspaces.id, workspaceId))
+            .for("no key update");
           await tx
             .update(workspaces)
             .set({ payoutsEnabled, updatedAt: new Date() })
@@ -255,7 +260,7 @@ export function createPayoutRoutes(
             targetType: "workspace",
             targetId: workspaceId,
             ...audit,
-            metadata: { payoutsEnabled },
+            metadata: { payoutsEnabled, before: replaced?.payoutsEnabled ?? null, after: payoutsEnabled },
           });
         });
 
@@ -295,10 +300,16 @@ export function createPayoutRoutes(
 
         const profile = await repo.transaction(async (tx) => {
           const [existing] = await tx
-            .select({ id: editorCompensationProfiles.id })
+            .select({
+              id: editorCompensationProfiles.id,
+              rateMode: editorCompensationProfiles.rateMode,
+              rateCents: editorCompensationProfiles.rateCents,
+              currency: editorCompensationProfiles.currency,
+            })
             .from(editorCompensationProfiles)
             .where(eq(editorCompensationProfiles.userId, request.params.userId))
-            .limit(1);
+            .limit(1)
+            .for("update");
 
           const now = new Date();
           const rate = {
@@ -337,6 +348,10 @@ export function createPayoutRoutes(
               rateMode: request.body.rateMode,
               rateCents: request.body.rateCents,
               currency: request.body.currency,
+              before: existing
+                ? { rateMode: existing.rateMode, rateCents: existing.rateCents, currency: existing.currency }
+                : null,
+              after: { rateMode: request.body.rateMode, rateCents: request.body.rateCents, currency: request.body.currency },
             },
           });
           return saved!;

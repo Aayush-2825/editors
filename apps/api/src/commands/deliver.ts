@@ -55,7 +55,7 @@ export async function deliver(
       action: "deliverable.delivered",
       targetType: "deliverable",
       targetId: deliverableId,
-      metadata: { projectId: delivered.projectId, versionId: delivered.currentVersionId },
+      metadata: { projectId: delivered.projectId, versionId: delivered.currentVersionId, before: deliverable.status, after: "delivered" },
     });
     await appendEvent(tx, {
       type: "deliverable.delivered",

@@ -79,6 +79,21 @@ describe("audit log", () => {
     expect(row!.textContent).not.toContain("made a change");
   });
 
+  it("names an earning, what was restored and an exported report", async () => {
+    const [earning, project, video, version, report] = await rows(
+      entry({ id: "1", action: "ledger.earning_accrued" }),
+      entry({ id: "2", action: "project.restored" }),
+      entry({ id: "3", action: "video.asset_restored" }),
+      entry({ id: "4", action: "video.version_restored" }),
+      entry({ id: "5", action: "team_dashboard.exported", target: { type: "workspace", id: "w1", name: null, projectId: null, projectName: null, deliverableId: null, versionId: null } }),
+    );
+    expect(earning!.textContent).toContain("Maya recorded an earning for Launch");
+    expect(project!.textContent).toContain("Maya restored Launch");
+    expect(video!.textContent).toContain("Maya restored Launch");
+    expect(version!.textContent).toContain("Maya restored a version of Launch");
+    expect(report!.textContent).toMatch(/^Maya exported the team report(?! something)/);
+  });
+
   it("shows an amount only where the server sent one", async () => {
     const [paid] = await rows(entry({ id: "1", action: "billing.invoice_paid", metadata: { amountCents: 5000, currency: "USD" } }));
     expect(paid!.textContent).toMatch(/50\.00/);

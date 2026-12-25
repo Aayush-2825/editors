@@ -13,7 +13,8 @@ const UnreadContext = React.createContext<number | null>(null);
  * arrives, when the connection is back, and when the window is: another tab may have
  * read some of it. The session boundary drops it with everything else that is cached.
  * What arrives is often about a project's videos (a version is ready, a review is
- * decided), so an open list of them is read again too.
+ * decided, a comment is written), so an open list of them, an open version, the review
+ * queue and the tasks are read again too.
  */
 export function NotificationProvider({ children }: { children: React.ReactNode }) {
   const client = useQueryClient();
@@ -27,6 +28,9 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       void client.invalidateQueries({ queryKey: ["edited"] });
       // The Edited section reads each video's task beside it, for its status.
       void client.invalidateQueries({ queryKey: ["tasks", "of-project"] });
+      for (const queryKey of [["version"], ["review-queue"], ["tasks", "board"], ["tasks", "list"]]) {
+        void client.invalidateQueries({ queryKey });
+      }
     };
     window.addEventListener("focus", readAgain);
     socket?.on("notification:new", onArrival);

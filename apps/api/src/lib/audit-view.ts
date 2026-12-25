@@ -58,6 +58,7 @@ const CHANGES: Record<string, readonly [string, string]> = {
   "billing.invoice_voided": ["previousStatus", "nextStatus"],
   "billing.invoice_voided_stale": ["previousStatus", "nextStatus"],
   "billing.payment_recorded": ["previousStatus", "nextStatus"],
+  "deliverable.delivered": ["before", "after"],
   "member.role_updated": ["previousRole", "nextRole"],
   "payout.request": ["from", "to"],
   "project.updated": ["before", "after"],

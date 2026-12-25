@@ -49,6 +49,25 @@ describe("something arriving", () => {
     expect(stale("tasks", "of-project", "p1")).toBe(true);
     expect(stale("tasks", "statuses")).toBe(false);
   });
+
+  it("reads an open version, its comments, the review queue and the tasks again", () => {
+    const client = new QueryClient();
+    const open = [
+      ["version", "v1"],
+      ["version", "v1", "comments"],
+      ["review-queue", "waiting", null, null],
+      ["tasks", "board", {}],
+      ["tasks", "list", {}],
+    ];
+    for (const key of open) client.setQueryData(key, 1);
+    render(
+      <QueryClientProvider client={client}>
+        <NotificationProvider>{null}</NotificationProvider>
+      </QueryClientProvider>,
+    );
+    act(() => socket.handlers.get("notification:new")!());
+    for (const key of open) expect(client.getQueryState(key)?.isInvalidated, key.join(" ")).toBe(true);
+  });
 });
 
 describe("the Inbox preview", () => {

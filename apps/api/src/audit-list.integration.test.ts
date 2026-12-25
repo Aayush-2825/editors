@@ -4,7 +4,7 @@
  * text, payment references, addresses and the platform's people are nobody's here.
  */
 import { randomUUID } from "node:crypto";
-import { auditLogs, comments, createRepository, eq, payoutRequests, projects, scripts, users, versions, workspaceMembers } from "@repo/db/testing";
+import { auditLogs, comments, createRepository, deliverables, eq, payoutRequests, projects, scripts, users, versions, workspaceMembers } from "@repo/db/testing";
 import { SYSTEM_SOURCE, writeReviewAudit } from "@repo/commands";
 import type { StorageClient } from "@repo/storage";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -282,6 +282,35 @@ describe("what it was done to, and what changed", () => {
     expect(changes("project.updated")).toEqual(expect.arrayContaining([{ from: "active", to: "completed" }, null]));
     expect(changes("script.reviewed")).toEqual([{ from: "in_review", to: "approved" }]);
     expect(changes("payout.request_approved")).toEqual([{ from: "pending", to: "approved" }]);
+  });
+
+  it("a delivery says that the video was approved before", async () => {
+    const w = await world();
+    await handle.db.update(versions).set({ reviewStatus: "approved" }).where(eq(versions.id, w.versionId));
+    await handle.db.update(deliverables).set({ status: "approved" }).where(eq(deliverables.id, w.deliverableId));
+    const [row] = await handle.db.select().from(deliverables).where(eq(deliverables.id, w.deliverableId));
+    const delivered = await as("pm", "POST", `/deliverables/${w.deliverableId}/deliver`, { expectedRowVersion: row!.rowVersion });
+    expect(delivered.statusCode, delivered.body).toBe(200);
+    expect((await list("pm")).find((row) => row.action === "deliverable.delivered")!.change).toEqual({ from: "approved", to: "delivered" });
+  });
+
+  it("a new rate and the payout switch keep what they replaced, and only the owner is shown an amount", async () => {
+    const rate = (rateCents: number) =>
+      as("owner", "PUT", `/payouts/profiles/${ids.editor}`, { rateMode: "per_deliverable", rateCents, currency: "USD" });
+    const [first, second] = [await rate(5000), await rate(7500)];
+    expect([first.statusCode, second.statusCode], second.body).toEqual([200, 200]);
+    for (const payoutsEnabled of [true, false]) {
+      const response = await as("owner", "PATCH", "/payouts/settings", { payoutsEnabled });
+      expect(response.statusCode, response.body).toBe(200);
+    }
+    const stored = await handle.db.select().from(auditLogs).orderBy(auditLogs.createdAt);
+    const of = (action: string) => stored.filter((row) => row.action === action).map((row) => row.metadata);
+    const at = (rateCents: number) => ({ rateMode: "per_deliverable", rateCents, currency: "USD" });
+    expect(of("payout.profile_updated").at(-1)).toMatchObject({ before: at(5000), after: at(7500) });
+    expect(of("payout.settings_updated").at(-1)).toMatchObject({ before: true, after: false });
+    const seen = async (who: Viewer) => JSON.stringify((await list(who)).filter((row) => row.action === "payout.profile_updated"));
+    expect(await seen("owner")).toContain("7500");
+    expect(await seen("pm")).not.toMatch(/5000|7500/);
   });
 
   it("a role change, a rename and a thing that is gone", async () => {

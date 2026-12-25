@@ -31,6 +31,7 @@ const DID: Record<string, string> = {
   "deliverable.reopened": "reopened",
   "guest.verified": "confirmed the address of",
   "invitation.resent": "sent the invitation again to",
+  "ledger.earning_accrued": "recorded an earning for",
   "member.access_changed": "changed the access of",
   "member.client_access_updated": "changed the projects of",
   "member.invitation_accepted": "accepted the invitation of",
@@ -49,6 +50,7 @@ const DID: Record<string, string> = {
   "project.deleted": "deleted",
   "project.member_assigned": "added a member to",
   "project.placed": "moved",
+  "project.restored": "restored",
   "project.updated": "updated",
   // Links were handed out for a batch. Whether the files were fetched is not known.
   "project_file.download_authorized": "requested raw file downloads from",
@@ -77,6 +79,7 @@ const DID: Record<string, string> = {
   "task.deleted": "deleted",
   "task.moved": "moved",
   "task.updated": "updated",
+  "team_dashboard.exported": "exported the team report",
   "upload.aborted": "cancelled an upload to",
   "upload.expired": "let an upload expire in",
   "upload.rejected": "rejected an upload to",
@@ -88,9 +91,11 @@ const DID: Record<string, string> = {
   "version.upload_completed": "uploaded",
   "video.asset_archived": "archived",
   "video.asset_deleted": "deleted",
+  "video.asset_restored": "restored",
   "video.asset_unarchived": "unarchived",
   "video.uploaded": "uploaded",
   "video.version_deleted": "deleted a version of",
+  "video.version_restored": "restored a version of",
   "workflow_status.created": "added the status",
   "workspace.created": "created the workspace",
   "workspace.grace_read_only": "locked the workspace over an unpaid invoice",
@@ -116,7 +121,7 @@ export function auditDid(action: string): string {
 
 /** These say the whole thing: no target follows. */
 export const standsAlone = (action: string) =>
-  action.startsWith("workspace.") || action.startsWith("billing.") || action === "payout.settings_updated";
+  action.startsWith("workspace.") || action.startsWith("billing.") || action === "payout.settings_updated" || action === "team_dashboard.exported";
 
 export function auditActor({ kind, name }: AuditLogEntry["actor"]): string {
   if (kind === "platform") return "Codec support";
