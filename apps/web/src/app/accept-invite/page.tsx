@@ -154,16 +154,6 @@ function AcceptInviteContent() {
   }, [initialId, fetchInviteAndSession, applyInviteResult]);
 
   const finishAndRedirect = async (invitationId: string) => {
-    if (consentAccepted) {
-      await api
-        .recordConsent({
-          consentType: "dpdp_processing",
-          granted: true,
-          policyVersion: "2026-11",
-        })
-        .catch(() => undefined);
-    }
-
     let joined: JoinedWorkspace;
     try {
       const accepted = await api.acceptInvitation(invitationId);
@@ -175,6 +165,16 @@ function AcceptInviteContent() {
       if (!already) throw new CopyError(invitationErrorMessage(err, errorCopy(err, "Could not accept invitation.")));
       notify({ message: `You already joined ${already.workspaceName}.`, tone: "success" });
       joined = already;
+    }
+    // The consent is for the workspace, so it is taken down only from somebody who is in it.
+    if (consentAccepted) {
+      await api
+        .recordConsent({
+          consentType: "dpdp_processing",
+          granted: true,
+          policyVersion: "2026-11",
+        })
+        .catch(() => undefined);
     }
     enterWorkspace(joined);
   };

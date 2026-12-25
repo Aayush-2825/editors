@@ -20,8 +20,6 @@ import type { FastifyPluginAsyncZod, ZodTypeProvider } from "fastify-type-provid
 import type { Redis } from "ioredis";
 import { z } from "zod";
 import {
-  extractTenantSlugFromHost,
-  extractTenantSlugFromOrigin,
   isAllowedCorsOrigin,
   workspaceSlugOfHost,
   type DomainConfig,
@@ -41,6 +39,8 @@ export interface MeRoutesDeps {
   domainConfig: DomainConfig;
   redis?: Redis;
 }
+
+const originHost = (origin: string | undefined) => (origin && URL.canParse(origin) ? new URL(origin).host : undefined);
 
 export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
   const repository = createRepository(deps.db);
@@ -183,18 +183,14 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
         (typeof request.headers["x-workspace-slug"] === "string"
           ? request.headers["x-workspace-slug"].trim().toLowerCase()
           : null) ??
-        extractTenantSlugFromHost(request.headers.host, deps.domainConfig.rootDomain) ??
-        extractTenantSlugFromOrigin(
-          typeof request.headers.origin === "string"
-            ? request.headers.origin
-            : undefined,
-          deps.domainConfig.rootDomain,
-        );
+        workspaceSlugOfHost(request.headers.host, deps.domainConfig) ??
+        workspaceSlugOfHost(originHost(request.headers.origin), deps.domainConfig);
 
-      let workspaceId: string | null = null;
-      if (slugCandidate) {
-        const ws = await findWorkspaceBySlug(deps.db, slugCandidate);
-        workspaceId = ws?.workspaceId ?? null;
+      // Somebody else's workspace and one that does not exist are the same answer, and neither is written to.
+      const memberships = slugCandidate ? await listMembershipsForUser(deps.db, actor.userId) : [];
+      const workspaceId = memberships.find((member) => member.workspaceSlug === slugCandidate)?.workspaceId ?? null;
+      if (slugCandidate && !workspaceId) {
+        throw new ApiHttpError(403, "FORBIDDEN", "You do not have access to this workspace.");
       }
 
       const ipAddress = getClientIp(request);
