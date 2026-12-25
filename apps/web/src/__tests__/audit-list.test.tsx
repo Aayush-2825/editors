@@ -73,6 +73,21 @@ describe("audit log", () => {
     expect(unknown!.textContent).not.toContain("something.new");
   });
 
+  it("says when the files of something deleted are gone for good", async () => {
+    const system = { kind: "system", id: "media_purge", name: null } as const;
+    const gone = { name: null, projectId: "p1", projectName: "Launch", deliverableId: null, versionId: null };
+    const purged = await rows(
+      ...(["video_asset", "version", "project_file"] as const).map((type) =>
+        entry({ id: type, action: "media.purged", actor: system, target: { type, id: "x", ...gone } }),
+      ),
+    );
+    expect(purged.map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Codec Studio permanently deleted the files of a video"),
+      expect.stringContaining("Codec Studio permanently deleted the files of a video"),
+      expect.stringContaining("Codec Studio permanently deleted a file"),
+    ]);
+  });
+
   it("says that raw files were asked for, not that they arrived", async () => {
     const [row] = await rows(entry({ id: "1", action: "project_file.download_authorized", metadata: { count: 200 } }));
     expect(row!.textContent).toContain("Maya requested raw file downloads from Launch");

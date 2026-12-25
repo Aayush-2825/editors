@@ -50,7 +50,7 @@ function AuditRow({ entry }: { entry: AuditLogEntry }) {
   return (
     <li className="flex flex-col gap-0.5 py-2">
       <p className="text-body-sm break-words text-fg-primary">
-        <span className="font-semibold text-fg-strong">{auditActor(entry.actor)}</span> {auditDid(entry.action)}
+        <span className="font-semibold text-fg-strong">{auditActor(entry.actor)}</span> {auditDid(entry.action, entry.target.type)}
         {standsAlone(entry.action) ? null : (
           <>
             {" "}
