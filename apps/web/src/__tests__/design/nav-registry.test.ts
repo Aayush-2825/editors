@@ -102,6 +102,21 @@ describe("nav registry", () => {
     expect(ids("platform_admin")).not.toContain("payouts");
   });
 
+  it("puts Home first for everyone who works here, and Team only before who runs it", () => {
+    const actions = ["view_studio", "view_team"];
+    const seen = (role: Parameters<typeof visibleNavEntries>[0], allowed = actions) =>
+      visibleNavEntries(role, { actions: allowed, flags: { ...NAV_FLAGS } }).map(({ id, href }) => `${id} ${href}`);
+    for (const role of ["agency_owner", "project_manager", "editor", "scriptwriter"] as const) {
+      expect(seen(role)[0], role).toBe("home /");
+    }
+    expect(seen("client_reviewer")).toEqual([]);
+    expect(seen("agency_owner")).toContain("team /team");
+    expect(seen("project_manager")).toContain("team /team");
+    expect(seen("project_manager", ["view_studio"])).not.toContain("team /team");
+    expect(seen("editor")).not.toContain("team /team");
+    expect(seen("scriptwriter")).not.toContain("team /team");
+  });
+
   it("shows Billing to owners only", () => {
     const all = { actions: null, flags: { ...NAV_FLAGS } };
     const ids = (role: Parameters<typeof visibleNavEntries>[0]) =>

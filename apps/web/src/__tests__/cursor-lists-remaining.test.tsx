@@ -5,6 +5,7 @@
  */
 import * as React from "react";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { NuqsTestingAdapter } from "nuqs/adapters/testing";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BillingSettings as BillingPage } from "@/components/settings/billing-settings";
 import TeamManagementPage from "@/app/team/page";
@@ -93,9 +94,24 @@ describe("team page", () => {
     email: `invite${n}@x.test`,
     role: "editor",
     status: "pending",
-    expiresAt: "2027-01-01T00:00:00Z",
+    inviterId: `u${n}`,
+    clientId: null,
+    projectIds: [],
+    createdAt: "2026-12-01T00:00:00Z",
+    expiresAt: "2099-01-01T00:00:00Z",
   });
+  const openTeam = () =>
+    renderWithTooltips(
+      <NuqsTestingAdapter>
+        <TeamManagementPage />
+      </NuqsTestingAdapter>,
+    );
   beforeEach(() => {
+    api.getCurrentWorkspace.mockResolvedValue({
+      workspace: { id: "w", name: "Studio", status: "active" },
+      actor: { userId: "u0", name: "Maya", email: "maya@x.test" },
+      _perm: { actions: ["view_studio", "view_team", "manage_team"] },
+    });
     const members = twoPages("members", [member(1)], [member(2)]);
     const invitations = twoPages("invitations", [invitation(1)], [invitation(2)], { _perm: { actions: ["manage_team"] } });
     api.listMembers.mockImplementation((_slug, page: { cursor?: string } = {}) => members(page.cursor));
@@ -105,7 +121,7 @@ describe("team page", () => {
   });
 
   it("loads more members", async () => {
-    renderWithTooltips(<TeamManagementPage />);
+    openTeam();
     await screen.findByText("Person 1");
     expect(screen.queryByText("Person 2")).toBeNull();
     await more();
@@ -113,21 +129,18 @@ describe("team page", () => {
     expect(screen.getByText("Person 1")).toBeDefined();
   });
 
-  it("loads more invitations", async () => {
-    renderWithTooltips(<TeamManagementPage />);
-    await screen.findByText("Person 1");
-    fireEvent.mouseDown(screen.getByRole("tab", { name: /Invitations/ }), { button: 0 });
-    await screen.findByText("invite1@x.test");
-    await more();
-    expect(await screen.findByText("invite2@x.test")).toBeDefined();
+  it("reads every page of invitations for the pending ones", async () => {
+    openTeam();
+    const list = await screen.findByRole("list", { name: "Pending invitations" });
+    expect(list.querySelectorAll("li")).toHaveLength(2);
   });
 
   it("reads every client for the names and the picker", async () => {
     const clients = twoPages("clients", [{ id: "c1", name: "First" }], [{ id: "c2", name: "Second client" }]);
     api.listClients.mockImplementation((_slug, page: { cursor?: string } = {}) => clients(page.cursor));
     api.listMembers.mockResolvedValue({ members: [{ ...member(1), role: "client_reviewer", clientId: "c2" }], nextCursor: null });
-    renderWithTooltips(<TeamManagementPage />);
-    expect((await screen.findAllByText("Second client")).length).toBeGreaterThan(0);
+    openTeam();
+    expect((await screen.findAllByText(/^Second client/)).length).toBeGreaterThan(0);
   });
 });
 
