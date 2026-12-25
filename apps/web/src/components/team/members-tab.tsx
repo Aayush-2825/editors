@@ -48,10 +48,19 @@ export interface MembersTabProps {
 /** Why the lock holds something back, for who is reading. */
 const lockedReason = (perm: Perm | undefined) => readOnlyReason(perm?.actions.includes("view_billing") ?? false);
 
+const clientName = (id: string | null, clients: Clients) => clients?.items.find((client) => client.id === id)?.name;
+
+/** Which invitation, in words: nobody's address is shown, so what tells two apart is whose client, when and by whom. */
+function aboutInvitation({ role, clientId, createdAt }: WorkspaceInvitationRow, clients: Clients, inviter: string | undefined) {
+  const client = clientName(clientId, clients);
+  const sent = new Date(createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return `${roleLabel(role)} invitation${client ? ` for ${client}` : ""}, sent ${sent}${inviter ? ` by ${inviter}` : ""}`;
+}
+
 /** What somebody sees: their client, and how many of its projects. */
 function scopeOf({ clientId, projectIds }: Pick<WorkspaceMemberRow, "clientId" | "projectIds">, clients: Clients) {
   if (clientId === null) return null;
-  const name = clients?.items.find((client) => client.id === clientId)?.name;
+  const name = clientName(clientId, clients);
   return [name, projectIds.length === 0 ? "No projects yet" : plural(projectIds.length, "project")].filter(Boolean).join(" · ");
 }
 
@@ -226,7 +235,7 @@ function PendingInvitations({
 }: Omit<MembersTabProps, "me"> & { tab: React.RefObject<HTMLElement | null>; members: readonly WorkspaceMemberRow[] }) {
   const queryClient = useQueryClient();
   const { push } = useToast();
-  const [withdrawing, setWithdrawing] = React.useState<WorkspaceInvitationRow | null>(null);
+  const [withdrawing, setWithdrawing] = React.useState<{ id: string; about: string } | null>(null);
   const [sending, setSending] = React.useState<string | null>(null);
   const list = useQuery({ queryKey: ["team", "invitations"], queryFn: fetchInvitations, staleTime: 0 });
   const { willBeReplaced, rowRef } = useFocusOnReplacement(tab, list.data?.items);
@@ -276,8 +285,8 @@ function PendingInvitations({
       <ul aria-label="Pending invitations" className="divide-y divide-subtle">
         {waiting.map((invitation) => {
           const mayDecide = canGrantPrivileged || !isPrivileged(invitation.role);
-          const role = roleLabel(invitation.role);
           const inviter = members.find((member) => member.userId === invitation.inviterId)?.name;
+          const about = aboutInvitation(invitation, clients, inviter);
           const menu = permMenu(perm, [
             { label: "Copy link", onSelect: () => void copyLink(invitation.id) },
             mayDecide && { label: "Send again", needs: "manage_team", onSelect: () => void sendAgain(invitation) },
@@ -285,21 +294,21 @@ function PendingInvitations({
               label: "Withdraw invitation",
               needs: "manage_team",
               destructive: true,
-              onSelect: () => setWithdrawing(invitation),
+              onSelect: () => setWithdrawing({ id: invitation.id, about }),
             },
           ], lockedReason(perm));
           return (
             <li key={invitation.id} ref={rowRef(invitation.id)} aria-busy={sending === invitation.id || undefined} className="flex items-center gap-3 py-2">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-body-sm font-semibold text-fg-strong">
-                  {[role, scopeOf(invitation, clients)].filter(Boolean).join(" · ")}
+                  {[roleLabel(invitation.role), scopeOf(invitation, clients)].filter(Boolean).join(" · ")}
                 </p>
                 <p className="flex flex-wrap items-center gap-x-3 text-caption text-fg-secondary">
                   <span>{`Sent ${since(invitation.createdAt)} ago${inviter ? ` by ${inviter}` : ""}`}</span>
                   {isPast(invitation.expiresAt) ? <StatusLabel status="attention" label="Expired" /> : null}
                 </p>
               </div>
-              <ActionMenu title={`the ${role} invitation`}>{menu}</ActionMenu>
+              <ActionMenu title={`the ${about}`}>{menu}</ActionMenu>
             </li>
           );
         })}
@@ -308,7 +317,7 @@ function PendingInvitations({
         <p className="text-caption text-fg-muted">{`Only the ${PICKER_CAP} newest invitations were looked through.`}</p>
       ) : null}
       {withdrawing ? (
-        <WithdrawDialog invitation={withdrawing} onDone={onChanged} onClose={() => setWithdrawing(null)} />
+        <WithdrawDialog {...withdrawing} onDone={onChanged} onClose={() => setWithdrawing(null)} />
       ) : null}
     </Section>
   );

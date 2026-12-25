@@ -326,7 +326,7 @@ describe("a pending invitation (ARCHITECTURE 6.6)", () => {
 
   it("is sent again without a client when it has none", async () => {
     open();
-    await choose("Actions for the Editor invitation", "Send again");
+    await choose(/^Actions for the Editor invitation/, "Send again");
     await waitFor(() => expect(api.createInvitation).toHaveBeenCalledTimes(1));
     const [body] = api.createInvitation.mock.calls[0]!;
     expect(body).toEqual({ email: "i-editor@invited.test", role: "editor", employmentType: "in_house" });
@@ -336,7 +336,7 @@ describe("a pending invitation (ARCHITECTURE 6.6)", () => {
 
   it("is sent again to the same client and projects", async () => {
     open();
-    await choose("Actions for the Client reviewer invitation", "Send again");
+    await choose(/^Actions for the Client reviewer invitation/, "Send again");
     await waitFor(() =>
       expect(api.createInvitation).toHaveBeenCalledWith({
         email: "i-client@invited.test",
@@ -412,7 +412,7 @@ describe("a pending invitation (ARCHITECTURE 6.6)", () => {
   it("offers a manager neither sending nor withdrawing one for an owner", async () => {
     signIn(MANAGER);
     open();
-    await openMenu("Actions for the Owner invitation");
+    await openMenu(/^Actions for the Owner invitation/);
     expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Copy link"]);
   });
 
@@ -420,7 +420,7 @@ describe("a pending invitation (ARCHITECTURE 6.6)", () => {
     // The page still thinks this person is an owner.
     api.createInvitation.mockRejectedValue(forbidden());
     open();
-    await choose("Actions for the Owner invitation", "Send again");
+    await choose(/^Actions for the Owner invitation/, "Send again");
     await waitFor(() =>
       expect(toast).toHaveBeenCalledWith({
         message: "Only an owner can invite an owner or a project manager.",
@@ -432,9 +432,38 @@ describe("a pending invitation (ARCHITECTURE 6.6)", () => {
     expect(JSON.stringify(toast.mock.calls)).not.toContain("policy says no");
   });
 
+  it("is told from the next one by client, sender and time, never by address", async () => {
+    api.listInvitations.mockResolvedValue({
+      invitations: [
+        invitation("i-1", "editor", { createdAt: "2026-12-20T09:00:00Z" }),
+        invitation("i-2", "editor", { createdAt: "2026-12-20T09:20:00Z" }),
+        invitation("i-3", "editor", { createdAt: "2026-12-20T09:00:00Z", inviterId: "noor" }),
+        invitation("i-4", "client_reviewer", { clientId: "acme", projectIds: ["p1"], createdAt: "2026-12-20T09:00:00Z" }),
+        invitation("i-5", "client_reviewer", { clientId: "zed", projectIds: ["p3"], createdAt: "2026-12-20T09:00:00Z" }),
+      ],
+      nextCursor: null,
+      _perm: { actions: [] },
+    });
+    open();
+    await screen.findByRole("button", { name: /invitation for Acme, sent 20 Dec, \d\d:\d\d by Maya$/ });
+    const names = within(await pending()).getAllByRole("button").map((button) => button.getAttribute("aria-label")!);
+    expect(new Set(names).size).toBe(5);
+    expect(names[2]).toMatch(/^Actions for the Editor invitation, sent 20 Dec, \d\d:\d\d by Noor$/);
+    expect(names.join()).not.toMatch(/@|\.test/);
+
+    for (const name of names) {
+      await choose(name, "Withdraw invitation");
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog.textContent).toContain(name.replace("Actions for the ", ""));
+      expect(dialog.textContent).not.toMatch(/@|\.test/);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+  });
+
   it("is withdrawn after a question", async () => {
     open();
-    await choose("Actions for the Editor invitation", "Withdraw invitation");
+    await choose(/^Actions for the Editor invitation/, "Withdraw invitation");
     const dialog = await screen.findByRole("dialog");
     expect(api.revokeInvitation).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Withdraw invitation" }));
