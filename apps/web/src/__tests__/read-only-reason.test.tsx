@@ -36,7 +36,8 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
-  return { ...actual, api: { ...actual.api, ...mocks.api } };
+  // Nothing was chosen of any list.
+  return { ...actual, apiRequest: async () => ({ prefs: {} }), api: { ...actual.api, ...mocks.api } };
 });
 vi.mock("@/components/providers", () => ({ useWorkspaceSession: () => mocks.session }));
 vi.mock("@/lib/auth-client", () => ({

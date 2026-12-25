@@ -7,6 +7,7 @@ import { ProjectSharesPanel } from "@/components/video/project-shares-panel";
 import { ApiClientError } from "@/lib/api-client";
 import { GENERIC_ERROR } from "@/lib/reason-copy";
 import { renderWithTooltips } from "./render";
+import { serveViews, type SavedViews } from "./saved-views";
 
 const mocks = vi.hoisted(() => ({
   api: {
@@ -21,10 +22,13 @@ const mocks = vi.hoisted(() => ({
   },
   push: vi.fn(),
   writeText: vi.fn(),
+  request: vi.fn(),
 }));
+/** What the person chose before, by list. */
+let saved: SavedViews;
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
-  return { ...actual, api: { ...actual.api, ...mocks.api } };
+  return { ...actual, apiRequest: mocks.request, api: { ...actual.api, ...mocks.api } };
 });
 vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ push: mocks.push }) }));
 
@@ -54,6 +58,8 @@ beforeAll(() => {
 });
 beforeEach(() => {
   vi.resetAllMocks();
+  saved = {};
+  mocks.request.mockImplementation((path: string, init?: RequestInit) => serveViews(saved)(path, init));
   mocks.writeText.mockResolvedValue(undefined);
   api.createShareLink.mockResolvedValue({ shareLink: {}, token: "tok" });
   api.listProjectVideos.mockResolvedValue({ assets: [{ id: "d1", title: "Teaser" }, { id: "d2", title: "Trailer" }], nextCursor: null });
@@ -270,5 +276,21 @@ describe("the Shares panel", () => {
   it("offers nothing on a revoked link that nobody opened", async () => {
     await mount([link({ status: "revoked", guestCount: 0, _perm: { actions: ["view"], denied: { share_link_revoke: "state" } } })]);
     expect(screen.queryByRole("button", { name: /Actions for/ })).toBeNull();
+  });
+
+  it("shows the details of each link or leaves them out, as the person left it", async () => {
+    await mount([link({ hasPasscode: true, guestCount: 2, undeliveredCount: 1 })]);
+    expect(screen.getByText(/Passcode/)).toBeTruthy();
+    expect(screen.getByText("2 guests")).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show details" }));
+    expect(screen.queryByText(/Passcode/)).toBeNull();
+    expect(screen.queryByText("2 guests")).toBeNull();
+    await waitFor(() => expect(saved).toEqual({ shares: { showDetails: false } }));
+    cleanup();
+    await mount([link({ hasPasscode: true, undeliveredCount: 1 })]);
+    expect(screen.queryByText(/Passcode/)).toBeNull();
+    // What somebody has to see to is never left out.
+    expect(screen.getByText("Active")).toBeTruthy();
+    expect(screen.getByText("Email not delivered")).toBeTruthy();
   });
 });

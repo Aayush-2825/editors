@@ -34,7 +34,8 @@ const api = vi.hoisted(() => ({
 
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
-  return { ...actual, api: { ...actual.api, ...api } };
+  // Nothing was chosen of any list.
+  return { ...actual, apiRequest: async () => ({ prefs: {} }), api: { ...actual.api, ...api } };
 });
 vi.mock("@/lib/auth-client", () => ({
   getApiBaseUrl: () => "http://localhost:4000",
