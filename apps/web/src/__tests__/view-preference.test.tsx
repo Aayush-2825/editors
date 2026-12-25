@@ -140,6 +140,47 @@ describe("saving", () => {
     expect(screen.getByText("grid at grid")).toBeTruthy();
   });
 
+  it("carries a choice that failed to the next list, and saves it with the next choice", async () => {
+    saved = { clients: { lens: "list" } };
+    const { client, rerender } = show(<List key="first" />);
+    await screen.findByText("list at null");
+    mocks.request.mockRejectedValue(new ApiClientError(500, "INTERNAL", "raw"));
+    press("Grid");
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(1));
+    function Sort() {
+      const { prefs, save } = useViewPreference("clients");
+      return <button onClick={() => save({ sort: "name_asc" })}>{`Sort ${prefs.lens}`}</button>;
+    }
+    rerender(<QueryClientProvider client={client}><List key="next" /><Sort /></QueryClientProvider>);
+    expect(screen.getByText("grid at null")).toBeTruthy();
+    mocks.request.mockImplementation(serve);
+    press("Sort grid");
+    await waitFor(() => expect(saved.clients).toEqual({ lens: "grid", sort: "name_asc" }));
+    expect(mocks.toast).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not go back to waiting when what was saved could not be read and is read again for the save", async () => {
+    mocks.request.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const seen: string[] = [];
+    function Tree() {
+      const { prefs, isReady, save } = useViewPreference("tree");
+      const text = isReady ? (prefs.collapsed ? "Closed" : "Open") : "Reading";
+      React.useEffect(() => void seen.push(text), [text]);
+      return isReady ? <button onClick={() => save({ collapsed: true })}>{text}</button> : <p>{text}</p>;
+    }
+    show(<Tree />);
+    await screen.findByRole("button", { name: "Open" });
+    const waiting = held();
+    press("Open");
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Closed" })).toBeTruthy();
+    await act(async () => waiting[0]!());
+    await waitFor(() => expect(waiting).toHaveLength(2));
+    await act(async () => waiting[1]!());
+    expect(saved.tree).toEqual({ collapsed: true });
+    expect(seen).toEqual(["Reading", "Open", "Closed"]);
+  });
+
   it("shows the choice in the next list that opens, before the server has answered", async () => {
     saved = { clients: { lens: "list" } };
     const { client, rerender } = show(<List key="first" />);

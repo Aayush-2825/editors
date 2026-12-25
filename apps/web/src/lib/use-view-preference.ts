@@ -67,7 +67,9 @@ export function useViewPreference<S extends ViewPreferenceScope>(scope: S, { ena
     setChosen((current) => ({ ...current, ...change }));
     mutate(change);
   };
-  return { prefs: { ...data, ...chosen } as Prefs, isReady: !isPending, save };
+  // What could not be read is read again for a save, and is pending then: the choice stays on screen.
+  const isReady = !isPending || Object.keys(chosen).length > 0;
+  return { prefs: { ...data, ...chosen } as Prefs, isReady, save };
 }
 
 type LensScope = { [S in ViewPreferenceScope]: ViewPreferences[S] extends { lens?: string } ? S : never }[ViewPreferenceScope];
