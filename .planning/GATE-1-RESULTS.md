@@ -23,7 +23,7 @@ How it was run: a new database, seeded fresh, with its own Redis, storage and ma
 | 9 | Guest comments; approval without a code refused; with the code it counts | Guest | Both | **Pass** | `403 email_unverified`, then approved with the mailed code. Task `approved`, one earning of $75.00. |
 | 10 | Delivered; Client told; download authorised and audited | Manager, Client | Both | **Pass** | Mail "Final files ready", `hero_v2.mov` downloaded, `asset.download_authorized` in the audit log. |
 | 11 | Retry and second tab: no second earning, `REQUEST_CLOSED` | Guest, Client | Both | **Pass** | Same key: the first answer again. Second tab and the Client's old tab: `409 REQUEST_CLOSED`. Still one decision and one earning. |
-| 12a | Every audit entry has actor, target, before and after | Owner, Manager | Both | **Pass after fixes** | No entry of the run lacks an actor or a target. Three changes had no before and after: fixed (B, C). The Manager sees no amounts; Editor and Client are refused. Actions outside the scenario: finding 3. |
+| 12a | Every audit entry has actor, target, before and after | Owner, Manager | Both | **Pass after fixes** | No entry of the run lacks an actor or a target. Three changes had no before and after: fixed (B, C). The old pay rate and the old value of the payout switch are now stored in the metadata of the entry, for Owners only; the API sends them to nobody and no screen shows them yet. The Manager sees no amounts; Editor and Client are refused. Actions outside the scenario: finding 3. |
 | 12b | Other open tabs update without reload | All | Both | **Fail, accepted as a known gap** | Passes for people who are notified, after fix A. An Owner's open project page, version page and task board did not change. The version page catches up when its tab gets the focus; the board needs a reload. Finding 1. |
 
 The Owner's part was to turn payouts on, set the rate, watch open pages, and read the audit log.
@@ -79,7 +79,7 @@ Each has a test that failed first.
 |---|---|---|
 | A | `b959873` | An open version page, the review queue and the tasks did not change when a notification arrived. |
 | B | `fb0714b` | The audit entry of a delivery had no before and after. |
-| C | `2c126b0` | The audit entries of a pay rate and of the payout switch did not keep the old value. |
+| C | `2c126b0` | The audit entries of a pay rate and of the payout switch did not keep the old value. It is stored now (`before` and `after` in the metadata) and not shown yet: the API leaves both out for everyone. If a screen shows them later, it must be to Owners only. |
 | D | `6ced297` | The audit log called an earning, a restore and an exported report "made a change to". |
 
 `d1cb554` corrects a type error in the test of B.
