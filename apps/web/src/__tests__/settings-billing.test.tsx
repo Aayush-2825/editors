@@ -71,6 +71,11 @@ describe("settings list", () => {
     expect(link("Notifications")).not.toBeNull();
     expect(link("Billing and storage")).toBeNull();
   });
+
+  it("keeps clear of what stands above it, such as the read-only banner", () => {
+    const { container } = renderWithTooltips(<SettingsPanes current="security" />);
+    expect((container.firstElementChild as HTMLElement).classList).toContain("pt-4");
+  });
 });
 
 describe("billing pane", () => {

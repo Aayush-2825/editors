@@ -24,7 +24,7 @@ export function SettingsPanes({ current, children }: { current: SettingsPane | n
   const workspace = useWorkspaceSession()?.currentWorkspace;
   const shown = PANES.filter(({ inStudio, needs }) => (!inStudio || workspace) && (!needs || offers(workspace?._perm, needs)));
   return (
-    <div className="flex w-full flex-col gap-4 md:flex-row md:gap-8">
+    <div className="flex w-full flex-col gap-4 pt-4 md:flex-row md:gap-8">
       {current === null ? null : (
         <Link href="/settings" className="flex min-h-11 items-center gap-1 text-body-sm font-semibold text-fg-secondary md:hidden">
           <ChevronLeftIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-4" />
