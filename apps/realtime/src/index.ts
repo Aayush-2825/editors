@@ -8,6 +8,8 @@ import {
   createDb,
   eq,
   inArray,
+  isNull,
+  users,
   workspaceMembers,
   workspaces,
 } from "@repo/db";
@@ -222,6 +224,22 @@ export function createRealtimeServer(options?: {
     );
   });
 
+  /**
+   * The person's place in the workspace as the database has it now, or null once they left it or
+   * deleted their account. A session cookie is good for five minutes after either, and a deleted
+   * account keeps its memberships.
+   */
+  const memberOf = async (workspaceId: string, userId: string) => {
+    const [member] = await repository
+      .systemScope(workspaceId, "realtime handshake")
+      .select({ role: workspaceMembers.role })
+      .from(workspaceMembers)
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
+      .where(and(eq(workspaceMembers.userId, userId), isNull(users.deletedAt)))
+      .limit(1);
+    return member ?? null;
+  };
+
   io.use(async (socket, next) => {
     try {
       const cookieHeader = socket.handshake.headers.cookie ?? "";
@@ -249,18 +267,7 @@ export function createRealtimeServer(options?: {
         return next(new Error("WORKSPACE_UNAVAILABLE"));
       }
 
-      const repo = repository.systemScope(ws.workspaceId, "realtime handshake");
-      const [member] = await repo
-        .select({ role: workspaceMembers.role })
-        .from(workspaceMembers)
-        .where(
-          and(
-            eq(workspaceMembers.workspaceId, ws.workspaceId),
-            eq(workspaceMembers.userId, sessionResult.user.id),
-          ),
-        )
-        .limit(1);
-
+      const member = await memberOf(ws.workspaceId, sessionResult.user.id);
       if (!member || !canConnectToWorkspaceRealtime(member.role)) {
         return next(new Error("FORBIDDEN"));
       }
@@ -291,6 +298,16 @@ export function createRealtimeServer(options?: {
     const wsRoom = `ws:${data.workspaceId}`;
     void socket.join(wsRoom);
     void socket.join(`${wsRoom}:user:${data.userId}`);
+    // A change between the handshake's check and this moment found no socket here to put out.
+    memberOf(data.workspaceId, data.userId).then(
+      (member) => {
+        if (member?.role !== data.role) socket.disconnect(true);
+      },
+      (error: unknown) => {
+        console.error("[realtime] Could not check a connection again:", error instanceof Error ? error.message : String(error));
+        socket.disconnect(true);
+      },
+    );
 
     let wsOnline = onlineByWorkspace.get(data.workspaceId);
     if (!wsOnline) {
