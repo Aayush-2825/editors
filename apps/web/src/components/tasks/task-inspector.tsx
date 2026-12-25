@@ -3,12 +3,13 @@
 import * as React from "react";
 import { Trash2Icon, XIcon } from "lucide-react";
 import type { TaskPriority } from "@repo/shared";
-import { Button, Field, IconButton, InlineLabel, InlineSelect, Input, Textarea } from "@/components/ui";
+import { Button, Field, FormDialog, IconButton, InlineLabel, InlineSelect, Input, Textarea } from "@/components/ui";
 import type { WorkflowStatusRow, WorkspaceMemberRow, WorkspaceTaskRow } from "@/lib/api-client";
-import { dueText, endOfDay } from "@/lib/hierarchy";
+import { dueText } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { isLocked, locked, offers } from "@/lib/perm";
 import { isReopening, refusalOf } from "./board-rules";
+import { DeadlineField } from "./deadline-field";
 import { PRIORITIES } from "./new-task-dialog";
 import { TaskComments } from "./task-comments";
 import { TaskFiles } from "./task-files";
@@ -39,6 +40,7 @@ function blockedFor(task: WorkspaceTaskRow, status: WorkflowStatusRow): string |
 export function TaskInspector({ task, statuses, people, readOnly, onClose, onUpdate, onDelete }: TaskInspectorProps) {
   const perm = task._perm;
   const canUpdate = offers(perm, "update");
+  const [isDeleting, setIsDeleting] = React.useState(false);
   const reasonFor = (action: string) => (locked(perm, action) ? readOnly : undefined);
   const priority = PRIORITIES.find(({ value }) => value === task.priority)?.label ?? task.priority;
 
@@ -97,13 +99,7 @@ export function TaskInspector({ task, statuses, people, readOnly, onClose, onUpd
         </Line>
         <Line label="Deadline">
           {perm?.actions.includes("update") ? (
-            <Input
-              flat
-              type="date"
-              aria-label="Deadline"
-              value={task.dueAt?.slice(0, 10) ?? ""}
-              onChange={(event) => void onUpdate({ dueAt: endOfDay(event.target.value) })}
-            />
+            <DeadlineField task={task} onSave={onUpdate} />
           ) : (
             <InlineLabel label="Deadline" text={dueText(task.dueAt) ?? "None"} />
           )}
@@ -121,11 +117,21 @@ export function TaskInspector({ task, statuses, people, readOnly, onClose, onUpd
 
       {offers(perm, "delete") ? (
         <div className="border-t border-subtle pt-3">
-          <Button flat variant="ghost" onClick={() => void onDelete()} disabledReason={reasonFor("delete")}>
+          <Button flat variant="ghost" onClick={() => setIsDeleting(true)} disabledReason={reasonFor("delete")}>
             <Trash2Icon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-4" />
             Delete task
           </Button>
         </div>
+      ) : null}
+      {isDeleting ? (
+        <FormDialog
+          title={`Delete ${task.title}?`}
+          description="This permanently deletes the task and all its comments. They cannot be restored from Recently deleted. Its videos stay in the project."
+          submitLabel="Delete task"
+          destructive
+          onSubmit={onDelete}
+          onClose={() => setIsDeleting(false)}
+        />
       ) : null}
     </div>
   );

@@ -259,6 +259,9 @@ describe("a task", () => {
   it("closes when it is deleted", async () => {
     view("?task=t1");
     fireEvent.click(within(await details()).getByRole("button", { name: "Delete task" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Cut the hero?" });
+    expect(mocks.api.deleteTask).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete task" }));
     await waitFor(() => expect(mocks.api.deleteTask).toHaveBeenCalledWith("t1"));
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
   });

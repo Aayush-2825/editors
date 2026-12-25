@@ -95,6 +95,7 @@ describe("what may be changed", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Assignee" }), { target: { value: "" } });
     fireEvent.change(screen.getByRole("combobox", { name: "Priority" }), { target: { value: "low" } });
     fireEvent.change(screen.getByLabelText("Deadline"), { target: { value: "2026-08-20" } });
+    fireEvent.blur(screen.getByLabelText("Deadline"));
     expect(calls.onUpdate.mock.calls.map(([patch]) => patch)).toEqual([
       { assigneeId: "u1" },
       { assigneeId: null },
@@ -124,6 +125,147 @@ describe("what may be changed", () => {
     expect(calls.onDelete).not.toHaveBeenCalled();
     fireEvent.focus(status);
     expect((await screen.findByRole("tooltip")).textContent).toContain(READ_ONLY);
+  });
+});
+
+describe("its deadline", () => {
+  const field = () => screen.getByLabelText<HTMLInputElement>("Deadline");
+  const type = (...days: string[]) => {
+    for (const value of days) fireEvent.change(field(), { target: { value } });
+  };
+  /** What a browser reports of a date with a part still missing: no value, as if it were empty, and bad input. */
+  const halfTyped = () => {
+    type("");
+    Object.defineProperty(field(), "validity", { configurable: true, value: { badInput: true } });
+  };
+  const leave = () => fireEvent.blur(field());
+  const enter = () => fireEvent.keyDown(field(), { key: "Enter" });
+  const sent = () => calls.onUpdate.mock.calls.map(([patch]) => patch);
+
+  it.each([
+    ["is left", leave],
+    ["has Enter pressed in it", enter],
+    ["has Enter pressed in it and is left", () => [enter(), leave()]],
+  ])("is saved once, whole, when the field %s", async (_name, done) => {
+    show();
+    type("0002-08-15", "0020-08-15", "0202-08-15", "2027-08-15");
+    expect(sent()).toEqual([]);
+    done();
+    await waitFor(() => expect(sent()).toEqual([{ dueAt: "2027-08-15T23:59:59.000Z" }]));
+  });
+
+  it.each([
+    ["with a part missing", halfTyped],
+    ["in the year 202", () => type("0202-08-15")],
+    ["in the year 1899", () => type("1899-12-31")],
+    ["in the year 2101", () => type("2101-01-01")],
+    ["in a year of five digits", () => type("20270-08-15")],
+  ])("stays as it was when a date is abandoned %s", (_name, abandon) => {
+    show();
+    abandon();
+    leave();
+    expect(sent()).toEqual([]);
+    expect(field().value).toBe("2026-08-14");
+  });
+
+  it("is not made up from a half-typed date where there was none", () => {
+    show({ dueAt: null });
+    halfTyped();
+    leave();
+    expect(sent()).toEqual([]);
+    expect(field().value).toBe("");
+  });
+
+  it.each([
+    ["left", leave],
+    ["confirmed with Enter", enter],
+  ])("is cleared when the field is emptied and %s", async (_name, done) => {
+    show();
+    type("");
+    expect(sent()).toEqual([]);
+    done();
+    await waitFor(() => expect(sent()).toEqual([{ dueAt: null }]));
+  });
+
+  it("is not sent when it is what it was", () => {
+    show();
+    type("2027-08-15", "2026-08-14");
+    leave();
+    expect(sent()).toEqual([]);
+  });
+
+  it("follows what the server has", () => {
+    const panel = (extra: object) => <TaskInspector task={taskOf(extra)} statuses={STATUSES} people={PEOPLE} readOnly={READ_ONLY} {...calls} />;
+    const { rerender } = renderWithTooltips(panel({}));
+    type("2027-08-15");
+    rerender(panel({ title: "Another title" }));
+    expect(field().value).toBe("2027-08-15");
+    rerender(panel({ dueAt: "2026-09-01T23:59:59.000Z" }));
+    expect(field().value).toBe("2026-09-01");
+    type("2027-08-15");
+    rerender(panel({ id: "t2", dueAt: "2026-09-01T23:59:59.000Z" }));
+    expect(field().value).toBe("2026-09-01");
+  });
+
+  it("shows the saved day again when the server refused the new one, which can be tried again", async () => {
+    show();
+    type("2027-08-15");
+    leave();
+    // `onUpdate` says what went wrong and reads the task again; the task has not changed.
+    await waitFor(() => expect(field().value).toBe("2026-08-14"));
+    type("2027-08-15");
+    leave();
+    expect(sent()).toHaveLength(2);
+  });
+});
+
+describe("deleting it", () => {
+  const ask = async () => {
+    const opener = screen.getByRole("button", { name: "Delete task" });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(calls.onDelete).not.toHaveBeenCalled();
+    return screen.findByRole("dialog", { name: "Delete Cut the hero?" });
+  };
+
+  it("is asked first, and says that nothing brings it back", async () => {
+    show();
+    const dialog = await ask();
+    expect(dialog.textContent).toContain("This permanently deletes the task and all its comments.");
+    expect(dialog.textContent).toContain("They cannot be restored from Recently deleted.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete task" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls.onDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["Cancel", (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }))],
+    ["Escape", (dialog: HTMLElement) => fireEvent.keyDown(dialog, { key: "Escape" })],
+  ])("is called off with %s, back at the button", async (_name, callOff) => {
+    show();
+    callOff(await ask());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls.onDelete).not.toHaveBeenCalled();
+    expect(calls.onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete task" })));
+  });
+
+  it("is sent once, however often it is pressed", async () => {
+    calls.onDelete.mockReturnValue(new Promise(() => {}));
+    show();
+    const dialog = await ask();
+    const confirm = within(dialog).getByRole("button", { name: "Delete task" });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(calls.onDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it("is asked in the flat look, with targets of 44px on touch", async () => {
+    show();
+    const dialog = await ask();
+    const drawn = [dialog, ...dialog.querySelectorAll("*")].map((element) => element.getAttribute("class") ?? "").join(" ");
+    expect(drawn).not.toMatch(/rounded-(?!control\b)|\bshadow-|\bbg-card\b/);
+    for (const button of within(dialog).getAllByRole("button")) expect(button.className).toMatch(/pointer-coarse:(min-h|size|min-w)-1[12]/);
   });
 });
 
