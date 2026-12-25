@@ -8,6 +8,7 @@ import { NodesPage } from "@/components/hierarchy/nodes-page";
 import { ProjectsShell } from "@/components/hierarchy/projects-shell";
 import { ApiClientError } from "@/lib/api-client";
 import { renderWithTooltips } from "./render";
+import { serveViews, type SavedViews } from "./saved-views";
 
 const mocks = vi.hoisted(() => ({
   api: {
@@ -30,11 +31,14 @@ const mocks = vi.hoisted(() => ({
   },
   replace: vi.fn(),
   toast: vi.fn(),
+  request: vi.fn(),
 }));
+/** What the person chose before, by list. */
+let saved: SavedViews;
 
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
-  return { ...actual, api: { ...actual.api, ...mocks.api } };
+  return { ...actual, apiRequest: mocks.request, api: { ...actual.api, ...mocks.api } };
 });
 vi.mock("next/navigation", () => {
   const router = { push: vi.fn(), replace: mocks.replace };
@@ -105,6 +109,8 @@ beforeAll(() => {
 afterEach(cleanup);
 beforeEach(() => {
   vi.resetAllMocks();
+  saved = {};
+  mocks.request.mockImplementation((path: string, init?: RequestInit) => serveViews(saved)(path, init));
   mocks.api.getCurrentWorkspace.mockResolvedValue(workspace(MANAGER));
   mocks.api.listProjectAccessRequests.mockResolvedValue({ requests: [], nextCursor: null });
   mocks.api.listClients.mockResolvedValue({ clients: [], nextCursor: null });
@@ -154,12 +160,23 @@ describe("/projects", () => {
     expect(crumbs()).toBe("Clients");
   });
 
-  it("keeps Grid in the address and takes it along", async () => {
+  it("keeps Grid in the address and for the next time, and leaves the next level its own", async () => {
     const onUrlUpdate = view(<ClientsPage />);
     await screen.findByRole("link", { name: /Acme/ });
     fireEvent.click(screen.getByRole("button", { name: "Grid" }));
     await waitFor(() => expect(onUrlUpdate.mock.lastCall![0].queryString).toBe("?layout=grid"));
-    expect((await screen.findByRole("link", { name: /Acme/ })).getAttribute("href")).toBe("/projects/clients/acme?layout=grid");
+    expect((await screen.findByRole("link", { name: /Acme/ })).getAttribute("href")).toBe("/projects/clients/acme");
+    await waitFor(() => expect(saved).toEqual({ clients: { lens: "grid" } }));
+  });
+
+  it("opens as it was left, unless the address says otherwise", async () => {
+    saved = { clients: { lens: "grid" } };
+    view(<ClientsPage />);
+    expect((await screen.findByRole("button", { name: "Grid" })).getAttribute("aria-pressed")).toBe("true");
+    cleanup();
+    view(<ClientsPage />, "?layout=list");
+    expect((await screen.findByRole("button", { name: "List" })).getAttribute("aria-pressed")).toBe("true");
+    expect(saved).toEqual({ clients: { lens: "grid" } });
   });
 
   it("offers the first client when there is none", async () => {

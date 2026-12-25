@@ -48,7 +48,7 @@ export function ClientsPage() {
   const queryClient = useQueryClient();
   const { perm, hasTree } = useHierarchy();
   const [url, setUrl] = useQueryStates(URL_STATE);
-  const { mode, setMode, carry } = useLayoutMode();
+  const { lens, isReady, setLens } = useLayoutMode("clients");
   const [search, setSearch] = React.useState("");
   const [newClient, setNewClient] = React.useState(false);
   const words = React.useDeferredValue(search.trim());
@@ -85,7 +85,7 @@ export function ClientsPage() {
   ].map(({ id, name, counts }) => ({
     key: id,
     title: name,
-    href: carry(crumbHref({ nodeType: "client", id })),
+    href: crumbHref({ nodeType: "client", id }),
     icon: <BriefcaseIcon strokeWidth={ICON_STROKE} />,
     shape: "client",
     inside: counts.projects === 0 ? "No projects" : plural(counts.projects, "project"),
@@ -122,7 +122,7 @@ export function ClientsPage() {
         <UnderlineTabsContent value="clients" className="flex flex-col gap-3">
           {list.error && !first ? (
             <LoadFailure error={list.error} onRetry={() => void list.reload()} />
-          ) : !first ? (
+          ) : !first || !isReady ? (
             <SkeletonRows />
           ) : items.length === 0 && words === "" ? (
             <EmptyState
@@ -150,14 +150,14 @@ export function ClientsPage() {
                     onChange={(event) => setSearch(event.target.value)}
                   />
                 </div>
-                <ViewToggle value={mode} onChange={setMode} />
+                <ViewToggle value={lens} onChange={setLens} />
               </div>
               {items.length === 0 ? (
                 <p className="py-4 text-body-sm text-fg-secondary">
                   {list.loading ? "Searching…" : "No clients match."}
                 </p>
               ) : (
-                <NodeCollection label="Clients" mode={mode} items={items} />
+                <NodeCollection label="Clients" mode={lens} items={items} />
               )}
               {list.hasMore ? <LoadMore flat loading={list.loadingMore} onClick={list.loadMore} /> : null}
             </>

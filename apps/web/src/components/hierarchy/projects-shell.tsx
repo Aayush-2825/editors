@@ -77,15 +77,13 @@ export function ProjectsShell({ children }: { children: React.ReactNode }) {
                 title: "Projects",
                 name: "the project tree",
                 content: (
-                  <React.Suspense>
-                    <ProjectsTree
-                      clients={clients.data}
-                      path={place && "path" in place ? place.path : []}
-                      open={open}
-                      onToggle={toggle}
-                      actions={actions}
-                    />
-                  </React.Suspense>
+                  <ProjectsTree
+                    clients={clients.data}
+                    path={place && "path" in place ? place.path : []}
+                    open={open}
+                    onToggle={toggle}
+                    actions={actions}
+                  />
                 ),
               }
             : undefined

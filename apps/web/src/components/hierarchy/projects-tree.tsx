@@ -8,7 +8,6 @@ import type { HierarchyNodesResponse } from "@/lib/api-client";
 import { crumbHref } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import type { HierarchyClientsPage } from "./projects-shell";
-import { useLayoutMode } from "./use-layout-mode";
 import { placeOfKey, useLevels } from "./use-levels";
 import type { NodeActions } from "./use-node-actions";
 
@@ -31,7 +30,6 @@ export interface ProjectsTreeProps {
 
 /** Tree A: clients, folders, projects. A level is read when it is opened. */
 export function ProjectsTree({ clients, path, open, onToggle, actions }: ProjectsTreeProps) {
-  const { carry } = useLayoutMode();
   const levels = useLevels([...open].map(placeOfKey));
 
   // A level has at most one page here; the page of its parent has the rest.
@@ -44,7 +42,7 @@ export function ProjectsTree({ clients, path, open, onToggle, actions }: Project
         const key = treeId(node);
         const at = [...level.path, { nodeType: node.nodeType, id: node.id, name: node.name }];
         const isFolder = node.nodeType === "container";
-        const nodeHref = isFolder ? carry(crumbHref(node)) : crumbHref(node);
+        const nodeHref = crumbHref(node);
         const hasChildren = isFolder && node.counts.containers + node.counts.projects > 0;
         return {
           id: key,
@@ -67,7 +65,7 @@ export function ProjectsTree({ clients, path, open, onToggle, actions }: Project
   const nodes: TreeNode[] = [
     ...roots.map(({ id, name }): TreeNode => {
       const key = treeId({ nodeType: "client", id });
-      const href = carry(crumbHref({ nodeType: "client", id }));
+      const href = crumbHref({ nodeType: "client", id });
       return {
         id: key,
         label: name,
