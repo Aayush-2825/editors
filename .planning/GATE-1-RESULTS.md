@@ -2,7 +2,9 @@
 
 Run on 25 December 2026, on `main` at `c1876f6` (PRs 103, 104, 105 and 107 merged, migrations up to `0026`), plus the fixes listed below.
 
-**Result: every line passes except one half of step 12.** Other open tabs update without a reload for people who are notified, but not for people who are not (finding 1). A person has to decide whether Gate 1 waits for it.
+**Result: accepted, with one known gap.** Every line passes except one half of step 12: other open tabs update without a reload for people who are notified, but not for people who are not.
+
+**Known gap, accepted by the project owner on 25 December 2026:** the workspace-wide live broadcast of `ARCHITECTURE.md` §6.3 is not built (finding 1). Gate 1 does not wait for it. A PR after Gate 1 takes a scoped refetch on focus together with the session limit per internet address (finding 5).
 
 How it was run: a new database, seeded fresh, with its own Redis, storage and mail server. Google Chrome (headless, driven by a script) at 1440x900 and at 390x844 with touch. Each size had its own project. The web app ran as the development server. "Both" means both sizes.
 
@@ -22,7 +24,7 @@ How it was run: a new database, seeded fresh, with its own Redis, storage and ma
 | 10 | Delivered; Client told; download authorised and audited | Manager, Client | Both | **Pass** | Mail "Final files ready", `hero_v2.mov` downloaded, `asset.download_authorized` in the audit log. |
 | 11 | Retry and second tab: no second earning, `REQUEST_CLOSED` | Guest, Client | Both | **Pass** | Same key: the first answer again. Second tab and the Client's old tab: `409 REQUEST_CLOSED`. Still one decision and one earning. |
 | 12a | Every audit entry has actor, target, before and after | Owner, Manager | Both | **Pass after fixes** | No entry of the run lacks an actor or a target. Three changes had no before and after: fixed (B, C). The Manager sees no amounts; Editor and Client are refused. Actions outside the scenario: finding 3. |
-| 12b | Other open tabs update without reload | All | Both | **Fail** | Passes for people who are notified, after fix A. An Owner's open project page, version page and task board did not change. The version page catches up when its tab gets the focus; the board needs a reload. Finding 1. |
+| 12b | Other open tabs update without reload | All | Both | **Fail, accepted as a known gap** | Passes for people who are notified, after fix A. An Owner's open project page, version page and task board did not change. The version page catches up when its tab gets the focus; the board needs a reload. Finding 1. |
 
 The Owner's part was to turn payouts on, set the rate, watch open pages, and read the audit log.
 
@@ -85,9 +87,10 @@ Each has a test that failed first.
 ## Findings, not fixed
 
 ### 1. Medium: people who are not notified see old data until they reload
+- **Status:** known gap, accepted for Gate 1.
 - **Where:** §6.3 is not built. No command publishes `queryKeys`; the web app reacts only to `notification:new` (`apps/web/src/components/notifications/notification-provider.tsx`). The fallback on focus is off by default (`apps/web/src/components/base-providers.tsx:40`), and the portal and share pages open no socket (`apps/web/src/components/route-providers.tsx`).
 - **Repro:** open `/tasks` as the Owner. Create a task as the Manager. The Owner's board does not show it, also after leaving the tab and coming back.
-- **Proposal:** first, a small PR that sets `refetchOnWindowFocus: true` in `base-providers.tsx`, after checking the forms and the player. Then build §6.3: publish the message after commit, forward it in `apps/realtime` to authorised rooms, and invalidate the keys in the web app.
+- **Proposal:** after Gate 1, a PR that refetches on focus for chosen queries, done together with finding 5 because it adds requests. Then build §6.3: publish the message after commit, forward it in `apps/realtime` to authorised rooms, and invalidate the keys in the web app.
 
 ### 2. Low: search can return different rows for the same question
 - **Where:** `apps/api/src/routes/search.ts:172`, `:189`, `:204` sort by `updatedAt` alone, with a limit.
@@ -105,6 +108,7 @@ Each has a test that failed first.
 - **Proposal:** have `shownOf` read `after.amountCents` and `after.currency` for this action, for owners only, with a test that a manager still sees none.
 
 ### 5. Low: people behind one internet address share a session limit
+- **Status:** planned after Gate 1, in the same PR as the refetch on focus.
 - **Where:** `/get-session` allows 100 requests a minute per IP address (`AUTH_FLOW_RULES` in `apps/api/src/plugins/auth-rate-limit.ts`).
 - **Repro:** three people at one address opened about 70 full pages in 52 seconds; some requests got 429. No page broke and nobody was signed out.
 - **Proposal:** count this one path per session cookie, with a higher limit per address.
