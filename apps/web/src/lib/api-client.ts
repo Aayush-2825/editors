@@ -39,7 +39,6 @@ import type {
   PayoutRateMode,
   PayoutRequestStatus,
   ProjectStatus,
-  PuckDashboardLayout,
   ReviewPayoutRequestInput,
   RoleUpdateInput,
   SignUploadRequest,
@@ -705,48 +704,6 @@ export interface ShareLinkDetail extends ShareLinkRow {
   guests: { name: string | null; email: string; verified: boolean; lastSeenAt: string | null }[];
   /** Addresses whose last mail about this link did not arrive. */
   undelivered: string[];
-}
-
-export interface WorkloadEditorRow {
-  userId: string;
-  name: string;
-  email: string;
-  role: WorkspaceRole;
-  activeCount: number;
-  overdue: number;
-  dueSoon: number;
-  inReview: number;
-  deliveredThisWeek: number;
-  lastActivityAt: string | null;
-  inactiveBusinessHours: number;
-  isInactive48h: boolean;
-}
-
-export interface WorkloadResponse {
-  summary: {
-    activeCount: number;
-    overdue: number;
-    dueSoon: number;
-    inReview: number;
-    deliveredThisWeek: number;
-    inactiveCount: number;
-  };
-  editors: WorkloadEditorRow[];
-  uploadCadence: Array<{ date: string; count: number }>;
-  clipsNeedingRevision: Array<{
-    taskId: string;
-    title: string;
-    projectId: string;
-    projectName: string;
-    dueAt: string | null;
-    updatedAt: string;
-  }>;
-  /** Only for callers with `view_billing` (the owner). */
-  storage?: {
-    usedBytes: number;
-    quotaBytes: number;
-    burstBytes: number;
-  };
 }
 
 export interface PayoutEditorSummaryRow {
@@ -1916,30 +1873,9 @@ export const api = {
     `${getApiBaseUrl()}/api/v1/workspace/team-dashboard/export.csv${queryString(filters)}`,
   getHome: (signal?: AbortSignal) => apiRequest<HomeResponse>("/api/v1/workspace/home", { signal }),
 
-  // Phase 4: Workload, Puck Dashboards, Payouts & Tips, CSV Export
-  getWorkload: (myProjectsOnly = false, slug?: string | null) =>
-    apiRequest<WorkloadResponse>(
-      `/api/v1/workspace/workload?myProjectsOnly=${myProjectsOnly ? "true" : "false"}`,
-      { workspaceSlug: slug },
-    ),
-  getWorkloadCsvUrl: (myProjectsOnly = false) =>
-    `${getApiBaseUrl()}/api/v1/workspace/workload/export.csv?myProjectsOnly=${myProjectsOnly ? "true" : "false"}`,
+  // Payouts & Tips, CSV Export
   getTasksCsvUrl: (projectId?: string) =>
     `${getApiBaseUrl()}/api/v1/workspace/tasks/export.csv${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`,
-  getDashboardLayout: (slug?: string | null) =>
-    apiRequest<{ layout: PuckDashboardLayout; isCustom: boolean }>(
-      "/api/v1/workspace/dashboard/layout",
-      { workspaceSlug: slug },
-    ),
-  saveDashboardLayout: (layout: PuckDashboardLayout, slug?: string | null) =>
-    apiRequest<{ layout: PuckDashboardLayout; isCustom: boolean }>(
-      "/api/v1/workspace/dashboard/layout",
-      {
-        method: "PUT",
-        body: JSON.stringify(layout),
-        workspaceSlug: slug,
-      },
-    ),
   getPayoutSummary: (
     editorUserId?: string,
     slug?: string | null,
