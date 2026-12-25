@@ -16,8 +16,13 @@ export interface PermMenuEntry {
  * The items of a menu, decided by the server's `_perm`: what the person may never do is
  * not there, and what only the read-only lock holds back stays, with the reason above.
  * Undefined when nothing is left, so that the button for the menu can go too.
+ * `lockedReason` is for a screen that knows who is reading (`readOnlyReason`).
  */
-export function permMenu(perm: Perm | undefined, entries: readonly (PermMenuEntry | false | null)[]): React.ReactNode {
+export function permMenu(
+  perm: Perm | undefined,
+  entries: readonly (PermMenuEntry | false | null)[],
+  lockedReason = disabledCopy("update", "read_only"),
+): React.ReactNode {
   const offered = entries.filter((entry): entry is PermMenuEntry =>
     Boolean(entry && (entry.needs === undefined || offers(perm, entry.needs))),
   );
@@ -25,7 +30,7 @@ export function permMenu(perm: Perm | undefined, entries: readonly (PermMenuEntr
   const isLocked = ({ needs }: PermMenuEntry) => needs !== undefined && locked(perm, needs);
   return (
     <>
-      {offered.some(isLocked) ? <MenuLabel>{disabledCopy("update", "read_only")}</MenuLabel> : null}
+      {offered.some(isLocked) ? <MenuLabel>{lockedReason}</MenuLabel> : null}
       {offered.map((entry) => (
         <MenuItem
           key={entry.label}
