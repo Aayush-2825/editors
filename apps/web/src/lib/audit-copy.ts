@@ -50,6 +50,8 @@ const DID: Record<string, string> = {
   "project.member_assigned": "added a member to",
   "project.placed": "moved",
   "project.updated": "updated",
+  // Links were handed out for a batch. Whether the files were fetched is not known.
+  "project_file.download_authorized": "requested raw file downloads from",
   "raw.assigned": "assigned",
   "raw.unassigned": "unassigned",
   "review.decided": "decided the review of",
