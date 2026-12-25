@@ -70,7 +70,7 @@ const STAFF = [
   /^components\/(chat|inbox|notifications|uploads|studio|hierarchy|projects|production|raw|video|tasks|team|payouts|scripts|share|dashboard|home|settings|deleted)\//,
   /^components\/shell\/(app-shell|rail|sidebar|bottom-tab-bar|context-panel|platform-shell|index)\./,
   /^components\/review\/(version-page|review-queue|send-to-client|deliver-actions|request-review|people-picker|versions-section|details-section)\./,
-  /^lib\/(nav-registry|use-studio-only|upload-queue|video-upload|raw-download|raw-links|raw-retry|disk-paths|pick-directory)\./,
+  /^lib\/(nav-registry|use-studio-only|use-view-preference|upload-queue|video-upload|raw-download|raw-links|raw-retry|disk-paths|pick-directory)\./,
 ];
 const staffOnly = (list: string[]) => list.filter((file) => STAFF.some((pattern) => pattern.test(file)));
 

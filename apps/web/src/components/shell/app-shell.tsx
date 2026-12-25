@@ -53,7 +53,7 @@ export function AppShell({
 }: AppShellProps) {
   const [pinned, setPinned] = usePersistedFlag(`codec.rail.pinned.${pinKey}`);
 
-  const sidebarState = useSidebar(pinKey);
+  const sidebarState = useSidebar(pinKey, sidebar?.collapse);
 
   React.useEffect(() => {
     if (!onSearch) return;

@@ -25,7 +25,7 @@ export function NodesPage({ place }: { place: HierarchyPlace }) {
   const { push } = useToast();
   const queryClient = useQueryClient();
   const { perm, actions } = useHierarchy();
-  const { mode, setMode, carry } = useLayoutMode();
+  const { lens, isReady, setLens } = useLayoutMode("containers");
   const [creating, setCreating] = React.useState<"project" | "folder" | null>(null);
   const list = useCursorList({
     queryKey: [...HIERARCHY_KEY, "nodes", keyOfPlace(place)],
@@ -44,7 +44,7 @@ export function NodesPage({ place }: { place: HierarchyPlace }) {
   };
 
   if (list.error && !first) return <LoadFailure error={list.error} onRetry={() => void list.reload()} />;
-  if (list.loading || !first || !path) return <SkeletonRows />;
+  if (list.loading || !first || !path || !isReady) return <SkeletonRows />;
 
   const [client] = path;
   const canCreate = offers(perm, "manage_projects");
@@ -54,7 +54,7 @@ export function NodesPage({ place }: { place: HierarchyPlace }) {
     ...first.containers.map((folder) => ({
       key: folder.id,
       title: folder.name,
-      href: carry(crumbHref(folder)),
+      href: crumbHref(folder),
       icon: <FolderIcon strokeWidth={ICON_STROKE} />,
       shape: folder.counts.containers + folder.counts.projects > 0 ? ("folder" as const) : ("empty-folder" as const),
       inside: insideOf(folder.counts),
@@ -101,9 +101,9 @@ export function NodesPage({ place }: { place: HierarchyPlace }) {
       ) : (
         <div className="flex flex-col gap-3">
           <div className="flex justify-end">
-            <ViewToggle value={mode} onChange={setMode} />
+            <ViewToggle value={lens} onChange={setLens} />
           </div>
-          <NodeCollection label={`In ${path.at(-1)!.name}`} mode={mode} items={items} />
+          <NodeCollection label={`In ${path.at(-1)!.name}`} mode={lens} items={items} />
           {list.hasMore ? <LoadMore flat loading={list.loadingMore} onClick={list.loadMore} /> : null}
         </div>
       )}

@@ -41,6 +41,8 @@ export type RowProps = {
   title: React.ReactNode;
   /** Secondary text at the right of the title. */
   meta?: React.ReactNode;
+  /** More of it, before `meta`; below 1024px a second line under the title. */
+  details?: React.ReactNode;
   /** A 16px icon or a small picture. */
   leading?: React.ReactNode;
   /** At most one control, always visible: usually a menu. */
@@ -59,17 +61,20 @@ export type RowProps = {
   );
 
 /** One line, 36 or 44px by density and never below 44px on touch, with hover from edge to edge. */
-export function Row({ title, meta, leading, trailing, current = false, dragProps, href, onOpen, onSelect, selected, onSelectedChange }: RowProps) {
+export function Row({ title, meta, details, leading, trailing, current = false, dragProps, href, onOpen, onSelect, selected, onSelectedChange }: RowProps) {
   const target = {
     "data-row-target": "",
     "aria-current": current || undefined,
-    className:
+    className: cn(
       "flex min-h-row-flat min-w-0 flex-1 items-center gap-3 px-2 text-left text-body-sm -outline-offset-2 pointer-coarse:min-h-11",
+      details ? "max-lg:flex-wrap max-lg:gap-y-1 max-lg:py-2" : null,
+    ),
   };
   const content = (
     <>
       {leading ? <span className="shrink-0 text-fg-secondary [&>svg]:size-4">{leading}</span> : null}
       <span className={cn("min-w-0 flex-1 truncate", current ? "text-fg-strong" : "text-fg-primary")}>{title}</span>
+      {details ? <span className="min-w-0 text-fg-secondary max-lg:order-last max-lg:basis-full lg:shrink-0">{details}</span> : null}
       {meta ? <span className="shrink-0 text-fg-secondary">{meta}</span> : null}
     </>
   );

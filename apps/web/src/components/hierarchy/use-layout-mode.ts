@@ -1,18 +1,16 @@
 "use client";
 
-import * as React from "react";
 import { parseAsStringLiteral, useQueryState } from "nuqs";
-import type { ViewMode } from "@/components/ui";
+import { useLens } from "@/lib/use-view-preference";
 
-const MODES = ["grid", "list"] as const satisfies readonly ViewMode[];
+const LAYOUT = parseAsStringLiteral(["grid", "list"]);
 
 /**
- * Grid or List of clients, folders and projects, in the address. They have no pictures,
- * so List, which says more, is what one gets without a choice. `carry` takes a choice
- * along to the next level.
+ * Grid or List of the clients, or of what is in one of them. They have no pictures, so List,
+ * which says more, is what one gets without a choice. The two are remembered apart, so a link
+ * from one to the other says nothing of it.
  */
-export function useLayoutMode() {
-  const [mode, setMode] = useQueryState("layout", parseAsStringLiteral(MODES).withDefault("list"));
-  const carry = React.useCallback((href: string) => (mode === "list" ? href : `${href}?layout=${mode}`), [mode]);
-  return { mode, setMode: (next: ViewMode) => void setMode(next), carry };
+export function useLayoutMode(scope: "clients" | "containers") {
+  const [layout, setLayout] = useQueryState("layout", LAYOUT);
+  return useLens(scope, layout, (next) => void setLayout(next), "list");
 }

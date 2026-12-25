@@ -30,8 +30,8 @@ async function findTask(id: string, projectId?: string): Promise<WorkspaceTaskRo
   return null;
 }
 
-/** The board or the list of the tasks in `filter`, the one that is open, and what may be done to them. */
-export function useTasks(view: "board" | "list", filter: TaskFilter, openId: string | null) {
+/** The board or the list of the tasks in `filter` (neither is read until it is known which), the one that is open, and what may be done to them. */
+export function useTasks(view: "board" | "list" | null, filter: TaskFilter, openId: string | null) {
   const client = useQueryClient();
   const { push } = useToast();
   const [movingId, setMovingId] = React.useState<string | null>(null);

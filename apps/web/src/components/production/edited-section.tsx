@@ -40,6 +40,7 @@ import { pickFiles } from "@/lib/pick-files";
 import { saveFiles } from "@/lib/save-files";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { useFileDrop } from "@/lib/use-file-drop";
+import { useLens } from "@/lib/use-view-preference";
 import type { ProjectPanel } from "./project-page";
 import { useEditedUrl, useVideoChange, useVideoGroups, useVideoStatus, VIDEO_STATUS, VIDEO_STATUSES } from "./use-edited";
 import { VersionsDialog } from "./versions-dialog";
@@ -63,7 +64,8 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
   const router = useRouter();
   const { push } = useToast();
   const [url, setUrl] = useEditedUrl();
-  const { status, group, editor, edited: mode } = url;
+  const { status, group, editor } = url;
+  const { lens, isReady, setLens } = useLens("edited", url.edited, (edited) => void setUrl({ edited }), "grid");
   const [open, setOpen] = React.useState<Open | null>(null);
   const groups = useVideoGroups(projectId);
   const { change, changeNow } = useVideoChange(projectId);
@@ -255,13 +257,13 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
           ]}
         />
         <div className="ml-auto flex items-center gap-1">
-          <ViewToggle value={mode} onChange={(edited) => void setUrl({ edited })} />
+          <ViewToggle value={lens} onChange={setLens} />
           {sectionMenu ? <ActionMenu title="Edited">{sectionMenu}</ActionMenu> : null}
         </div>
       </div>
       {list.error && !list.first ? (
         <ErrorState flat message={errorCopy(list.error, "Could not load videos.")} onRetry={() => void list.reload()} />
-      ) : list.loading ? (
+      ) : list.loading || !isReady ? (
         <SkeletonRows />
       ) : list.items.length === 0 ? (
         <EmptyState
@@ -269,7 +271,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
           icon={<ClapperboardIcon strokeWidth={ICON_STROKE} />}
           message={isFiltered ? "No videos match." : "No videos yet."}
         />
-      ) : mode === "grid" ? (
+      ) : lens === "grid" ? (
         <MediaGrid aria-label="Edited videos">
           {list.items.map((video) => (
             <MediaItem

@@ -92,6 +92,22 @@ describe("RowList and Row", () => {
   });
 });
 
+describe("the details of a Row", () => {
+  const classes = (row: HTMLElement) => row.className.split(/\s+/);
+
+  it("are a line of their own under the title below 1024px, in the same target", () => {
+    render(<RowList aria-label="Tasks"><Row title="Grade" details="Due 4 Jan" meta="To do" onSelect={vi.fn()} /></RowList>);
+    const row = screen.getByRole("button", { name: /Grade/ });
+    expect(classes(row)).toEqual(expect.arrayContaining(["max-lg:flex-wrap", "pointer-coarse:min-h-11"]));
+    expect(classes(screen.getByText("Due 4 Jan"))).toEqual(expect.arrayContaining(["max-lg:order-last", "max-lg:basis-full", "min-w-0"]));
+  });
+
+  it("change nothing of a row without them", () => {
+    render(<RowList aria-label="Folders"><Row title="Reels" meta="3 projects" onSelect={vi.fn()} /></RowList>);
+    expect(screen.getByRole("button").className).not.toContain("max-lg");
+  });
+});
+
 describe("Breadcrumbs", () => {
   const deep = [
     { label: "Clients", href: "/projects" },

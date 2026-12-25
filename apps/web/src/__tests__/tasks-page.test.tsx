@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { TasksPage } from "@/components/tasks/tasks-page";
 import { ApiClientError } from "@/lib/api-client";
 import { renderWithTooltips } from "./render";
+import { serveViews, type SavedViews } from "./saved-views";
 
 const mocks = vi.hoisted(() => ({
   api: {
@@ -21,10 +22,13 @@ const mocks = vi.hoisted(() => ({
     deleteTask: vi.fn(),
   },
   toast: vi.fn(),
+  request: vi.fn(),
 }));
+/** What the person chose before, by list. */
+let saved: SavedViews;
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
-  return { ...actual, api: { ...actual.api, ...mocks.api } };
+  return { ...actual, apiRequest: mocks.request, api: { ...actual.api, ...mocks.api } };
 });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ push: mocks.toast }) }));
@@ -76,6 +80,11 @@ beforeAll(() => {
 afterEach(cleanup);
 beforeEach(() => {
   vi.resetAllMocks();
+  saved = {};
+  mocks.request.mockImplementation(async (path: string, init?: RequestInit) =>
+    // The panel of a task asks for its comments.
+    path.includes("/view-preferences/") ? serveViews(saved)(path, init) : { comments: [], files: [], nextCursor: null },
+  );
   const { api } = mocks;
   api.getCurrentWorkspace.mockResolvedValue({ workspace: { name: "W" }, actor: {}, _perm: { actions: ["view_studio"] } });
   api.getKanbanBoard.mockResolvedValue(board([task("t1", "Cut the hero")]));
@@ -141,9 +150,83 @@ describe("what is shown", () => {
     fireEvent.mouseDown(await screen.findByRole("tab", { name: "List" }), { button: 0 });
     await card("Cut the hero");
     expect(onUrlUpdate.mock.lastCall![0].queryString).toBe("?view=list");
-    fireEvent.click(screen.getByRole("button", { name: "Load more tasks" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
     expect(await card("Grade")).toBeTruthy();
     expect(await card("Cut the hero")).toBeTruthy();
+  });
+
+  it("opens as the person left it, and asks for the other view of nothing", async () => {
+    saved = { tasks: { lens: "list", showDetails: true } };
+    const onUrlUpdate = view();
+    expect(await screen.findByRole("list", { name: "Tasks" })).toBeTruthy();
+    expect(mocks.api.getKanbanBoard).not.toHaveBeenCalled();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Board" }), { button: 0 });
+    await waitFor(() => expect(mocks.api.getKanbanBoard).toHaveBeenCalled());
+    expect(onUrlUpdate.mock.lastCall![0].queryString).toBe("?view=board");
+    await waitFor(() => expect(saved).toEqual({ tasks: { lens: "board", showDetails: true } }));
+  });
+
+  it("is kept in a read-only workspace too", async () => {
+    mocks.api.getCurrentWorkspace.mockResolvedValue({
+      workspace: { name: "W", status: "read_only" },
+      actor: {},
+      _perm: { actions: ["view_studio"], denied: { manage_projects: "read_only" } },
+    });
+    view();
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "List" }), { button: 0 });
+    await waitFor(() => expect(saved).toEqual({ tasks: { lens: "list" } }));
+    cleanup();
+    view();
+    expect(await screen.findByRole("list", { name: "Tasks" })).toBeTruthy();
+  });
+
+  it("is what the address says first, which saves nothing", async () => {
+    saved = { tasks: { lens: "list" } };
+    view("?view=board");
+    await card("Cut the hero");
+    expect(mocks.api.getKanbanBoard).toHaveBeenCalled();
+    expect(mocks.api.listTasks).not.toHaveBeenCalled();
+    expect(saved).toEqual({ tasks: { lens: "list" } });
+  });
+
+  it("says of each task in the list what the board says of it, and marks the one that is open", async () => {
+    mocks.api.listTasks.mockResolvedValue({
+      tasks: [task("t1", "Cut the hero", { assigneeName: "Rohan", priority: "urgent", dueAt: "2020-08-14T23:59:59Z" }), task("t2", "Grade")],
+      nextCursor: null,
+    });
+    view("?view=list&task=t1");
+    const list = await screen.findByRole("list", { name: "Tasks" });
+    const [hero, grade] = within(list).getAllByRole("listitem");
+    for (const text of ["Brand film", "To do", "Urgent", "Due 14 Aug 2020", "Rohan"]) expect(hero!.textContent).toContain(text);
+    expect(grade!.textContent).toContain("Unassigned");
+    expect((await card("Cut the hero")).getAttribute("aria-current")).toBe("true");
+    expect((await card("Grade")).getAttribute("aria-current")).toBeNull();
+  });
+
+  it("leaves out nothing of a task on a narrow screen: it is a second line there", async () => {
+    mocks.api.listTasks.mockResolvedValue({
+      tasks: [task("t1", "Cut the hero", { assigneeName: "Rohan", priority: "urgent", dueAt: "2020-08-14T23:59:59Z" })],
+      nextCursor: null,
+    });
+    view("?view=list");
+    const row = within(await screen.findByRole("list", { name: "Tasks" })).getByRole("listitem");
+    const texts = ["Due 14 Aug 2020", "Urgent", "Rohan"].map((text) => within(row).getByText(text));
+    for (const text of [...texts, within(row).getByText("To do")]) {
+      for (let at: HTMLElement = text; at !== row; at = at.parentElement!) expect(at.className).not.toMatch(/(^|[\s:])(hidden|sr-only)\b/);
+    }
+    // The three stand together below the title, over the whole width.
+    const line = texts[0]!.parentElement!;
+    for (const text of texts) expect(line.contains(text)).toBe(true);
+    expect(line.closest("[class*='max-lg:basis-full']")).not.toBeNull();
+    expect(line.textContent).not.toContain("To do");
+  });
+
+  it("says of an empty list whether there is nothing, or nothing like that", async () => {
+    mocks.api.listTasks.mockResolvedValue({ tasks: [], nextCursor: null });
+    view("?view=list");
+    expect(await screen.findByText("No tasks yet.")).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox", { name: "Priority" }), { target: { value: "urgent" } });
+    expect(await screen.findByText("No tasks match.")).toBeTruthy();
   });
 
   it("offers to ask for a project that is not theirs, and names nothing", async () => {

@@ -8,6 +8,7 @@ import { ClientsPage } from "@/components/hierarchy/clients-page";
 import { ProjectsShell } from "@/components/hierarchy/projects-shell";
 import { ApiClientError } from "@/lib/api-client";
 import { renderWithTooltips } from "./render";
+import { serveViews, type SavedViews } from "./saved-views";
 
 const mocks = vi.hoisted(() => ({
   api: {
@@ -20,11 +21,14 @@ const mocks = vi.hoisted(() => ({
     listProjectAccessRequests: vi.fn(),
   },
   toast: vi.fn(),
+  request: vi.fn(),
 }));
+/** What the person chose before, by list. */
+let saved: SavedViews;
 
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
-  return { ...actual, api: { ...actual.api, ...mocks.api } };
+  return { ...actual, apiRequest: mocks.request, api: { ...actual.api, ...mocks.api } };
 });
 vi.mock("@/lib/auth-client", () => ({ authClient: {}, hasActiveSession: async () => false }));
 vi.mock("@/components/notifications/notification-provider", () => ({
@@ -78,6 +82,8 @@ beforeAll(() => {
 afterEach(cleanup);
 beforeEach(() => {
   vi.resetAllMocks();
+  saved = {};
+  mocks.request.mockImplementation((path: string, init?: RequestInit) => serveViews(saved)(path, init));
   window.localStorage.clear();
   mocks.api.getCurrentWorkspace.mockResolvedValue({
     workspace: { id: "w", name: "Starship", status: "active" },
@@ -153,9 +159,16 @@ describe("the tree", () => {
     await waitFor(() => expect(within(screen.getByRole("tree")).queryByRole("treeitem", { name: "Spring launch" })).toBeNull());
   });
 
-  it("carries Grid from one level to the next", async () => {
+  it("leads to a level as the person last looked at folders, whatever this address says", async () => {
+    saved = { clients: { lens: "list" }, containers: { lens: "grid" } };
+    view(spring);
+    expect((await rowOf("Autumn")).getAttribute("href")).toBe("/projects/folders/autumn");
+    expect(screen.getByRole("button", { name: "Grid" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    await waitFor(() => expect(saved.containers).toEqual({ lens: "list" }));
+    cleanup();
     view(spring, "?layout=grid");
-    expect((await rowOf("Autumn")).getAttribute("href")).toBe("/projects/folders/autumn?layout=grid");
+    expect((await rowOf("Autumn")).getAttribute("href")).toBe("/projects/folders/autumn");
   });
 
   it("says when a level holds more than it shows", async () => {
@@ -165,16 +178,52 @@ describe("the tree", () => {
     expect((await rowOf("Show all")).getAttribute("href")).toBe("/projects/clients/acme");
   });
 
-  it("can be put away, and stays so", async () => {
+  it("can be put away, and stays so on every machine of this person", async () => {
     view(spring);
     await tree();
     const toggle = screen.getByRole("button", { name: "Hide the project tree" });
     fireEvent.click(toggle);
     expect(screen.queryByRole("tree")).toBeNull();
+    await waitFor(() => expect(saved.tree).toEqual({ collapsed: true }));
+    // It is of the person in this workspace: nothing of it stays in the browser.
+    expect(Object.keys(window.localStorage)).toEqual([]);
     cleanup();
     view(spring);
     fireEvent.click(await screen.findByRole("button", { name: "Show the project tree" }));
     expect(await tree()).toBeTruthy();
+    await waitFor(() => expect(saved.tree).toEqual({ collapsed: false }));
+  });
+
+  it("can be put away in a read-only workspace too, for the next time", async () => {
+    mocks.api.getCurrentWorkspace.mockResolvedValue({
+      workspace: { id: "w", name: "Starship", status: "read_only" },
+      actor: { name: "A", email: "a@x.test", role: "producer_pm" },
+      _perm: { actions: ["view_studio"], denied: { manage_projects: "read_only" } },
+    });
+    view(spring);
+    await tree();
+    fireEvent.click(screen.getByRole("button", { name: "Hide the project tree" }));
+    await waitFor(() => expect(saved.tree).toEqual({ collapsed: true }));
+    cleanup();
+    view(spring);
+    expect(await screen.findByRole("button", { name: "Show the project tree" })).toBeTruthy();
+    expect(screen.queryByRole("tree")).toBeNull();
+  });
+
+  it("is not drawn before it is known whether it was put away", async () => {
+    let answer = () => {};
+    mocks.request.mockImplementation((path: string, init?: RequestInit) =>
+      path.endsWith("/tree")
+        ? new Promise((resolve) => (answer = () => resolve({ scope: "tree", prefs: { collapsed: true } })))
+        : serveViews(saved)(path, init),
+    );
+    view(spring);
+    await screen.findByRole("link", { name: /Brand film/ });
+    expect(screen.queryByRole("tree")).toBeNull();
+    expect(screen.queryByRole("button", { name: /the project tree/ })).toBeNull();
+    answer();
+    expect(await screen.findByRole("button", { name: "Show the project tree" })).toBeTruthy();
+    expect(screen.queryByRole("tree")).toBeNull();
   });
 
   it("is a drawer on a narrow screen", async () => {

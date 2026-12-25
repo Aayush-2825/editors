@@ -32,6 +32,7 @@ import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { locked, offers } from "@/lib/perm";
 import { since } from "@/lib/since";
 import { useCursorList } from "@/lib/use-cursor-list";
+import { useViewPreference } from "@/lib/use-view-preference";
 
 const linksOf = (page: { shareLinks: ShareLinkRow[] }) => page.shareLinks;
 
@@ -88,6 +89,8 @@ export function ProjectSharesPanel({ projectId, forGroup }: ProjectSharesPanelPr
     itemsOf: linksOf,
   });
   const { items: links, reload } = list;
+  const { prefs, isReady, save } = useViewPreference("shares");
+  const hasDetails = prefs.showDetails ?? true;
   // Who may make a link to this work may also change one and take its address.
   const perm: Perm | undefined = list.first?._perm;
 
@@ -124,7 +127,7 @@ export function ProjectSharesPanel({ projectId, forGroup }: ProjectSharesPanelPr
   if (list.error && !list.first) {
     return <ErrorState flat message={errorCopy(list.error, "Could not load share links.")} onRetry={() => void reload()} />;
   }
-  if (list.loading) return <SkeletonRows />;
+  if (list.loading || !isReady) return <SkeletonRows />;
 
   return (
     <div className="flex flex-col gap-3">
@@ -144,26 +147,31 @@ export function ProjectSharesPanel({ projectId, forGroup }: ProjectSharesPanelPr
       {links.length === 0 ? (
         <EmptyState flat icon={<LinkIcon strokeWidth={ICON_STROKE} />} message="No share links yet." />
       ) : (
-        <ul aria-label="Share links" className="divide-y divide-subtle">
-          {links.map((link) => {
-            const Icon = link.target.type === "deliverable" ? VideoIcon : FolderIcon;
-            const menu = menuOf(link);
-            return (
-              <li key={link.id} className="flex items-start gap-3 py-2">
-                <Icon aria-hidden="true" strokeWidth={ICON_STROKE} className="mt-1 size-4 shrink-0 text-fg-secondary" />
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-caption text-fg-secondary">
-                  <p className="truncate text-body-sm text-fg-primary">{nameOf(link)}</p>
-                  <StatusLabel status={STATUS[link.status].tone} label={STATUS[link.status].label} />
-                  {factsOf(link).length ? <p>{factsOf(link).join(" · ")}</p> : null}
-                  <p>{historyOf(link).join(" · ")}</p>
-                  {link.guestCount > 0 ? <p>{plural(link.guestCount, "guest")}</p> : null}
-                  {link.undeliveredCount > 0 ? <StatusLabel status="urgent" label="Email not delivered" /> : null}
-                </div>
-                {menu ? <ActionMenu title={nameOf(link)}>{menu}</ActionMenu> : null}
-              </li>
-            );
-          })}
-        </ul>
+        <>
+          <CheckField checked={hasDetails} onChange={(showDetails) => save({ showDetails })}>
+            Show details
+          </CheckField>
+          <ul aria-label="Share links" className="divide-y divide-subtle">
+            {links.map((link) => {
+              const Icon = link.target.type === "deliverable" ? VideoIcon : FolderIcon;
+              const menu = menuOf(link);
+              return (
+                <li key={link.id} className="flex items-start gap-3 py-2">
+                  <Icon aria-hidden="true" strokeWidth={ICON_STROKE} className="mt-1 size-4 shrink-0 text-fg-secondary" />
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-caption text-fg-secondary">
+                    <p className="truncate text-body-sm text-fg-primary">{nameOf(link)}</p>
+                    <StatusLabel status={STATUS[link.status].tone} label={STATUS[link.status].label} />
+                    {hasDetails && factsOf(link).length ? <p>{factsOf(link).join(" · ")}</p> : null}
+                    {hasDetails ? <p>{historyOf(link).join(" · ")}</p> : null}
+                    {hasDetails && link.guestCount > 0 ? <p>{plural(link.guestCount, "guest")}</p> : null}
+                    {link.undeliveredCount > 0 ? <StatusLabel status="urgent" label="Email not delivered" /> : null}
+                  </div>
+                  {menu ? <ActionMenu title={nameOf(link)}>{menu}</ActionMenu> : null}
+                </li>
+              );
+            })}
+          </ul>
+        </>
       )}
       {list.hasMore ? <LoadMore flat loading={list.loadingMore} onClick={list.loadMore} /> : null}
       {open?.what === "new" ? (
