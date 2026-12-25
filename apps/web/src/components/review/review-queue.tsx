@@ -118,6 +118,7 @@ function ReviewQueue({ me }: { me: string | undefined }) {
     fetchPage: (cursor, signal) =>
       api.getReviewQueue({ view, cursor, ...(assignee ? { assigneeId: assignee } : {}), ...(client ? { clientId: client } : {}) }, signal),
     itemsOf: rowsOf,
+    isReadOnReturn: true,
   });
   const rows = React.useRef<HTMLDivElement>(null);
   useRowKeys(rows);

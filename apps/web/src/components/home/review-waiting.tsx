@@ -5,6 +5,7 @@ import { ErrorState, Row, RowList, Section, SkeletonRows } from "@/components/ui
 import { api } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
 import { since } from "@/lib/since";
+import { onReturn } from "@/lib/refetch-on-return";
 import { Quiet } from "./home-widgets";
 
 const ROWS = 5;
@@ -16,6 +17,7 @@ export function ReviewWaiting({ isMine }: { isMine: boolean }) {
     queryFn: ({ signal }) =>
       api.getReviewQueue({ view: "needs_review", limit: ROWS, ...(isMine ? { assigneeId: "me" } : {}) }, signal),
     staleTime: 0,
+    ...onReturn,
   });
   return (
     <Section

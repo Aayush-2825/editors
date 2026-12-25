@@ -8,6 +8,7 @@ import { useToast, type StatusName } from "@/components/ui";
 import { api, ApiClientError, type EditedVideo, type WorkspaceTaskRow } from "@/lib/api-client";
 import { offers } from "@/lib/perm";
 import { errorCopy } from "@/lib/reason-copy";
+import { onReturn } from "@/lib/refetch-on-return";
 import { PICKER_CAP } from "@/lib/use-cursor-list";
 
 /** Archived videos are not in the list of `/edited`, so there is nothing to filter for. */
@@ -114,6 +115,8 @@ export function useVideoStatus(projectId: string, hasTasks: boolean) {
     queryKey: ["tasks", "of-project", projectId],
     queryFn: () => tasksOfProject(projectId),
     enabled: hasTasks,
+    // As the videos beside them: a change needs the version of the task.
+    ...onReturn,
   });
   const statuses = useQuery({
     queryKey: ["tasks", "statuses"],

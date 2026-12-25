@@ -9,6 +9,7 @@ import { cn } from "@/lib/cn";
 import type { HomeData, HomeWidget } from "@/lib/home-wire";
 import { offers } from "@/lib/perm";
 import { errorCopy } from "@/lib/reason-copy";
+import { onReturn } from "@/lib/refetch-on-return";
 import { useStudioOnly } from "@/lib/use-studio-only";
 import {
   ClipsNeedingRevision,
@@ -76,7 +77,7 @@ export function StudioHome() {
 }
 
 function Widgets({ workspace }: { workspace: WorkspaceCurrentResponse }) {
-  const home = useQuery({ queryKey: ["home"], queryFn: ({ signal }) => api.getHome(signal), staleTime: 0 });
+  const home = useQuery({ queryKey: ["home"], queryFn: ({ signal }) => api.getHome(signal), staleTime: 0, ...onReturn });
   if (!home.data) {
     return home.error ? (
       <ErrorState flat message={errorCopy(home.error, "Could not load Home.")} onRetry={() => void home.refetch()} />
