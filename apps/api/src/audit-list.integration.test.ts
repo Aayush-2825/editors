@@ -4,7 +4,7 @@
  * text, payment references, addresses and the platform's people are nobody's here.
  */
 import { randomUUID } from "node:crypto";
-import { auditLogs, comments, createRepository, eq, payoutRequests, projects, scripts, users, versions, workspaceMembers } from "@repo/db/testing";
+import { auditLogs, comments, createRepository, deliverables, eq, payoutRequests, projects, scripts, users, versions, workspaceMembers } from "@repo/db/testing";
 import { SYSTEM_SOURCE, writeReviewAudit } from "@repo/commands";
 import type { StorageClient } from "@repo/storage";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -282,6 +282,16 @@ describe("what it was done to, and what changed", () => {
     expect(changes("project.updated")).toEqual(expect.arrayContaining([{ from: "active", to: "completed" }, null]));
     expect(changes("script.reviewed")).toEqual([{ from: "in_review", to: "approved" }]);
     expect(changes("payout.request_approved")).toEqual([{ from: "pending", to: "approved" }]);
+  });
+
+  it("a delivery says that the video was approved before", async () => {
+    const w = await world();
+    await handle.db.update(versions).set({ reviewStatus: "approved" }).where(eq(versions.id, w.versionId));
+    await handle.db.update(deliverables).set({ status: "approved" }).where(eq(deliverables.id, w.deliverableId));
+    const [{ rowVersion }] = (await handle.db.select().from(deliverables).where(eq(deliverables.id, w.deliverableId))) as [{ rowVersion: number }];
+    const delivered = await as("pm", "POST", `/deliverables/${w.deliverableId}/deliver`, { expectedRowVersion: rowVersion });
+    expect(delivered.statusCode, delivered.body).toBe(200);
+    expect((await list("pm")).find((row) => row.action === "deliverable.delivered")!.change).toEqual({ from: "approved", to: "delivered" });
   });
 
   it("a role change, a rename and a thing that is gone", async () => {
