@@ -5,10 +5,11 @@ import { Trash2Icon, XIcon } from "lucide-react";
 import type { TaskPriority } from "@repo/shared";
 import { Button, Field, IconButton, InlineLabel, InlineSelect, Input, Textarea } from "@/components/ui";
 import type { WorkflowStatusRow, WorkspaceMemberRow, WorkspaceTaskRow } from "@/lib/api-client";
-import { dueText, endOfDay } from "@/lib/hierarchy";
+import { dueText } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { isLocked, locked, offers } from "@/lib/perm";
 import { isReopening, refusalOf } from "./board-rules";
+import { DeadlineField } from "./deadline-field";
 import { PRIORITIES } from "./new-task-dialog";
 import { TaskComments } from "./task-comments";
 import { TaskFiles } from "./task-files";
@@ -97,13 +98,7 @@ export function TaskInspector({ task, statuses, people, readOnly, onClose, onUpd
         </Line>
         <Line label="Deadline">
           {perm?.actions.includes("update") ? (
-            <Input
-              flat
-              type="date"
-              aria-label="Deadline"
-              value={task.dueAt?.slice(0, 10) ?? ""}
-              onChange={(event) => void onUpdate({ dueAt: endOfDay(event.target.value) })}
-            />
+            <DeadlineField task={task} onSave={onUpdate} />
           ) : (
             <InlineLabel label="Deadline" text={dueText(task.dueAt) ?? "None"} />
           )}
