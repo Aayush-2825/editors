@@ -630,7 +630,7 @@ Row-level security on every tenant table as a second wall; load test (100 editor
 | B7b, B7f server, B8 server, the check of B7d, #76's deferred items | P3-A1 |
 | K1a, HUB2b server, HUB3a, K2 server, B8a server, D1, D2, D3 server | P3-A2 |
 | Plans for the comparison viewer and automatic billing | P3 docs |
-| B7c, B7e, B7f web, B8, B1c-b, B1c-c, B1c-d | P3-B1 |
+| B7c, B7e, B7f web, B8, B1c-d | P3-B1 |
 | K1b, HUB2b web, HUB3b, K2 web, B8a, B8b, D2, D3 web, B9 | P3-B2 |
 | Whole-folder Raw download (new) | RD1 |
 | RG1, RG2, SV2 to SV7 server | P4-A |
