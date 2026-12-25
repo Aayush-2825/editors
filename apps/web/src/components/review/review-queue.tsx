@@ -98,8 +98,15 @@ const COLUMNS: DataTableColumn<QueueRow>[] = [
 
 /** `/review`: what waits for whom, over every project one can see (DESIGN_SYSTEM 6.5). */
 export function ReviewQueuePage() {
-  const { isKnown, isStudio, workspace } = useStudioOnly();
-  return isKnown && isStudio ? <ReviewQueue me={workspace?.actor.userId} /> : null;
+  const { isStudio, workspace, hasFailed, retry } = useStudioOnly();
+  if (hasFailed) {
+    return (
+      <AppStudioFrame mode="tenant" workspaceName="Studio" breadcrumbs={[{ label: "Review" }]} pageTitle="Review">
+        <ErrorState flat message="Could not load the review queue." onRetry={retry} />
+      </AppStudioFrame>
+    );
+  }
+  return isStudio ? <ReviewQueue me={workspace?.actor.userId} /> : null;
 }
 
 function ReviewQueue({ me }: { me: string | undefined }) {

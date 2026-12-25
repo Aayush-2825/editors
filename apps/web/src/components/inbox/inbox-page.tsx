@@ -25,10 +25,11 @@ const TAB: Record<InboxTab, { label: string; empty: string }> = {
 
 /** `/inbox`: the reviews that wait for one, and what has happened (ARCHITECTURE F10, DESIGN_SYSTEM 6.6). */
 export function InboxPage() {
-  const { isKnown, isStudio, workspace } = useStudioOnly();
+  const { isStudio, workspace, hasFailed, retry } = useStudioOnly();
   return (
     <AppStudioFrame mode="tenant" workspaceName="Studio" breadcrumbs={[{ label: "Inbox" }]} pageTitle="Inbox">
-      {isKnown && isStudio ? <Inbox slug={workspace?.workspace.slug ?? null} /> : null}
+      {isStudio ? <Inbox slug={workspace?.workspace.slug ?? null} /> : null}
+      {hasFailed ? <ErrorState flat message="Could not load your Inbox." onRetry={retry} /> : null}
     </AppStudioFrame>
   );
 }

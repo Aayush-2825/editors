@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { ErrorState, PageHeader, SkeletonRows } from "@/components/ui";
 import { api, type Perm, type WorkspaceCurrentResponse } from "@/lib/api-client";
@@ -57,8 +57,7 @@ const isShown = ({ type }: HomeWidget, perm: Perm | undefined) => {
 };
 
 export function StudioHome() {
-  const queryClient = useQueryClient();
-  const { workspace, isKnown, isStudio } = useStudioOnly();
+  const { workspace, isKnown, isStudio, hasFailed, retry } = useStudioOnly();
   if (isKnown && !isStudio) return null;
   return (
     <AppStudioFrame mode="tenant" workspaceName="Studio" breadcrumbs={[{ label: "Home" }]} pageTitle="Home">
@@ -66,12 +65,8 @@ export function StudioHome() {
         <PageHeader flat title="Home" />
         {workspace ? (
           <Widgets workspace={workspace} />
-        ) : isKnown ? (
-          <ErrorState
-            flat
-            message="Could not load Home."
-            onRetry={() => void queryClient.invalidateQueries({ queryKey: ["workspace-current"] })}
-          />
+        ) : hasFailed ? (
+          <ErrorState flat message="Could not load Home." onRetry={retry} />
         ) : (
           <SkeletonRows />
         )}
