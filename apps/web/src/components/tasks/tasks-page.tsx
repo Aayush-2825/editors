@@ -7,7 +7,6 @@ import { DownloadIcon } from "lucide-react";
 import type { TaskPriority } from "@repo/shared";
 import { isHidden, LoadProblem } from "@/components/hierarchy/not-available";
 import { RequestAccessState } from "@/components/projects/request-access-state";
-import { TaskInspectorPanel } from "@/components/projects/task-inspector-panel";
 import { TaskListView } from "@/components/projects/task-views";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import {
@@ -33,6 +32,7 @@ import type { Place } from "./board-places";
 import { isReopening, refusalOf } from "./board-rules";
 import { ReopenDialog } from "./reopen-dialog";
 import { TaskBoard } from "./task-board";
+import { TaskInspector } from "./task-inspector";
 import { useTasks } from "./use-tasks";
 
 const URL_STATE = {
@@ -143,15 +143,16 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
       pageTitle="Tasks"
       inspector={
         tasks.open ? (
-          <TaskInspectorPanel
+          <TaskInspector
             key={tasks.open.id}
             task={tasks.open}
             statuses={tasks.statuses}
-            members={people}
+            people={people}
+            readOnly={readOnlyReason(isOwner)}
             onClose={close}
-            onUpdate={(_, patch) => tasks.update(tasks.open!, patch)}
-            onDelete={async (id) => {
-              if (await tasks.remove(id)) close();
+            onUpdate={(patch) => tasks.update(tasks.open!, patch)}
+            onDelete={async () => {
+              if (await tasks.remove(tasks.open!.id)) close();
             }}
           />
         ) : tasks.isOpenMissing ? (

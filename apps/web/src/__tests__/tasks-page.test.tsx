@@ -37,7 +37,7 @@ vi.mock("@/components/studio/app-studio-frame", () => ({
   ),
 }));
 
-const status = (id: string, label: string, extra = {}) => ({ id, label, color: "#888888", systemCategory: id, isDefault: false, ...extra });
+const status = (id: string, label: string, extra = {}) => ({ id, label, color: "#888888", systemCategory: id === "todo" ? "backlog" : "in_progress", isDefault: false, ...extra });
 const STATUSES = [status("todo", "To do", { isDefault: true }), status("doing", "In progress")];
 const task = (id: string, title: string, extra = {}) => ({
   id,
@@ -48,7 +48,7 @@ const task = (id: string, title: string, extra = {}) => ({
   statusId: "todo",
   statusLabel: "To do",
   statusColor: "#888888",
-  systemCategory: "todo",
+  systemCategory: "backlog",
   assigneeId: null,
   assigneeName: null,
   priority: "medium",
@@ -188,11 +188,11 @@ describe("a task", () => {
     fireEvent.change(within(panel).getByLabelText("Title"), { target: { value: "Cut the hero v2" } });
     fireEvent.click(within(panel).getByRole("button", { name: "Save notes" }));
     await waitFor(() => expect(mocks.api.updateTask).toHaveBeenCalledWith("t1", { title: "Cut the hero v2", description: null }));
-    fireEvent.keyDown(within(panel).getByRole("combobox", { name: "Status" }), { key: "Enter" });
-    fireEvent.click(await screen.findByRole("option", { name: "In progress" }));
+    fireEvent.change(within(panel).getByRole("combobox", { name: "Status" }), { target: { value: "doing" } });
     await waitFor(() => expect(mocks.api.updateTask).toHaveBeenLastCalledWith("t1", { statusId: "doing", expectedRowVersion: 5 }));
   });
 
+  // The list is of the task as it was read: somebody else may have moved it since.
   it.each([
     ["in_review", "This column is set by the review flow. Request a review on the deliverable instead."],
     ["in_progress", "A task goes back to this column by itself, when its review is cancelled or a new version is uploaded."],
@@ -201,8 +201,7 @@ describe("a task", () => {
     mocks.api.getKanbanBoard.mockResolvedValue({ ...board([task("t1", "Cut the hero")]), statuses });
     mocks.api.updateTask.mockRejectedValue(new ApiClientError(409, "SYSTEM_TRANSITION", "raw"));
     view("?task=t1");
-    fireEvent.keyDown(within(await details()).getByRole("combobox", { name: "Status" }), { key: "Enter" });
-    fireEvent.click(await screen.findByRole("option", { name: "The next one" }));
+    fireEvent.change(within(await details()).getByRole("combobox", { name: "Status" }), { target: { value: "next" } });
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ message, tone: "urgent" }));
   });
 
