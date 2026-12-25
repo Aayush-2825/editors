@@ -13,7 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/toast";
 import { AuthError, AuthNotice, authAction, authLink } from "@/components/auth/auth-parts";
 import { authClient } from "@/lib/auth-client";
-import { authErrorMessage } from "@/lib/auth-errors";
+import { authErrorMessage, sanitizeRedirectPath } from "@/lib/auth-errors";
 import { api, DEFAULT_AUTH_METHODS } from "@/lib/api-client";
 import { buildWorkspaceOrigin, resolveHostContext } from "@/lib/tenant";
 import { googleBrand } from "@/lib/design-tokens";
@@ -21,15 +21,6 @@ import { errorCopy } from "@/lib/reason-copy";
 
 type AuthMethodTab = "password" | "email-otp" | "magic-link";
 type SocialProvider = "google" | "github";
-
-function sanitizeRedirectPath(raw: string | null | undefined): string {
-  if (!raw) return "/";
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
-    return "/";
-  }
-  return trimmed;
-}
 
 function GoogleMark() {
   return (

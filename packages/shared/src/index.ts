@@ -4,6 +4,7 @@
 export * from "./roles.js";
 export * from "./statuses.js";
 export * from "./tenants.js";
+export * from "./redirects.js";
 export * from "./contracts.js";
 export * from "./projects.js";
 export * from "./videos.js";

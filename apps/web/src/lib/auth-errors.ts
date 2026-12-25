@@ -1,3 +1,5 @@
+import { safeRedirectPath } from "@repo/shared";
+
 const LINK_ERROR_CODES = new Set([
   "TOKEN_EXPIRED",
   "EXPIRED_TOKEN",
@@ -20,15 +22,14 @@ export function isLinkErrorCode(code: string | null | undefined): boolean {
   return LINK_ERROR_CODES.has(code.trim());
 }
 
-export function sanitizeAuthRedirectPath(
-  raw: string | null | undefined,
-): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
-    return null;
-  }
-  return trimmed;
+/** Where an auth page may send somebody on to; null when what was asked for is not a page here. */
+export function sanitizeAuthRedirectPath(raw: string | null | undefined): string | null {
+  return safeRedirectPath(raw);
+}
+
+/** The same, with the first page in its place. */
+export function sanitizeRedirectPath(raw: string | null | undefined): string {
+  return safeRedirectPath(raw) ?? "/";
 }
 
 export function normalizeAuthLinkKind(
