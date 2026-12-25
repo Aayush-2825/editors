@@ -251,7 +251,7 @@ dc up -d --wait postgres redis
 )
 ```
 
-> **Never use `drizzle-kit push`.** `docs/LAUNCH_RUNBOOK.md` §3 still tells you to, but [AGENTS.md](../AGENTS.md) §4 forbids it: it skips the migrations, and with them the rights of `app_runtime`.
+> **Never use `drizzle-kit push`.** [AGENTS.md](../AGENTS.md) §4 forbids it: it skips the migrations, and with them the rights of `app_runtime`.
 
 On an empty database, the check for void invoices (section 6) has nothing to look at: `workspace_invoices` does not exist until this step.
 

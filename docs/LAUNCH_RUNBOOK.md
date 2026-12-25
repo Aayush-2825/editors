@@ -48,7 +48,7 @@ Copy `.env.example` to `.env` on your production host and fill in real values:
    Caddy automatically provisions wildcard/on-demand TLS certificates after calling `GET /internal/caddy/allow-domain` on `apps/api`.
 3. **Push Database Schema & FTS Indexes:**
    ```bash
-   pnpm --filter @repo/db exec drizzle-kit push --force
+   pnpm db:migrate
    ```
    Ensure `pg_trgm` and GIN `to_tsvector` indexes are created in Postgres for unified `/search`.
 
