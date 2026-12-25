@@ -18,6 +18,7 @@ import {
   StatusLabel,
 } from "@/components/ui";
 import { api } from "@/lib/api-client";
+import { openWorkspaceWithSession } from "@/lib/auth-handoff";
 import { plural } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { errorCopy } from "@/lib/reason-copy";
@@ -57,13 +58,9 @@ async function readStudios(): Promise<{ isPlatformAdmin: boolean; studios: Studi
 
 /** A studio is on a domain of its own, so the session is handed to it. Its Home sends a client on to the portal. */
 async function openStudio(slug: string) {
-  const origin = buildWorkspaceOrigin(slug, window.location.origin);
-  const url = await api.createAuthHandoff(slug, "/").then(
-    ({ token }) => `${origin}/api/v1/auth/handoff/consume?token=${encodeURIComponent(token)}`,
-    // Its own sign-in asks for them then.
-    () => `${origin}/`,
-  );
-  window.location.assign(url);
+  const url = `${buildWorkspaceOrigin(slug, window.location.origin)}/`;
+  // When that fails its own sign-in asks for them.
+  await openWorkspaceWithSession(slug, "/").catch(() => window.location.assign(url));
 }
 
 /** The root domain for somebody signed in: which studio to open. */

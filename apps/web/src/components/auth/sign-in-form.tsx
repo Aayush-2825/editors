@@ -15,7 +15,8 @@ import { AuthError, AuthNotice, authAction, authLink } from "@/components/auth/a
 import { authClient } from "@/lib/auth-client";
 import { authErrorMessage, sanitizeRedirectPath } from "@/lib/auth-errors";
 import { api, DEFAULT_AUTH_METHODS } from "@/lib/api-client";
-import { buildWorkspaceOrigin, resolveHostContext } from "@/lib/tenant";
+import { openWorkspaceWithSession } from "@/lib/auth-handoff";
+import { resolveHostContext } from "@/lib/tenant";
 import { googleBrand } from "@/lib/design-tokens";
 import { errorCopy } from "@/lib/reason-copy";
 
@@ -216,14 +217,8 @@ export function SignInForm({
         router.push("/admin");
       } else if (me.memberships.length === 1 && me.memberships[0]) {
         const m = me.memberships[0];
-        const destPath = isInternalTenantRole(m.role) ? "/" : "/portal";
-        const targetOrigin = buildWorkspaceOrigin(
-          m.workspaceSlug,
-          window.location.origin,
-        );
         try {
-          const { token } = await api.createAuthHandoff(m.workspaceSlug, destPath);
-          window.location.href = `${targetOrigin}/api/v1/auth/handoff/consume?token=${encodeURIComponent(token)}`;
+          await openWorkspaceWithSession(m.workspaceSlug, isInternalTenantRole(m.role) ? "/" : "/portal");
           return;
         } catch {
           router.push("/auth/workspaces");

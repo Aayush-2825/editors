@@ -14,13 +14,16 @@ import {
 } from "@repo/db";
 import { createGlobalRepo } from "@repo/db/global";
 import { findWorkspaceBySlug, listMembershipsForUser } from "@repo/db/lookups";
-import { consentRecordSchema } from "@repo/shared";
-import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import { consentRecordSchema, safeRedirectPath } from "@repo/shared";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyPluginAsyncZod, ZodTypeProvider } from "fastify-type-provider-zod";
 import type { Redis } from "ioredis";
 import { z } from "zod";
 import {
   extractTenantSlugFromHost,
   extractTenantSlugFromOrigin,
+  isAllowedCorsOrigin,
+  workspaceSlugOfHost,
   type DomainConfig,
 } from "../lib/domain.js";
 import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
@@ -307,18 +310,11 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
           throw new ApiHttpError(401, "SESSION_COOKIE_MISSING", "Session cookie required for handoff.");
         }
 
-        const safeRedirect =
-          request.body.redirectPath &&
-          request.body.redirectPath.startsWith("/") &&
-          !request.body.redirectPath.startsWith("//")
-            ? request.body.redirectPath
-            : "/";
-
         const token = randomBytes(24).toString("hex");
         const payload = JSON.stringify({
           cookiePairs,
           targetSlug,
-          redirectPath: safeRedirect,
+          redirectPath: safeRedirectPath(request.body.redirectPath) ?? "/",
           userId: actor.userId,
         });
 
@@ -332,67 +328,71 @@ export function createMeRoutes(deps: MeRoutesDeps): FastifyPluginAsyncZod {
       },
     );
 
-    app.get(
-      "/api/v1/auth/handoff/consume",
-      {
-        // A public lookup by secret id or token (A9): 30 per minute per IP.
-        config: { rateLimit: { max: 30, timeWindow: 60_000 } },
-        schema: {
-          querystring: z.object({
-            token: z.string().min(10).max(128),
-          }),
+    // Sent by a form on the page somebody leaves, since only an answer to the browser itself can
+    // set a cookie for another host. Forms are read in this scope alone: a page anywhere can send
+    // one without asking first, which JSON cannot.
+    await app.register(async (form) => {
+      form.addContentTypeParser(
+        "application/x-www-form-urlencoded",
+        { parseAs: "string", bodyLimit: 1024 },
+        (_request, body, done) => done(null, Object.fromEntries(new URLSearchParams(body.toString()))),
+      );
+      form.withTypeProvider<ZodTypeProvider>().post(
+        "/api/v1/auth/handoff/consume",
+        {
+          // A public lookup by secret id or token (A9): 30 per minute per IP.
+          config: { rateLimit: { max: 30, timeWindow: 60_000 } },
+          schema: { body: z.object({ token: z.string().min(10).max(128) }) },
         },
-      },
-      async (request, reply) => {
-        const key = `auth:handoff:${request.query.token}`;
-        let rawPayload: string | null = null;
+        consumeHandoff,
+      );
+    });
 
-        if (deps.redis) {
-          // Read and delete in one step: two concurrent consumes cannot both win.
-          rawPayload = await deps.redis.getdel(key);
-        } else {
-          const entry = memoryHandoffs.get(request.query.token);
-          memoryHandoffs.delete(request.query.token);
-          if (entry && entry.expiresAt > Date.now()) {
-            rawPayload = entry.payload;
-          }
-        }
+    async function consumeHandoff(request: FastifyRequest<{ Body: { token: string } }>, reply: FastifyReply) {
+      // Without this a page anywhere could sign its visitor in to an account of its own choosing.
+      // Any workspace will do, a suspended one too: people switch away from it.
+      const { origin } = request.headers;
+      const isOurs =
+        typeof origin === "string" &&
+        (await isAllowedCorsOrigin(origin, deps.domainConfig, async (slug) => (await findWorkspaceBySlug(deps.db, slug)) !== null));
+      if (!isOurs) {
+        throw new ApiHttpError(403, "HANDOFF_ORIGIN_REFUSED", "A session is handed over by our own pages only.");
+      }
 
-        if (!rawPayload) {
-          throw new ApiHttpError(401, "HANDOFF_EXPIRED", "Session handoff expired or already used.");
-        }
+      const { token } = request.body;
+      let rawPayload: string | null = null;
+      if (deps.redis) {
+        // Read and delete in one step: two concurrent consumes cannot both win.
+        rawPayload = await deps.redis.getdel(`auth:handoff:${token}`);
+      } else {
+        const entry = memoryHandoffs.get(token);
+        memoryHandoffs.delete(token);
+        if (entry && entry.expiresAt > Date.now()) rawPayload = entry.payload;
+      }
+      if (!rawPayload) {
+        throw new ApiHttpError(401, "HANDOFF_EXPIRED", "Session handoff expired or already used.");
+      }
+      const parsed = JSON.parse(rawPayload) as { cookiePairs: string[]; targetSlug: string; redirectPath: string };
 
-        const parsed = JSON.parse(rawPayload) as {
-          cookiePairs: string[];
-          targetSlug: string;
-          redirectPath: string;
-        };
+      const forwardedHost = request.headers["x-forwarded-host"];
+      const host = (typeof forwardedHost === "string" ? forwardedHost.split(",")[0]?.trim() : undefined) ?? request.headers.host;
+      // A host that is no workspace's is refused like the wrong one: the session is for one host.
+      if (workspaceSlugOfHost(host, deps.domainConfig) !== parsed.targetSlug) {
+        throw new ApiHttpError(403, "HANDOFF_HOST_MISMATCH", "Handoff token does not match workspace host.");
+      }
 
-        const forwardedHost = request.headers["x-forwarded-host"];
-        const hostHeader =
-          (typeof forwardedHost === "string"
-            ? forwardedHost.split(",")[0]?.trim()
-            : undefined) ?? request.headers.host;
-        const currentSlug = extractTenantSlugFromHost(hostHeader, deps.domainConfig.rootDomain);
-        if (currentSlug && currentSlug !== parsed.targetSlug) {
-          throw new ApiHttpError(403, "HANDOFF_HOST_MISMATCH", "Handoff token does not match workspace host.");
-        }
-
-        const forwardedProto = request.headers["x-forwarded-proto"];
-        const isHttps =
-          (typeof forwardedProto === "string" && forwardedProto.split(",")[0]?.trim() === "https") ||
-          request.protocol === "https";
-
-        const setCookies = parsed.cookiePairs.map(
-          (pair) =>
-            `${pair}; Path=/; HttpOnly; SameSite=Lax${isHttps ? "; Secure" : ""}`,
-        );
-        reply.header("set-cookie", setCookies);
-        return reply
-          .status(302)
-          .header("location", parsed.redirectPath || "/")
-          .send();
-      },
-    );
+      const forwardedProto = request.headers["x-forwarded-proto"];
+      const isHttps =
+        (typeof forwardedProto === "string" && forwardedProto.split(",")[0]?.trim() === "https") || request.protocol === "https";
+      reply.header(
+        "set-cookie",
+        parsed.cookiePairs.map((pair) => `${pair}; Path=/; HttpOnly; SameSite=Lax${isHttps ? "; Secure" : ""}`),
+      );
+      return reply
+        .status(303)
+        .header("cache-control", "no-store")
+        .header("location", safeRedirectPath(parsed.redirectPath) ?? "/")
+        .send();
+    }
   };
 }

@@ -66,6 +66,11 @@ export function extractTenantSlugFromOrigin(
   }
 }
 
+/** The workspace a host is of, with our own hosts told apart by name: none of them is a workspace's. */
+export function workspaceSlugOfHost(hostHeader: string | undefined, config: DomainConfig): string | null {
+  return hostHeader ? parseTenantHost(hostHeader, config).slug : null;
+}
+
 export function isControlPlaneOrigin(origin: string, config: DomainConfig): boolean {
   let parsed: URL;
   try {

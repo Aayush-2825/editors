@@ -14,16 +14,10 @@ import { cn } from "@/lib/cn";
 import { roleLabel } from "@/lib/role-label";
 import { api, type MeResponse } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
-import { buildWorkspaceOrigin } from "@/lib/tenant";
+import { openWorkspaceWithSession } from "@/lib/auth-handoff";
 import { errorCopy } from "@/lib/reason-copy";
 
-export interface WorkspacePickerProps {
-  onNavigateExternal?: (url: string) => void;
-}
-
-export function WorkspacePicker({
-  onNavigateExternal,
-}: WorkspacePickerProps = {}) {
+export function WorkspacePicker() {
   const router = useRouter();
   const { push } = useToast();
   const routerRef = React.useRef(router);
@@ -40,34 +34,14 @@ export function WorkspacePicker({
   const [handoffError, setHandoffError] = React.useState<string | null>(null);
   const [signingOut, setSigningOut] = React.useState(false);
 
-  const navigateExternal = React.useCallback(
-    (url: string) => {
-      if (onNavigateExternal) {
-        onNavigateExternal(url);
-        return;
-      }
-      window.location.assign(url);
-    },
-    [onNavigateExternal],
-  );
-
   const openWorkspace = React.useCallback(
     async (membership: MeResponse["memberships"][number]) => {
       setHandoffError(null);
       setHandoffSlug(membership.workspaceSlug);
-      const destPath = isInternalTenantRole(membership.role) ? "/" : "/portal";
-      const targetOrigin = buildWorkspaceOrigin(
-        membership.workspaceSlug,
-        window.location.origin,
-      );
-
       try {
-        const { token } = await api.createAuthHandoff(
+        await openWorkspaceWithSession(
           membership.workspaceSlug,
-          destPath,
-        );
-        navigateExternal(
-          `${targetOrigin}/api/v1/auth/handoff/consume?token=${encodeURIComponent(token)}`,
+          isInternalTenantRole(membership.role) ? "/" : "/portal",
         );
       } catch (err) {
         setHandoffSlug(null);
@@ -76,7 +50,7 @@ export function WorkspacePicker({
         );
       }
     },
-    [navigateExternal],
+    [],
   );
 
   React.useEffect(() => {

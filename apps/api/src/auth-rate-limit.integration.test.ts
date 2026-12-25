@@ -183,9 +183,10 @@ describe("public lookups by secret", () => {
     const ip = nextIp();
     const consume = () =>
       app.inject({
-        method: "GET",
-        url: "/api/v1/auth/handoff/consume?token=not-a-real-token-0000",
-        headers: { "x-forwarded-for": ip },
+        method: "POST",
+        url: "/api/v1/auth/handoff/consume",
+        headers: { ...ORIGIN, "x-forwarded-for": ip },
+        payload: { token: "not-a-real-token-0000" },
       });
     for (let i = 0; i < 30; i++) expect((await consume()).statusCode).toBe(401);
     expectLimited(await consume());

@@ -34,6 +34,7 @@ import {
   visibleNavEntries,
   visibleNewEntries,
 } from "@/lib/nav-registry";
+import { openWorkspaceWithSession } from "@/lib/auth-handoff";
 import { taskHref } from "@/lib/hierarchy";
 import { buildControlPlaneOrigin, buildWorkspaceOrigin } from "@/lib/tenant";
 
@@ -184,14 +185,10 @@ export function AppStudioFrame({
     name: m.workspaceName,
     active: m.workspaceName === effectiveWorkspaceName,
     onSelect: async () => {
-      const targetOrigin = buildWorkspaceOrigin(
-        m.workspaceSlug,
-        window.location.origin,
-      );
+      const targetOrigin = buildWorkspaceOrigin(m.workspaceSlug, window.location.origin);
       const destPath = m.role === "client_reviewer" ? "/portal" : "/";
       try {
-        const { token } = await api.createAuthHandoff(m.workspaceSlug, destPath);
-        window.location.href = `${targetOrigin}/api/v1/auth/handoff/consume?token=${encodeURIComponent(token)}`;
+        await openWorkspaceWithSession(m.workspaceSlug, destPath);
       } catch {
         window.location.href = `${targetOrigin}${destPath}`;
       }
