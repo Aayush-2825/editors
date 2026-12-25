@@ -51,6 +51,7 @@ afterEach(cleanup);
 const { api, toast } = mocks;
 const OWNER = ["view_studio", "view_team", "manage_team", "grant_privileged_role", "view_team_workload", "view_billing"];
 const MANAGER = OWNER.filter((action) => !["grant_privileged_role", "view_billing"].includes(action));
+const LOCKED_READS = ["view_studio", "view_team", "view_team_workload"];
 const member = (id: string, name: string, role: string, extra = {}) => ({
   id: `m-${id}`,
   userId: id,
@@ -228,6 +229,31 @@ describe("what may be done with a member", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     expect((await within(dialog).findByRole("alert")).textContent).toBe("A workspace needs at least one owner. Make someone else an owner first.");
+  });
+
+  // The server takes a removal in a locked workspace: a studio that cannot pay may still let people go.
+  it.each([
+    ["an owner", [...LOCKED_READS, "view_billing"], "Noor", "This workspace is read-only. Open Billing to fix it."],
+    ["a manager", LOCKED_READS, "Priya", "This workspace is read-only. Contact your workspace owner."],
+  ])("lets %s remove somebody while the workspace is read-only, and nothing else", async (_who, actions, name, reason) => {
+    signIn(actions, { manage_team: "read_only", ...(actions.includes("view_billing") && { grant_privileged_role: "read_only" }) });
+    open();
+    await openMenu(`Actions for ${name}`);
+    const change = await screen.findByRole("menuitem", { name: "Change role" });
+    expect(change.getAttribute("aria-disabled")).toBe("true");
+    expect(within(screen.getByRole("menu")).getByText(reason)).toBeDefined();
+    const remove = screen.getByRole("menuitem", { name: "Remove from workspace" });
+    expect(remove.getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(remove);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(api.removeMember).toHaveBeenCalledWith(`m-${name.toLowerCase()}`));
+  });
+
+  it("offers no removal to who may not manage the team", async () => {
+    signIn(["view_studio", "view_team"]);
+    open();
+    await screen.findByText("Priya");
+    expect(screen.queryByRole("button", { name: "Actions for Priya" })).toBeNull();
   });
 
   it("gives a client reviewer projects of their own client, by name", async () => {

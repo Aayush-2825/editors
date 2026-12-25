@@ -25,6 +25,7 @@ import {
 } from "@/lib/api-client";
 import { plural } from "@/lib/hierarchy";
 import { offers } from "@/lib/perm";
+import { readOnlyReason } from "@/lib/reason-copy";
 import { roleLabel } from "@/lib/role-label";
 import { isPast, since } from "@/lib/since";
 import { fetchAll, PICKER_CAP, useCursorList } from "@/lib/use-cursor-list";
@@ -43,6 +44,9 @@ export interface MembersTabProps {
   /** After anything about who is here or invited has changed. */
   onChanged: () => void;
 }
+
+/** Why the lock holds something back, for who is reading. */
+const lockedReason = (perm: Perm | undefined) => readOnlyReason(perm?.actions.includes("view_billing") ?? false);
 
 /** What somebody sees: their client, and how many of its projects. */
 function scopeOf({ clientId, projectIds }: Pick<WorkspaceMemberRow, "clientId" | "projectIds">, clients: Clients) {
@@ -83,17 +87,25 @@ function MemberList({ me, perm, clients, members, onChanged }: MembersTabProps &
 
   const menuOf = (member: WorkspaceMemberRow) => {
     if (member.userId === me || (isPrivileged(member.role) && !canGrantPrivileged)) return null;
-    const ask = (label: string, what: Asked["what"], destructive = false): PermMenuEntry => ({
+    const ask = (label: string, what: Asked["what"]): PermMenuEntry => ({
       label,
-      destructive,
       needs: "manage_team",
       onSelect: () => setAsked({ member, what }),
     });
-    const menu = permMenu(perm, [
-      ask("Change role", "role"),
-      member.clientId !== null && ask("Project access", "projects"),
-      ask("Remove from workspace", "remove", true),
-    ]);
+    const menu = permMenu(
+      perm,
+      [
+        ask("Change role", "role"),
+        member.clientId !== null && ask("Project access", "projects"),
+        // No `needs`: the lock does not hold it back. A studio that cannot pay may still let people go (ARCHITECTURE §5.7).
+        offers(perm, "manage_team") && {
+          label: "Remove from workspace",
+          destructive: true,
+          onSelect: () => setAsked({ member, what: "remove" }),
+        },
+      ],
+      lockedReason(perm),
+    );
     return menu ? <ActionMenu title={member.name}>{menu}</ActionMenu> : null;
   };
 
@@ -239,7 +251,7 @@ function PendingInvitations({
               destructive: true,
               onSelect: () => setWithdrawing(invitation),
             },
-          ]);
+          ], lockedReason(perm));
           return (
             <li key={invitation.id} aria-busy={sending === invitation.id || undefined} className="flex items-center gap-3 py-2">
               <div className="min-w-0 flex-1">
