@@ -486,3 +486,22 @@ describe("a lane that cannot take the card", () => {
     });
   });
 });
+
+describe("what a card says of its videos", () => {
+  const latest = { versionNumber: 3, posterUrl: null, reviewStatus: "changes_requested", isClientVisible: true };
+  const show = async (deliverables?: object) => {
+    mocks.api.getKanbanBoard.mockResolvedValue(board({ todo: [task("a", "todo", deliverables ? { deliverables } : {})] }));
+    view();
+    return (await screen.findByRole("button", { name: /^Task a/ })).textContent;
+  };
+
+  it("has the newest version, its review, and in words that the client sees it", async () => {
+    expect(await show({ count: 2, latest })).toMatch(/2 videosv3Changes requestedClient can see$/);
+  });
+  it("does not say so of a version that the client does not see", async () => {
+    expect(await show({ count: 1, latest: { ...latest, reviewStatus: "draft", isClientVisible: false } })).toMatch(/1 videov3Draft$/);
+  });
+  it("says nothing of a task without videos, or with none that this person sees", async () => {
+    expect(await show({ count: 0, latest: null })).toMatch(/Medium$/);
+  });
+});

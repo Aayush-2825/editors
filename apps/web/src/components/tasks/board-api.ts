@@ -1,9 +1,17 @@
 /** What only the board asks the server (HUB-PLAN §5.3). */
-import type { TaskPriority } from "@repo/shared";
+import type { ReviewStatus, TaskPriority } from "@repo/shared";
 import { api, apiRequest, type WorkflowStatusRow, type WorkspaceTaskRow } from "@/lib/api-client";
 
+export interface BoardTask extends WorkspaceTaskRow {
+  /** Those of its videos that this person sees. */
+  deliverables?: {
+    count: number;
+    latest: { versionNumber: number; reviewStatus: ReviewStatus; isClientVisible: boolean } | null;
+  };
+}
+
 export interface Lane {
-  tasks: WorkspaceTaskRow[];
+  tasks: BoardTask[];
   /** All of the lane's cards that this person sees, also those not read yet. */
   totalCount: number;
   hasMore: boolean;

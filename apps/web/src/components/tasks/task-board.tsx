@@ -17,12 +17,13 @@ import {
   type KeyboardCoordinateGetter,
 } from "@dnd-kit/core";
 import { GripVerticalIcon, LockIcon, PlusIcon } from "lucide-react";
-import { Button, IconButton, Initial, SectionHeader } from "@/components/ui";
+import { Button, IconButton, Initial, SectionHeader, StatusLabel } from "@/components/ui";
 import type { WorkspaceTaskRow } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
-import type { Board, Lane } from "./board-api";
+import { REVIEW_STATUS } from "@/lib/review-status";
+import type { Board, BoardTask, Lane } from "./board-api";
 import { findCard, ownSlot, placeOf, slotAbove, slotAtEnd, slotUnder, step, type Place, type Slot } from "./board-places";
 import { refusalOf } from "./board-rules";
 import { PRIORITIES } from "./new-task-dialog";
@@ -267,8 +268,20 @@ function LaneEnd({ statusId, slot, children }: { statusId: string; slot: Omit<Sl
   );
 }
 
+function Videos({ count, latest }: NonNullable<BoardTask["deliverables"]>) {
+  const status = latest && REVIEW_STATUS[latest.reviewStatus];
+  return (
+    <span className="flex max-w-full flex-wrap items-center gap-x-3 gap-y-1">
+      <span className="tabular-nums">{count === 1 ? "1 video" : `${count} videos`}</span>
+      {latest ? <span className="font-mono">v{latest.versionNumber}</span> : null}
+      {status ? <StatusLabel status={status.tone} label={status.label} className="text-caption" /> : null}
+      {latest?.isClientVisible ? <span>Client can see</span> : null}
+    </span>
+  );
+}
+
 interface TaskItemProps extends Pick<TaskBoardProps, "movingId" | "readOnly" | "showProjectName" | "onSelectTask"> {
-  task: WorkspaceTaskRow;
+  task: BoardTask;
   slot: Omit<Slot, "id">;
   isHeld: boolean;
   isSelected: boolean;
@@ -318,6 +331,7 @@ function TaskItem({ task, slot, isHeld, isSelected, movingId, readOnly, showProj
             </span>
           ) : null}
         </span>
+        {task.deliverables?.count ? <Videos {...task.deliverables} /> : null}
       </button>
       {canMove || isLocked ? (
         <IconButton
