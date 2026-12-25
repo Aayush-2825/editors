@@ -17,7 +17,7 @@ import {
   type KeyboardCoordinateGetter,
 } from "@dnd-kit/core";
 import { GripVerticalIcon, PlusIcon } from "lucide-react";
-import { IconButton, Initial, SectionHeader } from "@/components/ui";
+import { Button, IconButton, Initial, SectionHeader } from "@/components/ui";
 import type { WorkspaceTaskRow } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { ICON_STROKE } from "@/lib/icon-stroke";
@@ -50,6 +50,9 @@ export interface TaskBoardProps {
   showProjectName: boolean;
   onSelectTask: (task: WorkspaceTaskRow) => void;
   onMove: (task: WorkspaceTaskRow, place: Place) => void;
+  /** The lane whose next page is on its way. */
+  readingId: string | null;
+  onLoadMore: (statusId: string) => void;
   /** Left out for someone who may not make a task here. */
   onAddInColumn?: (statusId: string) => void;
 }
@@ -188,7 +191,7 @@ interface LaneProps extends Omit<TaskBoardProps, "board" | "onMove"> {
   heldId: string | null;
 }
 
-function TaskLane({ lane, at, status, heldId, onAddInColumn, selectedTaskId, ...card }: LaneProps) {
+function TaskLane({ lane, at, status, heldId, onAddInColumn, selectedTaskId, readingId, onLoadMore, ...card }: LaneProps) {
   const headingId = React.useId();
   const others = lane.tasks.filter((task) => task.id !== heldId);
   return (
@@ -220,7 +223,20 @@ function TaskLane({ lane, at, status, heldId, onAddInColumn, selectedTaskId, ...
           />
         ))}
       </ul>
-      <LaneEnd statusId={status.id} slot={{ lane: at, index: others.length }} />
+      <LaneEnd statusId={status.id} slot={{ lane: at, index: others.length }}>
+        {lane.hasMore ? (
+          <Button
+            flat
+            size="sm"
+            variant="ghost"
+            aria-label={`Load more in ${status.label}`}
+            loading={readingId === status.id}
+            onClick={() => onLoadMore(status.id)}
+          >
+            Load more
+          </Button>
+        ) : null}
+      </LaneEnd>
     </section>
   );
 }
@@ -229,11 +245,12 @@ function TaskLane({ lane, at, status, heldId, onAddInColumn, selectedTaskId, ...
 const LandingLine = () => <span aria-hidden="true" className="absolute inset-x-0 -top-px h-0.5 bg-fg-strong" />;
 
 /** The rest of the lane, under its last card. */
-function LaneEnd({ statusId, slot }: { statusId: string; slot: Omit<Slot, "id"> }) {
+function LaneEnd({ statusId, slot, children }: { statusId: string; slot: Omit<Slot, "id">; children: React.ReactNode }) {
   const { setNodeRef, isOver } = useDroppable({ id: slotAtEnd(statusId), data: slot });
   return (
     <div ref={setNodeRef} className="relative min-h-11 flex-1">
       {isOver ? <LandingLine /> : null}
+      {children}
     </div>
   );
 }

@@ -336,3 +336,52 @@ describe("a card that cannot be moved", () => {
     expect((await screen.findByRole("tooltip")).textContent).toContain("This workspace is read-only.");
   });
 });
+
+describe("a lane longer than a page", () => {
+  const LANE = "/api/v1/workspace/tasks/kanban/columns/todo?";
+  const long = (tasks: object[]) => {
+    const all = board({ ...START, todo: tasks });
+    Object.assign(all.columns.todo!, { totalCount: 5, hasMore: true, nextCursor: "after-c" });
+    return all;
+  };
+  const rest = { tasks: [task("d", "todo"), task("e", "todo")], totalCount: 5, hasMore: false, nextCursor: null };
+
+  it("reads on from where the board stopped, with the board's filters, and once only", async () => {
+    mocks.api.getKanbanBoard.mockResolvedValue(long(START.todo));
+    mocks.request.mockResolvedValue(rest);
+    view("?project=p1&priority=high");
+    const more = await screen.findByRole("button", { name: "Load more in To do" });
+    fireEvent.click(more);
+    fireEvent.click(more);
+    await waitFor(async () => expect(await titles("To do")).toEqual(["Task a", "Task b", "Task c", "Task d", "Task e"]));
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+    const [path] = mocks.request.mock.calls[0]!;
+    expect(path.startsWith(LANE)).toBe(true);
+    expect(Object.fromEntries(new URLSearchParams(path.slice(LANE.length)))).toEqual({ projectId: "p1", priority: "high", cursor: "after-c" });
+    expect(screen.queryByRole("button", { name: "Load more in To do" })).toBeNull();
+    expect(mocks.api.getKanbanBoard).toHaveBeenCalledTimes(1);
+  });
+
+  it("is still as long after a move, read again from the new order", async () => {
+    mocks.api.getKanbanBoard.mockResolvedValue(long(START.todo));
+    mocks.request.mockImplementation(async (path: string) => (path.startsWith(LANE) ? rest : { task: {} }));
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: "Load more in To do" }));
+    await pickUp("e");
+    await press("ArrowUp", "Space");
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ message: "Moved within To do.", tone: "success" }));
+    expect(mocks.request.mock.calls.map(([path]) => path.split("?")[0])).toEqual([LANE.slice(0, -1), REORDER("e"), LANE.slice(0, -1)]);
+    expect(await titles("To do")).toHaveLength(5);
+  });
+
+  it("says when it cannot be read, and keeps what is there", async () => {
+    mocks.api.getKanbanBoard.mockResolvedValue(long(START.todo));
+    mocks.request.mockRejectedValue(new ApiClientError(400, "INVALID_CURSOR", "raw"));
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: "Load more in To do" }));
+    await waitFor(() =>
+      expect(mocks.toast).toHaveBeenCalledWith({ message: "This list changed. Reload and try again.", tone: "urgent" }),
+    );
+    expect(await titles("To do")).toEqual(["Task a", "Task b", "Task c"]);
+  });
+});

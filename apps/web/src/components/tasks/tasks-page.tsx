@@ -104,6 +104,8 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
         readOnly={readOnlyReason(isOwner)}
         showProjectName={project === null}
         onSelectTask={(task) => void setUrl({ task: task.id })}
+        readingId={tasks.readingId}
+        onLoadMore={(statusId) => void tasks.loadMore(statusId)}
         onMove={(task, place) => void tasks.move(task, place)}
         onAddInColumn={canCreate && !createLocked ? (statusId) => setAdding({ statusId }) : undefined}
       />

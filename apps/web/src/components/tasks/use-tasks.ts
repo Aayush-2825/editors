@@ -2,22 +2,16 @@
 
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { MAX_PAGE_SIZE, type TaskPriority } from "@repo/shared";
+import { MAX_PAGE_SIZE } from "@repo/shared";
 import { useToast, type ToastInput } from "@/components/ui";
 import { BOARD_UNREAD, taskMoveErrorMessage } from "@/components/projects/task-move-errors";
 import { api, ApiClientError, type WorkspaceTaskRow } from "@/lib/api-client";
 import { HIERARCHY_KEY } from "@/lib/hierarchy";
 import { errorCopy } from "@/lib/reason-copy";
 import { PICKER_CAP, useCursorList } from "@/lib/use-cursor-list";
-import { reorderTask, transitionTask, type Board } from "./board-api";
+import { longer, readBoard, readLane, reorderTask, transitionTask, type Board, type TaskFilter } from "./board-api";
 import { findCard, neighboursAt, type Place } from "./board-places";
 
-export interface TaskFilter {
-  projectId?: string;
-  priority?: TaskPriority;
-  assigneeId?: string;
-  search?: string;
-}
 export type TaskPatch = Parameters<typeof api.updateTask>[1];
 
 const tasksOf = (page: { tasks: WorkspaceTaskRow[] }) => page.tasks;
@@ -40,10 +34,12 @@ export function useTasks(view: "board" | "list", filter: TaskFilter, openId: str
   const client = useQueryClient();
   const { push } = useToast();
   const [movingId, setMovingId] = React.useState<string | null>(null);
+  /** The lane whose next page is on its way. */
+  const [readingId, setReadingId] = React.useState<string | null>(null);
   const boardKey = ["tasks", "board", filter];
   const board = useQuery({
     queryKey: boardKey,
-    queryFn: () => api.getKanbanBoard(filter) as Promise<Board>,
+    queryFn: () => readBoard(filter, client.getQueryData<Board>(boardKey)),
     enabled: view === "board",
     placeholderData: (previous) => previous,
   });
@@ -82,6 +78,26 @@ export function useTasks(view: "board" | "list", filter: TaskFilter, openId: str
     /** True once it is certain that the open task is not among what this person is shown. */
     isOpenMissing: openId !== null && !inView && elsewhere.data === null,
     refresh,
+
+    readingId,
+
+    async loadMore(statusId: string) {
+      const cursor = client.getQueryData<Board>(boardKey)?.columns[statusId]?.nextCursor;
+      if (!cursor || readingId !== null) return;
+      setReadingId(statusId);
+      try {
+        const next = await readLane(statusId, filter, cursor);
+        client.setQueryData<Board>(boardKey, (now) => {
+          const lane = now?.columns[statusId];
+          // Read again in the meantime, so that this page no longer follows it.
+          if (!now || lane?.nextCursor !== cursor) return now;
+          return { ...now, columns: { ...now.columns, [statusId]: longer(lane, next) } };
+        });
+      } catch (error) {
+        push({ message: errorCopy(error, "The rest of this column could not be loaded. Try again."), tone: "urgent" });
+      }
+      setReadingId(null);
+    },
 
     /** The card whose move the server has not answered yet. */
     movingId,

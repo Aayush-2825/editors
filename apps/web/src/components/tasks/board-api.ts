@@ -1,5 +1,6 @@
 /** What only the board asks the server (HUB-PLAN §5.3). */
-import { apiRequest, type WorkflowStatusRow, type WorkspaceTaskRow } from "@/lib/api-client";
+import type { TaskPriority } from "@repo/shared";
+import { api, apiRequest, type WorkflowStatusRow, type WorkspaceTaskRow } from "@/lib/api-client";
 
 export interface Lane {
   tasks: WorkspaceTaskRow[];
@@ -7,6 +8,8 @@ export interface Lane {
   totalCount: number;
   hasMore: boolean;
   nextCursor: string | null;
+  /** How many pages of it are here; one, when it is left out. */
+  pages?: number;
 }
 export interface Board {
   statuses: WorkflowStatusRow[];
@@ -17,6 +20,40 @@ export interface Board {
 export interface Neighbours {
   afterId: string | null;
   beforeId: string | null;
+}
+
+export interface TaskFilter {
+  projectId?: string;
+  priority?: TaskPriority;
+  assigneeId?: string;
+  search?: string;
+}
+
+/** The next page of one lane, from where the board or the last page stopped. */
+export const readLane = (statusId: string, filter: TaskFilter, cursor: string) =>
+  apiRequest<Lane>(
+    `/api/v1/workspace/tasks/kanban/columns/${encodeURIComponent(statusId)}?${new URLSearchParams({ ...filter, cursor })}`,
+  );
+
+/** A lane with its next page. A card that moved down between the two reads is kept once. */
+export const longer = (lane: Lane, next: Lane): Lane => ({
+  ...next,
+  tasks: [...new Map([...lane.tasks, ...next.tasks].map((task) => [task.id, task])).values()],
+  pages: (lane.pages ?? 1) + 1,
+});
+
+/** The board, each lane as long as it was in `before`. */
+export async function readBoard(filter: TaskFilter, before: Board | undefined): Promise<Board> {
+  const board = (await api.getKanbanBoard(filter)) as Board;
+  const columns = await Promise.all(
+    Object.entries(board.columns).map(async ([statusId, first]) => {
+      let lane = first;
+      const pages = before?.columns[statusId]?.pages ?? 1;
+      while ((lane.pages ?? 1) < pages && lane.nextCursor) lane = longer(lane, await readLane(statusId, filter, lane.nextCursor));
+      return [statusId, lane] as const;
+    }),
+  );
+  return { ...board, columns: Object.fromEntries(columns) };
 }
 
 const post = (taskId: string, command: string, body: object) =>
