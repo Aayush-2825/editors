@@ -11,6 +11,7 @@ import { UploadsProvider } from "@/components/uploads/uploads-provider";
 import { ApiClientError } from "@/lib/api-client";
 import { file, fromDisk } from "./disk";
 import { renderWithTooltips } from "./render";
+import { serveViews, type SavedViews } from "./saved-views";
 
 const mocks = vi.hoisted(() => ({
   api: {
@@ -46,11 +47,14 @@ const mocks = vi.hoisted(() => ({
   uploadFile: vi.fn(),
   pickFiles: vi.fn(),
   toast: vi.fn(),
+  request: vi.fn(),
 }));
+/** What the person chose before, by list. */
+let saved: SavedViews;
 
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
-  return { ...actual, api: { ...actual.api, ...mocks.api } };
+  return { ...actual, apiRequest: mocks.request, api: { ...actual.api, ...mocks.api } };
 });
 vi.mock("@/lib/video-upload", () => ({ uploadFile: mocks.uploadFile }));
 vi.mock("@/lib/pick-files", () => ({ pickFiles: mocks.pickFiles }));
@@ -138,6 +142,8 @@ beforeAll(() => {
 afterEach(cleanup);
 beforeEach(() => {
   vi.resetAllMocks();
+  saved = {};
+  mocks.request.mockImplementation((path: string, init?: RequestInit) => serveViews(saved)(path, init));
   const { api } = mocks;
   api.getCurrentWorkspace.mockResolvedValue(studio(["view_studio", "manage_projects", "view_team"]));
   api.listHierarchyClients.mockResolvedValue({ clients: [], unassigned: null, nextCursor: null });
@@ -608,5 +614,32 @@ describe("Edited", () => {
     cleanup();
     view("?status=approved");
     expect(await screen.findByText("No videos match.")).toBeTruthy();
+  });
+});
+
+describe("how the edited videos are shown", () => {
+  const press = (name: string) => fireEvent.click(within(screen.getByRole("group", { name: "View" })).getByRole("button", { name }));
+  const isRows = async () => (await screen.findByRole("list", { name: "Edited videos" })).querySelector("[data-row-target]") !== null;
+
+  it("is pictures, until the person chooses rows; then it is rows the next time too", async () => {
+    const onUrlUpdate = view();
+    expect(await isRows()).toBe(false);
+    press("List");
+    expect(await isRows()).toBe(true);
+    await waitFor(() => expect(onUrlUpdate.mock.lastCall![0].queryString).toBe("?edited=list"));
+    await waitFor(() => expect(saved).toEqual({ edited: { lens: "list" } }));
+    cleanup();
+    view();
+    expect(await isRows()).toBe(true);
+  });
+
+  it("is what the address says, also when that is the usual", async () => {
+    saved = { edited: { lens: "list" } };
+    const onUrlUpdate = view("?edited=grid");
+    expect(await isRows()).toBe(false);
+    press("List");
+    await isRows();
+    press("Grid");
+    await waitFor(() => expect(onUrlUpdate.mock.lastCall![0].queryString).toBe("?edited=grid"));
   });
 });

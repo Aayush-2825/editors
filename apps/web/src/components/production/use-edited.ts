@@ -28,7 +28,7 @@ const URL_STATE = {
   status: parseAsStringLiteral(VIDEO_STATUSES),
   group: parseAsString,
   editor: parseAsStringLiteral(["me", "none"]),
-  edited: parseAsStringLiteral(["grid", "list"]).withDefault("grid"),
+  edited: parseAsStringLiteral(["grid", "list"]),
 };
 
 /** What is chosen in the Edited section, all of it in the address. */
