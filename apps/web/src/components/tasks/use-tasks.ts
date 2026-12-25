@@ -11,6 +11,7 @@ import { errorCopy } from "@/lib/reason-copy";
 import { PICKER_CAP, useCursorList } from "@/lib/use-cursor-list";
 import { longer, readBoard, readLane, reorderTask, transitionTask, type Board, type TaskFilter } from "./board-api";
 import { findCard, neighboursAt, type Place } from "./board-places";
+import { refusalOf } from "./board-rules";
 
 export type TaskPatch = Parameters<typeof api.updateTask>[1];
 
@@ -103,10 +104,12 @@ export function useTasks(view: "board" | "list", filter: TaskFilter, openId: str
     movingId,
 
     /** Nothing is shown before the server has agreed: a move is read back, and so is a refusal. */
-    async move(task: WorkspaceTaskRow, place: Place) {
+    async move(task: WorkspaceTaskRow, place: Place, reason?: string) {
       if (movingId !== null) return;
-      setMovingId(task.id);
       const { status, others } = place;
+      const refusal = refusalOf(task, status);
+      if (refusal) return push({ message: refusal.drop, tone: "urgent" });
+      setMovingId(task.id);
       const isReorder = status.id === task.statusId;
       let answer: ToastInput;
       try {
@@ -115,6 +118,7 @@ export function useTasks(view: "board" | "list", filter: TaskFilter, openId: str
           await transitionTask(task.id, {
             toStatusId: status.id,
             expectedRowVersion: task.rowVersion,
+            ...(reason ? { reason } : {}),
             // None to name: a filter may hide the cards that are there, and the end is the only place known.
             ...(others.length > 0 ? neighboursAt(place) : {}),
           });

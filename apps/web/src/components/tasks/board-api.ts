@@ -63,7 +63,7 @@ const post = (taskId: string, command: string, body: object) =>
   });
 
 /** To another lane: versioned. Without neighbours it goes to the end. */
-export const transitionTask = (taskId: string, body: { toStatusId: string; expectedRowVersion: number } & Partial<Neighbours>) =>
+export const transitionTask = (taskId: string, body: { toStatusId: string; expectedRowVersion: number; reason?: string } & Partial<Neighbours>) =>
   post(taskId, "transition", body);
 
 /** Another place in its lane, which is no new version of the task. */

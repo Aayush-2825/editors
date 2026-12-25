@@ -385,3 +385,104 @@ describe("a lane longer than a page", () => {
     expect(await titles("To do")).toEqual(["Task a", "Task b", "Task c"]);
   });
 });
+
+describe("a lane that cannot take the card", () => {
+  const FLOW = [
+    ["doing", "In progress", "in_progress"],
+    ["review", "In review", "in_review"],
+    ["approved", "Approved", "approved"],
+    ["delivered", "Delivered", "delivered"],
+    ["archived", "Archived", "archived"],
+  ] as const;
+  const flow = (statusId: string, perm: object) => {
+    const statuses = FLOW.map(([id, label, systemCategory]) => ({ id, label, color: "#888888", systemCategory, isDefault: false }));
+    const { id, label, systemCategory } = statuses.find((one) => one.id === statusId)!;
+    const held = { ...task("a", "todo"), statusId: id, statusLabel: label, systemCategory, _perm: perm };
+    const columns = statuses.map((one) => {
+      const tasks = one.id === statusId ? [held] : [];
+      return [one.id, { tasks, totalCount: tasks.length, hasMore: false, nextCursor: null }];
+    });
+    return { statuses, columns: Object.fromEntries(columns) };
+  };
+  const EDITOR = { actions: ["view", "update"] };
+  const MANAGER = { actions: ["view", "update", "delete", "assign", "archive"], denied: { deliver: "state", reopen: "state" } };
+  const REVIEW = "Set by the review flow.";
+  /** What each lane says while a card is held. */
+  const reasons = async () =>
+    Promise.all(FLOW.map(async ([, label]) => within(await lane(label)).queryByTestId("lane-refusal")?.textContent ?? null));
+
+  it.each([
+    ["an editor", EDITOR, [null, REVIEW, REVIEW, "Only a manager can deliver a task.", "Only a manager can archive a task."]],
+    ["a manager", MANAGER, [null, REVIEW, REVIEW, "Only an approved task can be delivered.", null]],
+  ])("says why to %s, from what the server lists for the card, and only while one is held", async (_name, perm, expected) => {
+    mocks.api.getKanbanBoard.mockResolvedValue(flow("doing", perm));
+    view();
+    await handle("a");
+    expect(await reasons()).toEqual([null, null, null, null, null]);
+    await pickUp("a");
+    expect(await reasons()).toEqual(expected);
+    await press("Escape");
+    expect(await reasons()).toEqual([null, null, null, null, null]);
+  });
+
+  it("refuses the drop with the whole sentence and asks the server for nothing", async () => {
+    mocks.api.getKanbanBoard.mockResolvedValue(flow("doing", MANAGER));
+    view();
+    await pickUp("a");
+    await press("ArrowRight");
+    expect(await screen.findByText(`In review, 1 of 1. ${REVIEW}`)).toBeTruthy();
+    await press("Space");
+    expect(mocks.toast).toHaveBeenCalledWith({
+      message: "This column is set by the review flow. Request a review on the deliverable instead.",
+      tone: "urgent",
+    });
+    expect(mocks.request).not.toHaveBeenCalled();
+  });
+
+  it("lets an approved card be delivered by who the server says may", async () => {
+    mocks.api.getKanbanBoard.mockResolvedValue(flow("approved", { actions: ["view", "update", "deliver", "archive"] }));
+    view();
+    await pickUp("a");
+    await press("ArrowRight", "Space");
+    expect(sent()).toEqual([TRANSITION("a"), { toStatusId: "delivered", expectedRowVersion: 5 }]);
+  });
+
+  describe("from delivered", () => {
+    const REOPENER = { actions: ["view", "update", "reopen", "archive"] };
+    const reopen = async () => {
+      mocks.api.getKanbanBoard.mockResolvedValue(flow("delivered", REOPENER));
+      view();
+      await pickUp("a");
+      await press("ArrowLeft", "ArrowLeft", "ArrowLeft", "Space");
+      return screen.findByRole("dialog", { name: "Reopen Task a" });
+    };
+
+    it("asks why it is reopened, and sends that", async () => {
+      const dialog = await reopen();
+      expect(mocks.request).not.toHaveBeenCalled();
+      const send = within(dialog).getByRole("button", { name: "Reopen task" });
+      fireEvent.change(within(dialog).getByLabelText("Reason"), { target: { value: "   " } });
+      fireEvent.click(send);
+      expect(mocks.request).not.toHaveBeenCalled();
+      fireEvent.change(within(dialog).getByLabelText("Reason"), { target: { value: " New logo " } });
+      fireEvent.click(send);
+      await waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(1));
+      expect(sent()).toEqual([TRANSITION("a"), { toStatusId: "doing", expectedRowVersion: 5, reason: "New logo" }]);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("leaves it delivered when nobody says why", async () => {
+      const dialog = await reopen();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(mocks.request).not.toHaveBeenCalled();
+    });
+
+    it("is not offered to who may not reopen", async () => {
+      mocks.api.getKanbanBoard.mockResolvedValue(flow("delivered", EDITOR));
+      view();
+      await pickUp("a");
+      expect((await reasons())[0]).toBe("Only a manager can reopen a task.");
+    });
+  });
+});

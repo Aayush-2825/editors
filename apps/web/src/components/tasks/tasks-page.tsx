@@ -22,13 +22,16 @@ import {
   UnderlineTabsTrigger,
 } from "@/components/ui";
 import { flatButtonVariants } from "@/components/ui/button";
-import { api, type WorkspaceMemberRow } from "@/lib/api-client";
+import { api, type WorkspaceMemberRow, type WorkspaceTaskRow } from "@/lib/api-client";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import { readOnlyReason } from "@/lib/reason-copy";
 import { fetchAllMembers, fetchAllProjects, MEMBERS_CUT, PROJECTS_CUT } from "@/lib/use-cursor-list";
 import { useStudioOnly } from "@/lib/use-studio-only";
 import { NewTaskDialog, PRIORITIES } from "./new-task-dialog";
+import type { Place } from "./board-places";
+import { isReopening, refusalOf } from "./board-rules";
+import { ReopenDialog } from "./reopen-dialog";
 import { TaskBoard } from "./task-board";
 import { useTasks } from "./use-tasks";
 
@@ -57,6 +60,8 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
   const words = React.useDeferredValue(search.trim());
   /** The column it goes into; empty for the usual one. */
   const [adding, setAdding] = React.useState<{ statusId?: string } | null>(null);
+  /** A delivered task that was moved back, until it is said why. */
+  const [reopening, setReopening] = React.useState<{ task: WorkspaceTaskRow; place: Place } | null>(null);
   const tasks = useTasks(
     view,
     {
@@ -106,7 +111,10 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
         onSelectTask={(task) => void setUrl({ task: task.id })}
         readingId={tasks.readingId}
         onLoadMore={(statusId) => void tasks.loadMore(statusId)}
-        onMove={(task, place) => void tasks.move(task, place)}
+        onMove={(task, place) => {
+          if (isReopening(task, place.status) && !refusalOf(task, place.status)) setReopening({ task, place });
+          else void tasks.move(task, place);
+        }}
         onAddInColumn={canCreate && !createLocked ? (statusId) => setAdding({ statusId }) : undefined}
       />
     ) : (
@@ -218,6 +226,13 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
           </UnderlineTabsContent>
         </UnderlineTabs>
       </div>
+      {reopening ? (
+        <ReopenDialog
+          title={reopening.task.title}
+          onReopen={(reason) => void tasks.move(reopening.task, reopening.place, reason)}
+          onClose={() => setReopening(null)}
+        />
+      ) : null}
       {adding && project ? (
         <NewTaskDialog
           projectId={project}

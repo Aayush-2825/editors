@@ -1,10 +1,12 @@
 import { ApiClientError } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
 
+/** The column is set by the review flow, not by dragging. */
+export const SET_BY_REVIEW = "This column is set by the review flow. Request a review on the deliverable instead.";
+
 /** Said for a refused move, over the board as it was read again (HUB-PLAN §5.4). */
 const MOVE_COPY: Record<string, string> = {
-  /** The column is set by the review flow, not by dragging. */
-  SYSTEM_TRANSITION: "This column is set by the review flow. Request a review on the deliverable instead.",
+  SYSTEM_TRANSITION: SET_BY_REVIEW,
   STALE_RESOURCE: "This task changed. The board has been refreshed.",
   NEIGHBOUR_MOVED: "Someone else moved a card here. Showing the latest order.",
   INVALID_TRANSITION: "This task cannot go to that column.",

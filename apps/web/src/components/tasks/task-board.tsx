@@ -16,7 +16,7 @@ import {
   type DroppableContainer,
   type KeyboardCoordinateGetter,
 } from "@dnd-kit/core";
-import { GripVerticalIcon, PlusIcon } from "lucide-react";
+import { GripVerticalIcon, LockIcon, PlusIcon } from "lucide-react";
 import { Button, IconButton, Initial, SectionHeader } from "@/components/ui";
 import type { WorkspaceTaskRow } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
@@ -24,6 +24,7 @@ import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import type { Board, Lane } from "./board-api";
 import { findCard, ownSlot, placeOf, slotAbove, slotAtEnd, slotUnder, step, type Place, type Slot } from "./board-places";
+import { refusalOf } from "./board-rules";
 import { PRIORITIES } from "./new-task-dialog";
 
 /** A press that moves less than this is a click. */
@@ -103,7 +104,8 @@ export function TaskBoard({ board, movingId, onMove, ...shown }: TaskBoardProps)
     const total = board.columns[place.status.id]!.totalCount + (place.status.id === task.statusId ? 0 : 1);
     // The first place under a card that is picked up is its own, and takes the word from the start.
     const holding = slotId === ownSlot(board, task) ? `Holding ${task.title}. ` : "";
-    return `${holding}${place.status.label}, ${place.index + 1} of ${total}.`;
+    const refusal = refusalOf(task, place.status);
+    return `${holding}${place.status.label}, ${place.index + 1} of ${total}.${refusal ? ` ${refusal.lane}` : ""}`;
   };
   const announcements: Announcements = {
     onDragStart: ({ active }) => {
@@ -118,7 +120,7 @@ export function TaskBoard({ board, movingId, onMove, ...shown }: TaskBoardProps)
       const task = findCard(board, String(active.id));
       if (!task) return undefined;
       const place = newPlace(task, over ? String(over.id) : undefined);
-      return place ? `Moving ${task.title} to ${place.status.label}.` : `${task.title} was put back.`;
+      return place && !refusalOf(task, place.status) ? `Moving ${task.title} to ${place.status.label}.` : `${task.title} was put back.`;
     },
     onDragCancel: ({ active }) => {
       const task = findCard(board, String(active.id));
@@ -149,7 +151,7 @@ export function TaskBoard({ board, movingId, onMove, ...shown }: TaskBoardProps)
         {board.statuses.map((status, index) => {
           const lane = board.columns[status.id];
           return lane ? (
-            <TaskLane key={status.id} {...shown} lane={lane} at={index} status={status} heldId={heldId} movingId={movingId} />
+            <TaskLane key={status.id} {...shown} lane={lane} at={index} status={status} held={held} movingId={movingId} />
           ) : null;
         })}
       </div>
@@ -168,17 +170,16 @@ export function TaskBoard({ board, movingId, onMove, ...shown }: TaskBoardProps)
 /** A card that went to another lane is a new element there: the focus that was on its handle goes with it. */
 function useFocusOnMoved(movingId: string | null) {
   const board = React.useRef<HTMLDivElement>(null);
-  const moved = React.useRef<string | null>(null);
   React.useEffect(() => {
-    const handle = (id: string) =>
-      [...(board.current?.querySelectorAll<HTMLElement>("[data-move]") ?? [])].find((element) => element.dataset.move === id);
-    if (movingId !== null) {
-      moved.current = handle(movingId) === document.activeElement ? movingId : null;
-    } else if (moved.current !== null) {
+    if (movingId === null) return;
+    const lanes = board.current;
+    // Once the move is over, and the board shows it.
+    return () => {
       // Whoever went on to something else in the meantime keeps it.
-      if (document.activeElement === document.body) handle(moved.current)?.focus();
-      moved.current = null;
-    }
+      if (document.activeElement !== document.body) return;
+      const handles = lanes?.querySelectorAll<HTMLElement>("[data-move]") ?? [];
+      [...handles].find((handle) => handle.dataset.move === movingId)?.focus();
+    };
   }, [movingId]);
   return board;
 }
@@ -188,12 +189,13 @@ interface LaneProps extends Omit<TaskBoardProps, "board" | "onMove"> {
   /** Which lane it is, from the left. */
   at: number;
   status: Board["statuses"][number];
-  heldId: string | null;
+  held: WorkspaceTaskRow | undefined;
 }
 
-function TaskLane({ lane, at, status, heldId, onAddInColumn, selectedTaskId, readingId, onLoadMore, ...card }: LaneProps) {
+function TaskLane({ lane, at, status, held, onAddInColumn, selectedTaskId, readingId, onLoadMore, ...card }: LaneProps) {
   const headingId = React.useId();
-  const others = lane.tasks.filter((task) => task.id !== heldId);
+  const others = lane.tasks.filter((task) => task.id !== held?.id);
+  const refusal = held && refusalOf(held, status);
   return (
     <section aria-labelledby={headingId} className="flex w-68 shrink-0 flex-col gap-1">
       <SectionHeader
@@ -210,7 +212,17 @@ function TaskLane({ lane, at, status, heldId, onAddInColumn, selectedTaskId, rea
           ) : undefined
         }
       />
-      {lane.tasks.length === 0 ? <p className="text-caption text-fg-muted">No tasks</p> : null}
+      {/* The line is there without words too, so that no card moves when one is picked up. */}
+      <p className="min-h-4 text-caption text-fg-muted">
+        {refusal ? (
+          <span data-testid="lane-refusal" className="flex items-center gap-1 text-fg-secondary">
+            <LockIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-3.5 shrink-0" />
+            {refusal.lane}
+          </span>
+        ) : lane.tasks.length === 0 ? (
+          "No tasks"
+        ) : null}
+      </p>
       <ul aria-label={status.label} className="divide-y divide-subtle empty:hidden">
         {lane.tasks.map((task) => (
           <TaskItem
@@ -218,7 +230,7 @@ function TaskLane({ lane, at, status, heldId, onAddInColumn, selectedTaskId, rea
             {...card}
             task={task}
             slot={{ lane: at, index: others.indexOf(task) }}
-            isHeld={task.id === heldId}
+            isHeld={task.id === held?.id}
             isSelected={task.id === selectedTaskId}
           />
         ))}
