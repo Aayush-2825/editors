@@ -89,6 +89,8 @@ import type {
 import { announceSessionBoundary, onSessionBoundary } from "./session-boundary";
 import { getApiBaseUrl } from "./auth-client";
 export { getApiBaseUrl };
+import type { HomeResponse } from "./home-wire";
+import type { TeamDashboardResponse, TeamFilters, TeamPersonResponse } from "./team-wire";
 import { resolveHostContext } from "./tenant";
 
 /** What `POST /workspace/uploads` returns: the reservation Uppy then fills. */
@@ -1889,6 +1891,22 @@ export const api = {
         body: JSON.stringify(input),
       },
     ),
+
+  // The team's numbers, one person's work, and Home
+  getTeamDashboard: (query: TeamFilters & PageParams = {}, signal?: AbortSignal) =>
+    apiRequest<TeamDashboardResponse>(`/api/v1/workspace/team-dashboard${queryString(query)}`, { signal }),
+  getTeamPerson: (
+    userId: string,
+    query: { tasksCursor?: string; deliverablesCursor?: string; limit?: number } = {},
+    signal?: AbortSignal,
+  ) =>
+    apiRequest<TeamPersonResponse>(
+      `/api/v1/workspace/team-dashboard/${encodeURIComponent(userId)}${queryString(query)}`,
+      { signal },
+    ),
+  getTeamCsvUrl: (filters: TeamFilters = {}) =>
+    `${getApiBaseUrl()}/api/v1/workspace/team-dashboard/export.csv${queryString(filters)}`,
+  getHome: (signal?: AbortSignal) => apiRequest<HomeResponse>("/api/v1/workspace/home", { signal }),
 
   // Phase 4: Workload, Puck Dashboards, Payouts & Tips, CSV Export
   getWorkload: (myProjectsOnly = false, slug?: string | null) =>
