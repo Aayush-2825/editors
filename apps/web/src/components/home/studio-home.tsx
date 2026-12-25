@@ -29,6 +29,8 @@ interface Widget<T extends WidgetType> {
   show: React.ComponentType<{ data: HomeData[T] }>;
   /** The server leaves these out for who may not see them; here they are left out once more. */
   needs?: string;
+  /** And who may do this has no such widget: earnings are of who makes the videos, not of who runs the team. */
+  notWith?: string;
 }
 
 const WIDGETS: { [T in WidgetType]: Widget<T> } = {
@@ -39,7 +41,7 @@ const WIDGETS: { [T in WidgetType]: Widget<T> } = {
   due_this_week: { show: DueThisWeek },
   my_tasks: { show: MyTasks },
   upload_cadence: { show: UploadCadence },
-  my_earnings: { show: MyEarnings, needs: "view_payouts" },
+  my_earnings: { show: MyEarnings, needs: "view_payouts", notWith: "view_team_workload" },
   storage_meter: { show: StorageMeter, needs: "view_billing" },
 };
 /** The review queue has its own request, so Home says after which widget it comes. */
@@ -50,8 +52,8 @@ const REVIEW_AFTER: Partial<Record<WidgetType, { size: HomeWidget["size"]; isMin
 
 const isShown = ({ type }: HomeWidget, perm: Perm | undefined) => {
   if (!Object.hasOwn(WIDGETS, type)) return false;
-  const { needs } = WIDGETS[type];
-  return needs === undefined || offers(perm, needs);
+  const { needs, notWith } = WIDGETS[type];
+  return (needs === undefined || offers(perm, needs)) && !(notWith && offers(perm, notWith));
 };
 
 export function StudioHome() {

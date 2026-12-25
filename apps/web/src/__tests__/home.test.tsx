@@ -84,7 +84,8 @@ function signIn(actions: string[], widgets: object[]) {
   api.getHome.mockResolvedValue({ widgets });
 }
 const OWNER_CAN = ["view_studio", "view_team", "view_team_workload", "view_billing", "view_payouts"];
-const MANAGER_CAN = ["view_studio", "view_team", "view_team_workload"];
+// `view_payouts` too: a manager may open Payouts, but has no earnings of their own.
+const MANAGER_CAN = ["view_studio", "view_team", "view_team_workload", "view_payouts"];
 const EDITOR_CAN = ["view_studio", "view_payouts"];
 
 beforeEach(() => {
@@ -155,6 +156,13 @@ describe("what must not be seen", () => {
     await loaded();
     expect(screen.queryByRole("meter")).toBeNull();
     expect(document.body.textContent).not.toMatch(/storage|\bGB\b|earn|owed|1,200/i);
+    cleanup();
+    // The storage is the owner's to see; earnings are not theirs either.
+    signIn(OWNER_CAN, [...MANAGER, STORAGE, EARNINGS]);
+    open();
+    await loaded();
+    expect(screen.getByRole("meter")).toBeDefined();
+    expect(document.body.textContent).not.toMatch(/earn|owed|1,200/i);
   });
 
   it.each([["owner", OWNER_CAN, [...MANAGER, STORAGE]], ["manager", MANAGER_CAN, MANAGER], ["editor", EDITOR_CAN, MAKER]] as const)(
