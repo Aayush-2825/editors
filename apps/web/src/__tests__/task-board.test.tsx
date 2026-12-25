@@ -427,6 +427,68 @@ describe("a lane longer than a page", () => {
     });
   });
 
+  describe("with a card put at the end of what is shown", () => {
+    /** The server's side of it: a lane in its order, read two cards at a time. */
+    const serve = (todo: string[], doing: string[]) => {
+      const order = { todo: [...todo], doing: [...doing] };
+      const page = (id: "todo" | "doing", from: number) => ({
+        tasks: order[id].slice(from, from + 2).map((one) => task(one, id)),
+        totalCount: order[id].length,
+        hasMore: order[id].length > from + 2,
+        nextCursor: order[id].length > from + 2 ? String(from + 2) : null,
+      });
+      mocks.api.getKanbanBoard.mockImplementation(async () => {
+        const all = board({});
+        Object.assign(all.columns, { todo: page("todo", 0), doing: page("doing", 0) });
+        return all;
+      });
+      mocks.request.mockImplementation(async (path: string, init?: { body: string }) => {
+        const read = path.match(/columns\/(todo|doing)\?.*cursor=(\d+)/);
+        if (read) return page(read[1] as "todo" | "doing", Number(read[2]));
+        const id = path.match(/tasks\/(\w+)\//)![1]!;
+        const { toStatusId, afterId } = JSON.parse(init!.body);
+        const to = (toStatusId ?? (order.todo.includes(id) ? "todo" : "doing")) as "todo" | "doing";
+        for (const lane of [order.todo, order.doing]) if (lane.includes(id)) lane.splice(lane.indexOf(id), 1);
+        order[to].splice(order[to].indexOf(afterId) + 1, 0, id);
+        return { task: {} };
+      });
+    };
+
+    it("still shows it when it came from another lane, and no more of the lane than that takes", async () => {
+      serve(["a"], ["u", "v", "w", "x", "y", "z"]);
+      view();
+      await pickUp("a");
+      await press("ArrowRight", "ArrowDown", "ArrowDown", "Space");
+      await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ message: "Moved to In progress.", tone: "success" }));
+      expect(await titles("In progress")).toEqual(["Task u", "Task v", "Task a", "Task w"]);
+      expect(screen.getByRole("button", { name: "Load more in In progress" })).toBeTruthy();
+      await waitFor(async () => expect(document.activeElement).toBe(await handle("a")));
+    });
+
+    it("still shows it when it was in the lane, which is no longer for it", async () => {
+      serve(["a"], ["u", "v", "w", "x"]);
+      view();
+      await pickUp("u");
+      await press("ArrowDown", "ArrowDown", "Space");
+      await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ message: "Moved within In progress.", tone: "success" }));
+      expect(await titles("In progress")).toEqual(["Task v", "Task u"]);
+    });
+
+    it("reads no further when the server refuses", async () => {
+      serve(["a"], ["u", "v", "w"]);
+      const answer = mocks.request.getMockImplementation()!;
+      mocks.request.mockImplementation(async (path: string, init?: object) => {
+        if (path.endsWith("/transition")) throw new ApiClientError(409, "NEIGHBOUR_MOVED", "raw");
+        return answer(path, init);
+      });
+      view();
+      await pickUp("a");
+      await press("ArrowRight", "ArrowDown", "ArrowDown", "Space");
+      await waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(1));
+      expect(await titles("In progress")).toEqual(["Task u", "Task v"]);
+    });
+  });
+
   it("says when it cannot be read, and keeps what is there", async () => {
     mocks.api.getKanbanBoard.mockResolvedValue(long(START.todo));
     mocks.request.mockRejectedValue(new ApiClientError(400, "INVALID_CURSOR", "raw"));

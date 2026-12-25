@@ -80,6 +80,10 @@ export function useTasks(view: "board" | "list", filter: TaskFilter, openId: str
     return true;
   };
 
+  /** Known from then on, so that the board brings that page too whenever it is read again. */
+  const wantMore = (statusId: string, cursor: string) =>
+    changeLane(statusId, cursor, (lane) => ({ ...lane, pages: (lane.pages ?? 1) + 1 }));
+
   return {
     board,
     list,
@@ -95,8 +99,7 @@ export function useTasks(view: "board" | "list", filter: TaskFilter, openId: str
       const cursor = client.getQueryData<Board>(boardKey)?.columns[statusId]?.nextCursor;
       if (!cursor || readingId !== null) return;
       setReadingId(statusId);
-      // Known from now on, so that the board brings the page too if it is read again in the meantime.
-      changeLane(statusId, cursor, (lane) => ({ ...lane, pages: (lane.pages ?? 1) + 1 }));
+      wantMore(statusId, cursor);
       try {
         const next = await readLane(statusId, filter, cursor);
         changeLane(statusId, cursor, (lane) => longer(lane, next));
@@ -129,6 +132,9 @@ export function useTasks(view: "board" | "list", filter: TaskFilter, openId: str
             // None to name: a filter may hide the cards that are there, and the end is the only place known.
             ...(others.length > 0 ? neighboursAt(place) : {}),
           });
+          // Under the last card that is shown is where the next page begins, and that is where it went.
+          const cursor = client.getQueryData<Board>(boardKey)?.columns[status.id]?.nextCursor;
+          if (cursor && place.index === others.length) wantMore(status.id, cursor);
         }
         answer = { message: `Moved ${isReorder ? "within" : "to"} ${status.label}.`, tone: "success" };
       } catch (error) {
