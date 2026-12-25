@@ -194,6 +194,22 @@ describe("the tree", () => {
     await waitFor(() => expect(saved.tree).toEqual({ collapsed: false }));
   });
 
+  it("can be put away in a read-only workspace too, for the next time", async () => {
+    mocks.api.getCurrentWorkspace.mockResolvedValue({
+      workspace: { id: "w", name: "Starship", status: "read_only" },
+      actor: { name: "A", email: "a@x.test", role: "producer_pm" },
+      _perm: { actions: ["view_studio"], denied: { manage_projects: "read_only" } },
+    });
+    view(spring);
+    await tree();
+    fireEvent.click(screen.getByRole("button", { name: "Hide the project tree" }));
+    await waitFor(() => expect(saved.tree).toEqual({ collapsed: true }));
+    cleanup();
+    view(spring);
+    expect(await screen.findByRole("button", { name: "Show the project tree" })).toBeTruthy();
+    expect(screen.queryByRole("tree")).toBeNull();
+  });
+
   it("is not drawn before it is known whether it was put away", async () => {
     let answer = () => {};
     mocks.request.mockImplementation((path: string, init?: RequestInit) =>

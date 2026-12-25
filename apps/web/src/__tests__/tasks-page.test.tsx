@@ -166,6 +166,20 @@ describe("what is shown", () => {
     await waitFor(() => expect(saved).toEqual({ tasks: { lens: "board", showDetails: true } }));
   });
 
+  it("is kept in a read-only workspace too", async () => {
+    mocks.api.getCurrentWorkspace.mockResolvedValue({
+      workspace: { name: "W", status: "read_only" },
+      actor: {},
+      _perm: { actions: ["view_studio"], denied: { manage_projects: "read_only" } },
+    });
+    view();
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "List" }), { button: 0 });
+    await waitFor(() => expect(saved).toEqual({ tasks: { lens: "list" } }));
+    cleanup();
+    view();
+    expect(await screen.findByRole("list", { name: "Tasks" })).toBeTruthy();
+  });
+
   it("is what the address says first, which saves nothing", async () => {
     saved = { tasks: { lens: "list" } };
     view("?view=board");

@@ -10,7 +10,7 @@ import { ApiClientError, type Perm } from "@/lib/api-client";
 import { file as diskFile, fromDisk } from "./disk";
 import { FakeDirectory } from "./fake-directory";
 import { renderWithTooltips } from "./render";
-import { serveViews, type SavedViews } from "./saved-views";
+import { holdView, serveViews, type SavedViews } from "./saved-views";
 
 const mocks = vi.hoisted(() => ({
   api: {
@@ -562,6 +562,18 @@ describe("a whole folder to the disk", () => {
 describe("how the raw files are shown", () => {
   const press = (name: string) => fireEvent.click(within(screen.getByRole("group", { name: "View" })).getByRole("button", { name }));
   const isRows = async () => (await screen.findByLabelText("Raw files")).querySelector("[data-row-target]") !== null;
+
+  it("is not shown before it is known how", async () => {
+    saved = { raw: { lens: "list" } };
+    const { serve, settle, release } = holdView(saved, "raw");
+    mocks.request.mockImplementation(serve);
+    view();
+    await waitFor(() => expect(mocks.api.listRaw).toHaveBeenCalled());
+    await settle();
+    expect(screen.queryByLabelText("Raw files")).toBeNull();
+    await release();
+    expect(await isRows()).toBe(true);
+  });
 
   it("is as the person left it, also while the workspace is read-only, and the address goes first", async () => {
     view(LOCKED_MANAGER);

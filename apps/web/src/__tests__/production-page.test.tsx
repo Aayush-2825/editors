@@ -11,7 +11,7 @@ import { UploadsProvider } from "@/components/uploads/uploads-provider";
 import { ApiClientError } from "@/lib/api-client";
 import { file, fromDisk } from "./disk";
 import { renderWithTooltips } from "./render";
-import { serveViews, type SavedViews } from "./saved-views";
+import { holdView, serveViews, type SavedViews } from "./saved-views";
 
 const mocks = vi.hoisted(() => ({
   api: {
@@ -633,6 +633,18 @@ describe("how the edited videos are shown", () => {
     await waitFor(() => expect(saved).toEqual({ edited: { lens: "list" } }));
     cleanup();
     view();
+    expect(await isRows()).toBe(true);
+  });
+
+  it("is not shown before it is known how", async () => {
+    saved = { edited: { lens: "list" } };
+    const { serve, settle, release } = holdView(saved, "edited");
+    mocks.request.mockImplementation(serve);
+    view();
+    await waitFor(() => expect(mocks.api.listEdited).toHaveBeenCalled());
+    await settle();
+    expect(screen.queryByRole("list", { name: "Edited videos" })).toBeNull();
+    await release();
     expect(await isRows()).toBe(true);
   });
 

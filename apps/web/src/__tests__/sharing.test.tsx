@@ -7,7 +7,7 @@ import { ProjectSharesPanel } from "@/components/video/project-shares-panel";
 import { ApiClientError } from "@/lib/api-client";
 import { GENERIC_ERROR } from "@/lib/reason-copy";
 import { renderWithTooltips } from "./render";
-import { serveViews, type SavedViews } from "./saved-views";
+import { holdView, serveViews, type SavedViews } from "./saved-views";
 
 const mocks = vi.hoisted(() => ({
   api: {
@@ -276,6 +276,30 @@ describe("the Shares panel", () => {
   it("offers nothing on a revoked link that nobody opened", async () => {
     await mount([link({ status: "revoked", guestCount: 0, _perm: { actions: ["view"], denied: { share_link_revoke: "state" } } })]);
     expect(screen.queryByRole("button", { name: /Actions for/ })).toBeNull();
+  });
+
+  it("shows no link before it is known whether its details are left out", async () => {
+    saved = { shares: { showDetails: false } };
+    const { serve, settle, release } = holdView(saved, "shares");
+    mocks.request.mockImplementation(serve);
+    api.listShareLinks.mockResolvedValue({ _perm: OWNER, shareLinks: [link()], nextCursor: null });
+    renderWithTooltips(<ProjectSharesPanel projectId="p1" />);
+    await waitFor(() => expect(api.listShareLinks).toHaveBeenCalled());
+    await settle();
+    expect(screen.queryByRole("list", { name: "Share links" })).toBeNull();
+    await release();
+    expect(await screen.findByRole("list", { name: "Share links" })).toBeTruthy();
+    expect(screen.queryByText(/Passcode/)).toBeNull();
+  });
+
+  it("leaves the details out in a read-only workspace too, for the next time", async () => {
+    const readOnly = { actions: ["view"], denied: { share_link_create: "read_only" } };
+    await mount([link()], readOnly);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show details" }));
+    await waitFor(() => expect(saved).toEqual({ shares: { showDetails: false } }));
+    cleanup();
+    await mount([link()], readOnly);
+    expect(screen.queryByText(/Passcode/)).toBeNull();
   });
 
   it("shows the details of each link or leaves them out, as the person left it", async () => {

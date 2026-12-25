@@ -8,7 +8,7 @@ import { NodesPage } from "@/components/hierarchy/nodes-page";
 import { ProjectsShell } from "@/components/hierarchy/projects-shell";
 import { ApiClientError } from "@/lib/api-client";
 import { renderWithTooltips } from "./render";
-import { serveViews, type SavedViews } from "./saved-views";
+import { holdView, serveViews, type SavedViews } from "./saved-views";
 
 const mocks = vi.hoisted(() => ({
   api: {
@@ -177,6 +177,20 @@ describe("/projects", () => {
     view(<ClientsPage />, "?layout=list");
     expect((await screen.findByRole("button", { name: "List" })).getAttribute("aria-pressed")).toBe("true");
     expect(saved).toEqual({ clients: { lens: "grid" } });
+  });
+
+  it("shows no client before it is known how", async () => {
+    saved = { clients: { lens: "grid" } };
+    const { serve, settle, release } = holdView(saved, "clients");
+    mocks.request.mockImplementation(serve);
+    view(<ClientsPage />);
+    await waitFor(() => expect(mocks.api.listHierarchyClients).toHaveBeenCalled());
+    await settle();
+    expect(screen.queryByRole("link", { name: /Acme/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Grid" })).toBeNull();
+    await release();
+    expect(await screen.findByRole("link", { name: /Acme/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Grid" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("offers the first client when there is none", async () => {
@@ -395,6 +409,28 @@ describe("a client's page and a folder's", () => {
     view(<NodesPage place={{ clientId: "acme" }} />);
     await screen.findByRole("link", { name: /Brand film/ });
     expect(screen.queryByRole("button", { name: /Actions|New/ })).toBeNull();
+  });
+
+  it("shows nothing of a client before it is known how", async () => {
+    saved = { containers: { lens: "grid" } };
+    const { serve, settle, release } = holdView(saved, "containers");
+    mocks.request.mockImplementation(serve);
+    view(<NodesPage place={{ clientId: "acme" }} />);
+    await waitFor(() => expect(mocks.api.listHierarchyNodes).toHaveBeenCalled());
+    await settle();
+    expect(screen.queryByRole("link", { name: /Autumn/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Grid" })).toBeNull();
+    await release();
+    expect(await screen.findByRole("link", { name: /Autumn/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Grid" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it.each(["", "?layout=grid", "?layout=list"])("links to the next level without how this one is shown, at '%s'", async (search) => {
+    view(<NodesPage place={{ clientId: "acme" }} />, search);
+    const hrefOf = async (name: RegExp) => (await screen.findByRole("link", { name })).getAttribute("href");
+    expect(await hrefOf(/Spring launch/)).toBe("/projects/folders/spring");
+    expect(await hrefOf(/Autumn/)).toBe("/projects/folders/autumn");
+    expect(await hrefOf(/Brand film/)).toBe("/projects/p1");
   });
 
   it("keeps the buttons in a read-only workspace, with the reason", async () => {
