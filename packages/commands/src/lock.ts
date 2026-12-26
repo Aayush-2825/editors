@@ -25,7 +25,9 @@ export type RequestRow = typeof reviewRequests.$inferSelect;
 export type VersionRow = typeof versions.$inferSelect;
 export type TaskRow = typeof tasks.$inferSelect;
 
+/** A video version under review. */
 export interface ReviewChain {
+  readonly kind: "version";
   readonly deliverable: DeliverableRow;
   /** The locked request: the one asked for, else the version's open request. */
   readonly request: RequestRow | null;
@@ -91,5 +93,5 @@ export async function lockReviewChain(tx: ScopedRepository, key: ChainKey): Prom
   if (!version || version.deletedAt !== null) throw new ReviewNotFoundError("version");
 
   const task = deliverable.taskId ? await lockTask(tx, deliverable.taskId) : null;
-  return { deliverable, request: request ?? null, version, task };
+  return { kind: "version", deliverable, request: request ?? null, version, task };
 }

@@ -4,7 +4,8 @@
  * one global order of §6.6 (seat users' member and grant rows and the project
  * first where it gives out seats, then deliverable → request → version → task), checks the caller's copy,
  * runs the `@repo/domain` machines, writes through `updateVersioned` and
- * audits, all in one transaction. The shared engine lives in `@repo/commands`.
+ * audits, all in one transaction. The shared engine lives in `@repo/commands`; what
+ * depends on the kind of thing under review is asked of its subject (`subjectOf`).
  */
 import { cachedGrants, deny, domainActorFor, inLinkScope, loadActor, loadSeatCandidates, seatEligible, type Actor, type GuestActor } from "@repo/authz";
 import {
@@ -12,13 +13,10 @@ import {
   closeRequestUndecided,
   completeRequest,
   eventActorOf,
-  reviewRef,
   evaluateRequest,
   lockReviewChain,
-  recomputeTask,
   ReviewNotFoundError,
-  syncDeliverableStatus,
-  taskSnapshot,
+  subjectOf,
   writeReviewAudit,
   type ReviewChain,
   type RequestRow,
@@ -420,6 +418,7 @@ export async function requestReview<Held = void, Extra extends object = object>(
       const held = await around?.before(tx, found);
       const chain = await lockReviewChain(tx, { versionId: input.versionId });
       const { version, deliverable } = chain;
+      const subject = subjectOf(chain);
       assertProjectUnchanged(deliverable.projectId, found.projectId);
       around?.check(chain);
       // Archived work is off the table: whoever were asked could not open it.
@@ -431,7 +430,7 @@ export async function requestReview<Held = void, Extra extends object = object>(
         from: version.reviewStatus,
         command,
         actor: SYSTEM_ACTOR,
-        context: { processingStatus: version.processingStatus, requireInternalReview: true },
+        context: subject.openContext(chain),
       });
       // A client seat on a hidden version answers 404 to its holder: refuse, or show it here.
       const reveal = body.stage === "client" && !version.isClientVisible;
@@ -445,17 +444,16 @@ export async function requestReview<Held = void, Extra extends object = object>(
       const seats = await resolveSeats(tx, {
         stage: body.stage,
         projectId: deliverable.projectId,
-        uploadedBy: version.uploadedBy,
+        uploadedBy: subject.madeBy(chain),
         reviewers: body.reviewers,
         context,
       });
 
       const requestId = generateId();
+      const columns = subject.columns(chain);
       await tx.insert(reviewRequests).values({
         id: requestId,
-        projectId: deliverable.projectId,
-        deliverableId: deliverable.id,
-        versionId: version.id,
+        ...columns,
         stage: body.stage,
         rule,
         isFinal,
@@ -467,11 +465,7 @@ export async function requestReview<Held = void, Extra extends object = object>(
       const seatIds = (await tx.insert(reviewRequestReviewers).values(seatRows(requestId, seats)).returning({ id: reviewRequestReviewers.id })).map(
         (seat) => seat.id,
       );
-      const updated = await tx.updateVersioned(versions, {
-        id: version.id,
-        expectedRowVersion: version.rowVersion,
-        set: { reviewStatus: move.to, ...(reveal ? { isClientVisible: true } : {}), updatedAt: new Date() },
-      });
+      const updated = await subject.moveVersion(tx, chain, { reviewStatus: move.to, ...(reveal ? { isClientVisible: true } : {}) });
       if (reveal) {
         await writeReviewAudit(tx, input.audit, {
           action: "version.client_visibility_changed",
@@ -480,9 +474,8 @@ export async function requestReview<Held = void, Extra extends object = object>(
           metadata: { before: false, after: true },
         });
       }
-      await syncDeliverableStatus(tx, deliverable.id);
-      const source = { ...input.audit, cause: "review_requested" };
-      if (deliverable.taskId) await recomputeTask(tx, deliverable.taskId, source);
+      await subject.syncMirror(tx, chain);
+      await subject.afterChange(tx, chain, { ...input.audit, cause: "review_requested" });
       await writeReviewAudit(tx, input.audit, {
         action: "review_request.created",
         targetType: "review_request",
@@ -501,11 +494,7 @@ export async function requestReview<Held = void, Extra extends object = object>(
         aggregate: { id: requestId, seq: 0 },
         actor: eventActorOf(input.audit),
         payload: {
-          requestId,
-          projectId: deliverable.projectId,
-          deliverableId: deliverable.id,
-          versionId: version.id,
-          taskId: deliverable.taskId,
+          ...subject.ref({ id: requestId, ...columns }, chain),
           stage: body.stage,
           rule,
           isFinal,
@@ -519,7 +508,7 @@ export async function requestReview<Held = void, Extra extends object = object>(
       const response = {
         reviewRequest: await loadRequestView(tx, requestId),
         version: versionRef(updated),
-        task: await taskSnapshot(tx, deliverable.taskId),
+        task: await subject.task(tx, chain),
         ...(extra as Extra),
       };
       await input.complete?.(tx, response);
@@ -573,6 +562,7 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
       const guest = actor.kind === "guest" ? await assertGuestMayDecide(tx, actor, input.guestSessionId) : null;
       const chain = await lockReviewChain(tx, { requestId: input.requestId });
       const { request, version, deliverable } = chain;
+      const subject = subjectOf(chain);
       if (!request) throw notFound("Review request");
       // The video may have left the link's folder since the request was let in.
       if (guest && !inLinkScope(guest.link, deliverable)) throw new AuthzDeniedError(deny("visibility"));
@@ -656,7 +646,7 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
         aggregate: { id: request.id, seq: request.eventSeq + 1 },
         actor: eventActorOf(source),
         payload: {
-          ...reviewRef(request, deliverable.taskId),
+          ...subject.ref(request, chain),
           decisionId,
           seatId: seat.id,
           decision: input.decision,
@@ -678,7 +668,7 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
           decision: { id: decisionId, decision: input.decision, reason, createdAt: new Date().toISOString() },
           reviewRequest: await loadRequestView(tx, bumped.id),
           version: versionRef(version),
-          task: await taskSnapshot(tx, deliverable.taskId),
+          task: await subject.task(tx, chain),
         };
       } else {
         const closure = await completeRequest(tx, { ...chain, request }, outcome.outcome, source);
@@ -786,6 +776,7 @@ export async function amendReviewers(repo: ScopedRepository, input: AmendInput) 
       const context = await lockSeatContext(tx, { projectId: found.projectId, userIds: userIdsOf(body.add ?? []) });
       const chain = await lockReviewChain(tx, { requestId: input.requestId });
       const { request, version, deliverable } = chain;
+      const subject = subjectOf(chain);
       if (!request) throw notFound("Review request");
       assertProjectUnchanged(deliverable.projectId, found.projectId);
       assertFresh("review_request", request, body.expectedRowVersion, requestRef);
@@ -824,7 +815,7 @@ export async function amendReviewers(repo: ScopedRepository, input: AmendInput) 
       const added = await resolveSeats(tx, {
         stage: request.stage,
         projectId: deliverable.projectId,
-        uploadedBy: version.uploadedBy,
+        uploadedBy: subject.madeBy(chain),
         reviewers: body.add ?? [],
         context,
         alreadySeated: seated,
@@ -861,7 +852,7 @@ export async function amendReviewers(repo: ScopedRepository, input: AmendInput) 
         aggregate: { id: bumped.id, seq: bumped.eventSeq },
         actor: eventActorOf(input.audit),
         payload: {
-          ...reviewRef(bumped, deliverable.taskId),
+          ...subject.ref(bumped, chain),
           addedSeatIds: addedRows.map((seat) => seat.id),
           removedSeatIds: removing.map((seat) => seat.id),
         },
@@ -882,14 +873,14 @@ export async function amendReviewers(repo: ScopedRepository, input: AmendInput) 
           type: "review.no_eligible_reviewers",
           aggregate: { id: bumped.id, seq: bumped.eventSeq },
           actor: eventActorOf(amendSource),
-          payload: { ...reviewRef(bumped, deliverable.taskId), cause: "reviewers_amended" },
+          payload: { ...subject.ref(bumped, chain), cause: "reviewers_amended" },
         });
       }
       const [versionNow] = await tx.select().from(versions).where(eq(versions.id, version.id)).limit(1);
       return {
         reviewRequest: await loadRequestView(tx, request.id),
         version: versionRef(versionNow!),
-        task: await taskSnapshot(tx, deliverable.taskId),
+        task: await subject.task(tx, chain),
       };
     }),
   );
@@ -961,6 +952,7 @@ export async function reconcile(
     }
     const { request } = chain;
     if (!request || request.status !== "open") continue;
+    const subject = subjectOf(chain);
     const seats = await tx
       .select()
       .from(reviewRequestReviewers)
@@ -982,7 +974,7 @@ export async function reconcile(
         stage: request.stage,
         projectId: request.projectId,
         projectClientId,
-        uploadedBy: chain.version.uploadedBy,
+        uploadedBy: subject.madeBy(chain),
       });
       if (eligible) continue;
       await tx
@@ -1017,7 +1009,7 @@ export async function reconcile(
           type: "review.no_eligible_reviewers",
           aggregate: { id: bumped.id, seq: bumped.eventSeq },
           actor: eventActorOf(source),
-          payload: { ...reviewRef(bumped, chain.deliverable.taskId), cause: input.cause },
+          payload: { ...subject.ref(bumped, chain), cause: input.cause },
         });
       }
     } else {

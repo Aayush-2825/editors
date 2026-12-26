@@ -1,10 +1,4 @@
-import {
-  deliverables,
-  eq,
-  reviewRequests,
-  versions,
-  type ScopedRepository,
-} from "@repo/db";
+import { reviewRequests, type ScopedRepository } from "@repo/db";
 import {
   completionPlan,
   reviewRequestMachine,
@@ -16,52 +10,20 @@ import {
 import type { EarningOutcome } from "@repo/events";
 import { writeReviewAudit, type ReviewAuditSource } from "./audit.js";
 import { appendEvent, eventActorOf } from "./events.js";
-import { accrueDeliverableEarning } from "./ledger.js";
 import type { DeliverableRow, RequestRow, ReviewChain, VersionRow } from "./lock.js";
-import { countOtherOpenRequests, moveTaskAsSystem, recomputeTask, taskSnapshot } from "./task.js";
-
-/** The deliverable mirrors its current version's review status (§3, §7.2). */
-export async function syncDeliverableStatus(
-  tx: ScopedRepository,
-  deliverableId: string,
-): Promise<DeliverableRow | null> {
-  const [deliverable] = await tx.select().from(deliverables).where(eq(deliverables.id, deliverableId)).limit(1);
-  if (!deliverable?.currentVersionId) return deliverable ?? null;
-  const [current] = await tx
-    .select({ reviewStatus: versions.reviewStatus })
-    .from(versions)
-    .where(eq(versions.id, deliverable.currentVersionId))
-    .limit(1);
-  if (!current || current.reviewStatus === deliverable.status) return deliverable;
-  return tx.updateVersioned(deliverables, {
-    id: deliverable.id,
-    expectedRowVersion: deliverable.rowVersion,
-    set: { status: current.reviewStatus, updatedAt: new Date() },
-  });
-}
+import { subjectOf, type TaskSnapshot } from "./subject.js";
 
 export interface RequestClosure {
   readonly request: RequestRow;
   readonly version: VersionRow;
   readonly deliverable: DeliverableRow;
-  readonly task: Awaited<ReturnType<typeof taskSnapshot>>;
+  readonly task: TaskSnapshot;
   /** What a final approval did to the ledger (D6); null otherwise. */
   readonly earning?: EarningOutcome;
 }
 
 /** Why a request completed, for `review.completed`. */
 export type CompletionCause = "decision" | "seat_ineligible" | "reviewers_amended";
-
-/** The ids every review event carries. */
-export function reviewRef(request: Pick<RequestRow, "id" | "projectId" | "deliverableId" | "versionId">, taskId: string | null) {
-  return {
-    requestId: request.id,
-    projectId: request.projectId,
-    deliverableId: request.deliverableId,
-    versionId: request.versionId,
-    taskId,
-  };
-}
 
 type OpenChain = ReviewChain & { readonly request: RequestRow };
 
@@ -71,14 +33,16 @@ async function finish(
   request: RequestRow,
   version: VersionRow,
 ): Promise<RequestClosure> {
-  const deliverable = (await syncDeliverableStatus(tx, chain.deliverable.id)) ?? chain.deliverable;
-  return { request, version, deliverable, task: await taskSnapshot(tx, chain.deliverable.taskId) };
+  const subject = subjectOf(chain);
+  const { deliverable } = await subject.syncMirror(tx, chain);
+  return { request, version, deliverable, task: await subject.task(tx, chain) };
 }
 
 /**
- * A rule outcome closes the request (§4.2): request, version, deliverable
- * mirror and task, the D6 earning when a final request is approved, the audit
- * row and `review.completed`, all in the caller's transaction (§6.1).
+ * A rule outcome closes the request (§4.2): request, version and its container's
+ * mirror, what the subject makes of it (a video: the task, and the D6 earning when a
+ * final request is approved), the audit row and `review.completed`, all in the
+ * caller's transaction (§6.1).
  */
 export async function completeRequest(
   tx: ScopedRepository,
@@ -87,6 +51,7 @@ export async function completeRequest(
   source: ReviewAuditSource,
   cause: CompletionCause = "decision",
 ): Promise<RequestClosure> {
+  const subject = subjectOf(chain);
   const { request, version } = chain;
   const plan = completionPlan({ outcome, stage: request.stage, isFinal: request.isFinal });
 
@@ -99,7 +64,7 @@ export async function completeRequest(
     from: version.reviewStatus,
     command: plan.versionCommand,
     actor: SYSTEM_ACTOR,
-    context: { processingStatus: version.processingStatus, stage: request.stage, isFinal: request.isFinal },
+    context: { ...subject.openContext(chain), stage: request.stage, isFinal: request.isFinal },
   });
 
   const closedRequest = await tx.updateVersioned(reviewRequests, {
@@ -107,38 +72,14 @@ export async function completeRequest(
     expectedRowVersion: request.rowVersion,
     set: { status: requestMove.to, closedAt: new Date(), updatedAt: new Date() },
   });
-  const updatedVersion = await tx.updateVersioned(versions, {
-    id: version.id,
-    expectedRowVersion: version.rowVersion,
-    set: { reviewStatus: versionMove.to, updatedAt: new Date() },
-  });
+  const updatedVersion = await subject.moveVersion(tx, chain, { reviewStatus: versionMove.to });
   const closure = await finish(tx, chain, closedRequest, updatedVersion);
-
-  const taskId = chain.deliverable.taskId;
-  if (taskId) {
-    const taskSource = { ...source, cause: "request_completed" };
-    const others = await countOtherOpenRequests(tx, taskId);
-    if (
-      plan.taskEffect === "request_changes" &&
-      others === 0 &&
-      chain.task?.category === "in_review"
-    ) {
-      await moveTaskAsSystem(tx, taskId, "request_changes", { otherOpenRequests: 0 }, taskSource);
-    } else {
-      await recomputeTask(tx, taskId, taskSource);
-    }
-  }
-
-  // D6: the deliverable row is locked (lockReviewChain), so its payee cannot change under us.
-  const earning =
-    outcome === "approved" && request.isFinal
-      ? await accrueDeliverableEarning(tx, {
-          deliverable: chain.deliverable,
-          payeeUserId: chain.deliverable.payableEditorId,
-          requestId: request.id,
-          source,
-        })
-      : null;
+  const earning = await subject.afterComplete(
+    tx,
+    chain,
+    { outcome, requestId: request.id, isFinal: request.isFinal, taskEffect: plan.taskEffect },
+    source,
+  );
 
   await writeReviewAudit(tx, source, {
     action: "review_request.completed",
@@ -151,7 +92,7 @@ export async function completeRequest(
       versionId: version.id,
       request: { from: request.status, to: requestMove.to },
       version: { from: version.reviewStatus, to: versionMove.to },
-      deliverable: { from: chain.deliverable.status, to: closure.deliverable.status },
+      ...subject.mirrorChange(chain, { ...chain, deliverable: closure.deliverable }),
       cause,
       earning,
     },
@@ -161,7 +102,7 @@ export async function completeRequest(
     aggregate: { id: closedRequest.id, seq: closedRequest.eventSeq },
     actor: eventActorOf(source),
     payload: {
-      ...reviewRef(request, taskId),
+      ...subject.ref(request, chain),
       outcome,
       stage: request.stage,
       isFinal: request.isFinal,
@@ -169,12 +110,12 @@ export async function completeRequest(
       earning,
     },
   });
-  return { ...closure, task: await taskSnapshot(tx, taskId), earning };
+  return { ...closure, task: await subject.task(tx, chain), earning };
 }
 
 /**
  * Cancel or expire an open request: the version goes back to the status it had
- * when the request opened (§4.1) and the task is recomputed.
+ * when the request opened (§4.1), and the subject follows (a video: its task).
  */
 export async function closeRequestUndecided(
   tx: ScopedRepository,
@@ -184,6 +125,7 @@ export async function closeRequestUndecided(
   source: ReviewAuditSource,
   reason?: string,
 ): Promise<RequestClosure> {
+  const subject = subjectOf(chain);
   const { request, version } = chain;
   const requestMove = reviewRequestMachine.transition({ from: request.status, command, actor });
   const versionMove = versionReviewMachine.transition({
@@ -198,15 +140,9 @@ export async function closeRequestUndecided(
     expectedRowVersion: request.rowVersion,
     set: { status: requestMove.to, closedAt: new Date(), updatedAt: new Date() },
   });
-  const updatedVersion = await tx.updateVersioned(versions, {
-    id: version.id,
-    expectedRowVersion: version.rowVersion,
-    set: { reviewStatus: versionMove.to, updatedAt: new Date() },
-  });
+  const updatedVersion = await subject.moveVersion(tx, chain, { reviewStatus: versionMove.to });
   const closure = await finish(tx, chain, closedRequest, updatedVersion);
-  if (chain.deliverable.taskId) {
-    await recomputeTask(tx, chain.deliverable.taskId, { ...source, cause: "request_cancelled" });
-  }
+  await subject.afterChange(tx, chain, { ...source, cause: "request_cancelled" });
   await writeReviewAudit(tx, source, {
     action: "review_request.cancelled",
     targetType: "review_request",
@@ -223,7 +159,52 @@ export async function closeRequestUndecided(
     type: "review.cancelled",
     aggregate: { id: closedRequest.id, seq: closedRequest.eventSeq },
     actor: eventActorOf(source),
-    payload: { ...reviewRef(request, chain.deliverable.taskId), command, reason: reason ?? null },
+    payload: { ...subject.ref(request, chain), command, reason: reason ?? null },
   });
-  return { ...closure, task: await taskSnapshot(tx, chain.deliverable.taskId) };
+  return { ...closure, task: await subject.task(tx, chain) };
+}
+
+/**
+ * A newer version is there (D7): this one is superseded, and so is its open request.
+ * Returns the version as it is now and the request it closed; a version that is already
+ * at its end stays as it is.
+ */
+export async function supersedeVersion(
+  tx: ScopedRepository,
+  chain: ReviewChain,
+  byVersionId: string,
+  source: ReviewAuditSource,
+): Promise<{ readonly version: VersionRow; readonly requestId: string | null }> {
+  const subject = subjectOf(chain);
+  const { request, version } = chain;
+  if (!versionReviewMachine.allowedCommands(version.reviewStatus, SYSTEM_ACTOR).includes("supersede")) {
+    return { version, requestId: null };
+  }
+  const move = versionReviewMachine.transition({ from: version.reviewStatus, command: "supersede", actor: SYSTEM_ACTOR });
+  if (request) {
+    const requestMove = reviewRequestMachine.transition({ from: request.status, command: "supersede", actor: SYSTEM_ACTOR });
+    const closed = await tx.updateVersioned(reviewRequests, {
+      id: request.id,
+      expectedRowVersion: request.rowVersion,
+      set: { status: requestMove.to, closedAt: new Date(), updatedAt: new Date() },
+    });
+    await writeReviewAudit(tx, source, {
+      action: "review_request.superseded",
+      targetType: "review_request",
+      targetId: request.id,
+      metadata: {
+        versionId: version.id,
+        supersededBy: byVersionId,
+        request: { from: request.status, to: requestMove.to },
+        version: { from: version.reviewStatus, to: move.to },
+      },
+    });
+    await appendEvent(tx, {
+      type: "review.superseded",
+      aggregate: { id: closed.id, seq: closed.eventSeq },
+      actor: eventActorOf(source),
+      payload: { ...subject.ref(request, chain), byVersionId },
+    });
+  }
+  return { version: await subject.moveVersion(tx, chain, { reviewStatus: move.to }), requestId: request?.id ?? null };
 }

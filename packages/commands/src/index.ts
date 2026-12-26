@@ -6,11 +6,12 @@ export { SYSTEM_SOURCE, writeReviewAudit, type ReviewAuditSource } from "./audit
 export {
   closeRequestUndecided,
   completeRequest,
-  reviewRef,
-  syncDeliverableStatus,
+  supersedeVersion,
   type CompletionCause,
   type RequestClosure,
 } from "./complete.js";
+export { subjectOf, type ReviewRef, type SubjectAdapter, type SubjectChain } from "./subject.js";
+export { syncDeliverableStatus } from "./video-subject.js";
 export { appendEvent, appendStatusChanged, eventActorOf, InvalidEventError, type AppendEventInput } from "./events.js";
 export { accrueDeliverableEarning, accrueTaskEarning, type DeliverableEarningInput, type TaskEarningInput } from "./ledger.js";
 export { ReviewNotFoundError } from "./errors.js";
