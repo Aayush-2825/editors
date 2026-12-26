@@ -85,7 +85,7 @@ export function WorkloadTab({ clients }: { clients: Clients }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <FilterBar>
+      <FilterBar className="max-sm:grid max-sm:grid-cols-2">
         <InlineSelect
           field
           label="Role"
@@ -148,6 +148,7 @@ export function WorkloadTab({ clients }: { clients: Clients }) {
       ) : (
         <TeamTable
           people={list.items}
+          isBesidePanel={url.person !== null}
           onOpen={(person) => void setUrl({ person })}
           empty={
             <EmptyState

@@ -99,8 +99,8 @@ export function MyProjects() {
 
   return (
     <div className="flex flex-col gap-3">
-      <FilterBar>
-        <div className="w-full sm:w-64">
+      <FilterBar className="max-sm:grid max-sm:grid-cols-2">
+        <div className="col-span-2 w-full sm:w-64">
           <Input
             flat
             type="search"

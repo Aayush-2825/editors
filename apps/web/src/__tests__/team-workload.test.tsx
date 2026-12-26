@@ -287,6 +287,17 @@ describe("one person's work", () => {
     expect(api.getTeamPerson.mock.calls.map(([, query]) => query)).toEqual([{}, { tasksCursor: "t-2" }, { deliverablesCursor: "d-2" }]);
   });
 
+  it("leaves out what matters least beside the panel, and says when in short", async () => {
+    open("?tab=workload&person=priya");
+    await screen.findByRole("complementary", { name: "Priya" });
+    const table = screen.getByRole("table", { name: "Workload of the team" });
+    const heads = within(table).getAllByRole("columnheader").map((head) => head.textContent);
+    expect(heads).not.toContain("Due soon");
+    expect(heads).not.toContain("Delivered this week");
+    expect(heads.at(-1)).toBe("Last active");
+    expect(table.textContent).toMatch(/\d+[mhd] ago/);
+  });
+
   it("says so when the person is not there, and names nobody", async () => {
     api.getTeamPerson.mockRejectedValue(new ApiClientError(404, "NOT_FOUND", "Not found."));
     open("?tab=workload&person=gone");

@@ -173,7 +173,7 @@ Build these once in `apps/web/src/components/ui/`. Screens compose them; screens
 - **Tabs** and **SegmentedControl**: selected state is `--bg-selected` with `--fg-strong` and a 2px `--accent-text` line, never the accent fill.
 - **Card**, **Well**: legacy (section 12). Not used in new or changed screens.
 - **PageHeader**: title, meta, `primaryAction` (max one), `secondaryActions`, optional tabs.
-- **DataTable**: sticky header, compact 36 or comfortable 44 rows, hairlines between rows, no outer border, tabular numbers, keyboard row navigation, cursor pagination ("Load more", no infinite scroll), empty and error states.
+- **DataTable**: sticky header, compact 36 or comfortable 44 rows, header on `--bg-chrome`, hairlines between rows, no outer border, tabular numbers, keyboard row navigation, cursor pagination ("Load more", no infinite scroll), empty and error states.
 - **ThumbnailFrame**: 16:9 or 9:16 letterboxed on `--media-stage`, timecode badge bottom right, version chip top left. `alt=""` (the title is adjacent). States: image, `processing` (spinner and "Processing"), `failed` and `missing` (film icon). Alt text must never render over a broken image.
 - **Timecode**: `MM:SS` in lists, `MM:SS:FF` in the player and when editing a comment's time. Store frames or milliseconds. Details shows the version's fps.
 - **VersionChip** and **VersionStack**: mono labels, latest marked, older versions show a "Superseded" note and Approve is disabled on them.
@@ -337,6 +337,7 @@ Video previews are the only large, colourful things on a page: radius 0, on `--b
 | `Hairline` | 1px `--border-subtle`, horizontal or vertical, `role="separator"` only where it separates content |
 | `RowList`, `Row` | 36 or 44px (at least 44px on `pointer: coarse`), hairline between rows, hover edge to edge, keyboard movement, one trailing menu |
 | `MediaGrid`, `MediaItem` | 12.4; columns by width, 280px at least and four at most |
+| Board lane | 288px wide, one `--border-subtle` line between two lanes, its title and count on `--bg-chrome`; cards are rows with a hairline between them |
 | `Tree` | 28px rows (44px on `pointer: coarse`, so touch targets never overlap), 12px indent, 14px chevron, `role="tree"`, lazy children |
 | `Breadcrumbs` | text and `/`, 13px, middle folded into a menu |
 | `ViewToggle` | two 16px icons, Grid and List; `aria-pressed`, and the active one has an underline, a border or a fill, not colour alone |

@@ -1,7 +1,7 @@
 /** Payouts, billing, notification settings and the shell render from `_perm` (Invariant 11). */
 import * as React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { BillingSettings as BillingPage } from "@/components/settings/billing-settings";
 import { PayoutsWorkspaceClient } from "@/components/payouts/payouts-workspace-client";
 import { NotificationSettingsClient } from "@/components/settings/notification-settings-client";
@@ -10,6 +10,10 @@ import { renderWithTooltips } from "./render";
 const mocks = vi.hoisted(() => ({
   getCurrentWorkspace: vi.fn(),
   getPayoutSummary: vi.fn(),
+  updatePayoutSettings: vi.fn(),
+  createLedgerAdjustment: vi.fn(),
+  upsertCompensationProfile: vi.fn(),
+  reviewPayoutRequest: vi.fn(),
   getWorkspaceBilling: vi.fn(),
   listBillingInvoices: vi.fn(),
   getMe: vi.fn(),
@@ -35,6 +39,17 @@ type Perm = { actions: string[]; denied?: Record<string, string> };
 
 const button = (name: string | RegExp) => screen.queryByRole("button", { name }) as HTMLButtonElement | null;
 
+const EDITOR = {
+  userId: "u2",
+  name: "Sam",
+  currency: "USD",
+  owedNowCents: 0,
+  approvedThisMonthCents: 0,
+  totalTipsCents: 0,
+  rateCents: 0,
+  rateMode: "per_deliverable",
+};
+
 function payouts(page: Perm, row: Perm, status = "pending") {
   mocks.getCurrentWorkspace.mockResolvedValue({
     workspace: { name: "Starship Studio", status: "active" },
@@ -43,7 +58,7 @@ function payouts(page: Perm, row: Perm, status = "pending") {
   });
   mocks.getPayoutSummary.mockResolvedValue({
     payoutsEnabled: false,
-    editors: [],
+    editors: [EDITOR],
     ledgerEntries: [],
     requests: [
       {
@@ -81,7 +96,7 @@ describe("payouts page", () => {
       { actions: ["view", "payout_settle", "payout_reject"] },
     );
     for (const name of [...OWNER_CONTROLS, "Submit Payout Request"]) {
-      expect([name, button(name)?.disabled]).toEqual([name, false]);
+      expect([name, button(name)?.getAttribute("aria-disabled")]).toEqual([name, null]);
     }
   });
 
@@ -90,7 +105,27 @@ describe("payouts page", () => {
       { actions: ["view_payouts"], denied: { manage_payouts: "read_only" } },
       { actions: ["view"], denied: { payout_settle: "read_only", payout_reject: "read_only" } },
     );
-    for (const name of OWNER_CONTROLS) expect([name, button(name)?.disabled]).toEqual([name, true]);
+    for (const name of OWNER_CONTROLS) {
+      expect([name, button(name)?.getAttribute("aria-disabled")]).toEqual([name, "true"]);
+      fireEvent.click(button(name)!);
+    }
+    // Filled in, so that only the lock can stop it.
+    for (const label of ["Tip Amount (USD)", "Rate (USD)"]) fireEvent.change(screen.getByLabelText(label), { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText("Reason / Shoutout"), { target: { value: "Thanks" } });
+    for (const name of ["Send Tip", "Save Rate"]) fireEvent.click(button(name)!);
+    for (const send of [mocks.updatePayoutSettings, mocks.createLedgerAdjustment, mocks.upsertCompensationProfile, mocks.reviewPayoutRequest]) {
+      expect(send).not.toHaveBeenCalled();
+    }
+  });
+
+  it("has one main action, and no box around a form", async () => {
+    await payouts(
+      { actions: ["view_payouts", "manage_payouts", "request_payout"] },
+      { actions: ["view", "payout_settle", "payout_reject"] },
+    );
+    const main = screen.getAllByRole("button").filter((el) => el.className.split(" ").includes("bg-accent-bg"));
+    expect(main.map((el) => el.textContent)).toEqual(["Submit Payout Request"]);
+    expect(document.body.innerHTML).not.toMatch(/\brounded-(?!control|full)|\bbg-card\b|\bshadow-/);
   });
 });
 

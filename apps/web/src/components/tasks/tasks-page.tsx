@@ -192,8 +192,8 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
             <UnderlineTabsTrigger value="board">Board</UnderlineTabsTrigger>
             <UnderlineTabsTrigger value="list">List</UnderlineTabsTrigger>
           </UnderlineTabsList>
-          <FilterBar>
-            <div className="w-full sm:w-64">
+          <FilterBar className="max-sm:grid max-sm:grid-cols-2">
+            <div className="col-span-2 w-full sm:w-64">
               <Input
                 flat
                 type="search"

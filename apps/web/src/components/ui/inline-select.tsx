@@ -92,7 +92,7 @@ export function InlineSelect<T extends string>({
       <span
         data-inline-value=""
         aria-hidden="true"
-        className={cn("inline-flex min-w-0 items-center text-body-sm", field ? "gap-2" : "gap-1", tone)}
+        className={cn("inline-flex min-w-0 items-center text-body-sm", field ? "flex-1 justify-between gap-2" : "gap-1", tone)}
       >
         {content}
       </span>
