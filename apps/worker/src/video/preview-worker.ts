@@ -12,6 +12,7 @@ import { buildDerivedPrefix, isWorkspaceObjectKey, type StorageClient } from "@r
 import { DelayedError, Worker, type ConnectionOptions, type Job, type Queue } from "bullmq";
 import { discardOutput, storeOutput } from "./derived-output.js";
 import { MediaRejectedError } from "./media-policy.js";
+import { untilStopped } from "./media-process.js";
 import { createMediaSlot, type MediaSlot } from "./media-slot.js";
 import { renderPreview, type RenderPreview } from "./preview.js";
 
@@ -101,7 +102,10 @@ export function createPreviewProcessor(deps: {
   /** Shared with the review videos, which run FFmpeg in the same container. */
   slot?: MediaSlot;
   render?: RenderPreview;
+  /** Aborted when the worker is told to stop: the job goes back to the queue for the next one. */
+  stopping?: AbortSignal;
 }) {
+  const { stopping } = deps;
   const render = deps.render ?? renderPreview;
   const slot = deps.slot ?? createMediaSlot();
   type PreviewJob = Pick<Job<PreviewJobPayload>, "id" | "data" | "moveToDelayed">;
@@ -145,14 +149,14 @@ export function createPreviewProcessor(deps: {
     };
     try {
       await mkdir(outDir, { recursive: true });
-      await deps.storage.getObjectToFile(claimed.objectKey, inputPath);
-      const { poster, proxy, ...media } = await render(inputPath, outDir);
+      await untilStopped(stopping, () => deps.storage.getObjectToFile(claimed.objectKey, inputPath));
+      const { poster, proxy, ...media } = await render(inputPath, outDir, stopping);
 
       const files = [
         { relativeKey: poster, localPath: path.join(outDir, poster), contentType: "image/jpeg" },
         ...(proxy === null ? [] : [{ relativeKey: proxy, localPath: path.join(outDir, proxy), contentType: "video/mp4" }]),
       ];
-      await storeOutput(deps.storage, prefix, files);
+      await untilStopped(stopping, () => storeOutput(deps.storage, prefix, files, stopping));
       const sizeBytes = (await Promise.all(files.map((file) => stat(file.localPath)))).reduce((sum, { size }) => sum + size, 0);
       release();
       const posterKey = `${prefix}/${poster}`;
@@ -164,6 +168,11 @@ export function createPreviewProcessor(deps: {
       release();
       // First, while the claim still keeps the next start away.
       await discard().catch((cause: unknown) => console.error(`[worker] Could not tidy up after ${projectFileId}: ${messageOf(cause)}`));
+      if (stopping?.aborted) {
+        // As if it had not begun: free at once, and no step towards being given up.
+        await settle(repo, projectFileId, attempt, { attempts: attempt - 1 });
+        return await comeBack(job, token, Date.now() + 1_000);
+      }
       if (err instanceof MediaRejectedError) {
         await settle(repo, projectFileId, attempt, { status: "unsupported", error: err.message });
         return { projectFileId, unsupported: true as const };
@@ -177,6 +186,7 @@ export function createPreviewProcessor(deps: {
   }
 
   return async (job: PreviewJob, token?: string) => {
+    if (stopping?.aborted) return comeBack(job, token, Date.now() + 1_000);
     // The queue is asked first: between the look at the slot and the taking of it nothing can come.
     if ((await deps.isBusy()) || slot.isTaken()) return comeBack(job, token, Date.now() + PREVIEW_YIELD_MS);
     return slot.run(() => processPreviewJob(job, token));
@@ -190,6 +200,7 @@ export function createPreviewWorker(options: {
   tmpRootDir: string;
   transcodeQueue: Pick<Queue, "getJobCounts">;
   slot: MediaSlot;
+  stopping?: AbortSignal;
 }) {
   const { connection, transcodeQueue, ...deps } = options;
   const processor = createPreviewProcessor({

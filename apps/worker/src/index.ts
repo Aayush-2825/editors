@@ -10,6 +10,7 @@ import { createEmailWorker } from "./email/worker.js";
 import { createDigestWorker, scheduleDailyDigest } from "./digest/digest-worker.js";
 import { loadWorkerEnv } from "./env.js";
 import { createWorkerHealthServer } from "./health.js";
+import { finishWithin, reportWorkerErrors, SHUTDOWN_MS, sweepTranscodeTmp } from "./lifecycle.js";
 import { createUploadJanitorWorker, scheduleUploadJanitor } from "./uploads/upload-janitor.js";
 import { createPurgeWorker, schedulePurge } from "./purge/purge-worker.js";
 import { startWorkerOutboxRelay, TRANSCODE_QUEUE, watchOutbox } from "./outbox-relay.js";
@@ -134,6 +135,11 @@ const storage = createStorageClient({
   secretAccessKey: env.s3SecretAccessKey,
 });
 const mediaSlot = createMediaSlot();
+/** Ends the FFmpeg that runs, and gives its job back to the queue. */
+const stopping = new AbortController();
+void sweepTranscodeTmp(env.transcodeTmpDir).then((removed) => {
+  if (removed > 0) console.log(`[worker] Removed ${removed} working folder(s) a crash left`);
+});
 const videoWorker = createVideoTranscodeWorker({
   connection: redis,
   db: dbHandle.db,
@@ -141,6 +147,7 @@ const videoWorker = createVideoTranscodeWorker({
   tmpRootDir: env.transcodeTmpDir,
   concurrency: 1,
   slot: mediaSlot,
+  stopping: stopping.signal,
 });
 
 // A8: the outbox relay hands each event to the queues its type routes to (§6.4).
@@ -162,11 +169,11 @@ const previewWorker = createPreviewWorker({
   tmpRootDir: env.transcodeTmpDir,
   transcodeQueue,
   slot: mediaSlot,
+  stopping: stopping.signal,
 });
 previewWorker.on("failed", (job, err) => {
   console.error(`[worker] Preview ${job?.id ?? "unknown"} failed: ${err.message}`);
 });
-previewWorker.on("error", (err) => console.error("[worker] BullMQ preview worker error:", err.message));
 const consumerQueues = createConsumerQueues(redis);
 const consumerWorkers = createConsumerWorkers({
   connection: redis,
@@ -190,7 +197,6 @@ for (const worker of consumerWorkers) {
       console.error(`[worker] ${worker.name} consumer job ${job?.id ?? "unknown"} failed: ${err.message}`);
     }
   });
-  worker.on("error", (err) => console.error(`[worker] BullMQ ${worker.name} consumer error:`, err.message));
 }
 const emailReconcileWorker = createEmailReconcileWorker({ connection: redis, db: dbHandle.db });
 void scheduleEmailReconcile(redis).catch((err: unknown) => {
@@ -240,9 +246,19 @@ emailWorker.on("failed", (job, err) => {
   );
 });
 
-emailWorker.on("error", (err) => {
-  console.error("[worker] BullMQ email worker error:", err.message);
-});
+const workers = [
+  emailWorker,
+  digestWorker,
+  graceWorker,
+  storageSnapshotWorker,
+  videoWorker,
+  previewWorker,
+  ...consumerWorkers,
+  emailReconcileWorker,
+  purgeWorker,
+  janitorWorker,
+];
+reportWorkerErrors(workers);
 
 const healthServer = createWorkerHealthServer({
   getStatus: () => ({
@@ -267,24 +283,17 @@ async function shutdown(signal: string): Promise<void> {
   shuttingDown = true;
   console.log(`Received ${signal}, shutting down worker...`);
 
-  try {
-    await emailWorker.close();
-    await outboxRelay.stop();
-    outboxWatch.stop();
-    await previewWorker.close();
-    await previewQueue.close();
-    await transcodeQueue.close();
-    await Promise.all(Object.values(consumerQueues).map((queue) => queue.close()));
-    await Promise.all(consumerWorkers.map((worker) => worker.close()));
-    await emailReconcileWorker.close();
-    await purgeWorker.close();
-    await janitorWorker.close();
-    await videoWorker.close();
-    await digestWorker.close();
-    await graceWorker.close();
-    await storageSnapshotWorker.close();
-  } catch (err) {
-    console.error("[worker] Error closing workers:", err);
+  stopping.abort();
+  outboxWatch.stop();
+  // Together, not one after another: each waits for the job it has. One that is not done in time is
+  // cut off, as Docker would do two seconds later, and the next worker finds it stalled and runs it again.
+  const isDone = await finishWithin(SHUTDOWN_MS, [
+    ...workers.map((worker) => worker.close()),
+    outboxRelay.stop().then(() => Promise.all([transcodeQueue, previewQueue, ...Object.values(consumerQueues)].map((queue) => queue.close()))),
+  ]);
+  if (!isDone) {
+    console.error(`[worker] Some jobs were not done after ${SHUTDOWN_MS} ms; they run again after the restart`);
+    process.exit(0);
   }
 
   mailTransport.close?.();

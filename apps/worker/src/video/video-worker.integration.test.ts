@@ -14,8 +14,9 @@ vi.mock("./transcode.js", async (original) => ({
   transcodeToHlsAndAssets: media.encode,
 }));
 
-import { UnrecoverableError } from "bullmq";
+import { DelayedError, UnrecoverableError } from "bullmq";
 import { MediaRejectedError } from "./media-policy.js";
+import { createMediaSlot } from "./media-slot.js";
 import { createVideoTranscodeProcessor } from "./video-worker.js";
 
 let database: TestDatabase;
@@ -205,5 +206,54 @@ describe("an encode that lost its version", () => {
     await expect(process()).rejects.toThrow("the line dropped");
     expect([...storage.objects.keys()]).toContain(`${prefix()}/480p_0000.ts`);
     expect(await row()).toMatchObject({ processingStatus: "processing", ...set });
+  });
+});
+
+describe("a worker that is told to stop", () => {
+  const stoppable = (slot = createMediaSlot()) => {
+    const stop = new AbortController();
+    const delayed = vi.fn(async () => undefined);
+    const run = () => createVideoTranscodeProcessor({ db: db(), storage, tmpRootDir: root, slot, stopping: stop.signal })(job({ moveToDelayed: delayed }), "token");
+    return { stop, delayed, run, slot };
+  };
+  const never = () => new Promise<never>(() => undefined);
+  const aborted = (signal: AbortSignal) => new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new Error("killed"))));
+
+  it.each(["download", "encode", "upload"])("gives the job back during the %s, with nothing left and nothing counted", async (stage) => {
+    const { stop, delayed, run } = stoppable();
+    let isThere!: () => void;
+    const reached = new Promise<void>((resolve) => (isThere = resolve));
+    if (stage === "download") storage.getObjectToFile = () => (isThere(), never());
+    if (stage === "encode") media.encode.mockImplementation((_in: string, _out: string, _meta: unknown, signal: AbortSignal) => (isThere(), aborted(signal)));
+    if (stage === "upload") {
+      storage.putObjectFromFile = (key) => {
+        if (key.endsWith("_0000.ts")) return Promise.resolve(storage.finalize(key));
+        isThere();
+        return never();
+      };
+    }
+    const running = run().catch((err: unknown) => err);
+    await reached;
+    stop.abort();
+    expect(await running).toBeInstanceOf(DelayedError);
+    expect(delayed).toHaveBeenCalledWith(expect.any(Number), "token");
+    expect([...storage.objects.keys()]).toEqual([]);
+    // Free for the next worker at once, and not a step towards being given up.
+    expect(await row()).toMatchObject({ processingStatus: "processing", transcodeClaimedUntil: null, transcodeAttempts: 0, transcodeError: null });
+  });
+
+  it("does not begin the video that waited for the slot", async () => {
+    const { stop, delayed, run, slot } = stoppable();
+    let open!: () => void;
+    const preview = slot.run(() => new Promise<void>((resolve) => (open = resolve)));
+    const running = run().catch((err: unknown) => err);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    stop.abort();
+    open();
+    await preview;
+    expect(await running).toBeInstanceOf(DelayedError);
+    expect(delayed).toHaveBeenCalledTimes(1);
+    expect(storage.getObjectToFile).not.toHaveBeenCalled();
+    expect(await row()).toMatchObject({ transcodeAttempts: 0, transcodeClaimedUntil: null });
   });
 });

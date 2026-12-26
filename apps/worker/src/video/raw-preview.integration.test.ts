@@ -193,6 +193,25 @@ describe("a preview", () => {
   });
 });
 
+describe("a worker that is told to stop", () => {
+  it("gives the preview back, with nothing left and nothing counted", async () => {
+    const stop = new AbortController();
+    const as = job();
+    const render: RenderPreview = (_input, _outDir, signal) =>
+      new Promise((_, reject) => {
+        signal!.addEventListener("abort", () => reject(new Error("killed")));
+        stop.abort();
+      });
+    const processor = createPreviewProcessor({ db: db(), storage: storage() as never, tmpRootDir: root, render, isBusy: async () => false, stopping: stop.signal });
+    await expect(processor(as, "token")).rejects.toBeInstanceOf(DelayedError);
+    expect(as.moveToDelayed).toHaveBeenCalledWith(expect.any(Number), "token");
+    expect(await media()).toMatchObject({ status: "processing", attempts: 0, claimedUntil: null, error: null });
+    // Nor is another one begun.
+    await expect(processor(job(), "token")).rejects.toBeInstanceOf(DelayedError);
+    expect(await media()).toMatchObject({ attempts: 0 });
+  });
+});
+
 describe("the claim", () => {
   it("is held by one job; the other comes back when the lease would end", async () => {
     let open!: () => void;

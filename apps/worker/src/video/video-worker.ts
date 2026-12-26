@@ -7,6 +7,7 @@ import type { StorageClient } from "@repo/storage";
 import { DelayedError, UnrecoverableError, Worker, type ConnectionOptions, type Job } from "bullmq";
 import { discardOutput, storeOutput } from "./derived-output.js";
 import { assertJobKeys, MediaRejectedError } from "./media-policy.js";
+import { untilStopped } from "./media-process.js";
 import type { MediaSlot } from "./media-slot.js";
 import { POSTER_FILE, probeVideoMetadata, transcodeToHlsAndAssets } from "./transcode.js";
 
@@ -34,6 +35,7 @@ export interface CreateVideoWorkerOptions {
   concurrency?: number;
   /** Shared with the previews, which run FFmpeg in the same container. */
   slot?: MediaSlot;
+  stopping?: AbortSignal;
 }
 
 type Repo = ReturnType<ReturnType<typeof createRepository>["systemScope"]>;
@@ -177,11 +179,20 @@ export function createVideoTranscodeProcessor(deps: {
   storage: StorageClient;
   tmpRootDir: string;
   slot?: MediaSlot;
+  /** Aborted when the worker is told to stop: the job goes back to the queue for the next one. */
+  stopping?: AbortSignal;
 }) {
-  async function processVideoJob(
-    job: Pick<Job<VideoTranscodeJobPayload>, "id" | "data"> & Partial<Pick<Job<VideoTranscodeJobPayload>, "moveToDelayed">>,
-    token?: string,
-  ) {
+  const { stopping } = deps;
+  type VideoJob = Pick<Job<VideoTranscodeJobPayload>, "id" | "data"> & Partial<Pick<Job<VideoTranscodeJobPayload>, "moveToDelayed">>;
+
+  // A delayed job keeps its attempts (BullMQ DelayedError).
+  async function comeBack(job: VideoJob, token: string | undefined, at: number): Promise<never> {
+    await job.moveToDelayed?.(at, token);
+    throw new DelayedError();
+  }
+
+  async function processVideoJob(job: VideoJob, token?: string) {
+    if (stopping?.aborted) return comeBack(job, token, Date.now() + 1_000);
     const { workspaceId, versionId, originalObjectKey, previewPrefix } = job.data;
     const workDir = path.join(deps.tmpRootDir, `${versionId}-${job.id ?? "run"}`);
     const inputPath = path.join(workDir, "input.mp4");
@@ -211,11 +222,7 @@ export function createVideoTranscodeProcessor(deps: {
     }
     if (start.kind === "busy") {
       // Another encode holds the version: come back when its lease would have run out.
-      // A delayed job keeps its attempts (BullMQ DelayedError).
-      if (job.moveToDelayed) {
-        await job.moveToDelayed(start.until.getTime() + 1_000, token);
-        throw new DelayedError();
-      }
+      if (job.moveToDelayed) return comeBack(job, token, start.until.getTime() + 1_000);
       return { workspaceId, versionId, skipped: true as const, busy: true as const };
     }
 
@@ -230,11 +237,11 @@ export function createVideoTranscodeProcessor(deps: {
     };
 
     try {
-      await deps.storage.getObjectToFile(originalObjectKey, inputPath);
-      const metadata = await probeVideoMetadata(inputPath);
-      const outputs = await transcodeToHlsAndAssets(inputPath, outDir, metadata);
+      await untilStopped(stopping, () => deps.storage.getObjectToFile(originalObjectKey, inputPath));
+      const metadata = await probeVideoMetadata(inputPath, stopping);
+      const outputs = await transcodeToHlsAndAssets(inputPath, outDir, metadata, stopping);
 
-      await storeOutput(deps.storage, previewPrefix, outputs.files);
+      await untilStopped(stopping, () => storeOutput(deps.storage, previewPrefix, outputs.files, stopping));
 
       // D7: current version, supersede and task recompute commit with `ready`.
       release();
@@ -274,6 +281,14 @@ export function createVideoTranscodeProcessor(deps: {
       release();
       // First, while the claim still keeps the next start away.
       await discard().catch((cause: unknown) => console.error(`[worker] Could not tidy up after ${versionId}:`, cause));
+      if (stopping?.aborted) {
+        // As if it had not begun: free at once, and no step towards being given up.
+        await repo
+          .update(versions)
+          .set({ transcodeClaimedUntil: null, transcodeAttempts: attempt - 1 })
+          .where(and(eq(versions.id, versionId), eq(versions.processingStatus, "processing"), eq(versions.transcodeAttempts, attempt)));
+        return await comeBack(job, token, Date.now() + 1_000);
+      }
       await moveProcessing(
         repo,
         versionId,
@@ -299,6 +314,7 @@ export function createVideoTranscodeWorker(options: CreateVideoWorkerOptions) {
     storage: options.storage,
     tmpRootDir: options.tmpRootDir,
     slot: options.slot,
+    stopping: options.stopping,
   });
 
   return new Worker<VideoTranscodeJobPayload>(

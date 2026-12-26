@@ -3,11 +3,10 @@
  * and one 720p MP4 of a video, one image of a picture. ffprobe says which it is,
  * not the file's name.
  */
-import { execFile } from "node:child_process";
 import { constants, setPriority } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { MAX_PROXY_FPS, MediaRejectedError } from "./media-policy.js";
+import { runMedia } from "./media-process.js";
 import {
   ffmpegThreads,
   ffmpegTimeoutMs,
@@ -18,9 +17,6 @@ import {
   VIDEO_ONLY,
   type VideoMetadata,
 } from "./transcode.js";
-
-const execFileAsync = promisify(execFile);
-const MAX_BUFFER = 10 * 1024 * 1024;
 
 export const POSTER_SIZE = 640;
 const PROXY_HEIGHT = 720;
@@ -40,17 +36,15 @@ export interface Preview {
   readonly height: number;
   readonly durationMs: number | null;
 }
-export type RenderPreview = (inputPath: string, outDir: string) => Promise<Preview>;
+export type RenderPreview = (inputPath: string, outDir: string, signal?: AbortSignal) => Promise<Preview>;
 
 /** Previews give way to everything else that wants the processor. */
-async function ffmpeg(args: string[], timeout: number) {
-  const running = execFileAsync("ffmpeg", ["-y", ...INPUT_GUARD, ...args], { timeout, maxBuffer: MAX_BUFFER });
+function yieldProcessor(pid: number) {
   try {
-    if (running.child?.pid) setPriority(running.child.pid, constants.priority.PRIORITY_LOW);
+    setPriority(pid, constants.priority.PRIORITY_LOW);
   } catch {
     // Already finished, or not allowed here: it runs at the normal priority.
   }
-  await running;
 }
 
 /**
@@ -97,8 +91,10 @@ const FIT = `scale='min(${POSTER_SIZE},iw)':'min(${POSTER_SIZE},ih)':force_origi
 const still = (outDir: string) => ["-vf", FIT, "-frames:v", "1", "-q:v", "3", path.join(outDir, "poster.jpg")];
 
 /** Rejects with `MediaRejectedError` what is neither a video nor a picture we can read. */
-export const renderPreview: RenderPreview = async (inputPath, outDir) => {
-  const probed = await probeMedia(inputPath);
+export const renderPreview: RenderPreview = async (inputPath, outDir, signal) => {
+  const ffmpeg = (args: string[], timeout: number) =>
+    runMedia("ffmpeg", ["-y", ...INPUT_GUARD, ...args], { timeout, signal, onStart: yieldProcessor });
+  const probed = await probeMedia(inputPath, signal);
   const demuxer = probed.format?.format_name ?? "";
   if (PICTURE_DEMUXERS.has(demuxer)) {
     const { width = 0, height = 0 } = probed.streams?.find((stream) => stream.codec_type === "video") ?? {};

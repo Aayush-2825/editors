@@ -1,11 +1,8 @@
-import { execFile } from "node:child_process";
 import { mkdir, open, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
 
 import { assertAllowedMedia, decideFrameRate, MediaRejectedError, type Rational } from "./media-policy.js";
-
-const execFileAsync = promisify(execFile);
+import { runMedia } from "./media-process.js";
 
 /** Inputs are local files only: a crafted playlist or concat input cannot make FFmpeg fetch a URL (§9.3). */
 export const INPUT_GUARD = ["-protocol_whitelist", "file,pipe"] as const;
@@ -87,12 +84,12 @@ export interface ProbedMedia {
 }
 
 /** Rejects with `MediaRejectedError` what ffprobe cannot read at all. */
-export async function probeMedia(inputPath: string): Promise<ProbedMedia> {
+export async function probeMedia(inputPath: string, signal?: AbortSignal): Promise<ProbedMedia> {
   try {
-    const { stdout } = await execFileAsync(
+    const { stdout } = await runMedia(
       "ffprobe",
       [...INPUT_GUARD, "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", inputPath],
-      { timeout: FFPROBE_TIMEOUT_MS, maxBuffer: 10 * 1024 * 1024 },
+      { timeout: FFPROBE_TIMEOUT_MS, signal },
     );
     return JSON.parse(stdout) as ProbedMedia;
   } catch (err) {
@@ -102,7 +99,8 @@ export async function probeMedia(inputPath: string): Promise<ProbedMedia> {
   }
 }
 
-export const probeVideoMetadata = async (inputPath: string): Promise<VideoMetadata> => videoMetadataOf(await probeMedia(inputPath));
+export const probeVideoMetadata = async (inputPath: string, signal?: AbortSignal): Promise<VideoMetadata> =>
+  videoMetadataOf(await probeMedia(inputPath, signal));
 
 /** Throws `MediaRejectedError` for a container, codec or frame rate that is not allowed. */
 export function videoMetadataOf(parsed: ProbedMedia): VideoMetadata {
@@ -337,6 +335,7 @@ export async function transcodeToHlsAndAssets(
   inputPath: string,
   outDir: string,
   metadata: VideoMetadata,
+  signal?: AbortSignal,
 ): Promise<TranscodeOutputs> {
   await mkdir(outDir, { recursive: true });
 
@@ -344,9 +343,9 @@ export async function transcodeToHlsAndAssets(
   const fitting = LADDER.filter((profile) => profile.height <= metadata.height);
   const profiles = fitting.length > 0 ? fitting : LADDER.slice(-1);
 
-  await execFileAsync("ffmpeg", encodeArgs(path.resolve(inputPath), metadata, profiles), {
+  await runMedia("ffmpeg", encodeArgs(path.resolve(inputPath), metadata, profiles), {
     cwd: outDir,
-    maxBuffer: 10 * 1024 * 1024,
+    signal,
     // One run does what a run for each rendition did, in the time those had together.
     timeout: Math.min(MAX_FFMPEG_TIMEOUT_MS, ffmpegTimeoutMs(metadata.durationMs) * profiles.length),
   });

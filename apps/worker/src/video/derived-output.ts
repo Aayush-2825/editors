@@ -35,15 +35,18 @@ const isMaster = (file: OutputFile) => file.relativeKey === "master.m3u8";
 
 /**
  * Stores `files` under `prefix`. Playlists go last, the master after the others, so none ever names
- * a file that is not there. Nothing is still being written when this rejects.
+ * a file that is not there. Nothing is still being written when this rejects, and once `stopping` is
+ * aborted nothing more is begun.
  */
 export async function storeOutput(
   storage: Pick<StorageClient, "putObjectFromFile">,
   prefix: string,
   files: readonly OutputFile[],
+  stopping?: AbortSignal,
 ): Promise<void> {
   const put = async ({ localPath, relativeKey, contentType }: OutputFile) => {
     for (let tries = 1; ; tries++) {
+      stopping?.throwIfAborted();
       try {
         return await storage.putObjectFromFile(`${prefix}/${relativeKey}`, localPath, contentType, DERIVED_CACHE_CONTROL);
       } catch (err) {
