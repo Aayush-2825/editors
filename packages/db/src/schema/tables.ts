@@ -23,8 +23,14 @@ import {
   REVIEW_STATUSES,
   REVIEWER_STATES,
   PASSCODE_ALGOS,
+  SCRIPT_BLOCK_ID_LENGTH,
+  SCRIPT_HOOK_LENGTH,
+  SCRIPT_MAX_DURATION_SECONDS,
+  SCRIPT_PLATFORM_LENGTH,
+  SCRIPT_PRODUCTION_STATUSES,
+  SCRIPT_TEMPLATE_DESCRIPTION_LENGTH,
+  SCRIPT_TEMPLATE_NAME_LENGTH,
   SHARE_LINK_LABEL_LENGTH,
-  SHARE_LINK_SCOPE_TYPES,
   SHARE_LINK_STORED_STATUSES,
   UPLOAD_SESSION_INTENTS,
   UPLOAD_SESSION_STATUSES,
@@ -32,6 +38,7 @@ import {
   VOID_REASON_LENGTH,
   WORKSPACE_LOCK_SOURCES,
   WORKSPACE_STATUSES,
+  STORED_LINK_SCOPES,
   TIME_ZONE_LENGTH,
   VIEW_PREFERENCE_BYTES,
   VIEW_PREFERENCE_SCOPES,
@@ -51,8 +58,10 @@ import {
   type ReviewRequestStatusBefore,
   type ReviewStageValue,
   type ReviewStatus,
+  type ReviewSubjectKind,
+  type ScriptProductionStatus,
+  type StoredLinkScope,
   type PasscodeAlgo,
-  type ShareLinkScopeType,
   type ShareLinkStoredStatus,
   type UploadSessionIntent,
   type UploadSessionStatus,
@@ -155,25 +164,6 @@ const orderKey = customType<{ data: string }>({
 
 /** A Yjs document as it is, not as text. */
 const bytes = customType<{ data: Buffer }>({ dataType: () => "bytea" });
-
-/** Where the work on a script stands. `approved` is written by a review's outcome only (SCRIPTS-V2-PLAN §5.4). */
-export const SCRIPT_PRODUCTION_STATUSES = ["idea", "drafted", "approved", "shot", "edited"] as const;
-export type ScriptProductionStatus = (typeof SCRIPT_PRODUCTION_STATUSES)[number];
-export const SCRIPT_HOOK_LENGTH = 300;
-export const SCRIPT_PLATFORM_LENGTH = 60;
-export const SCRIPT_MAX_DURATION_SECONDS = 36_000;
-export const SCRIPT_TEMPLATE_NAME_LENGTH = 120;
-export const SCRIPT_TEMPLATE_DESCRIPTION_LENGTH = 500;
-/** Characters of a block's id in a script's document. */
-export const SCRIPT_BLOCK_ID_LENGTH = 120;
-
-/** What a review request is about; `rr_subject_check` ties the columns to it. */
-export const REVIEW_SUBJECT_KINDS = ["version", "script_version"] as const;
-export type ReviewSubjectKind = (typeof REVIEW_SUBJECT_KINDS)[number];
-
-/** A link's scope as stored. The API's list has no scripts yet: they come with the portal and share branch (W6). */
-export const STORED_LINK_SCOPES = [...SHARE_LINK_SCOPE_TYPES, "script"] as const;
-export type StoredLinkScope = ShareLinkScopeType | "script";
 
 const upTo = (column: AnyPgColumn, length: number) => sql`char_length(${column}) <= ${sql.raw(String(length))}`;
 

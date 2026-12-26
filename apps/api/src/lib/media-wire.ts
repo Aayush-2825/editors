@@ -1,5 +1,5 @@
-import type { comments, deliverables, projects, StoredLinkScope, versions } from "@repo/db";
-import { timestampMsForFrame } from "@repo/shared";
+import type { comments, deliverables, projects, versions } from "@repo/db";
+import { timestampMsForFrame, type StoredLinkScope } from "@repo/shared";
 
 /**
  * JSON wire names that predate the A4.2 renames (ARCHITECTURE §7.1). Responses
