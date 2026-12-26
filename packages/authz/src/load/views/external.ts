@@ -15,10 +15,10 @@ import type {
   GuestProjectView,
 } from "./types.js";
 
-function requestBody(data: ViewData, request: RequestRow): Omit<ClientReviewRequestView, "_perm"> {
+function requestBody(data: ViewData, request: RequestRow, versionId: string): Omit<ClientReviewRequestView, "_perm"> {
   return {
     id: request.id,
-    versionId: request.versionId,
+    versionId,
     stage: "client",
     status: request.status,
     message: request.message,
@@ -102,7 +102,7 @@ function externalViews(audience: "client" | "guest") {
         height: row.height,
         createdAt: row.createdAt.toISOString(),
         posterUrl: posterUrls?.get(id) ?? null,
-        openRequest: open ? requestBody(data, open) : null,
+        openRequest: open ? requestBody(data, open, id) : null,
         _perm: perm(ctx, "version", id, row.rowVersion),
       };
     },
@@ -123,8 +123,9 @@ function externalViews(audience: "client" | "guest") {
 
     reviewRequest(ctx: PolicyContext, data: ViewData, id: string): ClientReviewRequestView | null {
       const row = visible(ctx, audience, "review_request", id, data.requests.get(id));
-      if (!row || row.stage !== "client") return null;
-      return { ...requestBody(data, row), _perm: perm(ctx, "review_request", id, row.rowVersion) };
+      // A video's request; a script's gets a view of its own (W5, W6).
+      if (!row?.versionId || row.stage !== "client") return null;
+      return { ...requestBody(data, row, row.versionId), _perm: perm(ctx, "review_request", id, row.rowVersion) };
     },
   };
 }

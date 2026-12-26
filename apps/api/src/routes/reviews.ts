@@ -65,6 +65,8 @@ export function assertDecidable(
   decision: ReviewDecisionValue,
 ) {
   const fact = policy.reviewRequests.get(requestId)!;
+  // Deciding about a script comes with its reviews (W5); until then there is nothing here to decide.
+  if (fact.versionId === null) throw new AuthzDeniedError(deny("not_found"));
   // A stale tab names an older request of the same version: it is closed, whatever is open now.
   if (fact.status !== "open" || policy.openRequestByVersion.get(fact.versionId)?.id !== requestId) {
     throw new AuthzDeniedError(deny("state", "REQUEST_CLOSED"));

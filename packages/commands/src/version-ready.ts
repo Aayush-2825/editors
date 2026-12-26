@@ -14,9 +14,9 @@ import {
   versions,
   type ScopedRepository,
 } from "@repo/db";
-import { reviewRequestMachine, SYSTEM_ACTOR, versionProcessingMachine, versionReviewMachine } from "@repo/domain";
+import { SYSTEM_ACTOR, versionProcessingMachine } from "@repo/domain";
 import { SYSTEM_SOURCE, writeReviewAudit, type ReviewAuditSource } from "./audit.js";
-import { reviewRef } from "./complete.js";
+import { supersedeVersion } from "./complete.js";
 import { appendEvent, eventActorOf } from "./events.js";
 import { ReviewNotFoundError } from "./errors.js";
 import { lockTask, type VersionRow } from "./lock.js";
@@ -58,7 +58,7 @@ export async function markVersionReadyIn(
     .where(and(eq(versions.deliverableId, deliverable.id), isNull(versions.deletedAt)))
     .orderBy(versions.id)
     .for("update");
-  if (deliverable.taskId) await lockTask(tx, deliverable.taskId);
+  const task = deliverable.taskId ? await lockTask(tx, deliverable.taskId) : null;
 
   const version = all.find((row) => row.id === input.versionId);
   if (!version) return "skipped"; // deleted while transcoding: it never becomes current
@@ -78,44 +78,10 @@ export async function markVersionReadyIn(
 
   const supersededRequestIds: string[] = [];
   const supersede = async (row: VersionRow): Promise<VersionRow> => {
-    if (!versionReviewMachine.allowedCommands(row.reviewStatus, SYSTEM_ACTOR).includes("supersede")) return row;
-    const move = versionReviewMachine.transition({ from: row.reviewStatus, command: "supersede", actor: SYSTEM_ACTOR });
-    const request = openRequests.find((candidate) => candidate.versionId === row.id);
-    if (request) {
-      const requestMove = reviewRequestMachine.transition({
-        from: request.status,
-        command: "supersede",
-        actor: SYSTEM_ACTOR,
-      });
-      const closed = await tx.updateVersioned(reviewRequests, {
-        id: request.id,
-        expectedRowVersion: request.rowVersion,
-        set: { status: requestMove.to, closedAt: new Date(), updatedAt: new Date() },
-      });
-      supersededRequestIds.push(request.id);
-      await writeReviewAudit(tx, source, {
-        action: "review_request.superseded",
-        targetType: "review_request",
-        targetId: request.id,
-        metadata: {
-          versionId: row.id,
-          supersededBy: version.id,
-          request: { from: request.status, to: requestMove.to },
-          version: { from: row.reviewStatus, to: move.to },
-        },
-      });
-      await appendEvent(tx, {
-        type: "review.superseded",
-        aggregate: { id: closed.id, seq: closed.eventSeq },
-        actor: eventActorOf(source),
-        payload: { ...reviewRef(request, deliverable.taskId), byVersionId: version.id },
-      });
-    }
-    return tx.updateVersioned(versions, {
-      id: row.id,
-      expectedRowVersion: row.rowVersion,
-      set: { reviewStatus: move.to, updatedAt: new Date() },
-    });
+    const request = openRequests.find((candidate) => candidate.versionId === row.id) ?? null;
+    const superseded = await supersedeVersion(tx, { kind: "version", deliverable, request, version: row, task }, version.id, source);
+    if (superseded.requestId) supersededRequestIds.push(superseded.requestId);
+    return superseded.version;
   };
 
   // Older ready versions are superseded by this one; this one by a newer ready version.

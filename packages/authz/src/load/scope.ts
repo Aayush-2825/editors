@@ -20,6 +20,8 @@ import {
   projects,
   rawFolders,
   reviewRequests,
+  scripts,
+  scriptSharedWith,
   tasks,
   versions,
   type RawCondition,
@@ -98,8 +100,29 @@ export function visibleDeliverableCondition(ctx: PolicyContext) {
 }
 
 /**
+ * A `scripts` condition: the live ones, of live projects or of none, that the actor may
+ * see (SCRIPTS-V2 §3). Archived ones are in it. The same rule as `seesScript`.
+ */
+export function scriptViewCondition(ctx: PolicyContext) {
+  const { actor } = ctx;
+  if (actor.kind !== "member") return inArray(scripts.id, []);
+  const live = and(isNull(scripts.deletedAt), inLiveProject(scripts.projectId))!;
+  if (ctx.memberProjectIds === null) return live;
+  return and(
+    live,
+    anyOf(
+      eq(scripts.createdByUserId, actor.userId),
+      eq(scripts.visibility, "workspace"),
+      and(eq(scripts.visibility, "project"), among(scripts.projectId, [...ctx.memberProjectIds]) ?? inArray(scripts.id, [])),
+      and(eq(scripts.visibility, "restricted"), scriptSharedWith(actor.userId)),
+    ),
+  )!;
+}
+
+/**
  * The review requests the actor sees, for a query that joins `versions` and
- * `deliverables`: `view` on a `review_request`, for staff and for clients.
+ * `deliverables`: `view` on a `review_request`, for staff and for clients. The join
+ * leaves out the reviews of scripts, which have a condition of their own (W5).
  */
 export function visibleRequestCondition(ctx: PolicyContext) {
   const kept = not(eq(versions.processingStatus, "trashed"));

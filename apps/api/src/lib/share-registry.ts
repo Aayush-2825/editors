@@ -67,7 +67,7 @@ export async function registryFacts(repo: ScopedRepository, links: readonly Shar
           label: link.label,
           target: {
             type: link.scopeType,
-            name: { deliverable: scope?.videoName ?? null, folder: link.folderName, project: projectName }[link.scopeType],
+            name: { deliverable: scope?.videoName ?? null, folder: link.folderName, project: projectName, script: null }[link.scopeType],
             projectId: scope?.projectId ?? null,
             projectName,
           },

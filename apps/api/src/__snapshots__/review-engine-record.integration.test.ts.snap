@@ -1,0 +1,2422 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`what a review command writes for a video > amend, a reviewer added 1`] = `
+[
+  "lock workspace_members for share",
+  "lock client_project_access for share",
+  "lock workspace_members for share",
+  "lock projects for share",
+  "lock deliverables for update",
+  "lock review_requests for update",
+  "lock versions for update",
+  "lock tasks for update",
+  {
+    "insert into review_request_reviewers": [
+      {
+        "guest_email": null,
+        "id": "id-1",
+        "request_id": "request",
+        "user_id": "owner",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update review_requests": {
+      "id": "request",
+      "row_version": 0,
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.reviewers_amended",
+        "actor_user_id": "pm",
+        "id": "id-2",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "added": [
+            "owner",
+          ],
+          "removed": [],
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "pm",
+          "kind": "member",
+        },
+        "aggregate_id": "request",
+        "aggregate_seq": 1,
+        "aggregate_type": "review_request",
+        "payload": {
+          "addedSeatIds": [
+            "id-1",
+          ],
+          "deliverableId": "deliverable",
+          "projectId": "project-a",
+          "removedSeatIds": [],
+          "requestId": "request",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.reviewers_amended",
+        "workspace_id": "a",
+      },
+    ],
+  },
+]
+`;
+
+exports[`what a review command writes for a video > amend, the last one waited for removed: a final request completes and pays 1`] = `
+[
+  "lock projects for share",
+  "lock deliverables for update",
+  "lock review_requests for update",
+  "lock versions for update",
+  "lock tasks for update",
+  {
+    "delete from review_request_reviewers": {
+      "id": "seat",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update review_requests": {
+      "id": "request",
+      "row_version": 1,
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.reviewers_amended",
+        "actor_user_id": "pm",
+        "id": "id-1",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "added": [],
+          "removed": [
+            "owner",
+          ],
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "pm",
+          "kind": "member",
+        },
+        "aggregate_id": "request",
+        "aggregate_seq": 2,
+        "aggregate_type": "review_request",
+        "payload": {
+          "addedSeatIds": [],
+          "deliverableId": "deliverable",
+          "projectId": "project-a",
+          "removedSeatIds": [
+            "seat",
+          ],
+          "requestId": "request",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.reviewers_amended",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update review_requests": {
+      "closed_at": "<time>",
+      "id": "request",
+      "row_version": 2,
+      "status": "approved",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update versions": {
+      "id": "version",
+      "review_status": "approved",
+      "row_version": 1,
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update deliverables": {
+      "id": "deliverable",
+      "row_version": 1,
+      "status": "approved",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  "lock tasks for update",
+  "lock tasks for update",
+  {
+    "update tasks": {
+      "id": "task",
+      "row_version": 1,
+      "status_id": "status-a-approved",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "task.moved",
+        "actor_user_id": "pm",
+        "id": "id-2",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "request_completed",
+          "command": "approve",
+          "fromCategory": "in_review",
+          "fromStatusId": "status-a-in_review",
+          "rowVersion": 2,
+          "toCategory": "approved",
+          "toStatusId": "status-a-approved",
+        },
+        "target_id": "task",
+        "target_type": "task",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into editor_ledger_entries": [
+      {
+        "accrual_mode": "per_deliverable",
+        "amount_cents": 4200,
+        "created_by_id": "pm",
+        "currency": "USD",
+        "deliverable_id": "deliverable",
+        "editor_user_id": "editor",
+        "entry_type": "earning",
+        "id": "id-3",
+        "note": "Final approval: Hero",
+        "project_id": "project-a",
+        "review_request_id": "request",
+        "task_id": "task",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "ledger.earning_accrued",
+        "actor_user_id": "pm",
+        "id": "id-4",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "accrualMode": "per_deliverable",
+          "after": {
+            "amountCents": 4200,
+            "currency": "USD",
+          },
+          "before": null,
+          "cause": "reviewers_amended",
+          "deliverableId": "deliverable",
+          "editorUserId": "editor",
+          "reviewRequestId": "request",
+        },
+        "target_id": "id-3",
+        "target_type": "ledger_entry",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.completed",
+        "actor_user_id": "pm",
+        "id": "id-5",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "reviewers_amended",
+          "deliverable": {
+            "from": "in_review",
+            "to": "approved",
+          },
+          "earning": {
+            "ledgerEntryId": "id-3",
+            "payeeUserId": "editor",
+            "status": "accrued",
+          },
+          "isFinal": true,
+          "outcome": "approved",
+          "request": {
+            "from": "open",
+            "to": "approved",
+          },
+          "stage": "internal",
+          "version": {
+            "from": "in_review",
+            "to": "approved",
+          },
+          "versionId": "version",
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "pm",
+          "kind": "member",
+        },
+        "aggregate_id": "request",
+        "aggregate_seq": 3,
+        "aggregate_type": "review_request",
+        "payload": {
+          "cause": "reviewers_amended",
+          "deliverableId": "deliverable",
+          "earning": {
+            "ledgerEntryId": "id-3",
+            "payeeUserId": "editor",
+            "status": "accrued",
+          },
+          "isFinal": true,
+          "outcome": "approved",
+          "projectId": "project-a",
+          "requestId": "request",
+          "stage": "internal",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.completed",
+        "workspace_id": "a",
+      },
+    ],
+  },
+]
+`;
+
+exports[`what a review command writes for a video > cancel 1`] = `
+[
+  "lock deliverables for update",
+  "lock review_requests for update",
+  "lock versions for update",
+  "lock tasks for update",
+  {
+    "update review_requests": {
+      "closed_at": "<time>",
+      "id": "request",
+      "row_version": 0,
+      "status": "cancelled",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update versions": {
+      "id": "version",
+      "review_status": "draft",
+      "row_version": 1,
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update deliverables": {
+      "id": "deliverable",
+      "row_version": 1,
+      "status": "draft",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  "lock tasks for update",
+  "lock tasks for update",
+  {
+    "update tasks": {
+      "id": "task",
+      "row_version": 1,
+      "status_id": "status-a-in_progress",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "task.moved",
+        "actor_user_id": "pm",
+        "id": "id-1",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "request_cancelled",
+          "command": "return_to_progress",
+          "fromCategory": "in_review",
+          "fromStatusId": "status-a-in_review",
+          "rowVersion": 2,
+          "toCategory": "in_progress",
+          "toStatusId": "status-a-in_progress",
+        },
+        "target_id": "task",
+        "target_type": "task",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.cancelled",
+        "actor_user_id": "pm",
+        "id": "id-2",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "command": "cancel",
+          "request": {
+            "from": "open",
+            "to": "cancelled",
+          },
+          "version": {
+            "from": "in_review",
+            "to": "draft",
+          },
+          "versionId": "version",
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "pm",
+          "kind": "member",
+        },
+        "aggregate_id": "request",
+        "aggregate_seq": 1,
+        "aggregate_type": "review_request",
+        "payload": {
+          "command": "cancel",
+          "deliverableId": "deliverable",
+          "projectId": "project-a",
+          "reason": null,
+          "requestId": "request",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.cancelled",
+        "workspace_id": "a",
+      },
+    ],
+  },
+]
+`;
+
+exports[`what a review command writes for a video > decide, approved by the client: the task is approved and the editor paid once 1`] = `
+[
+  "lock projects for key share",
+  "lock deliverables for update",
+  "lock review_requests for update",
+  "lock versions for update",
+  "lock tasks for update",
+  {
+    "insert into review_decisions": [
+      {
+        "decided_by_id": "client",
+        "decided_by_kind": "client",
+        "decision": "approve",
+        "guest_name": null,
+        "id": "id-1",
+        "reason": null,
+        "request_id": "request",
+        "reviewer_id": "id-2",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update review_request_reviewers": {
+      "id": "id-2",
+      "state": "approved",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "client",
+          "kind": "client",
+        },
+        "aggregate_id": "request",
+        "aggregate_seq": 1,
+        "aggregate_type": "review_request",
+        "payload": {
+          "decidedBy": {
+            "id": "client",
+            "kind": "client",
+          },
+          "decision": "approve",
+          "decisionId": "id-1",
+          "deliverableId": "deliverable",
+          "outcome": "approved",
+          "projectId": "project-a",
+          "requestId": "request",
+          "seatId": "id-2",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.decided",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update review_requests": {
+      "closed_at": "<time>",
+      "id": "request",
+      "row_version": 0,
+      "status": "approved",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update versions": {
+      "id": "version",
+      "review_status": "approved",
+      "row_version": 3,
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update deliverables": {
+      "id": "deliverable",
+      "row_version": 3,
+      "status": "approved",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  "lock tasks for update",
+  "lock tasks for update",
+  {
+    "update tasks": {
+      "id": "task",
+      "row_version": 3,
+      "status_id": "status-a-approved",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "task.moved",
+        "actor_user_id": "client",
+        "id": "id-3",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "request_completed",
+          "command": "approve",
+          "fromCategory": "in_review",
+          "fromStatusId": "status-a-in_review",
+          "rowVersion": 4,
+          "toCategory": "approved",
+          "toStatusId": "status-a-approved",
+        },
+        "target_id": "task",
+        "target_type": "task",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into editor_ledger_entries": [
+      {
+        "accrual_mode": "per_deliverable",
+        "amount_cents": 4200,
+        "created_by_id": "client",
+        "currency": "USD",
+        "deliverable_id": "deliverable",
+        "editor_user_id": "editor",
+        "entry_type": "earning",
+        "id": "id-4",
+        "note": "Final approval: Hero",
+        "project_id": "project-a",
+        "review_request_id": "request",
+        "task_id": "task",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "ledger.earning_accrued",
+        "actor_user_id": "client",
+        "id": "id-5",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "accrualMode": "per_deliverable",
+          "after": {
+            "amountCents": 4200,
+            "currency": "USD",
+          },
+          "before": null,
+          "deliverableId": "deliverable",
+          "editorUserId": "editor",
+          "reviewRequestId": "request",
+        },
+        "target_id": "id-4",
+        "target_type": "ledger_entry",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.completed",
+        "actor_user_id": "client",
+        "id": "id-6",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "decision",
+          "deliverable": {
+            "from": "in_review",
+            "to": "approved",
+          },
+          "earning": {
+            "ledgerEntryId": "id-4",
+            "payeeUserId": "editor",
+            "status": "accrued",
+          },
+          "isFinal": true,
+          "outcome": "approved",
+          "request": {
+            "from": "open",
+            "to": "approved",
+          },
+          "stage": "client",
+          "version": {
+            "from": "in_review",
+            "to": "approved",
+          },
+          "versionId": "version",
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "client",
+          "kind": "client",
+        },
+        "aggregate_id": "request",
+        "aggregate_seq": 1,
+        "aggregate_type": "review_request",
+        "payload": {
+          "cause": "decision",
+          "deliverableId": "deliverable",
+          "earning": {
+            "ledgerEntryId": "id-4",
+            "payeeUserId": "editor",
+            "status": "accrued",
+          },
+          "isFinal": true,
+          "outcome": "approved",
+          "projectId": "project-a",
+          "requestId": "request",
+          "stage": "client",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.completed",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.decided",
+        "actor_user_id": "client",
+        "id": "id-7",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "after": "approved",
+          "before": "in_review",
+          "decidedBy": {
+            "id": "client",
+            "kind": "client",
+          },
+          "decision": "approve",
+          "decisionId": "id-1",
+          "outcome": "approved",
+          "seatId": "id-2",
+          "versionId": "version",
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+]
+`;
+
+exports[`what a review command writes for a video > decide, approved inside, not final: nothing is paid 1`] = `
+[
+  "lock projects for key share",
+  "lock deliverables for update",
+  "lock review_requests for update",
+  "lock versions for update",
+  "lock tasks for update",
+  {
+    "insert into review_decisions": [
+      {
+        "decided_by_id": "pm2",
+        "decided_by_kind": "member",
+        "decision": "approve",
+        "guest_name": null,
+        "id": "id-1",
+        "reason": null,
+        "request_id": "request",
+        "reviewer_id": "id-2",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update review_request_reviewers": {
+      "id": "id-2",
+      "state": "approved",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "pm2",
+          "kind": "member",
+        },
+        "aggregate_id": "request",
+        "aggregate_seq": 1,
+        "aggregate_type": "review_request",
+        "payload": {
+          "decidedBy": {
+            "id": "pm2",
+            "kind": "member",
+          },
+          "decision": "approve",
+          "decisionId": "id-1",
+          "deliverableId": "deliverable",
+          "outcome": "approved",
+          "projectId": "project-a",
+          "requestId": "request",
+          "seatId": "id-2",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.decided",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update review_requests": {
+      "closed_at": "<time>",
+      "id": "request",
+      "row_version": 0,
+      "status": "approved",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update versions": {
+      "id": "version",
+      "review_status": "internal_approved",
+      "row_version": 1,
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update deliverables": {
+      "id": "deliverable",
+      "row_version": 1,
+      "status": "internal_approved",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  "lock tasks for update",
+  "lock tasks for update",
+  {
+    "update tasks": {
+      "id": "task",
+      "row_version": 1,
+      "status_id": "status-a-in_progress",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "task.moved",
+        "actor_user_id": "pm2",
+        "id": "id-3",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "request_completed",
+          "command": "return_to_progress",
+          "fromCategory": "in_review",
+          "fromStatusId": "status-a-in_review",
+          "rowVersion": 2,
+          "toCategory": "in_progress",
+          "toStatusId": "status-a-in_progress",
+        },
+        "target_id": "task",
+        "target_type": "task",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.completed",
+        "actor_user_id": "pm2",
+        "id": "id-4",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "decision",
+          "deliverable": {
+            "from": "in_review",
+            "to": "internal_approved",
+          },
+          "earning": null,
+          "isFinal": false,
+          "outcome": "approved",
+          "request": {
+            "from": "open",
+            "to": "approved",
+          },
+          "stage": "internal",
+          "version": {
+            "from": "in_review",
+            "to": "internal_approved",
+          },
+          "versionId": "version",
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "pm2",
+          "kind": "member",
+        },
+        "aggregate_id": "request",
+        "aggregate_seq": 1,
+        "aggregate_type": "review_request",
+        "payload": {
+          "cause": "decision",
+          "deliverableId": "deliverable",
+          "earning": null,
+          "isFinal": false,
+          "outcome": "approved",
+          "projectId": "project-a",
+          "requestId": "request",
+          "stage": "internal",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.completed",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.decided",
+        "actor_user_id": "pm2",
+        "id": "id-5",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "after": "internal_approved",
+          "before": "in_review",
+          "decidedBy": {
+            "id": "pm2",
+            "kind": "member",
+          },
+          "decision": "approve",
+          "decisionId": "id-1",
+          "outcome": "approved",
+          "seatId": "id-2",
+          "versionId": "version",
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+]
+`;
+
+exports[`what a review command writes for a video > decide, changes requested 1`] = `
+[
+  "lock projects for key share",
+  "lock deliverables for update",
+  "lock review_requests for update",
+  "lock versions for update",
+  "lock tasks for update",
+  {
+    "insert into review_decisions": [
+      {
+        "decided_by_id": "pm2",
+        "decided_by_kind": "member",
+        "decision": "request_changes",
+        "guest_name": null,
+        "id": "id-1",
+        "reason": "Too long",
+        "request_id": "request",
+        "reviewer_id": "id-2",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update review_request_reviewers": {
+      "id": "id-2",
+      "state": "changes_requested",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "pm2",
+          "kind": "member",
+        },
+        "aggregate_id": "request",
+        "aggregate_seq": 1,
+        "aggregate_type": "review_request",
+        "payload": {
+          "decidedBy": {
+            "id": "pm2",
+            "kind": "member",
+          },
+          "decision": "request_changes",
+          "decisionId": "id-1",
+          "deliverableId": "deliverable",
+          "outcome": "changes_requested",
+          "projectId": "project-a",
+          "requestId": "request",
+          "seatId": "id-2",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.decided",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update review_requests": {
+      "closed_at": "<time>",
+      "id": "request",
+      "row_version": 0,
+      "status": "changes_requested",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update versions": {
+      "id": "version",
+      "review_status": "changes_requested",
+      "row_version": 1,
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update deliverables": {
+      "id": "deliverable",
+      "row_version": 1,
+      "status": "changes_requested",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  "lock tasks for update",
+  {
+    "update tasks": {
+      "id": "task",
+      "row_version": 1,
+      "status_id": "status-a-changes_requested",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "task.moved",
+        "actor_user_id": "pm2",
+        "id": "id-3",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "request_completed",
+          "command": "request_changes",
+          "fromCategory": "in_review",
+          "fromStatusId": "status-a-in_review",
+          "rowVersion": 2,
+          "toCategory": "changes_requested",
+          "toStatusId": "status-a-changes_requested",
+        },
+        "target_id": "task",
+        "target_type": "task",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.completed",
+        "actor_user_id": "pm2",
+        "id": "id-4",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "decision",
+          "deliverable": {
+            "from": "in_review",
+            "to": "changes_requested",
+          },
+          "earning": null,
+          "isFinal": false,
+          "outcome": "changes_requested",
+          "request": {
+            "from": "open",
+            "to": "changes_requested",
+          },
+          "stage": "internal",
+          "version": {
+            "from": "in_review",
+            "to": "changes_requested",
+          },
+          "versionId": "version",
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "pm2",
+          "kind": "member",
+        },
+        "aggregate_id": "request",
+        "aggregate_seq": 1,
+        "aggregate_type": "review_request",
+        "payload": {
+          "cause": "decision",
+          "deliverableId": "deliverable",
+          "earning": null,
+          "isFinal": false,
+          "outcome": "changes_requested",
+          "projectId": "project-a",
+          "requestId": "request",
+          "stage": "internal",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.completed",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.decided",
+        "actor_user_id": "pm2",
+        "id": "id-5",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "after": "changes_requested",
+          "before": "in_review",
+          "decidedBy": {
+            "id": "pm2",
+            "kind": "member",
+          },
+          "decision": "request_changes",
+          "decisionId": "id-1",
+          "outcome": "changes_requested",
+          "seatId": "id-2",
+          "versionId": "version",
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+]
+`;
+
+exports[`what a review command writes for a video > decide, changes requested while another video of the task is in review 1`] = `
+[
+  "lock projects for key share",
+  "lock deliverables for update",
+  "lock review_requests for update",
+  "lock versions for update",
+  "lock tasks for update",
+  {
+    "insert into review_decisions": [
+      {
+        "decided_by_id": "pm2",
+        "decided_by_kind": "member",
+        "decision": "request_changes",
+        "guest_name": null,
+        "id": "id-1",
+        "reason": "Too long",
+        "request_id": "request",
+        "reviewer_id": "id-2",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update review_request_reviewers": {
+      "id": "id-2",
+      "state": "changes_requested",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "pm2",
+          "kind": "member",
+        },
+        "aggregate_id": "request",
+        "aggregate_seq": 1,
+        "aggregate_type": "review_request",
+        "payload": {
+          "decidedBy": {
+            "id": "pm2",
+            "kind": "member",
+          },
+          "decision": "request_changes",
+          "decisionId": "id-1",
+          "deliverableId": "deliverable",
+          "outcome": "changes_requested",
+          "projectId": "project-a",
+          "requestId": "request",
+          "seatId": "id-2",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.decided",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update review_requests": {
+      "closed_at": "<time>",
+      "id": "request",
+      "row_version": 0,
+      "status": "changes_requested",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update versions": {
+      "id": "version",
+      "review_status": "changes_requested",
+      "row_version": 1,
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update deliverables": {
+      "id": "deliverable",
+      "row_version": 1,
+      "status": "changes_requested",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  "lock tasks for update",
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.completed",
+        "actor_user_id": "pm2",
+        "id": "id-3",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "decision",
+          "deliverable": {
+            "from": "in_review",
+            "to": "changes_requested",
+          },
+          "earning": null,
+          "isFinal": false,
+          "outcome": "changes_requested",
+          "request": {
+            "from": "open",
+            "to": "changes_requested",
+          },
+          "stage": "internal",
+          "version": {
+            "from": "in_review",
+            "to": "changes_requested",
+          },
+          "versionId": "version",
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "pm2",
+          "kind": "member",
+        },
+        "aggregate_id": "request",
+        "aggregate_seq": 1,
+        "aggregate_type": "review_request",
+        "payload": {
+          "cause": "decision",
+          "deliverableId": "deliverable",
+          "earning": null,
+          "isFinal": false,
+          "outcome": "changes_requested",
+          "projectId": "project-a",
+          "requestId": "request",
+          "stage": "internal",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.completed",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.decided",
+        "actor_user_id": "pm2",
+        "id": "id-4",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "after": "changes_requested",
+          "before": "in_review",
+          "decidedBy": {
+            "id": "pm2",
+            "kind": "member",
+          },
+          "decision": "request_changes",
+          "decisionId": "id-1",
+          "outcome": "changes_requested",
+          "seatId": "id-2",
+          "versionId": "version",
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+]
+`;
+
+exports[`what a review command writes for a video > decide, one of two under ALL: the request stays open 1`] = `
+[
+  "lock projects for key share",
+  "lock deliverables for update",
+  "lock review_requests for update",
+  "lock versions for update",
+  "lock tasks for update",
+  {
+    "insert into review_decisions": [
+      {
+        "decided_by_id": "pm2",
+        "decided_by_kind": "member",
+        "decision": "approve",
+        "guest_name": null,
+        "id": "id-1",
+        "reason": null,
+        "request_id": "request",
+        "reviewer_id": "id-2",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update review_request_reviewers": {
+      "id": "id-2",
+      "state": "approved",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "pm2",
+          "kind": "member",
+        },
+        "aggregate_id": "request",
+        "aggregate_seq": 1,
+        "aggregate_type": "review_request",
+        "payload": {
+          "decidedBy": {
+            "id": "pm2",
+            "kind": "member",
+          },
+          "decision": "approve",
+          "decisionId": "id-1",
+          "deliverableId": "deliverable",
+          "outcome": "open",
+          "projectId": "project-a",
+          "requestId": "request",
+          "seatId": "id-2",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.decided",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update review_requests": {
+      "id": "request",
+      "row_version": 0,
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.decided",
+        "actor_user_id": "pm2",
+        "id": "id-3",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "after": "in_review",
+          "before": "in_review",
+          "decidedBy": {
+            "id": "pm2",
+            "kind": "member",
+          },
+          "decision": "approve",
+          "decisionId": "id-1",
+          "outcome": "open",
+          "seatId": "id-2",
+          "versionId": "version",
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+]
+`;
+
+exports[`what a review command writes for a video > reconcile, the last one waited for is no longer a reviewer: a final request completes and pays 1`] = `
+[
+  "lock workspace_members for update",
+  {
+    "update workspace_members": {
+      "client_id": null,
+      "employment_type": "in_house",
+      "id": "m-pm2",
+      "role": "editor",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "member.role_updated",
+        "actor_user_id": "owner",
+        "id": "id-1",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "clientId": null,
+          "nextRole": "editor",
+          "previousRole": "project_manager",
+        },
+        "target_id": "m-pm2",
+        "target_type": "member",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  "lock projects for key share",
+  "lock deliverables for update",
+  "lock deliverables for update",
+  "lock review_requests for update",
+  "lock versions for update",
+  "lock tasks for update",
+  {
+    "update review_request_reviewers": {
+      "id": "id-2",
+      "state": "ineligible",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.reviewer_ineligible",
+        "actor_user_id": "owner",
+        "id": "id-3",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "role_changed",
+          "previousState": "pending",
+          "seatId": "id-2",
+          "userId": "pm2",
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update review_requests": {
+      "closed_at": "<time>",
+      "id": "request",
+      "row_version": 1,
+      "status": "approved",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update versions": {
+      "id": "version",
+      "review_status": "approved",
+      "row_version": 1,
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update deliverables": {
+      "id": "deliverable",
+      "row_version": 1,
+      "status": "approved",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  "lock tasks for update",
+  "lock tasks for update",
+  {
+    "update tasks": {
+      "id": "task",
+      "row_version": 1,
+      "status_id": "status-a-approved",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "task.moved",
+        "actor_user_id": "owner",
+        "id": "id-4",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "request_completed",
+          "command": "approve",
+          "fromCategory": "in_review",
+          "fromStatusId": "status-a-in_review",
+          "rowVersion": 2,
+          "toCategory": "approved",
+          "toStatusId": "status-a-approved",
+        },
+        "target_id": "task",
+        "target_type": "task",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into editor_ledger_entries": [
+      {
+        "accrual_mode": "per_deliverable",
+        "amount_cents": 4200,
+        "created_by_id": "owner",
+        "currency": "USD",
+        "deliverable_id": "deliverable",
+        "editor_user_id": "editor",
+        "entry_type": "earning",
+        "id": "id-5",
+        "note": "Final approval: Hero",
+        "project_id": "project-a",
+        "review_request_id": "request",
+        "task_id": "task",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "ledger.earning_accrued",
+        "actor_user_id": "owner",
+        "id": "id-6",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "accrualMode": "per_deliverable",
+          "after": {
+            "amountCents": 4200,
+            "currency": "USD",
+          },
+          "before": null,
+          "cause": "role_changed",
+          "deliverableId": "deliverable",
+          "editorUserId": "editor",
+          "reviewRequestId": "request",
+        },
+        "target_id": "id-5",
+        "target_type": "ledger_entry",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.completed",
+        "actor_user_id": "owner",
+        "id": "id-7",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "seat_ineligible",
+          "deliverable": {
+            "from": "in_review",
+            "to": "approved",
+          },
+          "earning": {
+            "ledgerEntryId": "id-5",
+            "payeeUserId": "editor",
+            "status": "accrued",
+          },
+          "isFinal": true,
+          "outcome": "approved",
+          "request": {
+            "from": "open",
+            "to": "approved",
+          },
+          "stage": "internal",
+          "version": {
+            "from": "in_review",
+            "to": "approved",
+          },
+          "versionId": "version",
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "owner",
+          "kind": "member",
+        },
+        "aggregate_id": "request",
+        "aggregate_seq": 2,
+        "aggregate_type": "review_request",
+        "payload": {
+          "cause": "seat_ineligible",
+          "deliverableId": "deliverable",
+          "earning": {
+            "ledgerEntryId": "id-5",
+            "payeeUserId": "editor",
+            "status": "accrued",
+          },
+          "isFinal": true,
+          "outcome": "approved",
+          "projectId": "project-a",
+          "requestId": "request",
+          "stage": "internal",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.completed",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "owner",
+          "kind": "member",
+        },
+        "aggregate_id": "m-pm2",
+        "aggregate_seq": 3,
+        "aggregate_type": "workspace_member",
+        "payload": {
+          "change": "role_changed",
+          "projectIds": [],
+          "userId": "pm2",
+        },
+        "schema_version": 1,
+        "type": "member.access_changed",
+        "workspace_id": "a",
+      },
+    ],
+  },
+]
+`;
+
+exports[`what a review command writes for a video > reconcile, the only reviewer is no longer one: nobody can decide 1`] = `
+[
+  "lock workspace_members for update",
+  {
+    "update workspace_members": {
+      "client_id": null,
+      "employment_type": "in_house",
+      "id": "m-pm2",
+      "role": "editor",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "member.role_updated",
+        "actor_user_id": "owner",
+        "id": "id-1",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "clientId": null,
+          "nextRole": "editor",
+          "previousRole": "project_manager",
+        },
+        "target_id": "m-pm2",
+        "target_type": "member",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  "lock projects for key share",
+  "lock deliverables for update",
+  "lock deliverables for update",
+  "lock review_requests for update",
+  "lock versions for update",
+  "lock tasks for update",
+  {
+    "update review_request_reviewers": {
+      "id": "id-2",
+      "state": "ineligible",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.reviewer_ineligible",
+        "actor_user_id": "owner",
+        "id": "id-3",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "role_changed",
+          "previousState": "pending",
+          "seatId": "id-2",
+          "userId": "pm2",
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update review_requests": {
+      "id": "request",
+      "row_version": 0,
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.no_eligible_reviewers",
+        "actor_user_id": "owner",
+        "id": "id-4",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "role_changed",
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "owner",
+          "kind": "member",
+        },
+        "aggregate_id": "request",
+        "aggregate_seq": 1,
+        "aggregate_type": "review_request",
+        "payload": {
+          "cause": "role_changed",
+          "deliverableId": "deliverable",
+          "projectId": "project-a",
+          "requestId": "request",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.no_eligible_reviewers",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "owner",
+          "kind": "member",
+        },
+        "aggregate_id": "m-pm2",
+        "aggregate_seq": 1,
+        "aggregate_type": "workspace_member",
+        "payload": {
+          "change": "role_changed",
+          "projectIds": [],
+          "userId": "pm2",
+        },
+        "schema_version": 1,
+        "type": "member.access_changed",
+        "workspace_id": "a",
+      },
+    ],
+  },
+]
+`;
+
+exports[`what a review command writes for a video > reopen: the task of a delivered video goes back, and the video with it 1`] = `
+[
+  "lock deliverables for update",
+  "lock tasks for update",
+  {
+    "update tasks": {
+      "id": "task",
+      "position": "Zz",
+      "row_version": 3,
+      "status_id": "status-a-in_progress",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "task.moved",
+        "actor_user_id": "pm",
+        "id": "id-1",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "command": "reopen",
+          "fromCategory": "delivered",
+          "fromStatusId": "status-a-delivered",
+          "reason": "One more cut",
+          "rowVersion": 4,
+          "toCategory": "in_progress",
+          "toStatusId": "status-a-in_progress",
+        },
+        "target_id": "task",
+        "target_type": "task",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update deliverables": {
+      "delivered_at": null,
+      "id": "deliverable",
+      "row_version": 3,
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "deliverable.reopened",
+        "actor_user_id": "pm",
+        "id": "id-2",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "deliveredAt": "<time>",
+          "reason": "One more cut",
+          "taskId": "task",
+        },
+        "target_id": "deliverable",
+        "target_type": "deliverable",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+]
+`;
+
+exports[`what a review command writes for a video > request, client, shown to the client by the same command 1`] = `
+[
+  "lock workspace_members for share",
+  "lock client_project_access for share",
+  "lock workspace_members for share",
+  "lock projects for share",
+  "lock deliverables for update",
+  "lock review_requests for update",
+  "lock versions for update",
+  "lock tasks for update",
+  {
+    "insert into review_requests": [
+      {
+        "deliverable_id": "deliverable",
+        "due_at": null,
+        "id": "id-1",
+        "is_final": true,
+        "message": null,
+        "project_id": "project-a",
+        "requested_by": "pm",
+        "rule": "any",
+        "stage": "client",
+        "status_before": "internal_approved",
+        "version_id": "version",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into review_request_reviewers": [
+      {
+        "guest_email": null,
+        "id": "id-2",
+        "request_id": "id-1",
+        "user_id": "client",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update versions": {
+      "id": "version",
+      "is_client_visible": true,
+      "review_status": "in_review",
+      "row_version": 2,
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "version.client_visibility_changed",
+        "actor_user_id": "pm",
+        "id": "id-3",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "after": true,
+          "before": false,
+        },
+        "target_id": "version",
+        "target_type": "version",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update deliverables": {
+      "id": "deliverable",
+      "row_version": 2,
+      "status": "in_review",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  "lock tasks for update",
+  "lock tasks for update",
+  {
+    "update tasks": {
+      "id": "task",
+      "row_version": 2,
+      "status_id": "status-a-in_review",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "task.moved",
+        "actor_user_id": "pm",
+        "id": "id-4",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "review_requested",
+          "command": "open_review",
+          "fromCategory": "in_progress",
+          "fromStatusId": "status-a-in_progress",
+          "rowVersion": 3,
+          "toCategory": "in_review",
+          "toStatusId": "status-a-in_review",
+        },
+        "target_id": "task",
+        "target_type": "task",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.created",
+        "actor_user_id": "pm",
+        "id": "id-5",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "isFinal": true,
+          "reviewers": 1,
+          "rule": "any",
+          "stage": "client",
+          "version": {
+            "from": "internal_approved",
+            "to": "in_review",
+          },
+          "versionId": "version",
+        },
+        "target_id": "id-1",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "pm",
+          "kind": "member",
+        },
+        "aggregate_id": "id-1",
+        "aggregate_seq": 0,
+        "aggregate_type": "review_request",
+        "payload": {
+          "deliverableId": "deliverable",
+          "isFinal": true,
+          "projectId": "project-a",
+          "requestId": "id-1",
+          "rule": "any",
+          "seatIds": [
+            "id-2",
+          ],
+          "stage": "client",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.requested",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update notifications": {
+      "target_type": "review_request",
+      "type": "send_to_client_ready",
+      "version_id": "version",
+      "workspace_id": "a",
+    },
+  },
+]
+`;
+
+exports[`what a review command writes for a video > request, internal 1`] = `
+[
+  "lock workspace_members for share",
+  "lock client_project_access for share",
+  "lock workspace_members for share",
+  "lock projects for share",
+  "lock deliverables for update",
+  "lock review_requests for update",
+  "lock versions for update",
+  "lock tasks for update",
+  {
+    "insert into review_requests": [
+      {
+        "deliverable_id": "deliverable",
+        "due_at": null,
+        "id": "id-1",
+        "is_final": false,
+        "message": null,
+        "project_id": "project-a",
+        "requested_by": "editor",
+        "rule": "any",
+        "stage": "internal",
+        "status_before": "draft",
+        "version_id": "version",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into review_request_reviewers": [
+      {
+        "guest_email": null,
+        "id": "id-2",
+        "request_id": "id-1",
+        "user_id": "pm",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update versions": {
+      "id": "version",
+      "review_status": "in_review",
+      "row_version": 0,
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update deliverables": {
+      "id": "deliverable",
+      "row_version": 0,
+      "status": "in_review",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  "lock tasks for update",
+  "lock tasks for update",
+  {
+    "update tasks": {
+      "id": "task",
+      "row_version": 0,
+      "status_id": "status-a-in_review",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "task.moved",
+        "actor_user_id": "editor",
+        "id": "id-3",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "cause": "review_requested",
+          "command": "open_review",
+          "fromCategory": "in_progress",
+          "fromStatusId": "status-a-in_progress",
+          "rowVersion": 1,
+          "toCategory": "in_review",
+          "toStatusId": "status-a-in_review",
+        },
+        "target_id": "task",
+        "target_type": "task",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.created",
+        "actor_user_id": "editor",
+        "id": "id-4",
+        "ip_address": "127.0.0.1",
+        "metadata": {
+          "isFinal": false,
+          "reviewers": 1,
+          "rule": "any",
+          "stage": "internal",
+          "version": {
+            "from": "draft",
+            "to": "in_review",
+          },
+          "versionId": "version",
+        },
+        "target_id": "id-1",
+        "target_type": "review_request",
+        "user_agent": "lightMyRequest",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "editor",
+          "kind": "member",
+        },
+        "aggregate_id": "id-1",
+        "aggregate_seq": 0,
+        "aggregate_type": "review_request",
+        "payload": {
+          "deliverableId": "deliverable",
+          "isFinal": false,
+          "projectId": "project-a",
+          "requestId": "id-1",
+          "rule": "any",
+          "seatIds": [
+            "id-2",
+          ],
+          "stage": "internal",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.requested",
+        "workspace_id": "a",
+      },
+    ],
+  },
+]
+`;
+
+exports[`what a review command writes for a video > supersede, by a newer version that is ready 1`] = `
+[
+  "lock deliverables for update",
+  "lock review_requests for update",
+  "lock versions for update",
+  "lock tasks for update",
+  {
+    "update versions": {
+      "id": "next",
+      "processing_status": "ready",
+      "row_version": 0,
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update review_requests": {
+      "closed_at": "<time>",
+      "id": "request",
+      "row_version": 0,
+      "status": "superseded",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "review_request.superseded",
+        "actor_user_id": null,
+        "id": "id-1",
+        "ip_address": null,
+        "metadata": {
+          "actor": {
+            "id": "version_ready",
+            "kind": "system",
+          },
+          "cause": "version_ready",
+          "request": {
+            "from": "open",
+            "to": "superseded",
+          },
+          "supersededBy": "next",
+          "version": {
+            "from": "in_review",
+            "to": "superseded",
+          },
+          "versionId": "version",
+        },
+        "target_id": "request",
+        "target_type": "review_request",
+        "user_agent": null,
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "version_ready",
+          "kind": "system",
+        },
+        "aggregate_id": "request",
+        "aggregate_seq": 1,
+        "aggregate_type": "review_request",
+        "payload": {
+          "byVersionId": "next",
+          "deliverableId": "deliverable",
+          "projectId": "project-a",
+          "requestId": "request",
+          "taskId": "task",
+          "versionId": "version",
+        },
+        "schema_version": 1,
+        "type": "review.superseded",
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "update versions": {
+      "id": "version",
+      "review_status": "superseded",
+      "row_version": 1,
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "update deliverables": {
+      "current_version_id": "next",
+      "id": "deliverable",
+      "row_version": 1,
+      "status": "draft",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  "lock tasks for update",
+  "lock tasks for update",
+  {
+    "update tasks": {
+      "id": "task",
+      "row_version": 1,
+      "status_id": "status-a-in_progress",
+      "updated_at": "<time>",
+      "workspace_id": "a",
+    },
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "task.moved",
+        "actor_user_id": null,
+        "id": "id-2",
+        "ip_address": null,
+        "metadata": {
+          "actor": {
+            "id": "version_ready",
+            "kind": "system",
+          },
+          "cause": "version_ready",
+          "command": "return_to_progress",
+          "fromCategory": "in_review",
+          "fromStatusId": "status-a-in_review",
+          "rowVersion": 2,
+          "toCategory": "in_progress",
+          "toStatusId": "status-a-in_progress",
+        },
+        "target_id": "task",
+        "target_type": "task",
+        "user_agent": null,
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into audit_logs": [
+      {
+        "action": "version.ready",
+        "actor_user_id": null,
+        "id": "id-3",
+        "ip_address": null,
+        "metadata": {
+          "actor": {
+            "id": "version_ready",
+            "kind": "system",
+          },
+          "cause": "version_ready",
+          "currentVersionId": {
+            "from": "version",
+            "to": "next",
+          },
+          "deliverableId": "deliverable",
+          "processingStatus": {
+            "from": "processing",
+            "to": "ready",
+          },
+          "supersededRequestIds": [
+            "request",
+          ],
+        },
+        "target_id": "next",
+        "target_type": "version",
+        "user_agent": null,
+        "workspace_id": "a",
+      },
+    ],
+  },
+  {
+    "insert into outbox_events": [
+      {
+        "actor": {
+          "id": "version_ready",
+          "kind": "system",
+        },
+        "aggregate_id": "next",
+        "aggregate_seq": 1,
+        "aggregate_type": "version",
+        "payload": {
+          "deliverableId": "deliverable",
+          "projectId": "project-a",
+          "supersededRequestIds": [
+            "request",
+          ],
+          "taskId": "task",
+          "uploadedBy": "editor",
+          "versionId": "next",
+          "versionNumber": 2,
+        },
+        "schema_version": 1,
+        "type": "version.ready",
+        "workspace_id": "a",
+      },
+    ],
+  },
+]
+`;

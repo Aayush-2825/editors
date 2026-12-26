@@ -9,10 +9,10 @@ import type {
   StaffVersionView,
 } from "./types.js";
 
-function requestBody(data: ViewData, request: RequestRow): Omit<StaffReviewRequestView, "_perm"> {
+function requestBody(data: ViewData, request: RequestRow, versionId: string): Omit<StaffReviewRequestView, "_perm"> {
   return {
     id: request.id,
-    versionId: request.versionId,
+    versionId,
     stage: request.stage,
     status: request.status,
     rule: request.rule,
@@ -86,7 +86,7 @@ export const toStaffView = {
       height: row.height,
       createdAt: row.createdAt.toISOString(),
       uploadedBy: person(data, row.uploadedBy),
-      openRequest: open ? requestBody(data, open) : null,
+      openRequest: open ? requestBody(data, open, id) : null,
       _perm: perm(ctx, "version", id, row.rowVersion),
     };
   },
@@ -104,7 +104,8 @@ export const toStaffView = {
 
   reviewRequest(ctx: PolicyContext, data: ViewData, id: string): StaffReviewRequestView | null {
     const row = visible(ctx, "member", "review_request", id, data.requests.get(id));
-    if (!row) return null;
-    return { ...requestBody(data, row), _perm: perm(ctx, "review_request", id, row.rowVersion) };
+    // A video's request; a script's names no version here and gets a view of its own (W5).
+    if (!row?.versionId) return null;
+    return { ...requestBody(data, row, row.versionId), _perm: perm(ctx, "review_request", id, row.rowVersion) };
   },
 };

@@ -5,6 +5,7 @@ export {
   clientDeliverableCondition,
   hasPlaceInTree,
   placedProjectCondition,
+  scriptViewCondition,
   visibleDeliverableCondition,
   visibleRequestCondition,
   visibleProjectIds,

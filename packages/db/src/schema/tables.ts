@@ -153,6 +153,30 @@ const orderKey = customType<{ data: string }>({
   dataType: () => 'text COLLATE "C"',
 });
 
+/** A Yjs document as it is, not as text. */
+const bytes = customType<{ data: Buffer }>({ dataType: () => "bytea" });
+
+/** Where the work on a script stands. `approved` is written by a review's outcome only (SCRIPTS-V2-PLAN §5.4). */
+export const SCRIPT_PRODUCTION_STATUSES = ["idea", "drafted", "approved", "shot", "edited"] as const;
+export type ScriptProductionStatus = (typeof SCRIPT_PRODUCTION_STATUSES)[number];
+export const SCRIPT_HOOK_LENGTH = 300;
+export const SCRIPT_PLATFORM_LENGTH = 60;
+export const SCRIPT_MAX_DURATION_SECONDS = 36_000;
+export const SCRIPT_TEMPLATE_NAME_LENGTH = 120;
+export const SCRIPT_TEMPLATE_DESCRIPTION_LENGTH = 500;
+/** Characters of a block's id in a script's document. */
+export const SCRIPT_BLOCK_ID_LENGTH = 120;
+
+/** What a review request is about; `rr_subject_check` ties the columns to it. */
+export const REVIEW_SUBJECT_KINDS = ["version", "script_version"] as const;
+export type ReviewSubjectKind = (typeof REVIEW_SUBJECT_KINDS)[number];
+
+/** A link's scope as stored. The API's list has no scripts yet: they come with the portal and share branch (W6). */
+export const STORED_LINK_SCOPES = [...SHARE_LINK_SCOPE_TYPES, "script"] as const;
+export type StoredLinkScope = ShareLinkScopeType | "script";
+
+const upTo = (column: AnyPgColumn, length: number) => sql`char_length(${column}) <= ${sql.raw(String(length))}`;
+
 export const DEFAULT_PLAN_CONFIG: WorkspacePlanConfig = {
   tierName: "standard",
   storageQuotaBytes: DEFAULT_STORAGE_QUOTA_BYTES,
@@ -1049,9 +1073,14 @@ export const comments = pgTable(
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
-    /** The subject: a version or a task, exactly one (`comments_subject_check`). */
+    /** The subject: a version, a task or a script, exactly one (`comments_subject_check`). */
     versionId: text("version_id").references(() => versions.id, { onDelete: "cascade" }),
     taskId: text("task_id"),
+    scriptId: text("script_id"),
+    /** The published version it is about; null for a team comment on the live draft. */
+    scriptVersionId: text("script_version_id"),
+    /** The block of the document it stands beside; null for the script as a whole. */
+    scriptBlockId: text("script_block_id"),
     parentId: text("parent_id"),
     /** Exactly one of `author_user_id` / `guest_identity_id` is set (`comments_one_author`). */
     /** History keeps its author, so users with comments are not hard-deleted. */
@@ -1097,6 +1126,22 @@ export const comments = pgTable(
       columns: [table.workspaceId, table.taskId, table.parentId],
       foreignColumns: [table.workspaceId, table.taskId, table.id],
     }),
+    unique("comments_ws_script_id_id_key").on(table.workspaceId, table.scriptId, table.id),
+    foreignKey({
+      name: "comments_ws_script_fk",
+      columns: [table.workspaceId, table.scriptId],
+      foreignColumns: [scripts.workspaceId, scripts.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "comments_ws_script_version_fk",
+      columns: [table.workspaceId, table.scriptId, table.scriptVersionId],
+      foreignColumns: [scriptVersions.workspaceId, scriptVersions.scriptId, scriptVersions.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "comments_ws_script_parent_fk",
+      columns: [table.workspaceId, table.scriptId, table.parentId],
+      foreignColumns: [table.workspaceId, table.scriptId, table.id],
+    }),
     // A guest's comments outlive neither silently: deleting an identity with comments fails.
     foreignKey({
       name: "comments_ws_guest_identity_fk",
@@ -1110,11 +1155,16 @@ export const comments = pgTable(
     check("comments_audience_check", sql`${table.audience} IN (${oneOf(COMMENT_AUDIENCES)})`),
     check(
       "comments_subject_check",
-      sql`num_nonnulls(${table.versionId}, ${table.taskId}) = 1
-        AND (${table.versionId} IS NOT NULL OR num_nonnulls(${table.frame}, ${table.frameEnd}) = 0)`,
+      sql`num_nonnulls(${table.versionId}, ${table.taskId}, ${table.scriptId}) = 1
+        AND (${table.versionId} IS NOT NULL OR num_nonnulls(${table.frame}, ${table.frameEnd}) = 0)
+        AND (${table.scriptId} IS NOT NULL OR num_nonnulls(${table.scriptVersionId}, ${table.scriptBlockId}) = 0)
+        AND (${table.scriptBlockId} IS NULL OR char_length(${table.scriptBlockId}) BETWEEN 1 AND ${sql.raw(String(SCRIPT_BLOCK_ID_LENGTH))})`,
     ),
-    // A comment on a task is the team's alone.
-    check("comments_client_subject_check", sql`${table.audience} <> 'client' OR ${table.versionId} IS NOT NULL`),
+    // A comment on a task or on a script's live draft is the team's alone.
+    check(
+      "comments_client_subject_check",
+      sql`${table.audience} <> 'client' OR num_nonnulls(${table.versionId}, ${table.scriptVersionId}) = 1`,
+    ),
     check("comments_guest_name_check", guestNameOnlyIf(sql`${table.guestIdentityId} IS NOT NULL`, table.guestName)),
     index("comments_workspace_version_frame_idx").on(
       table.workspaceId,
@@ -1124,6 +1174,9 @@ export const comments = pgTable(
     index("comments_workspace_task_created_idx")
       .on(table.workspaceId, table.taskId, table.createdAt)
       .where(sql`${table.taskId} IS NOT NULL`),
+    index("comments_workspace_script_created_idx")
+      .on(table.workspaceId, table.scriptId, table.createdAt)
+      .where(sql`${table.scriptId} IS NOT NULL`),
   ],
 );
 
@@ -1185,7 +1238,7 @@ export const shareLinks = pgTable(
      */
     tokenKeyId: text("token_key_id"),
     /** Which typed columns hold the scope: see `share_links_scope_check`. */
-    scopeType: text("scope_type").$type<ShareLinkScopeType>().notNull(),
+    scopeType: text("scope_type").$type<StoredLinkScope>().notNull(),
     mode: text("mode").$type<ShareLinkMode>().notNull().default("review"),
     deliverableId: text("deliverable_id").references(() => deliverables.id, {
       onDelete: "cascade",
@@ -1194,6 +1247,7 @@ export const shareLinks = pgTable(
       onDelete: "cascade",
     }),
     folderName: text("folder_name"),
+    scriptId: text("script_id"),
     passcodeHash: text("passcode_hash"),
     /** How `passcode_hash` was made; null when there is no passcode. Old links: `sha256`. */
     passcodeAlgo: text("passcode_algo").$type<PasscodeAlgo>(),
@@ -1225,13 +1279,18 @@ export const shareLinks = pgTable(
       columns: [table.workspaceId, table.projectId],
       foreignColumns: [projects.workspaceId, projects.id],
     }).onDelete("cascade"),
+    foreignKey({
+      name: "share_links_ws_script_fk",
+      columns: [table.workspaceId, table.scriptId],
+      foreignColumns: [scripts.workspaceId, scripts.id],
+    }).onDelete("cascade"),
     check(
       "share_links_status_check",
       sql`${table.status} IN (${oneOf(SHARE_LINK_STORED_STATUSES)})`,
     ),
     check(
       "share_links_scope_type_check",
-      sql`${table.scopeType} IN (${oneOf(SHARE_LINK_SCOPE_TYPES)})`,
+      sql`${table.scopeType} IN (${oneOf(STORED_LINK_SCOPES)})`,
     ),
     check("share_links_label_check", sql`char_length(btrim(${table.label})) BETWEEN 1 AND ${sql.raw(String(SHARE_LINK_LABEL_LENGTH))}`),
     check(
@@ -1240,12 +1299,14 @@ export const shareLinks = pgTable(
         ELSE ${table.passcodeAlgo} IS NOT NULL AND ${table.passcodeAlgo} IN (${oneOf(PASSCODE_ALGOS)}) END`,
     ),
     // A deliverable link may also name its project; folder and project links never name a deliverable.
+    // A script link names the script alone: the script may join another project later.
     check(
       "share_links_scope_check",
       sql`CASE ${table.scopeType}
-        WHEN 'deliverable' THEN ${table.deliverableId} IS NOT NULL AND ${table.folderName} IS NULL
-        WHEN 'folder' THEN ${table.projectId} IS NOT NULL AND ${table.folderName} IS NOT NULL AND ${table.deliverableId} IS NULL
-        WHEN 'project' THEN ${table.projectId} IS NOT NULL AND ${table.folderName} IS NULL AND ${table.deliverableId} IS NULL
+        WHEN 'deliverable' THEN ${table.deliverableId} IS NOT NULL AND ${table.folderName} IS NULL AND ${table.scriptId} IS NULL
+        WHEN 'folder' THEN ${table.projectId} IS NOT NULL AND ${table.folderName} IS NOT NULL AND ${table.deliverableId} IS NULL AND ${table.scriptId} IS NULL
+        WHEN 'project' THEN ${table.projectId} IS NOT NULL AND ${table.folderName} IS NULL AND ${table.deliverableId} IS NULL AND ${table.scriptId} IS NULL
+        WHEN 'script' THEN ${table.scriptId} IS NOT NULL AND num_nonnulls(${table.deliverableId}, ${table.projectId}, ${table.folderName}) = 0
         ELSE false END`,
     ),
     index("share_links_workspace_deliverable_idx").on(table.workspaceId, table.deliverableId),
@@ -1253,6 +1314,9 @@ export const shareLinks = pgTable(
       table.workspaceId,
       table.projectId,
     ),
+    index("share_links_workspace_script_idx")
+      .on(table.workspaceId, table.scriptId)
+      .where(sql`${table.scriptId} IS NOT NULL`),
   ],
 );
 
@@ -1663,8 +1727,11 @@ export const scripts = pgTable(
       .$type<ScriptApprovalStatus>()
       .notNull()
       .default("draft"),
+    /** The document as base64 text: the old column, read only where `yjs_state_bin` is null. */
     yjsState: text("yjs_state"),
+    yjsStateBin: bytes("yjs_state_bin"),
     plainText: text("plain_text").notNull().default(""),
+    /** The old list; `script_members` replaces it. */
     allowedUserIds: jsonb("allowed_user_ids").$type<string[]>().notNull().default([]),
     convertedProjectId: text("converted_project_id").references(() => projects.id, {
       onDelete: "set null",
@@ -1672,13 +1739,32 @@ export const scripts = pgTable(
     createdByUserId: text("created_by_user_id").references(() => users.id, {
       onDelete: "set null",
     }),
+    productionStatus: text("production_status").$type<ScriptProductionStatus>().notNull().default("idea"),
+    /** Place among the ideas of its status; null until someone orders them. */
+    ideaPosition: orderKey("idea_position"),
+    targetPlatform: text("target_platform"),
+    targetDurationSeconds: integer("target_duration_seconds"),
+    hook: text("hook"),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    ...versionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index("scripts_ws_visibility_idx").on(table.workspaceId, table.visibility),
     index("scripts_ws_project_idx").on(table.workspaceId, table.projectId),
+    index("scripts_ws_updated_idx").on(table.workspaceId, table.updatedAt, table.id),
     unique("scripts_ws_id_key").on(table.workspaceId, table.id),
+    // For `rr_script_project_consistent`: a script with a review request never changes project.
+    unique("scripts_ws_project_id_key").on(table.workspaceId, table.projectId, table.id),
+    check("scripts_production_status_check", sql`${table.productionStatus} IN (${oneOf(SCRIPT_PRODUCTION_STATUSES)})`),
+    check("scripts_target_platform_check", upTo(table.targetPlatform, SCRIPT_PLATFORM_LENGTH)),
+    check("scripts_hook_check", upTo(table.hook, SCRIPT_HOOK_LENGTH)),
+    check(
+      "scripts_target_duration_check",
+      sql`${table.targetDurationSeconds} BETWEEN 1 AND ${sql.raw(String(SCRIPT_MAX_DURATION_SECONDS))}`,
+    ),
     // scripts_ws_project_fk, scripts_ws_converted_project_fk: ON DELETE SET NULL (col), raw SQL in 0008.
   ],
 );
@@ -1698,14 +1784,22 @@ export const scriptVersions = pgTable(
     reason: text("reason").$type<ScriptVersionReason>().notNull().default("manual"),
     yjsState: text("yjs_state"),
     plainText: text("plain_text").notNull().default(""),
+    /** The document as blocks, fixed when it is published. Null in versions made before 0027. */
+    content: jsonb("content").$type<unknown[]>(),
+    reviewStatus: text("review_status").$type<ReviewStatus>().notNull().default("draft"),
+    isClientVisible: boolean("is_client_visible").notNull().default(false),
+    clientDownloadEnabled: boolean("client_download_enabled").notNull().default(false),
+    ...versionColumns(),
     createdByUserId: text("created_by_user_id").references(() => users.id, {
       onDelete: "set null",
     }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    index("script_versions_script_idx").on(table.scriptId, table.versionNumber),
+    unique("script_versions_script_number_key").on(table.scriptId, table.versionNumber),
     unique("script_versions_ws_id_key").on(table.workspaceId, table.id),
+    unique("script_versions_ws_script_id_key").on(table.workspaceId, table.scriptId, table.id),
+    check("script_versions_review_status_check", sql`${table.reviewStatus} IN (${oneOf(REVIEW_STATUSES)})`),
     foreignKey({
       name: "script_versions_ws_script_fk",
       columns: [table.workspaceId, table.scriptId],
@@ -1714,6 +1808,95 @@ export const scriptVersions = pgTable(
   ],
 );
 
+/** The people a `restricted` script is shared with. Leaving the workspace takes them off. */
+export const scriptMembers = pgTable(
+  "script_members",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    scriptId: text("script_id").notNull(),
+    userId: text("user_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.scriptId, table.userId] }),
+    index("script_members_user_idx").on(table.workspaceId, table.userId),
+    foreignKey({
+      name: "script_members_ws_script_fk",
+      columns: [table.workspaceId, table.scriptId],
+      foreignColumns: [scripts.workspaceId, scripts.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "script_members_ws_user_fk",
+      columns: [table.workspaceId, table.userId],
+      foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.userId],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const scriptTemplates = pgTable(
+  "script_templates",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    /** The document as blocks, as in `script_versions.content`. */
+    content: jsonb("content").$type<unknown[]>().notNull(),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdById: text("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    ...versionColumns(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uuidCheck("script_templates_id_uuid_check", table.id),
+    uniqueIndex("script_templates_name_uidx").on(table.workspaceId, sql`lower(${table.name})`),
+    check(
+      "script_templates_name_check",
+      sql`char_length(btrim(${table.name})) BETWEEN 1 AND ${sql.raw(String(SCRIPT_TEMPLATE_NAME_LENGTH))}`,
+    ),
+    check("script_templates_description_check", upTo(table.description, SCRIPT_TEMPLATE_DESCRIPTION_LENGTH)),
+    check("script_templates_content_check", sql`jsonb_typeof(${table.content}) = 'array'`),
+  ],
+);
+
+/** A scene or shot of a script and the task made for it. */
+export const scriptBlockTasks = pgTable(
+  "script_block_tasks",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    scriptId: text("script_id").notNull(),
+    blockId: text("block_id").notNull(),
+    taskId: text("task_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.scriptId, table.blockId, table.taskId] }),
+    index("script_block_tasks_task_idx").on(table.workspaceId, table.taskId),
+    check(
+      "script_block_tasks_block_check",
+      sql`char_length(${table.blockId}) BETWEEN 1 AND ${sql.raw(String(SCRIPT_BLOCK_ID_LENGTH))}`,
+    ),
+    foreignKey({
+      name: "script_block_tasks_ws_script_fk",
+      columns: [table.workspaceId, table.scriptId],
+      foreignColumns: [scripts.workspaceId, scripts.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "script_block_tasks_ws_task_fk",
+      columns: [table.workspaceId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+/** Comments made before 0027; the worker copies them into `comments`. */
 export const scriptComments = pgTable(
   "script_comments",
   {
@@ -2048,8 +2231,12 @@ export const reviewRequests = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
     projectId: text("project_id").notNull(),
-    deliverableId: text("deliverable_id").notNull(),
-    versionId: text("version_id").notNull(),
+    subjectKind: text("subject_kind").$type<ReviewSubjectKind>().notNull().default("version"),
+    /** The subject, container first: the two columns of its kind are set and the others null (`rr_subject_check`). */
+    deliverableId: text("deliverable_id"),
+    versionId: text("version_id"),
+    scriptId: text("script_id"),
+    scriptVersionId: text("script_version_id"),
     stage: text("stage").$type<ReviewStageValue>().notNull(),
     rule: text("rule").$type<ApprovalRuleValue>().notNull().default("any"),
     isFinal: boolean("is_final").notNull().default(false),
@@ -2082,6 +2269,23 @@ export const reviewRequests = pgTable(
       columns: [table.workspaceId, table.projectId, table.deliverableId],
       foreignColumns: [deliverables.workspaceId, deliverables.projectId, deliverables.id],
     }),
+    foreignKey({
+      name: "rr_script_version_consistent",
+      columns: [table.workspaceId, table.scriptId, table.scriptVersionId],
+      foreignColumns: [scriptVersions.workspaceId, scriptVersions.scriptId, scriptVersions.id],
+    }),
+    foreignKey({
+      name: "rr_script_project_consistent",
+      columns: [table.workspaceId, table.projectId, table.scriptId],
+      foreignColumns: [scripts.workspaceId, scripts.projectId, scripts.id],
+    }),
+    check(
+      "rr_subject_check",
+      sql`CASE ${table.subjectKind}
+        WHEN 'version' THEN num_nonnulls(${table.deliverableId}, ${table.versionId}) = 2 AND num_nonnulls(${table.scriptId}, ${table.scriptVersionId}) = 0
+        WHEN 'script_version' THEN num_nonnulls(${table.scriptId}, ${table.scriptVersionId}) = 2 AND num_nonnulls(${table.deliverableId}, ${table.versionId}) = 0
+        ELSE false END`,
+    ),
     check("review_requests_stage_check", sql`${table.stage} IN (${oneOf(REVIEW_STAGES)})`),
     check("review_requests_rule_check", sql`${table.rule} IN (${oneOf(APPROVAL_RULES)})`),
     check(
@@ -2095,6 +2299,12 @@ export const reviewRequests = pgTable(
     uniqueIndex("rr_one_open_per_version")
       .on(table.versionId)
       .where(sql`${table.status} = 'open'`),
+    uniqueIndex("rr_one_open_per_script_version")
+      .on(table.scriptVersionId)
+      .where(sql`${table.status} = 'open'`),
+    index("rr_script_idx")
+      .on(table.workspaceId, table.scriptId)
+      .where(sql`${table.scriptId} IS NOT NULL`),
     index("rr_project_status").on(table.workspaceId, table.projectId, table.status),
   ],
 );

@@ -451,6 +451,14 @@ describe("chat and scripts stay inside the caller's projects", () => {
         expect(answer.statusCode, answer.body).toBeLessThan(300);
         expect(answer.body).not.toContain("yjsState");
       }
+      // The row has more columns since 0027; what the answer holds did not change.
+      const [made, copied] = answers.map((answer) => answer.json() as { script: object; version: object });
+      expect(Object.keys(made!.script).sort()).toEqual(
+        ["allowedUserIds", "approvalStatus", "convertedProjectId", "createdAt", "createdByUserId", "id", "plainText", "projectId", "title", "updatedAt", "visibility", "workspaceId"],
+      );
+      expect(Object.keys(copied!.version).sort()).toEqual(
+        ["createdAt", "createdByUserId", "id", "label", "plainText", "reason", "scriptId", "versionNumber", "workspaceId"],
+      );
       const id = (answers[1]!.json() as { version: { id: string } }).version.id;
       const [version] = await handle.db.select().from(scriptVersions).where(eq(scriptVersions.id, id));
       expect({ yjsState: version!.yjsState, plainText: version!.plainText }).toEqual(STORED);

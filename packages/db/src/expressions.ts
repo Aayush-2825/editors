@@ -19,6 +19,9 @@ import {
   projectFiles,
   projects,
   reviewRequests,
+  scriptMembers,
+  scripts,
+  scriptVersions,
   tasks,
   users,
   versions,
@@ -143,6 +146,24 @@ export function hasVersion(): SQL {
  */
 export function inLiveProject(projectId: AnyColumn): SQL {
   return sql`(select ${projects.deletedAt} from ${projects} where ${projects.id} = ${projectId}) is null`;
+}
+
+/** The outer `scripts` row is shared with this person by name; for nobody, false. */
+export function scriptSharedWith(userId: string | null): SQL<boolean> {
+  if (userId === null) return sql<boolean>`false`;
+  return sql<boolean>`exists (select 1 from ${scriptMembers} where ${scriptMembers.workspaceId} = ${scripts.workspaceId}
+    and ${scriptMembers.scriptId} = ${scripts.id} and ${scriptMembers.userId} = ${userId})`;
+}
+
+/** A review was ever asked for of a version of the outer `scripts` row. */
+export function scriptWasReviewed(): SQL<boolean> {
+  return sql<boolean>`exists (select 1 from ${reviewRequests} where ${reviewRequests.workspaceId} = ${scripts.workspaceId}
+    and ${reviewRequests.scriptId} = ${scripts.id})`;
+}
+
+/** The `script_versions` row was published: a person did it and its content is fixed. Else it is a snapshot. */
+export function publishedScriptVersion(): SQL<boolean> {
+  return sql<boolean>`(${scriptVersions.reason} = 'manual' and ${scriptVersions.content} is not null) is true`;
 }
 
 /**

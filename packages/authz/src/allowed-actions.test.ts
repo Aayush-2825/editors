@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { allowedActions, toPerm } from "./allowed-actions.js";
-import { IDS, ctxFor, editor, platformAdmin, pm, version, type World } from "./testing/fixtures.js";
+import { authorize } from "./authorize.js";
+import { IDS, WS, ctxFor, editor, platformAdmin, pm, version, type World } from "./testing/fixtures.js";
 
 /** §5.10's version: Ed (editor) uploaded it and requested review; Priya (PM) is an assigned reviewer. */
 const example = (w: World) => {
@@ -44,6 +45,16 @@ describe("allowedActions on GET /versions/{id} (§5.10, exact)", () => {
         rowVersion: 7,
       }),
     );
+  });
+});
+
+describe("a frozen `_perm` does not grow by the scripts (SCRIPTS-V2 §3)", () => {
+  it("the workspace's own actions for scripts are asked for, never listed", () => {
+    const { actions, denied } = allowedActions(ctxFor(pm()), { kind: "workspace", id: WS });
+    for (const action of ["create_script", "manage_templates"] as const) {
+      expect(authorize(ctxFor(pm()), { kind: "workspace", id: WS }, action)).toEqual({ allow: true });
+      expect([...actions, ...Object.keys(denied)]).not.toContain(action);
+    }
   });
 });
 

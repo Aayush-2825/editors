@@ -33,7 +33,7 @@
 1. Every tenant row has `workspace_id`; every query runs through the workspace-scoped repository (§5.3). Cross-workspace references are structurally impossible (composite FKs, §7). Non-tenant infrastructure tables (auth tables, `workspaces`, `processed_events`) are exempt and reachable only via `globalRepo`.
 2. A Deliverable has one immutable UUID. Every Version belongs to exactly one Deliverable and has its own immutable UUID; `version_number` is display-only.
 3. Media processing status, review status and (later) QC status are separate fields.
-4. Only Deliverable Versions can be reviewed. Project files are never reviewable.
+4. Only an immutable version can be reviewed: a deliverable version, a published script version or a published storyboard version. Project files and canvases are never reviewable. Decisions, seats and completion follow one path.
 5. A version enters review **only** through a Review Request. Upload, transcode completion, comments and annotations never start a review.
 6. Only reviewers assigned to an **open** Review Request may decide on it. The uploader of a version can never decide on it. `editor` and `scriptwriter` can never decide on any review.
 7. Historical review decisions, comments and audit records are immutable (soft-delete of comments leaves a tombstone).
@@ -67,7 +67,7 @@
 | D12 | Read-only exceptions | Allowlist in §5.7. |
 | D13 | Single-owner payout | If the requester is also the **only** owner, self-settlement is allowed, flagged `self_settled = true` and audited. If another owner exists, a different owner must settle. |
 | D14 | Existing dev data | **Wipe and re-seed** (§7.4). No merge tool in Phase 4.5. |
-| D15 | Chat & Docs in Gate 1 | **Not in Gate 1.** No auto-created conversations, no chat system posts, no task threads, no doc skeletons in templates until their phases. Inbox + activity cover Gate 1 communication. |
+| D15 | Chat & Docs in Gate 1 | **Not in Gate 1.** Scripts ship in Phase 4, chat in Phase 6, inside the project workspace. No chat post, thread or document is created automatically before its phase. |
 | D16 | Frame precision claim | "Timecode within ±1 frame on supported browsers" for 4.5. "Frame-accurate" is not claimed until the Review Pro validation suite passes (§9). |
 | D17 | Platform admin in 4.5 | Platform admins may use only `/platform/*` (workspace metadata and the manual billing console, F11). They have **no** access to tenant content routes; `@repo/authz` denies them. Platform admins may read aggregate usage numbers (for example total storage bytes per workspace), never content rows. On tenant routes the flag grants nothing: a platform admin who is also a member acts only as that member. The tenant owner keeps self-serve plan payment (`POST /api/v1/workspace/billing/invoices`, action `billing_pay`): the amount comes from the plan, the request takes an `Idempotency-Key`, and only the signed provider webhook marks it paid. The grace check is a state transition, so it is not a tenant route: it runs from `/platform/*` and hourly in the worker. Storage purchases (`POST /api/v1/workspace/billing/storage`, `billing_purchase_storage`) follow the same rules. Support grants arrive in Phase 7. |
 | D18 | Identifier type | All ids stay `text` holding UUID strings (matches existing tables and Better Auth `generateId`). New tables use `text` primary keys generated with `randomUUID()` plus `CHECK (id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')`. Wherever §7.2 shows `uuid(...)` read `text(...)`. Exceptions: `outbox_events.id` and `processed_events.event_id` are bigint. |
@@ -315,6 +315,32 @@ A project with an approved or delivered deliverable is not deleted (`409`); it i
 - Assigning gives no way into a project: the person must already see it, else `422 ASSIGNEE_NOT_IN_PROJECT`. Losing the project makes the assignment inert at once.
 - Ownership is the nearest level that has assignments; access (task-scoped staff only) is every assignment added up. Ownership gives no right to approve, delete or grant, and no payout depends on it.
 - A task-scoped person's path starts at the assigned item: nothing above or beside it is named or counted, and other owners appear only as a number. Owners are shown as name and role, never an email.
+
+**Scripts: `script`, `script_version` (P4-A).** `script` is the live document, `script_version` one version of it. Until the routes move to these kinds (P4-A W3 and W5) they ask `write_script`, `comment_script` and `approve_script`, and the paragraph on scripts above describes them.
+
+| Action on a `script` | Owner / PM | Editor | Scriptwriter | Client, guest |
+|---|---|---|---|---|
+| `view` | every script | per visibility | per visibility | **never** (404) |
+| `update`, `publish_version` | ✅ | ❌ | scripts they may view | ❌ (404) |
+| `comment_internal`, `export` | ✅ | ✅ | ✅ | ❌ (404) |
+| `convert`, `share_link_create`, `archive`, `unarchive` | ✅ | ❌ | ❌ | ❌ (404) |
+| `manage_access` | ✅ | ❌ | the creator | ❌ (404) |
+| `delete` | ✅ | ❌ | the creator | ❌ (404) |
+
+| Action on a `script_version` | Owner / PM | Editor | Scriptwriter | Client | Guest |
+|---|---|---|---|---|---|
+| `view`, `comment` | ✅ | who may view the script | who may view the script | published, client-visible, in a granted project | published, client-visible, through that script's link |
+| `request_review_internal` | ✅ | ❌ | what they published | ❌ | ❌ |
+| `request_review_client`, `set_client_visible`, `set_download_access` | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `approve`, `request_changes` | seated, not the publisher | never | never | seated, client stage | seated, verified, link `can_approve` |
+| `resolve` | ✅ | ✅ | ✅ | their own comment | ❌ |
+
+- On the workspace: `create_script` is owner, PM and scriptwriter; `manage_templates` is owner and PM. They stay out of the workspace's `_perm`.
+- `visibility` decides who on the team sees a script: `workspace` everyone; `project` people assigned to the project (a task there does not open it); `restricted` the people in `script_members`. Owners, PMs and the creator always do. Lists use `scriptViewCondition`, the same rule in SQL.
+- A hidden script, version, comment or request answers exactly as an unknown id does, reason included.
+- A script version needs no internal review before the client's (D2 is about videos). It is "ready" once it is published; one that was not (a snapshot before a restore, or older than `0027`) can only be viewed.
+- A script that was ever sent for review is not deleted, by anyone: `409 SCRIPT_HAS_REVIEW_HISTORY`. It is archived. An archived script takes no edit, version or review, and nobody outside sees it.
+- A video's link opens no script, and a script's link no video and no other script.
 
 **Scope and stage notes (A5.1):**
 - *Assigned project* means a `project_member_assignments` row for the project (any folder). Owners and PMs are workspace-wide.
@@ -936,6 +962,7 @@ Generated permission matrix (roles × actions × states) · tenant fuzz (cross-w
 ---
 
 ## Changelog
+- **P4-A, amendments A2 and A3:** Invariant 4 names the three kinds of version that can be reviewed (script and storyboard versions become reviewable in their phases); D15 names the phases of scripts and chat.
 - **P2-B, B3b:** §11.5 puts the decide controls of the version page in the action row under the player.
 - **P1-B, amendment A7:** §11.3 leaves colours, type, radii, icons and layout to DESIGN_SYSTEM; §11.5 has one scrolling side panel on the version page, the project page with `Normal` and `Canvas`, and Kanban on Tasks.
 - **B2 planning:** §9.2 gives the `currentTime` fallback rounding (`floor`); §11.5 version page tabs are Comments, Details, Versions; §12.1 step 5 is a comment without a drawing (drawing returns in Phase 5.5).

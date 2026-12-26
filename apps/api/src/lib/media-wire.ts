@@ -1,5 +1,5 @@
-import type { comments, deliverables, projects, versions } from "@repo/db";
-import { timestampMsForFrame, type ShareLinkScopeType } from "@repo/shared";
+import type { comments, deliverables, projects, StoredLinkScope, versions } from "@repo/db";
+import { timestampMsForFrame } from "@repo/shared";
 
 /**
  * JSON wire names that predate the A4.2 renames (ARCHITECTURE §7.1). Responses
@@ -127,7 +127,9 @@ export function toCommentWire(
  * The `scope` the API has always returned. A project-wide link was stored as
  * `folder` with no folder name.
  */
-export function shareScopeWire(scopeType: ShareLinkScopeType): "video" | "folder" {
+export function shareScopeWire(scopeType: StoredLinkScope): "video" | "folder" {
+  // Nothing makes a script link before W6, which gives it a name of its own here.
+  if (scopeType === "script") throw new Error("a script link has no wire scope yet");
   return scopeType === "deliverable" ? "video" : "folder";
 }
 
