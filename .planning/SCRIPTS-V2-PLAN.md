@@ -220,7 +220,7 @@ The two tables above for each role and visibility, with the pairs: publisher dec
 | `GET`, `POST`, `PATCH`, `DELETE /script-templates` | staff read; `manage_templates` | |
 | `PATCH /scripts/:id/production-status`, `POST /scripts/:id/idea-order` | `update` | `STATUS_SET_BY_REVIEW` 409 for `approved` |
 | `POST /script-references/resolve` (SV3) | `view` per id | `{ refs: { type, id }[] }`, at most 100 |
-| `POST /scripts/:id/approve` | removed in SV5 | |
+| `POST /scripts/:id/approve` | removed with its last caller | P4-A keeps it for the present web page; on a script that was ever sent for review it answers `409 STATUS_SET_BY_REVIEW`. P4-B2 brings the review panel and removes both |
 
 Restore, probed in SV1b on the real sync server with a second person in the script: writing the row, making everyone reload it, and applying the version's old state to the live document each lose the restored text; only replacing the content inside the live document as a new edit keeps it. Built in P4-A: the live server does it (`apps/realtime/src/script-sync.ts`), asked by the API over Redis. The route keeps the path the web already calls, `POST /scripts/:id/versions/:versionId/restore`; the web still has no Restore button (P4-B2).
 

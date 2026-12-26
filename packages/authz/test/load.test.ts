@@ -387,17 +387,18 @@ describe("a list of script reviews holds exactly what `view` allows (`visibleScr
   const requestIds: string[] = [];
 
   beforeAll(async () => {
-    // Granted to the client, and then: none of theirs, another client's, or deleted.
+    // Granted to the client, and then: none of theirs, another client's, or deleted. And one of theirs, not granted.
     await seed.insert(clients).values({ id: "c-other", name: "Other", contactEmail: "other@example.test" });
     await seed.insert(projects).values([
       { id: "r-none", name: "No client" },
+      { id: "r-ungranted", name: "Theirs, unseen", clientId: "c-1" },
       { id: "r-other", name: "Another client's", clientId: "c-other" },
       { id: "r-gone", name: "Gone", clientId: "c-1", deletedAt: new Date(), purgeAfter: new Date() },
     ]);
     await seed
       .insert(clientProjectAccess)
       .values(["r-none", "r-other", "r-gone"].map((projectId) => ({ id: `g-${projectId}`, clientId: "c-1", memberId: `m-${IDS.client}`, projectId })));
-    for (const projectId of ["p-1", "p-2", "r-none", "r-other", "r-gone"])
+    for (const projectId of ["p-1", "p-2", "r-none", "r-ungranted", "r-other", "r-gone"])
       for (const visibility of ["workspace", "restricted"] as const)
         for (const state of ["live", "archived", "deleted"] as const) {
           const scriptId = `q-${projectId}-${visibility}-${state}`;
@@ -441,8 +442,8 @@ describe("a list of script reviews holds exactly what `view` allows (`visibleScr
       expect(list, userId).toEqual(requestIds.filter((id) => authorize(ctx, { kind: "review_request", id }, "view").allow).sort());
       sizes[userId] = list.length;
     }
-    // Managers: four live projects × 2 × 2 × 8. The client: two open projects × both visibilities × one of the eight.
-    expect(sizes).toMatchObject({ [IDS.owner]: 128, [IDS.pm]: 128, [IDS.client]: 4 });
+    // Managers: five live projects × 2 × 2 × 8. The client: two open projects × both visibilities × one of the eight.
+    expect(sizes).toMatchObject({ [IDS.owner]: 160, [IDS.pm]: 160, [IDS.client]: 4 });
     expect(sizes[IDS.editor]).toBeGreaterThan(0);
   });
 });

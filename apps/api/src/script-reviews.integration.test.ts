@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eventRows, inboxOf, runEmail, runInbox } from "../test/consume.js";
 import { analyzeTestDatabase, handle } from "../test/fixtures.js";
 import { as, category, decide, decisionsOf, ids, json, open, requestRow, startReviewsHarness, stopHarness, versionRow, world, type Who } from "../test/reviews-harness.js";
+import { queriesOf } from "../test/queries.js";
 import { ask, openOnScript, scriptRow, scriptVersionRow, scriptWorld } from "../test/script-reviews.js";
 
 beforeAll(startReviewsHarness, 60_000);
@@ -362,6 +363,20 @@ describe("a script under review in the lists", () => {
     expect(now.items[1]).toMatchObject({
       title: "Cold open v1", linkUrl: `/scripts/${scriptId}?version=${versionId}`, project: { id: "project-a" }, _perm: { actions: expect.arrayContaining(["approve"]) },
     });
+  });
+
+  it("costs the same queries for one script as for thirty, beside a video", async () => {
+    await open(await world(), "pm", { reviewers: seat("owner2") });
+    const asked = async () => openOnScript(await scriptWorld(), "pm", { reviewers: seat("owner2") });
+    await asked();
+    await analyzeTestDatabase();
+    const list = () => as("owner2", "GET", "/inbox?tab=needs_review&limit=100");
+    const [few, before] = [json(await list()).items.length, await queriesOf(list)];
+    for (let n = 0; n < 30; n++) await asked();
+    await analyzeTestDatabase();
+    expect(json(await list()).items).toHaveLength(few + 30);
+    expect(before).toBeGreaterThan(0);
+    expect(await queriesOf(list)).toBe(before);
   });
 
   it("a client's: only what they may open", async () => {
