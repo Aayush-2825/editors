@@ -20,7 +20,11 @@ export interface SubjectChain {
 }
 
 /** The columns by which a request names its subject. */
-export type SubjectColumns = Pick<RequestRow, "projectId" | "deliverableId" | "versionId">;
+export interface SubjectColumns {
+  readonly projectId: string;
+  readonly deliverableId: string;
+  readonly versionId: string;
+}
 
 /** The ids every review event carries. */
 export interface ReviewRef extends SubjectColumns {
@@ -46,7 +50,7 @@ export interface SubjectAdapter<Chain extends SubjectChain> {
   /** Who made the version: never a reviewer of it (§5.5, separation of duties). */
   madeBy(chain: Chain): string;
   columns(chain: Chain): SubjectColumns;
-  ref(request: Pick<RequestRow, "id"> & SubjectColumns, chain: Chain): ReviewRef;
+  ref(request: Pick<RequestRow, "id">, chain: Chain): ReviewRef;
   /** The one write to the version's row; the engine has asked the machine. */
   moveVersion(
     tx: ScopedRepository,

@@ -66,7 +66,7 @@ async function sentSince(repo: ScopedRepository, deliveries: readonly ResolvedDe
     .select({ versionId: reviewRequests.versionId })
     .from(reviewRequests)
     .where(and(inArray(reviewRequests.versionId, ids), eq(reviewRequests.stage, "client"), not(eq(reviewRequests.status, "cancelled"))));
-  return new Set(sent.map((row) => row.versionId));
+  return new Set(sent.flatMap((row) => row.versionId ?? []));
 }
 
 export async function consumeInbox(deps: InboxDeps, event: ConsumerEvent): Promise<InboxResult> {

@@ -99,7 +99,9 @@ export async function loadRequestView(tx: ScopedRepository, requestId: string): 
     .innerJoin(users, eq(users.id, reviewRequests.requestedBy))
     .where(eq(reviewRequests.id, requestId))
     .limit(1);
-  if (!row) throw notFound("Review request");
+  // This view is a video's; a script's request gets its own (W5).
+  const versionId = row?.request.versionId;
+  if (!row || !versionId) throw notFound("Review request");
   const seats = await tx
     .select({
       seat: reviewRequestReviewers,
@@ -123,7 +125,7 @@ export async function loadRequestView(tx: ScopedRepository, requestId: string): 
   }));
   return {
     id: request.id,
-    versionId: request.versionId,
+    versionId,
     stage: request.stage,
     rule: request.rule,
     isFinal: request.isFinal,
@@ -494,7 +496,7 @@ export async function requestReview<Held = void, Extra extends object = object>(
         aggregate: { id: requestId, seq: 0 },
         actor: eventActorOf(input.audit),
         payload: {
-          ...subject.ref({ id: requestId, ...columns }, chain),
+          ...subject.ref({ id: requestId }, chain),
           stage: body.stage,
           rule,
           isFinal,
@@ -715,6 +717,7 @@ function domainActorOf(actor: Actor, chain: ReviewChain & { request: RequestRow 
     request: {
       id: chain.request.id,
       versionId: chain.request.versionId,
+      scriptVersionId: chain.request.scriptVersionId,
       stage: chain.request.stage,
       status: chain.request.status,
       requestedBy: chain.request.requestedBy,
@@ -916,11 +919,13 @@ export async function reconcile(
         .where(and(inArray(workspaceMembers.userId, [...input.userIds]), isNotNull(users.deletedAt)))
     ).map((row) => row.id),
   );
+  // The join keeps requests about videos only; a script's join with its own container lock (W5).
   const heldBy = () =>
     tx
-      .select({ requestId: reviewRequests.id, deliverableId: reviewRequests.deliverableId })
+      .select({ requestId: reviewRequests.id, deliverableId: deliverables.id })
       .from(reviewRequestReviewers)
       .innerJoin(reviewRequests, eq(reviewRequests.id, reviewRequestReviewers.requestId))
+      .innerJoin(deliverables, eq(deliverables.id, reviewRequests.deliverableId))
       .where(and(inArray(reviewRequestReviewers.userId, [...input.userIds]), eq(reviewRequests.status, "open")));
 
   // Every deliverable first, in ascending id order, before any request, version or

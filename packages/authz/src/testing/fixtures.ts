@@ -252,7 +252,7 @@ export function toContext(actor: PolicyContext["actor"], w: World = world()): Po
     versions: byId(w.versions),
     reviewRequests: byId(requests),
     openRequestByVersion: new Map(
-      requests.filter((r) => r.status === "open").map((r) => [r.versionId, r]),
+      requests.filter((r) => r.status === "open").map((r) => [(r.versionId ?? r.scriptVersionId)!, r]),
     ),
     comments: byId(w.comments),
     shareLinks: byId(w.shareLinks),

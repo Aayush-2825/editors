@@ -39,11 +39,12 @@ export const videoSubject: SubjectAdapter<ReviewChain> = {
     versionId: version.id,
   }),
 
-  ref: (request, { deliverable }) => ({
+  // `rr_version_consistent` and `rr_deliverable_project_consistent`: the request names these same rows.
+  ref: (request, { deliverable, version }) => ({
     requestId: request.id,
-    projectId: request.projectId,
-    deliverableId: request.deliverableId,
-    versionId: request.versionId,
+    projectId: deliverable.projectId,
+    deliverableId: deliverable.id,
+    versionId: version.id,
     taskId: deliverable.taskId,
   }),
 

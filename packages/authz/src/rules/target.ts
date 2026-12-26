@@ -59,7 +59,7 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
     }
     case "review_request": {
       const request = ctx.reviewRequests.get(ref.id);
-      const chain = request && versionChain(ctx, ref, request.versionId);
+      const chain = request && versionChain(ctx, ref, request.versionId ?? "");
       return request && chain ? { ...chain, request } : null;
     }
     case "share_link": {

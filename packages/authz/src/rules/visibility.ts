@@ -165,5 +165,7 @@ export function inLinkScope(
       return link.projectId === deliverable.projectId;
     case "folder":
       return link.projectId === deliverable.projectId && link.folderName === deliverable.folderName;
+    case "script":
+      return false;
   }
 }

@@ -394,6 +394,7 @@ export async function loadPolicyContext(
         .select({
           id: reviewRequests.id,
           versionId: reviewRequests.versionId,
+          scriptVersionId: reviewRequests.scriptVersionId,
           stage: reviewRequests.stage,
           status: reviewRequests.status,
           requestedBy: reviewRequests.requestedBy,
@@ -461,6 +462,7 @@ export async function loadPolicyContext(
       request = {
         id: row.id,
         versionId: row.versionId,
+        scriptVersionId: row.scriptVersionId,
         stage: row.stage,
         status: row.status,
         requestedBy: row.requestedBy,
@@ -562,7 +564,7 @@ export async function loadPolicyContext(
     versions: versionFacts,
     reviewRequests: reviewRequestFacts,
     openRequestByVersion: new Map(
-      [...reviewRequestFacts.values()].filter((r) => r.status === "open").map((r) => [r.versionId, r]),
+      [...reviewRequestFacts.values()].filter((r) => r.status === "open").map((r) => [(r.versionId ?? r.scriptVersionId)!, r]),
     ),
     comments: commentFacts,
     shareLinks: linkFacts,

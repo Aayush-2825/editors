@@ -57,8 +57,9 @@ export async function lockReviewChain(tx: ScopedRepository, key: ChainKey): Prom
       .from(reviewRequests)
       .where(eq(reviewRequests.id, key.requestId))
       .limit(1);
-    if (!found) throw new ReviewNotFoundError("review_request");
-    ({ versionId, deliverableId } = found);
+    // This is the video's chain: a request about a script is not found here.
+    if (!found || found.versionId === null || found.deliverableId === null) throw new ReviewNotFoundError("review_request");
+    ({ versionId, deliverableId } = found as { versionId: string; deliverableId: string });
   } else {
     const [found] = await tx
       .select({ deliverableId: versions.deliverableId })

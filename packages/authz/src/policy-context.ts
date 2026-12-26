@@ -148,7 +148,9 @@ export interface ReviewerSeat {
 
 export interface ReviewRequestFacts {
   readonly id: string;
-  readonly versionId: string;
+  /** What it is about: a video version, or else a published script version. */
+  readonly versionId: string | null;
+  readonly scriptVersionId?: string | null;
   readonly stage: ReviewStageValue;
   readonly status: ReviewRequestStatus;
   readonly requestedBy: string;
@@ -169,7 +171,7 @@ export interface CommentFacts {
 
 export interface ShareLinkFacts {
   readonly id: string;
-  readonly scopeType: ShareLinkScopeType;
+  readonly scopeType: ShareLinkScopeType | "script";
   readonly deliverableId: string | null;
   readonly projectId: string | null;
   readonly folderName: string | null;

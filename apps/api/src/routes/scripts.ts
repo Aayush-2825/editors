@@ -6,7 +6,6 @@ import {
   desc,
   eq,
   generateId,
-  getTableColumns,
   projectMemberAssignments,
   projects,
   scriptApprovals,
@@ -47,10 +46,35 @@ import {
 } from "../middleware/auth-tenant.js";
 import { requireWorkspaceAuthz } from "../middleware/authz.js";
 
-/** What a script and a version answer with: all but the document, which only the live server sends (SV1b). */
-const { yjsState: _scriptState, ...scriptColumns } = getTableColumns(scripts);
-const { yjsState: _versionState, ...scriptVersionColumns } = getTableColumns(scriptVersions);
-void [_scriptState, _versionState];
+/**
+ * What a script and a version answer with, by name: never the document, which only the live
+ * server sends (SV1b), and none of the columns of 0027 before their routes come (W3, W5).
+ */
+const scriptColumns = {
+  id: scripts.id,
+  workspaceId: scripts.workspaceId,
+  projectId: scripts.projectId,
+  title: scripts.title,
+  visibility: scripts.visibility,
+  approvalStatus: scripts.approvalStatus,
+  plainText: scripts.plainText,
+  allowedUserIds: scripts.allowedUserIds,
+  convertedProjectId: scripts.convertedProjectId,
+  createdByUserId: scripts.createdByUserId,
+  createdAt: scripts.createdAt,
+  updatedAt: scripts.updatedAt,
+};
+const scriptVersionColumns = {
+  id: scriptVersions.id,
+  workspaceId: scriptVersions.workspaceId,
+  scriptId: scriptVersions.scriptId,
+  versionNumber: scriptVersions.versionNumber,
+  label: scriptVersions.label,
+  reason: scriptVersions.reason,
+  plainText: scriptVersions.plainText,
+  createdByUserId: scriptVersions.createdByUserId,
+  createdAt: scriptVersions.createdAt,
+};
 
 export interface ScriptRoutesDeps {
   db: Database;

@@ -17,6 +17,8 @@ import {
   projectFiles,
   projects,
   rawFolders,
+  scripts,
+  scriptVersions,
   shareLinks,
   users,
   versions,
@@ -210,6 +212,24 @@ describe("the purge", () => {
     expect(await idsIn(deliverables)).toEqual(["elsewhere"]);
     expect(await idsIn(projectFiles)).toEqual([]);
     expect(left()).toEqual(objectsOf("v-kept").sort());
+  });
+
+  it("keeps a project whose script was reviewed, objects and all", async () => {
+    await handle.db.update(projects).set(expired()).where(eq(projects.id, "p"));
+    await video("d", [["v-kept", undefined]], {}, "p");
+    await handle.db.insert(scripts).values({ id: "s", workspaceId: "a", projectId: "p", title: "Reviewed" });
+    await handle.db.insert(scriptVersions).values({ id: "sv", workspaceId: "a", scriptId: "s", versionNumber: 1, label: "v1" });
+    await handle.db.insert(reviewRequests).values({
+      id: uuid(900), workspaceId: "a", projectId: "p", subjectKind: "script_version", scriptId: "s", scriptVersionId: "sv",
+      stage: "internal", status: "approved", statusBefore: "draft", requestedBy: "u",
+    });
+
+    expect(await runPurge(handle.db, storage)).toEqual({ purged: 0, failed: 1 });
+    expect(await idsIn(projects)).toEqual(["p"]);
+    expect(left()).toEqual(objectsOf("v-kept").sort());
+
+    await handle.db.delete(reviewRequests).where(eq(reviewRequests.id, uuid(900)));
+    await handle.db.delete(scripts);
   });
 
   it("removes a deleted folder with what went with it, and a single deleted file", async () => {
