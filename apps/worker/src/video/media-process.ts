@@ -9,13 +9,20 @@ export async function runMedia(
   args: readonly string[],
   options: { readonly timeout: number; readonly cwd?: string; readonly signal?: AbortSignal; readonly onStart?: (pid: number) => void },
 ): Promise<{ stdout: string }> {
-  const { onStart, ...rest } = options;
-  // Node starts the process first and looks at the signal after.
-  rest.signal?.throwIfAborted();
+  const { onStart, signal, ...rest } = options;
+  signal?.throwIfAborted();
   // SIGKILL: what it was writing is thrown away, so there is nothing to finish.
   const running = execFileAsync(command, [...args], { ...rest, killSignal: "SIGKILL", maxBuffer: 10 * 1024 * 1024 });
   if (running.child?.pid) onStart?.(running.child.pid);
-  return running;
+  // Not left to execFile's own `signal`: that sends SIGTERM whatever `killSignal` says, and rejects
+  // before the process is gone. This way the caller hears of it once nothing writes any more.
+  const kill = () => void running.child?.kill("SIGKILL");
+  signal?.addEventListener("abort", kill, { once: true });
+  try {
+    return await running;
+  } finally {
+    signal?.removeEventListener("abort", kill);
+  }
 }
 
 /** `work`, unless the worker stops first: a transfer cannot be cut short, but nobody has to wait for it. */
