@@ -26,6 +26,7 @@ import { locked, offers } from "@/lib/perm";
 import { LazyScriptEditor, LIVE_STATUS_LABEL, useAutoSnapshot } from "@/components/scripts/live-script";
 import { getRealtimeWsOrigin } from "@/lib/realtime-url";
 import { errorCopy } from "@/lib/reason-copy";
+import { useMinWidth } from "@/lib/use-min-width";
 import type { LiveStatus } from "@/components/scripts/script-blocknote-editor";
 
 type ScriptDetail = Awaited<ReturnType<typeof api.getScript>>;
@@ -180,10 +181,61 @@ export default function ScriptEditorPage() {
     }
   };
 
+  // The top bar is one line of 52px. On a phone these do not fit in it, so they head the page.
+  const hasRoomInTopBar = useMinWidth(640);
+
   const visibleComments =
     detail?.comments.filter((c) =>
       commentFilter === "block" ? c.blockId === selectedBlockId : true,
     ) ?? [];
+
+  const actions = (
+    <div className="flex flex-wrap items-center gap-2">
+      <Badge variant={yjsConnected ? "success" : "secondary"}>
+        {LIVE_STATUS_LABEL[liveStatus]}
+      </Badge>
+      {offers(perm, "write_script") ? (
+        <Button size="sm" variant="outline" onClick={handleSave} disabled={saving || !editable}>
+          <SaveIcon className="size-3.5" />
+          <span>Save</span>
+        </Button>
+      ) : null}
+      {offers(perm, "approve_script") ? (
+        <Button
+          size="sm"
+          variant="brand"
+          disabled={locked(perm, "approve_script")}
+          onClick={() => void handleApprove("approved")}
+        >
+          <CheckCircle2Icon className="size-3.5" />
+          <span>Approve</span>
+        </Button>
+      ) : null}
+      {offers(perm, "manage_projects") && !detail?.script.convertedProjectId ? (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={locked(perm, "manage_projects")}
+          onClick={() => void handleConvertToProject()}
+        >
+          <FolderPlusIcon className="size-3.5" />
+          <span>Convert to Project</span>
+        </Button>
+      ) : null}
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label="Toggle inspector"
+        onClick={() => setInspectorOpen((o) => !o)}
+      >
+        {inspectorOpen ? (
+          <PanelRightCloseIcon className="size-4" />
+        ) : (
+          <PanelRightOpenIcon className="size-4" />
+        )}
+      </Button>
+    </div>
+  );
 
   return (
     <AppStudioFrame
@@ -205,54 +257,9 @@ export default function ScriptEditorPage() {
             }
           : null
       }
-      headerActions={
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={yjsConnected ? "success" : "secondary"}>
-            {LIVE_STATUS_LABEL[liveStatus]}
-          </Badge>
-          {offers(perm, "write_script") ? (
-            <Button size="sm" variant="outline" onClick={handleSave} disabled={saving || !editable}>
-              <SaveIcon className="size-3.5" />
-              <span>Save</span>
-            </Button>
-          ) : null}
-          {offers(perm, "approve_script") ? (
-            <Button
-              size="sm"
-              variant="brand"
-              disabled={locked(perm, "approve_script")}
-              onClick={() => void handleApprove("approved")}
-            >
-              <CheckCircle2Icon className="size-3.5" />
-              <span>Approve</span>
-            </Button>
-          ) : null}
-          {offers(perm, "manage_projects") && !detail?.script.convertedProjectId ? (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={locked(perm, "manage_projects")}
-              onClick={() => void handleConvertToProject()}
-            >
-              <FolderPlusIcon className="size-3.5" />
-              <span>Convert to Project</span>
-            </Button>
-          ) : null}
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Toggle inspector"
-            onClick={() => setInspectorOpen((o) => !o)}
-          >
-            {inspectorOpen ? (
-              <PanelRightCloseIcon className="size-4" />
-            ) : (
-              <PanelRightOpenIcon className="size-4" />
-            )}
-          </Button>
-        </div>
-      }
+      headerActions={hasRoomInTopBar ? actions : undefined}
     >
+      {hasRoomInTopBar ? null : <div className="py-3">{actions}</div>}
       {loading ? (
         <div className="space-y-4">
           <Skeleton className="h-16 w-full rounded-2xl" />

@@ -298,6 +298,20 @@ describe("one person's work", () => {
     expect(table.textContent).toMatch(/\d+[mhd] ago/);
   });
 
+  it("keeps every number from 1024 to 1279px, where the panel lies over the page", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: Number(/min-width: (\d+)px/.exec(query)?.[1]) <= 1100,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    open("?tab=workload&person=priya");
+    await screen.findByRole("dialog", { name: "Priya" });
+    const heads = within(screen.getByRole("table", { name: "Workload of the team", hidden: true }))
+      .getAllByRole("columnheader", { hidden: true })
+      .map((head) => head.textContent);
+    expect(heads).toEqual(expect.arrayContaining(["Due soon", "Delivered this week"]));
+  });
+
   it("says so when the person is not there, and names nobody", async () => {
     api.getTeamPerson.mockRejectedValue(new ApiClientError(404, "NOT_FOUND", "Not found."));
     open("?tab=workload&person=gone");

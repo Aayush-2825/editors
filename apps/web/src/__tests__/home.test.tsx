@@ -313,6 +313,17 @@ describe("the widgets", () => {
       expect(["22 Dec", "24 Dec", "23 Dec"].map((name) => shade(day(busy, name)))).toEqual(["bg-viz-2", "bg-viz-3", "bg-viz-5"]);
     });
 
+    it("say the number of a day that is tapped, where a finger opens no tooltip", async () => {
+      await calendar({ "2026-12-25": 3 });
+      const tap = (date: string) => fireEvent.click(document.querySelector(`[data-day="${date}"]`)!);
+      const said = () => document.querySelector("[data-tapped-day]")?.textContent;
+      expect(said()).toBeUndefined();
+      tap("2026-12-25");
+      expect(said()).toBe("Fri 25 Dec: 3 uploads");
+      tap("2026-12-24");
+      expect(said()).toBe("Thu 24 Dec: no uploads");
+    });
+
     it("are small squares, one stop of the keyboard, whose number shows on focus", async () => {
       const table = await calendar({ "2026-12-25": 3 });
       const square = (date: string) => document.querySelector<HTMLElement>(`[data-day="${date}"]`)!;
