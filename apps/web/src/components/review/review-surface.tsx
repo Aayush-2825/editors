@@ -7,6 +7,7 @@
 import * as React from "react";
 import { PanelRightCloseIcon, PanelRightOpenIcon } from "lucide-react";
 import { formatFrameTimecode } from "@repo/shared";
+import { PLAYER_ARROWS, PLAYER_SHORTCUTS, ShortcutsButton } from "@/components/shell/shortcuts-button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Section } from "@/components/ui/section";
 import { useToast } from "@/components/ui/toast";
@@ -18,12 +19,14 @@ import {
 } from "@/components/ui/comment-composer";
 import { useCopy } from "@/lib/use-copy";
 import { keepAudienceOnlyFor, recallAudience, rememberAudience } from "@/lib/review-audience";
+import type { CaptionTrack } from "./captions";
 import { CommentsPanel, type NoteFilter } from "./comments-panel";
 import type { ReviewNote } from "./notes";
 import { ReviewPlayer } from "./review-player";
 import { Timeline } from "./timeline";
 import { TransportBar } from "./transport-bar";
 import { useFrameClock } from "./use-frame-clock";
+import { useCaptions, useFullscreen, useMuted } from "./use-player-controls";
 import { usePlayerKeys } from "./use-player-keys";
 
 export interface ReviewSection {
@@ -33,6 +36,8 @@ export interface ReviewSection {
 
 export interface ReviewSurfaceProps {
   src: string;
+  /** Caption files beside the video. The API has none yet; those of a playlist are found without it. */
+  captions?: readonly CaptionTrack[];
   version: {
     id: string;
     fpsNum: number | null;
@@ -70,6 +75,7 @@ export interface ReviewSurfaceProps {
 
 export function ReviewSurface({
   src,
+  captions: captionTracks,
   version,
   deliverableId,
   audienceScope,
@@ -100,6 +106,10 @@ export function ReviewSurface({
   );
   const ready = rate !== null && version.transcodeStatus === "ready";
   const clock = useFrameClock({ video, rate, durationFrames: version.durationFrames, sourceKey: version.id });
+  const player = React.useRef<HTMLDivElement>(null);
+  const { isMuted, toggleMuted } = useMuted(video);
+  const { captions, toggleCaptions } = useCaptions(video);
+  const { isFull, toggleFullscreen, leaveFullscreen } = useFullscreen(player, video);
   const timecode = (frame: number) => (rate ? formatFrameTimecode(frame, rate) : "--:--:--:--");
   const lastFrame = Math.max(0, (version.durationFrames ?? 1) - 1);
 
@@ -154,8 +164,9 @@ export function ReviewSurface({
     stop: clock.stop,
     compose: () => {
       setPanelOpen(true);
-      // Nothing in a closed panel can take focus until it has opened.
-      if (panelOpen) composer.current?.focus();
+      // Nothing in a closed panel can take focus until it has opened, and nothing outside the full screen.
+      if (isFull) void leaveFullscreen().then(() => composer.current?.focus());
+      else if (panelOpen) composer.current?.focus();
       else setTimeout(() => composer.current?.focus());
     },
   });
@@ -165,9 +176,9 @@ export function ReviewSurface({
     <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
       <div className="flex min-w-0 flex-1 flex-col">
         {ready ? (
-          <>
-            <ReviewPlayer src={src} onVideo={setVideo} onToggle={clock.togglePlay} />
-            <div className="flex flex-col gap-2 pt-2">
+          <div ref={player} className="review-player">
+            <ReviewPlayer src={src} captions={captionTracks} onVideo={setVideo} onToggle={clock.togglePlay} />
+            <div className="flex flex-col">
               <Timeline
                 frame={clock.frame}
                 lastFrame={lastFrame}
@@ -182,9 +193,17 @@ export function ReviewSurface({
                 duration={timecode(version.durationFrames ?? 0)}
                 onToggle={clock.togglePlay}
                 onStep={clock.step}
+                muted={isMuted}
+                onToggleMuted={toggleMuted}
+                captions={captions}
+                onToggleCaptions={toggleCaptions}
+                fullscreen={isFull}
+                onToggleFullscreen={toggleFullscreen}
+                // A dialog would open behind the full screen.
+                trailing={isFull ? null : <ShortcutsButton shortcuts={PLAYER_SHORTCUTS} always={PLAYER_ARROWS} />}
               />
             </div>
-          </>
+          </div>
         ) : (
           <div
             role="status"

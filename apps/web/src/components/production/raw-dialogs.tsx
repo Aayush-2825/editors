@@ -5,6 +5,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { AudioLinesIcon, FolderIcon } from "lucide-react";
 import { RAW_FOLDER_LIMITS } from "@repo/shared";
 import { MoveTreeDialog } from "@/components/hierarchy/move-tree-dialog";
+import { CaptionTracks, type CaptionTrack } from "@/components/review/captions";
 import { Button, Checkbox, Dialog, DialogContent, ErrorState, Field, FormDialog, Input, Skeleton, SkeletonRows, formatTimecode, type TreeNode } from "@/components/ui";
 import { api, ApiClientError, type RawFileRow, type RawFolderRow } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
@@ -181,10 +182,12 @@ export interface RawFileDialogProps {
   steps?: RawFileSteps;
   onDownload: () => void;
   onClose: () => void;
+  /** Caption files of a video. The API has none yet; the browser's player offers them when there are. */
+  captions?: readonly CaptionTrack[];
 }
 
 /** Plays or shows a file, as far as a browser can. The arrows go to the files beside it. */
-export function RawFileDialog({ projectId, file, steps, onDownload, onClose }: RawFileDialogProps) {
+export function RawFileDialog({ projectId, file, steps, onDownload, onClose, captions }: RawFileDialogProps) {
   const canDownload = offers(file._perm, "download");
   const onKeyDown = (event: React.KeyboardEvent) => {
     // A player has its own use for the arrows, and so has the browser with a modifier.
@@ -228,7 +231,7 @@ export function RawFileDialog({ projectId, file, steps, onDownload, onClose }: R
           ) : null
         }
       >
-        <RawFileView key={file.id} projectId={projectId} file={file} />
+        <RawFileView key={file.id} projectId={projectId} file={file} captions={captions} />
       </DialogContent>
     </Dialog>
   );
@@ -249,7 +252,7 @@ const AudioStrip = ({ children }: { children: React.ReactNode }) => (
 
 const STAGE = "aspect-video w-full bg-media-stage object-contain";
 
-function RawFileView({ projectId, file }: { projectId: string; file: RawFileRow }) {
+function RawFileView({ projectId, file, captions }: Pick<RawFileDialogProps, "projectId" | "file" | "captions">) {
   // The one it was opened with: the list signs a new address each time it is read.
   const [poster, setPoster] = React.useState(isPicture(file.name) ? file.media.posterUrl : null);
   const [wantsOriginal, setWantsOriginal] = React.useState(poster === null);
@@ -292,7 +295,11 @@ function RawFileView({ projectId, file }: { projectId: string; file: RawFileRow 
 
   let shown: React.ReactNode;
   if (url && player === "video") {
-    shown = <video src={url} controls aria-label={file.name} onError={onBroken} className={STAGE} />;
+    shown = (
+      <video src={url} controls aria-label={file.name} onError={onBroken} className={STAGE}>
+        <CaptionTracks tracks={captions} />
+      </video>
+    );
   } else if (url && player === "audio") {
     shown = (
       <AudioStrip>

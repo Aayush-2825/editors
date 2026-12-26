@@ -102,8 +102,8 @@
   --review-header-h: 48px;
   /* The version, its status and the decision, under the transport. */
   --review-action-h: 56px;
-  /* The transport around its row of controls: timeline and gaps. */
-  --review-transport-chrome: 46px;
+  /* The timeline above the row of controls: two 44px rows that overlap by 16px. */
+  --review-transport-chrome: 72px;
   /* The page's own padding above and below. */
   --review-gutters: 24px;
 
@@ -468,6 +468,28 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
       calc(240px + var(--review-transport-chrome) + var(--control-h-flat) + var(--review-action-h)),
       calc(100dvh - var(--topbar-h) - var(--review-header-h) - var(--review-gutters) - var(--banner-h, 0px))
     );
+  }
+}
+
+/* The stage and its controls, which fill the full screen together. */
+@utility review-player {
+  &:fullscreen {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-canvas);
+    padding-bottom: 8px;
+
+    & > [role="group"] {
+      flex: 1;
+      min-height: 0;
+    }
+
+    & .review-stage {
+      height: 100%;
+      min-height: 0;
+      max-height: none;
+      aspect-ratio: auto;
+    }
   }
 }
 

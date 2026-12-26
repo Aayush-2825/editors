@@ -3,12 +3,14 @@
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
+import { CaptionTracks, type CaptionTrack } from "./captions";
 import { usePlaybackSource } from "./use-playback-source";
 
 export interface ReviewPlayerProps {
   src: string;
   onVideo: (video: HTMLVideoElement | null) => void;
   onToggle: () => void;
+  captions?: readonly CaptionTrack[];
 }
 
 /**
@@ -16,7 +18,7 @@ export interface ReviewPlayerProps {
  * controls stay on screen (`review-stage` in theme.css). No poster: the first
  * presented frame calibrates the clock.
  */
-export function ReviewPlayer({ src, onVideo, onToggle }: ReviewPlayerProps) {
+export function ReviewPlayer({ src, onVideo, onToggle, captions }: ReviewPlayerProps) {
   const [video, setVideo] = React.useState<HTMLVideoElement | null>(null);
   const attach = React.useCallback(
     (node: HTMLVideoElement | null) => {
@@ -38,7 +40,9 @@ export function ReviewPlayer({ src, onVideo, onToggle }: ReviewPlayerProps) {
         playsInline
         onClick={onToggle}
         className={cn("review-stage object-contain", failed && "hidden")}
-      />
+      >
+        <CaptionTracks tracks={captions} />
+      </video>
       {failed ? (
         <div
           role="alert"

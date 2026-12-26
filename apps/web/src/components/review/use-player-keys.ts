@@ -1,10 +1,12 @@
 "use client";
 
 /**
- * Space, `,` `.`, the arrows, C and J K L. Nothing is taken from a text field, a
- * modified keystroke, a dialog, or a control that already used the key.
+ * Space, `,` `.`, the arrows, C and J K L. Nothing is taken from a text field, a modified
+ * keystroke, a dialog, or a control that already used the key. The single characters are not
+ * taken from any control, and can be turned off (WCAG 2.1.4); the arrows are none.
  */
 import * as React from "react";
+import { controlOf, useSingleKeys } from "@/lib/use-single-keys";
 
 export interface PlayerKeys {
   toggle: () => void;
@@ -40,27 +42,28 @@ function commandFor(key: string, keys: PlayerKeys): (() => void) | null {
   }
 }
 
-function belongsElsewhere(event: KeyboardEvent): boolean {
+function belongsElsewhere(event: KeyboardEvent, hasSingleKeys: boolean): boolean {
   if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return true;
+  if (event.key.length === 1) return !hasSingleKeys || controlOf(event.target) !== null;
   const target = event.target;
   if (!(target instanceof Element)) return false;
   // True inside any editable host, however `contenteditable` is spelled.
   if (target instanceof HTMLElement && target.isContentEditable) return true;
   if (target.closest("textarea, select, [role='dialog'], input:not([type='range'])")) return true;
-  // The scrubber moves itself with the arrows.
-  if (target.matches("input[type='range']")) return event.key.startsWith("Arrow");
-  return (event.key === " " || event.key === "Enter") && target.closest("button, a") !== null;
+  // The scrubber moves itself with them.
+  return target.matches("input[type='range']");
 }
 
 export function usePlayerKeys(keys: PlayerKeys) {
-  const latest = React.useRef(keys);
+  const [hasSingleKeys] = useSingleKeys();
+  const latest = React.useRef({ keys, hasSingleKeys });
   React.useEffect(() => {
-    latest.current = keys;
+    latest.current = { keys, hasSingleKeys };
   });
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (belongsElsewhere(event)) return;
-      const command = commandFor(event.key, latest.current);
+      if (belongsElsewhere(event, latest.current.hasSingleKeys)) return;
+      const command = commandFor(event.key, latest.current.keys);
       if (!command) return;
       event.preventDefault();
       command();
