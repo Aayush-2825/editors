@@ -230,7 +230,7 @@ function TaskLane({ lane, at, status, held, onAddInColumn, selectedTaskId, readi
           "No tasks"
         ) : null}
       </p>
-      <ul aria-label={status.label} className="divide-y divide-subtle border-y border-subtle empty:hidden">
+      <ul aria-label={status.label} className="divide-y divide-subtle border-b border-subtle empty:hidden">
         {lane.tasks.map((task) => (
           <TaskItem
             key={task.id}

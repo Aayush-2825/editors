@@ -269,7 +269,7 @@ export default function ScriptEditorPage() {
                 <Input
                   value={titleDraft}
                   onChange={(e) => setTitleDraft(e.target.value)}
-                  className="h-9 max-w-md border-transparent bg-transparent px-2 text-h1 text-foreground hover:border-border focus:border-border focus:bg-background/60"
+                  className="h-9 max-w-md border-transparent bg-transparent px-2 text-h1! text-foreground hover:border-border focus:border-border focus:bg-background/60"
                 />
               ) : (
                 <h1 className="truncate text-h1 text-foreground">

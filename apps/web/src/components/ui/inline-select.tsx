@@ -83,7 +83,7 @@ export function InlineSelect<T extends string>({
       className={cn(
         "relative inline-flex max-w-full min-w-12 items-center rounded-control border",
         field
-          ? "h-control-flat border-control bg-inset px-2 hover:border-fg-secondary pointer-coarse:min-h-11"
+          ? "h-control-flat border-control bg-inset px-2 max-sm:grow hover:border-fg-secondary pointer-coarse:min-h-11"
           : // 48px on touch, because the select inside the edge has to keep 44.
             "min-h-control-flat border-transparent px-1 hover:border-control hover:bg-raised has-focus-visible:border-control pointer-coarse:min-h-12",
         "has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-focus",

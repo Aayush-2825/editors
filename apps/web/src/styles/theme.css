@@ -504,6 +504,7 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
  * title of the page; here every heading stays below it. Unlayered, as BlockNote's own is.
  */
 .script-column .bn-editor {
+  font-family: var(--font-sans);
   font-size: 15px;
   line-height: 22px;
 }
@@ -517,7 +518,8 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
   --level: 16px;
 }
 
-.script-column [data-content-type="heading"]:not([data-level="1"], [data-level="2"]) {
+/* `data-level` is not there at all for a first-level heading. */
+.script-column [data-content-type="heading"][data-level]:not([data-level="1"], [data-level="2"]) {
   --level: 15px;
 }
 
