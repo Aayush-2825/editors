@@ -22,21 +22,25 @@ describe("@repo/storage key builders and presign TTL", () => {
     expect(isPreviewObjectKey(preview)).toBe(true);
   });
 
-  it("caps quantized presign TTL at 900s (15 min)", () => {
-    const ttl = getQuantizedPresignTtl(900, 300);
-    expect(ttl).toBeGreaterThanOrEqual(60);
-    expect(ttl).toBeLessThanOrEqual(900);
+  it("caps a quantized presign at 900s (15 min), counted from a moment that has passed", () => {
+    const { signingDate, expiresIn } = getQuantizedPresignTtl();
+    expect(expiresIn).toBe(900);
+    expect(signingDate.getTime()).toBeLessThanOrEqual(Date.now());
+    expect(signingDate.getTime() % 300_000).toBe(0);
   });
 
   it("builds the derived prefix from workspace, version and pipeline version", () => {
-    expect(buildDerivedPrefix("ws-1", "ver-1")).toBe("workspaces/ws-1/derived/ver-1/p1");
-    expect(buildDerivedPrefix("ws-1", "ver-1", "p2")).toBe("workspaces/ws-1/derived/ver-1/p2");
+    expect(buildDerivedPrefix("ws-1", "ver-1")).toBe("workspaces/ws-1/derived/ver-1/p2");
+    // What the last pipeline made stays where it is, and readable.
+    const p1 = `${buildDerivedPrefix("ws-1", "ver-1", "p1")}/master.m3u8`;
+    expect(p1).toBe("workspaces/ws-1/derived/ver-1/p1/master.m3u8");
+    expect(isWorkspaceDerivedKey(p1, "ws-1")).toBe(true);
   });
 
   it("accepts only plain derived keys of the same workspace", () => {
     const ok = `${buildDerivedPrefix("ws-1", "ver-1")}/master.m3u8`;
     expect(isWorkspaceDerivedKey(ok, "ws-1")).toBe(true);
-    expect(derivedKeyDirectory(ok)).toBe("workspaces/ws-1/derived/ver-1/p1");
+    expect(derivedKeyDirectory(ok)).toBe("workspaces/ws-1/derived/ver-1/p2");
     expect(isWorkspaceDerivedKey(ok, "ws-2")).toBe(false);
     expect(isWorkspaceDerivedKey(ok, "ws-")).toBe(false);
     expect(isWorkspaceDerivedKey("workspaces/ws-2/derived/ver-9/p1/master.m3u8", "ws-1")).toBe(false);

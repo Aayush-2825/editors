@@ -8,6 +8,7 @@ import {
   storageUsageSnapshots,
   workspaces,
   type Database,
+  type ScopedRepository,
 } from "@repo/db";
 import { listWorkspaceIds } from "@repo/db/lookups";
 import { computeStorageQuotaState, STORAGE_QUOTA_LEVELS } from "@repo/shared";
@@ -90,39 +91,52 @@ export async function snapshotAllStorage(db: Database, now = new Date()): Promis
   return stored;
 }
 
+/** Told of a workspace whose step failed; the others go on. */
+export type OnWorkspaceError = (workspaceId: string, error: unknown) => void;
+
+const alertOf =
+  (step: string): OnWorkspaceError =>
+  (workspaceId, error) =>
+    console.error(`[alert] [worker] ${step} failed for workspace ${workspaceId}: ${error instanceof Error ? error.message : String(error)}`);
+
+/** Runs `work` for every workspace, one after another; one that throws is reported and stops no other. */
+async function forEachWorkspace(db: Database, step: string, onError: OnWorkspaceError | undefined, work: (repo: ScopedRepository) => Promise<void>) {
+  const repository = createRepository(db);
+  const alert = alertOf(step);
+  for (const { workspaceId } of await listWorkspaceIds(db)) {
+    try {
+      await work(repository.systemScope(workspaceId, step));
+    } catch (error) {
+      alert(workspaceId, error);
+      onError?.(workspaceId, error);
+    }
+  }
+}
+
 /**
  * Hourly (§4.4): locks every workspace whose plan invoice is past its grace
  * period. The check itself is `runGraceCheck` in `@repo/commands`, the same
  * one the platform console runs; returns the workspaces it locked.
  */
-export async function enforceOverdueGracePeriods(db: Database): Promise<string[]> {
-  const repository = createRepository(db);
+export async function enforceOverdueGracePeriods(db: Database, onError?: OnWorkspaceError): Promise<string[]> {
   const transitioned: string[] = [];
-  for (const { workspaceId } of await listWorkspaceIds(db)) {
-    const repo = repository.systemScope(workspaceId, "overdue invoice enforcement");
+  await forEachWorkspace(db, "overdue invoice enforcement", onError, async (repo) => {
     const result = await runGraceCheck(repo, { actorUserId: null });
-    if (result.transitionedToReadOnly) transitioned.push(workspaceId);
-  }
+    if (result.transitionedToReadOnly) transitioned.push(repo.workspaceId);
+  });
   return transitioned;
 }
 
 /** Hourly: the owners are told of an overdue plan invoice that is still inside its grace. Returns what was told now. */
-export async function remindOfGracePeriods(db: Database): Promise<SentGraceReminder[]> {
-  const repository = createRepository(db);
+export async function remindOfGracePeriods(db: Database, onError?: OnWorkspaceError): Promise<SentGraceReminder[]> {
   const reminded: SentGraceReminder[] = [];
-  for (const { workspaceId } of await listWorkspaceIds(db)) {
-    reminded.push(...(await remindOfGrace(repository.systemScope(workspaceId, "remind of overdue invoices"))));
-  }
+  await forEachWorkspace(db, "remind of overdue invoices", onError, async (repo) => void reminded.push(...(await remindOfGrace(repo))));
   return reminded;
 }
 
 /** Hourly: storage purchases unpaid after 7 days become `void`. Never plan invoices. Returns the voided ids. */
-export async function voidStaleStorageInvoicesOf(db: Database): Promise<string[]> {
-  const repository = createRepository(db);
+export async function voidStaleStorageInvoicesOf(db: Database, onError?: OnWorkspaceError): Promise<string[]> {
   const voided: string[] = [];
-  for (const { workspaceId } of await listWorkspaceIds(db)) {
-    const repo = repository.systemScope(workspaceId, "void stale storage invoices");
-    voided.push(...(await voidStaleStorageInvoices(repo)));
-  }
+  await forEachWorkspace(db, "void stale storage invoices", onError, async (repo) => void voided.push(...(await voidStaleStorageInvoices(repo))));
   return voided;
 }
