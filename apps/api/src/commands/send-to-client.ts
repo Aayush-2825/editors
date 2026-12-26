@@ -84,6 +84,7 @@ export async function sendToClient(repo: ScopedRepository, input: SendToClient) 
   return requestReview(
     repo,
     {
+      kind: "version",
       versionId: input.versionId,
       body: {
         stage: "client",
@@ -99,7 +100,7 @@ export async function sendToClient(repo: ScopedRepository, input: SendToClient) 
       complete: input.complete,
     },
     {
-      before: async (tx, { deliverableId }) => (forGuests ? reusableLink(tx, deliverableId, input) : null),
+      before: async (tx, { containerId }) => (forGuests ? reusableLink(tx, containerId, input) : null),
       // Before the copy is judged: a second send is told that the first went, not that its page is old.
       check: ({ request }) => {
         if (request) throw new ApiHttpError(409, "REQUEST_ALREADY_OPEN", "This version already has an open review.");

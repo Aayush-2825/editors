@@ -71,6 +71,7 @@ const CHANGES: Record<string, readonly [string, string]> = {
   "review_request.decided": ["before", "after"],
   "review_request.superseded": ["version.from", "version.to"],
   "script.access_changed": ["before", "after"],
+  "script.client_visibility_changed": ["before", "after"],
   "script.reviewed": ["before", "after"],
   "task.moved": ["fromCategory", "toCategory"],
   "task.updated": ["fromCategory", "toCategory"],
@@ -178,11 +179,14 @@ const LOOKUPS: Record<string, (repo: ScopedRepository, ids: string[]) => Promise
     repo
       .select({
         id: reviewRequests.id,
+        name: scripts.title,
         projectId: reviewRequests.projectId,
         deliverableId: reviewRequests.deliverableId,
         versionId: reviewRequests.versionId,
       })
       .from(reviewRequests)
+      // A video's request is called by its video, below.
+      .leftJoin(scripts, eq(scripts.id, reviewRequests.scriptId))
       .where(inArray(reviewRequests.id, ids)),
   script: (repo, ids) =>
     repo.select({ id: scripts.id, name: scripts.title, projectId: scripts.projectId }).from(scripts).where(inArray(scripts.id, ids)),

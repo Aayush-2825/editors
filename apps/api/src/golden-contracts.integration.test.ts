@@ -280,6 +280,8 @@ const withoutScriptFields = (answer: string): string => {
     ...(body.script ? { script: plain(body.script, [...SCRIPT, "_perm"]) } : {}),
   })}`;
 };
+/** Last on a review request: what it is about (STORYBOARDS-PLAN §5.1); a video's says again what `versionId` says. */
+const SUBJECT = /(?<="reviewRequest":\{[^\n]*"versionId":"([^"]+)"[^\n]*"rowVersion":\d+),"subject":\{"kind":"version","id":"\1","containerId":"[^"]+","title":"Cut film \d+"\}(?=\})/;
 const withoutAdditions = (url: string, answer: string): string => {
   if (url.startsWith("/scripts") && answer.startsWith("200 ")) return withoutScriptFields(answer);
   if (AUDIT_LISTS.includes(url) && answer.startsWith("200 ")) return withoutAuditView(answer);
@@ -447,7 +449,7 @@ describe("the frozen writes", () => {
     const response = await call(who, method, url, payload);
     const answer = steady(`${response.statusCode} ${response.body}`);
     if (commit) golden.writes[name] = answer;
-    else expect(answer, name).toBe(golden.writes[name]);
+    else expect(answer.replace(SUBJECT, ""), name).toBe(golden.writes[name]);
     return response;
   }
 

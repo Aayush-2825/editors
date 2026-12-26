@@ -5,7 +5,7 @@
  * longer see it is told nothing of it.
  */
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, authorize, toPerm, type PolicyContext, type PolicyRefs, type ResourceRef, visibleRequestCondition } from "@repo/authz";
+import { actorUserId, authorize, toPerm, type PolicyContext, type PolicyRefs, type ResourceRef, visibleRequestCondition, visibleScriptRequestCondition } from "@repo/authz";
 import {
   and,
   channels,
@@ -19,9 +19,12 @@ import {
   keyset,
   not,
   notifications,
+  or,
   projects,
   reviewRequestReviewers,
   reviewRequests,
+  scripts,
+  scriptVersions,
   users,
   versions,
   workspaceMembers,
@@ -66,18 +69,39 @@ const TARGET_REFS = {
 } as const satisfies Partial<Record<Target, keyof PolicyRefs>>;
 const isPolicyTarget = (type: string | null): type is keyof typeof TARGET_REFS => type !== null && type in TARGET_REFS;
 
-/** Open requests on a live video they may see where this person's own answer is missing: the list and its count. */
+/**
+ * Open requests on a live video or script they may see where this person's own answer is
+ * missing: the list and its count. A request is about one of the two, so the query left-joins both.
+ */
 const waitingFor = (userId: string, scope: PolicyContext) =>
   and(
-    visibleRequestCondition(scope),
     eq(reviewRequestReviewers.userId, userId),
     eq(reviewRequestReviewers.state, "pending"),
     eq(reviewRequests.status, "open"),
-    isNull(versions.deletedAt),
-    isNull(deliverables.deletedAt),
-    eq(deliverables.isArchived, false),
     not(eq(projects.status, "archived")),
+    or(
+      and(visibleRequestCondition(scope), isNull(versions.deletedAt), isNull(deliverables.deletedAt), eq(deliverables.isArchived, false)),
+      and(visibleScriptRequestCondition(scope), isNull(scripts.archivedAt)),
+    ),
   );
+
+/** What the request asks about: how it is called, where it opens, and what the caller may do there. */
+function subjectOf(row: { videoId: string | null; videoName: string | null; videoNumber: number | null; scriptId: string | null; scriptVersionId: string | null; scriptTitle: string | null; scriptNumber: number | null; projectId: string }, forClient: boolean) {
+  if (row.scriptVersionId !== null) {
+    const version = encodeURIComponent(row.scriptVersionId);
+    return {
+      ref: { kind: "script_version", id: row.scriptVersionId } as const,
+      title: `${row.scriptTitle} v${row.scriptNumber}`,
+      linkUrl: forClient ? `/portal/scripts/${version}` : `/scripts/${encodeURIComponent(row.scriptId!)}?version=${version}`,
+    };
+  }
+  const version = encodeURIComponent(row.videoId!);
+  return {
+    ref: { kind: "version", id: row.videoId! } as const,
+    title: `${row.videoName} v${row.videoNumber}`,
+    linkUrl: forClient ? `/portal/videos/${version}` : `/projects/${encodeURIComponent(row.projectId)}/videos/${version}`,
+  };
+}
 
 /** A deleted project's notices are out of the list and its counts until it is restored. */
 const unarchived = (userId: string) =>
@@ -117,41 +141,51 @@ export function createInboxRoutes(deps: InboxRoutesDeps): FastifyPluginAsyncZod 
         createdAt: reviewRequests.createdAt,
         dueAt: reviewRequests.dueAt,
         requestedBy: reviewRequests.requestedBy,
-        versionId: versions.id,
-        versionNumber: versions.versionNumber,
-        name: deliverables.name,
+        videoId: versions.id,
+        videoNumber: versions.versionNumber,
+        videoName: deliverables.name,
+        scriptId: scripts.id,
+        scriptVersionId: scriptVersions.id,
+        scriptNumber: scriptVersions.versionNumber,
+        scriptTitle: scripts.title,
         projectId: projects.id,
         projectName: projects.name,
         cursorKey: keys.key,
       })
       .from(reviewRequestReviewers)
       .innerJoin(reviewRequests, eq(reviewRequests.id, reviewRequestReviewers.requestId))
-      .innerJoin(versions, eq(versions.id, reviewRequests.versionId))
-      .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
-      .innerJoin(projects, eq(projects.id, deliverables.projectId))
+      .innerJoin(projects, eq(projects.id, reviewRequests.projectId))
+      .leftJoin(versions, eq(versions.id, reviewRequests.versionId))
+      .leftJoin(deliverables, eq(deliverables.id, versions.deliverableId))
+      .leftJoin(scriptVersions, eq(scriptVersions.id, reviewRequests.scriptVersionId))
+      .leftJoin(scripts, eq(scripts.id, scriptVersions.scriptId))
       .where(and(waitingFor(userId, scope), keys.after))
       .orderBy(...keys.orderBy)
       .limit(keys.fetch);
     const { items, nextCursor } = keys.page(rows, (row) => row.id);
     const [policy, names] = await Promise.all([
-      authz.load({ requestIds: items.map((row) => row.id), versionIds: items.map((row) => row.versionId) }),
+      authz.load({
+        requestIds: items.map((row) => row.id),
+        versionIds: items.flatMap((row) => row.videoId ?? []),
+        scriptVersionIds: items.flatMap((row) => row.scriptVersionId ?? []),
+      }),
       namesOf(repo, items.map((row) => row.requestedBy)),
     ]);
     const visible = items.filter(({ id }) => authorize(policy, { kind: "review_request", id }, "view").allow);
     return {
       items: visible.map((row): InboxReviewItem => {
         const requester = names.get(row.requestedBy);
-        const video = encodeURIComponent(row.versionId);
+        const { ref, title, linkUrl } = subjectOf(row, actor.kind === "client");
         return {
           kind: "review",
           id: row.id,
-          title: `${row.name} v${row.versionNumber}`,
+          title,
           actor: requester === undefined ? null : { name: requester },
           project: { id: row.projectId, name: row.projectName },
-          linkUrl: actor.kind === "client" ? `/portal/videos/${video}` : `/projects/${encodeURIComponent(row.projectId)}/videos/${video}`,
+          linkUrl,
           dueAt: row.dueAt?.toISOString() ?? null,
           createdAt: row.createdAt.toISOString(),
-          _perm: toPerm(authz.allowedActions(policy, { kind: "version", id: row.versionId })),
+          _perm: toPerm(authz.allowedActions(policy, ref)),
         };
       }),
       nextCursor,
@@ -252,9 +286,11 @@ export function createInboxRoutes(deps: InboxRoutesDeps): FastifyPluginAsyncZod 
         .select({ requests: count() })
         .from(reviewRequestReviewers)
         .innerJoin(reviewRequests, eq(reviewRequests.id, reviewRequestReviewers.requestId))
-        .innerJoin(versions, eq(versions.id, reviewRequests.versionId))
-        .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
-        .innerJoin(projects, eq(projects.id, deliverables.projectId))
+        .innerJoin(projects, eq(projects.id, reviewRequests.projectId))
+        .leftJoin(versions, eq(versions.id, reviewRequests.versionId))
+        .leftJoin(deliverables, eq(deliverables.id, versions.deliverableId))
+        .leftJoin(scriptVersions, eq(scriptVersions.id, reviewRequests.scriptVersionId))
+        .leftJoin(scripts, eq(scripts.id, scriptVersions.scriptId))
         .where(waitingFor(userId, scope));
       return { counts: { needs_review: waiting!.requests, ...told! } };
     });

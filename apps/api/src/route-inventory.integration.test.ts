@@ -467,6 +467,15 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`GET ${WORKSPACE}/scripts/:scriptId/versions`]: { url: "/scripts/script-a/versions" },
   [`POST ${WORKSPACE}/references/resolve`]: { url: "/references/resolve", payload: { refs: [{ kind: "script", id: "script-a" }] } },
   [`GET ${WORKSPACE}/script-versions/:versionId`]: { url: "/script-versions/script-version-a" },
+  [`GET ${WORKSPACE}/script-versions/:versionId/reviewer-candidates`]: { url: "/script-versions/script-version-a/reviewer-candidates?stage=internal" },
+  [`PATCH ${WORKSPACE}/script-versions/:versionId/visibility`]: {
+    url: "/script-versions/script-version-a/visibility",
+    payload: { isClientVisible: true, expectedRowVersion: 0 },
+  },
+  [`POST ${WORKSPACE}/script-versions/:versionId/review-requests`]: {
+    url: "/script-versions/script-version-a/review-requests",
+    payload: { stage: "internal", reviewers: [{ userId: "user-a" }], expectedRowVersion: 0 },
+  },
   [`GET ${WORKSPACE}/script-versions/:versionId/diff`]: { url: "/script-versions/script-version-a/diff?against=script-version-a" },
   [`GET ${WORKSPACE}/guides`]: { url: "/guides" },
   [`POST ${WORKSPACE}/guides`]: { url: "/guides", payload: { title: "New" } },

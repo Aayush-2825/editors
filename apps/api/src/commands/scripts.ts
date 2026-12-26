@@ -3,9 +3,10 @@
  * server's (SV1b). Each locks the script's row and asks `authorize` again below the lock, with
  * what is committed by then.
  *
- * Lock order (MASTER §5): member rows → projects → scripts → script_versions.
+ * Lock order (MASTER §5): member rows → projects → scripts → review_requests → script_versions.
  */
 import { authorize, loadPolicyContext, type Actor, type PolicyContext, type ResourceAction } from "@repo/authz";
+import { appendEvent, eventActorOf, lockSubject, replaceScriptVersions, ReviewNotFoundError } from "@repo/commands";
 import {
   and,
   eq,
@@ -16,12 +17,13 @@ import {
   not,
   scriptMembers,
   scripts,
+  scriptVersions,
   scriptWasReviewed,
   workspaceMembers,
   writeAuditLog,
   type ScopedRepository,
 } from "@repo/db";
-import type { CreateScriptInput, ScriptSnapshot, ScriptVersionReason, ScriptVisibility, UpdateScriptInput } from "@repo/shared";
+import { REVIEW_OPEN_CODE, REVIEW_OPEN_REASON, type CreateScriptInput, type ScriptSnapshot, type ScriptVersionReason, type ScriptVisibility, type UpdateScriptInput } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import { assertAllowed } from "../middleware/authz.js";
 import { lockProjectsOf } from "./project-locks.js";
@@ -35,8 +37,10 @@ export interface ScriptCaller {
 }
 
 export const scriptGone = () => new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
+export const versionGone = () => new ApiHttpError(404, "VERSION_NOT_FOUND", "Version not found.");
 export const projectGone = () => new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
 const reviewed = () => new ApiHttpError(409, "SCRIPT_HAS_REVIEW_HISTORY", "This script has been reviewed, so it stays in its project.");
+const setByReview = () => new ApiHttpError(409, "STATUS_SET_BY_REVIEW", "Approved is set when a review is approved.");
 const notOnTeam = () => new ApiHttpError(422, "SCRIPT_MEMBER_INVALID", "A script is shared with people of the team only.");
 
 /** What an answer to an old copy shows of the script: no document state, and none of its text. */
@@ -137,7 +141,7 @@ export const scriptCommands = {
       const row = await lockScript(tx, caller, scriptId, "update");
       if (expectedRowVersion !== undefined) assertFresh("script", row, expectedRowVersion, toStale);
       if (productionStatus === "approved" && row.productionStatus !== "approved") {
-        throw new ApiHttpError(409, "STATUS_SET_BY_REVIEW", "Approved is set when a review is approved.");
+        throw setByReview();
       }
 
       const moves = projectId !== undefined && projectId !== row.projectId;
@@ -194,7 +198,10 @@ export const scriptCommands = {
       await update(tx, row, { deletedAt: new Date() });
     }),
 
-  /** Fixes the text, as the live server gave it, under the next number. */
+  /**
+   * Fixes the text, as the live server gave it, under the next number. Published by a person it
+   * takes the place of the older ones and closes their review; a copy (`reason`) replaces nothing.
+   */
   publish: (
     repo: ScopedRepository,
     caller: ScriptCaller,
@@ -202,12 +209,48 @@ export const scriptCommands = {
     input: ScriptSnapshot & { readonly label: string; readonly reason: ScriptVersionReason },
   ) =>
     repo.transaction(async (tx) => {
-      await lockScript(tx, caller, scriptId, "publish_version");
+      const script = await lockScript(tx, caller, scriptId, "publish_version");
       const version = await insertScriptVersion(tx, { ...input, scriptId, createdByUserId: caller.audit.actorUserId });
       if (!version) throw scriptGone();
-      await writeAudit(tx, caller, "script.version_published", scriptId, { versionId: version.id, versionNumber: version.versionNumber });
+      const { id: versionId, versionNumber } = version;
+      const published = input.reason === "manual";
+      const supersededRequestIds = published ? await replaceScriptVersions(tx, version, caller.audit) : [];
+      await writeAudit(tx, caller, "script.version_published", scriptId, { versionId, versionNumber });
+      if (published) {
+        await appendEvent(tx, {
+          type: "script.version_published",
+          aggregate: { id: versionId, seq: 0 },
+          actor: eventActorOf(caller.audit),
+          payload: { scriptId, versionId, projectId: script.projectId, versionNumber, supersededRequestIds },
+        });
+      }
       return version;
     }),
+
+  /**
+   * Shows a published version to the client, or hides it, on the copy its maker saw. Hiding is
+   * refused while the client is being asked: that request names people who could no longer open it.
+   */
+  setClientVisible: (repo: ScopedRepository, caller: ScriptCaller, versionId: string, isClientVisible: boolean, expectedRowVersion: number) =>
+    repo.transaction(async (tx) => {
+      const { script, version, request } = await lockSubject(tx, { kind: "script_version", versionId }).catch((error: unknown) => {
+        throw error instanceof ReviewNotFoundError ? versionGone() : error;
+      });
+      assertAllowed(authorize(await loadPolicyContext(tx, caller.actor, { scriptVersionIds: [versionId] }), { kind: "script_version", id: versionId }, "set_client_visible"));
+      const toWire = ({ id, isClientVisible, rowVersion }: Pick<typeof version, "id" | "isClientVisible" | "rowVersion">) => ({ id, isClientVisible, rowVersion });
+      assertFresh("script_version", version, expectedRowVersion, toWire);
+      if (!isClientVisible && request?.stage === "client") throw new ApiHttpError(409, REVIEW_OPEN_CODE, REVIEW_OPEN_REASON);
+      if (version.isClientVisible === isClientVisible) return toWire(version);
+      const updated = await tx.updateVersioned(scriptVersions, { id: versionId, expectedRowVersion, set: { isClientVisible } });
+      await writeAudit(tx, caller, "script.client_visibility_changed", script.id, { versionId, before: version.isClientVisible, after: isClientVisible });
+      return toWire(updated);
+    }),
+
+  /** The one click of before SV5, for the present web app: it does not speak over a review. */
+  assertApprovedByHand: async (tx: ScopedRepository, scriptId: string): Promise<void> => {
+    await tx.select({ id: scripts.id }).from(scripts).where(eq(scripts.id, scriptId)).for("update");
+    if (await wasReviewed(tx, scriptId)) throw setByReview();
+  },
 
   /** Under the lock of the script: a request that is being made holds its row too. */
   assertMayMove: async (tx: ScopedRepository, scriptId: string): Promise<void> => {

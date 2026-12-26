@@ -1,5 +1,9 @@
 /** The loaders against a real database: same decisions as the rule fixtures. */
+import { randomUUID } from "node:crypto";
 import {
+  and,
+  clientProjectAccess,
+  clients,
   comments,
   createRepository,
   deliverables,
@@ -21,7 +25,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RESOURCE_ACTIONS, type ResourceRef } from "../src/actions.js";
 import type { Actor } from "../src/actor.js";
 import { authorize } from "../src/authorize.js";
-import { loadActor, loadGuestActor, loadPolicyContext, scriptViewCondition, type PolicyRefs } from "../src/load/index.js";
+import { loadActor, loadGuestActor, loadPolicyContext, scriptViewCondition, visibleScriptRequestCondition, type PolicyRefs } from "../src/load/index.js";
 import { IDS, WS, ctxFor } from "../src/testing/fixtures.js";
 import { seedDatabase, seededWorld, UUID } from "./db/seed.js";
 
@@ -376,6 +380,70 @@ describe("a list of scripts holds exactly what `view` allows (`scriptViewConditi
     expect(ctx.scripts.size).toBe(0);
     const rows = await repo.select({ id: scripts.id }).from(scripts).where(scriptViewCondition(ctx));
     expect(rows.map((row) => row.id)).not.toContain("s-rival");
+  });
+});
+
+describe("a list of script reviews holds exactly what `view` allows (`visibleScriptRequestCondition`)", () => {
+  const requestIds: string[] = [];
+
+  beforeAll(async () => {
+    // Granted to the client, and then: none of theirs, another client's, or deleted.
+    await seed.insert(clients).values({ id: "c-other", name: "Other", contactEmail: "other@example.test" });
+    await seed.insert(projects).values([
+      { id: "r-none", name: "No client" },
+      { id: "r-other", name: "Another client's", clientId: "c-other" },
+      { id: "r-gone", name: "Gone", clientId: "c-1", deletedAt: new Date(), purgeAfter: new Date() },
+    ]);
+    await seed
+      .insert(clientProjectAccess)
+      .values(["r-none", "r-other", "r-gone"].map((projectId) => ({ id: `g-${projectId}`, clientId: "c-1", memberId: `m-${IDS.client}`, projectId })));
+    for (const projectId of ["p-1", "p-2", "r-none", "r-other", "r-gone"])
+      for (const visibility of ["workspace", "restricted"] as const)
+        for (const state of ["live", "archived", "deleted"] as const) {
+          const scriptId = `q-${projectId}-${visibility}-${state}`;
+          await seed.insert(scripts).values({
+            id: scriptId, title: scriptId, projectId, visibility, createdByUserId: IDS.pm,
+            archivedAt: state === "archived" ? new Date() : null,
+            deletedAt: state === "deleted" ? new Date() : null,
+          });
+          let versionNumber = 0;
+          for (const stage of ["internal", "client"] as const)
+            for (const isClientVisible of [false, true])
+              for (const reason of ["manual", "restore"] as const) {
+                const [versionId, id] = [randomUUID(), randomUUID()];
+                await seed.insert(scriptVersions).values({ id: versionId, scriptId, versionNumber: ++versionNumber, label: "Draft", content: [], reason, isClientVisible });
+                await seed.insert(reviewRequests).values({
+                  id, projectId, subjectKind: "script_version", scriptId, scriptVersionId: versionId, stage, statusBefore: "draft", requestedBy: IDS.pm,
+                });
+                requestIds.push(id);
+              }
+        }
+  }, 60_000);
+
+  /** As the Inbox asks: every request, with whatever it is about beside it. */
+  const listed = async (actor: Actor) => {
+    const rows = await repo
+      .select({ id: reviewRequests.id, videoId: reviewRequests.versionId })
+      .from(reviewRequests)
+      .leftJoin(scriptVersions, eq(scriptVersions.id, reviewRequests.scriptVersionId))
+      .leftJoin(scripts, eq(scripts.id, scriptVersions.scriptId))
+      .where(and(visibleScriptRequestCondition(await loadPolicyContext(repo, actor))));
+    expect(rows.filter((row) => row.videoId !== null)).toEqual([]);
+    return rows.map((row) => row.id).filter((id) => requestIds.includes(id)).sort();
+  };
+
+  it("for every role", async () => {
+    const sizes: Record<string, number> = {};
+    for (const userId of [IDS.owner, IDS.pm, IDS.editor, IDS.otherEditor, IDS.scriptwriter, IDS.client]) {
+      const actor = await actorOf(userId);
+      const ctx = await loadPolicyContext(repo, actor, { requestIds });
+      const list = await listed(actor);
+      expect(list, userId).toEqual(requestIds.filter((id) => authorize(ctx, { kind: "review_request", id }, "view").allow).sort());
+      sizes[userId] = list.length;
+    }
+    // Managers: four live projects × 2 × 2 × 8. The client: two open projects × both visibilities × one of the eight.
+    expect(sizes).toMatchObject({ [IDS.owner]: 128, [IDS.pm]: 128, [IDS.client]: 4 });
+    expect(sizes[IDS.editor]).toBeGreaterThan(0);
   });
 });
 

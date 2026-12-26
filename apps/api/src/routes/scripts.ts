@@ -40,14 +40,17 @@ import {
   scriptRowVersionSchema,
   scriptsQuerySchema,
   updateScriptSchema,
+  updateVideoVisibilitySchema,
   type ScriptBlock,
 } from "@repo/shared";
+import { appendEvent, eventActorOf } from "@repo/commands";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { generateNKeysBetween } from "fractional-indexing";
 import { z } from "zod";
 import { createComment, setCommentResolved } from "../commands/comments.js";
-import { assertScriptAllowed, projectGone, scriptCommands, scriptGone, type ScriptCaller } from "../commands/scripts.js";
+import { assertScriptAllowed, projectGone, scriptCommands, scriptGone, versionGone, type ScriptCaller } from "../commands/scripts.js";
+import { reviews } from "../commands/reviews.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import type { LiveScripts } from "../lib/live-scripts.js";
@@ -124,7 +127,6 @@ const versionListColumns = {
 const scriptParams = z.object({ scriptId: z.string().min(1) });
 const versionParams = z.object({ versionId: z.string().min(1) });
 const commentGone = () => new ApiHttpError(404, "COMMENT_NOT_FOUND", "Comment not found.");
-const versionGone = () => new ApiHttpError(404, "VERSION_NOT_FOUND", "Version not found.");
 
 export interface ScriptRoutesDeps {
   db: Database;
@@ -338,9 +340,32 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
     }
 
     app.get("/api/v1/workspace/script-versions/:versionId", { schema: { params: versionParams } }, async (request) => {
-      const [version] = await openVersions(request, [request.params.versionId]);
-      return { version };
+      const { versionId } = request.params;
+      const [version] = await openVersions(request, [versionId]);
+      const authz = await requireRequestAuthz(deps, request);
+      const [open, decisions] = await Promise.all([
+        reviews.loadOpenRequestView(authz.repo, versionId, "script_version"),
+        reviews.loadDecisions(authz.repo, versionId, "script_version"),
+      ]);
+      if (!open) return { version: { ...version, openRequest: null, decisions } };
+      const policy = await authz.load({ requestIds: [open.id] });
+      const _perm = toPerm(authz.allowedActions(policy, { kind: "review_request", id: open.id }), open.rowVersion);
+      return { version: { ...version, openRequest: { ...open, _perm }, decisions } };
     });
+
+    app.patch(
+      "/api/v1/workspace/script-versions/:versionId/visibility",
+      { schema: { params: versionParams, body: updateVideoVisibilitySchema } },
+      async (request) => {
+        const { versionId } = request.params;
+        const { repo, policy, caller, authz } = await forTeam(request, { scriptVersionIds: [versionId] });
+        const ref = { kind: "script_version", id: versionId } as const;
+        assertView(policy, ref, versionGone);
+        authz.assert(policy, ref, "set_client_visible");
+        const { isClientVisible, expectedRowVersion } = request.body;
+        return { version: await scriptCommands.setClientVisible(repo, caller, versionId, isClientVisible, expectedRowVersion) };
+      },
+    );
 
     app.get("/api/v1/workspace/script-versions/:versionId/diff", { schema: { params: versionParams, querystring: scriptDiffQuerySchema } }, async (request) => {
       const [after, before] = await openVersions(request, [request.params.versionId, request.query.against]);
@@ -417,6 +442,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
           request.body.decision === "approved" ? "approved" : "draft";
 
         const updated = await repo.transaction(async (tx) => {
+          await scriptCommands.assertApprovedByHand(tx, script.id);
           const [changed] = await tx
             .update(scripts)
             .set({ approvalStatus: nextStatus, updatedAt: new Date() })
@@ -563,14 +589,17 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             }
           }
 
-          await tx
-            .update(scripts)
-            .set({
-              convertedProjectId: projectId,
-              projectId,
-              updatedAt: new Date(),
-            })
-            .where(eq(scripts.id, script.id));
+          const converted = await tx.updateVersioned(scripts, {
+            id: script.id,
+            expectedRowVersion: locked.rowVersion,
+            set: { convertedProjectId: projectId, projectId, updatedAt: new Date() },
+          });
+          await appendEvent(tx, {
+            type: "script.converted",
+            aggregate: { id: script.id, seq: converted.eventSeq },
+            actor: eventActorOf(caller.audit),
+            payload: { scriptId: script.id, projectId },
+          });
 
           await writeAuditLog(tx, {
             workspaceId,
