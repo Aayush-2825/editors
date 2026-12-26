@@ -239,7 +239,7 @@ export default function GuidesPage() {
                 onChange={(e) =>
                   setCategory(e.target.value as "editing" | "compliance" | "onboarding")
                 }
-                className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground"
+                className="flex-1 rounded-lg border border-control bg-background px-3 py-2 text-xs text-foreground"
               >
                 <option value="editing">Editing</option>
                 <option value="compliance">Compliance</option>
@@ -263,7 +263,7 @@ export default function GuidesPage() {
                 value={bodyMarkdown}
                 onChange={(e) => setBodyMarkdown(e.target.value)}
                 placeholder="Write SOP steps, export settings, naming rules..."
-                className="min-h-45 w-full rounded-xl border border-border bg-background p-3 text-sm text-foreground"
+                className="min-h-45 w-full rounded-xl border border-control bg-background p-3 text-sm text-foreground"
               />
             </div>
             <div className="flex justify-end gap-2">

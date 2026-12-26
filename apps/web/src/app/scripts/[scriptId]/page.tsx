@@ -278,7 +278,7 @@ export default function ScriptEditorPage() {
                   aria-label="Script title"
                   value={titleDraft}
                   onChange={(e) => setTitleDraft(e.target.value)}
-                  className="h-9 max-w-md border-transparent bg-transparent px-2 text-h1! text-foreground hover:border-border focus:border-border focus:bg-background/60"
+                  className="h-9 max-w-md border-transparent bg-transparent px-2 text-h1! text-foreground hover:border-control focus:border-control focus:bg-background/60"
                 />
               ) : (
                 <h1 className="truncate text-h1 text-foreground">
@@ -311,7 +311,7 @@ export default function ScriptEditorPage() {
                   onChange={(e) =>
                     void handleVisibilityChange(e.target.value as ScriptVisibility)
                   }
-                  className="rounded-lg border border-border bg-background px-2.5 py-1 text-xs text-foreground"
+                  className="rounded-lg border border-control bg-background px-2.5 py-1 text-xs text-foreground"
                 >
                   <option value="workspace">Workspace</option>
                   <option value="project">Project</option>

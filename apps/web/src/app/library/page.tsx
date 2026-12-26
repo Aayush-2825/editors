@@ -304,7 +304,7 @@ export default function LibraryPage() {
                 aria-label="Collection"
                 value={newCat}
                 onChange={(e) => setNewCat(e.target.value)}
-                className="rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground"
+                className="rounded-lg border border-control bg-background px-3 py-2 text-xs text-foreground"
               >
                 {RESOURCE_CATEGORIES.map((c) => (
                   <option key={c} value={c}>
@@ -316,7 +316,7 @@ export default function LibraryPage() {
                 aria-label="Kind"
                 value={kind}
                 onChange={(e) => setKind(e.target.value)}
-                className="rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground"
+                className="rounded-lg border border-control bg-background px-3 py-2 text-xs text-foreground"
               >
                 <option value="lut">Color LUT</option>
                 <option value="caption_preset">Caption Preset</option>

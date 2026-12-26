@@ -4,7 +4,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-[13px] font-medium transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[var(--ease-studio-out)] active:translate-y-px disabled:pointer-events-none disabled:bg-[#181818] disabled:text-tertiary-foreground disabled:border-border [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background aria-invalid:border-studio-red cursor-pointer select-none",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-[13px] font-medium transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[var(--ease-studio-out)] active:translate-y-px disabled:pointer-events-none disabled:bg-[#181818] disabled:text-tertiary-foreground disabled:border-border [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11 aria-invalid:border-studio-red cursor-pointer select-none",
   {
     variants: {
       variant: {
@@ -13,11 +13,11 @@ const buttonVariants = cva(
         brand:
           "bg-accent-bg text-accent-fg hover:bg-accent-bg/90",
         destructive:
-          "border border-studio-red/40 bg-studio-red/10 text-studio-red hover:bg-studio-red/20",
+          "border border-studio-red bg-studio-red/10 text-studio-red hover:bg-studio-red/20",
         outline:
-          "border border-border bg-card text-foreground hover:bg-secondary hover:border-[#3A3A3A]",
+          "border border-input bg-card text-foreground hover:bg-secondary hover:border-muted-foreground",
         secondary:
-          "border border-border bg-secondary text-secondary-foreground hover:bg-[#202020]",
+          "border border-input bg-secondary text-secondary-foreground hover:bg-[#202020]",
         ghost:
           "text-muted-foreground hover:bg-secondary hover:text-foreground",
         link: "text-foreground underline-offset-4 hover:underline",

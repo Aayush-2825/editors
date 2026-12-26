@@ -333,7 +333,7 @@ export default function ScriptsPage() {
                 id="script-visibility"
                 value={visibility}
                 onChange={(e) => setVisibility(e.target.value as ScriptVisibility)}
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                className="w-full rounded-lg border border-control bg-background px-3 py-2 text-sm text-foreground"
               >
                 <option value="workspace">Workspace (all internal members)</option>
                 <option value="project">Project (assigned project members)</option>
@@ -349,7 +349,7 @@ export default function ScriptsPage() {
                   id="script-project"
                   value={projectId}
                   onChange={(e) => setProjectId(e.target.value)}
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                  className="w-full rounded-lg border border-control bg-background px-3 py-2 text-sm text-foreground"
                 >
                   <option value="">Select project…</option>
                   {projects.map((p) => (

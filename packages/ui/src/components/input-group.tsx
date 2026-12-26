@@ -15,11 +15,11 @@ export function InputGroup({
       data-slot="input-group"
       role="group"
       className={cn(
-        "group/input-group relative flex w-full items-center rounded-md border border-input bg-background/70 shadow-xs transition-[color,border-color,box-shadow] duration-150 outline-none",
+        "group/input-group relative flex w-full items-center rounded-md border border-input bg-background/70 shadow-xs transition-[color,border-color,box-shadow] duration-150",
         "h-9 min-w-0 has-[>textarea]:h-auto",
         "has-[>[data-align=inline-start]]:[&>input]:pl-2",
         "has-[>[data-align=inline-end]]:[&>input]:pr-2",
-        "has-[[data-slot=input-group-control]:focus-visible]:border-ring has-[[data-slot=input-group-control]:focus-visible]:ring-2 has-[[data-slot=input-group-control]:focus-visible]:ring-ring/40",
+        "has-[[data-slot=input-group-control]:focus-visible]:outline-2 has-[[data-slot=input-group-control]:focus-visible]:outline-offset-2 has-[[data-slot=input-group-control]:focus-visible]:outline-ring",
         "has-[[data-slot][aria-invalid=true]]:border-destructive has-[[data-slot][aria-invalid=true]]:ring-destructive/25",
         className,
       )}
@@ -85,7 +85,7 @@ export function InputGroupInput({
     <Input
       data-slot="input-group-control"
       className={cn(
-        "flex-1 rounded-none border-0 bg-transparent shadow-none focus-visible:ring-0",
+        "flex-1 rounded-none border-0 bg-transparent shadow-none outline-none",
         className,
       )}
       {...props}
@@ -101,7 +101,7 @@ export function InputGroupTextarea({
     <Textarea
       data-slot="input-group-control"
       className={cn(
-        "flex-1 resize-none rounded-none border-0 bg-transparent py-2.5 shadow-none focus-visible:ring-0",
+        "flex-1 resize-none rounded-none border-0 bg-transparent py-2.5 shadow-none outline-none",
         className,
       )}
       {...props}
