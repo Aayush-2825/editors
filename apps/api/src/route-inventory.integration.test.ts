@@ -465,6 +465,7 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`POST ${WORKSPACE}/scripts/:scriptId/archive`]: { url: "/scripts/script-a/archive", payload: { expectedRowVersion: 0 } },
   [`POST ${WORKSPACE}/scripts/:scriptId/unarchive`]: { url: "/scripts/script-a/unarchive", payload: { expectedRowVersion: 0 } },
   [`GET ${WORKSPACE}/scripts/:scriptId/versions`]: { url: "/scripts/script-a/versions" },
+  [`POST ${WORKSPACE}/references/resolve`]: { url: "/references/resolve", payload: { refs: [{ kind: "script", id: "script-a" }] } },
   [`GET ${WORKSPACE}/script-versions/:versionId`]: { url: "/script-versions/script-version-a" },
   [`GET ${WORKSPACE}/script-versions/:versionId/diff`]: { url: "/script-versions/script-version-a/diff?against=script-version-a" },
   [`GET ${WORKSPACE}/guides`]: { url: "/guides" },
@@ -499,6 +500,7 @@ const OPEN_WHEN_LOCKED: Record<string, string> = {
   [`POST ${WORKSPACE}/notifications/:notificationId/read`]: "the reader's own notices",
   [`POST ${WORKSPACE}/notifications/read-all`]: "the reader's own notices",
   [`PATCH ${WORKSPACE}/notification-preferences`]: "the reader's own notices",
+  [`POST ${WORKSPACE}/references/resolve`]: "only reads; a POST for the length of its list",
   [`POST ${WORKSPACE}/channels/:channelId/read`]: "the reader's own mark",
   [`POST ${WORKSPACE}/guides/:guideId/read`]: "the reader's own mark",
   // Guests.
@@ -715,6 +717,7 @@ describe("in a locked workspace", () => {
         "POST /notifications/:notificationId/read": 200,
         "POST /notifications/read-all": 200,
         "POST /projects/:projectId/raw/files/download-links": 500,
+        "POST /references/resolve": 200,
         "POST /uploads/:id/abort": 200,
         "POST /uploads/:id/complete": 503,
         "POST /uploads/:id/sign": 500,
