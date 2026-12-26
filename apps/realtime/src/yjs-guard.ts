@@ -50,6 +50,17 @@ export function routeUpgrade(url: string | undefined): UpgradeRoute {
   return "unknown";
 }
 
+/** A `Host` header that names a host, with a port or without, and nothing else. */
+export function isHost(host: string | undefined): boolean {
+  if (host === undefined) return true;
+  try {
+    const url = new URL(`http://${host}/`);
+    return url.pathname === "/" && !url.username && !url.password && !url.search && !url.hash && !host.includes("/");
+  } catch {
+    return false;
+  }
+}
+
 export interface YjsOriginConfig {
   readonly rootDomain: string;
   readonly appUrl: string;

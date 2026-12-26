@@ -6,7 +6,10 @@
  * and the close to `handleClose`. Nothing else here is optional either:
  * a foreign origin or an unknown path is refused at the upgrade, a document name
  * must be exactly `script:<uuid>`, sizes are limited, and an open connection
- * is checked again when its person's access changes.
+ * is checked again when its person's access changes, and every so often besides.
+ *
+ * Only this server opens a document, so it also answers the API: what a script says
+ * at this moment, and putting an older version in its place (SV2, `script-live.ts`).
  */
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
@@ -14,39 +17,54 @@ import type { AppAuth } from "@repo/auth";
 import {
   and,
   eq,
+  insertScriptVersion,
   isNull,
   projectMemberAssignments,
   projects,
+  scriptMembers,
   scripts,
+  scriptVersions,
   users,
   workspaceMembers,
   workspaces,
+  writeAuditLog,
   type createRepository,
   type Database,
 } from "@repo/db";
 import { findScriptWorkspace } from "@repo/db/lookups";
-import { canEditScript, canViewScriptByVisibility, isWorkspaceWritable, type AccessChangedEvent, type WorkspaceRole, type WorkspaceStatus } from "@repo/shared";
+import {
+  canEditScript,
+  canViewScriptByVisibility,
+  isWorkspaceWritable,
+  type AccessChangedEvent,
+  type LiveScriptRequest,
+  type ScriptSnapshot,
+  type WorkspaceRole,
+  type WorkspaceStatus,
+} from "@repo/shared";
 import { Hocuspocus, type Connection, type Document } from "@hocuspocus/server";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import * as Y from "yjs";
-import { fillEmptyScript, scriptPlainText } from "./script-text.js";
+import { replaceScript, scriptBlocks } from "./script-blocks.js";
+import { LiveScriptError } from "./script-live.js";
+import { fillEmptyScript, SCRIPT_FRAGMENT, scriptPlainText } from "./script-text.js";
 import {
   CLOSE_DOCUMENT_TOO_LARGE,
   CLOSE_FORBIDDEN,
   CLOSE_WORKSPACE_STATUS,
   DEFAULT_YJS_LIMITS,
-  isAllowedYjsOrigin,
+  isHost,
   parseScriptDocumentName,
   routeUpgrade,
   type YjsLimits,
-  type YjsOriginConfig,
 } from "./yjs-guard.js";
 
 export interface ScriptSyncOptions {
   readonly db: Database;
   readonly repository: ReturnType<typeof createRepository>;
   readonly auth: Pick<AppAuth, "api">;
-  readonly origins: YjsOriginConfig;
+  /** Whether a page of this origin may open a socket: the rule Socket.IO is held to as well. */
+  readonly mayConnect: (origin: string | undefined) => Promise<boolean>;
   readonly limits?: Partial<YjsLimits>;
   readonly log?: (message: string) => void;
 }
@@ -85,6 +103,16 @@ function evict(connection: Connection, code: number, reason: string) {
   connection.webSocket.close(code, reason);
 }
 
+/**
+ * Closes a connection whose person may no longer open the script, and one that may do more or
+ * less than it did: the editor connects again by itself and is told what it may do now, which
+ * it cannot be told otherwise.
+ */
+function applyAccess(connection: Connection, access: ScriptAccess) {
+  if (!access.ok) evict(connection, CLOSE_FORBIDDEN, access.reason);
+  else if (access.readOnly !== connection.readOnly) evict(connection, CLOSE_WORKSPACE_STATUS, "WORKSPACE_STATUS_CHANGED");
+}
+
 export function createScriptSync(options: ScriptSyncOptions) {
   const limits: YjsLimits = { ...DEFAULT_YJS_LIMITS, ...options.limits };
   const log = options.log ?? ((message: string) => console.error(message));
@@ -102,7 +130,7 @@ export function createScriptSync(options: ScriptSyncOptions) {
   async function authorizeScript(userId: string, scriptId: string): Promise<ScriptAccess> {
     const repo = await scriptScope(scriptId);
     const [script] = repo ? await repo.select().from(scripts).where(eq(scripts.id, scriptId)).limit(1) : [];
-    if (!repo || !script) return { ok: false, reason: "SCRIPT_NOT_FOUND" };
+    if (!repo || !script || script.deletedAt) return { ok: false, reason: "SCRIPT_NOT_FOUND" };
 
     const [workspace] = await repo
       .select({ status: workspaces.status })
@@ -121,7 +149,7 @@ export function createScriptSync(options: ScriptSyncOptions) {
     if (!member) return { ok: false, reason: "FORBIDDEN" };
 
     let isAssignedToProject = false;
-    let isArchived = false;
+    let isArchived = script.archivedAt !== null;
     if (script.projectId) {
       const [project] = await repo
         .select({ status: projects.status, deletedAt: projects.deletedAt })
@@ -129,7 +157,7 @@ export function createScriptSync(options: ScriptSyncOptions) {
         .where(eq(projects.id, script.projectId))
         .limit(1);
       if (project?.deletedAt) return { ok: false, reason: "FORBIDDEN" };
-      isArchived = project?.status === "archived";
+      isArchived ||= project?.status === "archived";
       const [assignment] = await repo
         .select({ id: projectMemberAssignments.id })
         .from(projectMemberAssignments)
@@ -138,12 +166,20 @@ export function createScriptSync(options: ScriptSyncOptions) {
       isAssignedToProject = Boolean(assignment);
     }
 
+    const named =
+      script.visibility === "restricted"
+        ? await repo
+            .select({ userId: scriptMembers.userId })
+            .from(scriptMembers)
+            .where(and(eq(scriptMembers.scriptId, scriptId), eq(scriptMembers.userId, userId)))
+        : [];
+
     const mayView = canViewScriptByVisibility({
       role: member.role,
       userId,
       visibility: script.visibility,
       createdByUserId: script.createdByUserId,
-      allowedUserIds: script.allowedUserIds ?? [],
+      allowedUserIds: named.map((row) => row.userId),
       isAssignedToProject,
     });
     if (!mayView) return { ok: false, reason: "FORBIDDEN" };
@@ -154,6 +190,107 @@ export function createScriptSync(options: ScriptSyncOptions) {
       locked: workspace.status === "read_only",
       readOnly: workspace.status === "read_only" || isArchived || !canEditScript(member.role),
     };
+  }
+
+  /** Puts what is stored of a script into an empty document. False when there is no such script. */
+  async function loadInto(document: Y.Doc, scriptId: string): Promise<boolean> {
+    const repo = await scriptScope(scriptId);
+    const [script] = repo
+      ? await repo
+          .select({ yjsState: scripts.yjsState, yjsStateBin: scripts.yjsStateBin, plainText: scripts.plainText })
+          .from(scripts)
+          .where(eq(scripts.id, scriptId))
+          .limit(1)
+      : [];
+    if (!script) return false;
+    // Both hold the same document. A server of before 0027 writes the old column alone, so
+    // after one the old column is ahead: merged, whichever is ahead wins and nothing doubles.
+    if (script.yjsStateBin) Y.applyUpdate(document, new Uint8Array(script.yjsStateBin));
+    if (script.yjsState) Y.applyUpdate(document, new Uint8Array(Buffer.from(script.yjsState, "base64")));
+    // Before anything is stored: the text may be the script's only copy, and the store writes over it.
+    fillEmptyScript(document, script.plainText);
+    return true;
+  }
+
+  const storedColumns = (document: Y.Doc, state = Y.encodeStateAsUpdate(document)) => ({
+    yjsState: Buffer.from(state).toString("base64"),
+    yjsStateBin: Buffer.from(state),
+    plainText: scriptPlainText(document),
+    updatedAt: new Date(),
+  });
+
+  /** Called at once and without waiting, so all three parts are of the same moment. */
+  const snapshotOf = (document: Y.Doc): ScriptSnapshot => ({
+    yjsState: Buffer.from(Y.encodeStateAsUpdate(document)).toString("base64"),
+    plainText: scriptPlainText(document),
+    content: scriptBlocks(document),
+  });
+
+  /** One restore at a time for each script. */
+  const restoring = new Map<string, Promise<unknown>>();
+  function inTurn<T>(scriptId: string, work: () => Promise<T>): Promise<T> {
+    const turn = (restoring.get(scriptId) ?? Promise.resolve()).then(work, work);
+    const settled = turn.catch(() => undefined).finally(() => {
+      if (restoring.get(scriptId) === settled) restoring.delete(scriptId);
+    });
+    restoring.set(scriptId, settled);
+    return turn;
+  }
+
+  async function restoreVersion(request: Extract<LiveScriptRequest, { kind: "restore" }>): Promise<void> {
+    const { scriptId, versionId, actorUserId } = request;
+    const access = await authorizeScript(actorUserId, scriptId);
+    if (!access.ok || access.readOnly) throw new LiveScriptError(!access.ok && access.reason === "SCRIPT_NOT_FOUND" ? "SCRIPT_NOT_FOUND" : "FORBIDDEN");
+    const repo = options.repository.systemScope(access.workspaceId, "script restore");
+    const [version] = await repo.select().from(scriptVersions).where(and(eq(scriptVersions.id, versionId), eq(scriptVersions.scriptId, scriptId))).limit(1);
+    if (!version) throw new LiveScriptError("VERSION_NOT_FOUND");
+    const source = new Y.Doc();
+    if (version.yjsState) Y.applyUpdate(source, new Uint8Array(Buffer.from(version.yjsState, "base64")));
+    fillEmptyScript(source, version.plainText);
+
+    const context: ConnectionContext = { userId: actorUserId, workspaceId: access.workspaceId, scriptId, locked: false };
+    const direct = await hocuspocus.openDirectConnection(`script:${scriptId}`, context);
+    try {
+      const document = direct.document!;
+      const trial = new Y.Doc();
+      Y.applyUpdate(trial, Y.encodeStateAsUpdate(document));
+      replaceScript(trial, source);
+      if (Y.encodeStateAsUpdate(trial).byteLength > limits.documentBytes) throw new LiveScriptError("DOCUMENT_TOO_LARGE");
+
+      // What was there and what takes its place, with nothing in between: an edit is in the one or on top of the other.
+      const origin = { source: "local", context } as const;
+      const undo = new Y.UndoManager(document.getXmlFragment(SCRIPT_FRAGMENT), { trackedOrigins: new Set([origin]) });
+      const before = snapshotOf(document);
+      replaceScript(document, source, origin);
+      const after = storedColumns(document);
+      try {
+        await repo.transaction(async (tx) => {
+          const kept = await insertScriptVersion(tx, {
+            ...before, scriptId, label: `Before restoring v${version.versionNumber}`, reason: "restore", createdByUserId: actorUserId,
+          });
+          if (!kept) throw new LiveScriptError("SCRIPT_NOT_FOUND");
+          await tx.update(scripts).set(after).where(eq(scripts.id, scriptId));
+          await writeAuditLog(tx, {
+            workspaceId: access.workspaceId,
+            actorUserId,
+            action: "script.restored",
+            targetType: "script",
+            targetId: scriptId,
+            ipAddress: request.ipAddress,
+            userAgent: request.userAgent,
+            metadata: { versionId, versionNumber: version.versionNumber, keptVersionId: kept.id },
+          });
+        });
+      } catch (error) {
+        // The old text was not kept, so it comes back; what others wrote meanwhile stays.
+        undo.undo();
+        throw error;
+      } finally {
+        undo.destroy();
+      }
+    } finally {
+      await direct.disconnect();
+    }
   }
 
   const hocuspocus = new Hocuspocus<ConnectionContext>({
@@ -196,8 +333,7 @@ export function createScriptSync(options: ScriptSyncOptions) {
     async connected({ connection, context }) {
       try {
         const access = await authorizeScript(context.userId, context.scriptId);
-        if (!access.ok) evict(connection, CLOSE_FORBIDDEN, access.reason);
-        else if (access.readOnly !== connection.readOnly) evict(connection, CLOSE_WORKSPACE_STATUS, "WORKSPACE_STATUS_CHANGED");
+        applyAccess(connection, access);
       } catch (error) {
         // Thrown on, it would tell the editor "refused" for good and leave the connection writing. It tries again.
         log(`[realtime] Could not check a connection again: ${error instanceof Error ? error.message : String(error)}`);
@@ -206,17 +342,7 @@ export function createScriptSync(options: ScriptSyncOptions) {
     },
     async onLoadDocument(ctx) {
       const scriptId = parseScriptDocumentName(ctx.documentName);
-      const repo = scriptId ? await scriptScope(scriptId) : null;
-      if (!scriptId || !repo) return;
-      const [script] = await repo
-        .select({ yjsState: scripts.yjsState, plainText: scripts.plainText })
-        .from(scripts)
-        .where(eq(scripts.id, scriptId))
-        .limit(1);
-      if (!script) return;
-      if (script.yjsState) Y.applyUpdate(ctx.document, new Uint8Array(Buffer.from(script.yjsState, "base64")));
-      // Before anything is stored: the text may be the script's only copy, and the store writes over it.
-      fillEmptyScript(ctx.document, script.plainText);
+      if (scriptId) await loadInto(ctx.document, scriptId);
     },
     async onChange(ctx) {
       // The real size is worth measuring only once enough has been added to matter.
@@ -244,10 +370,29 @@ export function createScriptSync(options: ScriptSyncOptions) {
       }
       await repo
         .update(scripts)
-        .set({ yjsState: Buffer.from(state).toString("base64"), plainText: scriptPlainText(ctx.document), updatedAt: new Date() })
+        .set(storedColumns(ctx.document, state))
         .where(eq(scripts.id, scriptId));
     },
   });
+
+  async function recheckWhere(concerns: (context: ConnectionContext) => boolean): Promise<void> {
+    const answers = new Map<string, Promise<ScriptAccess>>();
+    for (const document of [...hocuspocus.documents.values()]) {
+      for (const connection of document.getConnections()) {
+        const context = connection.context as Partial<ConnectionContext> | undefined;
+        if (!context?.scriptId || !context.userId || !concerns(context as ConnectionContext)) continue;
+        const { userId, scriptId } = context;
+        const key = `${userId} ${scriptId}`;
+        if (!answers.has(key)) answers.set(key, authorizeScript(userId, scriptId));
+        try {
+          applyAccess(connection, await answers.get(key)!);
+        } catch (error) {
+          // One that cannot be read keeps nobody else's from being read.
+          log(`[realtime] Could not check a connection again: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    }
+  }
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: limits.messageBytes });
   wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
@@ -256,7 +401,7 @@ export function createScriptSync(options: ScriptSyncOptions) {
       if (typeof value === "string") headers.set(name, value);
       else if (Array.isArray(value)) headers.set(name, value.join(", "));
     }
-    const request = new Request(`http://${req.headers.host ?? "localhost"}${req.url ?? "/yjs"}`, { headers });
+    const request = new Request(new URL(req.url ?? "/yjs", "http://realtime.invalid"), { headers });
     const connection = hocuspocus.handleConnection(ws as never, request);
 
     // Hocuspocus 4 serves nothing on a socket it did not create unless these are forwarded.
@@ -287,37 +432,47 @@ export function createScriptSync(options: ScriptSyncOptions) {
         refuse(socket, 400, "Bad Request");
         return true;
       }
-      const origin = req.headers.origin;
-      if (!isAllowedYjsOrigin(Array.isArray(origin) ? origin[0] : origin, options.origins)) {
-        refuse(socket, 403, "Forbidden");
+      if (!isHost(req.headers.host)) {
+        refuse(socket, 400, "Bad Request");
         return true;
       }
-      wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+      // The visitor may leave while their origin is looked up.
+      const gone = () => socket.destroy();
+      socket.on("error", gone);
+      void options.mayConnect(req.headers.origin).then((allowed) => {
+        socket.off("error", gone);
+        if (socket.destroyed) return;
+        if (allowed) wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+        else refuse(socket, 403, "Forbidden");
+      });
       return true;
     },
 
+    /** Whether the script is one of this server's database: another's answers for its own. */
+    async knows(scriptId: string): Promise<boolean> {
+      return (await findScriptWorkspace(options.db, scriptId)) !== null;
+    },
+    isOpen: (scriptId: string) => hocuspocus.documents.has(`script:${scriptId}`),
+
+    /** The script as everyone who has it open sees it now; as stored when nobody has. */
+    async read(scriptId: string): Promise<ScriptSnapshot> {
+      const live = hocuspocus.documents.get(`script:${scriptId}`);
+      if (live) return snapshotOf(live);
+      const document = new Y.Doc();
+      if (!(await loadInto(document, scriptId))) throw new LiveScriptError("SCRIPT_NOT_FOUND");
+      return snapshotOf(hocuspocus.documents.get(`script:${scriptId}`) ?? document);
+    },
+    restore: (request: Extract<LiveScriptRequest, { kind: "restore" }>) => inTurn(request.scriptId, () => restoreVersion(request)),
+
     /**
      * Someone's access changed (§5.8): ask the same question as when they
-     * connected, again, for each document they have open here. Closed when they
-     * may no longer open it, read-only when they may no longer edit it.
+     * connected, again, for each document they have open here.
      */
-    async recheck(event: AccessChangedEvent): Promise<void> {
-      const answers = new Map<string, Promise<ScriptAccess>>();
-      for (const document of hocuspocus.documents.values()) {
-        for (const connection of document.getConnections()) {
-          const context = connection.context as Partial<ConnectionContext> | undefined;
-          if (!context?.scriptId || context.userId !== event.userId || context.workspaceId !== event.workspaceId) continue;
-          const key = context.scriptId;
-          if (!answers.has(key)) answers.set(key, authorizeScript(event.userId, key));
-          const access = await answers.get(key)!;
-          if (!access.ok) evict(connection, CLOSE_FORBIDDEN, access.reason);
-          else if (access.readOnly) {
-            connection.readOnly = true;
-            context.locked = access.locked;
-          }
-        }
-      }
-    },
+    recheck: (event: AccessChangedEvent) => recheckWhere((context) => context.userId === event.userId && context.workspaceId === event.workspaceId),
+    /** Who may open or edit this one script changed. */
+    recheckScript: (workspaceId: string, scriptId: string) => recheckWhere((context) => context.scriptId === scriptId && context.workspaceId === workspaceId),
+    /** Everyone: for what nobody sends a message about, such as an archived project, and for a message that was lost. */
+    recheckAll: () => recheckWhere(() => true),
 
     /**
      * The workspace's status changed: whoever can still write in a locked workspace,

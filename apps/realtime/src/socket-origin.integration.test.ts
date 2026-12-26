@@ -1,7 +1,7 @@
 /** Which pages may open a chat connection with somebody's cookies, and which may read an answer. */
 import { randomUUID } from "node:crypto";
 import { request } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect as connectTcp, type AddressInfo } from "node:net";
 import { createAuth } from "@repo/auth";
 import { createTestDatabase, workspaces, type TestDatabase } from "@repo/db/testing";
 import type { AuthEmailPayload } from "@repo/shared";
@@ -108,6 +108,39 @@ describe("a page that is not ours", () => {
     expect((await handshake(origin, "OPTIONS")).allowOrigin).toBeUndefined();
     expect(await connect(origin, "websocket")).toBe("refused");
     expect(await connect(origin, "polling")).toBe("refused");
+  });
+});
+
+/** A WebSocket upgrade as bytes, so that any header can be sent. The first line of the answer. */
+const upgrade = (headers: Record<string, string>, path = "/yjs") =>
+  new Promise<string>((resolve, reject) => {
+    const socket = connectTcp(port, "127.0.0.1", () => {
+      const lines = { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", Host: `127.0.0.1:${port}`, ...headers };
+      socket.write(`GET ${path} HTTP/1.1\r\n${Object.entries(lines).map(([name, value]) => `${name}: ${value}\r\n`).join("")}\r\n`);
+    });
+    let answer = "";
+    socket.on("data", (chunk) => {
+      answer += chunk.toString("latin1");
+      if (answer.includes("\r\n\r\n")) socket.destroy();
+    });
+    socket.on("close", () => resolve(answer.split("\r\n")[0]!));
+    socket.on("error", reject);
+  });
+
+describe("the scripts' socket", () => {
+  it.each(FOREIGN)("%s: is refused", async (_label, origin) => {
+    expect(await upgrade({ Origin: origin })).toBe("HTTP/1.1 403 Forbidden");
+  });
+
+  it("opens for a workspace, for the app and with no Origin", async () => {
+    for (const headers of [{ Origin: "http://origin-a.localhost:3000" }, { Origin: "http://localhost:3000" }, {}] as Record<string, string>[]) {
+      expect(await upgrade(headers)).toBe("HTTP/1.1 101 Switching Protocols");
+    }
+  });
+
+  it.each(["a b", "[::1", "x:99999", "a/b", "a@b", "%"])("a Host that is none (%s) is refused with 400, and the server goes on", async (host) => {
+    expect(await upgrade({ Host: host })).toBe("HTTP/1.1 400 Bad Request");
+    expect(await upgrade({})).toBe("HTTP/1.1 101 Switching Protocols");
   });
 });
 

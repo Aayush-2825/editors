@@ -32,6 +32,7 @@ import { Server, type Socket } from "socket.io";
 import { startAccessEviction } from "./access-eviction.js";
 import { canWriteWorkspaceRealtime } from "./realtime-policy.js";
 import { validateRealtimeEnv } from "./env.js";
+import { startScriptLive } from "./script-live.js";
 import { createScriptSync } from "./script-sync.js";
 import { sweepWorkspaces } from "./status-sweep.js";
 import { isAllowedSocketOrigin } from "./socket-origin.js";
@@ -66,7 +67,7 @@ export function createRealtimeServer(options?: {
   rootDomain?: string;
   /** Overrides the `/yjs` size and connection limits (tests use small ones). */
   yjsLimits?: Partial<YjsLimits>;
-  /** How often the status of the workspaces open here is read again (tests use a short one). */
+  /** How often the workspaces and scripts open here are checked again (tests use a short one). */
   statusSweepMs?: number;
 }) {
   const effectiveEnv = {
@@ -90,6 +91,18 @@ export function createRealtimeServer(options?: {
   const chatEventsClient = pubClient.duplicate();
   const notificationEventsClient = pubClient.duplicate();
   const accessEventsClient = pubClient.duplicate();
+  const scriptEventsClient = pubClient.duplicate();
+  // Without a listener an error event is thrown at whoever comes next. Each says so once for each outage.
+  for (const [name, client] of Object.entries({ publish: pubClient, subscribe: subClient, chat: chatEventsClient, notifications: notificationEventsClient, access: accessEventsClient, scripts: scriptEventsClient })) {
+    let away = false;
+    client.on("ready", () => (away = false));
+    client.on("error", (error: Error) => {
+      if (!away) console.error(`[realtime] Redis (${name}) cannot be reached: ${error.message}`);
+      away = true;
+    });
+  }
+  const subscribed = (what: string, subscription: Promise<unknown>) =>
+    void subscription.catch((error: unknown) => console.error(`[realtime] Could not subscribe to ${what}:`, error instanceof Error ? error.message : String(error)));
 
   const auth = createAuth({
     db: dbHandle.db,
@@ -116,7 +129,7 @@ export function createRealtimeServer(options?: {
     db: dbHandle.db,
     repository,
     auth,
-    origins,
+    mayConnect,
     ...(options?.yjsLimits ? { limits: options.yjsLimits } : {}),
   });
 
@@ -144,7 +157,7 @@ export function createRealtimeServer(options?: {
   io.adapter(createAdapter(pubClient, subClient));
 
   // Server-authoritative notification events published by the API.
-  void notificationEventsClient.subscribe(NOTIFICATIONS_CHANNEL);
+  subscribed("notifications", notificationEventsClient.subscribe(NOTIFICATIONS_CHANNEL));
   notificationEventsClient.on("message", (channel, raw) => {
     if (channel !== NOTIFICATIONS_CHANNEL) return;
     let parsedJson: unknown;
@@ -189,6 +202,7 @@ export function createRealtimeServer(options?: {
     if (sweeping) return;
     sweeping = true;
     sweepStatuses()
+      .then(() => scriptSync.recheckAll())
       .catch((error: unknown) => console.error("[realtime] Could not read the workspaces' statuses:", error instanceof Error ? error.message : String(error)))
       .finally(() => (sweeping = false));
   }, options?.statusSweepMs ?? 60_000);
@@ -201,6 +215,7 @@ export function createRealtimeServer(options?: {
     // Open script documents are not Socket.IO sockets: ask them again too.
     afterChange: (event) => scriptSync.recheck(event),
     onWorkspaceStatus: async (workspaceId) => applyStatus(workspaceId, await statusOf(workspaceId)),
+    onScriptAccess: (workspaceId, scriptId) => scriptSync.recheckScript(workspaceId, scriptId),
     channelIdsForProjects: async (workspaceId, projectIds) => {
       if (projectIds.length === 0) return [];
       const rows = await repository
@@ -214,8 +229,10 @@ export function createRealtimeServer(options?: {
     console.error("[realtime] Could not subscribe to access changes:", error instanceof Error ? error.message : String(error));
   });
 
+  subscribed("requests about scripts", startScriptLive({ subscriber: scriptEventsClient, redis: pubClient, scripts: scriptSync }));
+
   // Server-authoritative chat events published by the API.
-  void chatEventsClient.subscribe(CHAT_EVENTS_CHANNEL);
+  subscribed("chat events", chatEventsClient.subscribe(CHAT_EVENTS_CHANNEL));
   chatEventsClient.on("message", (channel, raw) => {
     if (channel !== CHAT_EVENTS_CHANNEL) return;
     let parsedJson: unknown;
@@ -470,6 +487,7 @@ export function createRealtimeServer(options?: {
     await chatEventsClient.quit().catch(() => undefined);
     await notificationEventsClient.quit().catch(() => undefined);
     await accessEventsClient.quit().catch(() => undefined);
+    await scriptEventsClient.quit().catch(() => undefined);
     await dbHandle.close().catch(() => undefined);
   }
 
