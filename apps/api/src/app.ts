@@ -63,6 +63,7 @@ import { createEditedRoutes } from "./routes/edited.js";
 import { createRawRoutes } from "./routes/raw.js";
 import { createReviewQueueRoutes } from "./routes/review-queue.js";
 import { createReviewRoutes } from "./routes/reviews.js";
+import { createLiveScripts, type LiveScripts } from "./lib/live-scripts.js";
 import { createScriptRoutes } from "./routes/scripts.js";
 import { createSearchRoutes } from "./routes/search.js";
 import { createShareLinkRoutes } from "./routes/share-links.js";
@@ -112,6 +113,8 @@ export interface BuildApiServerDeps {
   /** On in every environment but test. A stream takes the lines instead of stdout. */
   logger?: Parameters<typeof loggerOptions>[0];
   storage?: StorageClient;
+  /** The server that holds the open scripts; by default asked over `redis`. */
+  liveScripts?: LiveScripts;
   videoQueue?: VideoQueueHandle;
   publishChatEvent?: (event: import("@repo/shared").ChatServerEvent) => void | Promise<void>;
   /** Sees every route as it is registered; the tenant fuzz suite collects them. */
@@ -552,6 +555,7 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
+      live: deps.liveScripts ?? createLiveScripts(deps.redis),
     }),
   );
 

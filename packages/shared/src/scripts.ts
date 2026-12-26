@@ -4,18 +4,9 @@ import { id, text } from "./input.js";
 import { pageQuerySchema } from "./pagination.js";
 import { SCRIPT_VISIBILITIES } from "./phase6.js";
 import { SHARE_LINK_SCOPE_TYPES, type ShareLinkScopeType } from "./review.js";
+import { SCRIPT_PRODUCTION_STATUSES } from "./script-limits.js";
 import { expectedRowVersionSchema } from "./statuses.js";
 
-/** Where the work on a script stands. `approved` is written by a review's outcome only (SCRIPTS-V2-PLAN §5.4). */
-export const SCRIPT_PRODUCTION_STATUSES = ["idea", "drafted", "approved", "shot", "edited"] as const;
-export type ScriptProductionStatus = (typeof SCRIPT_PRODUCTION_STATUSES)[number];
-export const SCRIPT_HOOK_LENGTH = 300;
-export const SCRIPT_PLATFORM_LENGTH = 60;
-export const SCRIPT_MAX_DURATION_SECONDS = 36_000;
-export const SCRIPT_TEMPLATE_NAME_LENGTH = 120;
-export const SCRIPT_TEMPLATE_DESCRIPTION_LENGTH = 500;
-/** Characters of a block's id in a script's document. */
-export const SCRIPT_BLOCK_ID_LENGTH = 120;
 /** People a restricted script is shared with by name. */
 export const SCRIPT_MEMBERS_LIMIT = 50;
 

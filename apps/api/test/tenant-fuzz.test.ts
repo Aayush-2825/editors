@@ -67,6 +67,8 @@ const ROUTE_IDS: Record<string, Record<string, { a: string; b: string }>> = {
   [`${WORKSPACE}/scripts/:scriptId/versions/:versionId/restore`]: {
     versionId: { a: "script-version-a", b: "script-version-b" },
   },
+  [`${WORKSPACE}/script-versions/:versionId`]: { versionId: { a: "script-version-a", b: "script-version-b" } },
+  [`${WORKSPACE}/script-versions/:versionId/diff`]: { versionId: { a: "script-version-a", b: "script-version-b" } },
   // Filled in with user ids once the workspaces are seeded.
   [`${WORKSPACE}/payouts/profiles/:userId`]: { userId: { a: "", b: "" } },
 };
@@ -149,6 +151,13 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`POST ${WORKSPACE}/projects/:projectId/claim`]: undefined,
   [`GET ${WORKSPACE}/scripts/:scriptId`]: undefined,
   [`PATCH ${WORKSPACE}/scripts/:scriptId`]: { title: "Taken" },
+  [`DELETE ${WORKSPACE}/scripts/:scriptId`]: undefined,
+  [`PUT ${WORKSPACE}/scripts/:scriptId/access`]: { visibility: "workspace", userIds: [], expectedRowVersion: 0 },
+  [`POST ${WORKSPACE}/scripts/:scriptId/archive`]: { expectedRowVersion: 0 },
+  [`POST ${WORKSPACE}/scripts/:scriptId/unarchive`]: { expectedRowVersion: 0 },
+  [`GET ${WORKSPACE}/scripts/:scriptId/versions`]: undefined,
+  [`GET ${WORKSPACE}/script-versions/:versionId`]: undefined,
+  [`GET ${WORKSPACE}/script-versions/:versionId/diff`]: undefined,
   [`POST ${WORKSPACE}/scripts/:scriptId/versions`]: { label: "Taken" },
   [`POST ${WORKSPACE}/scripts/:scriptId/versions/:versionId/restore`]: undefined,
   [`POST ${WORKSPACE}/scripts/:scriptId/comments`]: { blockId: "intro", body: "Taken" },
@@ -227,6 +236,8 @@ const QUERIES: Record<string, string> = {
   [`DELETE ${WORKSPACE}/hierarchy/containers/:containerId`]: "?expectedRowVersion=0",
   [`DELETE ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: "?expectedRowVersion=0",
   [`DELETE ${WORKSPACE}/projects/:projectId/raw/files/:fileId`]: "?expectedRowVersion=0",
+  [`DELETE ${WORKSPACE}/scripts/:scriptId`]: "?expectedRowVersion=0",
+  [`GET ${WORKSPACE}/script-versions/:versionId/diff`]: "?against=script-version-a",
   [`GET ${WORKSPACE}/videos/versions/:versionId/reviewer-candidates`]: "?stage=internal",
 };
 

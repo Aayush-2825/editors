@@ -197,7 +197,14 @@ export async function insertScriptVersion(
     .limit(1);
   const [created] = await tx
     .insert(scriptVersions)
-    .values({ ...input, id: generateId(), workspaceId: tx.workspaceId, versionNumber: (last?.versionNumber ?? 0) + 1 })
+    .values({
+      ...input,
+      id: generateId(),
+      workspaceId: tx.workspaceId,
+      versionNumber: (last?.versionNumber ?? 0) + 1,
+      // Under the lock, so that the order in time is the order of the numbers; `now()` is when the transaction began.
+      createdAt: new Date(),
+    })
     .returning();
   return created!;
 }

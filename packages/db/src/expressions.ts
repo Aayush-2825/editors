@@ -155,7 +155,11 @@ export function scriptSharedWith(userId: string | null): SQL<boolean> {
     and ${scriptMembers.scriptId} = ${scripts.id} and ${scriptMembers.userId} = ${userId})`;
 }
 
-/** A review was ever asked for of a version of the outer `scripts` row. */
+/**
+ * A review was ever asked for of a version of the outer `scripts` row. In a `where`, or in a query
+ * that joins: a column list of one table alone is written without the table's name, and `id` would
+ * be the inner row's.
+ */
 export function scriptWasReviewed(): SQL<boolean> {
   return sql<boolean>`exists (select 1 from ${reviewRequests} where ${reviewRequests.workspaceId} = ${scripts.workspaceId}
     and ${reviewRequests.scriptId} = ${scripts.id})`;

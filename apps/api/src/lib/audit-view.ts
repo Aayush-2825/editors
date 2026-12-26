@@ -70,6 +70,7 @@ const CHANGES: Record<string, readonly [string, string]> = {
   "review_request.created": ["version.from", "version.to"],
   "review_request.decided": ["before", "after"],
   "review_request.superseded": ["version.from", "version.to"],
+  "script.access_changed": ["before", "after"],
   "script.reviewed": ["before", "after"],
   "task.moved": ["fromCategory", "toCategory"],
   "task.updated": ["fromCategory", "toCategory"],

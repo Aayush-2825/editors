@@ -266,7 +266,22 @@ const withoutAuditView = (answer: string): string => {
   });
   return `200 ${JSON.stringify({ [key]: entries })}`;
 };
+/** On each script (P4-A): what is planned with it, whether it is archived, its number for a change, and what the caller may do. */
+const SCRIPT = ["productionStatus", "hook", "targetPlatform", "targetDurationSeconds", "archivedAt", "rowVersion"];
+const withoutScriptFields = (answer: string): string => {
+  const body = JSON.parse(answer.slice(4)) as { scripts?: object[]; script?: object };
+  const plain = (row: object, added: string[]) => {
+    expect(Object.keys(row).slice(-added.length)).toEqual(added);
+    return Object.fromEntries(Object.entries(row).filter(([key]) => !added.includes(key)));
+  };
+  return `200 ${JSON.stringify({
+    ...body,
+    ...(body.scripts ? { scripts: body.scripts.map((row) => plain(row, SCRIPT)) } : {}),
+    ...(body.script ? { script: plain(body.script, [...SCRIPT, "_perm"]) } : {}),
+  })}`;
+};
 const withoutAdditions = (url: string, answer: string): string => {
+  if (url.startsWith("/scripts") && answer.startsWith("200 ")) return withoutScriptFields(answer);
   if (AUDIT_LISTS.includes(url) && answer.startsWith("200 ")) return withoutAuditView(answer);
   if (url.startsWith("/share/") && answer.startsWith("200 ")) {
     expect(answer).toMatch(VISITOR);

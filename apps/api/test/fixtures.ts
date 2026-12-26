@@ -54,6 +54,7 @@ import type { Redis } from "ioredis";
 import { buildApiServer, type BuildApiServerDeps } from "../src/app.js";
 import { createMailbox, signUpInvited, type InvitedUser, type InvitedUserInput } from "./invited-user.js";
 import type { DomainConfig } from "../src/lib/domain.js";
+import type { LiveScripts } from "../src/lib/live-scripts.js";
 import type { GuestCodeMail } from "../src/services/email-queue.js";
 
 
@@ -351,6 +352,16 @@ const unreachableStorage = new Proxy({} as StorageClient, {
         },
 });
 
+/** No live server runs here: a script is as it is stored, and its document as blocks is empty. */
+const storedScripts: LiveScripts = {
+  read: async (scriptId) => {
+    const [row] = await handle.db.select().from(scripts).where(eq(scripts.id, scriptId));
+    return { yjsState: row!.yjsState ?? "", plainText: row!.plainText, content: [] };
+  },
+  restore: () => Promise.reject(new Error("no live server runs in this suite")),
+  accessChanged: () => Promise.resolve(),
+};
+
 export const WEBHOOK_SECRET = "test-billing-webhook-secret";
 
 /** A billing webhook delivery signed as a provider signs it (A9: raw body + timestamp). */
@@ -421,6 +432,7 @@ export async function startHarnessWith(
     billingWebhookSecret: WEBHOOK_SECRET,
     allowPublicSignUp: false,
     storage,
+    liveScripts: storedScripts,
     ...(redis ? { redis } : {}),
     onRoute: ({ method, url }) => {
       for (const verb of [method].flat()) routes.push({ method: verb, url });

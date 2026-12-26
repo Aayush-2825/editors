@@ -285,7 +285,7 @@ A project with an approved or delivered deliverable is not deleted (`409`); it i
 
 **Chat and scripts (parity, redesigned in their own phase).** Which channel or script someone may open is a row rule on top of the actions above, unchanged from before:
 - Channels: workspace channels for all staff; project channels for owners, PMs and staff on the project (assignment or a task in it); DMs for their two members. Messages: authors edit their own; a DM between editors or scriptwriters needs a shared project.
-- Scripts: owners and PMs see all; others see their own, `workspace` ones, `project` ones for projects they are assigned to, and `restricted` ones that list them. The row rule guards writes as well as reads: edit, versions, restore, comments and comment resolve answer 404 for a missing script and 403 for one the caller cannot open, as GET does. Approval changes only through `approve_script` (`POST .../approve`); `PATCH` takes no `approvalStatus`.
+- Scripts: see `script` and `script_version` below (P4-A). Old approvals still go through `approve_script` (`POST .../approve`) until reviews replace them; `PATCH` takes no `approvalStatus`.
 
 **Hierarchy: `project_container` (P1-A).** The kind reuses `view`, `update` and `delete`; creating one is `manage_projects`. A container grants nothing: access stays on Production Projects.
 
@@ -316,7 +316,7 @@ A project with an approved or delivered deliverable is not deleted (`409`); it i
 - Ownership is the nearest level that has assignments; access (task-scoped staff only) is every assignment added up. Ownership gives no right to approve, delete or grant, and no payout depends on it.
 - A task-scoped person's path starts at the assigned item: nothing above or beside it is named or counted, and other owners appear only as a number. Owners are shown as name and role, never an email.
 
-**Scripts: `script`, `script_version` (P4-A).** `script` is the live document, `script_version` one version of it. Until the routes move to these kinds (P4-A W3 and W5) they ask `write_script`, `comment_script` and `approve_script`, and the paragraph on scripts above describes them.
+**Scripts: `script`, `script_version` (P4-A).** `script` is the live document, `script_version` one version of it. A client is told `403` on the script routes before anything is looked up, as on every page of the team.
 
 | Action on a `script` | Owner / PM | Editor | Scriptwriter | Client, guest |
 |---|---|---|---|---|
@@ -338,6 +338,8 @@ A project with an approved or delivered deliverable is not deleted (`409`); it i
 - On the workspace: `create_script` is owner, PM and scriptwriter; `manage_templates` is owner and PM. They stay out of the workspace's `_perm`.
 - `visibility` decides who on the team sees a script: `workspace` everyone; `project` people assigned to the project (a task there does not open it); `restricted` the people in `script_members`. Owners, PMs and the creator always do. Lists use `scriptViewCondition`, the same rule in SQL.
 - A hidden script, version, comment or request answers exactly as an unknown id does, reason included.
+- Only the live server (`apps/realtime`) opens a script's document. The API asks it over Redis for the text as everyone has it (`POST …/versions`) and for a restore, which replaces the text inside the open document as an edit and keeps the old one as a version. No answer within ten seconds is `503 LIVE_SCRIPT_UNAVAILABLE`, and nothing is published.
+- Sharing (`PUT …/access`), moving, archiving and deleting tell the live server, which asks again for everyone who has the script open; it also asks for all of them every minute, for what nobody sends a message about. An archived script answers a change with `409 SCRIPT_ARCHIVED`.
 - A script version needs no internal review before the client's (D2 is about videos). It is "ready" once it is published; one that was not (a snapshot before a restore, or older than `0027`) can only be viewed.
 - A script that was ever sent for review is not deleted, by anyone: `409 SCRIPT_HAS_REVIEW_HISTORY`. It is archived. An archived script takes no edit, version or review, and nobody outside sees it.
 - A video's link opens no script, and a script's link no video and no other script.
@@ -962,6 +964,7 @@ Generated permission matrix (roles × actions × states) · tenant fuzz (cross-w
 ---
 
 ## Changelog
+- **P4-A, W3:** script routes ask the `script` kinds; a hidden script is `404`, no longer `403`; versions and restore go through the live document; `script_members` decides who a restricted script is shared with (§5.6).
 - **P4-A, amendments A2 and A3:** Invariant 4 names the three kinds of version that can be reviewed (script and storyboard versions become reviewable in their phases); D15 names the phases of scripts and chat.
 - **P2-B, B3b:** §11.5 puts the decide controls of the version page in the action row under the player.
 - **P1-B, amendment A7:** §11.3 leaves colours, type, radii, icons and layout to DESIGN_SYSTEM; §11.5 has one scrolling side panel on the version page, the project page with `Normal` and `Canvas`, and Kanban on Tasks.

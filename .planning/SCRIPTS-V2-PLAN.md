@@ -222,7 +222,7 @@ The two tables above for each role and visibility, with the pairs: publisher dec
 | `POST /script-references/resolve` (SV3) | `view` per id | `{ refs: { type, id }[] }`, at most 100 |
 | `POST /scripts/:id/approve` | removed in SV5 | |
 
-Restore, probed in SV1b on the real sync server with a second person in the script: writing the row, making everyone reload it, and applying the version's old state to the live document each lose the restored text; only replacing the content inside the live document as a new edit keeps it. Until SV2 does that, the route answers 409 `RESTORE_UNAVAILABLE` and the web shows no Restore button.
+Restore, probed in SV1b on the real sync server with a second person in the script: writing the row, making everyone reload it, and applying the version's old state to the live document each lose the restored text; only replacing the content inside the live document as a new edit keeps it. Built in P4-A: the live server does it (`apps/realtime/src/script-sync.ts`), asked by the API over Redis. The route keeps the path the web already calls, `POST /scripts/:id/versions/:versionId/restore`; the web still has no Restore button (P4-B2).
 
 ### 5.3 Blocks (SV3)
 

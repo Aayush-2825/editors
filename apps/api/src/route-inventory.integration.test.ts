@@ -457,6 +457,16 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`POST ${WORKSPACE}/scripts/:scriptId/versions/:versionId/restore`]: {
     url: "/scripts/script-a/versions/script-version-a/restore",
   },
+  [`DELETE ${WORKSPACE}/scripts/:scriptId`]: { url: "/scripts/script-a?expectedRowVersion=0" },
+  [`PUT ${WORKSPACE}/scripts/:scriptId/access`]: {
+    url: "/scripts/script-a/access",
+    payload: { visibility: "workspace", userIds: [], expectedRowVersion: 0 },
+  },
+  [`POST ${WORKSPACE}/scripts/:scriptId/archive`]: { url: "/scripts/script-a/archive", payload: { expectedRowVersion: 0 } },
+  [`POST ${WORKSPACE}/scripts/:scriptId/unarchive`]: { url: "/scripts/script-a/unarchive", payload: { expectedRowVersion: 0 } },
+  [`GET ${WORKSPACE}/scripts/:scriptId/versions`]: { url: "/scripts/script-a/versions" },
+  [`GET ${WORKSPACE}/script-versions/:versionId`]: { url: "/script-versions/script-version-a" },
+  [`GET ${WORKSPACE}/script-versions/:versionId/diff`]: { url: "/script-versions/script-version-a/diff?against=script-version-a" },
   [`GET ${WORKSPACE}/guides`]: { url: "/guides" },
   [`POST ${WORKSPACE}/guides`]: { url: "/guides", payload: { title: "New" } },
   [`PATCH ${WORKSPACE}/guides/:guideId`]: { url: "/guides/guide-a", payload: { title: "Taken" } },
