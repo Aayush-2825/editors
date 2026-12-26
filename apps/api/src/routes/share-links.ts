@@ -28,7 +28,7 @@ import {
   workspaces,
   type Database,
   type ScopedRepository,
-  projects, linkTargetIsLive
+  linkTargetIsLive,
 } from "@repo/db";
 import { findShareLinkByTokenHash } from "@repo/db/lookups";
 import {
