@@ -169,8 +169,13 @@ describe("the client's list of scripts", () => {
     expect(new Set(list.map(({ id }) => id))).toEqual(new Set([...newest.values()].map(({ id }) => id)));
   });
 
-  it("comes in pages that hold every one once, at the same cost however long", async () => {
+  it("comes in full pages that hold every one once and no gap for a hidden one, at the same cost however long", async () => {
     for (let n = 0; n < 4; n += 1) await shown();
+    // The newest of all, so that they would take a place on the first page.
+    for (const hidden of Object.values(HIDDEN)) {
+      const { versionId } = await hidden();
+      await handle.db.update(scriptVersions).set({ createdAt: new Date(Date.now() + 3_600_000) }).where(eq(scriptVersions.id, versionId));
+    }
     const every = (await portal("client", "?limit=100")).scripts.map(({ id }) => id);
     const paged: unknown[] = [];
     let cursor: string | null = null;
@@ -178,6 +183,7 @@ describe("the client's list of scripts", () => {
       const page: Awaited<ReturnType<typeof portal>> = await portal("client", `?limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
       paged.push(...page.scripts.map(({ id }) => id));
       cursor = page.nextCursor;
+      if (cursor) expect(page.scripts).toHaveLength(2);
     } while (cursor);
     expect(paged).toEqual(every);
     const cost = (limit: number) => queriesOf(async () => void (await portal("client", `?limit=${limit}`)));
@@ -220,6 +226,38 @@ describe("comments on a version", () => {
       expect(outcome(await write("client", versionId, said("Hi", { parentId })))).toEqual([404, "COMMENT_NOT_FOUND"]);
     }
     expect((await read("client", w.versionId)).map(({ plainText, replyCount }) => [plainText, replyCount])).toEqual([["Yours", 1], ["Answer", 0]]);
+  });
+
+  it("a client's page has no gap, and no count, of what the team said among themselves", async () => {
+    const w = await shown();
+    const note = json(await write("pm", w.versionId, said("SECRET first"))).comment.id as string;
+    await write("editor", w.versionId, said("SECRET reply", { parentId: note }));
+    await write("client", w.versionId, said("Mine"));
+    const page = json(await as("client", "GET", `/script-versions/${w.versionId}/comments?limit=1`));
+    expect([page.comments.map((c: { plainText: string }) => c.plainText), page.nextCursor]).toEqual([["Mine"], null]);
+    // The note goes to the client, the reply stays inside.
+    expect((await as("pm", "PATCH", `/comments/${note}/audience`, { audience: "client" })).statusCode).toBe(200);
+    expect((await read("client", w.versionId)).map(({ plainText, replyCount }) => [plainText, replyCount])).toEqual([["SECRET first", 0], ["Mine", 0]]);
+    const { token } = await scriptLink(w.scriptId);
+    const { script } = json(await new Browser().view(token));
+    expect(script.comments.map((c: { plainText: string; replyCount: number }) => [c.plainText, c.replyCount])).toEqual([["SECRET first", 0], ["Mine", 0]]);
+  });
+
+  it("cost the same to read however many there are, for the team, the client and a guest", async () => {
+    const costs = async (count: number) => {
+      const w = await shown();
+      const rows = Array.from({ length: count }, (_, n) => ({
+        id: randomUUID(), workspaceId: "a", scriptId: w.scriptId, scriptVersionId: w.versionId, authorUserId: ids.pm!, body: {}, plainText: `Note ${n}`, audience: "client" as const,
+      }));
+      await handle.db.insert(comments).values(rows);
+      const { token } = await scriptLink(w.scriptId, { lastOpenedAt: new Date() });
+      const url = `/script-versions/${w.versionId}/comments?limit=100`;
+      const read = (who: Who) => queriesOf(async () => void expect(json(await as(who, "GET", url)).comments).toHaveLength(count));
+      return [await read("pm"), await read("client"), await queriesOf(async () => void expect(json(await new Browser().view(token)).script.comments).toHaveLength(count))];
+    };
+    const few = await costs(1);
+    for (const cost of few) expect(cost).toBeGreaterThan(0);
+    expect(await costs(50)).toEqual(few);
   });
 
   it("beside a block they see; one kept from them is as unknown as one that is not there, and is never named", async () => {
