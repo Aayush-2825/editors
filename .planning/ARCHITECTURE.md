@@ -33,7 +33,7 @@
 1. Every tenant row has `workspace_id`; every query runs through the workspace-scoped repository (§5.3). Cross-workspace references are structurally impossible (composite FKs, §7). Non-tenant infrastructure tables (auth tables, `workspaces`, `processed_events`) are exempt and reachable only via `globalRepo`.
 2. A Deliverable has one immutable UUID. Every Version belongs to exactly one Deliverable and has its own immutable UUID; `version_number` is display-only.
 3. Media processing status, review status and (later) QC status are separate fields.
-4. Only Deliverable Versions can be reviewed. Project files are never reviewable.
+4. Only an immutable version can be reviewed: a deliverable version, a published script version or a published storyboard version. Project files and canvases are never reviewable. Decisions, seats and completion follow one path.
 5. A version enters review **only** through a Review Request. Upload, transcode completion, comments and annotations never start a review.
 6. Only reviewers assigned to an **open** Review Request may decide on it. The uploader of a version can never decide on it. `editor` and `scriptwriter` can never decide on any review.
 7. Historical review decisions, comments and audit records are immutable (soft-delete of comments leaves a tombstone).
@@ -67,7 +67,7 @@
 | D12 | Read-only exceptions | Allowlist in §5.7. |
 | D13 | Single-owner payout | If the requester is also the **only** owner, self-settlement is allowed, flagged `self_settled = true` and audited. If another owner exists, a different owner must settle. |
 | D14 | Existing dev data | **Wipe and re-seed** (§7.4). No merge tool in Phase 4.5. |
-| D15 | Chat & Docs in Gate 1 | **Not in Gate 1.** No auto-created conversations, no chat system posts, no task threads, no doc skeletons in templates until their phases. Inbox + activity cover Gate 1 communication. |
+| D15 | Chat & Docs in Gate 1 | **Not in Gate 1.** Scripts ship in Phase 4, chat in Phase 6, inside the project workspace. No chat post, thread or document is created automatically before its phase. |
 | D16 | Frame precision claim | "Timecode within ±1 frame on supported browsers" for 4.5. "Frame-accurate" is not claimed until the Review Pro validation suite passes (§9). |
 | D17 | Platform admin in 4.5 | Platform admins may use only `/platform/*` (workspace metadata and the manual billing console, F11). They have **no** access to tenant content routes; `@repo/authz` denies them. Platform admins may read aggregate usage numbers (for example total storage bytes per workspace), never content rows. On tenant routes the flag grants nothing: a platform admin who is also a member acts only as that member. The tenant owner keeps self-serve plan payment (`POST /api/v1/workspace/billing/invoices`, action `billing_pay`): the amount comes from the plan, the request takes an `Idempotency-Key`, and only the signed provider webhook marks it paid. The grace check is a state transition, so it is not a tenant route: it runs from `/platform/*` and hourly in the worker. Storage purchases (`POST /api/v1/workspace/billing/storage`, `billing_purchase_storage`) follow the same rules. Support grants arrive in Phase 7. |
 | D18 | Identifier type | All ids stay `text` holding UUID strings (matches existing tables and Better Auth `generateId`). New tables use `text` primary keys generated with `randomUUID()` plus `CHECK (id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')`. Wherever §7.2 shows `uuid(...)` read `text(...)`. Exceptions: `outbox_events.id` and `processed_events.event_id` are bigint. |
@@ -936,6 +936,7 @@ Generated permission matrix (roles × actions × states) · tenant fuzz (cross-w
 ---
 
 ## Changelog
+- **P4-A, amendments A2 and A3:** Invariant 4 names the three kinds of version that can be reviewed (script and storyboard versions become reviewable in their phases); D15 names the phases of scripts and chat.
 - **P2-B, B3b:** §11.5 puts the decide controls of the version page in the action row under the player.
 - **P1-B, amendment A7:** §11.3 leaves colours, type, radii, icons and layout to DESIGN_SYSTEM; §11.5 has one scrolling side panel on the version page, the project page with `Normal` and `Canvas`, and Kanban on Tasks.
 - **B2 planning:** §9.2 gives the `currentTime` fallback rounding (`floor`); §11.5 version page tabs are Comments, Details, Versions; §12.1 step 5 is a comment without a drawing (drawing returns in Phase 5.5).
