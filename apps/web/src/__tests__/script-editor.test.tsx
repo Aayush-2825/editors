@@ -131,6 +131,20 @@ describe("ScriptBlockNoteEditor", () => {
     expect(css).toMatch(/\.script-column \.bn-editor \{[^}]*font-family: var\(--font-sans\)/);
   });
 
+  it("turns a heading into a paragraph from the size it had, not from BlockNote's 45px", () => {
+    const css = readFileSync(path.resolve(import.meta.dirname, "../styles/theme.css"), "utf8");
+    const rules = [...css.matchAll(/(\.script-column \[data-prev-level[^{]*)\{[^}]*--prev-level:\s*(\d+)px/g)];
+    const sizeFrom = (level: string) => {
+      const block = document.createElement("div");
+      block.dataset.prevLevel = level;
+      const parent = document.createElement("div");
+      parent.className = "script-column";
+      parent.append(block);
+      return Number(rules.filter(([, selector]) => block.matches(selector!.trim())).at(-1)?.[2]);
+    };
+    expect(["1", "2", "3", "4"].map(sizeFrom)).toEqual([18, 16, 15, 15]);
+  });
+
   it("keeps one live provider, also when React mounts it twice", async () => {
     open();
     await settle();

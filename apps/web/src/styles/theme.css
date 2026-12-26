@@ -523,6 +523,22 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
   --level: 15px;
 }
 
+/*
+ * What a block was before it became something else. BlockNote starts the change from there, at
+ * 45px (3em) for a first heading, so these say what the headings above really were.
+ */
+.script-column [data-prev-level="1"] {
+  --prev-level: 18px;
+}
+
+.script-column [data-prev-level="2"] {
+  --prev-level: 16px;
+}
+
+.script-column [data-prev-level]:not([data-prev-level="1"], [data-prev-level="2"]) {
+  --prev-level: 15px;
+}
+
 @media (max-width: 639px) {
   .script-column .bn-editor {
     padding-inline: 4px;
