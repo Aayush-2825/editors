@@ -29,6 +29,8 @@ let address = "";
 let gate: (() => Promise<void>) | null = null;
 /** Somebody new for every test, since each of them loses the account. */
 let person: Person;
+/** Stays in the workspace throughout. */
+let owner: Person;
 const mailbox: AuthEmailPayload[] = [];
 const disposables: Array<() => void> = [];
 
@@ -45,7 +47,7 @@ beforeAll(async () => {
       mailbox.push(payload);
     },
   });
-  const owner = await createPerson({ database, mailbox, auth }, "owner", ids.workspace, "agency_owner");
+  owner = await createPerson({ database, mailbox, auth }, "owner", ids.workspace, "agency_owner");
   await database.migrator.db
     .insert(scripts)
     .values({ id: ids.script, workspaceId: ids.workspace, title: "Pilot", visibility: "workspace", createdByUserId: owner.userId });
@@ -107,15 +109,21 @@ function openScript({ cookie }: Person) {
   });
   let onAnswer!: (answer: string) => void;
   let onClosed!: (reason: string | undefined) => void;
+  let onRefused!: (reason: string) => void;
   const answer = new Promise<string>((resolve) => (onAnswer = resolve));
   const closed = new Promise<string | undefined>((resolve) => (onClosed = resolve));
+  /** The editor connects again by itself after it is closed; this is the server turning that away. */
+  const refused = new Promise<string>((resolve) => (onRefused = resolve));
   const provider = new HocuspocusProvider({
     websocketProvider,
     name: `script:${ids.script}`,
     document: doc,
     token: "cookie",
     onSynced: () => onAnswer("connected"),
-    onAuthenticationFailed: ({ reason }) => onAnswer(reason),
+    onAuthenticationFailed: ({ reason }) => {
+      onAnswer(reason);
+      onRefused(reason);
+    },
     onClose: ({ event }) => onClosed(event?.reason),
   });
   provider.attach();
@@ -123,13 +131,13 @@ function openScript({ cookie }: Person) {
     provider.destroy();
     websocketProvider.destroy();
   });
-  return { doc, answer: within(answer, "an answer to the script handshake"), closed };
+  return { doc, answer: within(answer, "an answer to the script handshake"), closed, refused };
 }
 
 const markDeleted = () => database.migrator.db.update(users).set({ deletedAt: new Date() }).where(eq(users.id, person.userId));
 /** What the API says after it deleted an account or removed a member. */
-const announceRemoval = () =>
-  redis.publish(REALTIME_ACCESS_CHANNEL, JSON.stringify({ workspaceId: ids.workspace, userId: person.userId, change: "removed", projectIds: [] }));
+const announceRemoval = ({ userId }: Person = person) =>
+  redis.publish(REALTIME_ACCESS_CHANNEL, JSON.stringify({ workspaceId: ids.workspace, userId, change: "removed", projectIds: [] }));
 
 describe("a deleted account", () => {
   it.each([
@@ -146,6 +154,9 @@ describe("a deleted account", () => {
   });
 
   it("is taken off the chat and the script it has open, and nothing it types afterwards is kept", async () => {
+    // Keeps the script open on the server, so what is looked at in the end is the script and not nothing.
+    const reader = openScript(owner);
+    expect(await reader.answer).toBe("connected");
     const [chat, script] = [openChat(person), openScript(person)];
     expect([await chat.answer, await script.answer]).toEqual(["connected", "connected"]);
     await markDeleted();
@@ -153,22 +164,28 @@ describe("a deleted account", () => {
     expect(await within(chat.closed, "the chat to close")).toBe("io server disconnect");
     expect(await within(script.closed, "the script to close")).toBe("FORBIDDEN");
     script.doc.getText("content").insert(0, "AFTER-DELETION");
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // What was typed can only arrive with the next connection, and that one is turned away.
+    expect(await within(script.refused, "the script to be refused when it connects again", 10_000)).toBe("permission-denied");
     const live = server.hocuspocus.documents.get(`script:${ids.script}`);
-    expect(live?.getText("content").toString() ?? "").not.toContain("AFTER-DELETION");
+    expect(live, "the script the owner has open").toBeDefined();
+    expect(live!.getText("content").toString()).not.toContain("AFTER-DELETION");
   });
 
   it("that was let in just before the deletion and connected just after it is put out again", async () => {
     let letIn!: () => void;
     let arrived!: () => void;
     const waiting = new Promise<void>((resolve) => (arrived = resolve));
+    const bystander = openChat(owner);
+    expect(await bystander.answer).toBe("connected");
     gate = () => new Promise<void>((resolve) => ((letIn = resolve), arrived()));
     const chat = openChat(person);
     await within(waiting, "the handshake to pass");
     // Nobody is connected yet, so this finds nobody to put out, and it is not said again.
     await markDeleted();
     await announceRemoval();
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    // The server takes announcements in turn: once this one has put somebody out, the one before it is over.
+    await announceRemoval(owner);
+    expect(await within(bystander.closed, "the bystander's chat to close")).toBe("io server disconnect");
     letIn();
     expect(await within(chat.closed, "the chat to close")).toBe("io server disconnect");
   });
