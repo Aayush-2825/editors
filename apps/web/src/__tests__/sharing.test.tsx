@@ -208,6 +208,7 @@ describe("the Shares panel", () => {
     await menu("Edit…");
     await submit();
     expect(api.updateShareLink).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toBe("Nothing is changed yet.");
     type("Label (optional)", "For the board");
     type("New passcode (optional)", "test-pass");
     expect(screen.getByText("Everyone who has opened the link has to enter the new passcode.")).toBeDefined();

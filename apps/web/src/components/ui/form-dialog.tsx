@@ -9,8 +9,12 @@ export interface FormDialogProps {
   title: string;
   description?: string;
   submitLabel: string;
-  /** False while something needed is missing. */
+  /** False while something needed is missing. Where that is not plain to see, use `check`. */
   ready?: boolean;
+  /** Before sending: false after saying what is missing at its field (`useFieldErrors`). */
+  check?: (form: HTMLFormElement) => boolean;
+  /** For a field that the server refuses: the id of what is said then. */
+  errorId?: string;
   destructive?: boolean;
   /** From the fixed copy map: why it cannot be done now. */
   disabledReason?: string;
@@ -28,6 +32,8 @@ export function FormDialog({
   description,
   submitLabel,
   ready = true,
+  check,
+  errorId,
   destructive = false,
   disabledReason,
   failure,
@@ -39,13 +45,14 @@ export function FormDialog({
   const [sending, setSending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  const submit = async (event: React.FormEvent) => {
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     // A dialog opened from a form is still inside it for React.
     event.stopPropagation();
     if (sending || !ready || disabledReason) return;
-    setSending(true);
     setError(null);
+    if (check && !check(event.currentTarget)) return;
+    setSending(true);
     try {
       await onSubmit();
       onClose();
@@ -58,10 +65,10 @@ export function FormDialog({
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogContent flat title={title} description={description}>
-        <form onSubmit={submit} className="flex flex-col gap-4">
+        <form noValidate={check !== undefined} onSubmit={submit} className="flex flex-col gap-4">
           {children}
           {error === null ? null : (
-            <p role="alert" className="text-body-sm text-status-urgent-fg">
+            <p id={errorId} role="alert" className="text-body-sm text-status-urgent-fg">
               {error}
             </p>
           )}

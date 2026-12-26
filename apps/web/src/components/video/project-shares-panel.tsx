@@ -6,7 +6,7 @@ import { FolderIcon, LinkIcon, VideoIcon } from "lucide-react";
 import { SHARE_LINK_LABEL_LENGTH, type UpdateShareLinkInput } from "@repo/shared";
 import { useWorkspaceSession } from "@/components/providers";
 import { LinkDialog, useCopyLink } from "@/components/share/link-dialog";
-import { CheckField, isPasscodeOk, LinkSettings, type LinkSettingsValue } from "@/components/share/link-settings";
+import { CheckField, linkProblems, LinkSettings, type LinkSettingsValue } from "@/components/share/link-settings";
 import { ShareDialog } from "@/components/share/share-dialog";
 import {
   ActionMenu,
@@ -26,12 +26,13 @@ import {
   type StatusName,
 } from "@/components/ui";
 import { api, type Perm, type ShareLinkRow } from "@/lib/api-client";
-import { endOfDay, plural, today } from "@/lib/hierarchy";
+import { endOfDay, plural } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
-import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
+import { CopyError, errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { locked, offers } from "@/lib/perm";
 import { since } from "@/lib/since";
 import { useCursorList } from "@/lib/use-cursor-list";
+import { useFieldErrors } from "@/lib/use-field-errors";
 import { useViewPreference } from "@/lib/use-view-preference";
 
 const linksOf = (page: { shareLinks: ShareLinkRow[] }) => page.shareLinks;
@@ -238,16 +239,19 @@ function EditLinkDialog({
     ...(value.canApprove === start.canApprove ? {} : { canApprove: value.canApprove }),
     ...(value.canDownload === start.canDownload ? {} : { canDownload: value.canDownload }),
   };
-  const isLate = value.expires !== start.expires && value.expires !== "" && value.expires < today();
+  // A link that has ended already keeps its day.
+  const problems = { ...linkProblems(value), ...(value.expires === start.expires ? { expires: null } : {}) };
+  const { check } = useFieldErrors(problems);
 
   return (
     <FormDialog
       title={`Edit ${nameOf(link)}`}
       submitLabel="Save"
-      ready={Object.keys(changes).length > 0 && isPasscodeOk(value.passcode) && !isLate}
+      check={check}
       failure="Could not change the link. Try again."
       onClose={onClose}
       onSubmit={async () => {
+        if (Object.keys(changes).length === 0) throw new CopyError("Nothing is changed yet.");
         try {
           await api.updateShareLink(link.id, { ...changes, expectedRowVersion: link.rowVersion });
           push({ message: "Share link changed.", tone: "success" });
@@ -264,6 +268,7 @@ function EditLinkDialog({
         onChange={(change) => setValue((current) => ({ ...current, ...change }))}
         permissions={link.mode === "review" ? ["canComment", "canApprove", "canDownload"] : ["canDownload"]}
         passcodeLabel={link.hasPasscode ? "New passcode (optional)" : undefined}
+        problems={problems}
       />
       {link.hasPasscode ? (
         <CheckField checked={isOpened} onChange={setIsOpened}>

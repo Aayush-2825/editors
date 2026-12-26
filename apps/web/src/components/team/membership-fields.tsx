@@ -24,8 +24,8 @@ export interface Membership {
 export type Clients = Pick<FetchedList<unknown, WorkspaceClientRow>, "items" | "truncated"> | undefined;
 
 /** A client reviewer is one of a client; everybody else is of none. */
-export const isComplete = ({ role, clientId }: Pick<Membership, "role" | "clientId">) =>
-  role !== "client_reviewer" || clientId !== "";
+export const clientProblem = ({ role, clientId }: Pick<Membership, "role" | "clientId">) =>
+  role !== "client_reviewer" || clientId !== "" ? null : "Choose the client this person reviews for.";
 
 /** What the server takes: a client and projects only for the role that has them. */
 export const membershipBody = ({ role, employmentType, clientId, projectIds }: Membership) =>
@@ -37,11 +37,14 @@ export function MembershipFields({
   onChange,
   clients,
   canGrantPrivileged,
+  problem,
 }: {
   value: Membership;
   onChange: (value: Membership) => void;
   clients: Clients;
   canGrantPrivileged: boolean;
+  /** Why the client was refused. */
+  problem?: string | null;
 }) {
   const roles = TENANT_ROLES.filter((role) => canGrantPrivileged || !isPrivileged(role));
   const isClient = value.role === "client_reviewer";
@@ -67,9 +70,9 @@ export function MembershipFields({
       </Field>
       {isClient ? (
         <>
-          <Field label="Client">
-            {(id) => (
-              <Select id={id} value={value.clientId} onChange={(event) => onChange({ ...value, clientId: event.target.value, projectIds: [] })}>
+          <Field label="Client" error={problem}>
+            {(id, invalid) => (
+              <Select id={id} {...invalid} value={value.clientId} onChange={(event) => onChange({ ...value, clientId: event.target.value, projectIds: [] })}>
                 <option value="" disabled>
                   Choose a client
                 </option>

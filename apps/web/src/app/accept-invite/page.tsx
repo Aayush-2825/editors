@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { LockIcon } from "lucide-react";
 import { AuthCard } from "@/components/auth/auth-card";
-import { AuthError, AuthNotice, authAction, authLink } from "@/components/auth/auth-parts";
+import { AuthError, AuthFieldError, authFieldProps, AuthNotice, authAction, authLink } from "@/components/auth/auth-parts";
 import { PasswordStrengthBar } from "@/components/auth/password-strength";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -22,6 +22,7 @@ import { authClient, hasActiveSession } from "@/lib/auth-client";
 import { authErrorMessage, invitationErrorMessage } from "@/lib/auth-errors";
 import { buildWorkspaceOrigin, resolveHostContext } from "@/lib/tenant";
 import { errorCopy, CopyError } from "@/lib/reason-copy";
+import { useFieldErrors } from "@/lib/use-field-errors";
 
 interface JoinedWorkspace {
   workspaceSlug: string;
@@ -72,6 +73,13 @@ function AcceptInviteContent() {
   /** Joined, but without the consent on record. */
   const [unconsented, setUnconsented] = React.useState<JoinedWorkspace | null>(null);
   const { push: notify } = useToast();
+  // One of these forms is on the page at a time.
+  const lookup = useFieldErrors({ id: inviteIdInput.trim() ? null : "Enter the invitation ID from your email." });
+  const register = useFieldErrors({
+    name: name.trim() ? null : "Enter your full name.",
+    password: password.length >= 12 ? null : "Use a password of at least 12 characters.",
+  });
+  const existing = useFieldErrors({ password: password ? null : "Enter your password." });
 
   const fetchInviteAndSession = React.useCallback(async (targetId: string) => {
     const [inviteRes, signedIn] = await Promise.all([
@@ -313,15 +321,11 @@ function AcceptInviteContent() {
     }
   };
 
-  const handleRegisterAndAccept = async (e: React.FormEvent) => {
+  const handleRegisterAndAccept = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!invite) return;
     setErrorMsg(null);
-
-    if (password.length < 12) {
-      setErrorMsg("Password must be at least 12 characters.");
-      return;
-    }
+    if (!register.check(e.currentTarget)) return;
     if (!consentAccepted) {
       setErrorMsg(CONSENT_NEEDED);
       return;
@@ -362,10 +366,11 @@ function AcceptInviteContent() {
     }
   };
 
-  const handleSignInAndAccept = async (e: React.FormEvent) => {
+  const handleSignInAndAccept = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!invite) return;
     setErrorMsg(null);
+    if (!existing.check(e.currentTarget)) return;
     setSubmitting(true);
 
     try {
@@ -411,8 +416,9 @@ function AcceptInviteContent() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void loadInviteAndSession(inviteIdInput);
+          if (lookup.check(e.currentTarget)) void loadInviteAndSession(inviteIdInput);
         }}
+        noValidate
         className="flex flex-col gap-4"
       >
         <AuthError title="Invitation unavailable" message={errorMsg} />
@@ -425,15 +431,16 @@ function AcceptInviteContent() {
             placeholder="Paste your invitation ID"
             value={inviteIdInput}
             onChange={(e) => setInviteIdInput(e.target.value)}
-            aria-describedby="invite-id-hint"
+            {...authFieldProps("invite-id", lookup.errors.id, "invite-id-hint")}
             className="font-mono"
           />
+          <AuthFieldError id="invite-id" error={lookup.errors.id} />
           <p id="invite-id-hint" className="text-caption text-fg-muted">
             Enter the invitation ID from your email.
           </p>
         </div>
 
-        <Button type="submit" variant="primary" inert={!inviteIdInput.trim()} className={authAction}>
+        <Button type="submit" variant="primary" className={authAction}>
           Look up invitation
         </Button>
       </form>
@@ -452,6 +459,8 @@ function AcceptInviteContent() {
         id="dpdp-consent"
         className="mt-0.5"
         checked={consentAccepted}
+        aria-invalid={errorMsg === CONSENT_NEEDED || undefined}
+        aria-describedby={errorMsg === CONSENT_NEEDED ? "invite-error" : undefined}
         onCheckedChange={(checked) => setConsentAccepted(Boolean(checked))}
       />
       <Label htmlFor="dpdp-consent" className="text-caption font-normal">
@@ -634,7 +643,7 @@ function AcceptInviteContent() {
           </TabsList>
 
           <TabsContent value="register">
-            <form onSubmit={handleRegisterAndAccept} className="flex flex-col gap-4">
+            <form noValidate onSubmit={handleRegisterAndAccept} className="flex flex-col gap-4">
               <div className={field}>
                 <Label htmlFor="invite-name">Full name</Label>
                 <Input
@@ -645,7 +654,9 @@ function AcceptInviteContent() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   disabled={submitting}
+                  {...authFieldProps("invite-name", register.errors.name)}
                 />
+                <AuthFieldError id="invite-name" error={register.errors.name} />
               </div>
               <div className={field}>
                 <Label htmlFor="invite-password">Create password</Label>
@@ -659,8 +670,9 @@ function AcceptInviteContent() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   disabled={submitting}
-                  aria-describedby="invite-password-strength"
+                  {...authFieldProps("invite-password", register.errors.password, "invite-password-strength")}
                 />
+                <AuthFieldError id="invite-password" error={register.errors.password} />
                 <PasswordStrengthBar id="invite-password-strength" password={password} />
               </div>
               {consentField}
@@ -668,7 +680,7 @@ function AcceptInviteContent() {
               <Button
                 type="submit"
                 variant="primary"
-                inert={submitting || !name.trim() || password.length < 12}
+                inert={submitting}
                 className={authAction}
               >
                 {submitting ? (
@@ -684,7 +696,7 @@ function AcceptInviteContent() {
           </TabsContent>
 
           <TabsContent value="sign-in">
-            <form onSubmit={handleSignInAndAccept} className="flex flex-col gap-4">
+            <form noValidate onSubmit={handleSignInAndAccept} className="flex flex-col gap-4">
               <div className={field}>
                 <div className="flex items-center justify-between gap-2">
                   <Label htmlFor="existing-password">Password</Label>
@@ -700,14 +712,16 @@ function AcceptInviteContent() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   disabled={submitting}
+                  {...authFieldProps("existing-password", existing.errors.password)}
                 />
+                <AuthFieldError id="existing-password" error={existing.errors.password} />
               </div>
               {consentField}
 
               <Button
                 type="submit"
                 variant="primary"
-                inert={submitting || !password}
+                inert={submitting}
                 className={authAction}
               >
                 {submitting ? (

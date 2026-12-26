@@ -7,8 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Field, FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { api, type ClientVersionRow } from "@/lib/api-client";
+import { api, ApiClientError, type ClientVersionRow } from "@/lib/api-client";
 import { useCopy } from "@/lib/use-copy";
+import { useFieldErrors } from "@/lib/use-field-errors";
 import { useGuestShare } from "@/lib/use-guest-share";
 import { useIntent } from "@/lib/use-intent";
 import { EntryDialog } from "./guest-entry";
@@ -140,21 +141,34 @@ function CodeDialog({
   const [code, setCode] = React.useState("");
   const [sending, setSending] = React.useState(false);
   const [isResent, setIsResent] = React.useState(false);
+  /** The code that did not work, until another one is typed. */
+  const [refused, setRefused] = React.useState<string | null>(null);
+  const errorId = React.useId();
+  const { errors, check } = useFieldErrors({ code: code.length === 6 ? null : "Enter the six digits from the email." });
   return (
     <FormDialog
       title={title}
       description={`We send six digits to ${email}, to be sure that it is you. They work for ten minutes.`}
       submitLabel={submitLabel}
-      ready={code.length === 6}
+      check={check}
+      errorId={errorId}
       failure="Could not check the code. Try again."
       onClose={onClose}
-      onSubmit={() => onCode(code)}
+      onSubmit={async () => {
+        try {
+          await onCode(code);
+        } catch (error) {
+          if (error instanceof ApiClientError && error.code.startsWith("CODE_")) setRefused(code);
+          throw error;
+        }
+      }}
     >
-      <Field label="Code">
-        {(id) => (
+      <Field label="Code" error={errors.code}>
+        {(id, invalid) => (
           <Input
             flat
             id={id}
+            {...(refused === code ? { "aria-invalid": true, "aria-describedby": errorId } : invalid)}
             inputMode="numeric"
             autoComplete="one-time-code"
             value={code}

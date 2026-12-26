@@ -9,7 +9,7 @@ import {
   type AccessRequestTeamSize,
 } from "@repo/shared";
 import { AuthCard } from "@/components/auth/auth-card";
-import { authAction, AuthError, authLink, AuthNotice } from "@/components/auth/auth-parts";
+import { authAction, AuthError, AuthFieldError, authFieldProps, authLink, AuthNotice } from "@/components/auth/auth-parts";
 import { Button, flatButtonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/cn";
 import { api } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
+import { emailProblem, useFieldErrors } from "@/lib/use-field-errors";
 
 const ROUTE_LABELS: Record<AccessRequestBuyingRoute, string> = {
   pilot: "Pilot",
@@ -46,14 +47,16 @@ export default function RequestAccessPage() {
   const [pending, setPending] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 
+  const { errors, check } = useFieldErrors({
+    name: name.trim() ? null : "Enter your name.",
+    email: emailProblem(email),
+    agency: agencyName.trim() ? null : "Enter the name of your agency.",
+  });
+
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setErrorMsg(null);
-
-    if (!name.trim() || !email.trim() || !agencyName.trim()) {
-      setErrorMsg("Name, work email, and agency name are required.");
-      return;
-    }
+    if (!check(event.currentTarget)) return;
 
     setPending(true);
     try {
@@ -112,15 +115,16 @@ export default function RequestAccessPage() {
           </Link>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+        <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-4">
           <AuthError title="Request not sent" message={errorMsg} />
 
-          <Labelled id="access-name" label="Your name">
-            <Input id="access-name" autoComplete="name" required value={name} onChange={(event) => setName(event.target.value)} readOnly={pending} />
+          <Labelled id="access-name" label="Your name" error={errors.name}>
+            <Input id="access-name" {...authFieldProps("access-name", errors.name)} autoComplete="name" required value={name} onChange={(event) => setName(event.target.value)} readOnly={pending} />
           </Labelled>
-          <Labelled id="access-email" label="Work email">
+          <Labelled id="access-email" label="Work email" error={errors.email}>
             <Input
               id="access-email"
+              {...authFieldProps("access-email", errors.email)}
               type="email"
               autoComplete="email"
               required
@@ -130,9 +134,10 @@ export default function RequestAccessPage() {
               readOnly={pending}
             />
           </Labelled>
-          <Labelled id="access-agency" label="Agency name">
+          <Labelled id="access-agency" label="Agency name" error={errors.agency}>
             <Input
               id="access-agency"
+              {...authFieldProps("access-agency", errors.agency)}
               autoComplete="organization"
               required
               value={agencyName}
@@ -180,8 +185,9 @@ export default function RequestAccessPage() {
               value={message}
               onChange={(event) => setMessage(event.target.value)}
               readOnly={pending}
+              aria-describedby="access-message-hint"
             />
-            <p className="text-caption text-fg-muted">Optional. Keep it short; we will follow up with a walkthrough.</p>
+            <p id="access-message-hint" className="text-caption text-fg-muted">Optional. Keep it short; we will follow up with a walkthrough.</p>
           </Labelled>
 
           <div aria-hidden="true" className="hidden">
@@ -200,11 +206,12 @@ export default function RequestAccessPage() {
   );
 }
 
-function Labelled({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
+function Labelled({ id, label, error, children }: { id: string; label: string; error?: string | null; children: React.ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <Label htmlFor={id}>{label}</Label>
       {children}
+      <AuthFieldError id={id} error={error} />
     </div>
   );
 }

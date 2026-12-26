@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/toast";
-import { AuthError, AuthNotice, authAction, authLink } from "@/components/auth/auth-parts";
+import { AuthError, AuthFieldError, authFieldProps, AuthNotice, authAction, authLink } from "@/components/auth/auth-parts";
 import { authClient } from "@/lib/auth-client";
 import { authErrorMessage, sanitizeRedirectPath } from "@/lib/auth-errors";
 import { api, DEFAULT_AUTH_METHODS } from "@/lib/api-client";
@@ -19,6 +19,7 @@ import { openWorkspaceWithSession } from "@/lib/auth-handoff";
 import { resolveHostContext } from "@/lib/tenant";
 import { googleBrand } from "@/lib/design-tokens";
 import { errorCopy } from "@/lib/reason-copy";
+import { emailProblem, useFieldErrors } from "@/lib/use-field-errors";
 
 type AuthMethodTab = "password" | "email-otp" | "magic-link";
 type SocialProvider = "google" | "github";
@@ -81,27 +82,34 @@ function CodeInput({
   value,
   onChange,
   disabled,
-  invalid,
+  error,
+  formErrorId,
 }: {
   id: string;
   value: string;
   onChange: (value: string) => void;
   disabled: boolean;
-  invalid: boolean;
+  /** Why it was not sent. */
+  error?: string | null;
+  /** The form's own error, while the code that was sent is the wrong one. */
+  formErrorId?: string;
 }) {
+  const said = authFieldProps(id, error, `${id}-hint`);
   return (
-    <Input
-      id={id}
-      inputMode="numeric"
-      autoComplete="one-time-code"
-      autoFocus
-      value={value}
-      onChange={(e) => onChange(toCode(e.target.value))}
-      disabled={disabled}
-      aria-invalid={invalid || undefined}
-      aria-describedby={`${id}-hint`}
-      className="text-center font-mono tracking-widest"
-    />
+    <>
+      <Input
+        id={id}
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        autoFocus
+        value={value}
+        onChange={(e) => onChange(toCode(e.target.value))}
+        disabled={disabled}
+        {...(formErrorId ? { "aria-invalid": true, "aria-describedby": `${formErrorId} ${id}-hint` } : said)}
+        className="text-center font-mono tracking-widest"
+      />
+      <AuthFieldError id={id} error={error} />
+    </>
   );
 }
 
@@ -237,14 +245,26 @@ export function SignInForm({
     }
   }, [redirectTo, router]);
 
+  const emailForm = useFieldErrors({ email: emailProblem(email) });
+  const passwordForm = useFieldErrors({ email: emailProblem(email), password: password ? null : "Enter your password." });
+  const codeForm = useFieldErrors({ code: otpCode.length === 6 ? null : "Enter the 6 digits from the email." });
+  const secondStep = useFieldErrors(
+    twoFactorTab === "totp"
+      ? { code: totpCode.length === 6 ? null : "Enter the 6 digits from your authenticator app." }
+      : { code: backupCode.trim().length >= 4 ? null : "Enter one of your backup codes." },
+  );
+
   const handleMethodChange = (value: string) => {
     setSelectedTab(value as AuthMethodTab);
+    emailForm.reset();
+    passwordForm.reset();
     setErrorMsg(null);
   };
 
-  const handleCredentialsSubmit = async (e: React.FormEvent) => {
+  const handleCredentialsSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setErrorMsg(null);
+    if (!passwordForm.check(e.currentTarget)) return;
     setPending(true);
 
     try {
@@ -279,12 +299,13 @@ export function SignInForm({
     }
   };
 
-  const handleSendEmailOtp = async (e?: React.FormEvent) => {
+  const handleSendEmailOtp = async (e?: React.FormEvent<HTMLFormElement>) => {
     e?.preventDefault();
     const normalizedEmail = email.trim().toLowerCase();
-    if (!normalizedEmail) return;
-
     setErrorMsg(null);
+    if (e && !emailForm.check(e.currentTarget)) return;
+
+    codeForm.reset();
     setPending(true);
 
     try {
@@ -312,9 +333,10 @@ export function SignInForm({
     }
   };
 
-  const handleVerifyEmailOtp = async (e: React.FormEvent) => {
+  const handleVerifyEmailOtp = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setErrorMsg(null);
+    if (!codeForm.check(e.currentTarget)) return;
     setPending(true);
 
     try {
@@ -348,9 +370,10 @@ export function SignInForm({
     }
   };
 
-  const handleSendMagicLink = async (e: React.FormEvent) => {
+  const handleSendMagicLink = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setErrorMsg(null);
+    if (!emailForm.check(e.currentTarget)) return;
     setPending(true);
 
     try {
@@ -434,9 +457,10 @@ export function SignInForm({
     }
   };
 
-  const handleVerifyTwoFactor = async (e: React.FormEvent) => {
+  const handleVerifyTwoFactor = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setErrorMsg(null);
+    if (!secondStep.check(e.currentTarget)) return;
     setPending(true);
 
     try {
@@ -473,15 +497,16 @@ export function SignInForm({
 
   if (step === "two-factor") {
     return (
-      <form onSubmit={handleVerifyTwoFactor} className={form}>
+      <form noValidate onSubmit={handleVerifyTwoFactor} className={form}>
         <p className="font-semibold break-words">Two-factor challenge for {email}</p>
 
-        <AuthError title="Verification failed" message={errorMsg} />
+        <AuthError id="two-factor-error" title="Verification failed" message={errorMsg} />
 
         <Tabs
           value={twoFactorTab}
           onValueChange={(v) => {
             setTwoFactorTab(v as "totp" | "backup");
+            secondStep.reset();
             setErrorMsg(null);
           }}
         >
@@ -501,7 +526,8 @@ export function SignInForm({
               value={totpCode}
               onChange={setTotpCode}
               disabled={pending}
-              invalid={Boolean(errorMsg)}
+              error={secondStep.errors.code}
+              formErrorId={errorMsg ? "two-factor-error" : undefined}
             />
             <p id="totp-code-hint" className={hint}>
               Enter the time-based code from your authenticator app.
@@ -517,10 +543,12 @@ export function SignInForm({
               value={backupCode}
               onChange={(e) => setBackupCode(e.target.value)}
               disabled={pending}
-              aria-invalid={Boolean(errorMsg) || undefined}
-              aria-describedby="backup-code-hint"
+              {...(errorMsg
+                ? { "aria-invalid": true, "aria-describedby": "two-factor-error backup-code-hint" }
+                : authFieldProps("backup-code", secondStep.errors.code, "backup-code-hint"))}
               className="font-mono"
             />
+            <AuthFieldError id="backup-code" error={secondStep.errors.code} />
             <p id="backup-code-hint" className={hint}>
               Use one of your single-use backup codes generated during 2FA setup.
             </p>
@@ -542,10 +570,7 @@ export function SignInForm({
           <Button
             type="submit"
             variant="primary"
-            inert={
-              pending ||
-              (twoFactorTab === "totp" ? totpCode.length < 6 : backupCode.trim().length < 4)
-            }
+            inert={pending}
             className={authAction}
           >
             {pending ? <Spinner /> : null}
@@ -571,7 +596,7 @@ export function SignInForm({
   const hasSocial = showGoogle || showGitHub;
   const normalizedEmail = email.trim().toLowerCase();
 
-  const emailField = (id: string, describedBy?: string) => (
+  const emailField = (id: string, error: string | null | undefined, hintId?: string) => (
     <div className={field}>
       <Label htmlFor={id}>Work email</Label>
       <Input
@@ -583,14 +608,15 @@ export function SignInForm({
         value={email}
         onChange={(e) => setEmail(e.target.value)}
         disabled={pending}
-        aria-describedby={describedBy}
+        {...authFieldProps(id, error, hintId)}
       />
+      <AuthFieldError id={id} error={error} />
     </div>
   );
 
   return (
     <div className="flex flex-col gap-4">
-      <AuthError title="Sign-in error" message={errorMsg} />
+      <AuthError id="signin-error" title="Sign-in error" message={errorMsg} />
 
       <Tabs value={authMethod} onValueChange={handleMethodChange}>
         <TabsList aria-label="Sign-in method" className="flex w-full items-stretch rounded-well">
@@ -609,8 +635,8 @@ export function SignInForm({
         </TabsList>
 
         <TabsContent value="password">
-          <form onSubmit={handleCredentialsSubmit} className={form}>
-            {emailField("signin-email")}
+          <form noValidate onSubmit={handleCredentialsSubmit} className={form}>
+            {emailField("signin-email", passwordForm.errors.email)}
 
             <div className={field}>
               <div className="flex items-center justify-between gap-2">
@@ -628,7 +654,9 @@ export function SignInForm({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 disabled={pending}
+                {...authFieldProps("signin-password", passwordForm.errors.password)}
               />
+              <AuthFieldError id="signin-password" error={passwordForm.errors.password} />
             </div>
 
             <div className="flex items-center gap-2 pointer-coarse:min-h-11">
@@ -646,7 +674,7 @@ export function SignInForm({
             <Button
               type="submit"
               variant="primary"
-              inert={pending || !email.trim() || !password}
+              inert={pending}
               className={authAction}
             >
               {pending ? (
@@ -663,15 +691,15 @@ export function SignInForm({
 
         <TabsContent value="email-otp">
           {!otpSent ? (
-            <form onSubmit={handleSendEmailOtp} className={form}>
-              {emailField("otp-email", "otp-email-hint")}
+            <form noValidate onSubmit={handleSendEmailOtp} className={form}>
+              {emailField("otp-email", emailForm.errors.email, "otp-email-hint")}
               <p id="otp-email-hint" className={hint}>
                 We will email a 6-digit code to your account.
               </p>
               <Button
                 type="submit"
                 variant="primary"
-                inert={pending || !email.trim()}
+                inert={pending}
                 className={authAction}
               >
                 {pending ? (
@@ -685,7 +713,7 @@ export function SignInForm({
               </Button>
             </form>
           ) : (
-            <form onSubmit={handleVerifyEmailOtp} className={form}>
+            <form noValidate onSubmit={handleVerifyEmailOtp} className={form}>
               <div className="flex items-center justify-between gap-2 rounded-tile bg-raised px-3 py-2 text-body-sm">
                 <span className="min-w-0 truncate text-fg-secondary">
                   Code sent to <span className="text-fg-primary">{email.trim()}</span>
@@ -711,7 +739,8 @@ export function SignInForm({
                   value={otpCode}
                   onChange={setOtpCode}
                   disabled={pending}
-                  invalid={Boolean(errorMsg)}
+                  error={codeForm.errors.code}
+                  formErrorId={errorMsg ? "signin-error" : undefined}
                 />
                 <p id="email-otp-code-hint" className={hint}>
                   Enter the 6-digit code from your email.
@@ -722,7 +751,7 @@ export function SignInForm({
                 <Button
                   type="submit"
                   variant="primary"
-                  inert={pending || otpCode.length < 6}
+                  inert={pending}
                   className={authAction}
                 >
                   {pending ? (
@@ -764,15 +793,15 @@ export function SignInForm({
               </Button>
             </div>
           ) : (
-            <form onSubmit={handleSendMagicLink} className={form}>
-              {emailField("magic-email", "magic-email-hint")}
+            <form noValidate onSubmit={handleSendMagicLink} className={form}>
+              {emailField("magic-email", emailForm.errors.email, "magic-email-hint")}
               <p id="magic-email-hint" className={hint}>
                 We will email a sign-in link to your account.
               </p>
               <Button
                 type="submit"
                 variant="primary"
-                inert={pending || !email.trim()}
+                inert={pending}
                 className={authAction}
               >
                 {pending ? (
