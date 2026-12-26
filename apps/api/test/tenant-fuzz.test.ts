@@ -269,6 +269,7 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
       "GET /api/v1/share/:token/hls/:versionId/master.m3u8",
       "GET /api/v1/share/:token/hls/:versionId/:variantName",
       "POST /api/v1/share/:token/versions/:versionId/comments",
+      "POST /api/v1/share/:token/script-versions/:versionId/comments",
       "POST /api/v1/share/:token/review-requests/:requestId/decisions",
       "GET /api/v1/share/:token/versions/:versionId/download",
     ],
@@ -454,6 +455,7 @@ describe("allowlisted routes", () => {
       ["GET", `${base}/hls/version-b/master.m3u8`],
       ["GET", `${base}/hls/version-b/720p.m3u8`],
       ["POST", `${base}/versions/version-b/comments`, { body: "x", frame: 0 }],
+      ["POST", `${base}/script-versions/script-version-b/comments`, { body: "x" }],
       ["GET", `${base}/versions/version-b/download`],
     ];
     for (const [method, url, payload] of attempts) {
