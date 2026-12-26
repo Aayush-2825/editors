@@ -67,7 +67,7 @@ export function SegmentedControl<T extends string>({
               "relative inline-flex h-control-flat items-center gap-2 rounded-control px-2 text-body-sm font-semibold whitespace-nowrap",
               "transition-colors duration-120 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center",
               selected
-                ? "bg-selected text-fg-strong after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-fg-strong"
+                ? "bg-selected text-fg-strong after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-accent-text"
                 : "text-fg-secondary hover:bg-raised hover:text-fg-strong",
             )}
           >

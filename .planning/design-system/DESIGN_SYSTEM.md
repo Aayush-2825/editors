@@ -23,33 +23,46 @@ All values below are the **dark theme**. Components use semantic names only, nev
 
 ### 2.1 Surfaces and borders
 
+"Studio Graphite": a ladder of four cool greys, each one step lighter than the one below it. Components read the role names, not the steps.
+
+| Step | Dark value | Roles that read it |
+|---|---|---|
+| `--surface-0` | `#0B0B0E` | `--bg-chrome` |
+| `--surface-1` | `#111115` | `--bg-canvas` |
+| `--surface-2` | `#18181F` | `--bg-inset`, `--bg-surface`, `--bg-raised` |
+| `--surface-3` | `#21212A` | `--bg-selected`, `--bg-floating` |
+
 | Token | Dark value | Use |
 |---|---|---|
-| `--bg-canvas` | `#050505` | page canvas |
+| `--bg-chrome` | step 0 | what stands around the work: rail, project tree, bottom tab bar, headers of tables and lanes |
+| `--bg-canvas` | step 1 | page canvas |
 | `--media-stage` | `#050505` | player stage and thumbnails' letterbox; stays dark in any theme |
-| `--bg-inset` | `#0C0C0E` | text fields, code; not containers |
-| `--bg-surface` | `#111113` | floating layers only: menus, dialogs, popovers, drawers. Not page sections |
-| `--bg-raised` | `#18181C` | controls, hover of a row |
-| `--bg-selected` | `#26262C` | selected tab, segment, list row |
-| `--border-subtle` | `#1F1F24` | decorative separators only |
-| `--border-frame` | `#33333B` | the resting edge of a flat picture (about 1.6:1 on canvas), so that an empty or dark one still has an outline; nothing else |
-| `--border-control` | `#6B6B75` | input, button-outline and chip boundaries (at least 3:1 on surface and raised) |
+| `--bg-inset` | step 2 | text fields, filters, code; not containers |
+| `--bg-surface` | step 2 | drawers, side panels, the frame of a picture. Not page sections |
+| `--bg-raised` | step 2 | secondary buttons, hover of a row |
+| `--bg-selected` | step 3 | selected tab, segment, list row, active item of the rail and tree |
+| `--bg-floating` | step 3 | menus, dialogs, popovers, tooltips, toasts |
+| `--border-subtle` | `#262630` | structural hairlines. Draw each border once: where two parts meet, one of them has it |
+| `--border-frame` | `#383844` | the resting edge of a flat picture (about 1.6:1 on canvas), so that an empty or dark one still has an outline; nothing else |
+| `--border-control` | `#6F6F7E` | input, button-outline and chip boundaries (at least 3.2:1 on all four steps) |
 | `--overlay-scrim` | `rgba(0,0,0,0.6)` | dialog backdrop |
 | `--glyph-back`, `-front`, `-edge`, `-paper` | `#3A3A44`, `#5B5B68`, `#8A8A97`, `#D4D4DC` | the solid drawings of `MediaGlyph` (12.4); nothing else |
 
-The Stitch greys `#161619`, `#1A1A1E` and `#1D1D22` collapse into `--bg-raised` or `--bg-inset`; they were not distinguishable. Unfilled progress tracks use `--track-hatch`.
+Two utilities keep hover and selection visible on the upper steps. `layer-floating` paints step 3 and moves `--bg-selected` inside it to step 1. `layer-drawer` paints step 2 and moves `--bg-raised` inside it to step 3. Unfilled progress tracks use `--track-hatch`.
 
 ### 2.2 Text and accent
 
 | Token | Dark value | Use |
 |---|---|---|
 | `--fg-strong` | `#FFFFFF` | page titles, active nav icon |
-| `--fg-primary` | `#F4F4F5` | body text (avoids pure-white halation on black) |
-| `--fg-secondary` | `#A1A1AA` | secondary text |
-| `--fg-muted` | `#8E8E98` | captions; never below 12px |
-| `--fg-disabled` | `#5A5A63` | disabled text only; never the sole disabled signal |
-| `--accent-bg` / `--accent-fg` | `#FFFFFF` / `#050505` | the one primary CTA. Nothing else is solid white |
-| `--focus-ring` | `#FFFFFF` | 2px ring, 2px offset, on every focusable element |
+| `--fg-primary` | `#F0F0F5` | body text (avoids pure-white halation on black) |
+| `--fg-secondary` | `#A1A1B0` | secondary text |
+| `--fg-muted` | `#8A8A99` | captions; never below 12px; 4.6:1 or better on all four steps |
+| `--fg-disabled` | `#5A5A66` | disabled text only; never the sole disabled signal |
+| `--accent-bg` / `--accent-fg` | `#5E6AD2` / `#FFFFFF` | the one primary CTA. No other control has this fill |
+| `--accent-bg-hover` | `#4F5BC4` | the primary CTA under the pointer |
+| `--accent-text` | `#8B95F2` | accent words and links, and the 2px bar of what is active. Never a fill |
+| `--focus-ring` | `#8B95F2` | 2px ring, 2px offset, on every focusable element |
 
 ### 2.3 Status system
 
@@ -133,7 +146,7 @@ Four shells, each its own layout: **App** (staff), **Client Portal**, **Guest Sh
 
 ### 4.1 App shell
 - Brand label shows the agency's workspace name inside tenant routes, and \"Codec Studio\" on auth pages and /admin.
-- Left rail, 48px wide, 18px icons with a 44px hit area, a hairline on its right side. Active item: `--fg-strong` icon and a 2px bar at the edge. No circle, no floating pill.
+- Left rail, 48px wide, 18px icons with a 44px hit area, a hairline on its right side. It and the tree stand on `--bg-chrome`. Active item: `--fg-strong` icon on `--bg-selected` and a 2px `--accent-text` bar at the edge. No circle, no floating pill.
 - On `/projects` and below, the **tree of clients, folders and projects** stands beside the rail (240px, collapsible, a drawer below 1024px).
 - Rail items come from one data-driven registry filtered by role and feature flag: Home, Inbox (badge, capped at 99+), Projects, Review queue, Payouts (owner and editor; hidden from scriptwriter and platform admin), Billing (owner), Team, Settings, and `+ New` pinned at the bottom. Tasks joins in P1; Chat and Scripts when their phase ships.
 - Every rail item has `aria-label`, a tooltip after 300ms hover or focus with name, and shortcut where one exists, and a "pin labels" toggle that expands the rail to 208px with text. Default is collapsed. The pin choice persists per user.
@@ -156,7 +169,7 @@ Build these once in `apps/web/src/components/ui/`. Screens compose them; screens
 - **Button**: variants `primary` (accent), `secondary` (raised, `--border-control`), `ghost`, `destructive` (outlined `--status-urgent`). Radius `sm`, 28px high in staff screens, never a pill. Loading state keeps width. `aria-disabled` instead of `disabled` when a reason tooltip exists, so keyboard users can focus it and read the reason.
 - **ConfirmButton**: first press morphs the label to the confirm wording ("Confirm approval") for 4 seconds, announced via `aria-live`; Esc, blur or timeout reverts. Used for Approve, money actions and anything that closes a request.
 - **StatusBadge**: takes a status name and label, renders dot + label **without a fill** by default; tinted only where the status is the message (portal hero, review bar).
-- **Tabs** and **SegmentedControl**: selected state is `--bg-selected` with `--fg-strong`, never solid white.
+- **Tabs** and **SegmentedControl**: selected state is `--bg-selected` with `--fg-strong` and a 2px `--accent-text` line, never the accent fill.
 - **Card**, **Well**: legacy (section 12). Not used in new or changed screens.
 - **PageHeader**: title, meta, `primaryAction` (max one), `secondaryActions`, optional tabs.
 - **DataTable**: sticky header, compact 36 or comfortable 44 rows, hairlines between rows, no outer border, tabular numbers, keyboard row navigation, cursor pagination ("Load more", no infinite scroll), empty and error states.
@@ -253,7 +266,7 @@ See 4.3. Every mutating action uses ConfirmButton and writes an audit entry. Tab
 ## 9. Lint and test rules (B1 delivers these)
 
 - ESLint bans raw hex, `rgb()`, `hsl()`, `oklch()` literals and Tailwind arbitrary values (`bg-[#...]`, `w-[37px]`). Sanctioned escape hatch for computed values: `apps/web/src/lib/design-tokens.ts` only. Token definitions live in one CSS theme file, which is exempt.
-- A unit test computes WCAG contrast for the token pairs in sections 2.1 to 2.3 and fails below the stated ratios. For status chips it composites the 14% tint over `--bg-surface` and over `--bg-raised` first, then checks `-fg` against that result (4.5:1).
+- A unit test computes WCAG contrast for the token pairs in sections 2.1 to 2.3 and fails below the stated ratios, on every one of the four steps. For status chips it composites the 14% tint over `--bg-surface` and over `--bg-raised` first, then checks `-fg` against that result (4.5:1).
 - A unit test asserts every status name has `-solid`, `-fg`, `-tint` and `-on`.
 - A unit test asserts the nav registry has no entry without a route, a role filter and a flag (no "Coming soon").
 - `PageHeader` type-checks at most one `primaryAction`.
@@ -265,8 +278,8 @@ Light theme. Folders, scripts, canvas and chat have their phases in `MASTER-EXEC
 
 ## 11. Rules from the review of the first mock-ups
 
-1. Seven near-identical greys become five surface tokens.
-2. Selected tab and segment are `--bg-selected`, not solid white. Solid white is only the primary CTA.
+1. Seven near-identical greys become four steps (2.1).
+2. Selected tab and segment are `--bg-selected`, not the accent fill. That is only the primary CTA.
 3. Full-bleed vermilion hero only for critical items; otherwise a flat section with a count.
 4. No white text directly on solid vermilion.
 5. Chips are tinted by default; solid chips are rare.
@@ -302,9 +315,9 @@ The reference is the calm of a professional review tool: the work is the only th
 | Separate two sections | 32 to 48px of space; one `--border-subtle` hairline when the content on both sides looks alike |
 | Separate rows | a 1px hairline between them, none above the first or below the last |
 | Show a group | a 14px section title and its count |
-| Show hover, selection | `--bg-raised`, `--bg-selected`, edge to edge. Selection also has `aria-selected` (or `aria-current`) and a 2px bar, a check or a tint, so it never looks like the 2px `--focus-ring` |
-| Show a control's edge | `--border-control` (3:1), on fields and outlined buttons, and at the edge of floating layers. Never on `--bg-selected` (2.85:1, below 3:1) |
-| Float above the page | menu, popover, dialog, drawer: `--bg-surface`, radius 2, separated by a `--border-control` edge or by `--overlay-scrim`. `--border-subtle` alone (about 1.2:1) is not enough. The only boxes there are |
+| Show hover, selection | `--bg-raised`, `--bg-selected`, edge to edge. Selection also has `aria-selected` (or `aria-current`) and a 2px `--accent-text` bar, a check or a tint, so it never looks like the 2px `--focus-ring` |
+| Show a control's edge | `--border-control` (3:1), on fields and outlined buttons, and at the edge of floating layers |
+| Float above the page | menu, popover, dialog: `--bg-floating`; drawer: `--bg-surface`. Radius 2, separated by a `--border-control` edge or by `--overlay-scrim`. `--border-subtle` alone (about 1.2:1) is not enough. The only boxes there are |
 | Emphasise | weight and `--fg-strong`, not size or colour |
 
 ### 12.3 Icons

@@ -69,7 +69,7 @@ export function PlatformShell({
                   href={section.href}
                   aria-current="page"
                   className={cn(
-                    "flex min-h-11 items-center border-b-2 border-fg-strong px-2 text-body-sm font-semibold text-fg-strong",
+                    "flex min-h-11 items-center border-b-2 border-accent-text px-2 text-body-sm font-semibold text-fg-strong",
                     "md:border-b-0 md:border-l-2",
                   )}
                 >

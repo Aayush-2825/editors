@@ -183,7 +183,7 @@ describe("UnderlineTabs", () => {
     render(tabs);
     const names = screen.getByRole("tab", { name: "Normal" }).className;
     expect(names).toContain("border-b-2");
-    expect(names).toContain("data-[state=active]:border-fg-strong");
+    expect(names).toContain("data-[state=active]:border-accent-text");
     expect(names).not.toMatch(/\bbg-/);
   });
 });
@@ -230,11 +230,11 @@ describe("Menu", () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
-  it("floats on --bg-surface behind a --border-control edge", async () => {
+  it("floats on --bg-floating behind a --border-control edge", async () => {
     renderWithTooltips(menu());
     await openMenu();
     expect(screen.getByRole("menu").className.split(/\s+/)).toEqual(
-      expect.arrayContaining(["bg-surface", "border", "border-control", "rounded-control"]),
+      expect.arrayContaining(["layer-floating", "border", "border-control", "rounded-control"]),
     );
   });
 });

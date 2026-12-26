@@ -163,7 +163,7 @@ export function TaskBoard({ board, movingId, awayId, onMove, ...shown }: TaskBoa
       {/* No flight back: the card has not left its place. */}
       <DragOverlay dropAnimation={null}>
         {held ? (
-          <p className="truncate rounded-control border border-control bg-surface px-2 py-3 text-body-sm font-semibold text-fg-strong">
+          <p className="truncate rounded-control border border-control layer-floating px-2 py-3 text-body-sm font-semibold text-fg-strong">
             {held.title}
           </p>
         ) : null}
@@ -259,7 +259,7 @@ function TaskLane({ lane, at, status, held, onAddInColumn, selectedTaskId, readi
 }
 
 /** Where a held card would land. */
-const LandingLine = () => <span aria-hidden="true" className="absolute inset-x-0 -top-px h-0.5 bg-fg-strong" />;
+const LandingLine = () => <span aria-hidden="true" className="absolute inset-x-0 -top-px h-0.5 bg-accent-text" />;
 
 /** The rest of the lane, under its last card. */
 function LaneEnd({ statusId, slot, children }: { statusId: string; slot: Omit<Slot, "id">; children: React.ReactNode }) {
@@ -312,7 +312,7 @@ function TaskItem({ task, slot, isHeld, isSelected, movingId, readOnly, showProj
       className={cn(
         "relative flex items-start",
         isSelected
-          ? "bg-selected before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-fg-strong"
+          ? "bg-selected before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent-text"
           : "hover:bg-raised",
       )}
     >
