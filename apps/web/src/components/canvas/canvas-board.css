@@ -1,0 +1,35 @@
+/*
+ * The board (CANVAS-MODE-PLAN section 12). Loaded with it, and every rule is below `.canvas-board`,
+ * so that no other page has any of it. The library's own rules are in its layer; these are not,
+ * and win.
+ */
+.canvas-board {
+  --xy-background-color: var(--bg-canvas);
+  --xy-edge-stroke: var(--border-control);
+  --xy-edge-stroke-width: 1.5;
+}
+
+/* The focus of the board itself stays inside its edge, which is the edge of the window. */
+.canvas-board:focus-visible {
+  outline-offset: -2px;
+}
+
+/* 4px clear of the card (DESIGN_SYSTEM 12.4). */
+.canvas-board .react-flow__node:focus-visible {
+  outline-offset: 4px;
+}
+
+/* The attribution stays, small, in a colour that can be read, and can be hit. */
+.canvas-board .react-flow__attribution {
+  background: none;
+}
+
+.canvas-board .react-flow__attribution a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
