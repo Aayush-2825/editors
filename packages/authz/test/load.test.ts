@@ -350,6 +350,23 @@ describe("a list of scripts holds exactly what `view` allows (`scriptViewConditi
     }
   });
 
+  it("is empty for someone who left while their actor was still held", async () => {
+    await seed.insert(workspaceMembers).values({ id: "m-left", userId: "u-rival", role: "editor" });
+    const stale = await actorOf("u-rival");
+    const own = `o-restricted-null-${IDS.editor}-false-live`;
+    await seed.update(scripts).set({ createdByUserId: "u-rival" }).where(eq(scripts.id, own));
+    try {
+      expect(await listed(stale)).toEqual(expect.arrayContaining([own, "o-workspace-null-null-false-live"]));
+      await seed.delete(workspaceMembers).where(eq(workspaceMembers.id, "m-left"));
+
+      const ctx = await loadPolicyContext(repo, stale, { scriptIds: ids });
+      expect(ids.filter((id) => authorize(ctx, { kind: "script", id }, "view").allow)).toEqual([]);
+      expect(await repo.select({ id: scripts.id }).from(scripts).where(scriptViewCondition(ctx))).toEqual([]);
+    } finally {
+      await seed.update(scripts).set({ createdByUserId: IDS.editor }).where(eq(scripts.id, own));
+    }
+  });
+
   it("names nobody of another workspace: a share there opens nothing here", async () => {
     const rival = createRepository(database.migrator.db).systemScope("ws-2", "test changes");
     await rival.insert(workspaceMembers).values({ id: "m-tom-2", userId: IDS.otherEditor, role: "editor" });

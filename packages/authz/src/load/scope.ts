@@ -105,7 +105,8 @@ export function visibleDeliverableCondition(ctx: PolicyContext) {
  */
 export function scriptViewCondition(ctx: PolicyContext) {
   const { actor } = ctx;
-  if (actor.kind !== "member") return inArray(scripts.id, []);
+  // No epoch: they are no longer a member, and what they wrote is closed to them too.
+  if (actor.kind !== "member" || ctx.workspace.currentEpoch === null) return inArray(scripts.id, []);
   const live = and(isNull(scripts.deletedAt), inLiveProject(scripts.projectId))!;
   if (ctx.memberProjectIds === null) return live;
   return and(

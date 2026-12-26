@@ -232,6 +232,29 @@ describe("the purge", () => {
     await handle.db.delete(scripts);
   });
 
+  it("keeps a project that holds nothing but a reviewed script, and asks for no object to go", async () => {
+    await handle.db.update(projects).set(expired()).where(eq(projects.id, "p"));
+    await handle.db.insert(scripts).values({ id: "s", workspaceId: "a", projectId: "p", title: "Reviewed" });
+    await handle.db.insert(scriptVersions).values({ id: "sv", workspaceId: "a", scriptId: "s", versionNumber: 1, label: "v1" });
+    await handle.db.insert(reviewRequests).values({
+      id: uuid(901), workspaceId: "a", projectId: "p", subjectKind: "script_version", scriptId: "s", scriptVersionId: "sv",
+      stage: "internal", status: "cancelled", statusBefore: "draft", requestedBy: "u", closedAt: new Date(),
+    });
+    let calls = 0;
+    const repo = createRepository(handle.db).systemScope("a", "script-only purge test");
+
+    await purgeWorkspace(repo, async () => void (calls += 1));
+
+    expect(calls).toBe(0);
+    expect(await idsIn(projects)).toEqual(["p"]);
+    expect((await handle.db.select().from(scripts)).map((row) => row.id)).toEqual(["s"]);
+
+    // Without the review the same project goes, so it is the review that kept it.
+    await handle.db.delete(reviewRequests).where(eq(reviewRequests.id, uuid(901)));
+    await purgeWorkspace(repo, async () => void (calls += 1));
+    expect(await idsIn(projects)).toEqual([]);
+  });
+
   it("removes a deleted folder with what went with it, and a single deleted file", async () => {
     const [top, below] = [uuid(60), uuid(61)];
     const gone = { ...expired(), deletionId: "d1" };

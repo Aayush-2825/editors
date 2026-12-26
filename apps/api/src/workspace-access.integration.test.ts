@@ -451,14 +451,20 @@ describe("chat and scripts stay inside the caller's projects", () => {
         expect(answer.statusCode, answer.body).toBeLessThan(300);
         expect(answer.body).not.toContain("yjsState");
       }
-      // The row has more columns since 0027; what the answer holds did not change.
-      const [made, copied] = answers.map((answer) => answer.json() as { script: object; version: object });
-      expect(Object.keys(made!.script).sort()).toEqual(
-        ["allowedUserIds", "approvalStatus", "convertedProjectId", "createdAt", "createdByUserId", "id", "plainText", "projectId", "title", "updatedAt", "visibility", "workspaceId"],
-      );
-      expect(Object.keys(copied!.version).sort()).toEqual(
-        ["createdAt", "createdByUserId", "id", "label", "plainText", "reason", "scriptId", "versionNumber", "workspaceId"],
-      );
+      // The row has more columns since 0027; what each of the six answers holds did not change.
+      const SCRIPT = ["allowedUserIds", "approvalStatus", "convertedProjectId", "createdAt", "createdByUserId", "id", "plainText", "projectId", "title", "updatedAt", "visibility", "workspaceId"];
+      const VERSION = ["createdAt", "createdByUserId", "id", "label", "plainText", "reason", "scriptId", "versionNumber", "workspaceId"];
+      const keys = (value: unknown) => Object.keys(value as object).sort();
+      type Body = { script: object; version: object; scripts: object[]; versions: object[] };
+      const [made, copied, renamed, reviewed, list, one] = answers.map((answer) => answer.json() as Body);
+      for (const body of [made!, renamed!, reviewed!]) expect([keys(body), keys(body.script)]).toEqual([["script"], SCRIPT]);
+      expect([keys(copied), keys(copied!.version)]).toEqual([["version"], VERSION]);
+      expect(keys(list)).toEqual(["_perm", "scripts"]);
+      expect(list!.scripts.length).toBeGreaterThan(0);
+      for (const row of list!.scripts) expect(keys(row)).toEqual(SCRIPT);
+      expect([keys(one), keys(one!.script)]).toEqual([["_perm", "approvals", "comments", "script", "versions"], SCRIPT]);
+      expect(one!.versions.length).toBeGreaterThan(0);
+      for (const row of one!.versions) expect(keys(row)).toEqual(VERSION);
       const id = (answers[1]!.json() as { version: { id: string } }).version.id;
       const [version] = await handle.db.select().from(scriptVersions).where(eq(scriptVersions.id, id));
       expect({ yjsState: version!.yjsState, plainText: version!.plainText }).toEqual(STORED);
