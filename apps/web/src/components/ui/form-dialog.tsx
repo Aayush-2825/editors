@@ -86,15 +86,36 @@ export function FormDialog({
   );
 }
 
+/** What a control says about itself while its value is refused. Spread it on the control. */
+export type InvalidProps = { "aria-invalid"?: true; "aria-describedby"?: string };
+
+export interface FieldProps {
+  label: string;
+  /** Why the value was refused, from fixed copy. Said under the control, and read out when it arrives. */
+  error?: string | null;
+  children: (id: string, invalid: InvalidProps) => React.ReactNode;
+}
+
 /** A label over its control, which takes the id. */
-export function Field({ label, children }: { label: string; children: (id: string) => React.ReactNode }) {
+export function Field({ label, error, children }: FieldProps) {
   const id = React.useId();
+  const errorId = `${id}-error`;
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <label htmlFor={id} className="text-body-sm font-semibold text-fg-primary">
         {label}
       </label>
-      {children(id)}
+      {children(id, error ? { "aria-invalid": true, "aria-describedby": errorId } : {})}
+      {error ? <FieldError id={errorId}>{error}</FieldError> : null}
     </div>
+  );
+}
+
+/** Why a value was refused, under its control, which names it in `aria-describedby`. */
+export function FieldError({ id, children }: { id: string; children: React.ReactNode }) {
+  return (
+    <p id={id} role="alert" className="text-body-sm text-status-urgent-fg">
+      {children}
+    </p>
   );
 }
