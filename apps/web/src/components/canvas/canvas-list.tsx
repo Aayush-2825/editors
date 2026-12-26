@@ -35,7 +35,7 @@ function Title({ item, leadsTo }: { item: CanvasItem; leadsTo?: string[] }) {
   return (
     <div className="py-1">
       <p>{item.view.title}</p>
-      {leadsTo ? <p className="text-caption text-fg-muted">{`Leads to ${leadsTo.join(", ")}`}</p> : null}
+      {leadsTo ? <p className="line-clamp-2 text-caption text-fg-muted">{`Leads to ${leadsTo.join(", ")}`}</p> : null}
       {isPlaying ? (
         <div className="relative mt-2 aspect-video w-full max-w-md">
           <PlayerSlot />

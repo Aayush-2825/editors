@@ -83,7 +83,8 @@ function ItemNodeView({ id, data }: NodeProps<ItemNode>) {
     if (!(event.target instanceof HTMLVideoElement)) ref.current?.closest<HTMLElement>("[data-id]")?.focus({ preventScroll: true });
   };
   return (
-    <div ref={ref} onClick={onClick} className="size-full">
+    // The library turns the pointer off in cards that cannot be moved; Play is there all the same.
+    <div ref={ref} onClick={onClick} className="pointer-events-auto size-full">
       <CanvasCard item={data.item} flat={flat} />
       {/* The ends of the arrows. Not to be seen, but the library looks for them on the page. */}
       <Handle type="target" position={Position.Left} isConnectable={false} className="invisible" />

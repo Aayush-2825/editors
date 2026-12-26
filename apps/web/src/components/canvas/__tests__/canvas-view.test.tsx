@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { unnamed } from "@/__tests__/names";
@@ -243,9 +245,13 @@ describe("the list", () => {
     const { onMove } = setUp();
     expect(await screen.findByRole("table")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show as board" }));
-    (await item("Cut 0-0")).focus();
+    const card = await item("Cut 0-0");
+    card.focus();
     press("ArrowRight", { shiftKey: true });
     expect(onMove).not.toHaveBeenCalled();
+    // The library lets nothing in a card be pressed when it cannot be moved. Play still can.
+    expect(card.style.pointerEvents).toBe("none");
+    expect(within(card).getByRole("button", { name: "Play Cut 0-0" }).closest(".pointer-events-auto")).not.toBeNull();
   });
 });
 
@@ -256,6 +262,10 @@ describe("what can be hit", () => {
     const isLarge = (node: HTMLElement) => /(^|\s)min-h-11(\s|$)/.test(node.className) && /(^|\s)min-w-11(\s|$)/.test(node.className);
     const small = () => screen.getAllByRole("button").filter((node) => !isLarge(node)).map((node) => node.outerHTML.slice(0, 120));
     expect(small()).toEqual([]);
+    // The library's link, too: its rule, for any pointer.
+    const css = readFileSync(path.resolve(import.meta.dirname, "../canvas-board.css"), "utf8");
+    expect(css).not.toContain("@media");
+    expect(/\.react-flow__attribution a \{[^}]*\}/.exec(css)![0]).toMatch(/min-width: 44px;\s+min-height: 44px;/);
     fireEvent.click(screen.getByRole("button", { name: "Show as list" }));
     expect(small()).toEqual([]);
   });

@@ -7,7 +7,6 @@
   --xy-background-color: var(--bg-canvas);
   --xy-edge-stroke: var(--border-control);
   --xy-edge-stroke-width: 1.5;
-  --xy-attribution-background-color: var(--bg-canvas);
 }
 
 /* The focus of the board itself stays inside its edge, which is the edge of the window. */
@@ -20,18 +19,17 @@
   outline-offset: 4px;
 }
 
-/* The attribution stays, small, in a colour that can be read. */
-.canvas-board .react-flow__attribution a {
-  color: var(--fg-muted);
-  font-size: 12px;
+/* The attribution stays, small, in a colour that can be read, and can be hit. */
+.canvas-board .react-flow__attribution {
+  background: none;
 }
 
-@media (pointer: coarse) {
-  .canvas-board .react-flow__attribution a {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 44px;
-    min-height: 44px;
-  }
+.canvas-board .react-flow__attribution a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  color: var(--fg-muted);
+  font-size: 12px;
 }
