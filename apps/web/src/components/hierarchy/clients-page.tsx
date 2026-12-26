@@ -9,6 +9,7 @@ import { AccessRequestsPanel } from "@/components/projects/access-requests-panel
 import {
   Button,
   EmptyState,
+  FilterBar,
   Input,
   LoadMore,
   PageHeader,
@@ -139,7 +140,7 @@ export function ClientsPage() {
             />
           ) : (
             <>
-              <div className="flex items-center justify-between gap-3">
+              <FilterBar className="flex-nowrap justify-between">
                 <div className="w-full sm:w-64">
                   <Input
                     flat
@@ -151,7 +152,7 @@ export function ClientsPage() {
                   />
                 </div>
                 <ViewToggle value={lens} onChange={setLens} />
-              </div>
+              </FilterBar>
               {items.length === 0 ? (
                 <p className="py-4 text-body-sm text-fg-secondary">
                   {list.loading ? "Searching…" : "No clients match."}

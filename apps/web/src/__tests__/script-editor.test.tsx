@@ -2,6 +2,8 @@
  * SV1b: the editor shows and writes the live document, and nothing else. The real
  * BlockNote editor runs here; only the network side of the provider is replaced.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import * as React from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -102,6 +104,33 @@ const surface = (container: HTMLElement) =>
 const write = (container: HTMLElement, text: string) => act(() => void surface(container).commands.insertContent(text));
 
 describe("ScriptBlockNoteEditor", () => {
+  it("stands in a column that can be read, with every heading below the title of the page", async () => {
+    open();
+    await sync(live()[0]!, FILLED);
+    const column = document.querySelector(".script-column")!;
+    expect(column.className.split(" ")).toEqual(expect.arrayContaining(["max-w-3xl", "w-full"]));
+    expect(column.className).not.toMatch(/\brounded-|\bborder\b/);
+    const css = readFileSync(path.resolve(import.meta.dirname, "../styles/theme.css"), "utf8");
+    const title = Number(css.match(/--text-h1:\s*(\d+)px/)![1]);
+    const levels = [...css.matchAll(/--level:\s*(\d+)px/g)].map((match) => Number(match[1]));
+    expect(levels).toHaveLength(3);
+    for (const level of levels) expect(level).toBeLessThan(title);
+    // BlockNote leaves `data-level` out for a first-level heading.
+    const rules = [...css.matchAll(/(\.script-column \[data-content-type="heading"\][^{]*)\{[^}]*--level:\s*(\d+)px/g)];
+    const sizeOf = (level?: string) => {
+      const heading = document.createElement("div");
+      heading.dataset.contentType = "heading";
+      if (level) heading.dataset.level = level;
+      const parent = document.createElement("div");
+      parent.className = "script-column";
+      parent.append(heading);
+      return Number(rules.filter(([, selector]) => heading.matches(selector!.trim())).at(-1)![2]);
+    };
+    expect([undefined, "1", "2", "3", "4"].map(sizeOf)).toEqual([18, 18, 16, 15, 15]);
+    // Its own style sheet asks for Inter on the editor itself, whatever the theme says.
+    expect(css).toMatch(/\.script-column \.bn-editor \{[^}]*font-family: var\(--font-sans\)/);
+  });
+
   it("keeps one live provider, also when React mounts it twice", async () => {
     open();
     await settle();

@@ -84,7 +84,7 @@ export function Row({ title, meta, details, leading, trailing, current = false, 
       className={cn(
         "relative flex items-center data-[drop=over]:bg-selected",
         current
-          ? "bg-selected before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-fg-strong"
+          ? "bg-selected before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent-text"
           : "hover:bg-raised",
       )}
     >

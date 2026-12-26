@@ -40,7 +40,7 @@ export function SettingsPanes({ current, children }: { current: SettingsPane | n
                 aria-current={id === current ? "page" : undefined}
                 className={cn(
                   "flex min-h-control-flat items-center border-l-2 px-3 text-body-sm font-semibold pointer-coarse:min-h-11",
-                  id === current ? "border-fg-strong text-fg-strong" : "border-transparent text-fg-secondary hover:bg-raised",
+                  id === current ? "border-accent-text text-fg-strong" : "border-transparent text-fg-secondary hover:bg-raised",
                 )}
               >
                 {label}

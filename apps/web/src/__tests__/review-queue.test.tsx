@@ -80,10 +80,10 @@ describe("the table", () => {
     open();
     const table = within(await screen.findByRole("table", { name: "Needs review" }));
     expect(table.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
-      "Picture", "Name", "Client and project", "Version", "Waiting on", "Due", "Assignee",
+      "Video", "Name", "Client and project", "Version", "Waiting on", "Due", "Assignee",
     ]);
     const [, first, second] = table.getAllByRole("row");
-    for (const text of ["Acme · Spring film", "v3", "Client · 3 days", "Priya", ", overdue"]) expect(first!.textContent).toContain(text);
+    for (const text of ["Acme · Spring film", "v3", "Client · 3d ago", "Priya", ", overdue"]) expect(first!.textContent).toContain(text);
     // The list is in the order of the due date, so one without says so.
     expect(second!.textContent).toContain("No date");
     expect(second!.textContent).toContain("Unassigned");
@@ -200,7 +200,7 @@ describe("the other states", () => {
     open();
     const list = within(await screen.findByRole("list", { name: "Needs review" }));
     expect(screen.queryByRole("table")).toBeNull();
-    expect(list.getAllByRole("link")[0]!.textContent).toContain("Teaser v3Acme · Spring filmNo date · Client · 3 days · Priya");
+    expect(list.getAllByRole("link")[0]!.textContent).toContain("Teaser v3Acme · Spring filmNo date · Client · 3d ago · Priya");
     fireEvent.keyDown(document.body, { key: "j" });
     expect(document.activeElement?.tagName).toBe("A");
     fireEvent.click(screen.getByRole("radio", { name: "Delivered 40" }));

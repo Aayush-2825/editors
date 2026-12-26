@@ -206,7 +206,7 @@ it.each([
   await screen.findByRole("button", { name: `Actions for ${name}` });
   const drawing = (await section()).querySelector("svg[data-glyph]")!;
   expect(drawing.getAttribute("data-glyph")).toBe(shape);
-  expect(drawing.querySelector("text")?.textContent ?? null).toBe(onPage);
+  expect(drawing.parentElement!.querySelector("[data-badge]")?.textContent ?? null).toBe(onPage);
 });
 
 describe("whose", () => {

@@ -3,7 +3,7 @@
 import * as React from "react";
 import { ClapperboardIcon } from "lucide-react";
 import type { ProjectStatus } from "@repo/shared";
-import { Button, EmptyState, InlineSelect, Input, LoadMore, Row, RowList, Section, SkeletonRows, StatusLabel, useToast } from "@/components/ui";
+import { Button, EmptyState, FilterBar, InlineSelect, Input, LoadMore, Row, RowList, Section, SkeletonRows, StatusLabel, useToast } from "@/components/ui";
 import { api, type WorkspaceProjectRow } from "@/lib/api-client";
 import { crumbHref, dueText, plural, PROJECT_STATUS } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
@@ -99,8 +99,8 @@ export function MyProjects() {
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="w-full sm:w-64">
+      <FilterBar className="max-sm:grid max-sm:grid-cols-2">
+        <div className="col-span-2 w-full sm:w-64">
           <Input
             flat
             type="search"
@@ -111,6 +111,7 @@ export function MyProjects() {
           />
         </div>
         <InlineSelect
+          field
           label="Status"
           value={status}
           onChange={setStatus}
@@ -118,6 +119,7 @@ export function MyProjects() {
         />
         {others ? (
           <InlineSelect
+            field
             label="Whose"
             value={scope}
             onChange={setScope}
@@ -127,7 +129,7 @@ export function MyProjects() {
             ]}
           />
         ) : null}
-      </div>
+      </FilterBar>
       {shown.length === 0 ? (
         <p className="py-4 text-body-sm text-fg-secondary">No projects match.</p>
       ) : (

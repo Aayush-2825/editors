@@ -95,9 +95,11 @@ export function DataTable<Row>({
                   key={col.id}
                   scope="col"
                   className={cn(
-                    "sticky top-0 z-10 border-b border-subtle bg-canvas px-2 py-2 text-left text-caption whitespace-nowrap text-fg-secondary",
+                    "sticky top-0 z-10 border-b border-subtle bg-chrome px-2 py-2 text-left text-caption whitespace-nowrap text-fg-secondary",
                     col.numeric && "text-right",
                     col.hideOnMobile && "max-md:hidden",
+                    // With its cells, or a column that stands further in would not stand under its name.
+                    col.className,
                   )}
                 >
                   {col.header}

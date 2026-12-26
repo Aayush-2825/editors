@@ -65,6 +65,12 @@ afterEach(() => {
 });
 
 describe("ScriptEditorPage", () => {
+  it("has its title in the size of a page title, also where it can be changed", async () => {
+    await open();
+    // Marked important: the merge of class names in @repo/ui takes `text-h1` for a colour and drops it.
+    expect(screen.getByDisplayValue("Pilot").className.split(" ")).toContain("text-h1!");
+  });
+
   it("connects the live script on the page's own host, where the session cookie is sent", async () => {
     vi.stubEnv("NEXT_PUBLIC_REALTIME_URL", "http://realtime.elsewhere.test:4005");
     await open();

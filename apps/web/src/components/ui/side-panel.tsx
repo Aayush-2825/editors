@@ -42,7 +42,7 @@ export function SidePanel({ title, onClose, children }: SidePanelProps) {
         event.preventDefault();
         onClose();
       }}
-      className="flex h-full w-panel shrink-0 flex-col border-l border-subtle -outline-offset-2"
+      className="flex h-full w-panel shrink-0 flex-col border-l border-subtle layer-drawer -outline-offset-2"
     >
       <div className="flex h-topbar shrink-0 items-center justify-between gap-4 px-4">
         <h2 id={headingId} className="truncate text-section text-fg-strong">

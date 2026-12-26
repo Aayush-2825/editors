@@ -2,10 +2,10 @@
 
 import * as React from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { FolderIcon } from "lucide-react";
+import { AudioLinesIcon, FolderIcon } from "lucide-react";
 import { RAW_FOLDER_LIMITS } from "@repo/shared";
 import { MoveTreeDialog } from "@/components/hierarchy/move-tree-dialog";
-import { Button, Checkbox, Dialog, DialogContent, ErrorState, Field, FormDialog, Input, Skeleton, SkeletonRows, type TreeNode } from "@/components/ui";
+import { Button, Checkbox, Dialog, DialogContent, ErrorState, Field, FormDialog, Input, Skeleton, SkeletonRows, formatTimecode, type TreeNode } from "@/components/ui";
 import { api, ApiClientError, type RawFileRow, type RawFolderRow } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { fileSize } from "@/lib/file-size";
@@ -13,7 +13,7 @@ import { ICON_STROKE } from "@/lib/icon-stroke";
 import { offers } from "@/lib/perm";
 import { errorCopy } from "@/lib/reason-copy";
 import { roleLabel } from "@/lib/role-label";
-import { isPicture, mayPlay, playerOf, RawFilePicture } from "./raw-file-look";
+import { isPicture, isSound, mayPlay, playerOf, RawFilePicture, typeOf } from "./raw-file-look";
 import { nameOf, type RawEntry } from "./use-raw";
 
 const ROOT = "root";
@@ -198,7 +198,7 @@ export function RawFileDialog({ projectId, file, steps, onDownload, onClose }: R
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogContent
         flat
-        className="max-w-4xl"
+        className={isSound(file.name) ? "max-w-xl" : "max-w-4xl"}
         title={file.name}
         description={fileSize(file.sizeBytes)}
         onKeyDown={onKeyDown}
@@ -233,6 +233,19 @@ export function RawFileDialog({ projectId, file, steps, onDownload, onClose }: R
     </Dialog>
   );
 }
+
+/** Sound has nothing to look at: one line with an icon and the player. */
+const AudioStrip = ({ children }: { children: React.ReactNode }) => (
+  <div data-audio-strip="" className="flex min-h-15 items-center gap-3 border border-subtle bg-surface px-4 py-2">
+    <AudioLinesIcon
+      data-glyph="sound"
+      aria-hidden="true"
+      strokeWidth={ICON_STROKE}
+      className="size-6 shrink-0 text-fg-secondary"
+    />
+    {children}
+  </div>
+);
 
 const STAGE = "aspect-video w-full bg-media-stage object-contain";
 
@@ -282,10 +295,9 @@ function RawFileView({ projectId, file }: { projectId: string; file: RawFileRow 
     shown = <video src={url} controls aria-label={file.name} onError={onBroken} className={STAGE} />;
   } else if (url && player === "audio") {
     shown = (
-      <>
-        <RawFilePicture file={file} />
-        <audio src={url} controls aria-label={file.name} onError={onBroken} className="mt-3 w-full" />
-      </>
+      <AudioStrip>
+        <audio src={url} controls aria-label={file.name} onError={onBroken} className="flat-player h-11 min-w-0 flex-1" />
+      </AudioStrip>
     );
   } else if (url || poster) {
     const isCovered = poster !== null && loadedUrl !== url;
@@ -318,12 +330,20 @@ function RawFileView({ projectId, file }: { projectId: string; file: RawFileRow 
   } else if (isWaiting && (isPicture(file.name) || !file.media.posterUrl)) {
     shown = (
       <div aria-busy="true">
-        <Skeleton className="aspect-video w-full" />
+        <Skeleton className={isSound(file.name) ? "h-15 w-full" : "aspect-video w-full"} />
         <span className="sr-only">Loading</span>
       </div>
     );
   } else {
-    shown = <RawFilePicture file={file} />;
+    shown = isSound(file.name) ? (
+      <AudioStrip>
+        <span className="min-w-0 truncate text-body-sm text-fg-secondary tabular-nums">
+          {[typeOf(file.name), file.media.durationMs && formatTimecode(file.media.durationMs)].filter(Boolean).join(" · ")}
+        </span>
+      </AudioStrip>
+    ) : (
+      <RawFilePicture file={file} />
+    );
   }
 
   return (

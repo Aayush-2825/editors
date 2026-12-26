@@ -26,7 +26,7 @@ export function UnderlineTabsTrigger({
       className={cn(
         "-mb-px inline-flex min-h-row-flat items-center border-b-2 border-transparent text-body-sm font-semibold",
         "text-fg-secondary transition-colors duration-120 ease-out hover:text-fg-strong",
-        "data-[state=active]:border-fg-strong data-[state=active]:text-fg-strong pointer-coarse:min-h-11",
+        "data-[state=active]:border-accent-text data-[state=active]:text-fg-strong pointer-coarse:min-h-11",
         className,
       )}
       {...props}
