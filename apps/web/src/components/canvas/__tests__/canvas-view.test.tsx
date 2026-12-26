@@ -19,6 +19,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 const note: CanvasItem = {
@@ -57,12 +58,16 @@ describe("the board", () => {
     expect(document.querySelectorAll(".react-flow__edge")).toHaveLength(1);
   });
 
-  it("shows everything on one press, what was far off too", async () => {
+  it("shows everything on one press, what was far off too, without the library's warning", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     setUp();
     await item("Cut 0-0");
     fireEvent.click(screen.getByRole("button", { name: "Show everything" }));
     expect(await item("Cut 30-0")).toBeTruthy();
     expect(screen.getAllByRole("group")).toHaveLength(ITEMS.length);
+    // The other one it gives here is about styles, which jsdom does not load.
+    expect(warn.mock.calls.flat().filter((text) => String(text).includes("getNodesBounds"))).toEqual([]);
   });
 
   it("keeps the library's small attribution", async () => {

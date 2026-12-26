@@ -7,7 +7,6 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
-  getNodesBounds,
   useReactFlow,
   useReactFlowStoreApi,
   useViewportStore,
@@ -145,7 +144,7 @@ function Board({ items, edges, onMove, onlyVisible = true, tools }: CanvasBoardP
   const root = React.useRef<HTMLDivElement>(null);
   const toolbar = React.useRef<HTMLDivElement>(null);
   const [said, setSaid] = React.useState("");
-  const { zoomIn, zoomOut, fitBounds, setCenter } = useReactFlow();
+  const { zoomIn, zoomOut, fitBounds, getNodesBounds, setCenter } = useReactFlow();
   const { viewportStore } = useReactFlowStoreApi();
   const { activeId, play, stop } = usePlayer();
 
