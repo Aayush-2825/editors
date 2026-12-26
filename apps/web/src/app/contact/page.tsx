@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Contact | Codec Studio",
+  title: "Contact",
   description: "Contact Codec Studio.",
 };
 
