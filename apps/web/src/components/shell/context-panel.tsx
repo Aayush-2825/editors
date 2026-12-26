@@ -14,6 +14,11 @@ export interface ContextPanelProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   defaultOpen?: boolean;
+  /**
+   * Lets go of what the panel shows, such as the chosen task. Where the panel covers the page,
+   * closing it does that instead of hiding it, so that the same thing can be chosen again.
+   */
+  onDismiss?: () => void;
 }
 
 /**
@@ -21,7 +26,7 @@ export interface ContextPanelProps {
  * beside the page; below that it covers it, and is a dialog then: the focus goes in,
  * stays, and returns (DESIGN_SYSTEM 4.1). Beside the page it takes no focus by itself.
  */
-export function ContextPanel({ title, children, open: openProp, onOpenChange, defaultOpen = true }: ContextPanelProps) {
+export function ContextPanel({ title, children, open: openProp, onOpenChange, defaultOpen = true, onDismiss }: ContextPanelProps) {
   const [inner, setInner] = React.useState(defaultOpen);
   const isBeside = useMinWidth(1280);
   const panelId = React.useId();
@@ -65,6 +70,14 @@ export function ContextPanel({ title, children, open: openProp, onOpenChange, de
     </div>
   );
 
+  if (!isBeside && onDismiss) {
+    // There while something is chosen, also when it was collapsed beside the page before.
+    return (
+      <Drawer open onOpenChange={onDismiss}>
+        <DrawerContent title={title}>{children}</DrawerContent>
+      </Drawer>
+    );
+  }
   if (!isBeside) {
     return (
       <>
