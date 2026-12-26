@@ -1,7 +1,8 @@
 /**
  * Previews of raw footage (FOLDERS-V2-AND-HIERARCHY-PLAN §7.4), from the outbox
  * event `project_file.preview_requested`. One at a time, and after the videos
- * that wait for review: it steps aside while one of those is encoded or queued.
+ * that wait for review: it steps aside for as long as one of those is encoded or
+ * queued, and one that arrives meanwhile waits for the preview in the slot.
  */
 import { mkdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
@@ -10,6 +11,7 @@ import { PREVIEW_QUEUE } from "@repo/events";
 import { buildDerivedPrefix, isWorkspaceObjectKey, type StorageClient } from "@repo/storage";
 import { DelayedError, Worker, type ConnectionOptions, type Job, type Queue } from "bullmq";
 import { MediaRejectedError } from "./media-policy.js";
+import { createMediaSlot, type MediaSlot } from "./media-slot.js";
 import { renderPreview, type RenderPreview } from "./preview.js";
 
 /** How long a job holds its file; renewed every `PREVIEW_HEARTBEAT_MS` while it runs. */
@@ -17,9 +19,8 @@ export const PREVIEW_LEASE_MS = 2 * 60_000;
 export const PREVIEW_HEARTBEAT_MS = 30_000;
 /** Starts before a file is given up (one that keeps crashing the worker). */
 export const MAX_PREVIEW_ATTEMPTS = 5;
-/** How soon a job that stepped aside looks again, and for how long it goes on doing so. */
+/** How soon a job that stepped aside looks again. */
 export const PREVIEW_YIELD_MS = 30_000;
-export const PREVIEW_MAX_YIELD_MS = 15 * 60_000;
 
 export interface PreviewJobPayload {
   workspaceId: string;
@@ -85,21 +86,22 @@ export function createPreviewProcessor(deps: {
   tmpRootDir: string;
   /** A video waits for its encode or is in it. */
   isBusy: () => Promise<boolean>;
+  /** Shared with the review videos, which run FFmpeg in the same container. */
+  slot?: MediaSlot;
   render?: RenderPreview;
 }) {
   const render = deps.render ?? renderPreview;
-  return async function processPreviewJob(
-    job: Pick<Job<PreviewJobPayload>, "id" | "data" | "timestamp" | "moveToDelayed">,
-    token?: string,
-  ) {
-    const { workspaceId, projectFileId } = job.data;
-    // A delayed job keeps its attempts (BullMQ DelayedError).
-    const comeBack = async (at: number): Promise<never> => {
-      await job.moveToDelayed(at, token);
-      throw new DelayedError();
-    };
-    if (Date.now() - job.timestamp < PREVIEW_MAX_YIELD_MS && (await deps.isBusy())) await comeBack(Date.now() + PREVIEW_YIELD_MS);
+  const slot = deps.slot ?? createMediaSlot();
+  type PreviewJob = Pick<Job<PreviewJobPayload>, "id" | "data" | "moveToDelayed">;
 
+  // A delayed job keeps its attempts (BullMQ DelayedError).
+  async function comeBack(job: PreviewJob, token: string | undefined, at: number): Promise<never> {
+    await job.moveToDelayed(at, token);
+    throw new DelayedError();
+  }
+
+  async function processPreviewJob(job: PreviewJob, token?: string) {
+    const { workspaceId, projectFileId } = job.data;
     const repo = createRepository(deps.db).systemScope(workspaceId, "raw footage preview");
     const claimed = await claim(repo, projectFileId);
     if (claimed.kind === "skip") return { projectFileId, skipped: true as const };
@@ -109,7 +111,7 @@ export function createPreviewProcessor(deps: {
       console.error(`[alert] [worker] Preview of ${projectFileId} ${error}`);
       return { projectFileId, skipped: true as const };
     }
-    if (claimed.kind === "busy") return comeBack(claimed.until.getTime() + 1_000);
+    if (claimed.kind === "busy") return comeBack(job, token, claimed.until.getTime() + 1_000);
 
     // Read from our own table, and still proven: a poisoned row must not reach another workspace.
     if (!isWorkspaceObjectKey(claimed.objectKey, workspaceId)) {
@@ -152,6 +154,12 @@ export function createPreviewProcessor(deps: {
       release();
       await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
     }
+  }
+
+  return async (job: PreviewJob, token?: string) => {
+    // The queue is asked first: between the look at the slot and the taking of it nothing can come.
+    if ((await deps.isBusy()) || slot.isTaken()) return comeBack(job, token, Date.now() + PREVIEW_YIELD_MS);
+    return slot.run(() => processPreviewJob(job, token));
   };
 }
 
@@ -161,6 +169,7 @@ export function createPreviewWorker(options: {
   storage: StorageClient;
   tmpRootDir: string;
   transcodeQueue: Pick<Queue, "getJobCounts">;
+  slot: MediaSlot;
 }) {
   const { connection, transcodeQueue, ...deps } = options;
   const processor = createPreviewProcessor({

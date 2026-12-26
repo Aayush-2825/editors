@@ -47,10 +47,13 @@ export function isSafeRelativePath(rel: string): boolean {
   return isPlainKeySyntax(rel);
 }
 
-/** Bump when the encode output changes; a re-run under a new value writes a new prefix. */
-export const DERIVED_PIPELINE_VERSION = "p1";
+/**
+ * Bump when the encode output changes; a re-run under a new value writes a new prefix. Every row
+ * stores its own full keys, so what `p1` made (4 s segments, JPEG poster, sprites) stays readable.
+ */
+export const DERIVED_PIPELINE_VERSION = "p2";
 
-/** `workspaces/{ws}/derived/{versionId}/{pipelineVersion}` (no trailing slash): HLS, poster and sprite output. */
+/** `workspaces/{ws}/derived/{versionId}/{pipelineVersion}` (no trailing slash): HLS and poster output. */
 export function buildDerivedPrefix(
   workspaceId: string,
   versionId: string,

@@ -13,6 +13,7 @@ import { createWorkerHealthServer } from "./health.js";
 import { createUploadJanitorWorker, scheduleUploadJanitor } from "./uploads/upload-janitor.js";
 import { createPurgeWorker, schedulePurge } from "./purge/purge-worker.js";
 import { startWorkerOutboxRelay, TRANSCODE_QUEUE, watchOutbox } from "./outbox-relay.js";
+import { createMediaSlot } from "./video/media-slot.js";
 import { createPreviewWorker } from "./video/preview-worker.js";
 import { createVideoTranscodeWorker, VIDEO_TRANSCODE_QUEUE_NAME } from "./video/video-worker.js";
 import {
@@ -132,12 +133,14 @@ const storage = createStorageClient({
   accessKeyId: env.s3AccessKeyId,
   secretAccessKey: env.s3SecretAccessKey,
 });
+const mediaSlot = createMediaSlot();
 const videoWorker = createVideoTranscodeWorker({
   connection: redis,
   db: dbHandle.db,
   storage,
   tmpRootDir: env.transcodeTmpDir,
   concurrency: 1,
+  slot: mediaSlot,
 });
 
 // A8: the outbox relay hands each event to the queues its type routes to (§6.4).
@@ -158,6 +161,7 @@ const previewWorker = createPreviewWorker({
   storage,
   tmpRootDir: env.transcodeTmpDir,
   transcodeQueue,
+  slot: mediaSlot,
 });
 previewWorker.on("failed", (job, err) => {
   console.error(`[worker] Preview ${job?.id ?? "unknown"} failed: ${err.message}`);

@@ -29,14 +29,17 @@ describe("@repo/storage key builders and presign TTL", () => {
   });
 
   it("builds the derived prefix from workspace, version and pipeline version", () => {
-    expect(buildDerivedPrefix("ws-1", "ver-1")).toBe("workspaces/ws-1/derived/ver-1/p1");
-    expect(buildDerivedPrefix("ws-1", "ver-1", "p2")).toBe("workspaces/ws-1/derived/ver-1/p2");
+    expect(buildDerivedPrefix("ws-1", "ver-1")).toBe("workspaces/ws-1/derived/ver-1/p2");
+    // What the last pipeline made stays where it is, and readable.
+    const p1 = `${buildDerivedPrefix("ws-1", "ver-1", "p1")}/master.m3u8`;
+    expect(p1).toBe("workspaces/ws-1/derived/ver-1/p1/master.m3u8");
+    expect(isWorkspaceDerivedKey(p1, "ws-1")).toBe(true);
   });
 
   it("accepts only plain derived keys of the same workspace", () => {
     const ok = `${buildDerivedPrefix("ws-1", "ver-1")}/master.m3u8`;
     expect(isWorkspaceDerivedKey(ok, "ws-1")).toBe(true);
-    expect(derivedKeyDirectory(ok)).toBe("workspaces/ws-1/derived/ver-1/p1");
+    expect(derivedKeyDirectory(ok)).toBe("workspaces/ws-1/derived/ver-1/p2");
     expect(isWorkspaceDerivedKey(ok, "ws-2")).toBe(false);
     expect(isWorkspaceDerivedKey(ok, "ws-")).toBe(false);
     expect(isWorkspaceDerivedKey("workspaces/ws-2/derived/ver-9/p1/master.m3u8", "ws-1")).toBe(false);

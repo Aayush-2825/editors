@@ -6,7 +6,8 @@ import { SYSTEM_ACTOR, versionProcessingMachine, type VersionProcessingCommand }
 import type { StorageClient } from "@repo/storage";
 import { DelayedError, Worker, type ConnectionOptions, type Job } from "bullmq";
 import { assertJobKeys } from "./media-policy.js";
-import { probeVideoMetadata, transcodeToHlsAndAssets } from "./transcode.js";
+import type { MediaSlot } from "./media-slot.js";
+import { POSTER_FILE, probeVideoMetadata, transcodeToHlsAndAssets } from "./transcode.js";
 
 export const VIDEO_TRANSCODE_QUEUE_NAME = "video-transcode" as const;
 
@@ -30,6 +31,8 @@ export interface CreateVideoWorkerOptions {
   storage: StorageClient;
   tmpRootDir: string;
   concurrency?: number;
+  /** Shared with the previews, which run FFmpeg in the same container. */
+  slot?: MediaSlot;
 }
 
 type Repo = ReturnType<ReturnType<typeof createRepository>["systemScope"]>;
@@ -160,8 +163,9 @@ export function createVideoTranscodeProcessor(deps: {
   db: Database;
   storage: StorageClient;
   tmpRootDir: string;
+  slot?: MediaSlot;
 }) {
-  return async function processVideoJob(
+  async function processVideoJob(
     job: Pick<Job<VideoTranscodeJobPayload>, "id" | "data"> & Partial<Pick<Job<VideoTranscodeJobPayload>, "moveToDelayed">>,
     token?: string,
   ) {
@@ -227,8 +231,9 @@ export function createVideoTranscodeProcessor(deps: {
           transcodeClaimedUntil: null,
           transcodeAttempts: 0,
           hlsMasterKey: `${previewPrefix}/master.m3u8`,
-          posterKey: `${previewPrefix}/poster.jpg`,
-          vttSpriteKey: `${previewPrefix}/sprites.vtt`,
+          posterKey: `${previewPrefix}/${POSTER_FILE}`,
+          // No player shows them. Versions made by `p1` keep theirs.
+          vttSpriteKey: null,
           fpsNum: metadata.fpsNum,
           fpsDen: metadata.fpsDen,
           durationFrames: Math.round(
@@ -256,7 +261,11 @@ export function createVideoTranscodeProcessor(deps: {
       release();
       await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
     }
-  };
+  }
+
+  const { slot } = deps;
+  // Before the claim: a job that waits for a preview does not hold its version meanwhile.
+  return slot ? (...job: Parameters<typeof processVideoJob>) => slot.run(() => processVideoJob(...job)) : processVideoJob;
 }
 
 export function createVideoTranscodeWorker(options: CreateVideoWorkerOptions) {
@@ -264,6 +273,7 @@ export function createVideoTranscodeWorker(options: CreateVideoWorkerOptions) {
     db: options.db,
     storage: options.storage,
     tmpRootDir: options.tmpRootDir,
+    slot: options.slot,
   });
 
   return new Worker<VideoTranscodeJobPayload>(

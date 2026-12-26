@@ -9,7 +9,7 @@ import { probeVideoMetadata, transcodeToHlsAndAssets } from "./transcode.js";
 const execFileAsync = promisify(execFile);
 
 describe("worker FFmpeg HLS transcoding pipeline", () => {
-  it("probes a real MP4 and generates adaptive HLS playlists, segments, poster, and VTT sprites", async () => {
+  it("probes a real MP4 and generates adaptive HLS playlists, segments and a poster", async () => {
     const workDir = path.join(os.tmpdir(), `codec-ffmpeg-test-${Date.now()}`);
     const inputPath = path.join(workDir, "sample.mp4");
     const outDir = path.join(workDir, "out");
@@ -48,18 +48,14 @@ describe("worker FFmpeg HLS transcoding pipeline", () => {
       expect(keys).toContain("master.m3u8");
       expect(keys).toContain("720p.m3u8");
       expect(keys).toContain("480p.m3u8");
-      expect(keys).toContain("poster.jpg");
-      expect(keys).toContain("sprite.jpg");
-      expect(keys).toContain("sprites.vtt");
+      expect(keys).toContain("poster.webp");
+      expect(outputs.files.find((f) => f.relativeKey === "poster.webp")?.contentType).toBe("image/webp");
+      expect(await firstVideoStream(outputs.posterPath)).toMatchObject({ codec_name: "webp", width: 640, height: 360 });
       expect(keys.some((k) => k.endsWith(".ts"))).toBe(true);
 
       const masterText = await readFile(outputs.masterPlaylistPath, "utf-8");
       expect(masterText).toContain("720p.m3u8");
       expect(masterText).toContain("480p.m3u8");
-
-      const vttText = await readFile(outputs.vttPath, "utf-8");
-      expect(vttText).toContain("WEBVTT");
-      expect(vttText).toContain("sprite.jpg#xywh=");
     } finally {
       await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -134,7 +130,7 @@ describe("worker FFmpeg HLS transcoding pipeline", () => {
     ["ProRes 4:2:2 10-bit", "standard", "yuv422p10le", "640x360", "640x360"],
     ["ProRes 4:4:4 10-bit", "4444", "yuv444p10le", "640x360", "640x360"],
     ["ProRes 4:4:4 with an odd height", "4444", "yuv444p10le", "640x361", "638x360"],
-  ])("encodes a %s source as an 8-bit 4:2:0 proxy with poster and sprite", async (_name, profile, pixFmt, size, proxySize) => {
+  ])("encodes a %s source as an 8-bit 4:2:0 proxy with a poster", async (_name, profile, pixFmt, size, proxySize) => {
     const workDir = await mkdtemp(path.join(os.tmpdir(), "codec-ffmpeg-prores-"));
     const inputPath = path.join(workDir, "master.mov");
     const outDir = path.join(workDir, "out");
@@ -154,7 +150,6 @@ describe("worker FFmpeg HLS transcoding pipeline", () => {
       expect(await firstVideoStream(path.join(outDir, "480p.m3u8"))).toMatchObject({ profile: "Main", pix_fmt: "yuv420p", width, height });
       expect(await readFile(outputs.masterPlaylistPath, "utf-8")).toContain(`RESOLUTION=${proxySize}`);
       expect((await stat(outputs.posterPath)).size).toBeGreaterThan(0);
-      expect((await stat(path.join(outDir, "sprite.jpg"))).size).toBeGreaterThan(0);
     } finally {
       await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -222,6 +217,63 @@ describe("worker FFmpeg HLS transcoding pipeline", () => {
       expect(meta).toMatchObject({ vfr: true, fpsNum: 24000, fpsDen: 1001, proxyFpsNum: 24000, proxyFpsDen: 1001 });
       await transcodeToHlsAndAssets(inputPath, outDir, meta);
       expect(await proxyRate(outDir)).toBe("24000/1001");
+    } finally {
+      await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }, 60_000);
+
+  // The source has its frame number burned in as ten bars, one a bit; the proxy is read back and every
+  // frame is compared with the one the player would name for it (§9.2: |error| <= 1).
+  it.each(["24000/1001", "25/1", "30000/1001", "30/1", "60/1"])("shows the right frame at %s fps, in 2 s segments that start on a keyframe", async (rate) => {
+    const [num, den] = rate.split("/").map(Number) as [number, number];
+    const workDir = await mkdtemp(path.join(os.tmpdir(), "codec-ffmpeg-frames-"));
+    const inputPath = path.join(workDir, "burned.mp4");
+    const outDir = path.join(workDir, "out");
+    try {
+      await execFileAsync("ffmpeg", [
+        "-y", "-f", "lavfi", "-i", `color=c=black:s=320x180:r=${rate}:d=5`,
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=5",
+        "-vf", "format=yuv420p,geq=lum='if(bitand(floor(N/pow(2,floor(X*10/W))),1),235,16)':cb=128:cr=128",
+        "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", inputPath,
+      ]);
+      const outputs = await transcodeToHlsAndAssets(inputPath, outDir, await probeVideoMetadata(inputPath));
+      const playlist = path.join(outDir, "480p.m3u8");
+
+      const { stdout: probed } = await execFileAsync("ffprobe", [
+        "-v", "quiet", "-print_format", "json", "-show_entries", "packet=codec_type,pts_time,flags", playlist,
+      ]);
+      const packets = (JSON.parse(probed) as { packets: Array<{ codec_type: string; pts_time: string; flags: string }> }).packets;
+      const zero = Math.min(...packets.map((packet) => Number(packet.pts_time)));
+      const video = packets.filter((packet) => packet.codec_type === "video").sort((a, b) => Number(a.pts_time) - Number(b.pts_time));
+
+      const { stdout: raw } = (await execFileAsync(
+        "ffmpeg",
+        ["-v", "error", "-i", playlist, "-map", "0:v:0", "-vf", "scale=10:1:flags=area,format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
+        { encoding: "buffer", maxBuffer: 1 << 24 },
+      )) as unknown as { stdout: Buffer };
+      expect(raw.length / 10).toBe(video.length);
+      expect(video.length).toBeGreaterThan((4.5 * num) / den);
+      const worst = Math.max(
+        ...video.map((packet, i) => {
+          const burned = [...raw.subarray(i * 10, i * 10 + 10)].reduce((n, luma, bit) => n + (luma > 125 ? 2 ** bit : 0), 0);
+          return Math.abs(Math.round(((Number(packet.pts_time) - zero) * num) / den) - burned);
+        }),
+      );
+      expect(worst).toBeLessThanOrEqual(1);
+
+      const lengths = [...(await readFile(playlist, "utf-8")).matchAll(/#EXTINF:([\d.]+)/g)].map((match) => Number(match[1]));
+      expect(lengths).toHaveLength(3);
+      for (const length of lengths.slice(0, -1)) expect(length).toBeCloseTo(2, 1);
+      const gop = Math.ceil((2 * num) / den);
+      expect(video.flatMap((packet, i) => (packet.flags.startsWith("K") ? [i] : []))).toEqual([0, gop, 2 * gop]);
+      expect(await readFile(playlist, "utf-8")).toContain("#EXT-X-INDEPENDENT-SEGMENTS");
+
+      // The master playlist describes the stream as ffprobe sees it.
+      const { profile, level } = (await firstVideoStream(playlist)) as { profile: string; level: number };
+      expect(profile).toBe("Main");
+      expect(await readFile(outputs.masterPlaylistPath, "utf-8")).toMatch(
+        new RegExp(`CODECS="avc1\\.4d[0-9a-f]{2}${level.toString(16).padStart(2, "0")},mp4a\\.40\\.2",FRAME-RATE=${(num / den).toFixed(3)}`),
+      );
     } finally {
       await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
     }
