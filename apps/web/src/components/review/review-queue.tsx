@@ -97,9 +97,9 @@ const COLUMNS: DataTableColumn<QueueRow>[] = [
   {
     id: "name",
     header: "Name",
-    // The row opens it; the link is for a new tab.
+    // The row opens it too; the link has a tab stop of its own, and can go to a new tab.
     cell: (row) => (
-      <Link href={hrefOf(row)} tabIndex={-1} onClick={(event) => event.stopPropagation()} className="font-semibold text-fg-strong hover:underline">
+      <Link href={hrefOf(row)} onClick={(event) => event.stopPropagation()} className="font-semibold text-fg-strong hover:underline">
         {row.name}
       </Link>
     ),

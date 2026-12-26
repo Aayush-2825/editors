@@ -304,12 +304,12 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
                   <span className="flex items-center gap-4">
                     <span className="w-24 truncate max-xl:hidden">{dueOf(video)}</span>
                     <span className="flex w-36 max-md:hidden">{editorOf(video)}</span>
-                    <span className="flex md:w-40">{statusOf(video)}</span>
                     <span className="w-20 text-right max-md:hidden">
                       {video.versionNumber === null ? "Planned" : `Version ${video.versionNumber}`}
                     </span>
                   </span>
                 }
+                control={<div className="flex md:w-40">{statusOf(video)}</div>}
                 trailing={menu ? <ActionMenu title={video.name}>{menu}</ActionMenu> : undefined}
               />
             );

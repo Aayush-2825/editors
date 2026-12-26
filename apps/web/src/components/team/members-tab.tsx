@@ -143,12 +143,7 @@ function MemberList({ me, perm, clients, members, onChanged }: MembersTabProps &
       id: "menu",
       header: "Actions",
       className: "w-22",
-      // The keys of an open menu are the menu's, not the table's.
-      cell: (member) => (
-        <div role="presentation" onKeyDown={(event) => event.stopPropagation()}>
-          {menuOf(member)}
-        </div>
-      ),
+      cell: menuOf,
     },
   ];
 

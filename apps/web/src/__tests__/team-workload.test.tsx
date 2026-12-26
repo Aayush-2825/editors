@@ -290,7 +290,7 @@ describe("one person's work", () => {
   it("leaves out what matters least beside the panel, and says when in short", async () => {
     open("?tab=workload&person=priya");
     await screen.findByRole("complementary", { name: "Priya" });
-    const table = screen.getByRole("table", { name: "Workload of the team" });
+    const table = screen.getByRole("grid", { name: "Workload of the team" });
     const heads = within(table).getAllByRole("columnheader").map((head) => head.textContent);
     expect(heads).not.toContain("Due soon");
     expect(heads).not.toContain("Delivered this week");
@@ -306,7 +306,7 @@ describe("one person's work", () => {
     }));
     open("?tab=workload&person=priya");
     await screen.findByRole("dialog", { name: "Priya" });
-    const heads = within(screen.getByRole("table", { name: "Workload of the team", hidden: true }))
+    const heads = within(screen.getByRole("grid", { name: "Workload of the team", hidden: true }))
       .getAllByRole("columnheader", { hidden: true })
       .map((head) => head.textContent);
     expect(heads).toEqual(expect.arrayContaining(["Due soon", "Delivered this week"]));

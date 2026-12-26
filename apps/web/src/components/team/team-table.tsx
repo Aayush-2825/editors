@@ -27,7 +27,6 @@ const columnsOf = (when: (iso: string) => string): DataTableColumn<TeamPerson>[]
         <Initial name={name} />
         <Link
           href={personHref(userId)}
-          tabIndex={-1}
           onClick={(event) => {
             if (event.metaKey || event.ctrlKey || event.shiftKey) event.stopPropagation();
             else event.preventDefault();

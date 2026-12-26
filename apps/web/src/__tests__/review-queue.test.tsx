@@ -78,7 +78,7 @@ describe("the table", () => {
   it("has the planned columns, no status column, and the view as its title", async () => {
     mocks.getReviewQueue.mockResolvedValue(page([item("d1", "Teaser", { dueAt: at(-1) }), item("d2", "Trailer", { assignee: null })]));
     open();
-    const table = within(await screen.findByRole("table", { name: "Needs review" }));
+    const table = within(await screen.findByRole("grid", { name: "Needs review" }));
     expect(table.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
       "Video", "Name", "Client and project", "Version", "Waiting on", "Due", "Assignee",
     ]);
@@ -94,6 +94,7 @@ describe("the table", () => {
     open();
     const link = await screen.findByRole("link", { name: "Teaser" });
     expect(link.getAttribute("href")).toBe("/projects/p1/videos/v-d1");
+    expect(link.tabIndex).toBe(0);
     fireEvent.keyDown(link.closest("tr")!, { key: "Enter" });
     expect(router.push).toHaveBeenCalledExactlyOnceWith("/projects/p1/videos/v-d1");
   });

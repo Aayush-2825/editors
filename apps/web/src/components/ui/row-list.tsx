@@ -43,6 +43,8 @@ export type RowProps = {
   meta?: React.ReactNode;
   /** More of it, before `meta`; below 1024px a second line under the title. */
   details?: React.ReactNode;
+  /** A control among the details, such as a status to choose. It stands after `meta` and outside the link. */
+  control?: React.ReactNode;
   /** A 16px icon or a small picture. */
   leading?: React.ReactNode;
   /** At most one control, always visible: usually a menu. */
@@ -61,7 +63,7 @@ export type RowProps = {
   );
 
 /** One line, 36 or 44px by density and never below 44px on touch, with hover from edge to edge. */
-export function Row({ title, meta, details, leading, trailing, current = false, dragProps, href, onOpen, onSelect, selected, onSelectedChange }: RowProps) {
+export function Row({ title, meta, details, control, leading, trailing, current = false, dragProps, href, onOpen, onSelect, selected, onSelectedChange }: RowProps) {
   const target = {
     "data-row-target": "",
     "aria-current": current || undefined,
@@ -106,6 +108,7 @@ export function Row({ title, meta, details, leading, trailing, current = false, 
           {content}
         </Link>
       )}
+      {control ? <div className="flex shrink-0 items-center px-2">{control}</div> : null}
       {trailing}
     </li>
   );
