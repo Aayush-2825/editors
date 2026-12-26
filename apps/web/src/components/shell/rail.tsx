@@ -24,7 +24,7 @@ const rowClass = (pinned: boolean, active = false) =>
   cn(
     "relative flex min-h-11 w-full items-center justify-center gap-3 text-body-sm transition-colors duration-120 -outline-offset-2",
     "hover:bg-raised hover:text-fg-strong aria-expanded:bg-raised aria-expanded:text-fg-strong",
-    active ? "font-semibold text-fg-strong" : "text-fg-secondary",
+    active ? "bg-selected font-semibold text-fg-strong hover:bg-selected" : "text-fg-secondary",
     pinned && "xl:justify-start xl:gap-4 xl:px-4",
   );
 
@@ -45,7 +45,7 @@ function RailLink({ item, pinned }: { item: ShellNavItem; pinned: boolean }) {
         className={rowClass(pinned, item.active)}
       >
         {item.active ? (
-          <span data-active-bar aria-hidden="true" className="absolute inset-y-2 left-0 w-0.5 bg-fg-strong" />
+          <span data-active-bar aria-hidden="true" className="absolute inset-y-2 left-0 w-0.5 bg-accent-text" />
         ) : null}
         <NavIcon item={item} />
         <Label pinned={pinned}>{item.label}</Label>
@@ -76,7 +76,7 @@ export function Rail({ items, newEntries, pinned, onPinnedChange, brand }: RailP
     <nav
       aria-label="Primary"
       className={cn(
-        "sticky top-0 hidden h-dvh w-12 shrink-0 flex-col border-r border-subtle pb-2 lg:flex",
+        "sticky top-0 hidden h-dvh w-12 shrink-0 flex-col border-r border-subtle bg-chrome pb-2 lg:flex",
         pinned && "xl:w-rail-expanded",
       )}
     >

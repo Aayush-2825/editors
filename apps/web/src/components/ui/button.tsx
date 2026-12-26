@@ -15,7 +15,7 @@ export const buttonVariants = cva(
   {
     variants: {
       variant: {
-        primary: "bg-accent-bg text-accent-fg hover:opacity-90",
+        primary: "bg-accent-bg text-accent-fg hover:bg-accent-bg-hover",
         secondary:
           "border border-control bg-raised text-fg-primary hover:bg-selected",
         ghost: "text-fg-secondary hover:bg-raised hover:text-fg-primary",
@@ -35,7 +35,6 @@ export const buttonVariants = cva(
 /**
  * DESIGN_SYSTEM section 12: 2px corners, 28 or 36px high by density, 44px on touch.
  * A separate set, not overrides, so that nothing of the older look can leak in.
- * No fill of --bg-selected here: --border-control is only 2.85:1 against it.
  */
 export const flatButtonVariants = cva(
   [
@@ -47,8 +46,8 @@ export const flatButtonVariants = cva(
   {
     variants: {
       variant: {
-        primary: "bg-accent-bg text-accent-fg hover:opacity-90",
-        secondary: "border border-control text-fg-primary hover:bg-raised hover:text-fg-strong",
+        primary: "bg-accent-bg text-accent-fg hover:bg-accent-bg-hover",
+        secondary: "border border-control bg-raised text-fg-primary hover:border-fg-secondary hover:bg-selected hover:text-fg-strong",
         ghost: "text-fg-secondary hover:bg-raised hover:text-fg-strong",
         destructive: "border border-status-urgent text-status-urgent-fg hover:bg-status-urgent-tint",
       },

@@ -51,7 +51,8 @@ function destination(key: string, from: number, targets: readonly HTMLElement[])
 }
 
 /**
- * Pictures with 16px between them, in as many columns of at least 130px as fit.
+ * Pictures with 16px between them and 24px under them, in as many columns of at least 280px
+ * as fit, four at most.
  * Every item stays in the tab order; the arrows, Home and End also move between them.
  */
 export function MediaGrid({ selectable = false, selecting = false, children, ...rest }: MediaGridProps) {
@@ -74,7 +75,7 @@ export function MediaGrid({ selectable = false, selecting = false, children, ...
         aria-label={rest["aria-label"]}
         aria-multiselectable={selectable || undefined}
         onKeyDown={onKeyDown}
-        className="grid grid-cols-media gap-4"
+        className="grid grid-cols-media gap-x-4 gap-y-6"
       >
         {children}
       </div>

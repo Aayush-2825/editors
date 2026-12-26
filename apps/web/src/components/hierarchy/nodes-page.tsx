@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClapperboardIcon, FolderIcon } from "lucide-react";
-import { Button, EmptyState, LoadMore, PageHeader, SkeletonRows, useToast, ViewToggle } from "@/components/ui";
+import { Button, EmptyState, FilterBar, LoadMore, PageHeader, SkeletonRows, useToast, ViewToggle } from "@/components/ui";
 import { api, type HierarchyNodesResponse, type HierarchyPlace } from "@/lib/api-client";
 import { crumbHref, dueText, HIERARCHY_KEY, insideOf, keyOfPlace, plural, PROJECT_STATUS } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
@@ -100,9 +100,9 @@ export function NodesPage({ place }: { place: HierarchyPlace }) {
         />
       ) : (
         <div className="flex flex-col gap-3">
-          <div className="flex justify-end">
+          <FilterBar className="justify-end">
             <ViewToggle value={lens} onChange={setLens} />
-          </div>
+          </FilterBar>
           <NodeCollection label={`In ${path.at(-1)!.name}`} mode={lens} items={items} />
           {list.hasMore ? <LoadMore flat loading={list.loadingMore} onClick={list.loadMore} /> : null}
         </div>

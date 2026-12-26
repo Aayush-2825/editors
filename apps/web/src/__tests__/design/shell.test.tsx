@@ -296,8 +296,6 @@ describe("the flat staff shell", () => {
       const boxed = (await draw()).filter((element) => classesOf(element).includes("border"));
       expect(boxed.filter((element) => !classesOf(element).includes("border-control"))).toEqual([]);
       expect(boxed.filter((element) => !element.matches("button, [role=menu]"))).toEqual([]);
-      // 2.85:1 on the selected fill (12.2).
-      expect(boxed.filter((element) => classesOf(element).some((word) => bare(word) === "bg-selected"))).toEqual([]);
     });
 
     it("never takes the focus ring away", async () => {

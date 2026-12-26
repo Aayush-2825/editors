@@ -12,12 +12,13 @@ import {
   EmptyState,
   ErrorState,
   Field,
+  FilterBar,
   FormDialog,
   InlineLabel,
   InlineSelect,
   LoadMore,
-  MediaGrid,
   MediaGlyph,
+  MediaGrid,
   MediaItem,
   permMenu,
   Row,
@@ -226,8 +227,9 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
           : undefined
       }
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <FilterBar>
         <InlineSelect
+          field
           label="Status"
           value={status ?? "all"}
           onChange={(next) => void setUrl({ status: next === "all" ? null : next })}
@@ -238,6 +240,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
         />
         {groups.names.length > 0 || group ? (
           <InlineSelect
+            field
             label="Group"
             value={group ?? ""}
             onChange={(next) => void setUrl({ group: next || null })}
@@ -248,6 +251,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
           />
         ) : null}
         <InlineSelect
+          field
           label="Editor"
           value={editor ?? "all"}
           onChange={(next) => void setUrl({ editor: next === "all" ? null : next })}
@@ -261,7 +265,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
           <ViewToggle value={lens} onChange={setLens} />
           {sectionMenu ? <ActionMenu title="Edited">{sectionMenu}</ActionMenu> : null}
         </div>
-      </div>
+      </FilterBar>
       {list.error && !list.first ? (
         <ErrorState flat message={errorCopy(list.error, "Could not load videos.")} onRetry={() => void list.reload()} />
       ) : list.loading || !isReady ? (

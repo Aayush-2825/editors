@@ -16,7 +16,7 @@ export type Rgb = readonly [number, number, number];
 const themePath = path.resolve(import.meta.dirname, "../../styles/theme.css");
 
 export interface Tokens {
-  /** Every `--name: value` declaration, first one wins. */
+  /** Every `--name: value` declaration, first one wins; one that only names another has the value of that. */
   raw: Map<string, string>;
   /** Names declared in the `@theme inline` block. */
   theme: Set<string>;
@@ -29,6 +29,16 @@ export function readTokens(file = themePath): Tokens {
   for (const m of css.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
     const name = m[1] as string;
     if (!raw.has(name)) raw.set(name, (m[2] as string).trim());
+  }
+  const alias = (value: string) => value.match(/^var\((--[\w-]+)\)$/)?.[1];
+  for (const name of raw.keys()) {
+    const seen = new Set([name]);
+    let value = raw.get(name) as string;
+    for (let next = alias(value); next !== undefined && raw.has(next) && !seen.has(next); next = alias(value)) {
+      seen.add(next);
+      value = raw.get(next) as string;
+    }
+    raw.set(name, value);
   }
   const theme = new Set<string>();
   const start = css.indexOf("@theme inline");

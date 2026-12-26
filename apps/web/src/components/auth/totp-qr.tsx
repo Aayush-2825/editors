@@ -34,7 +34,7 @@ export function TotpQrCode({ uri }: { uri: string }) {
   }
 
   return (
-    <div className="inline-flex rounded-md border border-border bg-accent-bg p-3">
+    <div className="inline-flex rounded-md border border-border bg-fg-strong p-3">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={dataUrl}

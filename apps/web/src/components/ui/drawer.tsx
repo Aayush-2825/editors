@@ -38,7 +38,7 @@ export function DrawerContent({ title, description, footer, side = "right", chil
         }}
         onCloseAutoFocus={giveBack}
         className={cn(
-          "fixed inset-y-0 z-50 flex w-full flex-col border-control bg-surface -outline-offset-2",
+          "fixed inset-y-0 z-50 flex w-full flex-col border-control layer-drawer -outline-offset-2",
           side === "left" ? "left-0 max-w-80 border-r" : "right-0 max-w-105 border-l",
         )}
       >

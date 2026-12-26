@@ -15,7 +15,6 @@ import {
   useCreateBlockNote,
 } from "@blocknote/react";
 import { BlockNoteView, darkDefaultTheme, type Theme } from "@blocknote/mantine";
-import "@blocknote/core/fonts/inter.css";
 import "@blocknote/mantine/style.css";
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import {
@@ -27,6 +26,7 @@ import {
 } from "lucide-react";
 import * as Y from "yjs";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/cn";
 import { collabColors } from "@/lib/design-tokens";
 
 const studioBlockNoteTheme: Theme = {
@@ -35,7 +35,7 @@ const studioBlockNoteTheme: Theme = {
     ...darkDefaultTheme.colors,
     editor: {
       text: "var(--fg-primary)",
-      background: "var(--bg-surface)",
+      background: "var(--bg-canvas)",
     },
     menu: {
       text: "var(--fg-primary)",
@@ -61,14 +61,8 @@ const studioBlockNoteTheme: Theme = {
     sideMenu: "var(--fg-muted)",
     highlights: darkDefaultTheme.colors.highlights,
   },
-  borderRadius: 10,
-};
-
-/** On a page without boxes: the ground of the page, and corners of 2px. */
-const flatBlockNoteTheme: Theme = {
-  ...studioBlockNoteTheme,
-  colors: { ...studioBlockNoteTheme.colors, editor: { text: "var(--fg-primary)", background: "var(--bg-canvas)" } },
   borderRadius: 2,
+  fontFamily: "var(--font-sans)",
 };
 
 const ScriptSectionBlock = createReactBlockSpec(
@@ -506,11 +500,12 @@ function ScriptSurface({
   }, [editor, onSnapshotReady]);
 
   return (
-    <div className={flat ? "min-h-64" : "min-h-130 rounded-2xl border border-border bg-surface p-4 sm:p-6"}>
+    // A column that can be read: a line of the whole page is twice too long.
+    <div className={cn("script-column w-full max-w-3xl", flat ? "min-h-64" : "mx-auto min-h-130")}>
       <BlockNoteView
         editor={editor as unknown as BlockNoteEditor}
         editable={editable}
-        theme={flat ? flatBlockNoteTheme : studioBlockNoteTheme}
+        theme={studioBlockNoteTheme}
         slashMenu={false}
         onSelectionChange={() => {
           try {

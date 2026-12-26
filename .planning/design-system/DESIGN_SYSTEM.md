@@ -23,33 +23,45 @@ All values below are the **dark theme**. Components use semantic names only, nev
 
 ### 2.1 Surfaces and borders
 
+"Studio Graphite": a ladder of four cool greys, each one step lighter than the one below it. Components read the role names, not the steps.
+
+| Step | Dark value | Roles that read it |
+|---|---|---|
+| `--surface-0` | `#0B0B0E` | `--bg-chrome` |
+| `--surface-1` | `#111115` | `--bg-canvas` |
+| `--surface-2` | `#18181F` | `--bg-inset`, `--bg-surface`, `--bg-raised` |
+| `--surface-3` | `#21212A` | `--bg-selected`, `--bg-floating` |
+
 | Token | Dark value | Use |
 |---|---|---|
-| `--bg-canvas` | `#050505` | page canvas |
+| `--bg-chrome` | step 0 | what stands around the work: rail, project tree, bottom tab bar, headers of tables and lanes |
+| `--bg-canvas` | step 1 | page canvas |
 | `--media-stage` | `#050505` | player stage and thumbnails' letterbox; stays dark in any theme |
-| `--bg-inset` | `#0C0C0E` | text fields, code; not containers |
-| `--bg-surface` | `#111113` | floating layers only: menus, dialogs, popovers, drawers. Not page sections |
-| `--bg-raised` | `#18181C` | controls, hover of a row |
-| `--bg-selected` | `#26262C` | selected tab, segment, list row |
-| `--border-subtle` | `#1F1F24` | decorative separators only |
-| `--border-frame` | `#33333B` | the resting edge of a flat picture (about 1.6:1 on canvas), so that an empty or dark one still has an outline; nothing else |
-| `--border-control` | `#6B6B75` | input, button-outline and chip boundaries (at least 3:1 on surface and raised) |
+| `--bg-inset` | step 2 | text fields, filters, code; not containers |
+| `--bg-surface` | step 2 | drawers, side panels, the frame of a picture. Not page sections |
+| `--bg-raised` | step 2 | secondary buttons, hover of a row |
+| `--bg-selected` | step 3 | selected tab, segment, list row, active item of the rail and tree |
+| `--bg-floating` | step 3 | menus, dialogs, popovers, tooltips, toasts |
+| `--border-subtle` | `#262630` | structural hairlines. Draw each border once: where two parts meet, one of them has it |
+| `--border-frame` | `#383844` | the resting edge of a flat picture (about 1.6:1 on canvas), so that an empty or dark one still has an outline; nothing else |
+| `--border-control` | `#6F6F7E` | input, button-outline and chip boundaries (at least 3.2:1 on all four steps) |
 | `--overlay-scrim` | `rgba(0,0,0,0.6)` | dialog backdrop |
-| `--glyph-back`, `-front`, `-edge`, `-paper` | `#3A3A44`, `#5B5B68`, `#8A8A97`, `#D4D4DC` | the solid drawings of `MediaGlyph` (12.4); nothing else |
 
-The Stitch greys `#161619`, `#1A1A1E` and `#1D1D22` collapse into `--bg-raised` or `--bg-inset`; they were not distinguishable. Unfilled progress tracks use `--track-hatch`.
+Two utilities keep hover and selection visible on the upper steps. `layer-floating` paints step 3 and moves `--bg-selected` inside it to step 1. `layer-drawer` paints step 2 and moves `--bg-raised` inside it to step 3. Unfilled progress tracks use `--track-hatch`.
 
 ### 2.2 Text and accent
 
 | Token | Dark value | Use |
 |---|---|---|
 | `--fg-strong` | `#FFFFFF` | page titles, active nav icon |
-| `--fg-primary` | `#F4F4F5` | body text (avoids pure-white halation on black) |
-| `--fg-secondary` | `#A1A1AA` | secondary text |
-| `--fg-muted` | `#8E8E98` | captions; never below 12px |
-| `--fg-disabled` | `#5A5A63` | disabled text only; never the sole disabled signal |
-| `--accent-bg` / `--accent-fg` | `#FFFFFF` / `#050505` | the one primary CTA. Nothing else is solid white |
-| `--focus-ring` | `#FFFFFF` | 2px ring, 2px offset, on every focusable element |
+| `--fg-primary` | `#F0F0F5` | body text (avoids pure-white halation on black) |
+| `--fg-secondary` | `#A1A1B0` | secondary text |
+| `--fg-muted` | `#8A8A99` | captions; never below 12px; 4.6:1 or better on all four steps |
+| `--fg-disabled` | `#5A5A66` | disabled text only; never the sole disabled signal |
+| `--accent-bg` / `--accent-fg` | `#5E6AD2` / `#FFFFFF` | the one primary CTA. No other control has this fill |
+| `--accent-bg-hover` | `#4F5BC4` | the primary CTA under the pointer |
+| `--accent-text` | `#8B95F2` | accent words and links, and the 2px bar of what is active. Never a fill |
+| `--focus-ring` | `#8B95F2` | 2px ring, 2px offset, on every focusable element |
 
 ### 2.3 Status system
 
@@ -78,7 +90,7 @@ Tint is the solid colour at 14% alpha composited over the surface it sits on. Te
 Rules:
 - Default chip is **tinted** (tint background, `-fg` text, leading dot). Solid chips only for the single hero status on a page (portal hero, review status bar).
 - Vermilion is never used as a decorative or "danger-looking" accent on a normal action (no red dot on "Request changes").
-- Status colours never encode quantity. Charts use the `--viz-1` to `--viz-5` single-hue ramp: `#1B2A3D`, `#24476B`, `#2F6AA3`, `#4A8AD0`, `#60A5FA`.
+- Status colours never encode quantity. Charts use the `--viz-1` to `--viz-5` ramp from graphite to indigo: `#262633`, `#333A73`, `#4A55AE`, `#5E6AD2`, `#8B95F2`.
 - Do not put white text on solid vermilion: white on `#FA4A1D` is about 3.5:1, which fails AA for body text. Use `--status-urgent-on`.
 - Role badges are neutral; Client uses info tint, never status colours.
 
@@ -100,6 +112,8 @@ Check before relying on it: the Plus Jakarta Sans font file must contain the `tn
 
 Mono is only for timecodes, version labels (`v2`) and audit before/after values. Metrics and tables use `font-variant-numeric: tabular-nums`. Minimum text size is 12px.
 
+The space of Plus Jakarta Sans is only 0.17em wide, so `--word-gap` (0.1em) is added to every element, form controls included, and taken back in mono. Figures are `tabular-nums` everywhere, from the body.
+
 ### 2.5 Spacing, radii, layout constants
 
 - Spacing scale: 4, 8, 12, 16, 20, 24, 32. `rail-w` 48, `topbar-h` 52, page gutter 16 (24 from 1440 up).
@@ -114,7 +128,7 @@ Mono is only for timecodes, version labels (`v2`) and audit before/after values.
 ### 2.7 Density
 
 `data-density="comfortable"` (client portal, guest, settings) and `"compact"` (staff lists, Kanban, queues, tables).
-- Row height: 44 / 36. Control height: 36 / 28. On touch devices every hit area is at least 44px, whatever the drawn size.
+- Row height: 44 / 36. Control height: 36 / 28. A `FilterBar` is 36 at any density (`--toolbar-h`). On touch devices every hit area is at least 44px, whatever the drawn size.
 - Default is `compact` inside the staff app and `comfortable` in the portal, guest and settings screens (`AppStudioFrame density="comfortable"`).
 - `p-card` and `--card-pad` serve the screens not yet moved to section 12. New sections have no inner padding: the page gutter is the edge.
 - Page gutter: 16 below 1440px wide, 24 from 1440 up, at either density.
@@ -133,7 +147,7 @@ Four shells, each its own layout: **App** (staff), **Client Portal**, **Guest Sh
 
 ### 4.1 App shell
 - Brand label shows the agency's workspace name inside tenant routes, and \"Codec Studio\" on auth pages and /admin.
-- Left rail, 48px wide, 18px icons with a 44px hit area, a hairline on its right side. Active item: `--fg-strong` icon and a 2px bar at the edge. No circle, no floating pill.
+- Left rail, 48px wide, 18px icons with a 44px hit area, a hairline on its right side. It and the tree stand on `--bg-chrome`. Active item: `--fg-strong` icon on `--bg-selected` and a 2px `--accent-text` bar at the edge. No circle, no floating pill.
 - On `/projects` and below, the **tree of clients, folders and projects** stands beside the rail (240px, collapsible, a drawer below 1024px).
 - Rail items come from one data-driven registry filtered by role and feature flag: Home, Inbox (badge, capped at 99+), Projects, Review queue, Payouts (owner and editor; hidden from scriptwriter and platform admin), Billing (owner), Team, Settings, and `+ New` pinned at the bottom. Tasks joins in P1; Chat and Scripts when their phase ships.
 - Every rail item has `aria-label`, a tooltip after 300ms hover or focus with name, and shortcut where one exists, and a "pin labels" toggle that expands the rail to 208px with text. Default is collapsed. The pin choice persists per user.
@@ -153,13 +167,13 @@ Four shells, each its own layout: **App** (staff), **Client Portal**, **Guest Sh
 
 Build these once in `apps/web/src/components/ui/`. Screens compose them; screens do not restyle them.
 
-- **Button**: variants `primary` (accent), `secondary` (raised, `--border-control`), `ghost`, `destructive` (outlined `--status-urgent`). Radius `sm`, 28px high in staff screens, never a pill. Loading state keeps width. `aria-disabled` instead of `disabled` when a reason tooltip exists, so keyboard users can focus it and read the reason.
+- **Button**: variants `primary` (accent), `secondary` (raised, `--border-control`: uploads, exports, downloads, Cancel), `ghost`, `destructive` (outlined `--status-urgent`). Radius `sm`, 28px high in staff screens, never a pill. Loading state keeps width. `aria-disabled` instead of `disabled` when a reason tooltip exists, so keyboard users can focus it and read the reason.
 - **ConfirmButton**: first press morphs the label to the confirm wording ("Confirm approval") for 4 seconds, announced via `aria-live`; Esc, blur or timeout reverts. Used for Approve, money actions and anything that closes a request.
 - **StatusBadge**: takes a status name and label, renders dot + label **without a fill** by default; tinted only where the status is the message (portal hero, review bar).
-- **Tabs** and **SegmentedControl**: selected state is `--bg-selected` with `--fg-strong`, never solid white.
+- **Tabs** and **SegmentedControl**: selected state is `--bg-selected` with `--fg-strong` and a 2px `--accent-text` line, never the accent fill.
 - **Card**, **Well**: legacy (section 12). Not used in new or changed screens.
 - **PageHeader**: title, meta, `primaryAction` (max one), `secondaryActions`, optional tabs.
-- **DataTable**: sticky header, compact 36 or comfortable 44 rows, hairlines between rows, no outer border, tabular numbers, keyboard row navigation, cursor pagination ("Load more", no infinite scroll), empty and error states.
+- **DataTable**: sticky header, compact 36 or comfortable 44 rows, header on `--bg-chrome`, hairlines between rows, no outer border, tabular numbers, keyboard row navigation, cursor pagination ("Load more", no infinite scroll), empty and error states.
 - **ThumbnailFrame**: 16:9 or 9:16 letterboxed on `--media-stage`, timecode badge bottom right, version chip top left. `alt=""` (the title is adjacent). States: image, `processing` (spinner and "Processing"), `failed` and `missing` (film icon). Alt text must never render over a broken image.
 - **Timecode**: `MM:SS` in lists, `MM:SS:FF` in the player and when editing a comment's time. Store frames or milliseconds. Details shows the version's fps.
 - **VersionChip** and **VersionStack**: mono labels, latest marked, older versions show a "Superseded" note and Approve is disabled on them.
@@ -172,7 +186,7 @@ Build these once in `apps/web/src/components/ui/`. Screens compose them; screens
 - Order by usefulness: Needs your action, Studio Snapshot, Waiting on Review, Editors and Workload, then Pipeline, Storage and Plan, Upload Cadence.
 - **Needs your action**: solid `--status-urgent-solid` fill with `--status-urgent-on` text only when at least one item has severity `critical` (client-facing overdue, payment failure). Otherwise a flat section with a vermilion count. With zero items it shrinks to a single "All clear" row. Show at most 3 rows and "View all N". "Inactive editor" is not urgent; it lives as a status in the Workload table.
 - Money actions (payout "Approve") open a confirm step that names payee and amount.
-- Charts: cadence heatmap uses the viz ramp with a legend and a numeric tooltip; every chart has an `aria-label` summary and a text/table fallback. Pipeline bars show count and percent as text.
+- Charts: cadence heatmap is a calendar of 18px squares in the viz ramp, with a legend and a numeric tooltip on hover and focus; every chart has an `aria-label` summary and a text/table fallback. Pipeline bars show count and percent as text.
 - Heights: the first two sections are visible without scrolling at 1280x800. Sections, not cards (section 12).
 
 ### 6.2 Home (editor)
@@ -253,7 +267,7 @@ See 4.3. Every mutating action uses ConfirmButton and writes an audit entry. Tab
 ## 9. Lint and test rules (B1 delivers these)
 
 - ESLint bans raw hex, `rgb()`, `hsl()`, `oklch()` literals and Tailwind arbitrary values (`bg-[#...]`, `w-[37px]`). Sanctioned escape hatch for computed values: `apps/web/src/lib/design-tokens.ts` only. Token definitions live in one CSS theme file, which is exempt.
-- A unit test computes WCAG contrast for the token pairs in sections 2.1 to 2.3 and fails below the stated ratios. For status chips it composites the 14% tint over `--bg-surface` and over `--bg-raised` first, then checks `-fg` against that result (4.5:1).
+- A unit test computes WCAG contrast for the token pairs in sections 2.1 to 2.3 and fails below the stated ratios, on every one of the four steps. For status chips it composites the 14% tint over `--bg-surface` and over `--bg-raised` first, then checks `-fg` against that result (4.5:1).
 - A unit test asserts every status name has `-solid`, `-fg`, `-tint` and `-on`.
 - A unit test asserts the nav registry has no entry without a route, a role filter and a flag (no "Coming soon").
 - `PageHeader` type-checks at most one `primaryAction`.
@@ -265,8 +279,8 @@ Light theme. Folders, scripts, canvas and chat have their phases in `MASTER-EXEC
 
 ## 11. Rules from the review of the first mock-ups
 
-1. Seven near-identical greys become five surface tokens.
-2. Selected tab and segment are `--bg-selected`, not solid white. Solid white is only the primary CTA.
+1. Seven near-identical greys become four steps (2.1).
+2. Selected tab and segment are `--bg-selected`, not the accent fill. That is only the primary CTA.
 3. Full-bleed vermilion hero only for critical items; otherwise a flat section with a count.
 4. No white text directly on solid vermilion.
 5. Chips are tinted by default; solid chips are rare.
@@ -302,9 +316,9 @@ The reference is the calm of a professional review tool: the work is the only th
 | Separate two sections | 32 to 48px of space; one `--border-subtle` hairline when the content on both sides looks alike |
 | Separate rows | a 1px hairline between them, none above the first or below the last |
 | Show a group | a 14px section title and its count |
-| Show hover, selection | `--bg-raised`, `--bg-selected`, edge to edge. Selection also has `aria-selected` (or `aria-current`) and a 2px bar, a check or a tint, so it never looks like the 2px `--focus-ring` |
-| Show a control's edge | `--border-control` (3:1), on fields and outlined buttons, and at the edge of floating layers. Never on `--bg-selected` (2.85:1, below 3:1) |
-| Float above the page | menu, popover, dialog, drawer: `--bg-surface`, radius 2, separated by a `--border-control` edge or by `--overlay-scrim`. `--border-subtle` alone (about 1.2:1) is not enough. The only boxes there are |
+| Show hover, selection | `--bg-raised`, `--bg-selected`, edge to edge. Selection also has `aria-selected` (or `aria-current`) and a 2px `--accent-text` bar, a check or a tint, so it never looks like the 2px `--focus-ring` |
+| Show a control's edge | `--border-control` (3:1), on fields and outlined buttons, and at the edge of floating layers |
+| Float above the page | menu, popover, dialog: `--bg-floating`; drawer: `--bg-surface`. Radius 2, separated by a `--border-control` edge or by `--overlay-scrim`. `--border-subtle` alone (about 1.2:1) is not enough. The only boxes there are |
 | Emphasise | weight and `--fg-strong`, not size or colour |
 
 ### 12.3 Icons
@@ -313,20 +327,22 @@ The reference is the calm of a professional review tool: the work is the only th
 
 ### 12.4 Pictures
 
-Video previews are the only large, colourful things on a page: radius 0, on `--bg-surface`, inside a 1px `--border-frame` hairline that becomes `--border-control` on hover, so that a dark picture still has an edge. What has no picture is no empty box: `MediaGlyph` draws it as a solid SVG in the `--glyph-*` greys. A client is a briefcase, a folder shows paper when something is in it, a project is a clapperboard, a video a piece of film (dashed while it is only planned), a picture a print, sound a wave, a document a page with its type on it. It is as large as a picture (16:9), so a tile has no empty side. The word that says why there is no picture stands at its bottom left, counts are a line under the title, and it has an edge only when it is selected. Version and duration stand inside the picture, 8px from its edge (further in on film), on `--overlay-scrim` with radius 2. A grid is pictures with 16px of space and two or three lines under them, aligned to the picture's left edge: the title 13px, the rest 12px `--fg-muted`. What an item says about itself is separate pieces under one another, not one string with dots: for a video its status, which one changes there, its editor and its client; its actions open from one icon button at the right of the title. Selection is a 2px `--fg-strong` edge around the whole picture **and** a check, with `aria-selected`; the focus ring is a 2px outline around the whole item, 4px clear of it, so the two never look alike.
+Video previews are the only large, colourful things on a page: radius 0, on `--bg-surface`, inside a 1px `--border-frame` hairline that becomes `--border-control` on hover, so that a dark picture still has an edge. What has no picture is a `MediaGlyph`: the same 16:9 frame on `--bg-surface` with a 1px `--border-subtle` hairline and one 24px `lucide` icon in the middle, stroke 1.5. A client is a briefcase, a project a clapperboard, a video a piece of film (its edge dashed while it is only planned), sound a wave; an empty folder has a quieter icon than a full one. The word that says why there is no picture, and the type of a document, stand at its bottom left; counts are a line under the title. Where the frame is a thumbnail in a row the icon is 16px and there are no words. Sound that is opened is one line, an icon and the player, not a picture. Version and duration stand inside the picture, 8px from its edge, on `--overlay-scrim` with radius 2. A grid is pictures with 16px of space beside and 24px under them, and two or three lines under them, aligned to the picture's left edge: the title 13px, the rest 12px `--fg-muted`. What an item says about itself is separate pieces under one another, not one string with dots: for a video its status, which one changes there, its editor and its client; its actions open from one icon button at the right of the title. Selection is a 2px `--fg-strong` edge around the whole picture **and** a check, with `aria-selected`; the focus ring is a 2px outline around the whole item, 4px clear of it, so the two never look alike.
 
 ### 12.5 Primitives (B1.3, built in P1-B, `apps/web/src/components/ui/`)
 
 | Primitive | Rule |
 |---|---|
-| `Section` | title (14/20/600), optional count, at most one text action at the right; no padding, border or background; `divided` adds one hairline above |
+| `Section` | title (14/20/600), optional count, at most one action at the right: a link as text, a command as a secondary button; no padding, border or background; `divided` adds one hairline above |
 | `Hairline` | 1px `--border-subtle`, horizontal or vertical, `role="separator"` only where it separates content |
 | `RowList`, `Row` | 36 or 44px (at least 44px on `pointer: coarse`), hairline between rows, hover edge to edge, keyboard movement, one trailing menu |
-| `MediaGrid`, `MediaItem` | 12.4; columns by width, 130px at least |
+| `MediaGrid`, `MediaItem` | 12.4; columns by width, 280px at least and four at most |
+| Board lane | 288px wide, one `--border-subtle` line between two lanes, its title and count on `--bg-chrome`; cards are rows with a hairline between them |
 | `Tree` | 28px rows (44px on `pointer: coarse`, so touch targets never overlap), 12px indent, 14px chevron, `role="tree"`, lazy children |
 | `Breadcrumbs` | text and `/`, 13px, middle folded into a menu |
 | `ViewToggle` | two 16px icons, Grid and List; `aria-pressed`, and the active one has an underline, a border or a fill, not colour alone |
 | `UnderlineTabs` | words with a 2px line under the active one; replaces the filled tabs for `Normal` and `Canvas` |
+| `FilterBar` | the row above a list: search, filters (`InlineSelect field`), a view toggle, an export. Everything in it is 36px high (44px on touch) with the same `--bg-inset` fill and `--border-control` edge |
 | `SidePanel` | 340 to 420px, hairline at its left side, one at a time |
 | `InlineSelect`, `InlineText` | reads as text, with a subtle caret (select) or underline (text) that is **always** shown; hover and focus add more, for a select a `--border-control` hairline. `InlineLabel` is the same without a control, for someone who cannot change it |
 | `OwnerStack` | 18px initials, name and role on hover and focus; never an email |

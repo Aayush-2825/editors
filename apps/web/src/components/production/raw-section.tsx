@@ -13,11 +13,12 @@ import {
   Button,
   EmptyState,
   ErrorState,
+  FilterBar,
   FormDialog,
   InlineSelect,
   LoadMore,
-  MediaGrid,
   MediaGlyph,
+  MediaGrid,
   MediaItem,
   OwnerStack,
   permMenu,
@@ -284,7 +285,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
           : undefined
       }
     >
-      <div className="flex min-h-control-flat flex-wrap items-center gap-x-3 gap-y-2">
+      <FilterBar className="min-h-control-flat">
         {selected.length > 0 ? (
           <>
             <p role="status" className="text-body-sm text-fg-strong">{`${selected.length} selected`}</p>
@@ -304,6 +305,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
           </>
         ) : limited ? null : (
           <InlineSelect
+            field
             label="Owner"
             value={owner ?? "all"}
             onChange={(next) => void setUrl({ owner: next })}
@@ -316,16 +318,16 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
             placeholder="One person"
           />
         )}
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-2">
           {canDownload ? (
-            <Button flat size="sm" variant="ghost" onClick={() => void downloadFolder(folder, path.at(-1)?.name ?? "Raw")}>
+            <Button flat size="sm" onClick={() => void downloadFolder(folder, path.at(-1)?.name ?? "Raw")}>
               {folder === null ? "Download all" : "Download folder"}
             </Button>
           ) : null}
           <ViewToggle value={lens} onChange={setLens} />
           {sectionMenu ? <ActionMenu title="Raw">{sectionMenu}</ActionMenu> : null}
         </div>
-      </div>
+      </FilterBar>
       {folder !== null && !isGone ? (
         <div ref={where} tabIndex={-1}>
           <Breadcrumbs

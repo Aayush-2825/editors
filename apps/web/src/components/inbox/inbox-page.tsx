@@ -5,7 +5,7 @@ import { parseAsStringLiteral, useQueryState } from "nuqs";
 import { CircleCheckIcon } from "lucide-react";
 import { INBOX_TABS, type InboxItem, type InboxTab } from "@repo/shared";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
-import { EmptyState, ErrorState, LoadMore, PageHeader, RowList, Section, SegmentedControl, SkeletonRows } from "@/components/ui";
+import { EmptyState, ErrorState, FilterBar, LoadMore, PageHeader, RowList, Section, SegmentedControl, SkeletonRows } from "@/components/ui";
 import { useToast } from "@/components/ui/toast";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { errorCopy } from "@/lib/reason-copy";
@@ -105,16 +105,18 @@ function Inbox({ slug }: { slug: string | null }) {
     <div className="flex min-w-0 items-start gap-6">
       <div ref={listRef} tabIndex={-1} className="flex min-w-0 flex-1 flex-col gap-4 pt-4 outline-none">
         <PageHeader flat title="Inbox" />
-        <SegmentedControl
-          aria-label="Show"
-          className="flex-wrap"
-          options={INBOX_TABS.map((value) => ({ value, label: counts?.[value] ? `${TAB[value].label} ${counts[value]}` : TAB[value].label }))}
-          value={tab}
-          onChange={(next) => {
-            setChosenId(null);
-            void setTab(next);
-          }}
-        />
+        <FilterBar>
+          <SegmentedControl
+            aria-label="Show"
+            className="flex-wrap"
+            options={INBOX_TABS.map((value) => ({ value, label: counts?.[value] ? `${TAB[value].label} ${counts[value]}` : TAB[value].label }))}
+            value={tab}
+            onChange={(next) => {
+              setChosenId(null);
+              void setTab(next);
+            }}
+          />
+        </FilterBar>
         {list.error && !list.first ? (
           <ErrorState flat message={errorCopy(list.error, "Could not load your Inbox.")} onRetry={() => void list.reload()} />
         ) : list.loading ? (
