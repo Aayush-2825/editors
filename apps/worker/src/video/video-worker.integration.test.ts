@@ -14,6 +14,8 @@ vi.mock("./transcode.js", async (original) => ({
   transcodeToHlsAndAssets: media.encode,
 }));
 
+import { UnrecoverableError } from "bullmq";
+import { MediaRejectedError } from "./media-policy.js";
 import { createVideoTranscodeProcessor } from "./video-worker.js";
 
 let database: TestDatabase;
@@ -87,5 +89,121 @@ describe("a finished encode", () => {
       transcodeAttempts: 0,
     });
     expect([...storage.objects.keys()].sort()).toEqual(FILES.map((name) => `${prefix()}/${name}`));
+  });
+});
+
+/** Every upload in order, with how many ran at once; `fail` decides which are refused. */
+function watchUploads(fail: (key: string) => boolean = () => false) {
+  const seen = { started: [] as string[], finished: [] as string[], cache: new Set<unknown>(), most: 0 };
+  let running = 0;
+  storage.putObjectFromFile = async (key, _file, _type, cacheControl) => {
+    seen.started.push(key.split("/").at(-1)!);
+    seen.cache.add(cacheControl);
+    seen.most = Math.max(seen.most, ++running);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    running--;
+    if (fail(key)) throw new Error(`refused ${key}`);
+    seen.finished.push(key.split("/").at(-1)!);
+    storage.finalize(key);
+  };
+  return seen;
+}
+const segments = Array.from({ length: 40 }, (_, i) => `480p_${String(i).padStart(4, "0")}.ts`);
+const encodes = (names: string[]) =>
+  media.encode.mockImplementation(async (_input: string, outDir: string) => ({
+    masterPlaylistPath: path.join(outDir, "master.m3u8"),
+    posterPath: path.join(outDir, "poster.webp"),
+    files: names.map((name) => ({ localPath: path.join(outDir, name), relativeKey: name, contentType: "x" })),
+  }));
+
+describe("the upload", () => {
+  it("runs side by side, and names no segment in a playlist before the segment is there", async () => {
+    encodes(["480p.m3u8", "master.m3u8", ...segments, "poster.webp"]);
+    const seen = watchUploads();
+    await process();
+    expect(seen.most).toBeGreaterThanOrEqual(8);
+    expect(seen.most).toBeLessThanOrEqual(12);
+    expect(seen.finished).toHaveLength(43);
+    expect(seen.started.slice(-2)).toEqual(["480p.m3u8", "master.m3u8"]);
+    expect(seen.finished.slice(-2)).toEqual(["480p.m3u8", "master.m3u8"]);
+    expect([...seen.cache]).toEqual(["private, max-age=31536000, immutable"]);
+  });
+
+  it("tries a refused file again, for the client cannot send a stream twice", async () => {
+    let refusals = 0;
+    watchUploads((key) => key.endsWith("480p_0001.ts") && ++refusals <= 2);
+    await process();
+    expect(await row()).toMatchObject({ processingStatus: "ready" });
+  });
+
+  it("that fails leaves nothing behind, uploads no playlist, and may be tried again", async () => {
+    encodes(["480p.m3u8", "master.m3u8", ...segments]);
+    const seen = watchUploads((key) => key.endsWith("480p_0003.ts"));
+    // An earlier start that crashed left this one.
+    storage.finalize(`${prefix()}/480p_0999.ts`);
+    storage.finalize(`workspaces/a/derived/${versionId}-other/p2/master.m3u8`);
+    const failure: unknown = await process().catch((err: unknown) => err);
+    expect((failure as Error).message).toContain("480p_0003.ts");
+    expect(failure).not.toBeInstanceOf(UnrecoverableError);
+    expect(seen.started.filter((name) => name.endsWith(".m3u8"))).toEqual([]);
+    const started = seen.started.length;
+    expect([...storage.objects.keys()]).toEqual([`workspaces/a/derived/${versionId}-other/p2/master.m3u8`]);
+    expect(await row()).toMatchObject({ processingStatus: "failed", transcodeClaimedUntil: null });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(seen.started).toHaveLength(started);
+    expect([...storage.objects.keys()]).toHaveLength(1);
+
+    watchUploads();
+    await process();
+    expect(await row()).toMatchObject({ processingStatus: "ready" });
+  });
+});
+
+describe("a file that can never be encoded", () => {
+  it("is refused once and not fetched again", async () => {
+    media.probe.mockRejectedValue(new MediaRejectedError('Unsupported container "flv".'));
+    await expect(process()).rejects.toBeInstanceOf(UnrecoverableError);
+    expect(await row()).toMatchObject({ processingStatus: "failed", transcodeError: 'Unsupported container "flv".' });
+  });
+
+  it("nor is a job that points outside its workspace", async () => {
+    const data = { ...job().data, originalObjectKey: "workspaces/b/uploads/x/original" };
+    await expect(process({ data })).rejects.toBeInstanceOf(UnrecoverableError);
+    expect(storage.getObjectToFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("an encode that lost its version", () => {
+  it("to a deletion takes its files along", async () => {
+    storage.putObjectFromFile = async (key) => {
+      storage.finalize(key);
+      if (key.endsWith("master.m3u8")) await db().update(versions).set({ deletedAt: new Date(), purgeAfter: new Date() }).where(eq(versions.id, versionId));
+    };
+    expect(await process()).toMatchObject({ skipped: true });
+    expect([...storage.objects.keys()]).toEqual([]);
+  });
+
+  it("to a row that is gone takes its files along too", async () => {
+    storage.putObjectFromFile = async (key) => {
+      storage.finalize(key);
+      if (key.endsWith("master.m3u8")) await db().delete(versions).where(eq(versions.id, versionId));
+    };
+    await process().catch(() => undefined);
+    expect([...storage.objects.keys()]).toEqual([]);
+  });
+
+  it.each([
+    ["that is still at it", { transcodeAttempts: 2 }],
+    ["that has finished", { transcodeAttempts: 0, processingStatus: "ready" as const }],
+  ])("to another start %s leaves that one's files and status alone", async (_name, set) => {
+    storage.putObjectFromFile = async (key) => {
+      storage.finalize(key);
+      if (!key.endsWith("480p_0001.ts")) return;
+      await db().update(versions).set(set).where(eq(versions.id, versionId));
+      throw new Error("the line dropped");
+    };
+    await expect(process()).rejects.toThrow("the line dropped");
+    expect([...storage.objects.keys()]).toContain(`${prefix()}/480p_0000.ts`);
+    expect(await row()).toMatchObject({ processingStatus: "processing", ...set });
   });
 });

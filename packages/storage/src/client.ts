@@ -107,6 +107,7 @@ export interface StorageClient {
     objectKey: string,
     filePath: string,
     contentType: string,
+    cacheControl?: string,
   ): Promise<void>;
   putObjectBuffer(
     objectKey: string,
@@ -390,13 +391,14 @@ export function createStorageClient(config: StorageConfig): StorageClient {
       await pipeline(res.Body as Readable, createWriteStream(destPath));
     },
 
-    async putObjectFromFile(objectKey, filePath, contentType) {
+    async putObjectFromFile(objectKey, filePath, contentType, cacheControl) {
       await s3.send(
         new PutObjectCommand({
           Bucket: config.bucket,
           Key: objectKey,
           Body: createReadStream(filePath),
           ContentType: contentType,
+          CacheControl: cacheControl,
         }),
       );
     },

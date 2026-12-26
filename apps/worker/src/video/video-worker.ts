@@ -4,8 +4,9 @@ import { appendEvent, eventActorOf, markVersionReady, SYSTEM_SOURCE } from "@rep
 import { and, createRepository, deliverables, eq, versions, type Database } from "@repo/db";
 import { SYSTEM_ACTOR, versionProcessingMachine, type VersionProcessingCommand } from "@repo/domain";
 import type { StorageClient } from "@repo/storage";
-import { DelayedError, Worker, type ConnectionOptions, type Job } from "bullmq";
-import { assertJobKeys } from "./media-policy.js";
+import { DelayedError, UnrecoverableError, Worker, type ConnectionOptions, type Job } from "bullmq";
+import { discardOutput, storeOutput } from "./derived-output.js";
+import { assertJobKeys, MediaRejectedError } from "./media-policy.js";
 import type { MediaSlot } from "./media-slot.js";
 import { POSTER_FILE, probeVideoMetadata, transcodeToHlsAndAssets } from "./transcode.js";
 
@@ -39,14 +40,16 @@ type Repo = ReturnType<ReturnType<typeof createRepository>["systemScope"]>;
 
 /**
  * Applies one §4.1 processing command as the system, under a row lock. Returns
- * false when the version is gone or the machine does not allow the command from
- * its current status (e.g. it was trashed while transcoding).
+ * false when the version is gone, another start has taken it over since `attempt`,
+ * or the machine does not allow the command from its current status (e.g. it was
+ * trashed while transcoding).
  */
 async function moveProcessing(
   repo: Repo,
   versionId: string,
   command: VersionProcessingCommand,
   set: Partial<typeof versions.$inferInsert> = {},
+  attempt?: number,
 ): Promise<boolean> {
   return repo.transaction(async (tx) => {
     const [version] = await tx
@@ -55,7 +58,7 @@ async function moveProcessing(
       .where(eq(versions.id, versionId))
       .limit(1)
       .for("update");
-    if (!version) return false;
+    if (!version || (attempt !== undefined && version.transcodeAttempts !== attempt)) return false;
     const from = version.processingStatus;
     if (!versionProcessingMachine.allowedCommands(from, SYSTEM_ACTOR).includes(command)) {
       return false;
@@ -94,7 +97,8 @@ async function moveProcessing(
 }
 
 type Start =
-  | { readonly kind: "start" }
+  /** `attempt` is this start's own number: it is no longer the version's once another took over. */
+  | { readonly kind: "start"; readonly attempt: number }
   | { readonly kind: "skip" }
   | { readonly kind: "busy"; readonly until: Date }
   | { readonly kind: "exhausted"; readonly attempts: number };
@@ -131,7 +135,7 @@ async function startProcessing(repo: Repo, versionId: string, now = new Date()):
       if (attempts > MAX_TRANSCODE_ATTEMPTS) return { kind: "exhausted", attempts: version.transcodeAttempts };
       // The claim is bookkeeping, not a change anyone sees: no row_version bump.
       await tx.update(versions).set(claim).where(eq(versions.id, versionId));
-      return { kind: "start" };
+      return { kind: "start", attempt: attempts };
     }
     const command: VersionProcessingCommand = from === "failed" ? "retry" : "start_processing";
     if (!versionProcessingMachine.allowedCommands(from, SYSTEM_ACTOR).includes(command)) return { kind: "skip" };
@@ -141,23 +145,32 @@ async function startProcessing(repo: Repo, versionId: string, now = new Date()):
       expectedRowVersion: version.rowVersion,
       set: { ...claim, processingStatus: to, updatedAt: new Date() },
     });
-    return { kind: "start" };
+    return { kind: "start", attempt: attempts };
   });
 }
 
+/** Renews the lease of this start; false once the version is no longer its to encode. */
+async function renewClaim(repo: Repo, versionId: string, attempt: number): Promise<boolean> {
+  const held = await repo
+    .update(versions)
+    .set({ transcodeClaimedUntil: new Date(Date.now() + TRANSCODE_LEASE_MS) })
+    .where(and(eq(versions.id, versionId), eq(versions.processingStatus, "processing"), eq(versions.transcodeAttempts, attempt)))
+    .returning({ id: versions.id });
+  return held.length > 0;
+}
+
 /** Renews the lease while the encode runs; stopped before the version is marked. */
-function holdClaim(repo: Repo, versionId: string) {
+function holdClaim(repo: Repo, versionId: string, attempt: number) {
   const timer = setInterval(() => {
-    void repo
-      .update(versions)
-      .set({ transcodeClaimedUntil: new Date(Date.now() + TRANSCODE_LEASE_MS) })
-      .where(and(eq(versions.id, versionId), eq(versions.processingStatus, "processing")))
-      .catch((err: unknown) => {
-        console.error(`[worker] Could not renew the transcode claim on ${versionId}: ${err instanceof Error ? err.message : String(err)}`);
-      });
+    void renewClaim(repo, versionId, attempt).catch((err: unknown) => {
+      console.error(`[worker] Could not renew the transcode claim on ${versionId}: ${err instanceof Error ? err.message : String(err)}`);
+    });
   }, TRANSCODE_HEARTBEAT_MS);
   return () => clearInterval(timer);
 }
+
+/** BullMQ tries a failed job again; a file that is refused would be fetched for the same answer. */
+const forQueue = (err: unknown) => (err instanceof MediaRejectedError ? new UnrecoverableError(err.message) : err);
 
 export function createVideoTranscodeProcessor(deps: {
   db: Database;
@@ -184,7 +197,7 @@ export function createVideoTranscodeProcessor(deps: {
       await moveProcessing(repo, versionId, "mark_failed", {
         transcodeError: err instanceof Error ? err.message : String(err),
       });
-      throw err;
+      throw forQueue(err);
     }
 
     // A late job for a deleted, trashed or already finished version does nothing.
@@ -207,24 +220,25 @@ export function createVideoTranscodeProcessor(deps: {
     }
 
     await mkdir(workDir, { recursive: true });
-    const release = holdClaim(repo, versionId);
+    const { attempt } = start;
+    const release = holdClaim(repo, versionId, attempt);
+    /** Only while the version is still this start's, or gone: the next start writes to the same prefix. */
+    const discard = async () => {
+      const isOurs = await renewClaim(repo, versionId, attempt);
+      const rows = isOurs ? [] : await repo.select({ id: versions.id }).from(versions).where(eq(versions.id, versionId)).limit(1);
+      if (rows.length === 0) await discardOutput(deps.storage, previewPrefix);
+    };
 
     try {
       await deps.storage.getObjectToFile(originalObjectKey, inputPath);
       const metadata = await probeVideoMetadata(inputPath);
       const outputs = await transcodeToHlsAndAssets(inputPath, outDir, metadata);
 
-      for (const file of outputs.files) {
-        await deps.storage.putObjectFromFile(
-          `${previewPrefix}/${file.relativeKey}`,
-          file.localPath,
-          file.contentType,
-        );
-      }
+      await storeOutput(deps.storage, previewPrefix, outputs.files);
 
       // D7: current version, supersede and task recompute commit with `ready`.
       release();
-      await markVersionReady(repo, {
+      const outcome = await markVersionReady(repo, {
         versionId,
         set: {
           transcodeError: null,
@@ -244,6 +258,12 @@ export function createVideoTranscodeProcessor(deps: {
         },
       });
 
+      if (outcome === "skipped") {
+        // Deleted while it was encoded, or another start was faster.
+        await discard();
+        return { workspaceId, versionId, skipped: true as const };
+      }
+
       return {
         workspaceId,
         versionId,
@@ -252,11 +272,16 @@ export function createVideoTranscodeProcessor(deps: {
       };
     } catch (err) {
       release();
-      await moveProcessing(repo, versionId, "mark_failed", {
-        transcodeError: err instanceof Error ? err.message : String(err),
-        transcodeClaimedUntil: null,
-      });
-      throw err;
+      // First, while the claim still keeps the next start away.
+      await discard().catch((cause: unknown) => console.error(`[worker] Could not tidy up after ${versionId}:`, cause));
+      await moveProcessing(
+        repo,
+        versionId,
+        "mark_failed",
+        { transcodeError: err instanceof Error ? err.message : String(err), transcodeClaimedUntil: null },
+        attempt,
+      );
+      throw forQueue(err);
     } finally {
       release();
       await rm(workDir, { recursive: true, force: true }).catch(() => undefined);

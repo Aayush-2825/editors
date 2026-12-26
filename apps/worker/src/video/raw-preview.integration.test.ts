@@ -62,9 +62,15 @@ const rendered: RenderPreview = async (_input, outDir) => {
   await writeFile(path.join(outDir, "proxy.mp4"), "v".repeat(700));
   return { poster: "poster.jpg", proxy: "proxy.mp4", width: 3840, height: 2160, durationMs: 4200 } satisfies Preview;
 };
+const stored = new Set<string>();
+beforeEach(() => stored.clear());
 const storage = () => ({
   getObjectToFile: vi.fn<(key: string, to: string) => Promise<undefined>>(async () => undefined),
-  putObjectFromFile: vi.fn<(key: string, from: string, type: string) => Promise<undefined>>(async () => undefined),
+  putObjectFromFile: vi.fn<(key: string, from: string, type: string, cache?: string) => Promise<undefined>>(async (key) => void stored.add(key)),
+  listObjects: async function* (prefix: string) {
+    for (const key of stored) if (key.startsWith(prefix)) yield { key, sizeBytes: 1 };
+  },
+  deleteObjects: async (keys: readonly string[]) => keys.forEach((key) => stored.delete(key)),
 });
 function job(over: Partial<{ workspaceId: string; projectFileId: string; timestamp: number }> = {}) {
   const { timestamp = Date.now(), ...data } = over;
@@ -97,6 +103,7 @@ describe("a preview", () => {
       [`${folder}/poster.jpg`, "image/jpeg"],
       [`${folder}/proxy.mp4`, "video/mp4"],
     ]);
+    expect(new Set(store.putObjectFromFile.mock.calls.map((call) => call[3]))).toEqual(new Set(["private, max-age=31536000, immutable"]));
     expect(await media()).toEqual({
       projectFileId: fileId,
       workspaceId: "a",
@@ -143,6 +150,39 @@ describe("a preview", () => {
     expect(await media()).toMatchObject({ status: "failed", error: "no such object", claimedUntil: null, attempts: 1 });
     await run({ store });
     expect(await media()).toMatchObject({ status: "ready", error: null, attempts: 0 });
+  });
+
+  it("that fails half way leaves nothing in storage", async () => {
+    const store = storage();
+    store.putObjectFromFile.mockImplementation(async (key) => {
+      if (key.endsWith(".mp4")) throw new Error("the line dropped");
+      stored.add(key);
+      return undefined;
+    });
+    await expect(run({ store })).rejects.toThrow("the line dropped");
+    expect([...stored]).toEqual([]);
+    expect(await media()).toMatchObject({ status: "failed", posterKey: null });
+  });
+
+  it("of a file deleted meanwhile leaves nothing in storage", async () => {
+    const render: RenderPreview = async (input, outDir) => {
+      await db().delete(projectFiles).where(eq(projectFiles.id, fileId));
+      return rendered(input, outDir);
+    };
+    await run({ render });
+    expect([...stored]).toEqual([]);
+  });
+
+  it("whose lease another start took over leaves that one's work alone", async () => {
+    const store = storage();
+    store.putObjectFromFile.mockImplementation(async (key) => {
+      stored.add(key);
+      await setMedia({ attempts: 2 });
+      throw new Error("the line dropped");
+    });
+    await expect(run({ store })).rejects.toThrow("the line dropped");
+    expect([...stored].sort()).toEqual(["poster.jpg", "proxy.mp4"].map((name) => `workspaces/a/derived/${fileId}/p2/${name}`));
+    expect(await media()).toMatchObject({ status: "processing", attempts: 2 });
   });
 
   it("does nothing for a file that is gone", async () => {

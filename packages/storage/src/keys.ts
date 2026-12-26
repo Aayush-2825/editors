@@ -53,6 +53,12 @@ export function isSafeRelativePath(rel: string): boolean {
  */
 export const DERIVED_PIPELINE_VERSION = "p2";
 
+/**
+ * How a browser may keep a derived object: a key's content never changes once a row names it.
+ * `private`, because what may be seen is decided for each person.
+ */
+export const DERIVED_CACHE_CONTROL = "private, max-age=31536000, immutable";
+
 /** `workspaces/{ws}/derived/{versionId}/{pipelineVersion}` (no trailing slash): HLS and poster output. */
 export function buildDerivedPrefix(
   workspaceId: string,
