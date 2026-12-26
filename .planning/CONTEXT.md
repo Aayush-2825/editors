@@ -117,7 +117,7 @@
 ### Feature #6: Collaborative Scripting (BlockNote MPL-2.0 + Yjs + Idea Conversion)
 - **Strict MPL-2.0 License Boundary:** Use ONLY `@blocknote/core`, `@blocknote/react`, and `@blocknote/shadcn` / `@blocknote/mantine` (MPL-2.0). **NEVER install `@blocknote/xl-*` (GPL-3.0)**.
 - **Custom Block Schemas & Separate Relational Records:**
-  - Yjs BlockNote custom schemas are strictly these blocks: `VideoEmbedBlock`, `ScriptSectionBlock`, `TaskReferenceBlock`, `AssetBlock` (no comment blocks in Yjs). **Six blocks: the four above, `sceneBlock` and `shotBlock`. A block never copies another object's data.**
+  - Yjs BlockNote custom schemas are strictly six blocks: `VideoEmbedBlock`, `ScriptSectionBlock`, `TaskReferenceBlock`, `AssetBlock`, `sceneBlock` and `shotBlock` (no comment blocks in Yjs). **A block never copies another object's data.**
   - Block-level comments are stored strictly as **relational Postgres `script_comments` rows anchored to `blockId`** (NOT inside Yjs XML), alongside `script_approvals` and 3-tier visibility (`workspace` / `project` / `restricted`) in relational DB tables (with optional `clientVisible` toggle on approved scripts if an agency shares scripts in the Client Portal; default internal-only).
   - *Revisited Security Invariant:* Hocuspocus `onAuthenticate` verifies user session, workspace `read_only` billing state (`connectionConfig.readOnly = true`), and DB-level script visibility (`workspace`/`project`/`restricted`) before allowing room sync.
 - **Two-Layer History:**

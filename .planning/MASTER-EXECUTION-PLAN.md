@@ -656,6 +656,13 @@ Row-level security on every tenant table as a second wall; load test (100 editor
 | D10 (time tracking), IM0 to IM5, B1.1, marketing site | outside the count; L-Should or after launch |
 | Items of ROADMAP "Deferred items" | #75 → P6-A; #76 → P3-A1; #77 → P4-A; #73 → P2; RG1 → P4-A |
 
+**Left over from PR 112, to build after P4-A.** Neither is in P4-A.
+
+| Item | Waits for | Rule |
+|---|---|---|
+| Remove `POST /tasks/:taskId/move` | the eight API suites that call it (`board`, `concurrency`, `deliver`, `internal-columns`, `phase2`, `phase4`, `projects-access`, `tenant-isolation`) use `/transition` or `/reorder`, and the unused `moveTask` of `apps/web` is deleted | the coverage moves first, then the route goes |
+| `purgeWorkspace` holds row locks while it deletes from S3 | the backend hardening PR | two steps, in this order: restore checks `purge_after` again **under its lock**; only then may the purge release its lock around the S3 calls. The other way round, a restore can leave a live row whose files are gone |
+
 ---
 
 ## 9. Amendments to the governing documents
