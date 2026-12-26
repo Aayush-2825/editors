@@ -16,6 +16,9 @@ import {
   projects,
   reviewRequestReviewers,
   reviewRequests,
+  scriptMembers,
+  scripts,
+  scriptVersions,
   shareLinks,
   tasks,
   users,
@@ -35,6 +38,11 @@ export const UUID = {
   seatOwner: "00000000-0000-4000-8000-000000000003",
   guest: "00000000-0000-4000-8000-000000000004",
   guestSession: "00000000-0000-4000-8000-000000000005",
+  scriptRequest: "00000000-0000-4000-8000-000000000006",
+  scriptSeatPm: "00000000-0000-4000-8000-000000000007",
+  scriptSeatOwner: "00000000-0000-4000-8000-000000000008",
+  scriptGuest: "00000000-0000-4000-8000-000000000009",
+  scriptGuestSession: "00000000-0000-4000-8000-00000000000a",
 } as const;
 
 const STAFF: [string, MemberRole, string][] = [
@@ -52,6 +60,10 @@ export function seededWorld(): World {
   request.id = UUID.request;
   request.reviewers[0]!.id = UUID.seatPm;
   request.reviewers[1]!.id = UUID.seatOwner;
+  const scriptRequest = w.requests[1]!;
+  scriptRequest.id = UUID.scriptRequest;
+  scriptRequest.reviewers[0]!.id = UUID.scriptSeatPm;
+  scriptRequest.reviewers[1]!.id = UUID.scriptSeatOwner;
   w.members[0]!.id = `m-${IDS.editor}`;
   return w;
 }
@@ -122,12 +134,32 @@ export async function seedDatabase(label: string): Promise<TestDatabase> {
       clientDownloadEnabled: v.clientDownloadEnabled,
     })),
   );
+  await repo.insert(scripts).values(
+    w.scripts.map((s) => ({ id: s.id, projectId: s.projectId, title: `Script ${s.id}`, visibility: s.visibility, createdByUserId: s.createdById })),
+  );
+  await repo.insert(scriptMembers).values({ scriptId: "s-2", userId: IDS.otherEditor });
+  await repo.insert(scriptVersions).values(
+    w.scriptVersions.map((v, n) => ({
+      id: v.id,
+      scriptId: v.scriptId,
+      versionNumber: n + 1,
+      label: v.id,
+      // A snapshot has the reason `restore`; only publishing writes `content` with `manual`.
+      reason: v.published ? ("manual" as const) : ("restore" as const),
+      content: [],
+      createdByUserId: v.publishedById,
+      reviewStatus: v.reviewStatus,
+      isClientVisible: v.isClientVisible,
+      clientDownloadEnabled: v.clientDownloadEnabled,
+    })),
+  );
   for (const request of w.requests) {
     await repo.insert(reviewRequests).values({
       id: request.id,
       projectId: "p-1",
-      deliverableId: "d-1",
-      versionId: request.versionId,
+      ...(request.versionId !== null
+        ? { deliverableId: "d-1", versionId: request.versionId }
+        : { subjectKind: "script_version" as const, scriptId: "s-1", scriptVersionId: request.scriptVersionId }),
       stage: request.stage,
       status: request.status,
       statusBefore: "draft",
@@ -139,6 +171,8 @@ export async function seedDatabase(label: string): Promise<TestDatabase> {
     w.comments.map((c) => ({
       id: c.id,
       versionId: c.versionId,
+      scriptId: c.scriptId ?? null,
+      scriptVersionId: c.scriptVersionId ?? null,
       audience: c.audience,
       authorUserId: c.authorUserId,
       body: { type: "doc" },
@@ -165,6 +199,17 @@ export async function seedDatabase(label: string): Promise<TestDatabase> {
     lastSeenAt: new Date(),
     expiresAt: new Date(Date.now() + 3_600_000),
   });
+  await repo.insert(guestIdentities).values({ id: UUID.scriptGuest, shareLinkId: "l-s", email: IDS.guestEmail, displayName: "Gina" });
+  await repo.insert(guestSessions).values({
+    id: UUID.scriptGuestSession,
+    shareLinkId: "l-s",
+    guestIdentityId: UUID.scriptGuest,
+    displayName: "Gina",
+    tokenHash: "hash-script-session",
+    verifiedAt: new Date(),
+    lastSeenAt: new Date(),
+    expiresAt: new Date(Date.now() + 3_600_000),
+  });
   await repo.insert(payoutRequests).values(
     w.payouts.map((p) => ({
       id: p.id,
@@ -187,6 +232,9 @@ export async function seedDatabase(label: string): Promise<TestDatabase> {
     uploadedBy: "u-rival",
     isClientVisible: true,
   });
+
+  await rival.insert(scripts).values({ id: "s-rival", title: "Rival script" });
+  await rival.insert(scriptVersions).values({ id: "sv-rival", scriptId: "s-rival", versionNumber: 1, label: "v1", content: [], isClientVisible: true });
 
   return database;
 }

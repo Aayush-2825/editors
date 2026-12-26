@@ -6,6 +6,11 @@ import {
   editorLedgerEntries,
   eq,
   projectMemberAssignments,
+  projects,
+  reviewRequests,
+  scriptMembers,
+  scripts,
+  scriptVersions,
   shareLinks,
   versions,
   workspaceMembers,
@@ -16,7 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RESOURCE_ACTIONS, type ResourceRef } from "../src/actions.js";
 import type { Actor } from "../src/actor.js";
 import { authorize } from "../src/authorize.js";
-import { loadActor, loadGuestActor, loadPolicyContext, type PolicyRefs } from "../src/load/index.js";
+import { loadActor, loadGuestActor, loadPolicyContext, scriptViewCondition, type PolicyRefs } from "../src/load/index.js";
 import { IDS, WS, ctxFor } from "../src/testing/fixtures.js";
 import { seedDatabase, seededWorld, UUID } from "./db/seed.js";
 
@@ -39,9 +44,11 @@ const EVERYTHING: PolicyRefs = {
   taskIds: ["t-1", "t-2"],
   deliverableIds: ["d-1", "d-2", "d-3"],
   versionIds: ["v-1", "v-2", "v-3"],
-  requestIds: [UUID.request],
-  shareLinkIds: ["l-1"],
-  commentIds: ["c-internal", "c-client"],
+  requestIds: [UUID.request, UUID.scriptRequest],
+  shareLinkIds: ["l-1", "l-s"],
+  commentIds: ["c-internal", "c-client", "cs-draft", "cs-client"],
+  scriptIds: ["s-1", "s-2"],
+  scriptVersionIds: ["sv-1", "sv-0"],
   payoutRequestIds: ["po-1"],
   memberIds: [`m-${IDS.editor}`],
 };
@@ -57,6 +64,8 @@ const RESOURCES: ResourceRef[] = (
     ["comment", EVERYTHING.commentIds],
     ["payout_request", EVERYTHING.payoutRequestIds],
     ["member", EVERYTHING.memberIds],
+    ["script", EVERYTHING.scriptIds],
+    ["script_version", EVERYTHING.scriptVersionIds],
     ["workspace", [WS]],
   ] as const
 ).flatMap(([kind, ids]) => ids!.map((id) => ({ kind, id })));
@@ -73,6 +82,12 @@ async function guestActor() {
   return actor;
 }
 
+async function scriptGuest() {
+  const actor = await loadGuestActor(repo, { sessionId: UUID.scriptGuestSession, shareLinkId: "l-s" });
+  if (!actor) throw new Error("no guest");
+  return actor;
+}
+
 const decide = async (actor: Actor, ref: ResourceRef, refs: PolicyRefs, action = "view" as const) =>
   authorize(await loadPolicyContext(repo, actor, refs), ref, action);
 
@@ -85,6 +100,7 @@ describe("loaded contexts decide like the rule fixtures", () => {
     ["scriptwriter", () => actorOf(IDS.scriptwriter)],
     ["client", () => actorOf(IDS.client)],
     ["guest", guestActor],
+    ["guest of a script", scriptGuest],
   ];
 
   it.each(profiles)("%s, every resource × action", async (_name, load) => {
@@ -116,6 +132,13 @@ describe("loaded contexts decide like the rule fixtures", () => {
       [{ taskIds: ["t-1"] }, { kind: "task", id: "t-1" }],
       [{ shareLinkIds: ["l-1"] }, { kind: "share_link", id: "l-1" }],
       [{ payoutRequestIds: ["po-1"] }, { kind: "payout_request", id: "po-1" }],
+      [{ scriptIds: ["s-1"] }, { kind: "script", id: "s-1" }],
+      [{ scriptVersionIds: ["sv-1"] }, { kind: "script_version", id: "sv-1" }],
+      // A ref that turns out to be about a script brings the script with it.
+      [{ requestIds: [UUID.scriptRequest] }, { kind: "review_request", id: UUID.scriptRequest }],
+      [{ commentIds: ["cs-client"] }, { kind: "comment", id: "cs-client" }],
+      [{ commentIds: ["cs-draft"] }, { kind: "comment", id: "cs-draft" }],
+      [{ shareLinkIds: ["l-s"] }, { kind: "share_link", id: "l-s" }],
     ] as const) {
       expect(await decide(actor, ref, refs), ref.kind).toEqual({ allow: true });
     }
@@ -184,8 +207,158 @@ describe("actors", () => {
       projectIds: ["p-rival"],
       deliverableIds: ["d-rival"],
       versionIds: ["v-rival"],
+      scriptIds: ["s-rival"],
+      scriptVersionIds: ["sv-rival"],
     });
-    expect(ctx.projects.size + ctx.deliverables.size + ctx.versions.size).toBe(0);
+    expect(ctx.projects.size + ctx.deliverables.size + ctx.versions.size + ctx.scripts.size + ctx.scriptVersions.size).toBe(0);
+  });
+});
+
+describe("scripts (SCRIPTS-V2 §3)", () => {
+  const sv1 = { kind: "script_version", id: "sv-1" } as const;
+  const s1 = { kind: "script", id: "s-1" } as const;
+
+  it("a review of a script loads its request, the script and the project, and no video", async () => {
+    const ctx = await loadPolicyContext(repo, await actorOf(IDS.pm), { requestIds: [UUID.scriptRequest] });
+    expect([...ctx.scripts.keys()]).toEqual(["s-1"]);
+    expect([...ctx.scriptVersions.keys()]).toEqual(["sv-1"]);
+    expect([...ctx.projects.keys()]).toEqual(["p-1"]);
+    expect(ctx.versions.size + ctx.deliverables.size).toBe(0);
+    expect(ctx.openRequestByVersion.get("sv-1")?.id).toBe(UUID.scriptRequest);
+    expect(authorize(ctx, sv1, "approve")).toEqual({ allow: true });
+  });
+
+  it("a closed request finds the open one of the same version, as for a video", async () => {
+    const closed = "00000000-0000-4000-8000-0000000000c1";
+    await seed.insert(reviewRequests).values({
+      id: closed, projectId: "p-1", subjectKind: "script_version", scriptId: "s-1", scriptVersionId: "sv-1",
+      stage: "internal", status: "cancelled", statusBefore: "draft", requestedBy: IDS.pm,
+    });
+    try {
+      const ctx = await loadPolicyContext(repo, await actorOf(IDS.pm), { requestIds: [closed] });
+      expect(ctx.reviewRequests.get(closed)).toMatchObject({ status: "cancelled", versionId: null, scriptVersionId: "sv-1" });
+      expect(ctx.openRequestByVersion.get("sv-1")?.id).toBe(UUID.scriptRequest);
+    } finally {
+      await seed.delete(reviewRequests).where(eq(reviewRequests.id, closed));
+    }
+  });
+
+  it("only what publishing wrote counts as published", async () => {
+    const published = async (change: object) => {
+      await seed.update(scriptVersions).set(change).where(eq(scriptVersions.id, "sv-0"));
+      return (await loadPolicyContext(repo, await actorOf(IDS.pm), { scriptVersionIds: ["sv-0"] })).scriptVersions.get("sv-0")!.published;
+    };
+    expect(await published({ reason: "restore", content: [] })).toBe(false);
+    expect(await published({ reason: "auto" })).toBe(false);
+    // Made before 0027: a manual version without content.
+    expect(await published({ reason: "manual", content: null })).toBe(false);
+    expect(await published({ reason: "manual", content: [] })).toBe(true);
+    expect(await published({ reason: "restore" })).toBe(false);
+  });
+
+  it("a deleted script, or the script of a deleted project, is gone with all that hangs on it", async () => {
+    const pm = await actorOf(IDS.pm);
+    const refs = { scriptIds: ["s-1"], scriptVersionIds: ["sv-1"], commentIds: ["cs-client"], requestIds: [UUID.scriptRequest], shareLinkIds: ["l-s"] };
+    const seen = async () => {
+      const ctx = await loadPolicyContext(repo, pm, refs);
+      return [s1, sv1, { kind: "comment", id: "cs-client" }, { kind: "review_request", id: UUID.scriptRequest }, { kind: "share_link", id: "l-s" }]
+        .map((ref) => authorize(ctx, ref as ResourceRef, "view").allow);
+    };
+    expect(await seen()).toEqual([true, true, true, true, true]);
+    const gone = { deletedAt: new Date(), purgeAfter: new Date() };
+    await seed.update(scripts).set({ deletedAt: new Date() }).where(eq(scripts.id, "s-1"));
+    expect(await seen()).toEqual([false, false, false, false, false]);
+    expect(await decide(await scriptGuest(), sv1, { scriptVersionIds: ["sv-1"] })).toMatchObject({ status: 404 });
+    await seed.update(scripts).set({ deletedAt: null }).where(eq(scripts.id, "s-1"));
+    await seed.update(projects).set(gone).where(eq(projects.id, "p-1"));
+    expect(await seen()).toEqual([false, false, false, false, false]);
+    expect(await decide(await scriptGuest(), sv1, { scriptVersionIds: ["sv-1"] })).toMatchObject({ status: 404 });
+    await seed.update(projects).set({ deletedAt: null, purgeAfter: null }).where(eq(projects.id, "p-1"));
+    expect(await seen()).toEqual([true, true, true, true, true]);
+  });
+
+  it("a revoked link of a script gives its guest nothing", async () => {
+    const guest = await scriptGuest();
+    expect(await decide(guest, sv1, { scriptVersionIds: ["sv-1"] })).toEqual({ allow: true });
+    await seed.update(shareLinks).set({ status: "revoked" }).where(eq(shareLinks.id, "l-s"));
+    expect(await decide(guest, sv1, { scriptVersionIds: ["sv-1"] })).toMatchObject({ reason: "not_found" });
+    await seed.update(shareLinks).set({ status: "active" }).where(eq(shareLinks.id, "l-s"));
+  });
+
+  it("being taken off a restricted script closes it", async () => {
+    const tom = await actorOf(IDS.otherEditor);
+    const s2 = { kind: "script", id: "s-2" } as const;
+    expect(await decide(tom, s2, { scriptIds: ["s-2"] })).toEqual({ allow: true });
+    await seed.delete(scriptMembers).where(eq(scriptMembers.userId, IDS.otherEditor));
+    expect(await decide(tom, s2, { scriptIds: ["s-2"] })).toMatchObject({ reason: "not_found" });
+    await seed.insert(scriptMembers).values({ scriptId: "s-2", userId: IDS.otherEditor });
+  });
+});
+
+describe("a list of scripts holds exactly what `view` allows (`scriptViewCondition`)", () => {
+  // Every visibility × project × creator, once without names on it and once shared with everyone here.
+  const VISIBILITIES = ["workspace", "project", "restricted"] as const;
+  const STATES = ["live", "archived", "deleted"] as const;
+  const staff = [IDS.owner, IDS.pm, IDS.editor, IDS.otherEditor, IDS.scriptwriter];
+  const ids: string[] = [];
+
+  beforeAll(async () => {
+    await seed.insert(projects).values({ id: "p-gone", name: "Gone", deletedAt: new Date(), purgeAfter: new Date() });
+    for (const visibility of VISIBILITIES)
+      for (const projectId of [null, "p-1", "p-2", "p-gone"])
+        for (const createdByUserId of [null, IDS.pm, IDS.editor, IDS.scriptwriter])
+          for (const shared of [false, true])
+            for (const state of STATES) {
+              const id = `o-${visibility}-${projectId}-${createdByUserId}-${shared}-${state}`;
+              ids.push(id);
+              await seed.insert(scripts).values({
+                id, title: id, visibility, projectId, createdByUserId,
+                archivedAt: state === "archived" ? new Date() : null,
+                deletedAt: state === "deleted" ? new Date() : null,
+              });
+              if (shared) await seed.insert(scriptMembers).values([IDS.otherEditor, IDS.scriptwriter].map((userId) => ({ scriptId: id, userId })));
+            }
+  }, 60_000);
+
+  const listed = async (actor: Actor) => {
+    const ctx = await loadPolicyContext(repo, actor);
+    const rows = await repo.select({ id: scripts.id }).from(scripts).where(scriptViewCondition(ctx));
+    return rows.map((row) => row.id).filter((id) => ids.includes(id)).sort();
+  };
+  const viewable = async (actor: Actor) => {
+    const ctx = await loadPolicyContext(repo, actor, { scriptIds: ids });
+    return ids.filter((id) => authorize(ctx, { kind: "script", id }, "view").allow).sort();
+  };
+
+  it("for every role", async () => {
+    const sizes: Record<string, number> = {};
+    for (const userId of staff) {
+      const actor = await actorOf(userId);
+      const list = await listed(actor);
+      expect(list, userId).toEqual(await viewable(actor));
+      sizes[userId] = list.length;
+    }
+    // Managers: all but the deleted ones and the deleted project's (3 × 3 × 4 × 2 × 2). The others see less, and not the same.
+    expect(sizes).toMatchObject({ [IDS.owner]: 144, [IDS.pm]: 144 });
+    expect(new Set([sizes[IDS.editor], sizes[IDS.otherEditor], sizes[IDS.scriptwriter], 144]).size).toBe(4);
+  });
+
+  it("is empty for a client and a guest", async () => {
+    for (const actor of [await actorOf(IDS.client), await guestActor(), await scriptGuest()]) {
+      expect(await listed(actor)).toEqual([]);
+      expect(await viewable(actor)).toEqual([]);
+    }
+  });
+
+  it("names nobody of another workspace: a share there opens nothing here", async () => {
+    const rival = createRepository(database.migrator.db).systemScope("ws-2", "test changes");
+    await rival.insert(workspaceMembers).values({ id: "m-tom-2", userId: IDS.otherEditor, role: "editor" });
+    await rival.insert(scriptMembers).values({ scriptId: "s-rival", userId: IDS.otherEditor });
+    const tom = await actorOf(IDS.otherEditor);
+    const ctx = await loadPolicyContext(repo, tom, { scriptIds: ["s-rival"] });
+    expect(ctx.scripts.size).toBe(0);
+    const rows = await repo.select({ id: scripts.id }).from(scripts).where(scriptViewCondition(ctx));
+    expect(rows.map((row) => row.id)).not.toContain("s-rival");
   });
 });
 
@@ -222,7 +395,7 @@ describe("changes are picked up", () => {
       const ref = { kind: "comment", id: "c-task" } as const;
       const ctx = await loadPolicyContext(repo, await actorOf(IDS.pm), { commentIds: ["c-task", "c-client"] });
       expect(ctx.comments.get("c-task")).toEqual({
-        id: "c-task", versionId: null, taskId: "t-1", audience: "internal", authorUserId: IDS.pm, guestIdentityId: null, deleted: false,
+        id: "c-task", versionId: null, taskId: "t-1", scriptId: null, scriptVersionId: null, audience: "internal", authorUserId: IDS.pm, guestIdentityId: null, deleted: false,
       });
       expect(ctx.comments.get("c-client")).toMatchObject({ versionId: "v-1", taskId: null });
       expect([...ctx.versions.keys()]).toEqual(["v-1"]);

@@ -19,6 +19,10 @@
  * - `manage_upload` finishes or aborts an upload someone else started. Whoever
  *   started it needs only `upload`.
  * - `set_payable_editor` changes who a deliverable's D6 earning goes to (A8).
+ * - `publish_version` fixes what is written now as a version others can be shown (SCRIPTS-V2 §3).
+ * - `convert` makes a project and its tasks out of a script. `export` takes the text out as a file.
+ * - `create_script` and `manage_templates` are asked on the workspace; `write_script`,
+ *   `comment_script` and `approve_script` go when their last caller does.
  */
 
 export const ACTIONS = [
@@ -99,6 +103,12 @@ export const ACTIONS = [
   "comment_script",
   "write_script",
   "approve_script",
+  // Scripts (SCRIPTS-V2 §3).
+  "create_script",
+  "manage_templates",
+  "publish_version",
+  "convert",
+  "export",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -116,6 +126,8 @@ export const RESOURCE_KINDS = [
   "raw_folder",
   "project_file",
   "deleted_item",
+  "script",
+  "script_version",
   "own_view",
   "workspace",
 ] as const;
@@ -195,6 +207,37 @@ export const RESOURCE_ACTIONS = {
    * `_perm` of a live row speaks of restoring.
    */
   deleted_item: ["restore"],
+  /** The live script. The team's alone: a client or guest is shown a version of it. */
+  script: [
+    "view",
+    "update",
+    "publish_version",
+    "comment_internal",
+    "convert",
+    "manage_access",
+    "export",
+    "share_link_create",
+    "archive",
+    "unarchive",
+    "delete",
+  ],
+  /** A version of a script. One that was never published is history: it can only be viewed. */
+  script_version: [
+    "view",
+    "download",
+    "comment",
+    "comment_internal",
+    "comment_client",
+    "resolve",
+    "set_client_visible",
+    "set_download_access",
+    "request_review_internal",
+    "request_review_client",
+    "cancel_request",
+    "amend_reviewers",
+    "approve",
+    "request_changes",
+  ],
   /**
    * The caller's own saved view of the lists (`id` is the workspace id). A kind
    * of its own, so that no `_perm` of the workspace grows by it.
@@ -232,6 +275,8 @@ export const RESOURCE_ACTIONS = {
     "comment_script",
     "write_script",
     "approve_script",
+    "create_script",
+    "manage_templates",
   ],
 } as const satisfies Record<ResourceKind, readonly Action[]>;
 
@@ -273,7 +318,8 @@ export const DENY_STATUS = {
  * §4 code for a command the transition table does not allow from this state;
  * `DELIVERABLE_DELIVERED` is D7's refusal of uploads to a delivered
  * deliverable (thrown by the upload command from A7). `LEDGER_ENTRIES_EXIST`
- * refuses deleting what a permanent ledger row points at (Invariant 14, A8).
+ * refuses deleting what a permanent ledger row points at (Invariant 14, A8);
+ * `SCRIPT_HAS_REVIEW_HISTORY` refuses deleting a script that was reviewed.
  */
 export const STATE_DENY_CODES = [
   "INVALID_TRANSITION",
@@ -281,6 +327,7 @@ export const STATE_DENY_CODES = [
   "REQUEST_CLOSED",
   "ALREADY_DECIDED",
   "LEDGER_ENTRIES_EXIST",
+  "SCRIPT_HAS_REVIEW_HISTORY",
 ] as const;
 export type StateDenyCode = (typeof STATE_DENY_CODES)[number];
 

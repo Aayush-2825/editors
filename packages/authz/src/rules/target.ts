@@ -11,13 +11,16 @@ import type {
   ProjectFileFacts,
   RawFolderFacts,
   ReviewRequestFacts,
+  ScriptFacts,
+  ScriptVersionFacts,
   ShareLinkFacts,
   TaskFacts,
   VersionFacts,
 } from "../policy-context.js";
 
 /**
- * A resource with the rows above it (comment → version → deliverable → project, or comment → task → project).
+ * A resource with the rows above it (comment → version → deliverable → project, comment → task → project,
+ * or comment → script version → script → project; a script may have no project).
  * `request` is the open request of a version, or the request itself.
  */
 export interface Target {
@@ -26,6 +29,8 @@ export interface Target {
   readonly task?: TaskFacts;
   readonly deliverable?: DeliverableFacts;
   readonly version?: VersionFacts;
+  readonly script?: ScriptFacts;
+  readonly scriptVersion?: ScriptVersionFacts;
   readonly request?: ReviewRequestFacts;
   readonly comment?: CommentFacts;
   readonly shareLink?: ShareLinkFacts;
@@ -52,14 +57,16 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
       return versionChain(ctx, ref, ref.id);
     case "comment": {
       const comment = ctx.comments.get(ref.id);
-      if (!comment) return null;
-      const chain =
-        comment.versionId !== null ? versionChain(ctx, ref, comment.versionId) : taskChain(ctx, ref, comment.taskId ?? "");
-      return chain ? { ...chain, comment } : null;
+      const chain = comment && commentChain(ctx, ref, comment);
+      return comment && chain ? { ...chain, comment } : null;
     }
     case "review_request": {
       const request = ctx.reviewRequests.get(ref.id);
-      const chain = request && versionChain(ctx, ref, request.versionId ?? "");
+      const chain =
+        request &&
+        (request.versionId !== null
+          ? versionChain(ctx, ref, request.versionId)
+          : scriptVersionChain(ctx, ref, request.scriptVersionId ?? ""));
       return request && chain ? { ...chain, request } : null;
     }
     case "share_link": {
@@ -67,6 +74,10 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
       if (!shareLink) return null;
       if (shareLink.deliverableId !== null) {
         const chain = deliverableChain(ctx, ref, shareLink.deliverableId);
+        return chain ? { ...chain, shareLink } : null;
+      }
+      if (shareLink.scriptId) {
+        const chain = scriptChain(ctx, ref, shareLink.scriptId);
         return chain ? { ...chain, shareLink } : null;
       }
       const project = shareLink.projectId !== null ? ctx.projects.get(shareLink.projectId) : undefined;
@@ -89,6 +100,10 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
       const deleted = ctx.deleted.get(ref.id);
       return deleted ? { ref, deleted } : null;
     }
+    case "script":
+      return scriptChain(ctx, ref, ref.id);
+    case "script_version":
+      return scriptVersionChain(ctx, ref, ref.id);
     case "own_view":
     case "workspace":
       return ref.id === ctx.workspace.id ? { ref } : null;
@@ -97,6 +112,30 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
       return payout ? { ref, payout } : null;
     }
   }
+}
+
+function commentChain(ctx: PolicyContext, ref: ResourceRef, comment: CommentFacts): Target | null {
+  if (comment.versionId !== null) return versionChain(ctx, ref, comment.versionId);
+  if (comment.scriptVersionId) return scriptVersionChain(ctx, ref, comment.scriptVersionId);
+  if (comment.scriptId) return scriptChain(ctx, ref, comment.scriptId);
+  return taskChain(ctx, ref, comment.taskId ?? "");
+}
+
+/** The loader leaves out a script whose project is deleted, so one without its project here is a mistake: not found. */
+function scriptChain(ctx: PolicyContext, ref: ResourceRef, scriptId: string): Target | null {
+  const script = ctx.scripts.get(scriptId);
+  if (!script) return null;
+  if (script.projectId === null) return { ref, script };
+  const project = ctx.projects.get(script.projectId);
+  return project ? { ref, project, script } : null;
+}
+
+function scriptVersionChain(ctx: PolicyContext, ref: ResourceRef, versionId: string): Target | null {
+  const scriptVersion = ctx.scriptVersions.get(versionId);
+  const chain = scriptVersion && scriptChain(ctx, ref, scriptVersion.scriptId);
+  if (!scriptVersion || !chain) return null;
+  const request = ctx.openRequestByVersion.get(scriptVersion.id);
+  return request ? { ...chain, scriptVersion, request } : { ...chain, scriptVersion };
 }
 
 function taskChain(ctx: PolicyContext, ref: ResourceRef, taskId: string): Target | null {

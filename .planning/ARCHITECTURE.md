@@ -316,6 +316,32 @@ A project with an approved or delivered deliverable is not deleted (`409`); it i
 - Ownership is the nearest level that has assignments; access (task-scoped staff only) is every assignment added up. Ownership gives no right to approve, delete or grant, and no payout depends on it.
 - A task-scoped person's path starts at the assigned item: nothing above or beside it is named or counted, and other owners appear only as a number. Owners are shown as name and role, never an email.
 
+**Scripts: `script`, `script_version` (P4-A).** `script` is the live document, `script_version` one version of it. Until the routes move to these kinds (P4-A W3 and W5) they ask `write_script`, `comment_script` and `approve_script`, and the paragraph on scripts above describes them.
+
+| Action on a `script` | Owner / PM | Editor | Scriptwriter | Client, guest |
+|---|---|---|---|---|
+| `view` | every script | per visibility | per visibility | **never** (404) |
+| `update`, `publish_version` | ✅ | ❌ | scripts they may view | ❌ (404) |
+| `comment_internal`, `export` | ✅ | ✅ | ✅ | ❌ (404) |
+| `convert`, `share_link_create`, `archive`, `unarchive` | ✅ | ❌ | ❌ | ❌ (404) |
+| `manage_access` | ✅ | ❌ | the creator | ❌ (404) |
+| `delete` | ✅ | ❌ | the creator | ❌ (404) |
+
+| Action on a `script_version` | Owner / PM | Editor | Scriptwriter | Client | Guest |
+|---|---|---|---|---|---|
+| `view`, `comment` | ✅ | who may view the script | who may view the script | published, client-visible, in a granted project | published, client-visible, through that script's link |
+| `request_review_internal` | ✅ | ❌ | what they published | ❌ | ❌ |
+| `request_review_client`, `set_client_visible`, `set_download_access` | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `approve`, `request_changes` | seated, not the publisher | never | never | seated, client stage | seated, verified, link `can_approve` |
+| `resolve` | ✅ | ✅ | ✅ | their own comment | ❌ |
+
+- On the workspace: `create_script` is owner, PM and scriptwriter; `manage_templates` is owner and PM. They stay out of the workspace's `_perm`.
+- `visibility` decides who on the team sees a script: `workspace` everyone; `project` people assigned to the project (a task there does not open it); `restricted` the people in `script_members`. Owners, PMs and the creator always do. Lists use `scriptViewCondition`, the same rule in SQL.
+- A hidden script, version, comment or request answers exactly as an unknown id does, reason included.
+- A script version needs no internal review before the client's (D2 is about videos). It is "ready" once it is published; one that was not (a snapshot before a restore, or older than `0027`) can only be viewed.
+- A script that was ever sent for review is not deleted, by anyone: `409 SCRIPT_HAS_REVIEW_HISTORY`. It is archived. An archived script takes no edit, version or review, and nobody outside sees it.
+- A video's link opens no script, and a script's link no video and no other script.
+
 **Scope and stage notes (A5.1):**
 - *Assigned project* means a `project_member_assignments` row for the project (any folder). Owners and PMs are workspace-wide.
 - Task assignment is **task-scoped**: an editor or scriptwriter assigned a task, without project membership, may view that task's project (the project itself) and the task, and may see and act on (upload, `request_review_*`, comment, …) only the deliverables under tasks assigned to them. Other deliverables, tasks and comments in the project answer 404; creating a new deliverable in the project needs project membership.

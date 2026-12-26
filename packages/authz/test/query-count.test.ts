@@ -11,6 +11,8 @@ import {
   guestSessions,
   reviewRequestReviewers,
   reviewRequests,
+  scripts,
+  scriptVersions,
   shareLinks,
   tasks,
   versions,
@@ -220,6 +222,37 @@ describe("constant query count", () => {
       expect(many.queries.actor + many.queries.context).toBeLessThanOrEqual(6);
     });
   }
+
+  it("scripts cost one query more, for one or for fifty, and only when they are asked for", async () => {
+    const scriptIds = Array.from({ length: PAGE }, (_, n) => `s-n${n}`);
+    const scriptVersionIds = scriptIds.map((id) => `${id}-v`);
+    const seed = createRepository(database.migrator.db).systemScope(WS, "test fixtures");
+    await seed.insert(scripts).values(scriptIds.map((id) => ({ id, projectId: "p-1", title: id })));
+    await seed.insert(scriptVersions).values(
+      scriptIds.map((scriptId) => ({ id: `${scriptId}-v`, scriptId, versionNumber: 1, label: "v1", content: [] })),
+    );
+    await seed.insert(comments).values(
+      scriptIds.map((scriptId) => ({
+        id: `${scriptId}-c`, scriptId, scriptVersionId: `${scriptId}-v`, audience: "client" as const, authorUserId: IDS.client, body: {}, plainText: "Shorter",
+      })),
+    );
+    const actor = (await loadActor(repo, { userId: IDS.otherEditor }))!;
+    const load = async (size: number, refs: (n: number) => PolicyRefs) => {
+      const { result, queries } = await counted(() => loadPolicyContext(repo, actor, refs(size)));
+      expect(result.scripts.size).toBe(size);
+      return queries;
+    };
+    for (const [name, refs, expected] of [
+      // The workspace and the scripts.
+      ["a list", (n: number) => ({ scriptIds: scriptIds.slice(0, n) }), 2],
+      // With the open requests of the versions.
+      ["versions", (n: number) => ({ scriptVersionIds: scriptVersionIds.slice(0, n) }), 3],
+      // A comment does not say what it is about: the videos and tasks are asked first.
+      ["comments", (n: number) => ({ commentIds: scriptIds.slice(0, n).map((id) => `${id}-c`) }), 6],
+    ] as const) {
+      expect([name, await load(1, refs), await load(PAGE, refs)]).toEqual([name, expected, expected]);
+    }
+  });
 
   it("stays within six when every kind of ref is asked for at once", async () => {
     const actor = await counted(() => loadActor(repo, { userId: IDS.otherEditor }));

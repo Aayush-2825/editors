@@ -10,6 +10,10 @@
  *   Task t-2 in p-1 belongs to Tom (editor, no project assignment) with
  *   deliverable d-3 and version v-3 (draft, internal).
  *   project p-2: nobody but managers.
+ *   Script s-1 in p-1 (visibility `project`) is Sam's. He published sv-1, which is
+ *   client-visible and has an open internal request r-s1 with Priya and Olga on it.
+ *   sv-0 is a snapshot of it. Link l-s shares s-1 with guests. Script s-2 is
+ *   restricted, in no project, made by Priya and shared with Tom.
  */
 import type {
   ClientActor,
@@ -32,6 +36,8 @@ import type {
   ProjectFacts,
   ReviewRequestFacts,
   ReviewerSeat,
+  ScriptFacts,
+  ScriptVersionFacts,
   ShareLinkFacts,
   TaskFacts,
   VersionFacts,
@@ -91,6 +97,8 @@ export interface World {
   tasks: Mutable<TaskFacts>[];
   deliverables: Mutable<DeliverableFacts>[];
   versions: Mutable<VersionFacts>[];
+  scripts: Mutable<ScriptFacts>[];
+  scriptVersions: Mutable<ScriptVersionFacts>[];
   requests: (Mutable<Omit<ReviewRequestFacts, "reviewers">> & { reviewers: Mutable<ReviewerSeat>[] })[];
   comments: Mutable<CommentFacts>[];
   shareLinks: Mutable<ShareLinkFacts>[];
@@ -193,6 +201,31 @@ export function world(): World {
         hasHistory: false,
       },
     ],
+    scripts: [
+      { id: "s-1", projectId: "p-1", visibility: "project", createdById: IDS.scriptwriter, isMember: false, isArchived: false, hasHistory: true },
+      // `isMember` is the actor's: `ctxFor` sets it for Tom.
+      { id: "s-2", projectId: null, visibility: "restricted", createdById: IDS.pm, isMember: false, isArchived: false, hasHistory: false },
+    ],
+    scriptVersions: [
+      {
+        id: "sv-1",
+        scriptId: "s-1",
+        publishedById: IDS.scriptwriter,
+        published: true,
+        reviewStatus: "in_review",
+        isClientVisible: true,
+        clientDownloadEnabled: false,
+      },
+      {
+        id: "sv-0",
+        scriptId: "s-1",
+        publishedById: IDS.scriptwriter,
+        published: false,
+        reviewStatus: "draft",
+        isClientVisible: false,
+        clientDownloadEnabled: false,
+      },
+    ],
     requests: [
       {
         id: "r-1",
@@ -205,10 +238,24 @@ export function world(): World {
           { id: "s-owner", userId: IDS.owner, guestEmail: null, state: "pending" },
         ],
       },
+      {
+        id: "r-s1",
+        versionId: null,
+        scriptVersionId: "sv-1",
+        stage: "internal",
+        status: "open",
+        requestedBy: IDS.scriptwriter,
+        reviewers: [
+          { id: "ss-pm", userId: IDS.pm, guestEmail: null, state: "pending" },
+          { id: "ss-owner", userId: IDS.owner, guestEmail: null, state: "pending" },
+        ],
+      },
     ],
     comments: [
       { id: "c-internal", versionId: "v-1", audience: "internal", authorUserId: IDS.pm, guestIdentityId: null, deleted: false },
       { id: "c-client", versionId: "v-1", audience: "client", authorUserId: IDS.client, guestIdentityId: null, deleted: false },
+      { id: "cs-draft", versionId: null, scriptId: "s-1", scriptVersionId: null, audience: "internal", authorUserId: IDS.scriptwriter, guestIdentityId: null, deleted: false },
+      { id: "cs-client", versionId: null, scriptId: "s-1", scriptVersionId: "sv-1", audience: "client", authorUserId: IDS.client, guestIdentityId: null, deleted: false },
     ],
     shareLinks: [
       {
@@ -217,6 +264,19 @@ export function world(): World {
         deliverableId: "d-1",
         projectId: "p-1",
         folderName: null,
+        mode: "review",
+        canComment: true,
+        canApprove: true,
+        canDownload: true,
+        status: "active",
+      },
+      {
+        id: "l-s",
+        scopeType: "script",
+        deliverableId: null,
+        projectId: null,
+        folderName: null,
+        scriptId: "s-1",
         mode: "review",
         canComment: true,
         canApprove: true,
@@ -250,6 +310,8 @@ export function toContext(actor: PolicyContext["actor"], w: World = world()): Po
     tasks: byId(w.tasks),
     deliverables: byId(w.deliverables),
     versions: byId(w.versions),
+    scripts: byId(w.scripts),
+    scriptVersions: byId(w.scriptVersions),
     reviewRequests: byId(requests),
     openRequestByVersion: new Map(
       requests.filter((r) => r.status === "open").map((r) => [(r.versionId ?? r.scriptVersionId)!, r]),
@@ -273,7 +335,10 @@ export function ctxFor(actor: PolicyContext["actor"], edit?: (w: World) => void)
   if (actor.kind === "member" && (actor.role === "agency_owner" || actor.role === "project_manager")) {
     w.memberProjectIds = null;
   }
-  if (actor.kind === "member" && actor.userId === IDS.otherEditor) w.memberProjectIds = [];
+  if (actor.kind === "member" && actor.userId === IDS.otherEditor) {
+    w.memberProjectIds = [];
+    w.scripts[1]!.isMember = true;
+  }
   edit?.(w);
   return toContext(actor, w);
 }
@@ -282,6 +347,8 @@ export const version = (id = "v-1") => ({ kind: "version", id }) as const;
 export const deliverable = (id = "d-1") => ({ kind: "deliverable", id }) as const;
 export const project = (id = "p-1") => ({ kind: "project", id }) as const;
 export const task = (id = "t-1") => ({ kind: "task", id }) as const;
+export const script = (id = "s-1") => ({ kind: "script", id }) as const;
+export const scriptVersion = (id = "sv-1") => ({ kind: "script_version", id }) as const;
 export const comment = (id: string) => ({ kind: "comment", id }) as const;
 export const request = (id = "r-1") => ({ kind: "review_request", id }) as const;
 export const shareLink = (id = "l-1") => ({ kind: "share_link", id }) as const;

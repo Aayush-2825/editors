@@ -29,6 +29,8 @@ const EVERYONE: readonly Profile[] = PROFILES;
 export const READ_ONLY_ALLOWLIST = [
   "view",
   "download",
+  // Taking one's own words out (§5.7, data export).
+  "export",
   "share_link_revoke",
   "view_members",
   "view_project_files",
@@ -672,6 +674,196 @@ export function expectedRestore(
   return readOnly("restore", workspace, manager || item.own ? true : "role");
 }
 
+/* ------------------------------------------------------------------ */
+/* Scripts (SCRIPTS-V2-PLAN §3)                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * `project`: how an editor or scriptwriter has the script's project; `null` is a script
+ * without one. `own`: they created it. `member`: it is shared with them by name.
+ */
+export const SCRIPT_CASES = [
+  { label: "workspace, no project", visibility: "workspace", project: null, own: false, member: false },
+  { label: "workspace, in a project not theirs", visibility: "workspace", project: "none", own: false, member: false },
+  { label: "project, assigned to it", visibility: "project", project: "assigned", own: false, member: false },
+  { label: "project, only a task there", visibility: "project", project: "task", own: false, member: false },
+  { label: "project, not theirs", visibility: "project", project: "none", own: false, member: false },
+  { label: "project, not theirs, a name on it", visibility: "project", project: "none", own: false, member: true },
+  { label: "project, their own, no longer on the project", visibility: "project", project: "none", own: true, member: false },
+  { label: "project, but it has none", visibility: "project", project: null, own: false, member: false },
+  { label: "restricted, shared with them", visibility: "restricted", project: "none", own: false, member: true },
+  { label: "restricted, not shared, assigned to the project", visibility: "restricted", project: "assigned", own: false, member: false },
+  { label: "restricted, their own", visibility: "restricted", project: null, own: true, member: false },
+] as const;
+export type ScriptCase = (typeof SCRIPT_CASES)[number];
+
+export interface ScriptState {
+  readonly archived: boolean;
+  /** A review request points at one of its versions. */
+  readonly history: boolean;
+  readonly workspace: VersionState["workspace"];
+}
+
+type ScriptRule = {
+  readonly who: readonly Profile[];
+  /** Also these, on a script they created. */
+  readonly own?: readonly Profile[];
+  readonly state?: (s: ScriptState) => boolean;
+};
+const WRITERS: readonly Profile[] = ["owner", "pm", "scriptwriter"];
+
+export const SCRIPT_RULES = {
+  view: { who: STAFF },
+  update: { who: WRITERS, state: (s) => !s.archived },
+  publish_version: { who: WRITERS, state: (s) => !s.archived },
+  comment_internal: { who: STAFF },
+  convert: { who: MANAGERS, state: (s) => !s.archived },
+  manage_access: { who: MANAGERS, own: ["scriptwriter"] },
+  export: { who: STAFF },
+  share_link_create: { who: MANAGERS },
+  archive: { who: MANAGERS, state: (s) => !s.archived },
+  unarchive: { who: MANAGERS, state: (s) => s.archived },
+  delete: { who: MANAGERS, own: ["scriptwriter"], state: (s) => !s.history },
+} as const satisfies Record<string, ScriptRule>;
+
+/** A hidden script gives the answer an unknown id gives: the reason is in the body. */
+export function expectedScript(
+  profile: Profile,
+  action: keyof typeof SCRIPT_RULES,
+  c: Pick<ScriptCase, "visibility" | "project" | "own" | "member">,
+  s: ScriptState,
+): Expected {
+  if (profile === "client" || profile === "guest") return "not_found"; // never the live draft
+  const sees =
+    MANAGERS.includes(profile) ||
+    c.own ||
+    c.visibility === "workspace" ||
+    (c.visibility === "project" && c.project === "assigned") ||
+    (c.visibility === "restricted" && c.member);
+  if (!sees) return "not_found";
+  if (s.workspace === "suspended") return "read_only";
+  const rule: ScriptRule = SCRIPT_RULES[action];
+  let verdict: Expected = true;
+  if (!rule.who.includes(profile) && !(rule.own?.includes(profile) && c.own)) verdict = "role";
+  else if (rule.state && !rule.state(s)) verdict = "state";
+  return readOnly(action, s.workspace, verdict);
+}
+
+/** As `VERSION_SITUATIONS`, for a version that is published or a snapshot; a snapshot is never reviewed. */
+export const SCRIPT_VERSION_SITUATIONS = [
+  { published: false, review: "draft", request: null },
+  { published: true, review: "draft", request: null },
+  { published: true, review: "in_review", request: "internal" },
+  { published: true, review: "in_review", request: "client" },
+  { published: true, review: "internal_approved", request: null },
+  { published: true, review: "changes_requested", request: null },
+  { published: true, review: "approved", request: null },
+  { published: true, review: "superseded", request: null },
+] as const;
+
+export interface ScriptVersionState {
+  readonly published: boolean;
+  readonly review: VersionState["review"];
+  readonly request: VersionState["request"];
+  readonly clientVisible: boolean;
+  readonly clientDownload: boolean;
+  readonly archived: boolean;
+  /** Whether the client has the script's project: granted, not granted, or the script has none. */
+  readonly project: "granted" | "other" | null;
+  readonly seat: SeatState;
+  /** The actor published it / requested the review. */
+  readonly publisher: boolean;
+  readonly requester: boolean;
+  readonly workspace: VersionState["workspace"];
+  readonly link: VersionState["link"];
+  readonly verified: boolean;
+}
+
+type ScriptVersionRule = {
+  readonly who: readonly Profile[];
+  readonly when?: Partial<Record<Profile, (s: ScriptVersionState) => boolean>>;
+  readonly link?: (s: ScriptVersionState) => boolean;
+  readonly client?: (s: ScriptVersionState) => boolean;
+  readonly needsRequest?: boolean;
+  readonly state?: (s: ScriptVersionState) => boolean;
+};
+const mayOpen = (s: ScriptVersionState) => s.request === null && !s.archived;
+const askedFor = { editor: (s: ScriptVersionState) => s.requester, scriptwriter: (s: ScriptVersionState) => s.requester, client: (s: ScriptVersionState) => s.requester };
+
+/** §3 of the plan: as a video version, but the publisher made it, and no internal review comes first. */
+export const SCRIPT_VERSION_RULES = {
+  view: { who: EVERYONE },
+  download: { who: EVERYONE, client: (s) => s.clientDownload, link: (s) => s.link.canDownload && s.clientDownload },
+  comment: { who: EVERYONE, link: (s) => s.link.mode === "review" && s.link.canComment },
+  comment_internal: { who: STAFF },
+  comment_client: { who: [...MANAGERS, "client", "guest"], link: (s) => s.link.mode === "review" && s.link.canComment },
+  resolve: { who: STAFF },
+  set_client_visible: { who: MANAGERS },
+  set_download_access: { who: MANAGERS },
+  request_review_internal: {
+    who: MANAGERS,
+    when: { scriptwriter: (s) => s.publisher },
+    state: (s) => mayOpen(s) && s.review === "draft",
+  },
+  request_review_client: { who: MANAGERS, state: (s) => mayOpen(s) && (s.review === "draft" || s.review === "internal_approved") },
+  cancel_request: { who: MANAGERS, when: askedFor, needsRequest: true },
+  amend_reviewers: { who: MANAGERS, when: askedFor, needsRequest: true },
+} as const satisfies Record<string, ScriptVersionRule>;
+
+export type ScriptVersionAction = keyof typeof SCRIPT_VERSION_RULES | "approve" | "request_changes";
+
+export function expectedScriptVersion(profile: Profile, action: ScriptVersionAction, s: ScriptVersionState): Expected {
+  if (profile === "client" || profile === "guest") {
+    if (!s.published || !s.clientVisible || s.archived) return "not_found";
+    // A guest has the link; a client needs the project.
+    if (profile === "client" && s.project !== "granted") return "not_found";
+  }
+  if (s.workspace === "suspended") return "read_only";
+  if (action === "approve" || action === "request_changes") {
+    return readOnly(
+      action,
+      s.workspace,
+      expectedDecide(profile, { ...s, processing: "ready", uploader: s.publisher, assignee: false, requireInternalReview: false }),
+    );
+  }
+  const rule: ScriptVersionRule = SCRIPT_VERSION_RULES[action];
+  let verdict: Expected = true;
+  if (rule.needsRequest && s.request === null) verdict = "not_found";
+  else if (!rule.who.includes(profile) && !rule.when?.[profile]?.(s)) verdict = "role";
+  else if (profile === "client" && rule.client && !rule.client(s)) verdict = "role";
+  else if (profile === "guest" && rule.link && !rule.link(s)) verdict = "link_permission";
+  // A snapshot is the script's history: it is read, and nothing else happens to it.
+  else if ((!s.published && action !== "view") || (rule.state && !rule.state(s))) verdict = "state";
+  return readOnly(action, s.workspace, verdict);
+}
+
+export interface ScriptCommentState {
+  /** On a published version, or the team's own on the live draft. */
+  readonly on: "version" | "draft";
+  readonly audience: "internal" | "client";
+  readonly deleted: boolean;
+  readonly own: boolean;
+  readonly workspace: VersionState["workspace"];
+  readonly link: VersionState["link"];
+}
+
+export function expectedScriptComment(profile: Profile, action: keyof typeof COMMENT_RULES, s: ScriptCommentState): Expected {
+  if ((profile === "client" || profile === "guest") && (s.on === "draft" || s.audience === "internal")) return "not_found";
+  if (s.workspace === "suspended") return "read_only";
+  const allowed: Record<typeof action, boolean> = {
+    view: true,
+    comment: true,
+    // Everyone on the team, scriptwriters included: `comment_script` resolves today.
+    resolve: STAFF.includes(profile) || (profile === "client" && s.own),
+    change_audience: MANAGERS.includes(profile) && s.on === "version",
+  };
+  let verdict: Expected = true;
+  if (!allowed[action]) verdict = "role";
+  else if (action === "comment" && profile === "guest" && !(s.link.mode === "review" && s.link.canComment)) verdict = "link_permission";
+  else if (action !== "view" && s.deleted) verdict = "state";
+  return readOnly(action, s.workspace, verdict);
+}
+
 const OWNER_ONLY: readonly Profile[] = ["owner"];
 
 export const WORKSPACE_RULES = {
@@ -703,6 +895,8 @@ export const WORKSPACE_RULES = {
   comment_script: STAFF,
   write_script: ["owner", "pm", "scriptwriter"],
   approve_script: MANAGERS,
+  create_script: ["owner", "pm", "scriptwriter"],
+  manage_templates: MANAGERS,
 } as const satisfies Record<string, readonly Profile[]>;
 
 export function expectedWorkspace(
