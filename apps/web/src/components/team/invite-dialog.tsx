@@ -28,7 +28,7 @@ export function InviteDialog({
     projectIds: [],
   });
 
-  const { errors, check } = useFieldErrors({ email: emailProblem(email), client: clientProblem(membership) });
+  const { errors, check } = useFieldErrors({ address: emailProblem(email), client: clientProblem(membership) });
 
   return (
     <FormDialog
@@ -45,7 +45,7 @@ export function InviteDialog({
         onSent();
       }}
     >
-      <Field label="Email" error={errors.email}>
+      <Field label="Email" error={errors.address}>
         {(id, invalid) => (
           <Input flat id={id} {...invalid} type="email" required autoComplete="off" value={email} onChange={(event) => setEmail(event.target.value)} />
         )}
