@@ -1,7 +1,7 @@
 /** A deliverable's version under review: the one subject with a task and an earning (D6). */
-import { deliverables, eq, versions, type ScopedRepository } from "@repo/db";
+import { and, deliverables, eq, isNull, versions, type ScopedRepository } from "@repo/db";
 import { accrueDeliverableEarning } from "./ledger.js";
-import { lockReviewChain, type DeliverableRow, type ReviewChain } from "./lock.js";
+import { lockReviewChain, type DeliverableRow, type VideoReviewChain } from "./lock.js";
 import type { SubjectAdapter } from "./subject.js";
 import { countOtherOpenRequests, moveTaskAsSystem, recomputeTask, taskSnapshot } from "./task.js";
 
@@ -25,13 +25,28 @@ export async function syncDeliverableStatus(
   });
 }
 
-export const videoSubject: SubjectAdapter<ReviewChain> = {
+export const videoSubject: SubjectAdapter<VideoReviewChain> = {
   lockChain: lockReviewChain,
+
+  async locate(tx, versionId) {
+    const [found] = await tx
+      .select({ containerId: deliverables.id, projectId: deliverables.projectId, isArchived: deliverables.isArchived, madeBy: versions.uploadedBy })
+      .from(versions)
+      .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
+      .where(and(eq(versions.id, versionId), isNull(versions.deletedAt), isNull(deliverables.deletedAt)))
+      .limit(1);
+    return found ?? null;
+  },
+
+  place: ({ deliverable, version }) => ({
+    containerId: deliverable.id,
+    projectId: deliverable.projectId,
+    isArchived: deliverable.isArchived,
+    madeBy: version.uploadedBy,
+  }),
 
   // D2, locked to required for Gate 1.
   openContext: ({ version }) => ({ processingStatus: version.processingStatus, requireInternalReview: true }),
-
-  madeBy: ({ version }) => version.uploadedBy,
 
   columns: ({ deliverable, version }) => ({
     projectId: deliverable.projectId,

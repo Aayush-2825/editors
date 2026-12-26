@@ -10,8 +10,8 @@ export interface SeatEligibilityInput {
   readonly projectId: string;
   /** `projects.client_id`: a client actor's own client must match it (§5.4). */
   readonly projectClientId: string | null;
-  /** The version's uploader: never a decider (§5.5 #1). */
-  readonly uploadedBy: string;
+  /** Who uploaded or published the version: never a decider (§5.5 #1). Null once their account is gone. */
+  readonly uploadedBy: string | null;
 }
 
 /**

@@ -37,16 +37,24 @@ export type EarningOutcome = z.infer<typeof earningOutcomeSchema>;
 const reviewRef = {
   requestId: id,
   projectId: id,
-  deliverableId: id,
-  versionId: id,
+  /** A video's own ids; null for anything else under review, which `subject` names. */
+  deliverableId: nullableId,
+  versionId: nullableId,
   taskId: nullableId,
+  subject: z.strictObject({ kind: z.enum(["script_version"]), containerId: id, versionId: id }).optional(),
 };
+
+/** What a review event is about is named once: a video by its two ids, anything else by `subject`. */
+const reviewPayload = <Shape extends z.ZodRawShape>(shape: Shape) =>
+  z.strictObject({ ...reviewRef, ...shape }).refine((payload) => {
+    const { deliverableId, versionId, taskId, subject } = payload as z.infer<z.ZodObject<typeof reviewRef>>;
+    return subject === undefined ? deliverableId !== null && versionId !== null : deliverableId === null && versionId === null && taskId === null;
+  }, "A review event names one subject.");
 
 export const EVENT_CATALOGUE = {
   "review.requested": {
     aggregateType: "review_request",
-    payload: z.strictObject({
-      ...reviewRef,
+    payload: reviewPayload({
       stage: z.enum(["internal", "client"]),
       rule: z.enum(["any", "all"]),
       isFinal: z.boolean(),
@@ -55,8 +63,7 @@ export const EVENT_CATALOGUE = {
   },
   "review.decided": {
     aggregateType: "review_request",
-    payload: z.strictObject({
-      ...reviewRef,
+    payload: reviewPayload({
       decisionId: id,
       seatId: id,
       decision: z.enum(["approve", "request_changes"]),
@@ -66,8 +73,7 @@ export const EVENT_CATALOGUE = {
   },
   "review.completed": {
     aggregateType: "review_request",
-    payload: z.strictObject({
-      ...reviewRef,
+    payload: reviewPayload({
       outcome: z.enum(["approved", "changes_requested"]),
       stage: z.enum(["internal", "client"]),
       isFinal: z.boolean(),
@@ -77,23 +83,22 @@ export const EVENT_CATALOGUE = {
   },
   "review.cancelled": {
     aggregateType: "review_request",
-    payload: z.strictObject({
-      ...reviewRef,
+    payload: reviewPayload({
       command: z.enum(["cancel", "expire"]),
       reason: z.string().nullable(),
     }),
   },
   "review.superseded": {
     aggregateType: "review_request",
-    payload: z.strictObject({ ...reviewRef, byVersionId: id }),
+    payload: reviewPayload({ byVersionId: id }),
   },
   "review.reviewers_amended": {
     aggregateType: "review_request",
-    payload: z.strictObject({ ...reviewRef, addedSeatIds: z.array(id), removedSeatIds: z.array(id) }),
+    payload: reviewPayload({ addedSeatIds: z.array(id), removedSeatIds: z.array(id) }),
   },
   "review.no_eligible_reviewers": {
     aggregateType: "review_request",
-    payload: z.strictObject({ ...reviewRef, cause: z.string().min(1) }),
+    payload: reviewPayload({ cause: z.string().min(1) }),
   },
   /** A version was sent to the client (B6-PLAN §5.1). Client seats also have their `review.requested`. */
   "delivery.sent_to_client": {
@@ -223,6 +228,22 @@ export const EVENT_CATALOGUE = {
       audience: z.enum(COMMENT_AUDIENCES),
       parentId: nullableId,
     }),
+  },
+  /** A person published a version of a script; the requests on older versions that it closed. */
+  "script.version_published": {
+    aggregateType: "script_version",
+    payload: z.strictObject({
+      scriptId: id,
+      versionId: id,
+      projectId: nullableId,
+      versionNumber: z.number().int().positive(),
+      supersededRequestIds: z.array(id),
+    }),
+  },
+  /** An idea became a project. */
+  "script.converted": {
+    aggregateType: "script",
+    payload: z.strictObject({ scriptId: id, projectId: id }),
   },
   /** A direct message, or one that names people. */
   "chat.message_created": {

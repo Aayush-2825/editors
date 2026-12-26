@@ -198,8 +198,17 @@ export const videoStatus: SQL<EditedStatus> = sql<EditedStatus>`case when ${deli
 
 /** The project of the outer `deliverables` row is live, and has no client or is this client's. */
 export function deliverableProjectOpenToClient(clientId: string): SQL {
-  return sql`exists (select 1 from ${projects} where ${projects.workspaceId} = ${deliverables.workspaceId}
-    and ${projects.id} = ${deliverables.projectId}
+  return projectOpenToClient(deliverables, clientId);
+}
+
+/** The same of the outer `scripts` row; one without a project is open to no client. */
+export function scriptProjectOpenToClient(clientId: string): SQL {
+  return projectOpenToClient(scripts, clientId);
+}
+
+function projectOpenToClient(of: typeof deliverables | typeof scripts, clientId: string): SQL {
+  return sql`exists (select 1 from ${projects} where ${projects.workspaceId} = ${of.workspaceId}
+    and ${projects.id} = ${of.projectId}
     and ${projects.deletedAt} is null and (${projects.clientId} is null or ${projects.clientId} = ${clientId}))`;
 }
 

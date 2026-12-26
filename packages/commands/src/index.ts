@@ -10,7 +10,10 @@ export {
   type CompletionCause,
   type RequestClosure,
 } from "./complete.js";
-export { subjectOf, type ReviewRef, type SubjectAdapter, type SubjectChain } from "./subject.js";
+export { lockSubject, subjectOf, type ChainOf, type ReviewChain, type SubjectKind } from "./registry.js";
+export type { ReviewRef, SubjectAdapter, SubjectChain, SubjectPlace } from "./subject.js";
+export type { ScriptReviewChain } from "./script-subject.js";
+export { replaceScriptVersions } from "./script-versions.js";
 export { syncDeliverableStatus } from "./video-subject.js";
 export { appendEvent, appendStatusChanged, eventActorOf, InvalidEventError, type AppendEventInput } from "./events.js";
 export { accrueDeliverableEarning, accrueTaskEarning, type DeliverableEarningInput, type TaskEarningInput } from "./ledger.js";
@@ -32,9 +35,9 @@ export {
   type ChainKey,
   type DeliverableRow,
   type RequestRow,
-  type ReviewChain,
   type TaskRow,
   type VersionRow,
+  type VideoReviewChain,
 } from "./lock.js";
 export { countOtherOpenRequests, moveTaskAsSystem, recomputeTask, taskSnapshot } from "./task.js";
 export { markVersionReady, markVersionReadyIn, type VersionReadyResult, type VersionReadySet } from "./version-ready.js";

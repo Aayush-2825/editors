@@ -13,15 +13,19 @@ import {
   shownToClients,
   inArray,
   inLiveProject,
+  isNotNull,
   isNull,
   not,
   projectHasClientVisibleWork,
   projectFiles,
   projects,
+  publishedScriptVersion,
   rawFolders,
   reviewRequests,
+  scriptProjectOpenToClient,
   scripts,
   scriptSharedWith,
+  scriptVersions,
   tasks,
   versions,
   type RawCondition,
@@ -123,12 +127,32 @@ export function scriptViewCondition(ctx: PolicyContext) {
 /**
  * The review requests the actor sees, for a query that joins `versions` and
  * `deliverables`: `view` on a `review_request`, for staff and for clients. The join
- * leaves out the reviews of scripts, which have a condition of their own (W5).
+ * leaves out the reviews of scripts, which have `visibleScriptRequestCondition`.
  */
 export function visibleRequestCondition(ctx: PolicyContext) {
   const kept = not(eq(versions.processingStatus, "trashed"));
   if (ctx.actor.kind !== "client") return and(kept, visibleDeliverableCondition(ctx))!;
   return and(kept, clientDeliverableCondition(ctx), eq(versions.isClientVisible, true), eq(reviewRequests.stage, "client"))!;
+}
+
+/**
+ * The same for reviews of scripts, for a query that joins `script_versions` and `scripts`,
+ * and safe beside a left join: a video's request is never in it.
+ */
+export function visibleScriptRequestCondition(ctx: PolicyContext) {
+  const { actor } = ctx;
+  const aScript = isNotNull(reviewRequests.scriptVersionId);
+  if (actor.kind !== "client") return and(aScript, scriptViewCondition(ctx))!;
+  return and(
+    aScript,
+    among(scripts.projectId, [...(ctx.memberProjectIds ?? [])]) ?? inArray(scripts.id, []),
+    scriptProjectOpenToClient(actor.clientId),
+    isNull(scripts.deletedAt),
+    isNull(scripts.archivedAt),
+    publishedScriptVersion(),
+    eq(scriptVersions.isClientVisible, true),
+    eq(reviewRequests.stage, "client"),
+  )!;
 }
 
 /**

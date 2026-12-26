@@ -88,6 +88,34 @@ describe("routes", () => {
     }
   });
 
+  it("names the subject of a review once: a video by its own ids, anything else by `subject`", () => {
+    const payload = EVENT_CATALOGUE["review.cancelled"].payload;
+    const video = { requestId: "r", projectId: "p", deliverableId: "d", versionId: "v", taskId: null, command: "cancel", reason: null };
+    const subject = { kind: "script_version", containerId: "s", versionId: "sv" };
+    const script = { ...video, deliverableId: null, versionId: null, subject };
+    expect([video, script].map((of) => payload.safeParse(of).success)).toEqual([true, true]);
+    for (const wrong of [
+      { ...video, subject },
+      { ...video, versionId: null },
+      { ...script, subject: undefined },
+      { ...script, versionId: "v" },
+      { ...script, taskId: "t" },
+      { ...script, subject: { ...subject, kind: "version" } },
+      { ...script, subject: { ...subject, title: "Opening" } },
+    ]) {
+      expect(payload.safeParse(wrong).success, JSON.stringify(wrong)).toBe(false);
+    }
+  });
+
+  it("tells of a script by its ids alone", () => {
+    const { payload } = EVENT_CATALOGUE["script.version_published"];
+    const published = { scriptId: "s", versionId: "v", projectId: null, versionNumber: 2, supersededRequestIds: [] };
+    expect(payload.safeParse(published).success).toBe(true);
+    expect(payload.safeParse({ ...published, title: "Opening" }).success).toBe(false);
+    expect(EVENT_CATALOGUE["script.converted"].payload.safeParse({ scriptId: "s", projectId: "p" }).success).toBe(true);
+    for (const type of ["script.version_published", "script.converted"] as const) expect(destinationsFor(type)).toEqual([]);
+  });
+
   it("lists the event types a queue receives, for replay", () => {
     expect(typesForQueue(REALTIME_ACCESS_QUEUE)).toEqual(["workspace.status_changed", "member.access_changed"]);
     expect(typesForQueue(EMAIL_QUEUE)).toEqual([

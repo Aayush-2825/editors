@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { APPROVAL_RULES, REVIEW_DECISION_VALUES, REVIEW_STAGES } from "./review.js";
+import type { ReviewSubjectKind } from "./scripts.js";
 import { expectedRowVersionSchema } from "./statuses.js";
 
 /** A reviewer seat in a request body: a member or client by user id, or a guest by email (§4.2). */
@@ -116,10 +117,16 @@ export interface StaffReviewDecisionView {
   createdAt: string;
 }
 
-/** `openRequest` on the staff version response and the command responses (§5.10). */
-export interface StaffReviewRequestView {
+/** What a request is about, whatever it is: the version, and what that is a version of. */
+export interface ReviewSubjectView {
+  kind: ReviewSubjectKind;
   id: string;
-  versionId: string;
+  containerId: string;
+  title: string;
+}
+
+interface ReviewRequestFields {
+  id: string;
   stage: "internal" | "client";
   rule: "any" | "all";
   isFinal: boolean;
@@ -129,4 +136,15 @@ export interface StaffReviewRequestView {
   requestedBy: { id: string; name: string };
   reviewers: StaffReviewerView[];
   rowVersion: number;
+  subject: ReviewSubjectView;
 }
+
+/** `openRequest` on the staff version response and the command responses (§5.10): a video's. */
+export interface StaffReviewRequestView extends ReviewRequestFields {
+  versionId: string;
+}
+/** The same for anything else, which `subject` alone names. */
+export interface OtherReviewRequestView extends ReviewRequestFields {
+  versionId: null;
+}
+export type AnyReviewRequestView = StaffReviewRequestView | OtherReviewRequestView;

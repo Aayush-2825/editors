@@ -8,6 +8,7 @@ export {
   scriptViewCondition,
   visibleDeliverableCondition,
   visibleRequestCondition,
+  visibleScriptRequestCondition,
   visibleProjectIds,
   visibleRawCondition,
   visibleTaskCondition,

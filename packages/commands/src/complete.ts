@@ -10,33 +10,27 @@ import {
 import type { EarningOutcome } from "@repo/events";
 import { writeReviewAudit, type ReviewAuditSource } from "./audit.js";
 import { appendEvent, eventActorOf } from "./events.js";
-import type { DeliverableRow, RequestRow, ReviewChain, VersionRow } from "./lock.js";
-import { subjectOf, type TaskSnapshot } from "./subject.js";
+import type { RequestRow } from "./lock.js";
+import { subjectOf, type ReviewChain } from "./registry.js";
+import type { TaskSnapshot } from "./subject.js";
 
-export interface RequestClosure {
+interface Closed {
   readonly request: RequestRow;
-  readonly version: VersionRow;
-  readonly deliverable: DeliverableRow;
   readonly task: TaskSnapshot;
   /** What a final approval did to the ledger (D6); null otherwise. */
   readonly earning?: EarningOutcome;
 }
 
+/** The subject's rows as the command left them. */
+export type RequestClosure<Chain extends ReviewChain = ReviewChain> = Chain extends unknown ? Omit<Chain, "request" | "task"> & Closed : never;
+
+const closureOf = <Chain extends ReviewChain>(chain: Chain, now: Closed & { readonly version: Chain["version"] }) =>
+  ({ ...chain, ...now }) as unknown as RequestClosure<Chain>;
+
 /** Why a request completed, for `review.completed`. */
 export type CompletionCause = "decision" | "seat_ineligible" | "reviewers_amended";
 
-type OpenChain = ReviewChain & { readonly request: RequestRow };
-
-async function finish(
-  tx: ScopedRepository,
-  chain: OpenChain,
-  request: RequestRow,
-  version: VersionRow,
-): Promise<RequestClosure> {
-  const subject = subjectOf(chain);
-  const { deliverable } = await subject.syncMirror(tx, chain);
-  return { request, version, deliverable, task: await subject.task(tx, chain) };
-}
+type Open<Chain extends ReviewChain> = Chain & { readonly request: RequestRow };
 
 /**
  * A rule outcome closes the request (§4.2): request, version and its container's
@@ -44,14 +38,14 @@ async function finish(
  * final request is approved), the audit row and `review.completed`, all in the
  * caller's transaction (§6.1).
  */
-export async function completeRequest(
+export async function completeRequest<Chain extends ReviewChain>(
   tx: ScopedRepository,
-  chain: OpenChain,
+  chain: Open<Chain>,
   outcome: "approved" | "changes_requested",
   source: ReviewAuditSource,
   cause: CompletionCause = "decision",
-): Promise<RequestClosure> {
-  const subject = subjectOf(chain);
+): Promise<RequestClosure<Chain>> {
+  const subject = subjectOf<Chain>(chain);
   const { request, version } = chain;
   const plan = completionPlan({ outcome, stage: request.stage, isFinal: request.isFinal });
 
@@ -73,7 +67,7 @@ export async function completeRequest(
     set: { status: requestMove.to, closedAt: new Date(), updatedAt: new Date() },
   });
   const updatedVersion = await subject.moveVersion(tx, chain, { reviewStatus: versionMove.to });
-  const closure = await finish(tx, chain, closedRequest, updatedVersion);
+  const mirrored = await subject.syncMirror(tx, chain);
   const earning = await subject.afterComplete(
     tx,
     chain,
@@ -92,7 +86,7 @@ export async function completeRequest(
       versionId: version.id,
       request: { from: request.status, to: requestMove.to },
       version: { from: version.reviewStatus, to: versionMove.to },
-      ...subject.mirrorChange(chain, { ...chain, deliverable: closure.deliverable }),
+      ...subject.mirrorChange(chain, mirrored),
       cause,
       earning,
     },
@@ -110,22 +104,22 @@ export async function completeRequest(
       earning,
     },
   });
-  return { ...closure, task: await subject.task(tx, chain), earning };
+  return closureOf(mirrored, { request: closedRequest, version: updatedVersion, task: await subject.task(tx, chain), earning });
 }
 
 /**
  * Cancel or expire an open request: the version goes back to the status it had
  * when the request opened (§4.1), and the subject follows (a video: its task).
  */
-export async function closeRequestUndecided(
+export async function closeRequestUndecided<Chain extends ReviewChain>(
   tx: ScopedRepository,
-  chain: OpenChain,
+  chain: Open<Chain>,
   command: "cancel" | "expire",
   actor: Actor,
   source: ReviewAuditSource,
   reason?: string,
-): Promise<RequestClosure> {
-  const subject = subjectOf(chain);
+): Promise<RequestClosure<Chain>> {
+  const subject = subjectOf<Chain>(chain);
   const { request, version } = chain;
   const requestMove = reviewRequestMachine.transition({ from: request.status, command, actor });
   const versionMove = versionReviewMachine.transition({
@@ -141,7 +135,7 @@ export async function closeRequestUndecided(
     set: { status: requestMove.to, closedAt: new Date(), updatedAt: new Date() },
   });
   const updatedVersion = await subject.moveVersion(tx, chain, { reviewStatus: versionMove.to });
-  const closure = await finish(tx, chain, closedRequest, updatedVersion);
+  const mirrored = await subject.syncMirror(tx, chain);
   await subject.afterChange(tx, chain, { ...source, cause: "request_cancelled" });
   await writeReviewAudit(tx, source, {
     action: "review_request.cancelled",
@@ -161,7 +155,7 @@ export async function closeRequestUndecided(
     actor: eventActorOf(source),
     payload: { ...subject.ref(request, chain), command, reason: reason ?? null },
   });
-  return { ...closure, task: await subject.task(tx, chain) };
+  return closureOf(mirrored, { request: closedRequest, version: updatedVersion, task: await subject.task(tx, chain) });
 }
 
 /**
@@ -169,13 +163,13 @@ export async function closeRequestUndecided(
  * Returns the version as it is now and the request it closed; a version that is already
  * at its end stays as it is.
  */
-export async function supersedeVersion(
+export async function supersedeVersion<Chain extends ReviewChain>(
   tx: ScopedRepository,
-  chain: ReviewChain,
+  chain: Chain,
   byVersionId: string,
   source: ReviewAuditSource,
-): Promise<{ readonly version: VersionRow; readonly requestId: string | null }> {
-  const subject = subjectOf(chain);
+): Promise<{ readonly version: Chain["version"]; readonly requestId: string | null }> {
+  const subject = subjectOf<Chain>(chain);
   const { request, version } = chain;
   if (!versionReviewMachine.allowedCommands(version.reviewStatus, SYSTEM_ACTOR).includes("supersede")) {
     return { version, requestId: null };

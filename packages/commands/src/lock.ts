@@ -25,8 +25,8 @@ export type RequestRow = typeof reviewRequests.$inferSelect;
 export type VersionRow = typeof versions.$inferSelect;
 export type TaskRow = typeof tasks.$inferSelect;
 
-/** A video version under review. */
-export interface ReviewChain {
+/** A video version under review: the rows its commands hold. */
+export interface VideoReviewChain {
   readonly kind: "version";
   readonly deliverable: DeliverableRow;
   /** The locked request: the one asked for, else the version's open request. */
@@ -48,7 +48,8 @@ export async function lockTask(tx: ScopedRepository, taskId: string) {
 
 export type ChainKey = { readonly versionId: string } | { readonly requestId: string };
 
-export async function lockReviewChain(tx: ScopedRepository, key: ChainKey): Promise<ReviewChain> {
+/** The chain of a video. `lockSubject` is the one for a request about anything. */
+export async function lockReviewChain(tx: ScopedRepository, key: ChainKey): Promise<VideoReviewChain> {
   let versionId: string;
   let deliverableId: string;
   if ("requestId" in key) {

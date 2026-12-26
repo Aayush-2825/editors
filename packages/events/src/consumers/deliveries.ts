@@ -35,6 +35,8 @@ import {
   reviewDecisions,
   reviewRequestReviewers,
   reviewRequests,
+  scripts,
+  scriptVersions,
   shareLinks,
   tasks,
   users,
@@ -87,8 +89,19 @@ export function conversationOf(event: { readonly type: string; readonly payload:
   return null;
 }
 
+interface Place {
+  readonly projectId: string;
+  readonly versionId: string | null;
+  /** A script's version; `versionId` is a video's. */
+  readonly script?: { readonly id: string; readonly versionId: string };
+}
+
 /** A version's page; without a version, the project's (only staff hear of those). */
-const linkFor = (audience: Audience, { projectId, versionId }: { projectId: string; versionId: string | null }) => {
+const linkFor = (audience: Audience, { projectId, versionId, script }: Place) => {
+  if (script) {
+    const version = encodeURIComponent(script.versionId);
+    return audience === "client" ? `/portal/scripts/${version}` : `/scripts/${encodeURIComponent(script.id)}?version=${version}`;
+  }
   if (versionId === null) return `/projects/${encodeURIComponent(projectId)}`;
   return audience === "client"
     ? `/portal/videos/${encodeURIComponent(versionId)}`
@@ -98,25 +111,30 @@ const linkFor = (audience: Audience, { projectId, versionId }: { projectId: stri
 interface ReviewFacts {
   readonly name: string;
   readonly versionNumber: number;
+  /** Who uploaded or published the version. */
   readonly uploadedBy: string | null;
   readonly assigneeId: string | null;
   readonly requestedBy: string | null;
   readonly stage: "internal" | "client";
 }
 
-type ReviewRef = { requestId?: string; deliverableId: string; versionId: string; taskId: string | null };
+type ReviewRef = { requestId?: string; versionId: string; taskId: string | null } | { requestId: string; scriptVersionId: string; taskId: null };
 
 async function loadFacts(repo: ScopedRepository, ref: ReviewRef): Promise<ReviewFacts | null> {
-  const [row] = await repo
-    .select({
-      name: deliverables.name,
-      versionNumber: versions.versionNumber,
-      uploadedBy: versions.uploadedBy,
-    })
-    .from(versions)
-    .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
-    .where(eq(versions.id, ref.versionId))
-    .limit(1);
+  const [row] =
+    "scriptVersionId" in ref
+      ? await repo
+          .select({ name: scripts.title, versionNumber: scriptVersions.versionNumber, uploadedBy: scriptVersions.createdByUserId })
+          .from(scriptVersions)
+          .innerJoin(scripts, eq(scripts.id, scriptVersions.scriptId))
+          .where(eq(scriptVersions.id, ref.scriptVersionId))
+          .limit(1)
+      : await repo
+          .select({ name: deliverables.name, versionNumber: versions.versionNumber, uploadedBy: versions.uploadedBy })
+          .from(versions)
+          .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
+          .where(eq(versions.id, ref.versionId))
+          .limit(1);
   if (!row) return null;
   let assigneeId: string | null = null;
   if (ref.taskId) {
@@ -239,7 +257,7 @@ interface Plan {
   /** What a recipient must still be able to see. */
   readonly resource: ResourceRef;
   /** With a version the link is to it; without one, to the project. */
-  readonly refs: Pick<Delivery, "targetType" | "targetId" | "groupKey" | "versionId"> & { readonly projectId: string };
+  readonly refs: Pick<Delivery, "targetType" | "targetId" | "groupKey"> & Place;
 }
 
 const counted = (count: number, thing: string) => (count === 0 ? [] : [`${count} ${thing}${count === 1 ? "" : "s"}`]);
@@ -341,7 +359,7 @@ async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<Pl
   if (isEvent(event, "deliverable.delivered")) {
     const { projectId, deliverableId } = event.payload;
     const versionId = await deliveredVersion(repo, deliverableId);
-    const facts = versionId && (await loadFacts(repo, { deliverableId, versionId, taskId: null }));
+    const facts = versionId && (await loadFacts(repo, { versionId, taskId: null }));
     if (!facts) return null;
     const contacts = await repo
       .select({ userId: workspaceMembers.userId })
@@ -369,17 +387,24 @@ async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<Pl
     return null;
   }
   const p = event.payload as EventPayload<"review.requested"> & Record<string, unknown>;
-  const facts = await loadFacts(repo, p);
+  const { requestId, subject } = p;
+  const facts = await loadFacts(
+    repo,
+    subject ? { requestId, scriptVersionId: subject.versionId, taskId: null } : { requestId, versionId: p.versionId!, taskId: p.taskId },
+  );
   if (!facts) return null;
   const refs = {
     projectId: p.projectId,
     versionId: p.versionId,
+    ...(subject ? { script: { id: subject.containerId, versionId: subject.versionId } } : {}),
     targetType: "review_request" as const,
     targetId: p.requestId,
     groupKey: `review:${p.requestId}`,
   };
   const resource: ResourceRef = { kind: "review_request", id: p.requestId };
-  const label = `${facts.name} v${facts.versionNumber}`;
+  // A video goes by its name; anything else says what it is.
+  const label = `${subject ? "the script " : ""}${facts.name} v${facts.versionNumber}`;
+  const Label = subject ? `T${label.slice(1)}` : label;
   const list: Intent[] = [];
 
   switch (event.type) {
@@ -424,12 +449,13 @@ async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<Pl
       const type: NotificationType = c.outcome === "approved" ? "review_decided" : "changes_requested";
       const text = () =>
         c.outcome === "approved"
-          ? { title: `${facts.name} approved`, body: `${label} was approved.` }
+          ? { title: `${facts.name} approved`, body: `${Label} was approved.` }
           : { title: `Changes requested on ${facts.name}`, body: `Changes were requested on ${label}.` };
       for (const userId of unique([facts.uploadedBy, facts.assigneeId, facts.requestedBy])) {
         list.push({ userId, type, email: true, text });
       }
-      if (c.outcome === "approved" && c.stage === "internal" && !c.isFinal) {
+      // Only a video waits to be sent on, and only a video pays.
+      if (!subject && c.outcome === "approved" && c.stage === "internal" && !c.isFinal) {
         const requester = await pmRecipients(repo, { projectId: p.projectId, requestedBy: facts.requestedBy });
         for (const userId of unique([...requester, ...(await ownersAndPms(repo, p.projectId))])) {
           list.push({
@@ -441,7 +467,7 @@ async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<Pl
           });
         }
       }
-      if (c.outcome === "approved" && c.isFinal && (c.earning?.status === "no_payee" || c.earning?.status === "no_rate")) {
+      if (!subject && c.outcome === "approved" && c.isFinal && (c.earning?.status === "no_payee" || c.earning?.status === "no_rate")) {
         const reason = c.earning.status;
         for (const userId of await pmRecipients(repo, { projectId: p.projectId, requestedBy: facts.requestedBy })) {
           list.push({
@@ -470,7 +496,7 @@ async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<Pl
           email: false,
           text: () => ({
             title: `Review closed: ${facts.name}`,
-            body: cancelled ? `The review of ${label} was cancelled.` : `${label} was replaced by a newer version.`,
+            body: cancelled ? `The review of ${label} was cancelled.` : `${Label} was replaced by a newer version.`,
           }),
         });
       }
@@ -777,7 +803,8 @@ export async function resolveDeliveries(repo: ScopedRepository, event: ConsumerE
     const audience = audiences.get(intent.userId);
     if (!audience) continue;
     const { userId, type, email, text } = intent;
-    const delivery: Delivery = { userId, type, email, text, ...planned.refs };
+    const { projectId, versionId, targetType, targetId, groupKey } = planned.refs;
+    const delivery: Delivery = { userId, type, email, text, projectId, versionId, targetType, targetId, groupKey };
     out.push({ ...delivery, audience, ...intent.text(audience), linkUrl: linkFor(audience, planned.refs) });
   }
   return out;
@@ -818,7 +845,7 @@ export async function resolveGuestMails(repo: ScopedRepository, event: ConsumerE
     .where(and(eq(deliverables.id, deliverableId), isNull(deliverables.deletedAt), inLiveProject(deliverables.projectId)))
     .limit(1);
   if (!place || place.status === "suspended" || place.isArchived) return [];
-  const facts = await loadFacts(repo, { requestId, deliverableId, versionId, taskId: null });
+  const facts = await loadFacts(repo, { requestId, versionId, taskId: null });
   if (!facts) return [];
   const seats = await repo
     .select({ email: reviewRequestReviewers.guestEmail, stoppedAt: guestIdentities.emailsStoppedAt })
@@ -854,7 +881,7 @@ export async function resolveGuestMails(repo: ScopedRepository, event: ConsumerE
  */
 async function deliveredGuestMails(repo: ScopedRepository, deliverableId: string): Promise<GuestMail[]> {
   const versionId = await deliveredVersion(repo, deliverableId);
-  const facts = versionId && (await loadFacts(repo, { deliverableId, versionId, taskId: null }));
+  const facts = versionId && (await loadFacts(repo, { versionId, taskId: null }));
   if (!facts) return [];
   const deciders = await repo
     .select({

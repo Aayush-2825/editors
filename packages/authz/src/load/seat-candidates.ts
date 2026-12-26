@@ -23,7 +23,7 @@ export async function loadSeatCandidates(
     readonly stage: ReviewStageValue;
     readonly projectId: string;
     readonly projectClientId: string | null;
-    readonly uploadedBy: string;
+    readonly uploadedBy: string | null;
   },
 ): Promise<ReviewerCandidate[]> {
   const rows = await repo
