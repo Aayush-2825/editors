@@ -29,6 +29,8 @@ interface JoinedWorkspace {
   role: PublicInvitationDetail["role"];
 }
 
+const CONSENT_NEEDED = "Please accept the privacy and data processing terms to join.";
+
 const ROLE_LABEL: Record<PublicInvitationDetail["role"], string> = {
   agency_owner: "Agency Owner",
   project_manager: "Project Manager",
@@ -67,6 +69,8 @@ function AcceptInviteContent() {
   const [name, setName] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [consentAccepted, setConsentAccepted] = React.useState(true);
+  /** Joined, but without the consent on record. */
+  const [unconsented, setUnconsented] = React.useState<JoinedWorkspace | null>(null);
   const { push: notify } = useToast();
 
   const fetchInviteAndSession = React.useCallback(async (targetId: string) => {
@@ -153,7 +157,33 @@ function AcceptInviteContent() {
     };
   }, [initialId, fetchInviteAndSession, applyInviteResult]);
 
+  /** The consent, asked for a second time when the first try fails. False when both did. */
+  const recordConsent = async () => {
+    const send = () => api.recordConsent({ consentType: "dpdp_processing", granted: true, policyVersion: "2026-11" });
+    try {
+      await send().catch(send);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Nobody goes in without a consent on record: when it fails, the page stays and offers Retry. */
+  const consentAndEnter = async (joined: JoinedWorkspace) => {
+    const isRecorded = await recordConsent();
+    setUnconsented(isRecorded ? null : joined);
+    if (isRecorded) enterWorkspace(joined);
+  };
+
+  const handleRetryConsent = async () => {
+    if (!unconsented || submitting) return;
+    setSubmitting(true);
+    await consentAndEnter(unconsented);
+    setSubmitting(false);
+  };
+
   const finishAndRedirect = async (invitationId: string) => {
+    if (!consentAccepted) throw new CopyError(CONSENT_NEEDED);
     let joined: JoinedWorkspace;
     try {
       const accepted = await api.acceptInvitation(invitationId);
@@ -167,16 +197,7 @@ function AcceptInviteContent() {
       joined = already;
     }
     // The consent is for the workspace, so it is taken down only from somebody who is in it.
-    if (consentAccepted) {
-      await api
-        .recordConsent({
-          consentType: "dpdp_processing",
-          granted: true,
-          policyVersion: "2026-11",
-        })
-        .catch(() => undefined);
-    }
-    enterWorkspace(joined);
+    await consentAndEnter(joined);
   };
 
   /**
@@ -302,7 +323,7 @@ function AcceptInviteContent() {
       return;
     }
     if (!consentAccepted) {
-      setErrorMsg("Please accept the privacy and data processing terms to join.");
+      setErrorMsg(CONSENT_NEEDED);
       return;
     }
 
@@ -424,6 +445,20 @@ function AcceptInviteContent() {
     signedInEmail &&
     signedInEmail.trim().toLowerCase() === invite.email.trim().toLowerCase();
   const state = invitationState(invite);
+  // In every way to join, since each of them records it. One is on the page at a time.
+  const consentField = (
+    <div className="flex items-start gap-2 pointer-coarse:min-h-11">
+      <Checkbox
+        id="dpdp-consent"
+        className="mt-0.5"
+        checked={consentAccepted}
+        onCheckedChange={(checked) => setConsentAccepted(Boolean(checked))}
+      />
+      <Label htmlFor="dpdp-consent" className="text-caption font-normal">
+        I consent to workspace account processing under GDPR &amp; DPDP terms.
+      </Label>
+    </div>
+  );
   const forgotLink = (
     <Link href="/forgot-password" className={authLink}>
       Forgot password
@@ -470,7 +505,18 @@ function AcceptInviteContent() {
         </AuthNotice>
       ) : null}
 
-      {!isClaimable ? (
+      {unconsented ? (
+        <div className="flex flex-col gap-3">
+          <div role="alert">
+            <AuthNotice tone="urgent" title="Consent not recorded">
+              You joined {unconsented.workspaceName}, but your consent was not recorded. Retry to go in.
+            </AuthNotice>
+          </div>
+          <Button variant="primary" className={authAction} onClick={() => void handleRetryConsent()} loading={submitting}>
+            Retry
+          </Button>
+        </div>
+      ) : !isClaimable ? (
         <AuthNotice tone="attention" title="Invitation cannot be claimed">
           This invitation is {invite.isExpired ? "expired" : invite.status}. Ask your agency owner or project manager to send a fresh invite.
         </AuthNotice>
@@ -506,6 +552,7 @@ function AcceptInviteContent() {
             Open the link we emailed to {invite.email}. If you open it on another device or browser,
             the password you set here is removed as a precaution; use {forgotLink} to set a new one.
           </AuthNotice>
+          {consentField}
           <Button
             variant="primary"
             className={authAction}
@@ -526,6 +573,7 @@ function AcceptInviteContent() {
               ? "Accepting activates your scoped Client Review Portal access."
               : "Accepting grants access to the studio workspace."}
           </AuthNotice>
+          {consentField}
           <Button
             variant="primary"
             className={authAction}
@@ -615,17 +663,7 @@ function AcceptInviteContent() {
                 />
                 <PasswordStrengthBar id="invite-password-strength" password={password} />
               </div>
-              <div className="flex items-start gap-2 pointer-coarse:min-h-11">
-                <Checkbox
-                  id="dpdp-consent"
-                  className="mt-0.5"
-                  checked={consentAccepted}
-                  onCheckedChange={(checked) => setConsentAccepted(Boolean(checked))}
-                />
-                <Label htmlFor="dpdp-consent" className="text-caption font-normal">
-                  I consent to workspace account processing under GDPR &amp; DPDP terms.
-                </Label>
-              </div>
+              {consentField}
 
               <Button
                 type="submit"
@@ -664,6 +702,7 @@ function AcceptInviteContent() {
                   disabled={submitting}
                 />
               </div>
+              {consentField}
 
               <Button
                 type="submit"

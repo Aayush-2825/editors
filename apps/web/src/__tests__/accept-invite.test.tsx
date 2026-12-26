@@ -157,6 +157,58 @@ describe("accept-invite email verification", () => {
     expect(mocks.recordConsent).not.toHaveBeenCalled();
   });
 
+  describe("when the consent could not be taken down", () => {
+    const FAILED = "You joined Acme, but your consent was not recorded. Retry to go in.";
+    const accept = async () => {
+      mocks.getMe.mockResolvedValue(me(true));
+      render(<AcceptInvitePage />);
+      fireEvent.click(await screen.findByRole("button", { name: /accept invitation/i }));
+    };
+
+    it("asks once more by itself, and goes in when that worked", async () => {
+      mocks.recordConsent.mockRejectedValueOnce(new Error("offline"));
+      await accept();
+      await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/"));
+      expect(mocks.recordConsent).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText(FAILED)).toBeNull();
+    });
+
+    it("says so after the second failure and stays, and Retry goes in without joining twice", async () => {
+      mocks.recordConsent.mockRejectedValue(new Error("server text"));
+      await accept();
+      expect((await screen.findByText(FAILED)).closest('[role="alert"]')).not.toBeNull();
+      expect(mocks.recordConsent).toHaveBeenCalledTimes(2);
+      expect(mocks.replace).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: /accept invitation/i })).toBeNull();
+
+      mocks.recordConsent.mockResolvedValue({});
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/"));
+      expect(mocks.recordConsent).toHaveBeenCalledTimes(3);
+      expect(mocks.acceptInvitation).toHaveBeenCalledTimes(1);
+    });
+
+    it("stays when Retry fails too", async () => {
+      mocks.recordConsent.mockRejectedValue(new Error("server text"));
+      await accept();
+      fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(mocks.recordConsent).toHaveBeenCalledTimes(4));
+      expect(await screen.findByText(FAILED)).toBeTruthy();
+      expect(mocks.replace).not.toHaveBeenCalled();
+    });
+  });
+
+  it("joins nothing without the consent, and says what is missing", async () => {
+    mocks.getMe.mockResolvedValue(me(true));
+    render(<AcceptInvitePage />);
+    const join = await screen.findByRole("button", { name: /accept invitation/i });
+    fireEvent.click(screen.getByRole("checkbox", { name: /i consent/i }));
+    fireEvent.click(join);
+    expect(await screen.findByText("Please accept the privacy and data processing terms to join.")).toBeTruthy();
+    expect(mocks.acceptInvitation).not.toHaveBeenCalled();
+    expect(mocks.recordConsent).not.toHaveBeenCalled();
+  });
+
   describe("when the API says the invitation was already acted on", () => {
     const member = (workspaceId: string) => ({
       user: { email, emailVerified: true },
