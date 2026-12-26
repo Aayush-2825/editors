@@ -23,7 +23,7 @@ describe("search engines", () => {
   });
 
   it("see of the app its public pages alone", () => {
-    const [{ body }] = named("APP_DOMAIN") as [{ body: string }];
+    const { body } = named("APP_DOMAIN")[0]!;
     const list = /^\t@public path (.+)$/m.exec(body)![1]!.split(" ");
     expect(list).toEqual(["/", "/terms", "/privacy", "/contact", "/request-access", "/sign-in", "/forgot-password"]);
     expect(body).toMatch(/^\t@private not path (.+)$/m);
@@ -37,7 +37,7 @@ describe("search engines", () => {
 describe("the address of a page that holds a token", () => {
   it("is told to no other site, and by default none is", () => {
     expect(snippet("private")).toMatch(/^\theader >Referrer-Policy no-referrer$/m);
-    const [{ body }] = named("APP_DOMAIN") as [{ body: string }];
+    const { body } = named("APP_DOMAIN")[0]!;
     expect(body).toMatch(/^\theader @private >Referrer-Policy no-referrer$/m);
     expect(body).toMatch(/^\theader @public >Referrer-Policy strict-origin-when-cross-origin$/m);
   });
