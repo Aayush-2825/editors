@@ -14,13 +14,13 @@ import {
   workspaceResources,
 } from "@repo/db/testing";
 import type { Reference, ResolvedReference } from "@repo/shared";
-import type { StorageClient } from "@repo/storage";
+import type { PresignWindow, StorageClient } from "@repo/storage";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { analyzeTestDatabase, handle, stopHarness } from "../test/fixtures.js";
 import { as, memberOf, startHierarchyHarnessWith, userIds, WHO, type Who } from "../test/hierarchy-harness.js";
 import { queriesOf } from "../test/queries.js";
 
-const presigned = vi.fn((key: string, ttl: number) => Promise.resolve(`https://poster.test/${key}?ttl=${ttl}`));
+const presigned = vi.fn((key: string, life: PresignWindow) => Promise.resolve(`https://poster.test/${key}?ttl=${life.expiresIn}`));
 const poster = (id: string) => `workspaces/a/derived/${id}/v1/poster.jpg`;
 /** A file's id is a UUID. */
 const fileIds = new Map<string, string>();
@@ -95,7 +95,7 @@ describe("what is shown", () => {
       { available: true, kind: "library_item", view: { id: "kit", title: "Kit", fileName: "kit.zip" } },
     ]);
     for (const secret of ["workspaces/a/raw", "workspaces/a/proxy", "kit.zip\",\"url", "https://files.test", "originalKey", "objectKey", "yjsState"]) expect(body).not.toContain(secret);
-    expect(presigned.mock.calls.every(([, ttl]) => ttl <= 900)).toBe(true);
+    expect(presigned.mock.calls.every(([, life]) => life.expiresIn <= 900)).toBe(true);
   });
 
   it.each(WHO.filter((who) => who !== "client"))("%s: available exactly when the thing itself opens", async (who) => {

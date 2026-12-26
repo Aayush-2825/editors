@@ -76,6 +76,32 @@ describe("publish × ask", () => {
   });
 });
 
+describe("archive × what an archived script takes no more", () => {
+  const archive = (scriptId: string) => as("pm", "POST", `/scripts/${scriptId}/archive`, { expectedRowVersion: 0 });
+
+  it.each(ORDERS)("publish, first: %s", async (publishFirst) => {
+    const w = await scriptWorld();
+    const publishing = () => publish(w.scriptId, "Two");
+    const archiving = () => archive(w.scriptId);
+    if (publishFirst) {
+      const [published, archived] = await inOrder(SCRIPT(w.scriptId), publishing, archiving);
+      expect([published.statusCode, archived.statusCode]).toEqual([201, 200]);
+      expect(await statusesOf(w.scriptId)).toHaveLength(2);
+    } else {
+      const [archived, published] = await inOrder(SCRIPT(w.scriptId), archiving, publishing);
+      expect([archived.statusCode, outcome(published)]).toEqual([200, [409, "SCRIPT_ARCHIVED"]]);
+      expect(await statusesOf(w.scriptId)).toEqual([{ number: 1, status: "draft" }]);
+    }
+  });
+
+  it("a request that waited for the archive is refused, and opens nothing", async () => {
+    const w = await scriptWorld();
+    const [archived, asked] = await inOrder(SCRIPT(w.scriptId), () => archive(w.scriptId), () => ask(w, "pm", { reviewers: [{ userId: ids.pm2 }] }));
+    expect([archived.statusCode, outcome(asked)]).toEqual([200, [409, "SCRIPT_ARCHIVED"]]);
+    expect(await handle.db.select().from(reviewRequests).where(eq(reviewRequests.scriptId, w.scriptId))).toEqual([]);
+  });
+});
+
 describe("two of the same", () => {
   it("two publishes: two numbers, and only the last is not replaced", async () => {
     const w = await scriptWorld();
