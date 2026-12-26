@@ -140,18 +140,25 @@ export function visibleRequestCondition(ctx: PolicyContext) {
  * and safe beside a left join: a video's request is never in it.
  */
 export function visibleScriptRequestCondition(ctx: PolicyContext) {
-  const { actor } = ctx;
   const aScript = isNotNull(reviewRequests.scriptVersionId);
-  if (actor.kind !== "client") return and(aScript, scriptViewCondition(ctx))!;
+  if (ctx.actor.kind !== "client") return and(aScript, scriptViewCondition(ctx))!;
+  return and(aScript, clientScriptVersionCondition(ctx), eq(reviewRequests.stage, "client"))!;
+}
+
+/**
+ * The versions of scripts a client may open, for a query that joins `script_versions` and
+ * `scripts`: `view` on a `script_version`, which staff ask through `scriptViewCondition`.
+ */
+export function clientScriptVersionCondition(ctx: PolicyContext) {
+  const { actor } = ctx;
+  if (actor.kind !== "client") return inArray(scripts.id, []);
   return and(
-    aScript,
     among(scripts.projectId, [...(ctx.memberProjectIds ?? [])]) ?? inArray(scripts.id, []),
     scriptProjectOpenToClient(actor.clientId),
     isNull(scripts.deletedAt),
     isNull(scripts.archivedAt),
     publishedScriptVersion(),
     eq(scriptVersions.isClientVisible, true),
-    eq(reviewRequests.stage, "client"),
   )!;
 }
 

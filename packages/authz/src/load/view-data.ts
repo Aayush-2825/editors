@@ -1,6 +1,6 @@
 /**
  * The content the projections render (§5.9), in at most five queries whatever
- * the page size. Rows here are unfiltered: only the `to*View` functions, which
+ * the page size, and one more for versions of scripts. Rows here are unfiltered: only the `to*View` functions, which
  * check `authorize` and pick fields, may turn them into a response.
  */
 import {
@@ -14,6 +14,8 @@ import {
   projects,
   reviewRequestReviewers,
   reviewRequests,
+  scripts,
+  scriptVersions,
   users,
   versions,
   videoAnnotations,
@@ -27,6 +29,8 @@ export interface ViewRefs {
   /** Also loads every live version of these, for the current version and count. */
   readonly deliverableIds?: readonly string[];
   readonly versionIds?: readonly string[];
+  /** Without their documents, which no projection reads. */
+  readonly scriptVersionIds?: readonly string[];
   readonly requestIds?: readonly string[];
   /** Also loads their replies, for the reply count. */
   readonly commentIds?: readonly string[];
@@ -50,6 +54,7 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
   const projectIds = unique(refs.projectIds);
   const deliverableIds = unique(refs.deliverableIds);
   const versionIds = unique(refs.versionIds);
+  const scriptVersionIds = unique(refs.scriptVersionIds);
   const requestIds = unique(refs.requestIds);
   const commentIds = unique(refs.commentIds);
   const commentVersionIds = unique(refs.commentVersionIds);
@@ -95,6 +100,23 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
         .where(and(versionFilter, isNull(versions.deletedAt)))
     : [];
 
+  const scriptVersionRows =
+    scriptVersionIds.length > 0
+      ? await repo
+          .select({
+            id: scriptVersions.id,
+            title: scripts.title,
+            projectId: scripts.projectId,
+            versionNumber: scriptVersions.versionNumber,
+            reviewStatus: scriptVersions.reviewStatus,
+            createdAt: scriptVersions.createdAt,
+            rowVersion: scriptVersions.rowVersion,
+          })
+          .from(scriptVersions)
+          .innerJoin(scripts, eq(scripts.id, scriptVersions.scriptId))
+          .where(and(inArray(scriptVersions.id, scriptVersionIds), isNull(scripts.deletedAt)))
+      : [];
+
   const requestFilter = anyOf(
     among(reviewRequests.id, requestIds),
     versionIds.length > 0
@@ -107,6 +129,7 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
       anyOf(
         among(reviewRequests.versionId, versionIds),
         among(reviewRequests.deliverableId, deliverableIds),
+        among(reviewRequests.scriptVersionId, scriptVersionIds),
       ) ?? inArray(reviewRequests.id, []),
     ),
   );
@@ -204,6 +227,7 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
     projects: new Map(projectRows.map((row) => [row.id, row])),
     deliverables: new Map(deliverableRows.map((row) => [row.id, row])),
     versions: versionMap,
+    scriptVersions: new Map(scriptVersionRows.map((row) => [row.id, row])),
     requests,
     comments: commentMap,
     people,

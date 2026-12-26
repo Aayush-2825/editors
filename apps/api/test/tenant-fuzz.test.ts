@@ -68,7 +68,7 @@ const ROUTE_IDS: Record<string, Record<string, { a: string; b: string }>> = {
     versionId: { a: "script-version-a", b: "script-version-b" },
   },
   ...Object.fromEntries(
-    ["", "/diff", "/reviewer-candidates", "/visibility", "/review-requests"].map((path) => [
+    ["", "/diff", "/reviewer-candidates", "/visibility", "/review-requests", "/comments"].map((path) => [
       `${WORKSPACE}/script-versions/:versionId${path}`,
       { versionId: { a: "script-version-a", b: "script-version-b" } },
     ]),
@@ -163,6 +163,8 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`GET ${WORKSPACE}/script-versions/:versionId`]: undefined,
   [`GET ${WORKSPACE}/script-versions/:versionId/diff`]: undefined,
   [`GET ${WORKSPACE}/script-versions/:versionId/reviewer-candidates`]: undefined,
+  [`GET ${WORKSPACE}/script-versions/:versionId/comments`]: undefined,
+  [`POST ${WORKSPACE}/script-versions/:versionId/comments`]: { body: "Taken" },
   [`PATCH ${WORKSPACE}/script-versions/:versionId/visibility`]: { isClientVisible: true, expectedRowVersion: 0 },
   [`POST ${WORKSPACE}/script-versions/:versionId/review-requests`]: {
     stage: "internal",

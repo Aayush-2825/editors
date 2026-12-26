@@ -15,6 +15,7 @@ import {
   latestGuestName,
   or,
   projects,
+  scripts,
   shareLinks,
   users,
   type ScopedRepository,
@@ -35,11 +36,15 @@ export async function registryFacts(repo: ScopedRepository, links: readonly Shar
   const ids = links.map((link) => link.id);
   const [scopes, guests, undelivered] = [
     await repo
-      .select({ id: shareLinks.id, videoName: deliverables.name, projectId: projects.id, projectName: projects.name, createdBy: users.name })
+      .select({ id: shareLinks.id, videoName: deliverables.name, scriptTitle: scripts.title, projectId: projects.id, projectName: projects.name, createdBy: users.name })
       .from(shareLinks)
       .leftJoin(deliverables, eq(deliverables.id, shareLinks.deliverableId))
-      // A link to one video need not name its project.
-      .leftJoin(projects, or(eq(projects.id, shareLinks.projectId), and(isNull(shareLinks.projectId), eq(projects.id, deliverables.projectId))))
+      .leftJoin(scripts, eq(scripts.id, shareLinks.scriptId))
+      // A link to one video need not name its project, and one to a script never does.
+      .leftJoin(
+        projects,
+        or(eq(projects.id, shareLinks.projectId), and(isNull(shareLinks.projectId), or(eq(projects.id, deliverables.projectId), eq(projects.id, scripts.projectId)))),
+      )
       .leftJoin(users, eq(users.id, shareLinks.createdById))
       .where(inArray(shareLinks.id, ids)),
     await repo
@@ -67,7 +72,7 @@ export async function registryFacts(repo: ScopedRepository, links: readonly Shar
           label: link.label,
           target: {
             type: link.scopeType,
-            name: { deliverable: scope?.videoName ?? null, folder: link.folderName, project: projectName, script: null }[link.scopeType],
+            name: { deliverable: scope?.videoName ?? null, folder: link.folderName, project: projectName, script: scope?.scriptTitle ?? null }[link.scopeType],
             projectId: scope?.projectId ?? null,
             projectName,
           },

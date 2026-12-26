@@ -773,7 +773,7 @@ describe("deciding on a script", () => {
     expect((await requestRow(s.requestId)).status).toBe("open");
   });
 
-  // No route opens a script's link before SV7; the command judges the link it locked all the same.
+  // The routes are in script-outside.integration.test.ts; the command judges the link it locked all the same.
   it("by a link to that script and to no other", async () => {
     const s = await alsoSeated();
     const { id: sessionId, guestIdentityId } = await sessionOf(s.link.id);

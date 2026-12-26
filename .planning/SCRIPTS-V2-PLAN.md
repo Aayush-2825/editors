@@ -154,6 +154,8 @@ The rule lives in SQL (`scriptViewCondition`), used by the list, every read, the
 
 - Clients and guests see a **published, client-visible version** as a read-only document, with client-audience comments. Never the live draft, its name if the published title differs, ideas, team comments, other versions, production status, or who is editing.
 - In an external version, reference blocks (task, asset, video) appear only when the viewer may open the target; else the block is **removed from the response**, not shown as "restricted".
+- **As built (P4-A, W6):** what leaves the team is an allow-list, `outsideScriptBlocks` in `packages/shared`: text blocks, tables, sections (title and seconds, never the notes) and videos by id. Every other block goes with whatever stands below it, so a new kind of block stays inside until it is added there. A client keeps a video block when they may open that video and that version; a guest keeps none, because the link opens the script alone. A video block from before ids is removed.
+- **As built, the name:** a version does not store the title it was published under, so clients and guests read the script's present title, on its page as in the Inbox and the mails. Renaming a script renames it for them.
 - Presence (names, cursors) is visible to people with the document open, so staff only.
 - Staff who cannot see a referenced object get `{ available: false }` for it: no title, no status, no type.
 - Titles and headings of a converted script become task titles; project staff can then read those words. The convert dialog says so.
@@ -215,6 +217,9 @@ The two tables above for each role and visibility, with the pairs: publisher dec
 | `GET /script-versions/:id`, `GET …/:id/diff?against=` | `view` | from `content` |
 | `POST /scripts/:id/restore` | `update` | through the live document: the server applies the old content as an edit, so every client follows |
 | `GET`, `POST /scripts/:id/comments`, `/script-versions/:id/comments` | comment actions | the shared comment commands |
+| `GET /portal/scripts` | `view` | the client's list: each script once, at the newest version shown to them, opened by the version's id |
+| `POST /share-links` with `scope: "script"`, `scriptId` | `share_link_create` | `GET /share/:token` then answers with `script: { version, comments }`, or null while nothing of it is shown |
+| `POST /share/:token/script-versions/:id/comments` | `comment` | a guest's note; decisions use the route they have |
 | `POST /script-versions/:id/review-requests`, `GET …/reviewer-candidates`, `PATCH …/visibility` | as for boards | |
 | `POST /scripts/:id/convert` | `convert` | idempotency key |
 | `GET`, `POST`, `PATCH`, `DELETE /script-templates` | staff read; `manage_templates` | |

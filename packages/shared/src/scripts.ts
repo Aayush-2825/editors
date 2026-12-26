@@ -14,7 +14,7 @@ export const SCRIPT_MEMBERS_LIMIT = 50;
 export const REVIEW_SUBJECT_KINDS = ["version", "script_version"] as const;
 export type ReviewSubjectKind = (typeof REVIEW_SUBJECT_KINDS)[number];
 
-/** A link's scope as stored. The API's list has no scripts yet: they come with the portal and share branch (W6). */
+/** A link's scope as stored. */
 export const STORED_LINK_SCOPES = [...SHARE_LINK_SCOPE_TYPES, "script"] as const;
 export type StoredLinkScope = ShareLinkScopeType | "script";
 
@@ -73,16 +73,58 @@ const prop = (block: ScriptBlock, name: string) => {
   const value = block.props[name];
   return typeof value === "string" && value !== "" ? value : undefined;
 };
-export function scriptReferences(blocks: readonly ScriptBlock[]): ScriptReference[] {
-  const found: ScriptReference[] = [];
-  for (const block of eachScriptBlock(blocks)) {
-    const at = { blockId: block.id };
-    const [taskId, assetId, deliverableId, versionId] = ["taskId", "assetId", "deliverableId", "versionId"].map((name) => prop(block, name));
-    if (block.type === "taskReference" && taskId) found.push({ ...at, kind: "task", id: taskId });
-    if (block.type === "assetCard" && assetId) found.push({ ...at, kind: block.props.kind === "library_item" ? "library_item" : "project_file", id: assetId });
-    if (block.type === "videoEmbed" && deliverableId) found.push({ ...at, kind: "deliverable", id: deliverableId, ...(versionId ? { versionId } : {}) });
-  }
-  return found;
+function referenceOf(block: ScriptBlock): ScriptReference | null {
+  const at = { blockId: block.id };
+  const [taskId, assetId, deliverableId, versionId] = ["taskId", "assetId", "deliverableId", "versionId"].map((name) => prop(block, name));
+  if (block.type === "taskReference" && taskId) return { ...at, kind: "task", id: taskId };
+  if (block.type === "assetCard" && assetId) return { ...at, kind: block.props.kind === "library_item" ? "library_item" : "project_file", id: assetId };
+  if (block.type === "videoEmbed" && deliverableId) return { ...at, kind: "deliverable", id: deliverableId, ...(versionId ? { versionId } : {}) };
+  return null;
+}
+export const scriptReferences = (blocks: readonly ScriptBlock[]): ScriptReference[] =>
+  [...eachScriptBlock(blocks)].flatMap((block) => referenceOf(block) ?? []);
+
+/* What a client or guest reads of a version (SCRIPTS-V2-PLAN §3). */
+
+const TEXT_BLOCKS = ["paragraph", "heading", "quote", "bulletListItem", "numberedListItem", "checkListItem", "toggleListItem", "codeBlock", "divider", "table"];
+const LOOKS = ["backgroundColor", "textColor", "textAlignment", "level", "isToggleable", "checked", "start", "language", "colspan", "rowspan", "colwidth"];
+const STYLES = ["bold", "italic", "underline", "strike", "code", "textColor", "backgroundColor"];
+/** The blocks that may leave the team, each with the properties that go along. Any other is not sent: a new kind is added here on purpose. */
+const OUTSIDE_PROPS: ReadonlyMap<string, readonly string[]> = new Map([
+  ...TEXT_BLOCKS.map((type) => [type, LOOKS] as const),
+  // Its notes are the team's.
+  ["scriptSection", ["title", "durationSeconds"]],
+  // Ids alone: the words on an older card are its writer's, whoever may open the video.
+  ["videoEmbed", ["deliverableId", "versionId", "frame"]],
+]);
+const only = (props: ScriptBlockProps, names: readonly string[]): ScriptBlockProps =>
+  Object.fromEntries(Object.entries(props).filter(([name]) => names.includes(name)));
+const outsideText = ({ text, styles }: ScriptText): ScriptText => ({ type: "text", text, styles: only(styles, STYLES) });
+const outsideInline = (parts: readonly ScriptInline[]): ScriptInline[] =>
+  parts.map((part) => (part.type === "link" ? { type: "link", href: part.href, content: part.content.map(outsideText) } : outsideText(part)));
+const outsideContent = (content: readonly ScriptInline[] | ScriptTableContent): readonly ScriptInline[] | ScriptTableContent =>
+  "rows" in content
+    ? {
+        type: content.type,
+        rows: content.rows.map(({ cells }) => ({ cells: cells.map((cell) => ({ type: cell.type, props: only(cell.props, LOOKS), content: outsideInline(cell.content) })) })),
+      }
+    : outsideInline(content);
+
+/**
+ * The document for someone outside: text, sections, and the videos `mayOpen` allows. A block that
+ * may not leave goes with everything below it, and nothing says that it was there.
+ */
+export function outsideScriptBlocks(blocks: readonly ScriptBlock[], mayOpen: (video: ScriptReference) => boolean): ScriptBlock[] {
+  return blocks.flatMap((block): ScriptBlock[] => {
+    const names = OUTSIDE_PROPS.get(block.type);
+    if (!names) return [];
+    if (block.type === "videoEmbed") {
+      const video = referenceOf(block);
+      if (!video || !mayOpen(video)) return [];
+    }
+    const { id, type, content } = block;
+    return [{ id, type, props: only(block.props, names), ...(content === undefined ? {} : { content: outsideContent(content) }), children: outsideScriptBlocks(block.children, mayOpen) }];
+  });
 }
 
 /* The API. */

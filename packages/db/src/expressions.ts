@@ -170,6 +170,13 @@ export function publishedScriptVersion(): SQL<boolean> {
   return sql<boolean>`(${scriptVersions.reason} = 'manual' and ${scriptVersions.content} is not null) is true`;
 }
 
+/** The outer `script_versions` row is the newest of its script that is shown to clients. */
+export function latestShownScriptVersion(): SQL<boolean> {
+  return sql<boolean>`(${scriptVersions.isClientVisible} and ${publishedScriptVersion()} and not exists (select 1 from ${scriptVersions} later
+    where later.workspace_id = ${scriptVersions.workspaceId} and later.script_id = ${scriptVersions.scriptId} and later.version_number > ${scriptVersions.versionNumber}
+    and later.is_client_visible and later.reason = 'manual' and later.content is not null))`;
+}
+
 /**
  * An id as text in byte order: one keyset over rows of several tables, whose ids
  * are of different types, compares and merges them the same way.
@@ -182,7 +189,9 @@ export function textId(column: AnyColumn): AnyColumn {
 export function linkTargetIsLive(): SQL {
   return sql`${inLiveProject(shareLinks.projectId)} and not exists (select 1 from ${deliverables}
     where ${deliverables.id} = ${shareLinks.deliverableId}
-    and (${deliverables.deletedAt} is not null or not (${inLiveProject(deliverables.projectId)})))`;
+    and (${deliverables.deletedAt} is not null or not (${inLiveProject(deliverables.projectId)})))
+    and not exists (select 1 from ${scripts} where ${scripts.id} = ${shareLinks.scriptId}
+    and (${scripts.deletedAt} is not null or not (${inLiveProject(scripts.projectId)})))`;
 }
 
 /**

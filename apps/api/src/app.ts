@@ -558,6 +558,7 @@ export async function buildApiServer(
       auth: deps.auth,
       domainConfig: deps.domainConfig,
       live: deps.liveScripts ?? createLiveScripts(deps.redis),
+      storage: deps.storage,
     }),
   );
 

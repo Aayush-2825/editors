@@ -39,7 +39,7 @@ export interface ScriptCaller {
 export const scriptGone = () => new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
 export const versionGone = () => new ApiHttpError(404, "VERSION_NOT_FOUND", "Version not found.");
 export const projectGone = () => new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
-const scriptArchived = () => new ApiHttpError(409, "SCRIPT_ARCHIVED", "This script is archived. Put it back first.");
+export const scriptArchived = () => new ApiHttpError(409, "SCRIPT_ARCHIVED", "This script is archived. Put it back first.");
 const reviewed = () => new ApiHttpError(409, "SCRIPT_HAS_REVIEW_HISTORY", "This script has been reviewed, so it stays in its project.");
 const setByReview = () => new ApiHttpError(409, "STATUS_SET_BY_REVIEW", "Approved is set when a review is approved.");
 const notOnTeam = () => new ApiHttpError(422, "SCRIPT_MEMBER_INVALID", "A script is shared with people of the team only.");

@@ -212,6 +212,23 @@ export interface ClientCommentView {
   _perm: Perm<ResourceAction<"comment">>;
 }
 
+/** A version of a script: its name and state. The document is cut to the reader before it is sent (`outsideScriptBlocks`). */
+export interface ClientScriptVersionView {
+  id: string;
+  title: string;
+  projectId: string | null;
+  versionNumber: number;
+  reviewStatus: ClientReviewStatus;
+  publishedAt: string;
+  openRequest: Omit<ClientReviewRequestView, "_perm"> | null;
+  _perm: Perm<ResourceAction<"script_version">>;
+}
+
+export interface ClientScriptCommentView extends Omit<ClientCommentView, "versionId" | "frame" | "frameEnd" | "annotations"> {
+  /** Null too when the block is not in the document the reader gets. */
+  blockId: string | null;
+}
+
 /* Guest: what a client sees, and less of the project. */
 
 export interface GuestProjectView {
@@ -224,3 +241,5 @@ export type GuestDeliverableView = ClientDeliverableView;
 export type GuestReviewRequestView = ClientReviewRequestView;
 export type GuestVersionView = ClientVersionView;
 export type GuestCommentView = ClientCommentView;
+export type GuestScriptVersionView = ClientScriptVersionView;
+export type GuestScriptCommentView = ClientScriptCommentView;

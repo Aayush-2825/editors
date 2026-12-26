@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { pageQuerySchema } from "./pagination.js";
-import { SHARE_LINK_LABEL_LENGTH, SHARE_LINK_SCOPE_TYPES } from "./review.js";
+import { SHARE_LINK_LABEL_LENGTH } from "./review.js";
+import { SCRIPT_BLOCK_ID_LENGTH } from "./script-limits.js";
+import { STORED_LINK_SCOPES } from "./scripts.js";
 import { BYTES_PER_GB, expectedRowVersionSchema } from "./statuses.js";
 
 /** Maximum single video upload size (20 GB decimal, matching R2 billing). */
@@ -35,7 +37,7 @@ export const COMMENT_VISIBILITIES = ["internal", "client"] as const;
 export type CommentVisibility = (typeof COMMENT_VISIBILITIES)[number];
 export const commentVisibilitySchema = z.enum(COMMENT_VISIBILITIES);
 
-export const SHARE_LINK_SCOPES = ["video", "folder"] as const;
+export const SHARE_LINK_SCOPES = ["video", "folder", "script"] as const;
 export type ShareLinkScope = (typeof SHARE_LINK_SCOPES)[number];
 export const shareLinkScopeSchema = z.enum(SHARE_LINK_SCOPES);
 
@@ -190,12 +192,22 @@ export const createTaskCommentSchema = z.strictObject({
   parentId: createVideoCommentSchema.shape.parentId,
 });
 
+/** `POST /script-versions/:versionId/comments`, and the same on a share link: beside a block, or on the version as a whole. */
+export const createScriptVersionCommentSchema = z.strictObject({
+  body: createVideoCommentSchema.shape.body,
+  parentId: createVideoCommentSchema.shape.parentId,
+  blockId: z.string().trim().min(1).max(SCRIPT_BLOCK_ID_LENGTH).nullable().optional(),
+  // As on a video: the comment command sets the audience (D9).
+  visibility: commentVisibilitySchema.optional(),
+});
+
 export const createShareLinkSchema = z.object({
   scope: shareLinkScopeSchema,
   mode: shareLinkModeSchema.default("review"),
   assetId: z.string().trim().min(1).optional(),
   projectId: z.string().trim().min(1).optional(),
   folderName: z.string().trim().min(1).max(120).optional(),
+  scriptId: z.string().trim().min(1).optional(),
   passcode: z.string().trim().min(4).max(64).optional(),
   expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
   canComment: z.boolean().default(true),
@@ -208,7 +220,7 @@ export const createShareLinkSchema = z.object({
 export const shareLinkListQuerySchema = pageQuerySchema.extend({
   projectId: z.string().optional(),
   status: z.enum(["active", "expired", "revoked"]).optional(),
-  scopeType: z.enum(SHARE_LINK_SCOPE_TYPES).optional(),
+  scopeType: z.enum(STORED_LINK_SCOPES).optional(),
 });
 
 /** `PATCH /share-links/:id`. What a link shows and how never change: make another. Null takes away. */

@@ -3,6 +3,7 @@ export { anonymousGuest, cachedGrants, loadActor, loadGuestActor, type SessionUs
 export { loadPolicyContext, type PolicyRefs } from "./context.js";
 export {
   clientDeliverableCondition,
+  clientScriptVersionCondition,
   hasPlaceInTree,
   placedProjectCondition,
   scriptViewCondition,

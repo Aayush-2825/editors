@@ -87,6 +87,9 @@ describe("cross-tenant access", () => {
     ["DELETE", "/scripts/script-b?expectedRowVersion=0"],
     ["POST", "/scripts/script-a/versions/script-version-b/restore"],
     ["GET", "/script-versions/script-version-b"],
+    ["GET", "/script-versions/script-version-b/comments"],
+    ["POST", "/script-versions/script-version-b/comments", { body: "Taken" }],
+    ["POST", "/share-links", { scope: "script", scriptId: "script-b" }],
     ["GET", "/script-versions/script-version-b/reviewer-candidates?stage=internal"],
     ["PATCH", "/script-versions/script-version-b/visibility", { isClientVisible: true, expectedRowVersion: 0 }],
     [

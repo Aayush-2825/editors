@@ -11,6 +11,8 @@ import type {
   ClientProjectView,
   ClientReviewRequestView,
   ClientReviewStatus,
+  ClientScriptCommentView,
+  ClientScriptVersionView,
   ClientVersionView,
   GuestProjectView,
 } from "./types.js";
@@ -33,13 +35,13 @@ function requestBody(data: ViewData, request: RequestRow, versionId: string): Om
  */
 function clientStatus(
   data: ViewData,
-  version: NonNullable<ReturnType<ViewData["versions"]["get"]>>,
+  version: Pick<NonNullable<ReturnType<ViewData["versions"]["get"]>>, "id" | "reviewStatus">,
   delivered: boolean,
 ): ClientReviewStatus {
   if (version.reviewStatus === "approved") return delivered ? "delivered" : "approved";
   const atClientStage = (status: "open" | "changes_requested") =>
     [...data.requests.values()].some(
-      (r) => r.versionId === version.id && r.stage === "client" && r.status === status,
+      (r) => (r.versionId ?? r.scriptVersionId) === version.id && r.stage === "client" && r.status === status,
     );
   if (version.reviewStatus === "in_review" && atClientStage("open")) return "awaiting_review";
   if (version.reviewStatus === "changes_requested" && atClientStage("changes_requested")) {
@@ -47,6 +49,15 @@ function clientStatus(
   }
   return "in_preparation";
 }
+
+/** Internal-stage requests are invisible to clients and guests (§5.6). `id` is a version of a video or of a script. */
+function openRequestOf(data: ViewData, id: string): ClientScriptVersionView["openRequest"] {
+  const open = [...data.requests.values()].find((r) => (r.versionId ?? r.scriptVersionId) === id && r.status === "open" && r.stage === "client");
+  return open ? requestBody(data, open, id) : null;
+}
+
+const repliesShown = (data: ViewData, id: string) =>
+  [...data.comments.values()].filter((c) => c.parentId === id && c.audience === "client" && c.deletedAt === null).length;
 
 /** The views shared by clients and guests; `audience` is checked on every call. */
 function externalViews(audience: "client" | "guest") {
@@ -85,10 +96,6 @@ function externalViews(audience: "client" | "guest") {
     ): ClientVersionView | null {
       const row = visible(ctx, audience, "version", id, data.versions.get(id));
       if (!row) return null;
-      // Internal-stage requests are invisible to clients and guests (§5.6).
-      const open = [...data.requests.values()].find(
-        (r) => r.versionId === id && r.status === "open" && r.stage === "client",
-      );
       return {
         id: row.id,
         deliverableId: row.deliverableId,
@@ -102,7 +109,7 @@ function externalViews(audience: "client" | "guest") {
         height: row.height,
         createdAt: row.createdAt.toISOString(),
         posterUrl: posterUrls?.get(id) ?? null,
-        openRequest: open ? requestBody(data, open, id) : null,
+        openRequest: openRequestOf(data, id),
         _perm: perm(ctx, "version", id, row.rowVersion),
       };
     },
@@ -114,9 +121,43 @@ function externalViews(audience: "client" | "guest") {
       return {
         ...commentContent(data, row),
         versionId: row.versionId,
-        replyCount: [...data.comments.values()].filter(
-          (c) => c.parentId === id && c.audience === "client" && c.deletedAt === null,
-        ).length,
+        replyCount: repliesShown(data, id),
+        _perm: perm(ctx, "comment", id),
+      };
+    },
+
+    scriptVersion(ctx: PolicyContext, data: ViewData, id: string): ClientScriptVersionView | null {
+      const row = visible(ctx, audience, "script_version", id, data.scriptVersions.get(id));
+      if (!row) return null;
+      return {
+        id: row.id,
+        title: row.title,
+        projectId: row.projectId,
+        versionNumber: row.versionNumber,
+        reviewStatus: clientStatus(data, row, false),
+        publishedAt: row.createdAt.toISOString(),
+        openRequest: openRequestOf(data, id),
+        _perm: perm(ctx, "script_version", id, row.rowVersion),
+      };
+    },
+
+    /** `shownBlocks`: the ids in the document this reader gets; any other is not named to them. */
+    scriptComment(ctx: PolicyContext, data: ViewData, id: string, shownBlocks: ReadonlySet<string>): ClientScriptCommentView | null {
+      const row = visible(ctx, audience, "comment", id, data.comments.get(id));
+      if (!row || row.audience !== "client" || row.scriptVersionId === null) return null;
+      const said = commentContent(data, row);
+      return {
+        id: said.id,
+        parentId: said.parentId,
+        blockId: row.scriptBlockId !== null && shownBlocks.has(row.scriptBlockId) ? row.scriptBlockId : null,
+        body: said.body,
+        plainText: said.plainText,
+        author: said.author,
+        createdAt: said.createdAt,
+        updatedAt: said.updatedAt,
+        resolvedAt: said.resolvedAt,
+        deleted: said.deleted,
+        replyCount: repliesShown(data, id),
         _perm: perm(ctx, "comment", id),
       };
     },

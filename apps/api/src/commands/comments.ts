@@ -2,8 +2,9 @@
  * F4 comment/annotate. The audience is decided here and nowhere else (D9):
  * staff top level is internal unless a PM or owner picks otherwise, clients and
  * guests write to the client audience, and replies inherit their parent's.
- * Replies are one level deep. A comment is about a subject: a version; or a task (0024) or
- * the live draft of a script (0027), whose comments are the team's own and always internal.
+ * Replies are one level deep. A comment is about a subject: a version of a video or of a script;
+ * or a task (0024) or the live draft of a script (0027), whose comments are the team's own and
+ * always internal.
  */
 import {
   and,
@@ -16,7 +17,9 @@ import {
   isNotNull,
   isNull,
   or,
+  publishedScriptVersion,
   scripts,
+  scriptVersions,
   tasks,
   versionOpenedNow,
   versionOpenedSinceComment,
@@ -30,6 +33,7 @@ import { appendEvent } from "@repo/commands";
 import type { CommentAudience } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import { guestIdentityFor } from "./guests.js";
+import { scriptArchived, versionGone } from "./scripts.js";
 import type { AuditSource } from "./support.js";
 
 export type CommentAuthor =
@@ -73,19 +77,45 @@ export interface ScriptComment extends CommentText {
   readonly author: Extract<CommentAuthor, { kind: "staff" }>;
 }
 
-export type CreateCommentInput = VersionComment | TaskComment | ScriptComment;
-const SUBJECT_COLUMN = { version: comments.versionId, task: comments.taskId, script: comments.scriptId };
+/** On a published version: its document is fixed, so the caller has looked the block up in what the author is shown. */
+export interface ScriptVersionComment extends CommentText {
+  readonly subject: { readonly kind: "script_version"; readonly id: string; readonly scriptId: string; readonly blockId: string | null };
+  readonly author: CommentAuthor;
+  readonly requestedAudience?: CommentAudience;
+}
 
-/** What only a comment on a version has: a frame, and an audience to choose. */
+export type CreateCommentInput = VersionComment | TaskComment | ScriptComment | ScriptVersionComment;
+const SUBJECT_COLUMN = { version: comments.versionId, task: comments.taskId, script: comments.scriptId, script_version: comments.scriptVersionId };
+
+/** Who reads a new thread on a version (D9). */
+const audienceOf = ({ author, requestedAudience }: VersionComment | ScriptVersionComment): CommentAudience =>
+  author.kind !== "staff" ? "client" : ((author.mayChooseAudience ? requestedAudience : undefined) ?? "internal");
+
+/** What only a comment on a version has: a frame of a video, and an audience to choose. */
 function placeOf(input: CreateCommentInput): { frame: number | null; audience: CommentAudience } {
+  if (input.subject.kind === "script_version") return { frame: null, audience: audienceOf(input as ScriptVersionComment) };
   if (input.subject.kind !== "version") return { frame: null, audience: "internal" };
-  const { subject, author, frame, requestedAudience } = input as VersionComment;
+  const { subject, frame } = input as VersionComment;
   const last = subject.durationFrames;
   if (frame !== null && last !== undefined && last !== null && frame > last) {
     throw new ApiHttpError(422, "FRAME_OUT_OF_RANGE", `Frame ${frame} is past the end of the video.`);
   }
-  if (author.kind !== "staff") return { frame, audience: "client" };
-  return { frame, audience: (author.mayChooseAudience ? requestedAudience : undefined) ?? "internal" };
+  return { frame, audience: audienceOf(input as VersionComment) };
+}
+
+/**
+ * Holds the script, so that the version is neither hidden nor archived before the note commits,
+ * and looks again at what it is by now.
+ */
+async function holdScriptVersion(tx: ScopedRepository, { subject, author }: ScriptVersionComment): Promise<void> {
+  const [script] = await tx.select({ archivedAt: scripts.archivedAt }).from(scripts).where(and(eq(scripts.id, subject.scriptId), isNull(scripts.deletedAt))).for("share");
+  const [version] = await tx
+    .select({ isClientVisible: scriptVersions.isClientVisible })
+    .from(scriptVersions)
+    .where(and(eq(scriptVersions.id, subject.id), eq(scriptVersions.scriptId, subject.scriptId), publishedScriptVersion()));
+  if (!script || !version) throw versionGone();
+  if (author.kind !== "staff" && (script.archivedAt !== null || !version.isClientVisible)) throw versionGone();
+  if (script.archivedAt !== null) throw scriptArchived();
 }
 
 /** Gate 1 creates no drawings (§6.4); a request carrying one is refused whole. */
@@ -118,6 +148,7 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       const [script] = await tx.select({ id: scripts.id }).from(scripts).where(and(eq(scripts.id, subject.id), isNull(scripts.deletedAt))).for("key share");
       if (!script) throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
     }
+    if (subject.kind === "script_version") await holdScriptVersion(tx, input as ScriptVersionComment);
     if (input.parentId) {
       if (subject.kind === "version") await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("key share");
       const [parent] = await tx
@@ -149,8 +180,9 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         workspaceId: tx.workspaceId,
         versionId: subject.kind === "version" ? subject.id : null,
         taskId: subject.kind === "task" ? subject.id : null,
-        scriptId: subject.kind === "script" ? subject.id : null,
-        scriptBlockId: subject.kind === "script" ? subject.blockId : null,
+        scriptId: subject.kind === "script" ? subject.id : subject.kind === "script_version" ? subject.scriptId : null,
+        scriptVersionId: subject.kind === "script_version" ? subject.id : null,
+        scriptBlockId: subject.kind === "script" || subject.kind === "script_version" ? subject.blockId : null,
         parentId: input.parentId ?? null,
         authorUserId,
         guestIdentityId: guest?.id ?? null,
@@ -216,9 +248,10 @@ const commentNotFound = () => new ApiHttpError(404, "COMMENT_NOT_FOUND", "Commen
  * Moves a note between the team and the client (Q7). To the client: the note and
  * the replies named with it; a reply alone only under a note the client reads.
  * Back: the note with every reply, unless someone outside wrote one of them or has
- * opened the version since. Setting what is set changes nothing.
+ * opened the version since. When a script was opened is not written down, so a note on one
+ * never goes back. Setting what is set changes nothing.
  *
- * Locks (MASTER §5): version FOR SHARE, which an opening waits for → the first note
+ * Locks (MASTER §5): version (or script) FOR SHARE, which an opening waits for → the first note
  * of the thread → its replies.
  */
 export async function changeCommentAudience(
@@ -227,10 +260,11 @@ export async function changeCommentAudience(
 ): Promise<void> {
   const { commentId, audience, audit } = input;
   await repo.transaction(async (tx) => {
-    const [found] = await tx.select({ versionId: comments.versionId, parentId: comments.parentId }).from(comments).where(eq(comments.id, commentId)).limit(1);
-    if (!found || found.versionId === null) throw commentNotFound();
-    const { versionId } = found;
-    await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, versionId)).for("share");
+    const [found] = await tx.select({ versionId: comments.versionId, scriptId: comments.scriptId, scriptVersionId: comments.scriptVersionId, parentId: comments.parentId }).from(comments).where(eq(comments.id, commentId)).limit(1);
+    if (!found || (found.versionId === null && found.scriptVersionId === null)) throw commentNotFound();
+    const { versionId, scriptVersionId } = found;
+    if (versionId !== null) await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, versionId)).for("share");
+    else await tx.select({ id: scripts.id }).from(scripts).where(eq(scripts.id, found.scriptId!)).for("share");
     const lock = (where: ReturnType<typeof eq>) => tx.select().from(comments).where(where).orderBy(comments.id).for("update");
     const [first] = await lock(eq(comments.id, found.parentId ?? commentId));
     const replies = await lock(found.parentId === null ? eq(comments.parentId, commentId) : eq(comments.id, commentId));
@@ -247,8 +281,12 @@ export async function changeCommentAudience(
     const changed = going.filter((row) => row.audience !== audience);
     if (changed.length === 0) return;
     const ids = changed.map((row) => row.id);
-    if (audience === "internal" && (await seenOutside(tx, versionId, ids))) {
-      throw new ApiHttpError(409, "COMMENT_SEEN", "A client or guest has opened this version since the note was written.");
+    if (audience === "internal" && (versionId === null || (await seenOutside(tx, versionId, ids)))) {
+      throw new ApiHttpError(
+        409,
+        "COMMENT_SEEN",
+        versionId === null ? "A client or guest may have read this note." : "A client or guest has opened this version since the note was written.",
+      );
     }
 
     await tx.update(comments).set({ audience, updatedAt: new Date() }).where(inArray(comments.id, ids));
@@ -261,7 +299,7 @@ export async function changeCommentAudience(
       action: "comment.audience_changed",
       targetType: "comment",
       targetId: commentId,
-      metadata: { versionId, to: audience, commentIds: ids },
+      metadata: { ...(versionId !== null ? { versionId } : { scriptVersionId }), to: audience, commentIds: ids },
     });
   });
 }

@@ -1,5 +1,5 @@
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, authorize, scriptViewCondition, toPerm, type PolicyContext, type ResourceAction, type ResourceRef } from "@repo/authz";
+import { actorUserId, authorize, clientScriptVersionCondition, scriptViewCondition, toPerm, type PolicyContext, type ResourceAction, type ResourceRef } from "@repo/authz";
 import {
   and,
   asc,
@@ -12,6 +12,7 @@ import {
   isNotNull,
   isNull,
   keyset,
+  latestShownScriptVersion,
   or,
   projects,
   publishedScriptVersion,
@@ -30,6 +31,7 @@ import {
   convertScriptToProjectSchema,
   createScriptCommentSchema,
   createScriptSchema,
+  createScriptVersionCommentSchema,
   createScriptVersionSchema,
   DEFAULT_PAGE_SIZE,
   DEFAULT_WORKFLOW_STATUSES,
@@ -44,6 +46,7 @@ import {
   type ScriptBlock,
 } from "@repo/shared";
 import { appendEvent, eventActorOf } from "@repo/commands";
+import type { StorageClient } from "@repo/storage";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { generateNKeysBetween } from "fractional-indexing";
@@ -53,8 +56,10 @@ import { assertScriptAllowed, projectGone, scriptCommands, scriptGone, versionGo
 import { reviews } from "../commands/reviews.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
+import { externalMedia } from "../lib/external-media.js";
 import type { LiveScripts } from "../lib/live-scripts.js";
 import { toProjectWire } from "../lib/media-wire.js";
+import { assertBlock, outsideDocument, outsideScriptComments, outsideScriptVersion, outsideScriptVersions, videosOf, wholeDocument } from "../lib/outside-scripts.js";
 import { diffScripts } from "../lib/script-diff.js";
 import { containing } from "../lib/search.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
@@ -126,6 +131,21 @@ const versionListColumns = {
 
 const scriptParams = z.object({ scriptId: z.string().min(1) });
 const versionParams = z.object({ versionId: z.string().min(1) });
+/** A note on a published version, as the team reads it. */
+const toVersionCommentWire = (row: typeof comments.$inferSelect, authorName: string | null) => ({
+  id: row.id,
+  scriptVersionId: row.scriptVersionId,
+  parentId: row.parentId,
+  blockId: row.scriptBlockId,
+  authorUserId: row.authorUserId,
+  authorName,
+  authorDisplayName: authorName ?? row.guestName ?? "Reviewer",
+  body: row.plainText,
+  visibility: row.audience,
+  resolvedAt: row.resolvedAt,
+  createdAt: row.createdAt,
+  updatedAt: row.updatedAt,
+});
 const commentGone = () => new ApiHttpError(404, "COMMENT_NOT_FOUND", "Comment not found.");
 
 export interface ScriptRoutesDeps {
@@ -133,6 +153,8 @@ export interface ScriptRoutesDeps {
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
   live: LiveScripts;
+  /** Signs the posters of the videos in a client's script. */
+  storage?: StorageClient;
 }
 
 export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZod {
@@ -342,6 +364,13 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
 
     app.get("/api/v1/workspace/script-versions/:versionId", { schema: { params: versionParams } }, async (request) => {
       const { versionId } = request.params;
+      const caller = await requireRequestAuthz(deps, request);
+      if (caller.actor.kind === "client") {
+        const shown = await outsideScriptVersion(caller, versionId);
+        if (!shown) throw versionGone();
+        const { deliverables, versions } = await externalMedia(caller, videosOf(shown.content), deps.storage);
+        return { version: shown, videos: { deliverables, versions } };
+      }
       const { authz, versions: [version] } = await openVersions(request, [versionId]);
       const [open, decisions] = await Promise.all([
         reviews.loadOpenRequestView(authz.repo, versionId, "script_version"),
@@ -352,6 +381,86 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
       const _perm = toPerm(authz.allowedActions(policy, { kind: "review_request", id: open.id }), open.rowVersion);
       return { version: { ...version, openRequest: { ...open, _perm }, decisions } };
     });
+
+    // The client's own list: each script at the newest version they may open. Staff have `GET /scripts`.
+    app.get("/api/v1/workspace/portal/scripts", { schema: { querystring: pageQuerySchema } }, async (request) => {
+      const authz = await requireRequestAuthz(deps, request);
+      const { repo, actor } = authz;
+      const scope = await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "view");
+      if (actor.kind !== "client") return { scripts: [], nextCursor: null };
+      const keys = keyset({ list: "portal-scripts", sortBy: scriptVersions.createdAt, id: scriptVersions.id, direction: "desc", ...request.query });
+      const rows = await repo
+        .select({ id: scriptVersions.id, projectId: scripts.projectId, cursorKey: keys.key })
+        .from(scriptVersions)
+        .innerJoin(scripts, eq(scripts.id, scriptVersions.scriptId))
+        .where(and(clientScriptVersionCondition(scope), latestShownScriptVersion(), keys.after))
+        .orderBy(...keys.orderBy)
+        .limit(keys.fetch);
+      const { items, nextCursor } = keys.page(rows, (row) => row.id);
+      const { versions, projectOf } = await outsideScriptVersions(authz, items.map((row) => row.id), [...new Set(items.flatMap((row) => row.projectId ?? []))]);
+      return {
+        scripts: versions.map(({ id, title, projectId, versionNumber, reviewStatus, publishedAt }) => ({ id, title, project: projectOf(projectId), versionNumber, reviewStatus, publishedAt })),
+        nextCursor,
+      };
+    });
+
+    /** A version whose notes the caller, of the team or the client, may read or add to. */
+    async function forNotes(request: FastifyRequest, versionId: string, action: "view" | "comment") {
+      const authz = await requireRequestAuthz(deps, request);
+      const ref = { kind: "script_version", id: versionId } as const;
+      const policy = await authz.load({ scriptVersionIds: [versionId] });
+      assertView(policy, ref, versionGone);
+      authz.assert(policy, ref, action);
+      return { authz, repo: authz.repo, policy, ref, scriptId: policy.scriptVersions.get(versionId)!.scriptId };
+    }
+
+    app.get("/api/v1/workspace/script-versions/:versionId/comments", { schema: { params: versionParams, querystring: pageQuerySchema } }, async (request) => {
+      const { versionId } = request.params;
+      const { authz, repo } = await forNotes(request, versionId, "view");
+      const forClient = authz.actor.kind === "client";
+      const keys = keyset({ list: "script-comments", filters: { versionId }, sortBy: comments.createdAt, id: comments.id, direction: "asc", ...request.query });
+      const rows = await repo
+        .select({ comment: comments, authorName: users.name, cursorKey: keys.key })
+        .from(comments)
+        .leftJoin(users, eq(users.id, comments.authorUserId))
+        // As on a video: a client reads the notes to them, a deleted one emptied; staff see no deleted ones.
+        .where(and(eq(comments.scriptVersionId, versionId), forClient ? eq(comments.audience, "client") : isNull(comments.deletedAt), keys.after))
+        .orderBy(...keys.orderBy)
+        .limit(keys.fetch);
+      const { items, nextCursor } = keys.page(rows, (row) => row.comment.id);
+      const commentIds = items.map((row) => row.comment.id);
+      if (forClient) return { comments: await outsideScriptComments(authz, commentIds, await outsideDocument(authz, versionId)), nextCursor };
+      const policy = await authz.load({ commentIds });
+      return {
+        comments: items
+          .filter(({ comment }) => authorize(policy, { kind: "comment", id: comment.id }, "view").allow)
+          .map(({ comment, authorName }) => ({ ...toVersionCommentWire(comment, authorName), _perm: toPerm(authz.allowedActions(policy, { kind: "comment", id: comment.id })) })),
+        nextCursor,
+      };
+    });
+
+    app.post(
+      "/api/v1/workspace/script-versions/:versionId/comments",
+      { schema: { params: versionParams, body: createScriptVersionCommentSchema } },
+      async (request, reply) => {
+        const { versionId } = request.params;
+        const { authz, repo, policy, ref, scriptId } = await forNotes(request, versionId, "comment");
+        const { body, parentId, visibility, blockId = null } = request.body;
+        const userId = actorUserId(authz.actor)!;
+        const forClient = authz.actor.kind === "client";
+        const content = forClient ? await outsideDocument(authz, versionId) : await wholeDocument(repo, versionId);
+        assertBlock(content, blockId);
+        const { comment } = await createComment(repo, {
+          subject: { ...ref, scriptId, blockId },
+          author: forClient ? { kind: "client", userId } : { kind: "staff", userId, mayChooseAudience: authorize(policy, ref, "comment_client").allow },
+          body,
+          parentId,
+          requestedAudience: visibility,
+        });
+        if (forClient) return reply.status(201).send({ comment: (await outsideScriptComments(authz, [comment.id], content))[0] });
+        return reply.status(201).send({ comment: toVersionCommentWire(comment, authz.signedIn!.user.name) });
+      },
+    );
 
     app.patch(
       "/api/v1/workspace/script-versions/:versionId/visibility",

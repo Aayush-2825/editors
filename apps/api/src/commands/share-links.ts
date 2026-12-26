@@ -6,6 +6,10 @@ import {
   deliverables,
   projects,
   eq,
+  inLiveProject,
+  latestShownScriptVersion,
+  scripts,
+  scriptVersions,
   generateId,
   guestSessions,
   shownToClients,
@@ -36,6 +40,8 @@ export function toShareLinkView(row: ShareLinkRow) {
     mode: row.mode,
     assetId: row.deliverableId,
     projectId: row.projectId,
+    // Named only where there is one, so that every other link reads as it always did.
+    ...(row.scriptId === null ? {} : { scriptId: row.scriptId }),
     folderName: row.folderName,
     canComment: row.canComment,
     canApprove: row.canApprove,
@@ -101,9 +107,10 @@ export async function lockLinksOf(tx: ScopedRepository, of: { deliverableId: str
     .from(shareLinksTable)
     .where(
       "projectId" in of
-        ? // A link to one video need not name its project.
+        ? // A link to one video need not name its project, and one to a script never does.
           or(
             eq(shareLinksTable.projectId, of.projectId),
+            inArray(shareLinksTable.scriptId, tx.select({ id: scripts.id }).from(scripts).where(eq(scripts.projectId, of.projectId))),
             inArray(shareLinksTable.deliverableId, tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.projectId, of.projectId))),
           )
         : eq(shareLinksTable.deliverableId, of.deliverableId),
@@ -224,11 +231,11 @@ export interface CreateShareLinkInput {
   readonly values: Omit<typeof shareLinksTable.$inferInsert, "id" | "workspaceId" | "tokenHash" | "tokenKeyId">;
   readonly tokens: ShareTokens;
   /** Written to the audit row: what the caller asked for. */
-  readonly requested: { readonly scope: string; readonly mode: string; readonly assetId: string | null };
+  readonly requested: { readonly scope: string; readonly mode: string; readonly assetId: string | null; readonly scriptId?: string };
   readonly audit: AuditSource;
 }
 
-/** The link with its audit row and event. The caller holds the project, and the video if it names one. */
+/** The link with its audit row and event. The caller holds the project, and the video or script if it names one. */
 export async function insertLink(tx: ScopedRepository, input: CreateShareLinkInput): Promise<{ link: ShareLinkRow; token: string }> {
   const id = generateId();
   const tokenKeyId = input.tokens.currentKeyId;
@@ -264,18 +271,25 @@ export async function insertLink(tx: ScopedRepository, input: CreateShareLinkInp
 
 /** Someone who opens the link would find something: a version the client may see. */
 async function assertSomethingToShow(tx: ScopedRepository, scope: CreateShareLinkInput["values"]): Promise<void> {
-  const [shown] = await tx
-    .select({ id: deliverables.id })
-    .from(deliverables)
-    .where(
-      and(
-        scope.deliverableId ? eq(deliverables.id, scope.deliverableId) : eq(deliverables.projectId, scope.projectId!),
-        scope.folderName ? eq(deliverables.folderName, scope.folderName) : undefined,
-        isNull(deliverables.deletedAt),
-        shownToClients(),
-      ),
-    )
-    .limit(1);
+  const [shown] = scope.scriptId
+    ? await tx
+        .select({ id: scripts.id })
+        .from(scripts)
+        .innerJoin(scriptVersions, eq(scriptVersions.scriptId, scripts.id))
+        .where(and(eq(scripts.id, scope.scriptId), isNull(scripts.archivedAt), latestShownScriptVersion()))
+        .limit(1)
+    : await tx
+        .select({ id: deliverables.id })
+        .from(deliverables)
+        .where(
+          and(
+            scope.deliverableId ? eq(deliverables.id, scope.deliverableId) : eq(deliverables.projectId, scope.projectId!),
+            scope.folderName ? eq(deliverables.folderName, scope.folderName) : undefined,
+            isNull(deliverables.deletedAt),
+            shownToClients(),
+          ),
+        )
+        .limit(1);
   if (!shown) {
     throw new ApiHttpError(422, "EMPTY_SCOPE", "Nothing here is visible to the client yet. Share a version with the client first.");
   }
@@ -284,11 +298,11 @@ async function assertSomethingToShow(tx: ScopedRepository, scope: CreateShareLin
 /**
  * `shareLinks.create`: the link and its audit row commit together (Invariant 9).
  * No `Idempotency-Key`: a replayed 201 would have to store the raw token, and
- * only its hash is kept at rest. Locks: the project, then the video, FOR KEY SHARE.
+ * only its hash is kept at rest. Locks: the project, then the video or script, FOR KEY SHARE.
  */
 export async function create(repo: ScopedRepository, input: CreateShareLinkInput) {
   return repo.transaction(async (tx) => {
-    const { projectId, deliverableId } = input.values;
+    const { projectId, deliverableId, scriptId } = input.values;
     if (projectId && (await lockProjectsOf(tx, { projectId })).length === 0) throw scopeGone();
     if (deliverableId) {
       const [video] = await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.id, deliverableId)).for("key share");
@@ -301,6 +315,13 @@ export async function create(repo: ScopedRepository, input: CreateShareLinkInput
         .where(eq(deliverables.id, deliverableId))
         .limit(1);
       if (!shared || shared.deletedAt !== null) throw scopeGone();
+    }
+    if (scriptId) {
+      const [script] = await tx.select({ projectId: scripts.projectId }).from(scripts).where(eq(scripts.id, scriptId)).limit(1);
+      if (script?.projectId) await lockProjectsOf(tx, { projectId: script.projectId });
+      await tx.select({ id: scripts.id }).from(scripts).where(eq(scripts.id, scriptId)).for("key share");
+      const live = and(eq(scripts.id, scriptId), isNull(scripts.deletedAt), inLiveProject(scripts.projectId));
+      if ((await tx.select({ id: scripts.id }).from(scripts).where(live)).length === 0) throw scopeGone();
     }
     await assertSomethingToShow(tx, input.values);
     return insertLink(tx, input);

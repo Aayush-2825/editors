@@ -72,6 +72,7 @@ const PUBLIC = [
   `GET ${SHARE}/hls/:versionId/master.m3u8`,
   `GET ${SHARE}/hls/:versionId/:variantName`,
   `POST ${SHARE}/versions/:versionId/comments`,
+  `POST ${SHARE}/script-versions/:versionId/comments`,
   // A guest decision needs the code entered in this session (D10).
   `POST ${SHARE}/review-requests/:requestId/decisions`,
   `GET ${SHARE}/versions/:versionId/download`,
@@ -125,6 +126,7 @@ const GONE = {
 const TENANT: Record<string, { url: string; payload?: object }> = {
   // Reviews, comments and share links.
   [`GET ${WORKSPACE}/portal`]: { url: "/portal" },
+  [`GET ${WORKSPACE}/portal/scripts`]: { url: "/portal/scripts" },
   [`GET ${WORKSPACE}/me/view-preferences/:scope`]: { url: "/me/view-preferences/tasks" },
   [`PUT ${WORKSPACE}/me/view-preferences/:scope`]: { url: "/me/view-preferences/tasks", payload: { lens: "list" } },
   [`GET ${VERSION}`]: { url: "/videos/versions/version-a" },
@@ -467,6 +469,8 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`GET ${WORKSPACE}/scripts/:scriptId/versions`]: { url: "/scripts/script-a/versions" },
   [`POST ${WORKSPACE}/references/resolve`]: { url: "/references/resolve", payload: { refs: [{ kind: "script", id: "script-a" }] } },
   [`GET ${WORKSPACE}/script-versions/:versionId`]: { url: "/script-versions/script-version-a" },
+  [`GET ${WORKSPACE}/script-versions/:versionId/comments`]: { url: "/script-versions/script-version-a/comments" },
+  [`POST ${WORKSPACE}/script-versions/:versionId/comments`]: { url: "/script-versions/script-version-a/comments", payload: { body: "Hi" } },
   [`GET ${WORKSPACE}/script-versions/:versionId/reviewer-candidates`]: { url: "/script-versions/script-version-a/reviewer-candidates?stage=internal" },
   [`PATCH ${WORKSPACE}/script-versions/:versionId/visibility`]: {
     url: "/script-versions/script-version-a/visibility",
@@ -540,6 +544,7 @@ const REFUSED_ELSEWHERE = [
   `POST ${WORKSPACE}/review-requests/:requestId/cancel`, // guest-decisions.integration.test.ts
   `PATCH ${WORKSPACE}/review-requests/:requestId/reviewers`, // guest-decisions.integration.test.ts
   `POST ${SHARE}/versions/:versionId/comments`, // guest-decisions.integration.test.ts
+  `POST ${SHARE}/script-versions/:versionId/comments`, // script-outside.integration.test.ts
   `POST ${SHARE}/review-requests/:requestId/decisions`, // guest-decisions.integration.test.ts
   "POST /api/v1/invitations/:invitationId/accept", // invitations.integration.test.ts
 ];
