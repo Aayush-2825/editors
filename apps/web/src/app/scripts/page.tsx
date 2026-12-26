@@ -199,6 +199,7 @@ export default function ScriptsPage() {
               <button
                 key={tab.id}
                 type="button"
+                aria-pressed={filter === tab.id}
                 onClick={() => setFilter(tab.id)}
                 className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                   filter === tab.id
@@ -214,6 +215,7 @@ export default function ScriptsPage() {
           <div className="relative w-full sm:w-64">
             <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
+              aria-label="Filter scripts"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter scripts..."
@@ -313,20 +315,22 @@ export default function ScriptsPage() {
           </DialogHeader>
           <form onSubmit={(e) => void handleCreate(e)} className="space-y-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">
+              <label htmlFor="script-title" className="text-xs font-medium text-muted-foreground">
                 Title
               </label>
               <Input
+                id="script-title"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g. Q4 Product Launch — Script v1"
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">
+              <label htmlFor="script-visibility" className="text-xs font-medium text-muted-foreground">
                 Visibility tier
               </label>
               <select
+                id="script-visibility"
                 value={visibility}
                 onChange={(e) => setVisibility(e.target.value as ScriptVisibility)}
                 className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
@@ -338,10 +342,11 @@ export default function ScriptsPage() {
             </div>
             {visibility === "project" ? (
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label htmlFor="script-project" className="text-xs font-medium text-muted-foreground">
                   Linked project
                 </label>
                 <select
+                  id="script-project"
                   value={projectId}
                   onChange={(e) => setProjectId(e.target.value)}
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"

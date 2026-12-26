@@ -205,48 +205,42 @@ export function MarketingLanding() {
 
   return (
     <main className={styles.page}>
-      <header className={styles.header}>
-        <div className={styles.headerInner}>
-          <Link className={styles.brand} href="/" aria-label="Codec Studio home">
-            <span className={styles.brandIcon}>
-              <BrandMark className={styles.brandMark} />
-            </span>
-            <span>Codec Studio</span>
-          </Link>
-          <nav className={styles.navigation} aria-label="Main navigation">
-            {NAV_LINKS.map((link) => (
-              <Link
-                key={link.label}
-                href={link.href}
-                className={styles.navLink}
-              >
-                {link.label}
-              </Link>
-            ))}
-          </nav>
-          <div className={styles.headerActions}>
-            <Link className={styles.signIn} href="/sign-in">
-              Sign in
-            </Link>
-            <Link className={styles.primaryButton} href="/request-access">
-              Get Started
-              <ArrowRightIcon aria-hidden="true" size={16} />
-            </Link>
-            <button
-              className={styles.mobileMenuButton}
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation"
-            >
-              <MenuIcon size={20} />
-            </button>
-          </div>
-        </div>
-      </header>
-
       <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
-        <SheetTrigger asChild>
-          <button className="hidden" />
-        </SheetTrigger>
+        <header className={styles.header}>
+          <div className={styles.headerInner}>
+            <Link className={styles.brand} href="/" aria-label="Codec Studio home">
+              <span className={styles.brandIcon}>
+                <BrandMark className={styles.brandMark} />
+              </span>
+              <span>Codec Studio</span>
+            </Link>
+            <nav className={styles.navigation} aria-label="Main navigation">
+              {NAV_LINKS.map((link) => (
+                <Link
+                  key={link.label}
+                  href={link.href}
+                  className={styles.navLink}
+                >
+                  {link.label}
+                </Link>
+              ))}
+            </nav>
+            <div className={styles.headerActions}>
+              <Link className={styles.signIn} href="/sign-in">
+                Sign in
+              </Link>
+              <Link className={styles.primaryButton} href="/request-access">
+                Get Started
+                <ArrowRightIcon aria-hidden="true" size={16} />
+              </Link>
+              {/* The trigger itself, so that the focus comes back to it when the menu closes. */}
+              <SheetTrigger className={styles.mobileMenuButton} aria-label="Open navigation">
+                <MenuIcon aria-hidden="true" size={20} />
+              </SheetTrigger>
+            </div>
+          </div>
+        </header>
+
         <SheetContent
           side="right"
           className={styles.mobileSheet}

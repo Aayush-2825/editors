@@ -86,13 +86,13 @@ describe("ScriptEditorPage", () => {
     await open();
     expect(bar().textContent).toBe("");
     expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Toggle inspector" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Script details" })).toBeTruthy();
     vi.unstubAllGlobals();
   });
 
   it("lists versions without a way to restore one", async () => {
     await open();
-    fireEvent.click(screen.getByRole("button", { name: /versions/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^versions/i }));
     expect(await screen.findByText(/Approved cut/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /restore/i })).toBeNull();
   });

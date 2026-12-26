@@ -753,6 +753,7 @@ export default function ChatPage() {
             </p>
             <div className="flex gap-2">
               <select
+                aria-label="Teammate for a direct message"
                 value={dmUserId}
                 onChange={(e) => setDmUserId(e.target.value)}
                 className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
@@ -875,6 +876,7 @@ export default function ChatPage() {
               <Button
                 size="sm"
                 variant={showPinnedOnly ? "brand" : "ghost"}
+                aria-pressed={showPinnedOnly}
                 onClick={() => setShowPinnedOnly((p) => !p)}
                 disabled={pinnedCount === 0}
               >
@@ -985,12 +987,13 @@ export default function ChatPage() {
                         ) : null}
                       </div>
 
-                      <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100">
+                      <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100">
                         <FlatButton
                 flat
                           size="icon"
                           variant="ghost"
                           aria-label="Add reaction"
+                          aria-expanded={reactPickerMsgId === msg.id}
                           disabledReason={sendLocked ? lockReason : undefined}
                           onClick={() =>
                             setReactPickerMsgId((cur) =>
@@ -1053,12 +1056,14 @@ export default function ChatPage() {
                     {editingId === msg.id ? (
                       <div className="mt-2 flex gap-2">
                         <Input
+                          aria-label="Edit your message"
                           value={editingBody}
                           onChange={(e) => setEditingBody(e.target.value)}
                           className="h-8 text-sm"
                         />
                         <Button
                           size="sm"
+                          aria-label="Save message"
                           onClick={() => void handleSaveEdit(msg.id)}
                         >
                           <CheckIcon className="size-3.5" />
@@ -1066,6 +1071,7 @@ export default function ChatPage() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          aria-label="Cancel editing"
                           onClick={() => setEditingId(null)}
                         >
                           <XIcon className="size-3.5" />
@@ -1098,6 +1104,7 @@ export default function ChatPage() {
                           <button
                             key={emoji}
                             type="button"
+                            aria-label={`React with ${emoji}`}
                             onClick={() => void handleToggleReaction(msg.id, emoji)}
                             className="rounded-md border border-border bg-background px-2 py-0.5 text-xs hover:bg-secondary"
                           >
@@ -1113,6 +1120,8 @@ export default function ChatPage() {
                           <button
                             key={r.emoji}
                             type="button"
+                            aria-label={`${r.emoji}, ${r.count}`}
+                            aria-pressed={r.reactedByMe}
                             onClick={() => void handleToggleReaction(msg.id, r.emoji)}
                             className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-colors ${
                               r.reactedByMe
@@ -1188,6 +1197,7 @@ export default function ChatPage() {
                 </select>
               ) : null}
               <Input
+                aria-label="Message"
                 value={draft}
                 onChange={(e) => handleDraftChange(e.target.value)}
                 placeholder={sendLocked ? "This workspace is read-only." : "Write a message… (use @ to mention teammates)"}
@@ -1250,6 +1260,7 @@ export default function ChatPage() {
               className="flex gap-2 border-t border-border pt-3"
             >
               <Input
+                aria-label="Reply in thread"
                 value={threadDraft}
                 onChange={(e) => setThreadDraft(e.target.value)}
                 placeholder={sendLocked ? "This workspace is read-only." : "Reply in thread…"}
@@ -1272,10 +1283,11 @@ export default function ChatPage() {
           </DialogHeader>
           <form onSubmit={(e) => void handleCreateChannel(e)} className="space-y-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">
+              <label htmlFor="new-channel-kind" className="text-xs font-medium text-muted-foreground">
                 Channel type
               </label>
               <select
+                id="new-channel-kind"
                 value={newChannelKind}
                 onChange={(e) =>
                   setNewChannelKind(e.target.value as "workspace" | "project")
@@ -1288,10 +1300,11 @@ export default function ChatPage() {
             </div>
             {newChannelKind === "project" ? (
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label htmlFor="new-channel-project" className="text-xs font-medium text-muted-foreground">
                   Project
                 </label>
                 <select
+                  id="new-channel-project"
                   value={newChannelProjectId}
                   onChange={(e) => setNewChannelProjectId(e.target.value)}
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
@@ -1307,10 +1320,11 @@ export default function ChatPage() {
               </div>
             ) : null}
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">
+              <label htmlFor="new-channel-name" className="text-xs font-medium text-muted-foreground">
                 Channel name
               </label>
               <Input
+                id="new-channel-name"
                 value={newChannelName}
                 onChange={(e) => setNewChannelName(e.target.value)}
                 placeholder="e.g. color-grading"

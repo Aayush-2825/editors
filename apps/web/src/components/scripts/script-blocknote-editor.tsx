@@ -92,6 +92,7 @@ const ScriptSectionBlock = createReactBlockSpec(
             <span>Est.</span>
             <input
               type="text"
+              aria-label="Estimated seconds"
               value={props.block.props.durationSeconds}
               disabled={!props.editor.isEditable}
               onChange={(e) =>
@@ -106,6 +107,7 @@ const ScriptSectionBlock = createReactBlockSpec(
         </div>
         <input
           type="text"
+          aria-label="Section title"
           value={props.block.props.title}
           disabled={!props.editor.isEditable}
           onChange={(e) =>
@@ -118,6 +120,7 @@ const ScriptSectionBlock = createReactBlockSpec(
         />
         <input
           type="text"
+          aria-label="Section notes"
           value={props.block.props.notes}
           disabled={!props.editor.isEditable}
           onChange={(e) =>
@@ -163,6 +166,7 @@ const VideoEmbedBlock = createReactBlockSpec(
         <div className="grid gap-2 sm:grid-cols-2">
           <input
             type="text"
+            aria-label="Video title"
             value={props.block.props.title}
             disabled={!props.editor.isEditable}
             onChange={(e) =>
@@ -175,6 +179,7 @@ const VideoEmbedBlock = createReactBlockSpec(
           />
           <input
             type="text"
+            aria-label="Video address"
             value={props.block.props.url}
             disabled={!props.editor.isEditable}
             onChange={(e) =>
@@ -211,6 +216,7 @@ const TaskReferenceBlock = createReactBlockSpec(
           <CheckSquareIcon className="size-4 shrink-0 text-emerald-400" />
           <input
             type="text"
+            aria-label="Task title"
             value={props.block.props.title}
             disabled={!props.editor.isEditable}
             onChange={(e) =>
@@ -223,6 +229,7 @@ const TaskReferenceBlock = createReactBlockSpec(
         </div>
         <input
           type="text"
+          aria-label="Task status"
           value={props.block.props.status}
           disabled={!props.editor.isEditable}
           onChange={(e) =>
@@ -257,6 +264,7 @@ const AssetBlock = createReactBlockSpec(
           <PaperclipIcon className="size-4 shrink-0 text-sky-400" />
           <input
             type="text"
+            aria-label="Asset title"
             value={props.block.props.title}
             disabled={!props.editor.isEditable}
             onChange={(e) =>
@@ -269,6 +277,7 @@ const AssetBlock = createReactBlockSpec(
         </div>
         <input
           type="text"
+          aria-label="Asset kind"
           value={props.block.props.kind}
           disabled={!props.editor.isEditable}
           onChange={(e) =>
@@ -467,6 +476,7 @@ function ScriptSurface({
     // Without this wrapper BlockNote ignores `collaboration`, and what is typed stays in the tab.
     withCollaboration({
       schema: studioSchema,
+      domAttributes: { editor: { "aria-label": "Script" } },
       collaboration: {
         provider: { awareness: provider.awareness ?? undefined },
         fragment: ydoc.getXmlFragment("document-store"),

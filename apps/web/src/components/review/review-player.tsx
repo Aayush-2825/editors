@@ -33,6 +33,7 @@ export function ReviewPlayer({ src, onVideo, onToggle }: ReviewPlayerProps) {
       {/* Hidden rather than removed: it holds the time to go on from. */}
       <video
         ref={attach}
+        aria-label="Review video"
         preload="auto"
         playsInline
         onClick={onToggle}

@@ -225,7 +225,8 @@ export default function ScriptEditorPage() {
       <Button
         size="icon-sm"
         variant="ghost"
-        aria-label="Toggle inspector"
+        aria-label="Script details"
+        aria-expanded={inspectorOpen}
         onClick={() => setInspectorOpen((o) => !o)}
       >
         {inspectorOpen ? (
@@ -274,6 +275,7 @@ export default function ScriptEditorPage() {
             <div className="flex min-w-0 basis-full items-center gap-3 sm:basis-auto sm:flex-1">
               {editable ? (
                 <Input
+                  aria-label="Script title"
                   value={titleDraft}
                   onChange={(e) => setTitleDraft(e.target.value)}
                   className="h-9 max-w-md border-transparent bg-transparent px-2 text-h1! text-foreground hover:border-border focus:border-border focus:bg-background/60"
@@ -353,6 +355,7 @@ export default function ScriptEditorPage() {
                   <div className="flex gap-2 border-b border-border pb-3">
                     <button
                       type="button"
+                      aria-pressed={inspectorTab === "comments"}
                       onClick={() => setInspectorTab("comments")}
                       className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                         inspectorTab === "comments"
@@ -365,6 +368,7 @@ export default function ScriptEditorPage() {
                     </button>
                     <button
                       type="button"
+                      aria-pressed={inspectorTab === "versions"}
                       onClick={() => setInspectorTab("versions")}
                       className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                         inspectorTab === "versions"
@@ -402,6 +406,7 @@ export default function ScriptEditorPage() {
                         className="flex gap-2"
                       >
                         <Input
+                          aria-label="Comment on the selected block"
                           value={commentBody}
                           onChange={(e) => setCommentBody(e.target.value)}
                           placeholder="Comment on selected block…"
@@ -456,6 +461,7 @@ export default function ScriptEditorPage() {
                           className="flex gap-2"
                         >
                           <Input
+                            aria-label="Snapshot label"
                             value={versionLabel}
                             onChange={(e) => setVersionLabel(e.target.value)}
                             placeholder="Snapshot label…"

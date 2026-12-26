@@ -7,6 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { PlatformConsole } from "@/components/platform/console";
 import { ApiClientError } from "@/lib/api-client";
 import { money, storageUsed, toCents } from "@/lib/money";
+import { unnamed } from "./names";
 import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
@@ -103,6 +104,11 @@ describe("the list", () => {
     type("Status", "read_only");
     await waitFor(() => expect(api.getPlatformBilling).toHaveBeenLastCalledWith({ cursor: undefined, search: "ac", status: "read_only" }));
   });
+});
+
+it("gives every control of the console a name", async () => {
+  await open();
+  expect(unnamed()).toEqual([]);
 });
 
 describe("a workspace", () => {

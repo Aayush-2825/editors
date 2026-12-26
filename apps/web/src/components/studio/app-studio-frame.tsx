@@ -286,6 +286,7 @@ export function AppStudioFrame({
             }}
           >
             <Input
+              aria-label={`Search ${workspaceName}`}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search projects, tasks, videos, messages..."
