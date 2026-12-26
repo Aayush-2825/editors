@@ -20,10 +20,23 @@
 	respond @internal 404
 }
 
+# For a site that is nobody's to find: no search engine lists it, and no other site is told an address
+# on it, which may hold a token. `>` writes over what the service behind says itself.
+(private) {
+	header >X-Robots-Tag "noindex, nofollow"
+	header >Referrer-Policy no-referrer
+}
+
 # --- Control Plane & Tenant Portal (App Router) ---
 {$APP_DOMAIN:app.yourdomain.com} {
 	import no_internal
 	encode zstd gzip
+	# Only these pages are for everyone. Whatever is not named here is private: see `(private)`.
+	@public path / /terms /privacy /contact /request-access /sign-in /forgot-password
+	@private not path / /terms /privacy /contact /request-access /sign-in /forgot-password
+	header @private >X-Robots-Tag "noindex, nofollow"
+	header @private >Referrer-Policy no-referrer
+	header @public >Referrer-Policy strict-origin-when-cross-origin
 	# The session cookie belongs to one host, so chat and live scripts connect on the page's own.
 	handle /socket.io* {
 		reverse_proxy realtime:4001
@@ -31,12 +44,17 @@
 	handle /yjs* {
 		reverse_proxy realtime:4001
 	}
+	# The web app would only pass these on, and hold each body in memory to do it.
+	handle /api/v1* {
+		reverse_proxy api:4000
+	}
 	reverse_proxy web:3000
 }
 
 # --- Fastify API Service ---
 {$API_DOMAIN:api.yourdomain.com} {
 	import no_internal
+	import private
 	encode zstd gzip
 	reverse_proxy api:4000
 }
@@ -44,6 +62,7 @@
 # --- Realtime Service (Socket.IO /socket.io + Hocuspocus /yjs) ---
 {$REALTIME_DOMAIN:ws.yourdomain.com} {
 	import no_internal
+	import private
 	reverse_proxy realtime:4001
 }
 
@@ -56,12 +75,16 @@
 #   OR build Caddy with caddy-dns/cloudflare for DNS-01 automatic wildcard TLS:
 #   *.{$ROOT_DOMAIN:yourdomain.com} {
 #   	import no_internal
+#   	import private
 #   	encode zstd gzip
 #   	handle /socket.io* {
 #   		reverse_proxy realtime:4001
 #   	}
 #   	handle /yjs* {
 #   		reverse_proxy realtime:4001
+#   	}
+#   	handle /api/v1* {
+#   		reverse_proxy api:4000
 #   	}
 #   	reverse_proxy web:3000
 #   }
@@ -78,6 +101,7 @@
 #   And add this site block below:
 #   *.{$ROOT_DOMAIN:yourdomain.com} {
 #   	import no_internal
+#   	import private
 #   	tls {
 #   		on_demand
 #   	}
@@ -87,6 +111,9 @@
 #   	}
 #   	handle /yjs* {
 #   		reverse_proxy realtime:4001
+#   	}
+#   	handle /api/v1* {
+#   		reverse_proxy api:4000
 #   	}
 #   	reverse_proxy web:3000
 #   }
