@@ -127,7 +127,7 @@ export default function GuidesPage() {
     >
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left SOP sidebar inspired by ref-8 */}
-        <aside className="space-y-3 rounded-2xl border border-border bg-surface p-4 lg:col-span-3">
+        <aside aria-label="Guides" className="space-y-3 rounded-2xl border border-border bg-surface p-4 lg:col-span-3">
           <div className="flex items-center justify-between rounded-xl border border-border bg-background/50 px-3 py-2 text-xs">
             <span className="text-muted-foreground">Required unread</span>
             <Badge variant={unreadRequiredCount > 0 ? "warning" : "success"}>

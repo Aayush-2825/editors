@@ -40,11 +40,12 @@ export function SidebarToggle({ name, state }: { name: string; state: SidebarSta
   return (
     <>
       <span className="lg:hidden">
-        <IconButton label={`Open ${name}`} icon={icon} onClick={() => state.setDrawerOpen(true)} />
+        <IconButton label={`Open ${name}`} aria-haspopup="dialog" aria-expanded={state.drawerOpen} icon={icon} onClick={() => state.setDrawerOpen(true)} />
       </span>
       <span className="max-lg:hidden">
         <IconButton
           label={`${state.hidden ? "Show" : "Hide"} ${name}`}
+          aria-expanded={!state.hidden}
           icon={icon}
           onClick={() => state.setHidden(!state.hidden)}
         />
@@ -58,7 +59,7 @@ export function Sidebar({ title, content, state }: SidebarContent & { state: Sid
   return (
     <>
       {state.hidden ? null : (
-        <aside className="sticky top-topbar h-below-topbar w-60 shrink-0 overflow-y-auto border-r border-subtle bg-chrome py-2 max-lg:hidden">
+        <aside aria-label={title} className="sticky top-topbar h-below-topbar w-60 shrink-0 overflow-y-auto border-r border-subtle bg-chrome py-2 max-lg:hidden">
           {content}
         </aside>
       )}

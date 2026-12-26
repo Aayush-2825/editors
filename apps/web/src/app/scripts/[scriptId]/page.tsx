@@ -350,7 +350,7 @@ export default function ScriptEditorPage() {
 
             {/* Collapsible Inspector: Block Comments & Version History */}
             {inspectorOpen ? (
-              <aside className="space-y-4 lg:col-span-4">
+              <aside aria-label="Script details" className="space-y-4 lg:col-span-4">
                 <div className="rounded-2xl border border-border bg-surface p-4 space-y-4">
                   <div className="flex gap-2 border-b border-border pb-3">
                     <button

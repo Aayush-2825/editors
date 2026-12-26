@@ -616,6 +616,7 @@ export default function ChatPage() {
     >
       <div className="grid gap-4 lg:grid-cols-12">
         <aside
+          aria-label="Conversations"
           className={`${mobilePane === "messages" ? "hidden" : "flex"} min-h-140 flex-col gap-4 rounded-2xl border border-border bg-surface p-4 lg:col-span-3 lg:flex`}
         >
           <div className="flex items-center justify-between">
@@ -1220,7 +1221,7 @@ export default function ChatPage() {
 
         {/* Thread side drawer */}
         {threadParent ? (
-          <aside className="flex min-h-140 flex-col justify-between rounded-2xl border border-border bg-surface p-4 lg:col-span-3">
+          <aside aria-label="Thread" className="flex min-h-140 flex-col justify-between rounded-2xl border border-border bg-surface p-4 lg:col-span-3">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <h3 className="text-sm font-medium text-foreground">Thread</h3>
               <Button

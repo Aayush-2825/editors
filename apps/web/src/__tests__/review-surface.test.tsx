@@ -427,6 +427,23 @@ describe("the review surface", () => {
     expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("Half a");
   });
 
+  it("hands the focus from the button that closes the panel to the one that opens it, and back", () => {
+    mount();
+    const press = (name: string) => {
+      const button = screen.getByRole("button", { name });
+      button.focus();
+      fireEvent.click(button);
+      return document.activeElement!;
+    };
+    const opens = press("Close the panel");
+    expect(opens.getAttribute("aria-label")).toBe("Open the panel");
+    expect(opens.getAttribute("aria-expanded")).toBe("false");
+    const closes = press("Open the panel");
+    expect(closes.getAttribute("aria-label")).toBe("Close the panel");
+    expect(closes.getAttribute("aria-expanded")).toBe("true");
+    expect(document.getElementById(closes.getAttribute("aria-controls")!)).toBe(screen.getByRole("complementary"));
+  });
+
   it("has no panel in presentation mode", () => {
     mount({ presentation: true });
     expect(screen.queryByRole("textbox")).toBeNull();

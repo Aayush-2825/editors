@@ -148,7 +148,7 @@ export default function LibraryPage() {
     >
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left folder tree inspired by ref-7 */}
-        <aside className="space-y-2 rounded-2xl border border-border bg-surface p-4 lg:col-span-3">
+        <aside aria-label="Collections" className="space-y-2 rounded-2xl border border-border bg-surface p-4 lg:col-span-3">
           <p className="px-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
             Collections
           </p>

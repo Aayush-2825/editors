@@ -118,6 +118,18 @@ export function ReviewSurface({
   const [replyTo, setReplyTo] = React.useState<ReviewNote | null>(null);
   const [panelOpen, setPanelOpen] = React.useState(true);
   const composer = React.useRef<HTMLTextAreaElement>(null);
+  const panelToggle = React.useRef<HTMLButtonElement>(null);
+  const panelId = React.useId();
+  const isToggled = React.useRef(false);
+  // The button that was pressed goes away with the press; its counterpart takes the focus.
+  const togglePanel = (next: boolean) => {
+    isToggled.current = true;
+    setPanelOpen(next);
+  };
+  React.useEffect(() => {
+    if (isToggled.current) panelToggle.current?.focus();
+    isToggled.current = false;
+  }, [panelOpen]);
 
   React.useEffect(() => keepAudienceOnlyFor(audienceScope, deliverableId), [audienceScope, deliverableId]);
 
@@ -221,13 +233,17 @@ export function ReviewSurface({
         <>
           {panelOpen ? null : (
             <IconButton
+              ref={panelToggle}
               label="Open the panel"
+              aria-expanded={false}
+              aria-controls={panelId}
               icon={<PanelRightOpenIcon strokeWidth={ICON_STROKE} />}
-              onClick={() => setPanelOpen(true)}
+              onClick={() => togglePanel(true)}
             />
           )}
           {/* Hidden rather than removed, so a half-written note survives closing it. */}
           <aside
+            id={panelId}
             aria-label={sections ? "Comments, details and versions" : "Comments"}
             hidden={!panelOpen}
             className="review-panel flex w-full flex-col lg:w-85 lg:border-l lg:border-subtle xl:w-panel"
@@ -239,9 +255,12 @@ export function ReviewSurface({
                 trailing={
                   <span className="max-lg:hidden">
                     <IconButton
+                      ref={panelOpen ? panelToggle : undefined}
                       label="Close the panel"
+                      aria-expanded
+                      aria-controls={panelId}
                       icon={<PanelRightCloseIcon strokeWidth={ICON_STROKE} />}
-                      onClick={() => setPanelOpen(false)}
+                      onClick={() => togglePanel(false)}
                     />
                   </span>
                 }
@@ -276,6 +295,7 @@ export function ReviewSurface({
             {composes || asksFirst ? (
               // Always in reach: under the list beside the player, over it on a phone.
               <div
+                data-bottom-composer=""
                 className={cn(
                   "bg-canvas pb-3 max-lg:sticky max-lg:z-10 lg:px-4",
                   // The staff app has its tab bar there.
