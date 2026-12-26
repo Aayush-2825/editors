@@ -1,3 +1,6 @@
+"use client";
+
+import * as React from "react";
 import { Section, Tooltip } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { plural } from "@/lib/hierarchy";
@@ -8,13 +11,13 @@ type Day = HomeData["upload_cadence"]["days"][number];
 const DAY_MS = 86_400_000;
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-/** One hue from few to many (DESIGN_SYSTEM 3), with ink that can be read on each. The first is for none. */
+/** Graphite to indigo, from few to many (DESIGN_SYSTEM 2.3). The first is for none: an empty square. */
 const LEVELS = [
-  "bg-raised",
-  "bg-viz-2 text-fg-strong",
-  "bg-viz-3 text-fg-strong",
-  "bg-viz-4 text-accent-fg",
-  "bg-viz-5 text-accent-fg",
+  "border border-subtle bg-raised",
+  "bg-viz-2",
+  "bg-viz-3",
+  "bg-viz-4",
+  "bg-viz-5",
 ] as const;
 const STEPS = LEVELS.length - 1;
 /** At least one upload a step: in a quiet fortnight a single upload is still a dark square, not the brightest. */
@@ -48,23 +51,41 @@ function summaryOf(days: readonly Day[], most: number) {
     : plural(total, "upload");
 }
 
-/** How many versions came in on each of the last days: a calendar whose squares are brighter for more. */
+const STEP: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 7, ArrowUp: -7 };
+
+/**
+ * How many versions came in on each of the last days: a small calendar whose squares are
+ * brighter for more. The number of a day is in its tooltip and is read out in its cell. The
+ * calendar is one stop of the keyboard, and the arrows go from day to day.
+ */
 export function UploadCadence({ data: { days } }: { data: HomeData["upload_cadence"] }) {
   const most = Math.max(...days.map(({ count }) => count), 0);
+  const squares = React.useRef(new Map<string, HTMLElement>());
+  const [current, setCurrent] = React.useState<string | null>(null);
+  const stop = days.some(({ date }) => date === current) ? current : days.at(-1)?.date;
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    const step = STEP[event.key];
+    const next = step === undefined ? undefined : days[days.findIndex(({ date }) => date === stop) + step];
+    if (!next || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    squares.current.get(next.date)?.focus();
+  };
+
   return (
     <Section title={`Uploads in ${days.length} days`}>
-      <p className="text-body-sm text-fg-secondary tabular-nums">{summaryOf(days, most)}</p>
-      <div className="flex flex-col gap-2">
-        <table className="w-full table-fixed text-caption tabular-nums">
+      <p className="text-body-sm text-fg-secondary">{summaryOf(days, most)}</p>
+      <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+        <table className="text-caption" onKeyDown={onKeyDown}>
           <caption className="sr-only">Uploads by day</caption>
           <thead>
             <tr>
-              <th scope="col" className="w-14">
+              <th scope="col">
                 <span className="sr-only">Week of</span>
               </th>
               {WEEKDAYS.map((name) => (
                 <th key={name} scope="col" className="pb-1 text-center font-normal text-fg-muted">
-                  <span aria-hidden="true">{name.slice(0, 3)}</span>
+                  <span aria-hidden="true">{name.slice(0, 1)}</span>
                   <span className="sr-only">{name}</span>
                 </th>
               ))}
@@ -73,22 +94,33 @@ export function UploadCadence({ data: { days } }: { data: HomeData["upload_caden
           <tbody>
             {weeksOf(days).map(([monday, week]) => (
               <tr key={monday}>
-                <th scope="row" className="pr-2 text-left font-normal whitespace-nowrap text-fg-muted">
+                <th scope="row" className="pr-3 text-left font-normal whitespace-nowrap text-fg-muted">
                   {dayText(monday)}
                 </th>
                 {week.map((day, index) => (
                   <td key={WEEKDAYS[index]} className="p-0.5">
-                    {day ? <Square {...day} level={levelOf(day.count, most)} /> : null}
+                    {day ? (
+                      <Square
+                        {...day}
+                        ref={(node) => {
+                          if (node) squares.current.set(day.date, node);
+                          else squares.current.delete(day.date);
+                        }}
+                        level={levelOf(day.count, most)}
+                        isStop={day.date === stop}
+                        onFocus={() => setCurrent(day.date)}
+                      />
+                    ) : null}
                   </td>
                 ))}
               </tr>
             ))}
           </tbody>
         </table>
-        <div aria-hidden="true" className="flex items-center justify-end gap-1 text-caption text-fg-muted">
+        <div aria-hidden="true" className="flex items-center gap-1 pb-1 text-caption text-fg-muted">
           <span className="pr-1">Less</span>
           {LEVELS.map((level) => (
-            <span key={level} className={cn("size-3 rounded-sm", level)} />
+            <span key={level} className={cn("size-3 rounded-control", level)} />
           ))}
           <span className="pl-1">More</span>
         </div>
@@ -97,14 +129,25 @@ export function UploadCadence({ data: { days } }: { data: HomeData["upload_caden
   );
 }
 
-/** The count is on the square, so nothing is told by colour or by hovering alone; none is an empty square. */
-function Square({ date, count, level }: Day & { level: string | undefined }) {
+interface SquareProps extends Day {
+  ref: React.Ref<HTMLSpanElement>;
+  level: string | undefined;
+  isStop: boolean;
+  onFocus: () => void;
+}
+
+function Square({ date, count, level, isStop, onFocus, ref }: SquareProps) {
   const time = timeOf(date);
   return (
     <Tooltip content={`${dayText(time, "short")}: ${count === 0 ? "no uploads" : plural(count, "upload")}`}>
-      <span className={cn("flex h-9 items-center justify-center rounded-sm font-semibold sm:h-14 sm:text-body-sm", level)}>
-        <span className="sr-only">{`${dayText(time)}: `}</span>
-        <span className={cn(count === 0 && "sr-only")}>{count}</span>
+      <span
+        ref={ref}
+        data-day={date}
+        tabIndex={isStop ? 0 : -1}
+        onFocus={onFocus}
+        className={cn("block size-4.5 rounded-control", level)}
+      >
+        <span className="sr-only">{`${dayText(time)}: ${count}`}</span>
       </span>
     </Tooltip>
   );

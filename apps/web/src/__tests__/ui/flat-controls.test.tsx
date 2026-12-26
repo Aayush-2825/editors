@@ -39,11 +39,11 @@ describe("Button, flat", () => {
     },
   );
 
-  it("never puts --border-control on --bg-selected (2.85:1)", () => {
+  it("says it is under the pointer by its edge as well as its fill, which in a drawer is the same", () => {
     renderWithTooltips(<Button flat>Save</Button>);
-    const names = classes(screen.getByRole("button"));
-    expect(names).toContain("border-control");
-    expect(names.filter((n) => n.endsWith("bg-selected"))).toEqual([]);
+    expect(classes(screen.getByRole("button"))).toEqual(
+      expect.arrayContaining(["border-control", "bg-raised", "hover:bg-selected", "hover:border-fg-secondary"]),
+    );
   });
 
   it("keeps the reason, loading and click behaviour of Button", () => {

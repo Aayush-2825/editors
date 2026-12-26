@@ -6,7 +6,7 @@ import { DataTable, Initial, Row, RowList, StatusLabel, type DataTableColumn } f
 import { cn } from "@/lib/cn";
 import { plural } from "@/lib/hierarchy";
 import { roleLabel } from "@/lib/role-label";
-import { since } from "@/lib/since";
+import { ago, since } from "@/lib/since";
 import type { TeamPerson } from "@/lib/team-wire";
 import { useMinWidth } from "@/lib/use-min-width";
 
@@ -17,7 +17,7 @@ const Late = ({ count }: { count: number }) => (
 );
 const Inactive = () => <StatusLabel status="attention" label="Inactive" />;
 
-const COLUMNS: DataTableColumn<TeamPerson>[] = [
+const columnsOf = (when: (iso: string) => string): DataTableColumn<TeamPerson>[] => [
   {
     id: "name",
     header: "Name",
@@ -52,12 +52,15 @@ const COLUMNS: DataTableColumn<TeamPerson>[] = [
     className: "pl-6",
     cell: ({ lastActivityAt, inactive }) => (
       <span className="flex items-center gap-3 whitespace-nowrap">
-        <span>{lastActivityAt ? `${since(lastActivityAt)} ago` : "Never"}</span>
+        <span>{lastActivityAt ? when(lastActivityAt) : "Never"}</span>
         {inactive ? <Inactive /> : null}
       </span>
     ),
   },
 ];
+const COLUMNS = columnsOf((iso) => `${since(iso)} ago`);
+/** Beside an open panel there is no room for every number, and the panel has those left out. */
+const FEWER = columnsOf(ago).filter(({ id }) => id !== "dueSoon" && id !== "delivered");
 
 /** What a person has on, in a line: only what there is any of. */
 export const workOf = ({ workload, overdue, dueSoon }: TeamPerson) =>
@@ -92,17 +95,19 @@ export interface TeamTableProps {
   people: readonly TeamPerson[];
   onOpen: (userId: string) => void;
   empty?: React.ReactNode;
+  /** A person is open beside it. */
+  isBesidePanel?: boolean;
 }
 
 /** The team, a person a line. */
-export function TeamTable({ people, onOpen, empty }: TeamTableProps) {
+export function TeamTable({ people, onOpen, empty, isBesidePanel = false }: TeamTableProps) {
   const isWide = useMinWidth(1024);
   if (people.length === 0) return <>{empty}</>;
   if (isWide) {
     return (
       <DataTable
         caption="Workload of the team"
-        columns={COLUMNS}
+        columns={isBesidePanel ? FEWER : COLUMNS}
         rows={people}
         getRowId={(person) => person.userId}
         onRowActivate={(person) => onOpen(person.userId)}

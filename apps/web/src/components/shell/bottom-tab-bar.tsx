@@ -17,7 +17,7 @@ const cellClass = (active: boolean) =>
     active ? "text-fg-strong" : "text-fg-secondary",
   );
 
-const ActiveBar = () => <span data-active-bar aria-hidden="true" className="absolute inset-x-2 top-0 h-0.5 bg-fg-strong" />;
+const ActiveBar = () => <span data-active-bar aria-hidden="true" className="absolute inset-x-2 top-0 h-0.5 bg-accent-text" />;
 
 const Word = ({ children }: { children: string }) => <span className="max-w-full truncate px-1">{children}</span>;
 
@@ -40,7 +40,7 @@ export function BottomTabBar({
   return (
     <nav
       aria-label="Primary mobile"
-      className="fixed inset-x-0 bottom-0 z-30 flex border-t border-subtle bg-canvas pb-safe lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 flex border-t border-subtle bg-chrome pb-safe lg:hidden"
     >
       {tabs.map((item) => (
         <Link

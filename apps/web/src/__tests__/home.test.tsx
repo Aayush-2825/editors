@@ -313,6 +313,21 @@ describe("the widgets", () => {
       expect(["22 Dec", "24 Dec", "23 Dec"].map((name) => shade(day(busy, name)))).toEqual(["bg-viz-2", "bg-viz-3", "bg-viz-5"]);
     });
 
+    it("are small squares, one stop of the keyboard, whose number shows on focus", async () => {
+      const table = await calendar({ "2026-12-25": 3 });
+      const square = (date: string) => document.querySelector<HTMLElement>(`[data-day="${date}"]`)!;
+      expect(square("2026-12-25").className.split(" ")).toContain("size-4.5");
+      expect(document.querySelectorAll('[data-day][tabindex="0"]')).toHaveLength(1);
+      square("2026-12-25").focus();
+      expect((await screen.findByRole("tooltip")).textContent).toBe("Fri 25 Dec: 3 uploads");
+      fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+      expect(document.activeElement).toBe(square("2026-12-18"));
+      fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+      expect(document.activeElement).toBe(square("2026-12-17"));
+      expect(square("2026-12-17").tabIndex).toBe(0);
+      expect(table.getAllByRole("row")).toHaveLength(4);
+    });
+
     it("are summed up in words, with the busiest day when there is one", async () => {
       await calendar({ "2026-12-22": 1, "2026-12-23": 4 });
       expect(section("Uploads in 14 days").getByText("5 uploads, most on Wed 23 Dec")).toBeDefined();

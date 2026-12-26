@@ -189,6 +189,26 @@ describe("what is shown", () => {
     expect(saved).toEqual({ tasks: { lens: "list" } });
   });
 
+  it("names the columns of the list, each as wide as what stands under it", async () => {
+    view("?view=list");
+    const list = await screen.findByRole("list", { name: "Tasks" });
+    const head = document.querySelector("[data-task-columns]")!;
+    expect([...head.querySelectorAll("[data-column]")].map((el) => el.textContent)).toEqual(["Task", "Due", "Priority", "Assignee", "Status"]);
+    const widths = (root: Element) => [...root.querySelectorAll("[data-column]")].map((el) => /lg:w-\d+/.exec(el.className)?.[0] ?? null);
+    expect(widths(head).slice(1)).toEqual(widths(within(list).getAllByRole("listitem")[0]!));
+    // The rows say it all themselves, and there is no room for it on a phone.
+    expect(head.getAttribute("aria-hidden")).toBe("true");
+    expect(head.className).toContain("max-lg:hidden");
+  });
+
+  it("parts the lanes of the board with one line, under headers a step darker", async () => {
+    view();
+    const lane = await screen.findByRole("region", { name: "To do" });
+    expect(lane.className.split(" ")).toEqual(expect.arrayContaining(["border-r", "border-subtle"]));
+    expect(lane.querySelector(".bg-chrome")!.textContent).toBe("To do1");
+    expect(lane.className).not.toMatch(/\bbg-|\brounded|\bshadow/);
+  });
+
   it("says of each task in the list what the board says of it, and marks the one that is open", async () => {
     mocks.api.listTasks.mockResolvedValue({
       tasks: [task("t1", "Cut the hero", { assigneeName: "Rohan", priority: "urgent", dueAt: "2020-08-14T23:59:59Z" }), task("t2", "Grade")],

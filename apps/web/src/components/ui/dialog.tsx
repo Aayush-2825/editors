@@ -54,7 +54,7 @@ export function DialogContent({
         }}
         className={cn(
           "fixed top-1/2 left-1/2 z-50 flex max-h-dvh w-11/12 max-w-lg -translate-x-1/2 -translate-y-1/2",
-          "flex-col gap-4 bg-surface",
+          "layer-floating flex-col gap-4",
           flat ? "rounded-control border border-control p-4" : "rounded-bento p-6 shadow-(--shadow-pop)",
           className,
         )}

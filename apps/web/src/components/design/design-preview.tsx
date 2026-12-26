@@ -38,11 +38,13 @@ import {
 } from "@/components/ui";
 
 const SURFACES = [
+  ["chrome", "bg-chrome"],
   ["canvas", "bg-canvas"],
   ["inset", "bg-inset"],
   ["surface", "bg-surface"],
   ["raised", "bg-raised"],
   ["selected", "bg-selected"],
+  ["floating", "bg-floating"],
   ["media-stage", "bg-media-stage"],
 ] as const;
 

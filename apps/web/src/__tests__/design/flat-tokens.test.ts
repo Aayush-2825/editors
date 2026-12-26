@@ -19,11 +19,10 @@ const rule = (selector: string) => {
 const inRule = (selector: string, name: string) => rule(selector).match(new RegExp(`${name}:\\s*([^;]+);`))?.[1];
 
 /** Every surface that a flat control, a row or a focus ring can sit on. */
-const PAGE_SURFACES = ["--bg-canvas", "--bg-inset", "--bg-surface", "--bg-raised"];
-const ALL_SURFACES = [...PAGE_SURFACES, "--bg-selected"];
+const ALL_SURFACES = ["--bg-chrome", "--bg-canvas", "--bg-inset", "--bg-surface", "--bg-raised", "--bg-selected", "--bg-floating"];
 
 describe("flat tokens: contrast on every surface (DESIGN_SYSTEM 8 and 12.2)", () => {
-  it.each(PAGE_SURFACES)("--border-control on %s is at least 3:1", (bg) => {
+  it.each(ALL_SURFACES)("--border-control on %s is at least 3:1", (bg) => {
     expect(contrast(hex("--border-control"), hex(bg))).toBeGreaterThanOrEqual(3);
   });
 

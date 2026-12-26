@@ -40,7 +40,7 @@ export function CommentThread({
       aria-current={selected ? "true" : undefined}
       className={cn(
         "relative flex flex-col gap-1.5 px-2 py-3",
-        selected && "bg-selected before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-fg-strong",
+        selected && "bg-selected before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent-text",
       )}
     >
       <div className="flex flex-wrap items-center gap-2 text-caption">

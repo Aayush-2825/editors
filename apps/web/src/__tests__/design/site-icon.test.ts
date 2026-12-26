@@ -18,6 +18,6 @@ describe("site icon", () => {
   it("is flat, in the colours of the theme", () => {
     const svg = readFileSync(path.join(app, "icon.svg"), "utf8");
     expect(svg).not.toMatch(/gradient|filter|\srx=|opacity/i);
-    expect(new Set(svg.toLowerCase().match(/#[0-9a-f]{3,8}/g))).toEqual(new Set([token("--bg-canvas"), token("--fg-strong")]));
+    expect(new Set(svg.toLowerCase().match(/#[0-9a-f]{3,8}/g))).toEqual(new Set([token("--media-stage"), token("--fg-strong")]));
   });
 });

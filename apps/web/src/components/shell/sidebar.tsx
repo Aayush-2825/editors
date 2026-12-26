@@ -58,7 +58,7 @@ export function Sidebar({ title, content, state }: SidebarContent & { state: Sid
   return (
     <>
       {state.hidden ? null : (
-        <aside className="sticky top-topbar h-below-topbar w-60 shrink-0 overflow-y-auto border-r border-subtle py-2 max-lg:hidden">
+        <aside className="sticky top-topbar h-below-topbar w-60 shrink-0 overflow-y-auto border-r border-subtle bg-chrome py-2 max-lg:hidden">
           {content}
         </aside>
       )}

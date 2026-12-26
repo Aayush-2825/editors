@@ -26,6 +26,8 @@ export const kindOfFile = (name: string) => look(name).kind;
 
 export const isPicture = (name: string) => look(name).shape === "image";
 
+export const isSound = (name: string) => look(name).shape === "sound";
+
 const DRAWN = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 
 /** The element that shows a type, or null: an SVG or a page could run a script, and a HEIC is not drawn. */
@@ -52,7 +54,7 @@ export const isPreviewComing = ({ media }: RawFileRow) => media.status === "pend
 /** "HEIC", for a name that is cut short or that says nothing. */
 export const typeOf = (name: string) => fileExtension(name).slice(0, 5).toUpperCase();
 
-/** Its poster or, without one, a drawing of what it is and whether a poster is coming. */
+/** Its poster or, without one, an icon of what it is and whether a poster is coming. */
 export function RawFilePicture({ file }: { file: RawFileRow }) {
   const { name, media } = file;
   const timecodeMs = media.durationMs ?? undefined;
@@ -60,7 +62,7 @@ export function RawFilePicture({ file }: { file: RawFileRow }) {
   const label = isPreviewComing(file) ? "Making a preview" : mayHavePreview(name) ? "No preview" : undefined;
   const { shape } = look(name);
   const type = typeOf(name);
-  // A page has its type written on it.
+  // What the icon does not say.
   const isPage = shape === "text" || shape === "file";
   return <MediaGlyph shape={shape} badge={isPage ? type : undefined} label={label} timecodeMs={timecodeMs} />;
 }

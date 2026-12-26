@@ -10,8 +10,10 @@ import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import {
   Button,
   DataTable,
+  type DataTableColumn,
   EmptyState,
   ErrorState,
+  FilterBar,
   LoadMore,
   MediaGlyph,
   PageHeader,
@@ -20,14 +22,13 @@ import {
   SegmentedControl,
   SkeletonRows,
   ThumbnailFrame,
-  type DataTableColumn,
 } from "@/components/ui";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { dueText } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { errorCopy } from "@/lib/reason-copy";
-import { isPast, since } from "@/lib/since";
+import { ago, isPast } from "@/lib/since";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { useMinWidth } from "@/lib/use-min-width";
 import { useRowKeys } from "@/lib/use-row-keys";
@@ -55,8 +56,21 @@ const rowsOf = (page: ReviewQueueResponse): QueueRow[] => page.items.map((item) 
 const hrefOf = (row: QueueRow) =>
   `/projects/${encodeURIComponent(row.projectId)}/videos/${encodeURIComponent(row.version.id)}`;
 const placeOf = (row: QueueRow) => [row.client?.name, row.projectName].filter(Boolean).join(" · ");
-const waitingOf = (row: QueueRow) =>
-  [row.waitingOn ? WAITING_ON[row.waitingOn] : null, row.waitingSince ? since(row.waitingSince) : null].filter(Boolean).join(" · ");
+
+/** Muted, so that it parts two words and is not read as a minus. */
+const Dot = () => <span className="text-fg-muted">{" · "}</span>;
+
+/** "Client · 3d ago". */
+function Waiting({ row }: { row: QueueRow }) {
+  const age = row.waitingSince ? ago(row.waitingSince) : null;
+  return (
+    <span className="whitespace-nowrap">
+      {row.waitingOn ? WAITING_ON[row.waitingOn] : null}
+      {row.waitingOn && age ? <Dot /> : null}
+      {age ? <span className="text-fg-secondary">{age}</span> : null}
+    </span>
+  );
+}
 
 function Picture({ row }: { row: QueueRow }) {
   return (
@@ -78,7 +92,7 @@ function Due({ row }: { row: QueueRow }) {
 }
 
 const COLUMNS: DataTableColumn<QueueRow>[] = [
-  { id: "picture", header: "Picture", cell: (row) => <Picture row={row} />, className: "w-22" },
+  { id: "picture", header: "Video", cell: (row) => <Picture row={row} />, className: "w-22" },
   {
     id: "name",
     header: "Name",
@@ -91,7 +105,7 @@ const COLUMNS: DataTableColumn<QueueRow>[] = [
   },
   { id: "place", header: "Client and project", cell: placeOf },
   { id: "version", header: "Version", cell: (row) => <span className="font-mono text-mono">{`v${row.version.versionNumber}`}</span> },
-  { id: "waiting", header: "Waiting on", cell: waitingOf },
+  { id: "waiting", header: "Waiting on", cell: (row) => <Waiting row={row} /> },
   { id: "due", header: "Due", cell: (row) => <Due row={row} /> },
   { id: "assignee", header: "Assignee", cell: (row) => row.assignee?.name ?? <span className="text-fg-muted">Unassigned</span> },
 ];
@@ -183,7 +197,7 @@ function ReviewQueue({ me }: { me: string | undefined }) {
     >
       <div ref={rows} className="flex min-w-0 flex-col gap-4 pt-4">
         <PageHeader flat title={VIEWS[view].label} />
-        <div className="overflow-x-auto lg:hidden">
+        <FilterBar className="flex-nowrap overflow-x-auto lg:hidden">
           <SegmentedControl
             aria-label="View"
             options={REVIEW_QUEUE_VIEWS.map((value) => ({
@@ -193,7 +207,7 @@ function ReviewQueue({ me }: { me: string | undefined }) {
             value={view}
             onChange={(next) => void setUrl({ view: next })}
           />
-        </div>
+        </FilterBar>
         {list.error && !list.first ? (
           <ErrorState flat message={errorCopy(list.error, "Could not load the review queue.")} onRetry={() => void list.reload()} />
         ) : list.loading ? (
@@ -226,7 +240,18 @@ function ReviewQueue({ me }: { me: string | undefined }) {
                       <span className="truncate text-caption text-fg-secondary">{placeOf(row)}</span>
                       <span className="truncate text-caption text-fg-secondary">
                         <Due row={row} />
-                        {[waitingOf(row), row.assignee?.name].filter(Boolean).map((text) => ` · ${text}`)}
+                        {row.waitingOn || row.waitingSince ? (
+                          <>
+                            <Dot />
+                            <Waiting row={row} />
+                          </>
+                        ) : null}
+                        {row.assignee ? (
+                          <>
+                            <Dot />
+                            {row.assignee.name}
+                          </>
+                        ) : null}
                       </span>
                     </span>
                   }
