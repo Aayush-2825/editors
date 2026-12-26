@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { and, auditLogs, eq, projectFileMedia, projectMemberAssignments, rawAssignments, tasks, users, workspaceMembers, workspaces } from "@repo/db/testing";
 import { createFakeStorage } from "@repo/storage/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { handle, inviteUser, snapshot, stopHarness } from "../test/fixtures.js";
 import {
   as,
@@ -24,7 +24,8 @@ import {
 } from "../test/hierarchy-harness.js";
 import { bothOrders, expectSoundRaw, fileRow, folderRow, lastAudit, outcome } from "../test/raw-tree.js";
 
-beforeAll(() => startHierarchyHarnessWith(createFakeStorage()), 60_000);
+const storage = createFakeStorage();
+beforeAll(() => startHierarchyHarnessWith(storage), 60_000);
 afterAll(stopHarness);
 
 let projectId: string;
@@ -141,6 +142,33 @@ describe("a file", () => {
     expect((await as("pm", "GET", at(`/files/${page}/download`))).statusCode).toBe(200);
     // Nor through a project it is not in.
     expect((await as("pm", "GET", `/projects/project-a/raw/files/${id}/download`)).statusCode).toBe(404);
+  });
+
+  it("is signed for a shared window where a browser may keep it, and from the request where it is the original", async () => {
+    const id = await file(null, "clip.mov");
+    await handle.db.insert(projectFileMedia).values({
+      projectFileId: id,
+      workspaceId: "a",
+      status: "ready",
+      posterKey: "workspaces/a/derived/x/p2/poster.jpg",
+      proxyKey: "workspaces/a/derived/x/p2/proxy.mp4",
+    });
+    const sign = vi.spyOn(storage, "presignGetObject");
+    try {
+      const lifeOf = async (response: Promise<{ statusCode: number }>) => {
+        sign.mockClear();
+        expect((await response).statusCode).toBe(200);
+        return sign.mock.calls.map(([key, life]) => [key.split("/").at(-1), life]);
+      };
+      const shared = { signingDate: expect.any(Date), expiresIn: 900 };
+      expect(await lifeOf(as("pm", "GET", at("")))).toEqual([["poster.jpg", shared]]);
+      expect(await lifeOf(as("pm", "GET", at(`/files/${id}/playback`)))).toEqual([["proxy.mp4", shared]]);
+      expect(await lifeOf(as("pm", "GET", at(`/files/${id}/download`)))).toEqual([["original", 900]]);
+      // Written down when it is given out, so its life starts then.
+      expect(await lifeOf(as("pm", "POST", at("/files/download-links"), { fileIds: [id] }))).toEqual([["original", 300]]);
+    } finally {
+      sign.mockRestore();
+    }
   });
 
   // What an upload of anything but a video is stored as.

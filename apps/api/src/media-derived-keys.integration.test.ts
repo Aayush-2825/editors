@@ -3,11 +3,15 @@
  * share-link media route proves it lies under `workspaces/{this workspace}/derived/` before it reads,
  * rewrites or signs anything, so a poisoned row cannot reach another workspace's objects.
  */
+import { createAuth } from "@repo/auth";
 import { deliverables, eq, shareLinks, users, versions } from "@repo/db/testing";
 import type { StorageClient } from "@repo/storage";
 import { createFakeStorage } from "@repo/storage/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Redis } from "ioredis";
 import { app, cookie, handle, startHarnessWith, stopHarness } from "../test/fixtures.js";
+import type { DomainConfig } from "./lib/domain.js";
+import { createVideoRoutes } from "./routes/videos.js";
 
 const fake = createFakeStorage();
 const HEADERS = { origin: "http://localhost:3000", "x-workspace-slug": "studio-a" };
@@ -35,12 +39,37 @@ async function point(keys: { hls: string | null; vtt: string | null }) {
     .where(eq(versions.id, "version-a"));
 }
 
+/** The video routes once more under `/cached`, with a Redis that is a map. */
+const kept = new Map<string, string>();
+const redis = { status: "ready", get: async (key: string) => kept.get(key) ?? null, set: async (key: string, value: string) => (kept.set(key, value), "OK") } as unknown as Redis;
+const domainConfig: DomainConfig = {
+  nodeEnv: "test",
+  rootDomain: "localhost",
+  appDomain: "localhost",
+  apiDomain: "localhost",
+  realtimeDomain: "localhost",
+  appUrl: "http://localhost:3000",
+  apiUrl: "http://localhost:4000",
+};
+
 beforeAll(async () => {
-  await startHarnessWith(undefined, fake as StorageClient);
+  await startHarnessWith((server) => {
+    const auth = createAuth({
+      db: handle.db,
+      secret: "tenant-isolation-test-secret-0123456789",
+      baseURL: "http://localhost:4000",
+      appURL: "http://localhost:3000",
+      rootDomain: "localhost",
+      nodeEnv: "test",
+      sendEmail: async () => undefined,
+    });
+    void server.register(createVideoRoutes({ db: handle.db, auth, domainConfig, storage: fake as StorageClient, redis }), { prefix: "/cached" });
+  }, fake as StorageClient);
 }, 60_000);
 afterAll(stopHarness);
 beforeEach(() => {
   fake.objects.clear();
+  kept.clear();
   vi.restoreAllMocks();
 });
 
@@ -88,6 +117,40 @@ describe("derived key validation on playback routes", () => {
     }
     expect(read).not.toHaveBeenCalled();
     expect(sign).not.toHaveBeenCalled();
+  });
+});
+
+describe("playlists kept in Redis", () => {
+  const cached = (url: string, as = cookie) =>
+    app.inject({ method: "GET", url: `/cached/api/v1/workspace/videos/versions/version-a${url}`, headers: { ...HEADERS, cookie: as } });
+  const FILES = ["/hls/master.m3u8", "/hls/720p.m3u8", "/sprites.vtt"];
+
+  it("are read from storage once, kept unsigned, and never kept by a browser", async () => {
+    store(OWN);
+    await point({ hls: `${OWN}/master.m3u8`, vtt: `${OWN}/sprites.vtt` });
+    const read = vi.spyOn(fake, "getObjectText");
+    for (const url of [...FILES, ...FILES]) {
+      const response = await cached(url);
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.headers["cache-control"]).toBe("private, no-store");
+      expect(response.body).toBe((await workspace(url)).body);
+    }
+    expect(read.mock.calls.length - FILES.length * 2).toBe(FILES.length);
+    // What is kept is the file as it is stored: no address that opens something.
+    expect([...kept.values()].sort()).toEqual([MASTER, VARIANT, VTT].sort());
+  });
+
+  it("are not for someone who may no longer see the version, though they are kept", async () => {
+    store(OWN);
+    await point({ hls: `${OWN}/master.m3u8`, vtt: `${OWN}/sprites.vtt` });
+    for (const url of FILES) expect((await cached(url)).statusCode).toBe(200);
+    for (const url of FILES) expect((await cached(url, "")).statusCode).toBe(401);
+    await handle.db.update(versions).set({ deletedAt: new Date(), purgeAfter: new Date(Date.now() + 86_400_000) }).where(eq(versions.id, "version-a"));
+    try {
+      for (const url of FILES) expect((await cached(url)).statusCode).toBe(404);
+    } finally {
+      await handle.db.update(versions).set({ deletedAt: null, purgeAfter: null }).where(eq(versions.id, "version-a"));
+    }
   });
 });
 

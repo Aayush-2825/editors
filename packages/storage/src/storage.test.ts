@@ -22,10 +22,11 @@ describe("@repo/storage key builders and presign TTL", () => {
     expect(isPreviewObjectKey(preview)).toBe(true);
   });
 
-  it("caps quantized presign TTL at 900s (15 min)", () => {
-    const ttl = getQuantizedPresignTtl(900, 300);
-    expect(ttl).toBeGreaterThanOrEqual(60);
-    expect(ttl).toBeLessThanOrEqual(900);
+  it("caps a quantized presign at 900s (15 min), counted from a moment that has passed", () => {
+    const { signingDate, expiresIn } = getQuantizedPresignTtl();
+    expect(expiresIn).toBe(900);
+    expect(signingDate.getTime()).toBeLessThanOrEqual(Date.now());
+    expect(signingDate.getTime() % 300_000).toBe(0);
   });
 
   it("builds the derived prefix from workspace, version and pipeline version", () => {

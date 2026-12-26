@@ -28,6 +28,9 @@ export interface StorageConfig {
   accessKeyId: string;
   secretAccessKey: string;
   forcePathStyle?: boolean;
+  timeouts?: { readonly connectMs: number; readonly idleMs: number };
+  /** How often a request is sent before it fails; the SDK's default is 3. */
+  maxAttempts?: number;
 }
 
 export interface CompletedPartInput {
@@ -95,10 +98,13 @@ export interface StorageClient {
     parts: readonly CompletedPartInput[],
   ): Promise<{ eTag: string | null }>;
   abortMultipartUpload(objectKey: string, uploadId: string): Promise<void>;
-  /** `as`: a file name to download it under, or the type to show it in place as. */
+  /**
+   * `life`: seconds from now, or a window shared with other requests (`getQuantizedPresignTtl`).
+   * `as`: a file name to download it under, or the type to show it in place as.
+   */
   presignGetObject(
     objectKey: string,
-    expiresInSeconds?: number,
+    life?: number | PresignWindow,
     as?: string | InlineAs,
   ): Promise<string>;
   getObjectText(objectKey: string): Promise<string>;
@@ -121,21 +127,32 @@ export interface StorageClient {
   ensureBucketCors(allowedOrigins: readonly string[]): Promise<void>;
 }
 
-/**
- * Returns a quantized TTL (minimum 60s) so Redis-cached HLS playlists
- * share identical presigned segment URLs within a time window.
- */
-export function getQuantizedPresignTtl(
-  baseTtlSeconds = 900,
-  windowSeconds = 300,
-): number {
-  const nowSec = Math.floor(Date.now() / 1000);
-  const nextBoundary = (Math.floor(nowSec / windowSeconds) + 1) * windowSeconds;
-  const remainingInWindow = Math.max(60, nextBoundary - nowSec);
-  return Math.min(900, baseTtlSeconds + remainingInWindow);
+/** A signature that counts from `signingDate`, not from the moment of the request. */
+export interface PresignWindow {
+  readonly signingDate: Date;
+  readonly expiresIn: number;
 }
 
+/** The longest an address may live (§9.4). */
+const MAX_PRESIGN_SECONDS = 900;
+/** Requests this close together get the same address. */
+const PRESIGN_WINDOW_SECONDS = 300;
+
+/**
+ * Signs as if at the start of the current five minutes, so every address of one object in them is the
+ * same to the byte and a browser finds it in its cache. What is left of its life is 10 to 15 minutes.
+ * Not for a link whose handing out is written down: that one lives from the request.
+ */
+export function getQuantizedPresignTtl(now = Date.now()): PresignWindow {
+  const windowMs = PRESIGN_WINDOW_SECONDS * 1000;
+  return { signingDate: new Date(Math.floor(now / windowMs) * windowMs), expiresIn: MAX_PRESIGN_SECONDS };
+}
+
+/** How long to wait for a connection, and for a next byte on one that has gone quiet. */
+const TIMEOUTS = { connectMs: 5_000, idleMs: 60_000 };
+
 export function createStorageClient(config: StorageConfig): StorageClient {
+  const timeouts = config.timeouts ?? TIMEOUTS;
   const s3 = new S3Client({
     endpoint: config.endpoint,
     region: config.region || "auto",
@@ -146,6 +163,9 @@ export function createStorageClient(config: StorageConfig): StorageClient {
       accessKeyId: config.accessKeyId,
       secretAccessKey: config.secretAccessKey,
     },
+    maxAttempts: config.maxAttempts,
+    // Idle time, not the time of the whole request: a large original takes minutes and is fine.
+    requestHandler: { connectionTimeout: timeouts.connectMs, socketTimeout: timeouts.idleMs },
   });
 
   return {
@@ -347,7 +367,7 @@ export function createStorageClient(config: StorageConfig): StorageClient {
 
     async presignGetObject(
       objectKey,
-      expiresInSeconds = 900,
+      life = MAX_PRESIGN_SECONDS,
       as,
     ) {
       return getSignedUrl(
@@ -361,7 +381,9 @@ export function createStorageClient(config: StorageConfig): StorageClient {
               ? { ResponseContentDisposition: contentDisposition(as) }
               : {}),
         }),
-        { expiresIn: Math.min(900, Math.max(60, expiresInSeconds)) },
+        typeof life === "number"
+          ? { expiresIn: Math.min(MAX_PRESIGN_SECONDS, Math.max(60, life)) }
+          : { expiresIn: Math.min(MAX_PRESIGN_SECONDS, life.expiresIn), signingDate: life.signingDate },
       );
     },
 

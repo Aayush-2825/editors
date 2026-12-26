@@ -1,13 +1,18 @@
 /** What the client sends to S3, and how long it waits for an answer. */
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type RequestListener } from "node:http";
+import type { AddressInfo } from "node:net";
 import { S3Client } from "@aws-sdk/client-s3";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createStorageClient, DERIVED_CACHE_CONTROL } from "./index.js";
+import { createStorageClient, DERIVED_CACHE_CONTROL, getQuantizedPresignTtl } from "./index.js";
 
 const config = { endpoint: "http://127.0.0.1:9", region: "auto", bucket: "b", accessKeyId: "k", secretAccessKey: "s" };
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 /** Answers every command and keeps its input. */
 function answer(reply: (name: string) => unknown = () => ({})) {
@@ -40,4 +45,100 @@ describe("putObjectFromFile", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe("addresses signed for a window", () => {
+  const client = createStorageClient(config);
+  const at = (iso: string) => vi.useFakeTimers({ now: new Date(iso), toFake: ["Date"] });
+  const sign = (as?: Parameters<typeof client.presignGetObject>[2]) => client.presignGetObject("workspaces/a/derived/v/p2/480p_0000.ts", getQuantizedPresignTtl(), as);
+  const endOf = (url: string) => {
+    const q = new URL(url).searchParams;
+    const [, y, mo, d, h, mi, s] = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(q.get("X-Amz-Date")!)!;
+    return Date.UTC(+y!, +mo! - 1, +d!, +h!, +mi!, +s!) + Number(q.get("X-Amz-Expires")) * 1000;
+  };
+
+  it("are the same, to the byte, for five minutes, and new in the next five", async () => {
+    at("2026-12-26T10:05:00.000Z");
+    const first = await sign();
+    at("2026-12-26T10:07:31.250Z");
+    expect(await sign()).toBe(first);
+    at("2026-12-26T10:09:59.999Z");
+    expect(await sign()).toBe(first);
+    at("2026-12-26T10:10:00.000Z");
+    expect(await sign()).not.toBe(first);
+  });
+
+  it.each(["2026-12-26T10:05:00.000Z", "2026-12-26T10:07:31.250Z", "2026-12-26T10:09:59.999Z"])(
+    "live between ten and fifteen minutes from %s, and no longer",
+    async (now) => {
+      at(now);
+      const url = await sign();
+      expect(new URL(url).searchParams.get("X-Amz-Expires")).toBe("900");
+      const left = (endOf(url) - Date.now()) / 1000;
+      expect(left).toBeGreaterThanOrEqual(600);
+      expect(left).toBeLessThanOrEqual(900);
+    },
+  );
+
+  it("say how to show the object too", async () => {
+    at("2026-12-26T10:05:00.000Z");
+    const url = new URL(await sign({ inlineAs: "image/webp" }));
+    expect(url.searchParams.get("response-content-type")).toBe("image/webp");
+  });
+
+  it("are asked for: a number of seconds still counts from the request", async () => {
+    at("2026-12-26T10:07:31.000Z");
+    const url = await client.presignGetObject("k", 300, "cut.mp4");
+    expect(new URL(url).searchParams.get("X-Amz-Date")).toBe("20261226T100731Z");
+    expect(new URL(url).searchParams.get("X-Amz-Expires")).toBe("300");
+  });
+});
+
+describe("a storage that stops answering", () => {
+  async function against(listener: RequestListener, use: (client: ReturnType<typeof createStorageClient>) => Promise<void>) {
+    const server = createServer(listener);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      await use(createStorageClient({ ...config, endpoint, timeouts: { connectMs: 200, idleMs: 200 }, maxAttempts: 1 }));
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+
+  it("fails the request that gets no answer", async () => {
+    await against(
+      () => undefined,
+      async (client) => void (await expect(client.getObjectText("k")).rejects.toThrow(/tim(ed? ?out|eout)/i)),
+    );
+  }, 5_000);
+
+  it("fails the download that stalls half-way", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "storage-stall-"));
+    try {
+      await against(
+        (_request, response) => void (response.writeHead(200, { "content-length": "100" }), response.write("half")),
+        async (client) => void (await expect(client.getObjectToFile("k", path.join(dir, "f"))).rejects.toThrow()),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 5_000);
+
+  it("does not cut off a slow one that keeps coming", async () => {
+    await against(
+      (_request, response) => {
+        response.writeHead(200, { "content-length": "8" });
+        let sent = 0;
+        const timer = setInterval(() => {
+          response.write("x");
+          if (++sent < 8) return;
+          clearInterval(timer);
+          response.end();
+        }, 80);
+      },
+      async (client) => void (await expect(client.getObjectText("k")).resolves.toBe("xxxxxxxx")),
+    );
+  }, 5_000);
 });
