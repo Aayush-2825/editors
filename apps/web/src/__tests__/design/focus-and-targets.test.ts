@@ -34,6 +34,12 @@ describe("focus", () => {
     }
   });
 
+  it("shows the skip link with room around its words: `not-sr-only` sets the padding to 0", () => {
+    const link = read(web, "components/shell/skip-link.tsx");
+    expect(link).toContain("focus:not-sr-only");
+    expect(link).toContain("focus:px-4");
+  });
+
   it("scrolls clear of the bars at the top and at the bottom", () => {
     expect(rule("html")).toContain("scroll-padding-top: calc(var(--topbar-h) + 8px)");
     expect(rule("html:has([data-bottom-bar])")).toContain("scroll-padding-bottom: calc(64px");
