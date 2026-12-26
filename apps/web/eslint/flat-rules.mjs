@@ -48,7 +48,7 @@ export const noBoxedLayout = {
     messages: {
       component: "{{name}} is a box. Use SectionHeader, RowList or space (DESIGN_SYSTEM section 12).",
       radius: "Large radius. Layout has none; controls and floating layers use rounded-control.",
-      shadow: "Shadow. Floating layers use bg-surface with a border-control edge or the scrim.",
+      shadow: "Shadow. What floats uses layer-floating, a drawer layer-drawer, with a border-control edge or the scrim.",
       stale: "This file has {{found}} boxes and flat-baseline.json allows {{allowed}}. Lower the number, or remove the line at 0.",
     },
   },
