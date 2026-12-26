@@ -12,12 +12,12 @@
 3. **The number of queries does not grow with the data.** Every route sent the same number at 1x and at 20x. There is no N+1.
 4. **The cost is round trips, not rows.** Postgres spends 0.1 to 2.4 ms on a loader query, mostly planning it; at 20x the times are the same within noise. What helps is fewer queries in sequence.
 5. **Two of the identity queries are repeats:** the workspace and the user are each read twice in a row.
-6. **One query does grow badly:** `loadActor` multiplies a person's project assignments by their tasks. 50 assignments and 200 tasks return 10,000 rows and take 26 ms; one row with arrays takes 2 ms.
+6. **Two queries multiply rows.** `loadActor` multiplies a person's project assignments by their tasks: 50 assignments and 200 tasks return 10,000 rows and take 26 ms; one row with arrays takes 2 ms. C2 multiplies each deliverable's review requests by its ledger rows. That one stayed small here and was not tried with more.
 7. **Recommended:** steps 1 to 5 of the plan. They change no rule, and they take the edited list from 14 round trips in sequence to 8 and the review page from 17 to 10.
 
 ## 1. Results
 
-"Authorization" is identity + actor + context. "In sequence" is the longest chain of queries that did not overlap, the longer of the two sizes. "Repeated" counts queries sent again with the same text and values. Times are medians of 25 runs, in ms, 1x / 20x.
+"Authorization" is identity + actor + context. "In sequence" is the longest chain of queries that did not overlap, the shorter of the two sizes: queries sent together can miss each other by chance, which makes a chain look longer. "Repeated" counts queries sent again with the same text and values. Times are medians of 25 runs, in ms, 1x / 20x.
 
 | Route | As | Queries | Identity + actor + context | In sequence | Repeated | Authorization ms | Its share of database time | Database ms | Request p50 ms | Request p95 ms |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -37,8 +37,8 @@
 | inbox (updates) | pm | 13 | 5 + 1 + 3 = 9 | 12 | 1 | 10.4 / 8.7 | 67 / 64 % | 15.7 / 13.5 | 22.9 / 20.4 | 34.8 / 28.5 |
 | inbox (updates) | editor | 13 | 5 + 1 + 3 = 9 | 12 | 1 | 10.7 / 8.8 | 68 / 66 % | 15.7 / 13.5 | 24.3 / 20.4 | 39.3 / 32.7 |
 | inbox (needs review) | pm | 14 | 5 + 1 + 6 = 12 | 13 | 1 | 19.0 / 16.8 | 80 / 77 % | 23.7 / 21.7 | 33.7 / 32.0 | 51.4 / 48.7 |
-| portal home | client | 22 | 6 + 1 + 6 = 13 | 19 | 1 | 17.1 / 15.2 | 57 / 55 % | 29.9 / 27.7 | 34.6 / 38.4 | 45.2 / 64.9 |
-| guest share view | guest | 18 | 0 + 1 + 5 = 6 | 15 | 0 | 12.4 / 9.3 | 43 / 33 % | 29.0 / 28.3 | 30.8 / 34.6 | 56.1 / 69.6 |
+| portal home | client | 22 | 6 + 1 + 6 = 13 | 18 | 1 | 17.1 / 15.2 | 57 / 55 % | 29.9 / 27.7 | 34.6 / 38.4 | 45.2 / 64.9 |
+| guest share view | guest | 18 | 0 + 1 + 5 = 6 | 14 | 0 | 12.4 / 9.3 | 43 / 33 % | 29.0 / 28.3 | 30.8 / 34.6 | 56.1 / 69.6 |
 | tree | pm | 14 | 5 + 1 + 4 = 10 | 14 | 1 | 10.9 / 9.7 | 70 / 70 % | 15.5 / 14.0 | 25.6 / 24.3 | 42.7 / 41.8 |
 | tree | editor | 13 | 5 + 1 + 3 = 9 | 13 | 1 | 10.2 / 9.4 | 65 / 65 % | 15.5 / 14.5 | 22.9 / 23.1 | 36.9 / 35.0 |
 | home | owner | 19 | 5 + 1 + 1 = 7 | 19 | 1 | 7.1 / 6.1 | 31 / 29 % | 22.9 / 20.9 | 35.1 / 32.6 | 54.8 / 48.0 |
@@ -109,14 +109,15 @@ The session costs no query: the cookie cache answers it, and without the cookie 
 | | Loads | ms | Depends on | Needed only for |
 |---|---|---|---|---|
 | C1 | workspace status, owners, the actor's current epoch, asked-for members and payouts | 0.9–1.8 | nothing | Status and epoch: every decision. Owners: only settling a payout (`rules/actions.ts:393`). |
-| C2 | deliverables, their links, whether requests or ledger rows exist | 1.7–2.4 | nothing: it uses subqueries, not ids from C1 | The requests and ledger joins: only deletes (`rules/actions.ts:251-261`) |
+| C2 | deliverables, their links, whether requests or ledger rows exist | 1.7–2.4 | nothing: it uses subqueries, not ids from C1 | The requests and ledger joins: only deletes (`rules/actions.ts:251-261`). They are two independent joins (`context.ts:323-324`), so a deliverable with *r* requests and *l* ledger rows returns *r × l* rows. |
 | C3 | projects, tasks, comments on tasks, links | 1.5–3.9 | nothing | every decision about work |
 | C4 | asked-for versions with comments, and client-visible siblings | 1.2–2.3 | nothing | The siblings: only what clients and guests may see (`rules/visibility.ts:144`). On the edited list, staff pay for this query and no rule reads the answer. |
 | C5 | open requests and reviewer seats | 0.9–1.5 | nothing | review actions, and what clients see of a request |
 | C6 | containers, and whether each leads to work | 0.8 | the actor's current grants, so C1 | tree routes |
 | C7 | raw folders and files, and whether each is assigned | 1.8–3.8 | the actor's current grants, so C1 | raw routes |
+| D | `loadDeleted` (`context.ts:574`): soft-deleted items, one query for each kind asked about, so up to 6 in sequence | not measured | nothing | "Recently deleted" and restoring (`routes/recently-deleted.ts`). None of the ten routes asks for it, so it sent nothing here. |
 
-- **Parallel:** C2 to C5 never wait for each other's ids. They run one after another only because each is awaited.
+- **Parallel:** C2 to C5 never wait for each other's ids, and neither do the up to 6 queries of `loadDeleted`. They run one after another only because each is awaited.
 - **After C1:** C1 says whether the grants are out of date (§5.8). C6 and C7 use the grants, so they must follow it.
 - **"Only for some actions" saves less than it looks.** A route that answers `_perm` asks about every action, so it needs every fact. Only a load that feeds a single `view` could leave facts out.
 
@@ -135,10 +136,12 @@ Codes are those of section 2. `I` is I1 to I5 (plus I6 for a client). Queries af
 | Review page, client | I → A → C1 to C5 → R1 → R2 → R3 → (**C1**, C2 to C5) ∥ (3 view queries) | R1, R2 as above; R3 openings to write down; view data | C2 to C5 ∥, in both loads |
 | Inbox, updates | I → A → C1 → R1 → R2 → (**C1**, C3) ∥ R3 → R4 | R1 notifications; R2 grouped counts; R3 names; R4 channels | R4 was sent with an impossible condition (`false`) and could be skipped when there are no channels |
 | Inbox, needs review | I → A → C1 → R1 → (**C1**, C2 to C5) ∥ R2 | R1 the reviewer's queue; R2 names | C2 to C5 ∥ |
-| Portal home | I → A → C1 → R1 … R6 → (**C1**, C2 to C5) ∥ (3 view queries) | R1 workspace; R2 client; R3 projects; R4 deliverables; R5 versions; R6 projects by id | R1 ∥ R2 ∥ R3; C2 to C5 ∥ |
+| Portal home | I → A → C1 → R1 … R5 → (**C1**, C2 to C5) ∥ (4 view queries) | R1 workspace; R2 client; R3 projects; R4 deliverables; R5 versions; view data, starting with the projects by id | R1 ∥ R2 ∥ R3; C2 to C5 ∥ |
 | Guest share view | R1 … R7 → G → R8 → (C1 to C5) ∥ (4 view queries) | R1 link by token; R2 link; R3 project; R4 workspace; R5 guest session; R6 deliverables; R7 versions; R8 openings | R1 and R2 read the same link, R5 and G the same session |
-| Tree | I → A → C1 → R1 → R2 → R3 → R4 → **C1** → C3 → C6 (C6 for the manager only) | R1 client; R2 containers with counts; R3 projects; R4 video counts | R2 ∥ R3; C3 ∥ C6 |
+| Tree | I → A → C1 → R1 → R2 → R3 → R4 → **C1** → C3 → C6 (seen for the manager only, see below) | R1 client; R2 containers with counts; R3 projects; R4 video counts | R2 ∥ R3; C3 ∥ C6 |
 | Home | I → A → C1 → 10 to 15 widget queries, one by one | time zone (read 2 to 3 times), people, workload, waiting reviews, four activity counts, upload dates, storage | The widgets do not need each other; the zone can be read once |
+
+The tree asks for containers for every role (`routes/hierarchy.ts:241`). C6 was missing for the editor only because this test data gives that editor no container to see, and an empty list sends no query. An editor with containers sends 14 queries, like the manager.
 
 ## 4. Candidates, tried outside the product
 
@@ -166,17 +169,29 @@ Each step is its own PR. The oracle, leak and matrix tests must pass **unchanged
 | 1 | **Tests first.** For every role and every kind of ref, compare the whole `PolicyContext` of the new code with a frozen copy of today's loader. Add the missing order-of-refusal tests (below). | none | None: tests only |
 | 2 | **Identity without the repeats**, then in one statement (I1 to I6) | 4, clients 5 | **Medium.** The order of refusals must stay: 401 no session, 401 deleted account, 400/403 slug, 404 workspace, 403 suspended, 403 not a member. Today the slug is read after the account check. |
 | 3 | **`loadActor` in one row**, with assignments and tasks only for roles that use them | none; stops the growth | **Medium.** These are the grants. A wrong filter gives or takes access. |
-| 4 | **C2 to C7 together after C1**, except inside a transaction | 1 to 3 per load with 3 or more queries | **Medium.** Same SQL, different timing. |
+| 4 | **C2 to C7 together after C1**, except inside a transaction. The queries of `loadDeleted` too, which still run one by one after C7 | 1 to 3 per load with 3 or more queries; up to 5 for "Recently deleted" | **Medium.** Same SQL, different timing. One load can then hold 6 of the pool's 10 connections. |
 | 5 | **Tasks: one load for the workspace and the project** | 1 | **Low.** Same decisions from one context. Which refusal comes first must stay. |
 | 6 | **Route queries together**, and home's zone read once | varies, most on home | **Low** for authorization, but it uses more connections per request. Measure the pool first. |
 
 ### Rules the steps must keep
 
 - **Never merge `loadActor` with C1.** C1 reads the epoch *after* the grants were read, which is how a revocation in between is noticed (§5.8). In one statement the check would compare a value with itself and always pass.
+- **Know what the epoch does not cover.** `permission_epoch` moves only when a member's role or client changes, when an assignment or a client grant is removed (the triggers of `0014_permission_epoch_triggers.sql`), and when a project is deleted or restored (`bumpPermissionEpochs`, `commands/member-locks.ts:22`). A removed member has no row left, and the loader gives them nothing. **Reassigning a task does not move it**, although `rules/visibility.ts:98-103` decides from the task ids cached with the actor. An editor who loses a task between `loadActor` and the decision is still let in for that request; the next one reads the tasks again. That is so today. No step may widen it, for example by keeping an actor longer than one request.
 - **Never share C1 between two loads of a request** without deciding it on purpose. The repeat looks like waste, but it is the second epoch check, made just before the rows are shown. Merging two loads made at the same moment, as in step 5, is different and safe.
-- **Stay in sequence inside a transaction.** `POST /projects` calls the loader with a transaction (`routes/projects.ts:331`), which has one connection. `pg` 8.23.1 warns when a query is sent while another is running on the same client, and version 9 will refuse it.
-- **A fact that was not loaded must not read as "no".** `hasHistory: false` *allows* a delete, and `hasLedgerEntries` is optional with "absent means no".
+- **Stay in sequence inside a transaction**, which has one connection. `pg` 8.23.1 deprecates sending a query while another runs on the same client, and version 9 will refuse it. Its warning is no safety net: it comes only when a third query is sent while one runs and one waits. The callers are `POST /projects` (`routes/projects.ts:331`) and the inbox and email consumers, which resolve their recipients inside a transaction.
+- **The loader cannot tell today that it is in a transaction.** `ScopedRepository` has no marker for it, so step 4 must pass one or expose one. Setting it in `ScopedRepository.transaction` alone is not enough: `runConsumer` (`packages/db/src/outbox.ts:174-187`) opens the transaction itself and builds an ordinary repository on it.
+- **A fact that was not loaded must not read as "no".** `hasHistory: false` *allows* a delete, and `hasLedgerEntries` is optional with "absent means no". A *partial* list is as bad: if `ownerUserIds` held only the caller, the guard of D13 (`packages/domain/src/machines/payout-request.ts:26-28`) would take them for the only owner and `authorize` would let them settle their own payout. The payout command reads the owners again in its transaction (`commands/payouts.ts:52-55`), but `authorize` must not lean on that.
 - **Keep guests' and clients' rows out of reach until the decision.** Running a route's rows alongside the load is fine only if nothing is signed or answered before `authorize`.
+
+### Callers outside the request
+
+The loaders also decide who else is involved, so steps 3 and 4 reach further than the routes:
+
+- **Reviewer seats:** `loadActor` decides who may be seated, and whose seat becomes ineligible (`commands/reviews.ts:317, 978`), inside the command's transaction.
+- **Notifications:** both loaders decide who hears of an event (`packages/events/src/consumers/deliveries.ts:737-739`).
+- **Mail to guests:** `loadPolicyContext` decides whether a guest's link still shows the version (`deliveries.ts:878`).
+
+A mistake here sends a title or a link to someone who may not see the work, and no route test would notice.
 
 ### Which tests prove each step
 
@@ -190,6 +205,8 @@ Each step is its own PR. The oracle, leak and matrix tests must pass **unchanged
 | Tenancy: `tenant-isolation`, `tenant-fuzz`, `platform-lockout` | x | x | x | x | |
 | Revocation: `permission-epoch`, `authz-middleware`, and the stale actor test in `load` | x | x | x | | |
 | Refusals: `api` (404 workspace, 403 suspended), `workspace-access` | x | | | x | |
+| Reviewer seats: `reviewer-eligibility`, `reviews-locking`, `review-races` | | x | | | |
+| Recipients: `reviews-consumers`, `client-mails`, and `guest-mail` in `apps/worker` | | x | x | | |
 | `guest-sessions` | | | x | | x |
 | Exact answers: `golden-contracts`, `golden-hierarchy` | x | x | x | x | x |
 | `board`, `inbox`, `home`, `review-query-count` | | | x | x | x |
@@ -197,8 +214,8 @@ Each step is its own PR. The oracle, leak and matrix tests must pass **unchanged
 **Gaps to fill in step 1.** I found no test for these:
 
 - the 401 for a session whose account was deleted, by its message, and the order of the refusals when two apply at once;
-- a revocation that lands between `loadActor` and `loadPolicyContext`, or between the two loads of one request, over HTTP;
-- the loader inside a transaction sending one query at a time;
+- a revocation that lands between `loadActor` and `loadPolicyContext`, or between the two loads of one request, over HTTP. It must be one that moves the epoch: a role downgrade (manager to editor), a removed project assignment (for an editor with no task in that project), a removed client grant, and a changed client. A reassigned task does not move the epoch, so it cannot prove this check;
+- the loader inside a transaction sending one query at a time. Call `loadPolicyContext` directly with a transaction's repository and several kinds of ref at once (versions, containers, raw items, deleted items), record when each query starts and ends, and assert that none overlap. `POST /projects` would not show it, because it sends only C1 and then C3; nor would waiting for the warning of `pg`. Run the same refs outside a transaction and assert that they *do* overlap, so the test cannot pass by accident. Cover a repository built the way `runConsumer` builds it;
 - `loadActor` for someone with many assignments *and* many tasks, checked for rows and not only for queries.
 
 Step 4 keeps every query count, so `query-count` needs no edit. Steps 2 and 5 lower the counts of whole requests; a test that pins such a number would need a reviewed change.
@@ -215,9 +232,9 @@ Queries in sequence, counted from section 3 for steps 2, 4 and 5. This is arithm
 | Tasks / board | 12 / 16 | 7 / 11 |
 | Review page, staff / client | 17 / 20 | 10 / 10 |
 | Inbox, updates / needs review | 12 / 13 | 8 / 6 |
-| Portal home | 19 | 12 |
-| Guest share view | 14 (15 seen at 1x) | 13 |
-| Tree, manager / editor | 14 / 13 | 9 / 9 |
+| Portal home | 18 | 12 |
+| Guest share view | 14 | 13 |
+| Tree, manager / editor (without containers) | 14 / 13 | 9 / 9 |
 | Home, owner / manager / editor | 19 / 17 / 22 | 15 / 13 / 18 |
 
 Each round trip saved is worth about 0.8 ms here, and one network round trip plus planning in production.
@@ -236,7 +253,7 @@ Each round trip saved is worth about 0.8 ms here, and one network round trip plu
 - **Real Redis, HTTP, the Next.js proxy, the browser.** Sessions came from an in-memory stand-in, requests from `app.inject`.
 - **Concurrent requests to whole routes.** Only two context loads were tried under load, once each.
 - **The plan itself.** No step is implemented. Section 4 replays SQL by hand, and its one-statement identity and one-row actor were not compared with today's results for equality.
-- **Writes, sockets, the worker**, and any route not listed. The loader's use in `packages/events` was read, not measured.
+- **Writes, sockets, the worker**, and any route not listed. The loaders' use in `packages/events` and in the review commands was read, not measured.
 - **Cold starts.** Five warm-up rounds were left out.
 - **CPU and memory** in Node, beyond the gap between request and database time.
 - **The scriptwriter role, and an anonymous guest** without a session.
