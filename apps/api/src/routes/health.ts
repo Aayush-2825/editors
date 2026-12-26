@@ -1,8 +1,10 @@
 import { authMethodsSummarySchema, type AuthMethodsSummary } from "@repo/shared";
+import type { onRequestHookHandler } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { evaluateCaddyDomain, type DomainConfig } from "../lib/domain.js";
+import { evaluateCaddyDomain, stripPort, type DomainConfig } from "../lib/domain.js";
 import { internalOnly } from "../lib/internal-only.js";
+import { rateLimited } from "../plugins/auth-rate-limit.js";
 
 export interface HealthRoutesDeps {
   checkPostgres: () => Promise<void>;
@@ -14,6 +16,16 @@ export interface HealthRoutesDeps {
 
 /** The names a certificate can be for: no port, no wildcard. */
 const HOSTNAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.?$/i;
+
+const MAX_HOSTNAME_LENGTH = 253;
+const isHostname = (domain: string) => domain.length <= MAX_HOSTNAME_LENGTH && HOSTNAME.test(domain);
+
+/** Everything that is no name shares one count; the slash keeps it apart from the names. */
+const NOT_A_NAME = "/invalid";
+const nameAskedAbout = (query: unknown) => {
+  const { domain } = query as { domain?: unknown };
+  return typeof domain === "string" && isHostname(domain) ? stripPort(domain) : NOT_A_NAME;
+};
 
 const DEFAULT_AUTH_METHODS: AuthMethodsSummary = {
   emailPassword: true,
@@ -93,10 +105,21 @@ export function createHealthRoutes(deps: HealthRoutesDeps): FastifyPluginAsyncZo
       },
     );
 
+    const countName = app.createRateLimit({
+      max: 30,
+      timeWindow: 60_000,
+      keyGenerator: (request) => `allow-domain:${nameAskedAbout(request.query)}`,
+    });
+    /** Runs before the limit for all of them, so what it refuses is not taken from the other names. */
+    const limitPerName: onRequestHookHandler = async (request) => {
+      const count = await countName(request);
+      if (!count.isAllowed && count.isExceeded) throw rateLimited(count.ttl / 1000);
+    };
+
     app.get(
       "/internal/caddy/allow-domain",
       {
-        onRequest: internalOnly,
+        onRequest: [internalOnly, limitPerName],
         // All of them come from the one proxy, which asks for a name it has no certificate for.
         config: { rateLimit: { max: 300, timeWindow: 60_000 } },
         schema: {
@@ -132,7 +155,7 @@ export function createHealthRoutes(deps: HealthRoutesDeps): FastifyPluginAsyncZo
             reason: "missing_domain",
           });
         }
-        if (domain.length > 253 || !HOSTNAME.test(domain)) {
+        if (!isHostname(domain)) {
           return reply.status(400).send({ allowed: false as const, domain: "", reason: "invalid_domain" });
         }
 
