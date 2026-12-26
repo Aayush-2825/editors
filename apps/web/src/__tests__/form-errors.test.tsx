@@ -240,9 +240,9 @@ describe("the auth pages", () => {
     hasFocus("Full name");
     type("Full name", "Maya");
     type("Create password", "a-long-test-password");
-    fireEvent.click(screen.getByRole("checkbox"));
     await press(/Create account & join/);
-    refused(/I consent/, "Action failedPlease accept the privacy and data processing terms to join.");
+    hasFocus(/I consent/);
+    refused(/I consent/, "Please accept the privacy and data processing terms to join.");
     expect(mocks.sent).not.toHaveBeenCalled();
   });
 });

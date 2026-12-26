@@ -49,7 +49,14 @@ function invitationState(invite: PublicInvitationDetail): { status: StatusName; 
 
 const field = "flex flex-col gap-1.5";
 
-function AcceptInviteContent() {
+function AcceptInviteContent({
+  unconsented,
+  setUnconsented,
+}: {
+  /** Joined, but without the consent on record. */
+  unconsented: JoinedWorkspace | null;
+  setUnconsented: (joined: JoinedWorkspace | null) => void;
+}) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const initialId = searchParams.get("id") ?? "";
@@ -69,9 +76,11 @@ function AcceptInviteContent() {
   const [modeTab, setModeTab] = React.useState<"register" | "sign-in">("register");
   const [name, setName] = React.useState("");
   const [password, setPassword] = React.useState("");
-  const [consentAccepted, setConsentAccepted] = React.useState(true);
-  /** Joined, but without the consent on record. */
-  const [unconsented, setUnconsented] = React.useState<JoinedWorkspace | null>(null);
+  // Never ticked for them: a consent is something a person does (DPDP Act, section 6).
+  const [consentAccepted, setConsentAccepted] = React.useState(false);
+  const [consentRefused, setConsentRefused] = React.useState(false);
+  const consentBox = React.useRef<HTMLButtonElement>(null);
+  const consentError = consentRefused && !consentAccepted ? CONSENT_NEEDED : null;
   const { push: notify } = useToast();
   // One of these forms is on the page at a time.
   const lookup = useFieldErrors({ id: inviteIdInput.trim() ? null : "Enter the invitation ID from your email." });
@@ -164,6 +173,14 @@ function AcceptInviteContent() {
       active = false;
     };
   }, [initialId, fetchInviteAndSession, applyInviteResult]);
+
+  /** Before anything is sent. Without the consent it says so at the box, which takes the focus. */
+  const hasConsent = () => {
+    if (consentAccepted) return true;
+    setConsentRefused(true);
+    consentBox.current?.focus();
+    return false;
+  };
 
   /** The consent, asked for a second time when the first try fails. False when both did. */
   const recordConsent = async () => {
@@ -265,8 +282,9 @@ function AcceptInviteContent() {
 
   const handleCheckVerification = async () => {
     if (!invite) return;
-    setSubmitting(true);
     setErrorMsg(null);
+    if (!hasConsent()) return;
+    setSubmitting(true);
     try {
       const accepted = await continueAfterAuth(invite.id);
       if (!accepted && (await hasActiveSession())) {
@@ -308,8 +326,9 @@ function AcceptInviteContent() {
 
   const handleAcceptAuthenticated = async () => {
     if (!invite) return;
-    setSubmitting(true);
     setErrorMsg(null);
+    if (!hasConsent()) return;
+    setSubmitting(true);
     try {
       await continueAfterAuth(invite.id);
     } catch (err) {
@@ -325,11 +344,12 @@ function AcceptInviteContent() {
     e.preventDefault();
     if (!invite) return;
     setErrorMsg(null);
-    if (!register.check(e.currentTarget)) return;
-    if (!consentAccepted) {
-      setErrorMsg(CONSENT_NEEDED);
+    if (!register.check(e.currentTarget)) {
+      // Said along with the fields; the first of those has the focus.
+      setConsentRefused(true);
       return;
     }
+    if (!hasConsent()) return;
 
     setSubmitting(true);
     try {
@@ -370,7 +390,11 @@ function AcceptInviteContent() {
     e.preventDefault();
     if (!invite) return;
     setErrorMsg(null);
-    if (!existing.check(e.currentTarget)) return;
+    if (!existing.check(e.currentTarget)) {
+      setConsentRefused(true);
+      return;
+    }
+    if (!hasConsent()) return;
     setSubmitting(true);
 
     try {
@@ -454,18 +478,21 @@ function AcceptInviteContent() {
   const state = invitationState(invite);
   // In every way to join, since each of them records it. One is on the page at a time.
   const consentField = (
-    <div className="flex items-start gap-2 pointer-coarse:min-h-11">
-      <Checkbox
-        id="dpdp-consent"
-        className="mt-0.5"
-        checked={consentAccepted}
-        aria-invalid={errorMsg === CONSENT_NEEDED || undefined}
-        aria-describedby={errorMsg === CONSENT_NEEDED ? "invite-error" : undefined}
-        onCheckedChange={(checked) => setConsentAccepted(Boolean(checked))}
-      />
-      <Label htmlFor="dpdp-consent" className="text-caption font-normal">
-        I consent to workspace account processing under GDPR &amp; DPDP terms.
-      </Label>
+    <div className={field}>
+      <div className="flex items-start gap-2 pointer-coarse:min-h-11">
+        <Checkbox
+          ref={consentBox}
+          id="dpdp-consent"
+          className="mt-0.5"
+          checked={consentAccepted}
+          {...authFieldProps("dpdp-consent", consentError)}
+          onCheckedChange={(checked) => setConsentAccepted(checked === true)}
+        />
+        <Label htmlFor="dpdp-consent" className="text-caption font-normal">
+          I consent to workspace account processing under GDPR &amp; DPDP terms.
+        </Label>
+      </div>
+      <AuthFieldError id="dpdp-consent" error={consentError} />
     </div>
   );
   const forgotLink = (
@@ -632,7 +659,14 @@ function AcceptInviteContent() {
           </Button>
         </div>
       ) : (
-        <Tabs value={modeTab} onValueChange={(v) => setModeTab(v as "register" | "sign-in")}>
+        <Tabs
+          value={modeTab}
+          onValueChange={(v) => {
+            setModeTab(v as "register" | "sign-in");
+            // The other form has not been sent yet.
+            setConsentRefused(false);
+          }}
+        >
           <TabsList aria-label="How to join" className="flex w-full">
             <TabsTrigger value="register" className="flex-1 px-2 pointer-coarse:h-11">
               Create account
@@ -742,18 +776,22 @@ function AcceptInviteContent() {
 }
 
 export default function AcceptInvitePage() {
+  const [unconsented, setUnconsented] = React.useState<JoinedWorkspace | null>(null);
   return (
     <AuthCard
       title="Accept invitation"
       subtitle="Join this studio with your invitation."
       footer={
-        <Link href="/sign-in" className={authLink}>
-          Already accepted? Sign in
-        </Link>
+        // It would lead into the workspace past the consent that is still missing.
+        unconsented ? null : (
+          <Link href="/sign-in" className={authLink}>
+            Already accepted? Sign in
+          </Link>
+        )
       }
     >
       <Suspense fallback={<Spinner />}>
-        <AcceptInviteContent />
+        <AcceptInviteContent unconsented={unconsented} setUnconsented={setUnconsented} />
       </Suspense>
     </AuthCard>
   );
