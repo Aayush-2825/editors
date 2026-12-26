@@ -28,11 +28,6 @@
   --border-frame: #383844;
   --border-control: #6f6f7e;
   --overlay-scrim: rgb(0 0 0 / 0.6);
-  /* The solid drawings that stand for what has no picture (12.4). */
-  --glyph-back: #3a3a44;
-  --glyph-front: #5b5b68;
-  --glyph-edge: #8a8a97;
-  --glyph-paper: #d4d4dc;
 
   /* 2.2 Text and accent */
   --fg-strong: #ffffff;
@@ -255,10 +250,6 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
   --color-frame: var(--border-frame);
   --color-control: var(--border-control);
   --color-scrim: var(--overlay-scrim);
-  --color-glyph-back: var(--glyph-back);
-  --color-glyph-front: var(--glyph-front);
-  --color-glyph-edge: var(--glyph-edge);
-  --color-glyph-paper: var(--glyph-paper);
 
   --color-fg-strong: var(--fg-strong);
   --color-fg-primary: var(--fg-primary);
@@ -588,9 +579,24 @@ pre {
   height: calc(100dvh - var(--topbar-h));
 }
 
-/* Pictures in as many columns as fit, 130px at least (12.5). */
+/*
+ * Pictures in as many columns as fit, 280px at least so that a name and a status can be
+ * read, and four at most: 48px is the three gaps between them (12.5).
+ */
 @utility grid-cols-media {
-  grid-template-columns: repeat(auto-fill, minmax(min(130px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(max(280px, (100% - 48px) / 4), 100%), 1fr));
+}
+
+/* The browser's own player without its pill: square, on what it stands on. */
+@utility flat-player {
+  &::-webkit-media-controls-enclosure {
+    border-radius: 0;
+    background: transparent;
+  }
+  &::-webkit-media-controls-panel {
+    padding: 0;
+    background: transparent;
+  }
 }
 
 /* One picture with its text, and its menu beside the title. */

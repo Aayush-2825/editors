@@ -101,22 +101,27 @@ describe("flat forms", () => {
     expect(screen.getByRole("link", { name: "All" }).className).not.toMatch(/rounded-full/);
   });
 
-  it.each(["client", "folder", "empty-folder", "project", "video", "planned", "image", "sound", "text", "file"] as const)("a %s without a picture is drawn, with a word and no box", (shape) => {
+  it.each(["client", "folder", "empty-folder", "project", "video", "planned", "image", "sound", "text", "file"] as const)("a %s without a picture is a quiet frame with a thin icon and a word", (shape) => {
     const { container } = renderWithTooltips(<MediaGlyph shape={shape} label="HEIC" version={2} timecodeMs={5000} />);
     expect(screen.getByText("HEIC")).toBeTruthy();
     expect(screen.getByText("v2")).toBeTruthy();
     expect(screen.getByText("00:05")).toBeTruthy();
-    expect(container.querySelector(`svg[data-glyph=${shape}]`)).toBeTruthy();
-    expect(classesOf(container.firstElementChild!)).not.toContain("bg-surface");
-    // An edge only when it is selected.
+    const icon = container.querySelector(`svg[data-glyph=${shape}]`)!;
+    expect(classesOf(icon)).toContain("lucide");
+    expect(icon.getAttribute("stroke-width")).toBe("1.5");
+    // 24px in a tile, 16px where the frame itself is as small as an icon.
+    expect(classesOf(icon)).toEqual(expect.arrayContaining(["size-4", "@3xs:size-6"]));
+    expect(classesOf(container.firstElementChild!)).toEqual(expect.arrayContaining(["aspect-video", "bg-surface"]));
     const edge = classesOf(container.querySelector("[data-frame-edge]")!);
-    expect(edge).not.toContain("border");
-    expect(edge).toEqual(expect.arrayContaining(["group-aria-selected/media:border-2", "group-aria-selected/media:border-fg-strong"]));
+    expect(edge).toEqual(
+      // One that is only planned has a dashed edge, which needs the stronger grey to be seen.
+      expect.arrayContaining(["border", ...(shape === "planned" ? ["border-dashed", "border-frame"] : ["border-subtle"]), "group-aria-selected/media:border-2", "group-aria-selected/media:border-fg-strong"]),
+    );
     expect(container.innerHTML).not.toMatch(BOX);
   });
 
-  it.each(["text", "file"] as const)("a %s has its type written on the page", (shape) => {
-    const { container } = renderWithTooltips(<MediaGlyph shape={shape} badge="PDF" />);
-    expect(container.querySelector("svg text")?.textContent).toBe("PDF");
+  it.each(["text", "file"] as const)("a %s has its type written in the frame", (shape) => {
+    renderWithTooltips(<MediaGlyph shape={shape} badge="PDF" />);
+    expect(screen.getByText("PDF")).toBeTruthy();
   });
 });

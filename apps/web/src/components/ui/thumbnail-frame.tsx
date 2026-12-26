@@ -3,7 +3,7 @@
 import * as React from "react";
 import { FilmIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { MediaGlyph } from "./media-glyph";
+import { FrameEdge, MediaGlyph } from "./media-glyph";
 import { Spinner } from "./spinner";
 import { formatTimecode } from "./timecode";
 import { VersionChip } from "./version-chip";
@@ -42,7 +42,7 @@ export interface ThumbnailFrameProps {
   /**
    * The flat look of DESIGN_SYSTEM 12.4: a surface step and a hairline, badges on a
    * scrim. In a `MediaItem` the hairline answers to hover and selection. Without a
-   * picture it is a `MediaGlyph`, not an empty box. New and moved screens set it.
+   * picture it is a `MediaGlyph`. New and moved screens set it.
    */
   flat?: boolean;
   className?: string;
@@ -128,17 +128,6 @@ export function ThumbnailFrame({
     </div>
   );
 }
-
-/** Over the picture, so that a wider edge moves nothing. */
-const FrameEdge = () => (
-  <span
-    data-frame-edge=""
-    className={cn(
-      "pointer-events-none absolute inset-0 border border-frame group-hover/media:border-control",
-      "group-aria-selected/media:border-2 group-aria-selected/media:border-fg-strong",
-    )}
-  />
-);
 
 const FlatTimecode = ({ ms }: { ms: number }) => (
   <span className="absolute right-2 bottom-2 rounded-control bg-scrim px-1 font-mono text-mono text-fg-strong">

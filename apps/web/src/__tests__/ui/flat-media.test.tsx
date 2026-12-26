@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import * as React from "react";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -135,6 +137,9 @@ describe("MediaGrid and MediaItem", () => {
   it("has columns by width, and no box around a picture", () => {
     const { container } = renderWithTooltips(grid());
     expect(screen.getByRole("list").className).toContain("grid-cols-media");
+    // Wide enough for a name and a status, and never more than four of them.
+    const css = readFileSync(path.resolve(import.meta.dirname, "../../styles/theme.css"), "utf8");
+    expect(css).toContain("repeat(auto-fill, minmax(min(max(280px, (100% - 48px) / 4), 100%), 1fr))");
     expect(container.innerHTML).not.toMatch(/\b(rounded-(?!control|full)|shadow-)/);
   });
 
@@ -272,12 +277,12 @@ describe("ThumbnailFrame, flat", () => {
     ["missing", undefined, "No preview"],
     ["failed", "failed", "Failed"],
     ["processing", "processing", "Processing"],
-  ] as const)("draws film instead of an empty box when the picture is %s", (_name, state, word) => {
+  ] as const)("shows the icon of film in a quiet frame when the picture is %s", (_name, state, word) => {
     const { container } = renderWithTooltips(<ThumbnailFrame flat src={null} state={state} version={2} />);
     expect(container.querySelector("svg[data-glyph=video]")).toBeTruthy();
     expect(screen.getByText(word)).toBeTruthy();
     expect(screen.getByText("v2")).toBeTruthy();
-    expect(classes(container.firstElementChild!)).not.toContain("bg-surface");
+    expect(classes(container.firstElementChild!)).toContain("bg-surface");
   });
 
   it("leaves other frames as they were", () => {

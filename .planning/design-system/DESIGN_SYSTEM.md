@@ -46,7 +46,6 @@ All values below are the **dark theme**. Components use semantic names only, nev
 | `--border-frame` | `#383844` | the resting edge of a flat picture (about 1.6:1 on canvas), so that an empty or dark one still has an outline; nothing else |
 | `--border-control` | `#6F6F7E` | input, button-outline and chip boundaries (at least 3.2:1 on all four steps) |
 | `--overlay-scrim` | `rgba(0,0,0,0.6)` | dialog backdrop |
-| `--glyph-back`, `-front`, `-edge`, `-paper` | `#3A3A44`, `#5B5B68`, `#8A8A97`, `#D4D4DC` | the solid drawings of `MediaGlyph` (12.4); nothing else |
 
 Two utilities keep hover and selection visible on the upper steps. `layer-floating` paints step 3 and moves `--bg-selected` inside it to step 1. `layer-drawer` paints step 2 and moves `--bg-raised` inside it to step 3. Unfilled progress tracks use `--track-hatch`.
 
@@ -328,7 +327,7 @@ The reference is the calm of a professional review tool: the work is the only th
 
 ### 12.4 Pictures
 
-Video previews are the only large, colourful things on a page: radius 0, on `--bg-surface`, inside a 1px `--border-frame` hairline that becomes `--border-control` on hover, so that a dark picture still has an edge. What has no picture is no empty box: `MediaGlyph` draws it as a solid SVG in the `--glyph-*` greys. A client is a briefcase, a folder shows paper when something is in it, a project is a clapperboard, a video a piece of film (dashed while it is only planned), a picture a print, sound a wave, a document a page with its type on it. It is as large as a picture (16:9), so a tile has no empty side. The word that says why there is no picture stands at its bottom left, counts are a line under the title, and it has an edge only when it is selected. Version and duration stand inside the picture, 8px from its edge (further in on film), on `--overlay-scrim` with radius 2. A grid is pictures with 16px of space and two or three lines under them, aligned to the picture's left edge: the title 13px, the rest 12px `--fg-muted`. What an item says about itself is separate pieces under one another, not one string with dots: for a video its status, which one changes there, its editor and its client; its actions open from one icon button at the right of the title. Selection is a 2px `--fg-strong` edge around the whole picture **and** a check, with `aria-selected`; the focus ring is a 2px outline around the whole item, 4px clear of it, so the two never look alike.
+Video previews are the only large, colourful things on a page: radius 0, on `--bg-surface`, inside a 1px `--border-frame` hairline that becomes `--border-control` on hover, so that a dark picture still has an edge. What has no picture is a `MediaGlyph`: the same 16:9 frame on `--bg-surface` with a 1px `--border-subtle` hairline and one 24px `lucide` icon in the middle, stroke 1.5. A client is a briefcase, a project a clapperboard, a video a piece of film (its edge dashed while it is only planned), sound a wave; an empty folder has a quieter icon than a full one. The word that says why there is no picture, and the type of a document, stand at its bottom left; counts are a line under the title. Where the frame is a thumbnail in a row the icon is 16px and there are no words. Sound that is opened is one line, an icon and the player, not a picture. Version and duration stand inside the picture, 8px from its edge, on `--overlay-scrim` with radius 2. A grid is pictures with 16px of space beside and 24px under them, and two or three lines under them, aligned to the picture's left edge: the title 13px, the rest 12px `--fg-muted`. What an item says about itself is separate pieces under one another, not one string with dots: for a video its status, which one changes there, its editor and its client; its actions open from one icon button at the right of the title. Selection is a 2px `--fg-strong` edge around the whole picture **and** a check, with `aria-selected`; the focus ring is a 2px outline around the whole item, 4px clear of it, so the two never look alike.
 
 ### 12.5 Primitives (B1.3, built in P1-B, `apps/web/src/components/ui/`)
 
@@ -337,7 +336,7 @@ Video previews are the only large, colourful things on a page: radius 0, on `--b
 | `Section` | title (14/20/600), optional count, at most one action at the right: a link as text, a command as a secondary button; no padding, border or background; `divided` adds one hairline above |
 | `Hairline` | 1px `--border-subtle`, horizontal or vertical, `role="separator"` only where it separates content |
 | `RowList`, `Row` | 36 or 44px (at least 44px on `pointer: coarse`), hairline between rows, hover edge to edge, keyboard movement, one trailing menu |
-| `MediaGrid`, `MediaItem` | 12.4; columns by width, 130px at least |
+| `MediaGrid`, `MediaItem` | 12.4; columns by width, 280px at least and four at most |
 | `Tree` | 28px rows (44px on `pointer: coarse`, so touch targets never overlap), 12px indent, 14px chevron, `role="tree"`, lazy children |
 | `Breadcrumbs` | text and `/`, 13px, middle folded into a menu |
 | `ViewToggle` | two 16px icons, Grid and List; `aria-pressed`, and the active one has an underline, a border or a fill, not colour alone |
