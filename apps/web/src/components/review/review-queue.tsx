@@ -10,8 +10,10 @@ import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import {
   Button,
   DataTable,
+  type DataTableColumn,
   EmptyState,
   ErrorState,
+  FilterBar,
   LoadMore,
   MediaGlyph,
   PageHeader,
@@ -20,7 +22,6 @@ import {
   SegmentedControl,
   SkeletonRows,
   ThumbnailFrame,
-  type DataTableColumn,
 } from "@/components/ui";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
@@ -183,7 +184,7 @@ function ReviewQueue({ me }: { me: string | undefined }) {
     >
       <div ref={rows} className="flex min-w-0 flex-col gap-4 pt-4">
         <PageHeader flat title={VIEWS[view].label} />
-        <div className="overflow-x-auto lg:hidden">
+        <FilterBar className="flex-nowrap overflow-x-auto lg:hidden">
           <SegmentedControl
             aria-label="View"
             options={REVIEW_QUEUE_VIEWS.map((value) => ({
@@ -193,7 +194,7 @@ function ReviewQueue({ me }: { me: string | undefined }) {
             value={view}
             onChange={(next) => void setUrl({ view: next })}
           />
-        </div>
+        </FilterBar>
         {list.error && !list.first ? (
           <ErrorState flat message={errorCopy(list.error, "Could not load the review queue.")} onRetry={() => void list.reload()} />
         ) : list.loading ? (

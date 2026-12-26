@@ -8,6 +8,7 @@ import {
   Button,
   EmptyState,
   ErrorState,
+  FilterBar,
   flatButtonVariants,
   InlineSelect,
   LoadMore,
@@ -84,14 +85,16 @@ export function WorkloadTab({ clients }: { clients: Clients }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-3">
+      <FilterBar>
         <InlineSelect
+          field
           label="Role"
           value={url.role ?? ALL}
           options={[{ value: ALL, label: "All roles" }, ...INTERNAL_TENANT_ROLES.map((role) => ({ value: role, label: roleLabel(role) }))]}
           onChange={(role) => void setUrl({ role: role === ALL ? null : role })}
         />
         <InlineSelect
+          field
           label="Project"
           value={url.project ?? ALL}
           placeholder="Another project"
@@ -99,15 +102,17 @@ export function WorkloadTab({ clients }: { clients: Clients }) {
           onChange={(project) => void setUrl({ project: project === ALL ? null : project })}
         />
         <InlineSelect
+          field
           label="Client"
           value={url.client ?? ALL}
           placeholder="Another client"
           options={[{ value: ALL, label: "All clients" }, ...(clients?.items ?? []).map(({ id, name }) => ({ value: id, label: name }))]}
           onChange={(client) => void setUrl({ client: client === ALL ? null : client })}
         />
-        <span className="flex min-w-0 items-center text-body-sm text-fg-secondary">
+        <span className="flex min-w-0 items-center gap-2 text-body-sm text-fg-secondary">
           <span aria-hidden="true">Sort by</span>
           <InlineSelect
+            field
             label="Sort by"
             value={sort}
             options={TEAM_SORTS.map((value) => ({ value, label: SORT_LABEL[value] }))}
@@ -115,16 +120,17 @@ export function WorkloadTab({ clients }: { clients: Clients }) {
           />
         </span>
         <InlineSelect
+          field
           label="Order"
           value={direction}
           options={(["asc", "desc"] as const).map((value) => ({ value, label: orderLabels(sort)[value] }))}
           onChange={(dir) => void setUrl({ dir })}
         />
-        <a href={api.getTeamCsvUrl(filters)} className={flatButtonVariants({ variant: "ghost" })}>
+        <a href={api.getTeamCsvUrl(filters)} className={flatButtonVariants({ variant: "secondary" })}>
           <DownloadIcon aria-hidden="true" className="size-4" strokeWidth={ICON_STROKE} />
           Export CSV
         </a>
-      </div>
+      </FilterBar>
       {projects.data?.truncated ? <p className="text-caption text-fg-muted">{PROJECTS_CUT}</p> : null}
       {clients?.truncated ? <p className="text-caption text-fg-muted">{CLIENTS_CUT}</p> : null}
 

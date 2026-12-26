@@ -47,7 +47,7 @@ export const flatButtonVariants = cva(
     variants: {
       variant: {
         primary: "bg-accent-bg text-accent-fg hover:bg-accent-bg-hover",
-        secondary: "border border-control text-fg-primary hover:bg-raised hover:text-fg-strong",
+        secondary: "border border-control bg-raised text-fg-primary hover:border-fg-secondary hover:bg-selected hover:text-fg-strong",
         ghost: "text-fg-secondary hover:bg-raised hover:text-fg-strong",
         destructive: "border border-status-urgent text-status-urgent-fg hover:bg-status-urgent-tint",
       },

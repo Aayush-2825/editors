@@ -113,6 +113,8 @@ Check before relying on it: the Plus Jakarta Sans font file must contain the `tn
 
 Mono is only for timecodes, version labels (`v2`) and audit before/after values. Metrics and tables use `font-variant-numeric: tabular-nums`. Minimum text size is 12px.
 
+The space of Plus Jakarta Sans is only 0.17em wide, so `--word-gap` (0.1em) is added to every element, form controls included, and taken back in mono. Figures are `tabular-nums` everywhere, from the body.
+
 ### 2.5 Spacing, radii, layout constants
 
 - Spacing scale: 4, 8, 12, 16, 20, 24, 32. `rail-w` 48, `topbar-h` 52, page gutter 16 (24 from 1440 up).
@@ -127,7 +129,7 @@ Mono is only for timecodes, version labels (`v2`) and audit before/after values.
 ### 2.7 Density
 
 `data-density="comfortable"` (client portal, guest, settings) and `"compact"` (staff lists, Kanban, queues, tables).
-- Row height: 44 / 36. Control height: 36 / 28. On touch devices every hit area is at least 44px, whatever the drawn size.
+- Row height: 44 / 36. Control height: 36 / 28. A `FilterBar` is 36 at any density (`--toolbar-h`). On touch devices every hit area is at least 44px, whatever the drawn size.
 - Default is `compact` inside the staff app and `comfortable` in the portal, guest and settings screens (`AppStudioFrame density="comfortable"`).
 - `p-card` and `--card-pad` serve the screens not yet moved to section 12. New sections have no inner padding: the page gutter is the edge.
 - Page gutter: 16 below 1440px wide, 24 from 1440 up, at either density.
@@ -166,7 +168,7 @@ Four shells, each its own layout: **App** (staff), **Client Portal**, **Guest Sh
 
 Build these once in `apps/web/src/components/ui/`. Screens compose them; screens do not restyle them.
 
-- **Button**: variants `primary` (accent), `secondary` (raised, `--border-control`), `ghost`, `destructive` (outlined `--status-urgent`). Radius `sm`, 28px high in staff screens, never a pill. Loading state keeps width. `aria-disabled` instead of `disabled` when a reason tooltip exists, so keyboard users can focus it and read the reason.
+- **Button**: variants `primary` (accent), `secondary` (raised, `--border-control`: uploads, exports, downloads, Cancel), `ghost`, `destructive` (outlined `--status-urgent`). Radius `sm`, 28px high in staff screens, never a pill. Loading state keeps width. `aria-disabled` instead of `disabled` when a reason tooltip exists, so keyboard users can focus it and read the reason.
 - **ConfirmButton**: first press morphs the label to the confirm wording ("Confirm approval") for 4 seconds, announced via `aria-live`; Esc, blur or timeout reverts. Used for Approve, money actions and anything that closes a request.
 - **StatusBadge**: takes a status name and label, renders dot + label **without a fill** by default; tinted only where the status is the message (portal hero, review bar).
 - **Tabs** and **SegmentedControl**: selected state is `--bg-selected` with `--fg-strong` and a 2px `--accent-text` line, never the accent fill.
@@ -332,7 +334,7 @@ Video previews are the only large, colourful things on a page: radius 0, on `--b
 
 | Primitive | Rule |
 |---|---|
-| `Section` | title (14/20/600), optional count, at most one text action at the right; no padding, border or background; `divided` adds one hairline above |
+| `Section` | title (14/20/600), optional count, at most one action at the right: a link as text, a command as a secondary button; no padding, border or background; `divided` adds one hairline above |
 | `Hairline` | 1px `--border-subtle`, horizontal or vertical, `role="separator"` only where it separates content |
 | `RowList`, `Row` | 36 or 44px (at least 44px on `pointer: coarse`), hairline between rows, hover edge to edge, keyboard movement, one trailing menu |
 | `MediaGrid`, `MediaItem` | 12.4; columns by width, 130px at least |
@@ -340,6 +342,7 @@ Video previews are the only large, colourful things on a page: radius 0, on `--b
 | `Breadcrumbs` | text and `/`, 13px, middle folded into a menu |
 | `ViewToggle` | two 16px icons, Grid and List; `aria-pressed`, and the active one has an underline, a border or a fill, not colour alone |
 | `UnderlineTabs` | words with a 2px line under the active one; replaces the filled tabs for `Normal` and `Canvas` |
+| `FilterBar` | the row above a list: search, filters (`InlineSelect field`), a view toggle, an export. Everything in it is 36px high (44px on touch) with the same `--bg-inset` fill and `--border-control` edge |
 | `SidePanel` | 340 to 420px, hairline at its left side, one at a time |
 | `InlineSelect`, `InlineText` | reads as text, with a subtle caret (select) or underline (text) that is **always** shown; hover and focus add more, for a select a `--border-control` hairline. `InlineLabel` is the same without a control, for someone who cannot change it |
 | `OwnerStack` | 18px initials, name and role on hover and focus; never an email |

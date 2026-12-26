@@ -33,6 +33,8 @@ export interface InlineSelectProps<T extends string> {
    * or an `InlineLabel` instead of this.
    */
   disabledReason?: string;
+  /** In a `FilterBar`: the fill, edge and height of the fields beside it. */
+  field?: boolean;
 }
 
 /**
@@ -49,6 +51,7 @@ export function InlineSelect<T extends string>({
   placeholder = "Not set",
   person = false,
   disabledReason,
+  field = false,
 }: InlineSelectProps<T>) {
   const chosen = options.find((option) => option.value === value);
   const text = chosen?.label ?? placeholder;
@@ -77,17 +80,19 @@ export function InlineSelect<T extends string>({
   }
   return (
     <span
-      // 48px on touch, because the select inside the edge has to keep 44.
       className={cn(
-        "relative inline-flex min-h-control-flat max-w-full min-w-12 items-center rounded-control border border-transparent px-1",
-        "hover:border-control hover:bg-raised has-focus-visible:border-control pointer-coarse:min-h-12",
+        "relative inline-flex max-w-full min-w-12 items-center rounded-control border",
+        field
+          ? "h-control-flat border-control bg-inset px-2 hover:border-fg-secondary pointer-coarse:min-h-11"
+          : // 48px on touch, because the select inside the edge has to keep 44.
+            "min-h-control-flat border-transparent px-1 hover:border-control hover:bg-raised has-focus-visible:border-control pointer-coarse:min-h-12",
         "has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-focus",
       )}
     >
       <span
         data-inline-value=""
         aria-hidden="true"
-        className={cn("inline-flex min-w-0 items-center gap-1 text-body-sm", tone)}
+        className={cn("inline-flex min-w-0 items-center text-body-sm", field ? "gap-2" : "gap-1", tone)}
       >
         {content}
       </span>
@@ -95,7 +100,11 @@ export function InlineSelect<T extends string>({
         aria-label={label}
         value={chosen ? chosen.value : ""}
         onChange={(event) => onChange(event.target.value as T)}
-        className="absolute inset-0 size-full cursor-pointer appearance-none text-base opacity-0"
+        className={cn(
+          "absolute cursor-pointer appearance-none text-base opacity-0",
+          // Over its own edge as well, so that the whole height answers.
+          field ? "cover-edge" : "inset-0 size-full",
+        )}
       >
         {/* Without it the browser would take the first option as chosen. */}
         {chosen ? null : (

@@ -66,7 +66,7 @@ export function FormDialog({
             </p>
           )}
           <div className="flex justify-end gap-2">
-            <Button flat variant="ghost" onClick={onClose}>
+            <Button flat onClick={onClose}>
               Cancel
             </Button>
             <Button

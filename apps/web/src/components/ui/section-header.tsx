@@ -19,7 +19,7 @@ export interface SectionHeaderProps {
   id?: string;
 }
 
-/** The title of a flat section: words, a count, one text action. No line, fill or padding. */
+/** The title of a flat section: words, a count, one action. A link is text, a command a secondary button. */
 export function SectionHeader({ title, count, action, trailing, level = 2, id }: SectionHeaderProps) {
   const Heading = level === 3 ? "h3" : "h2";
   return (
@@ -40,7 +40,7 @@ export function SectionHeader({ title, count, action, trailing, level = 2, id }:
           {action.label}
         </Link>
       ) : action ? (
-        <Button flat variant="ghost" size="sm" onClick={action.onClick} disabledReason={action.disabledReason}>
+        <Button flat size="sm" onClick={action.onClick} disabledReason={action.disabledReason}>
           {action.label}
         </Button>
       ) : null}

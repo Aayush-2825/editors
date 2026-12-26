@@ -11,6 +11,7 @@ import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import {
   Button,
   ErrorState,
+  FilterBar,
   InlineSelect,
   Input,
   PageHeader,
@@ -191,7 +192,7 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
             <UnderlineTabsTrigger value="board">Board</UnderlineTabsTrigger>
             <UnderlineTabsTrigger value="list">List</UnderlineTabsTrigger>
           </UnderlineTabsList>
-          <div className="flex flex-wrap items-center gap-3">
+          <FilterBar>
             <div className="w-full sm:w-64">
               <Input
                 flat
@@ -204,6 +205,7 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
               />
             </div>
             <InlineSelect
+              field
               label="Project"
               value={project ?? ALL}
               placeholder="Another project"
@@ -211,6 +213,7 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
               onChange={(id) => void setUrl({ project: id === ALL ? null : id, task: null })}
             />
             <InlineSelect<TaskPriority | typeof ALL>
+              field
               label="Priority"
               value={priority ?? ALL}
               options={[{ value: ALL, label: "All priorities" }, ...PRIORITIES]}
@@ -218,6 +221,7 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
             />
             {people.length > 0 ? (
               <InlineSelect
+                field
                 label="Assignee"
                 value={assignee ?? ALL}
                 placeholder="Someone else"
@@ -225,11 +229,11 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
                 onChange={(id) => void setUrl({ assignee: id === ALL ? null : id })}
               />
             ) : null}
-            <a href={api.getTasksCsvUrl(project ?? undefined)} className={flatButtonVariants({ variant: "ghost" })}>
+            <a href={api.getTasksCsvUrl(project ?? undefined)} className={flatButtonVariants({ variant: "secondary" })}>
               <DownloadIcon aria-hidden="true" className="size-4" strokeWidth={ICON_STROKE} />
               Export CSV
             </a>
-          </div>
+          </FilterBar>
           {projects.data?.truncated ? <p className="text-caption text-fg-muted">{PROJECTS_CUT}</p> : null}
           {members.data?.truncated ? <p className="text-caption text-fg-muted">{MEMBERS_CUT}</p> : null}
           <UnderlineTabsContent value={view} className="min-w-0">

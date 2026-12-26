@@ -12,6 +12,7 @@ export * from "./dialog";
 export * from "./drawer";
 export * from "./empty-state";
 export * from "./error-state";
+export * from "./filter-bar";
 export * from "./form-dialog";
 export * from "./hairline";
 export * from "./icon-button";

@@ -130,6 +130,8 @@
    */
   --row-h-flat: 36px;
   --control-h-flat: 28px;
+  /* Every control of a filter bar, at any density. */
+  --toolbar-h: 36px;
   --tree-row-h: 28px;
   --tree-indent: 12px;
 }
@@ -159,6 +161,7 @@
   --control-h: 44px;
   --row-h-flat: 44px;
   --control-h-flat: 44px;
+  --toolbar-h: 44px;
 }
 
 body:has([data-density="console"]) [role="menuitem"] {
@@ -355,6 +358,22 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
 }
 
 @layer base {
+  /*
+   * The space of Plus Jakarta Sans is 0.17em wide, about 2px at 13px, so words ran into
+   * one another. On every element, because browsers reset it on form controls and an `em`
+   * set once on the body would stay the size of the body's.
+   */
+  :root {
+    --word-gap: 0.1em;
+  }
+
+  *,
+  ::before,
+  ::after,
+  ::placeholder {
+    word-spacing: var(--word-gap);
+  }
+
   html {
     background-color: var(--bg-canvas);
   }
@@ -363,6 +382,10 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
     font-family: var(--font-sans);
     font-size: 14px;
     line-height: 20px;
+    letter-spacing: normal;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     color: var(--fg-primary);
     background-color: var(--bg-canvas);
   }
@@ -490,6 +513,14 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
   font-variant-numeric: tabular-nums;
 }
 
+/* A space in mono is as wide as a letter already. */
+.font-mono,
+code,
+kbd,
+pre {
+  --word-gap: 0em;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -538,6 +569,18 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
 @utility layer-drawer {
   background-color: var(--surface-2);
   --bg-raised: var(--surface-3);
+}
+
+/* The controls in it are all as high as each other: `FilterBar`. */
+@utility filter-bar {
+  --control-h-flat: var(--toolbar-h);
+}
+
+/* A child that lies over its parent's 1px edge as well as inside it. */
+@utility cover-edge {
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
 }
 
 /* Beside the page, under the top bar, with a scroll of its own. */

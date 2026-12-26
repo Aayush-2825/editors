@@ -1,6 +1,7 @@
 "use client";
 
 import { LayoutGridIcon, ListIcon } from "lucide-react";
+import { cn } from "@/lib/cn";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { IconButton } from "./icon-button";
 
@@ -16,10 +17,10 @@ const VIEWS = [
   { value: "list", label: "List", Icon: ListIcon },
 ] as const;
 
-/** Grid or List. The active one has a fill and a 2px line under it. */
+/** Grid or List, in one edge. The active one has a fill and a 2px line under it. */
 export function ViewToggle({ value, onChange }: ViewToggleProps) {
   return (
-    <div role="group" aria-label="View" className="flex items-center gap-1">
+    <div role="group" aria-label="View" className="flex items-center">
       {VIEWS.map(({ value: view, label, Icon }) => {
         const active = view === value;
         return (
@@ -31,11 +32,12 @@ export function ViewToggle({ value, onChange }: ViewToggleProps) {
             onClick={() => {
               if (!active) onChange(view);
             }}
-            className={
+            className={cn(
+              "border border-control last:-ml-px focus-visible:z-10",
               active
                 ? "bg-selected text-fg-strong hover:bg-selected after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-accent-text"
-                : undefined
-            }
+                : "bg-inset hover:bg-selected",
+            )}
           />
         );
       })}
