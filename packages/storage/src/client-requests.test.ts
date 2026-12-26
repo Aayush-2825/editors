@@ -142,3 +142,60 @@ describe("a storage that stops answering", () => {
     );
   }, 5_000);
 });
+
+describe("what the listings say of age", () => {
+  const then = new Date("2026-12-20T08:00:00Z");
+
+  it("gives each object the time it was stored", async () => {
+    answer((name) => (name === "ListObjectsV2Command" ? { Contents: [{ Key: "a", Size: 3, LastModified: then }, { Key: "b", Size: 4 }] } : {}));
+    const found = [];
+    for await (const object of createStorageClient(config).listObjects("workspaces/")) found.push(object);
+    expect(found).toEqual([{ key: "a", sizeBytes: 3, lastModified: then }, { key: "b", sizeBytes: 4, lastModified: undefined }]);
+  });
+
+  it("gives each open upload the time it began", async () => {
+    answer(() => ({ Uploads: [{ Key: "a", UploadId: "1", Initiated: then }] }));
+    expect(await createStorageClient(config).listMultipartUploads("workspaces/")).toEqual([{ key: "a", uploadId: "1", initiated: then }]);
+  });
+});
+
+describe("ensureAbortIncompleteMultipart", () => {
+  const OURS = { ID: "abort-incomplete-multipart", Status: "Enabled", Filter: { Prefix: "" }, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 2 } };
+  const theirs = { ID: "logs", Status: "Enabled", Filter: { Prefix: "logs/" }, Expiration: { Days: 30 } };
+  /** A bucket with these rules, which a put replaces, as S3 does. */
+  function bucket(rules?: unknown[]) {
+    let current = rules;
+    return answer((name) => {
+      if (name === "PutBucketLifecycleConfigurationCommand") {
+        current = (sentRules().at(-1) as unknown[]) ?? current;
+        return {};
+      }
+      if (!current) throw Object.assign(new Error("none"), { name: "NoSuchLifecycleConfiguration" });
+      return { Rules: current };
+    });
+  }
+  let sent: ReturnType<typeof answer>;
+  const sentRules = () =>
+    sent.filter(({ name }) => name === "PutBucketLifecycleConfigurationCommand").map(({ input }) => (input.LifecycleConfiguration as { Rules: unknown[] }).Rules);
+
+  it.each([
+    ["without any rule", undefined, [OURS]],
+    ["with rules of its own, which stay", [theirs], [theirs, OURS]],
+    ["with an older one of ours", [{ ...OURS, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 } }, theirs], [theirs, OURS]],
+  ])("is set once on a bucket %s", async (_name, before, after) => {
+    sent = bucket(before);
+    const client = createStorageClient(config);
+    expect(await client.ensureAbortIncompleteMultipart()).toBe(true);
+    expect(sentRules()).toEqual([after]);
+    expect(await client.ensureAbortIncompleteMultipart()).toBe(false);
+    expect(sentRules()).toHaveLength(1);
+  });
+
+  it("writes nothing when the rules cannot be read, for a put would drop them", async () => {
+    sent = answer(() => {
+      throw Object.assign(new Error("no"), { name: "AccessDenied" });
+    });
+    await expect(createStorageClient(config).ensureAbortIncompleteMultipart()).rejects.toThrow("no");
+    expect(sentRules()).toEqual([]);
+  });
+});

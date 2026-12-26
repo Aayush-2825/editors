@@ -8,16 +8,19 @@ import {
   CreateBucketCommand,
   CreateMultipartUploadCommand,
   DeleteObjectsCommand,
+  GetBucketLifecycleConfigurationCommand,
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
   ListMultipartUploadsCommand,
   ListPartsCommand,
   PutBucketCorsCommand,
+  PutBucketLifecycleConfigurationCommand,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
   paginateListObjectsV2,
+  type LifecycleRule,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -41,6 +44,15 @@ export interface CompletedPartInput {
 export interface StoredObjectSummary {
   key: string;
   sizeBytes: number;
+  /** When it was stored, if storage says so. */
+  lastModified?: Date | undefined;
+}
+
+export interface OpenMultipart {
+  key: string;
+  uploadId: string;
+  /** When it began, if storage says so. */
+  initiated?: Date | undefined;
 }
 
 export interface StoredPart {
@@ -81,7 +93,7 @@ export interface StorageClient {
   /** Null when the object does not exist. */
   statObject(objectKey: string): Promise<ObjectStat | null>;
   /** Open multipart uploads whose key starts with `prefix`. */
-  listMultipartUploads(prefix: string): Promise<Array<{ key: string; uploadId: string }>>;
+  listMultipartUploads(prefix: string): Promise<OpenMultipart[]>;
   createMultipartUpload(
     objectKey: string,
     contentType: string,
@@ -125,7 +137,14 @@ export interface StorageClient {
   /** Lists every object under `prefix`, following continuation tokens. */
   listObjects(prefix: string): AsyncIterable<StoredObjectSummary>;
   ensureBucketCors(allowedOrigins: readonly string[]): Promise<void>;
+  /**
+   * Has the bucket itself drop uploads left open for `days` (longer than an upload session, which is
+   * one day). Its other rules stay. True when it had to be set, false when it was there.
+   */
+  ensureAbortIncompleteMultipart(days?: number): Promise<boolean>;
 }
+
+const ABORT_RULE_ID = "abort-incomplete-multipart";
 
 /** A signature that counts from `signingDate`, not from the moment of the request. */
 export interface PresignWindow {
@@ -297,7 +316,7 @@ export function createStorageClient(config: StorageConfig): StorageClient {
     },
 
     async listMultipartUploads(prefix) {
-      const found: Array<{ key: string; uploadId: string }> = [];
+      const found: OpenMultipart[] = [];
       let keyMarker: string | undefined;
       let uploadIdMarker: string | undefined;
       for (;;) {
@@ -310,7 +329,7 @@ export function createStorageClient(config: StorageConfig): StorageClient {
           }),
         );
         for (const upload of res.Uploads ?? []) {
-          if (upload.Key && upload.UploadId) found.push({ key: upload.Key, uploadId: upload.UploadId });
+          if (upload.Key && upload.UploadId) found.push({ key: upload.Key, uploadId: upload.UploadId, initiated: upload.Initiated });
         }
         if (!res.IsTruncated) break;
         keyMarker = res.NextKeyMarker;
@@ -468,7 +487,7 @@ export function createStorageClient(config: StorageConfig): StorageClient {
       )) {
         for (const item of page.Contents ?? []) {
           if (item.Key) {
-            yield { key: item.Key, sizeBytes: item.Size ?? 0 };
+            yield { key: item.Key, sizeBytes: item.Size ?? 0, lastModified: item.LastModified };
           }
         }
       }
@@ -492,6 +511,30 @@ export function createStorageClient(config: StorageConfig): StorageClient {
           },
         }),
       );
+    },
+
+    async ensureAbortIncompleteMultipart(days = 2) {
+      let rules: LifecycleRule[] = [];
+      try {
+        rules = (await s3.send(new GetBucketLifecycleConfigurationCommand({ Bucket: config.bucket }))).Rules ?? [];
+      } catch (err) {
+        // Only "there are none": the put below replaces them all, so any other answer must stop it.
+        if ((err as { name?: string }).name !== "NoSuchLifecycleConfiguration") throw err;
+      }
+      const ours = rules.find((rule) => rule.ID === ABORT_RULE_ID);
+      if (ours?.Status === "Enabled" && ours.AbortIncompleteMultipartUpload?.DaysAfterInitiation === days) return false;
+      await s3.send(
+        new PutBucketLifecycleConfigurationCommand({
+          Bucket: config.bucket,
+          LifecycleConfiguration: {
+            Rules: [
+              ...rules.filter((rule) => rule !== ours),
+              { ID: ABORT_RULE_ID, Status: "Enabled", Filter: { Prefix: "" }, AbortIncompleteMultipartUpload: { DaysAfterInitiation: days } },
+            ],
+          },
+        }),
+      );
+      return true;
     },
   };
 }
