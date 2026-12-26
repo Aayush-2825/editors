@@ -6,6 +6,7 @@ import AcceptInvitePage from "@/app/accept-invite/page";
 const mocks = vi.hoisted(() => ({
   hasActiveSession: vi.fn(),
   signUp: vi.fn(),
+  signIn: vi.fn(),
   sendVerificationEmail: vi.fn(),
   getInvitation: vi.fn(),
   getMe: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock("@/lib/auth-client", () => ({
   hasActiveSession: mocks.hasActiveSession,
   authClient: {
     signUp: { email: mocks.signUp },
+    signIn: { email: mocks.signIn },
     sendVerificationEmail: mocks.sendVerificationEmail,
   },
 }));
@@ -48,6 +50,14 @@ vi.mock("@/lib/api-client", async (importOriginal) => {
 
 const email = "editor@acme.test";
 const me = (emailVerified: boolean) => ({ user: { email, emailVerified } });
+const CONSENT_NEEDED = "Please accept the privacy and data processing terms to join.";
+const box = () => screen.getByRole("checkbox", { name: /i consent/i });
+/** A press on the button that joins, once the box is ticked as a person would. */
+const join = async (name: RegExp) => {
+  const button = await screen.findByRole("button", { name });
+  fireEvent.click(box());
+  fireEvent.click(button);
+};
 
 describe("accept-invite email verification", () => {
   // The consent checkbox measures itself; jsdom has no ResizeObserver.
@@ -116,9 +126,7 @@ describe("accept-invite email verification", () => {
   it("does not accept while the email is still unverified", async () => {
     render(<AcceptInvitePage />);
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: /i've verified my email/i }),
-    );
+    await join(/i've verified my email/i);
 
     expect(await screen.findByText(/not verified yet/i)).toBeTruthy();
     expect(mocks.acceptInvitation).not.toHaveBeenCalled();
@@ -126,12 +134,10 @@ describe("accept-invite email verification", () => {
 
   it("finishes joining once the invitee has verified", async () => {
     render(<AcceptInvitePage />);
-    const done = await screen.findByRole("button", {
-      name: /i've verified my email/i,
-    });
+    await screen.findByRole("button", { name: /i've verified my email/i });
 
     mocks.getMe.mockResolvedValue(me(true));
-    fireEvent.click(done);
+    await join(/i've verified my email/i);
 
     await waitFor(() => {
       expect(mocks.acceptInvitation).toHaveBeenCalledWith("inv-1");
@@ -141,7 +147,7 @@ describe("accept-invite email verification", () => {
   it("takes the consent down once they are in the workspace, which has no record of anybody else", async () => {
     mocks.getMe.mockResolvedValue(me(true));
     render(<AcceptInvitePage />);
-    fireEvent.click(await screen.findByRole("button", { name: /accept invitation/i }));
+    await join(/accept invitation/i);
     await waitFor(() => expect(mocks.recordConsent).toHaveBeenCalledTimes(1));
     expect(mocks.recordConsent.mock.invocationCallOrder[0]!).toBeGreaterThan(mocks.acceptInvitation.mock.invocationCallOrder[0]!);
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/"));
@@ -152,9 +158,119 @@ describe("accept-invite email verification", () => {
     mocks.getMe.mockResolvedValue({ ...me(true), memberships: [] });
     mocks.acceptInvitation.mockRejectedValue(new ApiClientError(409, "INVITATION_NOT_PENDING", "server text"));
     render(<AcceptInvitePage />);
-    fireEvent.click(await screen.findByRole("button", { name: /accept invitation/i }));
+    await join(/accept invitation/i);
     expect(await screen.findByText(/withdrawn or already used/i)).toBeTruthy();
     expect(mocks.recordConsent).not.toHaveBeenCalled();
+  });
+
+  describe("when the consent could not be taken down", () => {
+    const FAILED = "You joined Acme, but your consent was not recorded. Retry to go in.";
+    const accept = async () => {
+      mocks.getMe.mockResolvedValue(me(true));
+      render(<AcceptInvitePage />);
+      await join(/accept invitation/i);
+    };
+
+    it("asks once more by itself, and goes in when that worked", async () => {
+      mocks.recordConsent.mockRejectedValueOnce(new Error("offline"));
+      await accept();
+      await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/"));
+      expect(mocks.recordConsent).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText(FAILED)).toBeNull();
+    });
+
+    it("says so after the second failure and stays, and Retry goes in without joining twice", async () => {
+      mocks.recordConsent.mockRejectedValue(new Error("server text"));
+      await accept();
+      expect((await screen.findByText(FAILED)).closest('[role="alert"]')).not.toBeNull();
+      expect(mocks.recordConsent).toHaveBeenCalledTimes(2);
+      expect(mocks.replace).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: /accept invitation/i })).toBeNull();
+      // It would lead in without the consent.
+      expect(screen.queryByRole("link", { name: /already accepted/i })).toBeNull();
+
+      mocks.recordConsent.mockResolvedValue({});
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/"));
+      expect(mocks.recordConsent).toHaveBeenCalledTimes(3);
+      expect(mocks.acceptInvitation).toHaveBeenCalledTimes(1);
+    });
+
+    it("stays when Retry fails too", async () => {
+      mocks.recordConsent.mockRejectedValue(new Error("server text"));
+      await accept();
+      fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(mocks.recordConsent).toHaveBeenCalledTimes(4));
+      expect(await screen.findByText(FAILED)).toBeTruthy();
+      expect(mocks.replace).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a consent box that nobody touched", () => {
+    /** The box is not ticked, says why it was refused and has the focus, and nothing was sent. */
+    const expectRefused = async () => {
+      expect((await screen.findByText(CONSENT_NEEDED)).getAttribute("role")).toBe("alert");
+      expect(box().getAttribute("aria-checked")).toBe("false");
+      expect(box().getAttribute("aria-invalid")).toBe("true");
+      expect(document.getElementById(box().getAttribute("aria-describedby")!)?.textContent).toBe(CONSENT_NEEDED);
+      expect(document.activeElement).toBe(box());
+      for (const call of ["signIn", "signUp", "acceptInvitation", "recordConsent"] as const) expect(mocks[call], call).not.toHaveBeenCalled();
+    };
+    const signedOut = async () => {
+      mocks.hasActiveSession.mockResolvedValue(false);
+      render(<AcceptInvitePage />);
+      await screen.findByLabelText("Full name");
+    };
+
+    it("joins nobody who is signed in, and lets go once it is ticked", async () => {
+      mocks.getMe.mockResolvedValue(me(true));
+      render(<AcceptInvitePage />);
+      fireEvent.click(await screen.findByRole("button", { name: /accept invitation/i }));
+      await expectRefused();
+      await join(/accept invitation/i);
+      expect(screen.queryByText(CONSENT_NEEDED)).toBeNull();
+      await waitFor(() => expect(mocks.recordConsent).toHaveBeenCalledTimes(1));
+    });
+
+    it("does not go on after the email was verified", async () => {
+      render(<AcceptInvitePage />);
+      const done = await screen.findByRole("button", { name: /i've verified my email/i });
+      mocks.getMe.mockResolvedValue(me(true));
+      fireEvent.click(done);
+      await expectRefused();
+    });
+
+    it("signs nobody in with an existing account, joins nothing and records nothing", async () => {
+      mocks.signIn.mockResolvedValue({ data: {}, error: null });
+      await signedOut();
+      fireEvent.mouseDown(screen.getByRole("tab", { name: "Existing account" }), { button: 0 });
+      fireEvent.change(await screen.findByLabelText("Password"), { target: { value: "a-long-test-password" } });
+      mocks.hasActiveSession.mockResolvedValue(true);
+      mocks.getMe.mockResolvedValue(me(true));
+      fireEvent.click(screen.getByRole("button", { name: /sign in & accept/i }));
+      await expectRefused();
+      await join(/sign in & accept/i);
+      await waitFor(() => expect(mocks.recordConsent).toHaveBeenCalledTimes(1));
+      expect(mocks.signIn).toHaveBeenCalledTimes(1);
+    });
+
+    it("creates no account", async () => {
+      await signedOut();
+      fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Alex" } });
+      fireEvent.change(screen.getByLabelText("Create password"), { target: { value: "a-long-test-password" } });
+      fireEvent.click(screen.getByRole("button", { name: /create account/i }));
+      await expectRefused();
+    });
+
+    it("is said along with an empty field, which has the focus, and not in the other form", async () => {
+      await signedOut();
+      fireEvent.click(screen.getByRole("button", { name: /create account/i }));
+      expect(await screen.findByText(CONSENT_NEEDED)).toBeTruthy();
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Full name")));
+      fireEvent.mouseDown(screen.getByRole("tab", { name: "Existing account" }), { button: 0 });
+      await screen.findByLabelText("Password");
+      expect(screen.queryByText(CONSENT_NEEDED)).toBeNull();
+    });
   });
 
   describe("when the API says the invitation was already acted on", () => {
@@ -169,7 +285,7 @@ describe("accept-invite email verification", () => {
       const { ApiClientError } = await import("@/lib/api-client");
       mocks.acceptInvitation.mockRejectedValue(new ApiClientError(409, code, "server text that must not show"));
       render(<AcceptInvitePage />);
-      fireEvent.click(await screen.findByRole("button", { name: /accept invitation/i }));
+      await join(/accept invitation/i);
     };
 
     it("INVITATION_NOT_PENDING, and the caller is now a member: already joined, so they go in", async () => {
@@ -214,7 +330,7 @@ describe("accept-invite email verification", () => {
     fireEvent.change(screen.getByLabelText("Create password"), {
       target: { value: "a-long-test-password" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /create account/i }));
+    await join(/create account/i);
   };
 
   it("binds sign-up to the invitation and sends the invitee to their inbox", async () => {

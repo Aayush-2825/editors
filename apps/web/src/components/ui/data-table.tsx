@@ -52,7 +52,12 @@ export function LoadMore({ loading, onClick, flat = false }: { loading?: boolean
   );
 }
 
-/** Row focus moves with the arrow keys, Home and End; Enter activates. */
+/**
+ * With `onRowActivate` it is a `grid`: one row is in the tab order, the last one that had
+ * the focus; the arrows, Home and End move between them and Enter activates. A link or a
+ * button in a cell has its own tab stop and keeps its own keys. A link that gives up its
+ * click with `preventDefault` leaves it to the row. Without it, it is a table to be read.
+ */
 export function DataTable<Row>({
   columns,
   rows,
@@ -69,6 +74,7 @@ export function DataTable<Row>({
   className,
 }: DataTableProps<Row>) {
   const bodyRef = React.useRef<HTMLTableSectionElement>(null);
+  const [lastId, setLastId] = React.useState<string | null>(null);
 
   const focusRow = (index: number) => {
     const list = bodyRef.current?.querySelectorAll<HTMLTableRowElement>("tr[data-row]");
@@ -83,10 +89,32 @@ export function DataTable<Row>({
   if (loading) return <SkeletonRows />;
   if (rows.length === 0) return <>{empty ?? null}</>;
 
+  // The row that had the focus may have left the list.
+  const stop = Math.max(0, rows.findIndex((row) => getRowId(row) === lastId));
+  const rowProps = (row: Row, index: number): React.ComponentProps<"tr"> => {
+    if (!onRowActivate) return {};
+    const to: Record<string, number> = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: rows.length - 1 };
+    return {
+      tabIndex: index === stop ? 0 : -1,
+      onFocus: () => setLastId(getRowId(row)),
+      onClick: () => onRowActivate(row),
+      onKeyDown: (event) => {
+        // From inside a cell, or from the menu or dialog that was opened there: not the row's.
+        if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const next = to[event.key];
+        if (next === undefined && event.key !== "Enter") return;
+        event.preventDefault();
+        if (next === undefined) onRowActivate(row);
+        else focusRow(next);
+      },
+    };
+  };
+
   return (
     <div className={cn("flex flex-col gap-3", className)} data-density={density}>
-      <div className="max-h-full overflow-auto">
-        <table className="w-full border-separate border-spacing-0 text-body-sm text-fg-primary">
+      {/* The padding keeps what takes the focus clear of the head, which stays above the rows. */}
+      <div className="max-h-full scroll-pt-10 overflow-auto">
+        <table role={onRowActivate ? "grid" : undefined} className="w-full border-separate border-spacing-0 text-body-sm text-fg-primary">
           <caption className="sr-only">{caption}</caption>
           <thead>
             <tr>
@@ -111,27 +139,8 @@ export function DataTable<Row>({
             {rows.map((row, index) => (
               <tr
                 key={getRowId(row)}
-                data-row=""
-                tabIndex={index === 0 ? 0 : -1}
-                onKeyDown={(event) => {
-                  if (event.key === "ArrowDown") {
-                    event.preventDefault();
-                    focusRow(index + 1);
-                  } else if (event.key === "ArrowUp") {
-                    event.preventDefault();
-                    focusRow(index - 1);
-                  } else if (event.key === "Home") {
-                    event.preventDefault();
-                    focusRow(0);
-                  } else if (event.key === "End") {
-                    event.preventDefault();
-                    focusRow(rows.length - 1);
-                  } else if (event.key === "Enter" && onRowActivate) {
-                    event.preventDefault();
-                    onRowActivate(row);
-                  }
-                }}
-                onClick={onRowActivate ? () => onRowActivate(row) : undefined}
+                data-row={onRowActivate ? "" : undefined}
+                {...rowProps(row, index)}
                 className={cn(
                   "-outline-offset-2",
                   density === "compact" ? "h-11" : "h-14",

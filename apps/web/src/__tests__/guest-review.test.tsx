@@ -6,6 +6,7 @@ import { GuestFrame } from "@/components/guest/guest-frame";
 import { GuestReview } from "@/components/guest/guest-review";
 import { ApiClientError, type ShareViewResponse } from "@/lib/api-client";
 import { STATE_POLL_MS } from "@/lib/state-poll";
+import { unnamed } from "./names";
 import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
@@ -91,6 +92,17 @@ beforeEach(() => {
   api.decideAsGuest.mockResolvedValue({});
 });
 afterEach(cleanup);
+
+describe("names", () => {
+  it.each([
+    ["the review", share()],
+    ["the passcode page", share({ requiresPasscode: true, deliverables: [], versions: [] })],
+  ])("gives every control of %s one", async (_name, answer) => {
+    await mount(answer);
+    expect(unnamed()).toEqual([]);
+    for (const video of document.querySelectorAll("video")) expect(video.getAttribute("aria-label")).toBeTruthy();
+  });
+});
 
 describe("a link that does not open", () => {
   it.each([

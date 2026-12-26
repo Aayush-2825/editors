@@ -155,7 +155,9 @@ describe("asking", () => {
   it("needs somebody, and no day that has passed", async () => {
     await open();
     await send();
+    expect(screen.getByRole("group", { name: "Reviewers" }).getAttribute("aria-describedby")).toBe(screen.getByText("Choose at least one reviewer.").id);
     tick("Maya");
+    expect(screen.queryByText("Choose at least one reviewer.")).toBeNull();
     fireEvent.change(screen.getByLabelText("Due date (optional)"), { target: { value: "2020-01-01" } });
     expect(screen.getByText("Choose today or a later day.")).toBeDefined();
     await send();
@@ -270,6 +272,7 @@ describe("an open request", () => {
     await screen.findByRole("checkbox", { name: /Owen/ });
     tick("Maya");
     await send();
+    expect(screen.getByRole("alert").textContent).toBe("Keep at least one reviewer, or cancel the request.");
     expect(mocks.api.amendReviewers).not.toHaveBeenCalled();
   });
 

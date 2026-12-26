@@ -4,14 +4,18 @@ import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Field, FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
-import { api } from "@/lib/api-client";
+import { api, ApiClientError } from "@/lib/api-client";
 import { useCopy } from "@/lib/use-copy";
+import { emailProblem, useFieldErrors } from "@/lib/use-field-errors";
 import { useGuestShare } from "@/lib/use-guest-share";
 
 const EMPTY = { name: "", email: "", passcode: "" };
 type Entry = typeof EMPTY;
 
-const isComplete = ({ name, email }: Entry) => name.trim() !== "" && /^[^@\s]+@[^@\s]+$/.test(email.trim());
+const problemsOf = ({ name, email }: Entry) => ({
+  name: name.trim() ? null : "Enter your name.",
+  email: emailProblem(email),
+});
 
 /** Signs the person in to this link, and reads it again as them. */
 function useEnter() {
@@ -26,17 +30,25 @@ function useEnter() {
   };
 }
 
-function EntryFields({ value, onChange }: { value: Entry; onChange: (change: Partial<Entry>) => void }) {
+function EntryFields({
+  value,
+  errors,
+  onChange,
+}: {
+  value: Entry;
+  errors: { name?: string | null; email?: string | null };
+  onChange: (change: Partial<Entry>) => void;
+}) {
   return (
     <>
-      <Field label="Your name">
-        {(id) => (
-          <Input flat id={id} required maxLength={100} autoComplete="name" value={value.name} onChange={(event) => onChange({ name: event.target.value })} />
+      <Field label="Your name" error={errors.name}>
+        {(id, invalid) => (
+          <Input flat id={id} {...invalid} required maxLength={100} autoComplete="name" value={value.name} onChange={(event) => onChange({ name: event.target.value })} />
         )}
       </Field>
-      <Field label="Your email">
-        {(id) => (
-          <Input flat id={id} type="email" required autoComplete="email" value={value.email} onChange={(event) => onChange({ email: event.target.value })} />
+      <Field label="Your email" error={errors.email}>
+        {(id, invalid) => (
+          <Input flat id={id} {...invalid} type="email" required autoComplete="email" value={value.email} onChange={(event) => onChange({ email: event.target.value })} />
         )}
       </Field>
     </>
@@ -47,12 +59,13 @@ function EntryFields({ value, onChange }: { value: Entry; onChange: (change: Par
 export function EntryDialog({ onEntered, onClose }: { onEntered?: () => void; onClose: () => void }) {
   const enter = useEnter();
   const [value, setValue] = React.useState(EMPTY);
+  const { errors, check } = useFieldErrors(problemsOf(value));
   return (
     <FormDialog
       title="Who is reviewing?"
       description="The studio sees your name and email with what you write."
       submitLabel="Continue"
-      ready={isComplete(value)}
+      check={check}
       failure="Could not start your review. Try again."
       onClose={onClose}
       onSubmit={async () => {
@@ -60,7 +73,7 @@ export function EntryDialog({ onEntered, onClose }: { onEntered?: () => void; on
         onEntered?.();
       }}
     >
-      <EntryFields value={value} onChange={(change) => setValue((current) => ({ ...current, ...change }))} />
+      <EntryFields value={value} errors={errors} onChange={(change) => setValue((current) => ({ ...current, ...change }))} />
     </FormDialog>
   );
 }
@@ -71,20 +84,31 @@ export function PasscodeEntry() {
   const { errorCopy } = useCopy();
   const [value, setValue] = React.useState(EMPTY);
   const [sending, setSending] = React.useState(false);
+  const passcodeRef = React.useRef<HTMLInputElement>(null);
   const [error, setError] = React.useState<string | null>(null);
+  /** The passcode that the server refused, until another one is typed. */
+  const [wrong, setWrong] = React.useState<{ passcode: string; copy: string } | null>(null);
   const change = (next: Partial<Entry>) => setValue((current) => ({ ...current, ...next }));
+  const { errors, check } = useFieldErrors({ ...problemsOf(value), passcode: value.passcode ? null : "Enter the passcode." });
   return (
     <form
+      noValidate
       className="mx-auto flex w-full max-w-sm flex-col gap-4 py-6"
       onSubmit={async (event) => {
         event.preventDefault();
         if (sending) return;
-        setSending(true);
         setError(null);
+        setWrong(null);
+        if (!check(event.currentTarget)) return;
+        setSending(true);
         try {
           await enter(value);
         } catch (reason) {
-          setError(errorCopy(reason, "Could not open the review. Try again."));
+          const copy = errorCopy(reason, "Could not open the review. Try again.");
+          if (reason instanceof ApiClientError && reason.code === "INVALID_PASSCODE") {
+            setWrong({ passcode: value.passcode, copy });
+            passcodeRef.current?.focus();
+          } else setError(copy);
           setSending(false);
         }
       }}
@@ -93,17 +117,18 @@ export function PasscodeEntry() {
         <h1 className="text-h2 text-fg-strong">This review has a passcode</h1>
         <p className="text-fg-secondary">The studio that sent you the link has it. They see your name and email with what you write.</p>
       </div>
-      <EntryFields value={value} onChange={change} />
-      <Field label="Passcode">
-        {(id) => (
+      <EntryFields value={value} errors={errors} onChange={change} />
+      <Field label="Passcode" error={wrong?.passcode === value.passcode ? wrong.copy : errors.passcode}>
+        {(id, invalid) => (
           <Input
             flat
+            ref={passcodeRef}
             id={id}
+            {...invalid}
             type="password"
             required
             maxLength={64}
             autoComplete="off"
-            aria-invalid={error ? true : undefined}
             value={value.passcode}
             onChange={(event) => change({ passcode: event.target.value })}
           />
@@ -114,7 +139,7 @@ export function PasscodeEntry() {
           {error}
         </p>
       ) : null}
-      <Button flat variant="primary" type="submit" loading={sending} inert={!isComplete(value) || value.passcode === ""}>
+      <Button flat variant="primary" type="submit" loading={sending}>
         Open the review
       </Button>
     </form>

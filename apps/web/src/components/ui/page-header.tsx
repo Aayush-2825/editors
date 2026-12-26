@@ -30,6 +30,8 @@ export interface PageHeaderProps {
   /** At most one: the type is a single object, not an array. */
   primaryAction?: HeaderAction;
   secondaryActions?: readonly HeaderAction[];
+  /** Icon buttons about the page itself, such as its shortcuts. */
+  tools?: React.ReactNode;
   tabs?: React.ReactNode;
   className?: string;
   /** The flat look of DESIGN_SYSTEM section 12. New and moved screens set it. */
@@ -81,6 +83,7 @@ export function PageHeader({
   meta,
   primaryAction,
   secondaryActions = [],
+  tools,
   tabs,
   className,
   flat = false,
@@ -96,8 +99,9 @@ export function PageHeader({
             </div>
           ) : null}
         </div>
-        {primaryAction || secondaryActions.length > 0 ? (
+        {primaryAction || secondaryActions.length > 0 || tools ? (
           <div className="flex flex-wrap items-center gap-2">
+            {tools}
             {secondaryActions.map((action) => (
               <ActionButton key={action.label} action={action} variant="secondary" flat={flat} />
             ))}

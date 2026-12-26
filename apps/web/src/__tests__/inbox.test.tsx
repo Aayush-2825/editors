@@ -233,6 +233,31 @@ describe("the keyboard", () => {
     expect(document.activeElement).toBe(target("Ready to send to the client: Trailer"));
   });
 
+  it("does nothing from a button or a link that is no row, or once it is turned off", async () => {
+    open("?tab=updates");
+    await screen.findByText("Maya approved Teaser");
+    key("j");
+    screen.getByRole("button", { name: "Actions for Maya approved Teaser" }).focus();
+    const held = document.activeElement;
+    key("e");
+    key("j");
+    expect(document.activeElement).toBe(held);
+    fireEvent.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
+    // A row is a link or a button, so "while no button or link has the focus" would be wrong here.
+    expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" }).textContent).toContain(
+      "J and K work on a focused row, and while no other button, link or field has the focus. E works on a focused row only.",
+    );
+    expect(screen.getByText("Mark the focused row as done")).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Use single-key shortcuts in this browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    target("Maya approved Teaser").focus();
+    key("e");
+    key("k");
+    expect(document.activeElement).toBe(target("Maya approved Teaser"));
+    expect(mocks.archiveInboxItem).not.toHaveBeenCalled();
+    window.localStorage.clear();
+  });
+
   it("does nothing for E held down, with Ctrl, or away from a row", async () => {
     open("?tab=updates");
     await screen.findByText("Maya approved Teaser");

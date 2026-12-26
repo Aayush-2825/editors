@@ -20,7 +20,7 @@ import {
   FieldContent,
   FieldDescription,
   FieldGroup,
-  FieldLabel,
+  FieldTitle,
   Select,
   SelectContent,
   SelectItem,
@@ -132,12 +132,17 @@ export function NotificationSettingsClient({
       <div className="flex items-start gap-3">
         <span className="mt-0.5 text-muted-foreground">{icon}</span>
         <div>
-          <p className="text-sm font-medium text-foreground">{title}</p>
-          <p className="mt-1 text-xs text-muted-foreground">{description}</p>
+          <label htmlFor={id} className="text-sm font-medium text-foreground">
+            {title}
+          </label>
+          <p id={`${id}-description`} className="mt-1 text-xs text-muted-foreground">
+            {description}
+          </p>
         </div>
       </div>
       <Switch
         id={id}
+        aria-describedby={`${id}-description`}
         checked={checked}
         disabled={saving || loading || !canManage}
         onCheckedChange={(value) => onChange(Boolean(value))}
@@ -262,7 +267,7 @@ export function NotificationSettingsClient({
                 <Separator />
 
                 <Field>
-                  <FieldLabel>Quiet hours</FieldLabel>
+                  <FieldTitle>Quiet hours</FieldTitle>
                   <FieldDescription>
                     No notification emails are sent during quiet hours. In-app
                     notifications are never suppressed, and billing and storage

@@ -27,7 +27,6 @@ const columnsOf = (when: (iso: string) => string): DataTableColumn<TeamPerson>[]
         <Initial name={name} />
         <Link
           href={personHref(userId)}
-          tabIndex={-1}
           onClick={(event) => {
             if (event.metaKey || event.ctrlKey || event.shiftKey) event.stopPropagation();
             else event.preventDefault();
@@ -95,19 +94,20 @@ export interface TeamTableProps {
   people: readonly TeamPerson[];
   onOpen: (userId: string) => void;
   empty?: React.ReactNode;
-  /** A person is open beside it. */
+  /** A person is open: beside the table from 1280px, over it below that (`PagePanel`). */
   isBesidePanel?: boolean;
 }
 
 /** The team, a person a line. */
 export function TeamTable({ people, onOpen, empty, isBesidePanel = false }: TeamTableProps) {
   const isWide = useMinWidth(1024);
+  const hasPanelBeside = useMinWidth(1280) && isBesidePanel;
   if (people.length === 0) return <>{empty}</>;
   if (isWide) {
     return (
       <DataTable
         caption="Workload of the team"
-        columns={isBesidePanel ? FEWER : COLUMNS}
+        columns={hasPanelBeside ? FEWER : COLUMNS}
         rows={people}
         getRowId={(person) => person.userId}
         onRowActivate={(person) => onOpen(person.userId)}

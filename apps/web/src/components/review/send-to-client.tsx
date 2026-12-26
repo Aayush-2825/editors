@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { LinkDialog } from "@/components/share/link-dialog";
-import { isPasscodeOk, LinkSettings, type LinkSettingsValue } from "@/components/share/link-settings";
+import { dayProblem, linkProblems, LinkSettings, type LinkSettingsValue } from "@/components/share/link-settings";
 import { ActionButton } from "@/components/ui/action-button";
 import { Field, FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,7 @@ import { useToast } from "@/components/ui/toast";
 import { api, type Perm } from "@/lib/api-client";
 import { endOfDay, today } from "@/lib/hierarchy";
 import { offersSendToClient } from "@/lib/perm";
+import { useFieldErrors } from "@/lib/use-field-errors";
 import { useIntent } from "@/lib/use-intent";
 import { asPerson, PeoplePicker, useCandidates } from "./people-picker";
 
@@ -90,21 +91,27 @@ function SendDialog({
   });
   const emails = splitEmails(addresses);
   const wrong = emails.filter((email) => !ADDRESS.test(email));
-  const isLate = (day: string) => day !== "" && day < today();
   const hasLink = emails.length > 0;
+  const lateness = dayProblem(due);
+  const badAddresses = wrong.length
+    ? `Not an email address: ${wrong.join(", ")}`
+    : emails.length > MAX_EMAILS
+      ? `Send to ${MAX_EMAILS} addresses at most.`
+      : null;
+  const nobody = chosen.size + emails.length > 0 ? null : canInvite ? "Choose a client contact, or add an email address." : "Choose a client contact.";
+  const { errors, check } = useFieldErrors({
+    nobody,
+    addresses: badAddresses,
+    due: lateness,
+    ...(hasLink ? linkProblems(link) : { passcode: null, expires: null }),
+  });
 
   return (
     <FormDialog
       title={`Send v${version.versionNumber} to the client`}
       description={`The client will see v${version.versionNumber}. It stays visible after a cancel.`}
       submitLabel="Send to client"
-      ready={
-        chosen.size + emails.length > 0 &&
-        wrong.length === 0 &&
-        emails.length <= MAX_EMAILS &&
-        !isLate(due) &&
-        (!hasLink || (isPasscodeOk(link.passcode) && !isLate(link.expires)))
-      }
+      check={check}
       failure="It could not be sent. Try again."
       onClose={onClose}
       onSubmit={async () => {
@@ -154,12 +161,14 @@ function SendDialog({
             ? "No client contact has access to this project. Add an email address below."
             : "Nobody can review this yet. Give a client contact access to the project."
         }
+        problem={errors.nobody}
       />
       {canInvite ? (
-        <Field label="Email addresses (optional)">
-          {(id) => (
+        <Field label="Email addresses (optional)" error={badAddresses}>
+          {(id, invalid) => (
             <Textarea
               id={id}
+              {...invalid}
               rows={2}
               inputMode="email"
               autoComplete="off"
@@ -170,10 +179,6 @@ function SendDialog({
             />
           )}
         </Field>
-      ) : null}
-      {wrong.length ? <p className="text-body-sm break-words text-status-urgent-fg">{`Not an email address: ${wrong.join(", ")}`}</p> : null}
-      {emails.length > MAX_EMAILS ? (
-        <p className="text-body-sm text-status-urgent-fg">{`Send to ${MAX_EMAILS} addresses at most.`}</p>
       ) : null}
       {hasLink ? (
         <details>
@@ -189,10 +194,9 @@ function SendDialog({
           </div>
         </details>
       ) : null}
-      <Field label="Due date (optional)">
-        {(id) => <Input flat id={id} type="date" min={today()} value={due} onChange={(event) => setDue(event.target.value)} />}
+      <Field label="Due date (optional)" error={lateness}>
+        {(id, invalid) => <Input flat id={id} {...invalid} type="date" min={today()} value={due} onChange={(event) => setDue(event.target.value)} />}
       </Field>
-      {isLate(due) ? <p className="text-body-sm text-status-urgent-fg">Choose today or a later day.</p> : null}
       <Field label="Message (optional)">
         {(id) => <Textarea id={id} rows={3} maxLength={2000} value={message} onChange={(event) => setMessage(event.target.value)} />}
       </Field>

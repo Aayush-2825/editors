@@ -100,7 +100,7 @@ function ResetPasswordContent() {
   const mismatch = confirmPassword.length > 0 && confirmPassword !== newPassword;
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+    <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-4">
       <AuthError id="reset-error" title="Unable to reset password" message={errorMsg} autoFocus={!refused} />
 
       <div className="flex flex-col gap-1.5">
@@ -143,7 +143,7 @@ function ResetPasswordContent() {
       <Button
         type="submit"
         variant="primary"
-        inert={pending || !token || newPassword.length < 12}
+        inert={pending}
         className={authAction}
       >
         {pending ? (

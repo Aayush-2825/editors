@@ -102,8 +102,8 @@
   --review-header-h: 48px;
   /* The version, its status and the decision, under the transport. */
   --review-action-h: 56px;
-  /* The transport around its row of controls: timeline and gaps. */
-  --review-transport-chrome: 46px;
+  /* The timeline above the row of controls: two 44px rows that overlap by 16px. */
+  --review-transport-chrome: 72px;
   /* The page's own padding above and below. */
   --review-gutters: 24px;
 
@@ -171,8 +171,20 @@ body:has([data-density="console"]) [role="menuitem"] {
   --control-h-flat: 44px;
 }
 
-/* A toast's 20px close button, hit over 44px without being drawn larger. It sits in the
-   screen's corner, so the area grows mostly into the toast. */
+/* A toast's 20px close button, hit over 24px, and over 44 on touch and in the console, without
+   being drawn larger. It sits in the toast's corner, so the area grows mostly into the toast. */
+[data-sonner-toast] [data-close-button]::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+}
+
+@media (pointer: coarse) {
+  [data-sonner-toast] [data-close-button]::after {
+    inset: -6px -19px -20px -7px;
+  }
+}
+
 body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::after {
   content: "";
   position: absolute;
@@ -250,6 +262,10 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
   --color-frame: var(--border-frame);
   --color-control: var(--border-control);
   --color-scrim: var(--overlay-scrim);
+
+  /* Legacy names as words: the solid red is a fill, and below 4.5:1 on its own tint. */
+  --text-color-destructive: var(--status-urgent-fg);
+  --text-color-studio-red: var(--status-urgent-fg);
 
   --color-fg-strong: var(--fg-strong);
   --color-fg-primary: var(--fg-primary);
@@ -365,8 +381,21 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
     word-spacing: var(--word-gap);
   }
 
+  /* What takes the focus is scrolled clear of the bar at the top. */
   html {
     background-color: var(--bg-canvas);
+    scroll-padding-top: calc(var(--topbar-h) + 8px);
+  }
+
+  /* And, below 1024px, clear of what stays at the bottom: the staff tab bar, and over it the comment field of a review. */
+  @media (width < 1024px) {
+    html:has([data-bottom-bar]) {
+      scroll-padding-bottom: calc(64px + env(safe-area-inset-bottom));
+    }
+
+    html:has([data-bottom-composer]) {
+      scroll-padding-bottom: calc(64px + env(safe-area-inset-bottom) + min(180px, 30dvh));
+    }
   }
 
   body {
@@ -471,6 +500,28 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
   }
 }
 
+/* The stage and its controls, which fill the full screen together. */
+@utility review-player {
+  &:fullscreen {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-canvas);
+    padding-bottom: 8px;
+
+    & > [role="group"] {
+      flex: 1;
+      min-height: 0;
+    }
+
+    & .review-stage {
+      height: 100%;
+      min-height: 0;
+      max-height: none;
+      aspect-ratio: auto;
+    }
+  }
+}
+
 /* How far a project is, under the words that say it (6.7). */
 @utility portal-progress {
   appearance: none;
@@ -521,6 +572,22 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
 /* `data-level` is not there at all for a first-level heading. */
 .script-column [data-content-type="heading"][data-level]:not([data-level="1"], [data-level="2"]) {
   --level: 15px;
+}
+
+/*
+ * What a block was before it became something else. BlockNote starts the change from there, at
+ * 45px (3em) for a first heading, so these say what the headings above really were.
+ */
+.script-column [data-prev-level="1"] {
+  --prev-level: 18px;
+}
+
+.script-column [data-prev-level="2"] {
+  --prev-level: 16px;
+}
+
+.script-column [data-prev-level]:not([data-prev-level="1"], [data-prev-level="2"]) {
+  --prev-level: 15px;
 }
 
 @media (max-width: 639px) {

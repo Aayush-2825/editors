@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { LockIcon } from "lucide-react";
 import { AuthCard } from "@/components/auth/auth-card";
-import { AuthError, AuthNotice, authAction, authLink } from "@/components/auth/auth-parts";
+import { AuthError, AuthFieldError, authFieldProps, AuthNotice, authAction, authLink } from "@/components/auth/auth-parts";
 import { PasswordStrengthBar } from "@/components/auth/password-strength";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -22,12 +22,15 @@ import { authClient, hasActiveSession } from "@/lib/auth-client";
 import { authErrorMessage, invitationErrorMessage } from "@/lib/auth-errors";
 import { buildWorkspaceOrigin, resolveHostContext } from "@/lib/tenant";
 import { errorCopy, CopyError } from "@/lib/reason-copy";
+import { useFieldErrors } from "@/lib/use-field-errors";
 
 interface JoinedWorkspace {
   workspaceSlug: string;
   workspaceName: string;
   role: PublicInvitationDetail["role"];
 }
+
+const CONSENT_NEEDED = "Please accept the privacy and data processing terms to join.";
 
 const ROLE_LABEL: Record<PublicInvitationDetail["role"], string> = {
   agency_owner: "Agency Owner",
@@ -46,7 +49,14 @@ function invitationState(invite: PublicInvitationDetail): { status: StatusName; 
 
 const field = "flex flex-col gap-1.5";
 
-function AcceptInviteContent() {
+function AcceptInviteContent({
+  unconsented,
+  setUnconsented,
+}: {
+  /** Joined, but without the consent on record. */
+  unconsented: JoinedWorkspace | null;
+  setUnconsented: (joined: JoinedWorkspace | null) => void;
+}) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const initialId = searchParams.get("id") ?? "";
@@ -66,8 +76,19 @@ function AcceptInviteContent() {
   const [modeTab, setModeTab] = React.useState<"register" | "sign-in">("register");
   const [name, setName] = React.useState("");
   const [password, setPassword] = React.useState("");
-  const [consentAccepted, setConsentAccepted] = React.useState(true);
+  // Never ticked for them: a consent is something a person does (DPDP Act, section 6).
+  const [consentAccepted, setConsentAccepted] = React.useState(false);
+  const [consentRefused, setConsentRefused] = React.useState(false);
+  const consentBox = React.useRef<HTMLButtonElement>(null);
+  const consentError = consentRefused && !consentAccepted ? CONSENT_NEEDED : null;
   const { push: notify } = useToast();
+  // One of these forms is on the page at a time.
+  const lookup = useFieldErrors({ id: inviteIdInput.trim() ? null : "Enter the invitation ID from your email." });
+  const register = useFieldErrors({
+    name: name.trim() ? null : "Enter your full name.",
+    password: password.length >= 12 ? null : "Use a password of at least 12 characters.",
+  });
+  const existing = useFieldErrors({ password: password ? null : "Enter your password." });
 
   const fetchInviteAndSession = React.useCallback(async (targetId: string) => {
     const [inviteRes, signedIn] = await Promise.all([
@@ -153,7 +174,41 @@ function AcceptInviteContent() {
     };
   }, [initialId, fetchInviteAndSession, applyInviteResult]);
 
+  /** Before anything is sent. Without the consent it says so at the box, which takes the focus. */
+  const hasConsent = () => {
+    if (consentAccepted) return true;
+    setConsentRefused(true);
+    consentBox.current?.focus();
+    return false;
+  };
+
+  /** The consent, asked for a second time when the first try fails. False when both did. */
+  const recordConsent = async () => {
+    const send = () => api.recordConsent({ consentType: "dpdp_processing", granted: true, policyVersion: "2026-11" });
+    try {
+      await send().catch(send);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Nobody goes in without a consent on record: when it fails, the page stays and offers Retry. */
+  const consentAndEnter = async (joined: JoinedWorkspace) => {
+    const isRecorded = await recordConsent();
+    setUnconsented(isRecorded ? null : joined);
+    if (isRecorded) enterWorkspace(joined);
+  };
+
+  const handleRetryConsent = async () => {
+    if (!unconsented || submitting) return;
+    setSubmitting(true);
+    await consentAndEnter(unconsented);
+    setSubmitting(false);
+  };
+
   const finishAndRedirect = async (invitationId: string) => {
+    if (!consentAccepted) throw new CopyError(CONSENT_NEEDED);
     let joined: JoinedWorkspace;
     try {
       const accepted = await api.acceptInvitation(invitationId);
@@ -167,16 +222,7 @@ function AcceptInviteContent() {
       joined = already;
     }
     // The consent is for the workspace, so it is taken down only from somebody who is in it.
-    if (consentAccepted) {
-      await api
-        .recordConsent({
-          consentType: "dpdp_processing",
-          granted: true,
-          policyVersion: "2026-11",
-        })
-        .catch(() => undefined);
-    }
-    enterWorkspace(joined);
+    await consentAndEnter(joined);
   };
 
   /**
@@ -236,8 +282,9 @@ function AcceptInviteContent() {
 
   const handleCheckVerification = async () => {
     if (!invite) return;
-    setSubmitting(true);
     setErrorMsg(null);
+    if (!hasConsent()) return;
+    setSubmitting(true);
     try {
       const accepted = await continueAfterAuth(invite.id);
       if (!accepted && (await hasActiveSession())) {
@@ -279,8 +326,9 @@ function AcceptInviteContent() {
 
   const handleAcceptAuthenticated = async () => {
     if (!invite) return;
-    setSubmitting(true);
     setErrorMsg(null);
+    if (!hasConsent()) return;
+    setSubmitting(true);
     try {
       await continueAfterAuth(invite.id);
     } catch (err) {
@@ -292,19 +340,16 @@ function AcceptInviteContent() {
     }
   };
 
-  const handleRegisterAndAccept = async (e: React.FormEvent) => {
+  const handleRegisterAndAccept = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!invite) return;
     setErrorMsg(null);
-
-    if (password.length < 12) {
-      setErrorMsg("Password must be at least 12 characters.");
+    if (!register.check(e.currentTarget)) {
+      // Said along with the fields; the first of those has the focus.
+      setConsentRefused(true);
       return;
     }
-    if (!consentAccepted) {
-      setErrorMsg("Please accept the privacy and data processing terms to join.");
-      return;
-    }
+    if (!hasConsent()) return;
 
     setSubmitting(true);
     try {
@@ -341,10 +386,15 @@ function AcceptInviteContent() {
     }
   };
 
-  const handleSignInAndAccept = async (e: React.FormEvent) => {
+  const handleSignInAndAccept = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!invite) return;
     setErrorMsg(null);
+    if (!existing.check(e.currentTarget)) {
+      setConsentRefused(true);
+      return;
+    }
+    if (!hasConsent()) return;
     setSubmitting(true);
 
     try {
@@ -390,8 +440,9 @@ function AcceptInviteContent() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void loadInviteAndSession(inviteIdInput);
+          if (lookup.check(e.currentTarget)) void loadInviteAndSession(inviteIdInput);
         }}
+        noValidate
         className="flex flex-col gap-4"
       >
         <AuthError title="Invitation unavailable" message={errorMsg} />
@@ -404,15 +455,16 @@ function AcceptInviteContent() {
             placeholder="Paste your invitation ID"
             value={inviteIdInput}
             onChange={(e) => setInviteIdInput(e.target.value)}
-            aria-describedby="invite-id-hint"
+            {...authFieldProps("invite-id", lookup.errors.id, "invite-id-hint")}
             className="font-mono"
           />
+          <AuthFieldError id="invite-id" error={lookup.errors.id} />
           <p id="invite-id-hint" className="text-caption text-fg-muted">
             Enter the invitation ID from your email.
           </p>
         </div>
 
-        <Button type="submit" variant="primary" inert={!inviteIdInput.trim()} className={authAction}>
+        <Button type="submit" variant="primary" className={authAction}>
           Look up invitation
         </Button>
       </form>
@@ -424,6 +476,25 @@ function AcceptInviteContent() {
     signedInEmail &&
     signedInEmail.trim().toLowerCase() === invite.email.trim().toLowerCase();
   const state = invitationState(invite);
+  // In every way to join, since each of them records it. One is on the page at a time.
+  const consentField = (
+    <div className={field}>
+      <div className="flex items-start gap-2 pointer-coarse:min-h-11">
+        <Checkbox
+          ref={consentBox}
+          id="dpdp-consent"
+          className="mt-0.5"
+          checked={consentAccepted}
+          {...authFieldProps("dpdp-consent", consentError)}
+          onCheckedChange={(checked) => setConsentAccepted(checked === true)}
+        />
+        <Label htmlFor="dpdp-consent" className="text-caption font-normal">
+          I consent to workspace account processing under GDPR &amp; DPDP terms.
+        </Label>
+      </div>
+      <AuthFieldError id="dpdp-consent" error={consentError} />
+    </div>
+  );
   const forgotLink = (
     <Link href="/forgot-password" className={authLink}>
       Forgot password
@@ -470,7 +541,18 @@ function AcceptInviteContent() {
         </AuthNotice>
       ) : null}
 
-      {!isClaimable ? (
+      {unconsented ? (
+        <div className="flex flex-col gap-3">
+          <div role="alert">
+            <AuthNotice tone="urgent" title="Consent not recorded">
+              You joined {unconsented.workspaceName}, but your consent was not recorded. Retry to go in.
+            </AuthNotice>
+          </div>
+          <Button variant="primary" className={authAction} onClick={() => void handleRetryConsent()} loading={submitting}>
+            Retry
+          </Button>
+        </div>
+      ) : !isClaimable ? (
         <AuthNotice tone="attention" title="Invitation cannot be claimed">
           This invitation is {invite.isExpired ? "expired" : invite.status}. Ask your agency owner or project manager to send a fresh invite.
         </AuthNotice>
@@ -506,6 +588,7 @@ function AcceptInviteContent() {
             Open the link we emailed to {invite.email}. If you open it on another device or browser,
             the password you set here is removed as a precaution; use {forgotLink} to set a new one.
           </AuthNotice>
+          {consentField}
           <Button
             variant="primary"
             className={authAction}
@@ -526,6 +609,7 @@ function AcceptInviteContent() {
               ? "Accepting activates your scoped Client Review Portal access."
               : "Accepting grants access to the studio workspace."}
           </AuthNotice>
+          {consentField}
           <Button
             variant="primary"
             className={authAction}
@@ -575,7 +659,14 @@ function AcceptInviteContent() {
           </Button>
         </div>
       ) : (
-        <Tabs value={modeTab} onValueChange={(v) => setModeTab(v as "register" | "sign-in")}>
+        <Tabs
+          value={modeTab}
+          onValueChange={(v) => {
+            setModeTab(v as "register" | "sign-in");
+            // The other form has not been sent yet.
+            setConsentRefused(false);
+          }}
+        >
           <TabsList aria-label="How to join" className="flex w-full">
             <TabsTrigger value="register" className="flex-1 px-2 pointer-coarse:h-11">
               Create account
@@ -586,7 +677,7 @@ function AcceptInviteContent() {
           </TabsList>
 
           <TabsContent value="register">
-            <form onSubmit={handleRegisterAndAccept} className="flex flex-col gap-4">
+            <form noValidate onSubmit={handleRegisterAndAccept} className="flex flex-col gap-4">
               <div className={field}>
                 <Label htmlFor="invite-name">Full name</Label>
                 <Input
@@ -597,7 +688,9 @@ function AcceptInviteContent() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   disabled={submitting}
+                  {...authFieldProps("invite-name", register.errors.name)}
                 />
+                <AuthFieldError id="invite-name" error={register.errors.name} />
               </div>
               <div className={field}>
                 <Label htmlFor="invite-password">Create password</Label>
@@ -611,26 +704,17 @@ function AcceptInviteContent() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   disabled={submitting}
-                  aria-describedby="invite-password-strength"
+                  {...authFieldProps("invite-password", register.errors.password, "invite-password-strength")}
                 />
+                <AuthFieldError id="invite-password" error={register.errors.password} />
                 <PasswordStrengthBar id="invite-password-strength" password={password} />
               </div>
-              <div className="flex items-start gap-2 pointer-coarse:min-h-11">
-                <Checkbox
-                  id="dpdp-consent"
-                  className="mt-0.5"
-                  checked={consentAccepted}
-                  onCheckedChange={(checked) => setConsentAccepted(Boolean(checked))}
-                />
-                <Label htmlFor="dpdp-consent" className="text-caption font-normal">
-                  I consent to workspace account processing under GDPR &amp; DPDP terms.
-                </Label>
-              </div>
+              {consentField}
 
               <Button
                 type="submit"
                 variant="primary"
-                inert={submitting || !name.trim() || password.length < 12}
+                inert={submitting}
                 className={authAction}
               >
                 {submitting ? (
@@ -646,7 +730,7 @@ function AcceptInviteContent() {
           </TabsContent>
 
           <TabsContent value="sign-in">
-            <form onSubmit={handleSignInAndAccept} className="flex flex-col gap-4">
+            <form noValidate onSubmit={handleSignInAndAccept} className="flex flex-col gap-4">
               <div className={field}>
                 <div className="flex items-center justify-between gap-2">
                   <Label htmlFor="existing-password">Password</Label>
@@ -662,13 +746,16 @@ function AcceptInviteContent() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   disabled={submitting}
+                  {...authFieldProps("existing-password", existing.errors.password)}
                 />
+                <AuthFieldError id="existing-password" error={existing.errors.password} />
               </div>
+              {consentField}
 
               <Button
                 type="submit"
                 variant="primary"
-                inert={submitting || !password}
+                inert={submitting}
                 className={authAction}
               >
                 {submitting ? (
@@ -689,18 +776,22 @@ function AcceptInviteContent() {
 }
 
 export default function AcceptInvitePage() {
+  const [unconsented, setUnconsented] = React.useState<JoinedWorkspace | null>(null);
   return (
     <AuthCard
       title="Accept invitation"
       subtitle="Join this studio with your invitation."
       footer={
-        <Link href="/sign-in" className={authLink}>
-          Already accepted? Sign in
-        </Link>
+        // It would lead into the workspace past the consent that is still missing.
+        unconsented ? null : (
+          <Link href="/sign-in" className={authLink}>
+            Already accepted? Sign in
+          </Link>
+        )
       }
     >
       <Suspense fallback={<Spinner />}>
-        <AcceptInviteContent />
+        <AcceptInviteContent unconsented={unconsented} setUnconsented={setUnconsented} />
       </Suspense>
     </AuthCard>
   );

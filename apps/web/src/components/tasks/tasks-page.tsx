@@ -151,6 +151,7 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
       workspaceName="Studio"
       breadcrumbs={[{ label: "Tasks" }]}
       pageTitle="Tasks"
+      onInspectorClose={close}
       inspector={
         tasks.open ? (
           <TaskInspector

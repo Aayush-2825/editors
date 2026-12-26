@@ -4,6 +4,7 @@ import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ReviewerCandidate, ReviewStageValue } from "@repo/shared";
 import { Checkbox } from "@/components/ui/checkbox";
+import { FieldError } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/error-state";
@@ -49,6 +50,7 @@ export function PeoplePicker({
   error,
   onRetry,
   empty,
+  problem,
 }: {
   label: string;
   /** Undefined until they are known. */
@@ -58,13 +60,19 @@ export function PeoplePicker({
   error?: unknown;
   onRetry?: () => void;
   empty: string;
+  /** Why this choice was refused, from fixed copy. */
+  problem?: string | null;
 }) {
   const id = React.useId();
   const [words, setWords] = React.useState("");
   const needle = words.trim().toLowerCase();
   const shown = people?.filter(({ name }) => name.toLowerCase().includes(needle));
   return (
-    <fieldset className="flex min-w-0 flex-col gap-2">
+    <fieldset
+      className="flex min-w-0 flex-col gap-2"
+      data-refused={problem ? "" : undefined}
+      aria-describedby={problem ? `${id}error` : undefined}
+    >
       <legend className="mb-1 text-body-sm font-semibold text-fg-primary">{label}</legend>
       {people === undefined ? (
         error ? (
@@ -118,6 +126,7 @@ export function PeoplePicker({
           </ul>
         </>
       )}
+      {problem ? <FieldError id={`${id}error`}>{problem}</FieldError> : null}
     </fieldset>
   );
 }

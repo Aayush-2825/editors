@@ -288,7 +288,10 @@ describe("inviting", () => {
     fireEvent.change(within(dialog).getByLabelText("Email"), { target: { value: "c@people.test" } });
     fireEvent.change(within(dialog).getByLabelText("Role"), { target: { value: "client_reviewer" } });
     const send = within(dialog).getByRole("button", { name: "Send invitation" });
-    expect(send.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(send);
+    expect(within(dialog).getByLabelText("Client").getAttribute("aria-invalid")).toBe("true");
+    expect(within(dialog).getByText("Choose the client this person reviews for.")).toBeTruthy();
+    expect(api.createInvitation).not.toHaveBeenCalled();
     await within(dialog).findByRole("option", { name: "Acme" });
     fireEvent.change(within(dialog).getByLabelText("Client"), { target: { value: "acme" } });
     fireEvent.click(await within(dialog).findByRole("checkbox", { name: "Brand film" }));

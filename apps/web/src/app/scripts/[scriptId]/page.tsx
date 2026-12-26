@@ -26,6 +26,7 @@ import { locked, offers } from "@/lib/perm";
 import { LazyScriptEditor, LIVE_STATUS_LABEL, useAutoSnapshot } from "@/components/scripts/live-script";
 import { getRealtimeWsOrigin } from "@/lib/realtime-url";
 import { errorCopy } from "@/lib/reason-copy";
+import { useMinWidth } from "@/lib/use-min-width";
 import type { LiveStatus } from "@/components/scripts/script-blocknote-editor";
 
 type ScriptDetail = Awaited<ReturnType<typeof api.getScript>>;
@@ -180,10 +181,62 @@ export default function ScriptEditorPage() {
     }
   };
 
+  // The top bar is one line of 52px. On a phone these do not fit in it, so they head the page.
+  const hasRoomInTopBar = useMinWidth(640);
+
   const visibleComments =
     detail?.comments.filter((c) =>
       commentFilter === "block" ? c.blockId === selectedBlockId : true,
     ) ?? [];
+
+  const actions = (
+    <div className="flex flex-wrap items-center gap-2">
+      <Badge variant={yjsConnected ? "success" : "secondary"}>
+        {LIVE_STATUS_LABEL[liveStatus]}
+      </Badge>
+      {offers(perm, "write_script") ? (
+        <Button size="sm" variant="outline" onClick={handleSave} disabled={saving || !editable}>
+          <SaveIcon className="size-3.5" />
+          <span>Save</span>
+        </Button>
+      ) : null}
+      {offers(perm, "approve_script") ? (
+        <Button
+          size="sm"
+          variant="brand"
+          disabled={locked(perm, "approve_script")}
+          onClick={() => void handleApprove("approved")}
+        >
+          <CheckCircle2Icon className="size-3.5" />
+          <span>Approve</span>
+        </Button>
+      ) : null}
+      {offers(perm, "manage_projects") && !detail?.script.convertedProjectId ? (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={locked(perm, "manage_projects")}
+          onClick={() => void handleConvertToProject()}
+        >
+          <FolderPlusIcon className="size-3.5" />
+          <span>Convert to Project</span>
+        </Button>
+      ) : null}
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label="Script details"
+        aria-expanded={inspectorOpen}
+        onClick={() => setInspectorOpen((o) => !o)}
+      >
+        {inspectorOpen ? (
+          <PanelRightCloseIcon className="size-4" />
+        ) : (
+          <PanelRightOpenIcon className="size-4" />
+        )}
+      </Button>
+    </div>
+  );
 
   return (
     <AppStudioFrame
@@ -205,54 +258,9 @@ export default function ScriptEditorPage() {
             }
           : null
       }
-      headerActions={
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={yjsConnected ? "success" : "secondary"}>
-            {LIVE_STATUS_LABEL[liveStatus]}
-          </Badge>
-          {offers(perm, "write_script") ? (
-            <Button size="sm" variant="outline" onClick={handleSave} disabled={saving || !editable}>
-              <SaveIcon className="size-3.5" />
-              <span>Save</span>
-            </Button>
-          ) : null}
-          {offers(perm, "approve_script") ? (
-            <Button
-              size="sm"
-              variant="brand"
-              disabled={locked(perm, "approve_script")}
-              onClick={() => void handleApprove("approved")}
-            >
-              <CheckCircle2Icon className="size-3.5" />
-              <span>Approve</span>
-            </Button>
-          ) : null}
-          {offers(perm, "manage_projects") && !detail?.script.convertedProjectId ? (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={locked(perm, "manage_projects")}
-              onClick={() => void handleConvertToProject()}
-            >
-              <FolderPlusIcon className="size-3.5" />
-              <span>Convert to Project</span>
-            </Button>
-          ) : null}
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Toggle inspector"
-            onClick={() => setInspectorOpen((o) => !o)}
-          >
-            {inspectorOpen ? (
-              <PanelRightCloseIcon className="size-4" />
-            ) : (
-              <PanelRightOpenIcon className="size-4" />
-            )}
-          </Button>
-        </div>
-      }
+      headerActions={hasRoomInTopBar ? actions : undefined}
     >
+      {hasRoomInTopBar ? null : <div className="py-3">{actions}</div>}
       {loading ? (
         <div className="space-y-4">
           <Skeleton className="h-16 w-full rounded-2xl" />
@@ -267,9 +275,10 @@ export default function ScriptEditorPage() {
             <div className="flex min-w-0 basis-full items-center gap-3 sm:basis-auto sm:flex-1">
               {editable ? (
                 <Input
+                  aria-label="Script title"
                   value={titleDraft}
                   onChange={(e) => setTitleDraft(e.target.value)}
-                  className="h-9 max-w-md border-transparent bg-transparent px-2 text-h1! text-foreground hover:border-border focus:border-border focus:bg-background/60"
+                  className="h-9 max-w-md border-transparent bg-transparent px-2 text-h1! text-foreground hover:border-control focus:border-control focus:bg-background/60"
                 />
               ) : (
                 <h1 className="truncate text-h1 text-foreground">
@@ -302,7 +311,7 @@ export default function ScriptEditorPage() {
                   onChange={(e) =>
                     void handleVisibilityChange(e.target.value as ScriptVisibility)
                   }
-                  className="rounded-lg border border-border bg-background px-2.5 py-1 text-xs text-foreground"
+                  className="rounded-lg border border-control bg-background px-2.5 py-1 text-xs text-foreground"
                 >
                   <option value="workspace">Workspace</option>
                   <option value="project">Project</option>
@@ -341,11 +350,12 @@ export default function ScriptEditorPage() {
 
             {/* Collapsible Inspector: Block Comments & Version History */}
             {inspectorOpen ? (
-              <aside className="space-y-4 lg:col-span-4">
+              <aside aria-label="Script details" className="space-y-4 lg:col-span-4">
                 <div className="rounded-2xl border border-border bg-surface p-4 space-y-4">
                   <div className="flex gap-2 border-b border-border pb-3">
                     <button
                       type="button"
+                      aria-pressed={inspectorTab === "comments"}
                       onClick={() => setInspectorTab("comments")}
                       className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                         inspectorTab === "comments"
@@ -358,6 +368,7 @@ export default function ScriptEditorPage() {
                     </button>
                     <button
                       type="button"
+                      aria-pressed={inspectorTab === "versions"}
                       onClick={() => setInspectorTab("versions")}
                       className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                         inspectorTab === "versions"
@@ -395,6 +406,7 @@ export default function ScriptEditorPage() {
                         className="flex gap-2"
                       >
                         <Input
+                          aria-label="Comment on the selected block"
                           value={commentBody}
                           onChange={(e) => setCommentBody(e.target.value)}
                           placeholder="Comment on selected block…"
@@ -449,6 +461,7 @@ export default function ScriptEditorPage() {
                           className="flex gap-2"
                         >
                           <Input
+                            aria-label="Snapshot label"
                             value={versionLabel}
                             onChange={(e) => setVersionLabel(e.target.value)}
                             placeholder="Snapshot label…"

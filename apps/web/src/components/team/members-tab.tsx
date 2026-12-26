@@ -31,7 +31,7 @@ import { isPast, since } from "@/lib/since";
 import { fetchAll, PICKER_CAP, useCursorList } from "@/lib/use-cursor-list";
 import { useMinWidth } from "@/lib/use-min-width";
 import { ChangeRoleDialog, ProjectAccessDialog, RemoveMemberDialog } from "./member-dialogs";
-import { isComplete, membershipBody, type Clients } from "./membership-fields";
+import { clientProblem, membershipBody, type Clients } from "./membership-fields";
 import { EMPLOYMENT_LABEL, inviteErrorCopy, isPrivileged, teamErrorCopy } from "./team-copy";
 import { WithdrawDialog } from "./withdraw-dialog";
 
@@ -143,12 +143,7 @@ function MemberList({ me, perm, clients, members, onChanged }: MembersTabProps &
       id: "menu",
       header: "Actions",
       className: "w-22",
-      // The keys of an open menu are the menu's, not the table's.
-      cell: (member) => (
-        <div role="presentation" onKeyDown={(event) => event.stopPropagation()}>
-          {menuOf(member)}
-        </div>
-      ),
+      cell: menuOf,
     },
   ];
 
@@ -288,7 +283,7 @@ function PendingInvitations({
           const inviter = members.find((member) => member.userId === invitation.inviterId)?.name;
           const about = aboutInvitation(invitation, clients, inviter);
           // Its client may have been deleted since; without one the server takes no client reviewer.
-          const canSend = isComplete({ role: invitation.role, clientId: invitation.clientId ?? "" });
+          const canSend = clientProblem({ role: invitation.role, clientId: invitation.clientId ?? "" }) === null;
           const menu = permMenu(perm, [
             { label: "Copy link", onSelect: () => void copyLink(invitation.id) },
             mayDecide && canSend && { label: "Send again", needs: "manage_team", onSelect: () => void sendAgain(invitation) },

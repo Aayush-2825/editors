@@ -1,6 +1,9 @@
+import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { NotificationSettingsClient } from "@/components/settings/notification-settings-client";
 import { resolveHostContext } from "@/lib/tenant";
+
+export const metadata: Metadata = { title: "Notification settings" };
 
 export default async function NotificationSettingsPage() {
   const hdrs = await headers();

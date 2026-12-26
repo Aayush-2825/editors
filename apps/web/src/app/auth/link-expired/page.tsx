@@ -1,9 +1,12 @@
 import { Suspense } from "react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { AuthCard } from "@/components/auth/auth-card";
 import { authLink } from "@/components/auth/auth-parts";
 import { LinkExpiredView } from "@/components/auth/link-expired-view";
 import { Spinner } from "@/components/ui/spinner";
+
+export const metadata: Metadata = { title: "Link expired" };
 
 export default function LinkExpiredPage() {
   return (

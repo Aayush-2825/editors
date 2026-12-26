@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { cn } from "@/lib/cn";
 import { authClient } from "@/lib/auth-client";
 import { useToast } from "@/components/ui/toast";
+import { MAIN_ID, SkipLink } from "./skip-link";
 import { AvatarMenu } from "./top-bar";
 import type { ShellUser } from "./types";
 
@@ -47,6 +48,7 @@ export function PlatformShell({
   return (
     <TooltipProvider>
     <div data-density="console" className="flex min-h-dvh flex-col bg-canvas text-fg-primary">
+      <SkipLink />
       <div aria-hidden="true" className="h-0.75 shrink-0 bg-status-info" />
       <header className="flex h-topbar shrink-0 items-center gap-3 border-b border-subtle px-gutter">
         <span className="text-h3 text-fg-strong">Codec Studio</span>
@@ -79,7 +81,7 @@ export function PlatformShell({
             ))}
           </ul>
         </nav>
-        <main className="min-w-0 flex-1 px-gutter py-2 pb-6">{children}</main>
+        <main id={MAIN_ID} tabIndex={-1} className="min-w-0 flex-1 px-gutter py-2 pb-6 -outline-offset-2">{children}</main>
       </div>
     </div>
     </TooltipProvider>

@@ -148,7 +148,7 @@ export default function LibraryPage() {
     >
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left folder tree inspired by ref-7 */}
-        <aside className="space-y-2 rounded-2xl border border-border bg-surface p-4 lg:col-span-3">
+        <aside aria-label="Collections" className="space-y-2 rounded-2xl border border-border bg-surface p-4 lg:col-span-3">
           <p className="px-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
             Collections
           </p>
@@ -212,6 +212,7 @@ export default function LibraryPage() {
             <div className="relative w-full sm:w-72">
               <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
+                aria-label="Find in the library"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Find in the library..."
@@ -266,7 +267,7 @@ export default function LibraryPage() {
                       <Button
                         size="icon-sm"
                         variant="ghost"
-                        aria-label="Delete resource"
+                        aria-label={`Delete ${res.title}`}
                         disabled={locked(perm, "manage_library")}
                         onClick={() => void handleDelete(res.id)}
                       >
@@ -287,16 +288,23 @@ export default function LibraryPage() {
             <DialogTitle>Add library resource</DialogTitle>
           </DialogHeader>
           <form onSubmit={(e) => void handleCreate(e)} className="space-y-4">
-            <Input
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Title (e.g. Sony S-Log3 Rec.709 LUT)"
-            />
+            <div className="space-y-1.5">
+              <label htmlFor="resource-title" className="text-xs font-medium text-muted-foreground">
+                Title
+              </label>
+              <Input
+                id="resource-title"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g. Sony S-Log3 Rec.709 LUT"
+              />
+            </div>
             <div className="grid grid-cols-2 gap-3">
               <select
+                aria-label="Collection"
                 value={newCat}
                 onChange={(e) => setNewCat(e.target.value)}
-                className="rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground"
+                className="rounded-lg border border-control bg-background px-3 py-2 text-xs text-foreground"
               >
                 {RESOURCE_CATEGORIES.map((c) => (
                   <option key={c} value={c}>
@@ -305,9 +313,10 @@ export default function LibraryPage() {
                 ))}
               </select>
               <select
+                aria-label="Kind"
                 value={kind}
                 onChange={(e) => setKind(e.target.value)}
-                className="rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground"
+                className="rounded-lg border border-control bg-background px-3 py-2 text-xs text-foreground"
               >
                 <option value="lut">Color LUT</option>
                 <option value="caption_preset">Caption Preset</option>
@@ -318,16 +327,28 @@ export default function LibraryPage() {
                 <option value="file">File</option>
               </select>
             </div>
-            <Input
-              value={fileName}
-              onChange={(e) => setFileName(e.target.value)}
-              placeholder="Filename (e.g. Studio_Rec709.cube)"
-            />
-            <Input
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="Download / asset URL"
-            />
+            <div className="space-y-1.5">
+              <label htmlFor="resource-file" className="text-xs font-medium text-muted-foreground">
+                File name (optional)
+              </label>
+              <Input
+                id="resource-file"
+                value={fileName}
+                onChange={(e) => setFileName(e.target.value)}
+                placeholder="e.g. Studio_Rec709.cube"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="resource-url" className="text-xs font-medium text-muted-foreground">
+                Address of the file
+              </label>
+              <Input
+                id="resource-url"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://"
+              />
+            </div>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setAddOpen(false)}>
                 Cancel

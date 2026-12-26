@@ -40,6 +40,7 @@ export function BottomTabBar({
   return (
     <nav
       aria-label="Primary mobile"
+      data-bottom-bar=""
       className="fixed inset-x-0 bottom-0 z-30 flex border-t border-subtle bg-chrome pb-safe lg:hidden"
     >
       {tabs.map((item) => (

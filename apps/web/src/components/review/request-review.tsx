@@ -3,7 +3,7 @@
 import * as React from "react";
 import { APPROVAL_RULE_LABEL, APPROVAL_RULES, type ApprovalRuleValue, type ReviewStatus } from "@repo/shared";
 import { ActionButton } from "@/components/ui/action-button";
-import { CheckField } from "@/components/share/link-settings";
+import { CheckField, dayProblem } from "@/components/share/link-settings";
 import { Field, FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -12,7 +12,8 @@ import { useToast } from "@/components/ui/toast";
 import { api, type OpenReviewRequest, type Perm } from "@/lib/api-client";
 import { endOfDay, today } from "@/lib/hierarchy";
 import { offers, offersSendToClient } from "@/lib/perm";
-import { errorCopy } from "@/lib/reason-copy";
+import { CopyError, errorCopy } from "@/lib/reason-copy";
+import { useFieldErrors } from "@/lib/use-field-errors";
 import { useIntent } from "@/lib/use-intent";
 import { asPerson, PeoplePicker, useCandidates, type PickedPerson } from "./people-picker";
 
@@ -81,13 +82,14 @@ function RequestReviewDialog({
   const [message, setMessage] = React.useState("");
   // The rule and the final word are a manager's; so is showing a version to the client.
   const decidesHow = offers(version._perm, "set_client_visible");
-  const isLate = due !== "" && due < today();
+  const lateness = dayProblem(due);
+  const { errors, check } = useFieldErrors({ reviewers: chosen.size > 0 ? null : "Choose at least one reviewer.", due: lateness });
 
   return (
     <FormDialog
       title={`Request review of v${version.versionNumber}`}
       submitLabel="Send request"
-      ready={chosen.size > 0 && !isLate}
+      check={check}
       failure="The request could not be sent. Try again."
       onClose={onClose}
       onSubmit={async () => {
@@ -120,6 +122,7 @@ function RequestReviewDialog({
         chosen={chosen}
         onChange={setChosen}
         empty="Nobody can review this yet. Add an owner or a project manager to the project."
+        problem={errors.reviewers}
       />
       {decidesHow ? (
         <>
@@ -129,10 +132,9 @@ function RequestReviewDialog({
           </CheckField>
         </>
       ) : null}
-      <Field label="Due date (optional)">
-        {(id) => <Input flat id={id} type="date" min={today()} value={due} onChange={(event) => setDue(event.target.value)} />}
+      <Field label="Due date (optional)" error={lateness}>
+        {(id, invalid) => <Input flat id={id} {...invalid} type="date" min={today()} value={due} onChange={(event) => setDue(event.target.value)} />}
       </Field>
-      {isLate ? <p className="text-body-sm text-status-urgent-fg">Choose today or a later day.</p> : null}
       <Field label="Message (optional)">
         {(id) => <Textarea id={id} rows={3} maxLength={2000} value={message} onChange={(event) => setMessage(event.target.value)} />}
       </Field>
@@ -206,15 +208,19 @@ function EditReviewersDialog({
   ];
   const remove = seats.filter((seat) => removed.has(seat.id)).map((seat) => seat.id);
   const add = (free ?? []).filter(({ userId }) => added.has(userId)).map(({ userId }) => ({ userId }));
+  const { errors, check } = useFieldErrors({
+    reviewers: seats.length - remove.length + add.length > 0 ? null : "Keep at least one reviewer, or cancel the request.",
+  });
 
   return (
     <FormDialog
       title="Edit reviewers"
       submitLabel="Save reviewers"
-      ready={add.length + remove.length > 0 && seats.length - remove.length + add.length > 0}
+      check={check}
       failure="The reviewers could not be changed. Try again."
       onClose={onClose}
       onSubmit={async () => {
+        if (add.length + remove.length === 0) throw new CopyError("Nothing is changed yet.");
         try {
           await api.amendReviewers(request.id, {
             ...(add.length ? { add } : {}),
@@ -238,6 +244,7 @@ function EditReviewersDialog({
           setAdded(new Set([...next].filter((id) => !seats.some((seat) => seat.id === id))));
         }}
         empty="Nobody can review this yet."
+        problem={errors.reviewers}
       />
     </FormDialog>
   );

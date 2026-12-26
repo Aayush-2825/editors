@@ -10,6 +10,7 @@ import { PinIcon, PinOffIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { Button } from "./button";
+import { FieldError } from "./form-dialog";
 import { IconButton } from "./icon-button";
 import { SegmentedControl } from "./segmented-control";
 import { Textarea } from "./textarea";
@@ -65,13 +66,22 @@ export function CommentComposer({
   const [frozen, setFrozen] = React.useState<number | null>(null);
   const [audience, setAudience] = React.useState<CommentAudienceChoice>(initialAudience);
   const [busy, setBusy] = React.useState(false);
+  /** Somebody tried to post nothing. */
+  const [isRefused, setIsRefused] = React.useState(false);
+  const errorId = React.useId();
+  const error = isRefused && !body.trim() ? (replyTo ? "Write a reply first." : "Write a note first.") : null;
   const shown = frozen ?? frame;
   const toClient = canChooseAudience && !replyTo && audience === "client";
 
-  const submit = async (event: React.FormEvent) => {
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const text = body.trim();
-    if (!text || busy || disabledReason) return;
+    if (busy || disabledReason) return;
+    setIsRefused(!text);
+    if (!text) {
+      event.currentTarget.querySelector("textarea")?.focus();
+      return;
+    }
     setBusy(true);
     const saved = await onPost(
       replyTo
@@ -122,6 +132,8 @@ export function CommentComposer({
         value={body}
         rows={2}
         aria-label={replyTo ? "Reply" : "Note"}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
         placeholder="Frame-specific feedback..."
         maxLength={4000}
         onChange={(event) => setBody(event.target.value)}
@@ -135,6 +147,7 @@ export function CommentComposer({
         }}
         className={toClient ? "border-status-info" : undefined}
       />
+      {error ? <FieldError id={errorId}>{error}</FieldError> : null}
       <div className="flex items-center justify-between gap-2">
         <span className="text-caption text-status-info-fg">{toClient ? "Visible to client" : ""}</span>
         <Button
@@ -144,7 +157,6 @@ export function CommentComposer({
           variant="secondary"
           loading={busy}
           disabledReason={disabledReason}
-          inert={!body.trim()}
         >
           {replyTo ? "Post reply" : toClient ? "Post to client" : "Post note"}
         </Button>
