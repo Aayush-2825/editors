@@ -117,6 +117,13 @@ describe("the table", () => {
     field.remove();
   });
 
+  it("says where J and K work", async () => {
+    open();
+    await screen.findByRole("link", { name: "Teaser" });
+    fireEvent.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
+    expect(screen.getByRole("dialog").textContent).toContain("J and K work on a focused row, and while no other button, link or field has the focus.");
+  });
+
   it("loads more", async () => {
     mocks.getReviewQueue.mockResolvedValueOnce(page([item("d1", "Teaser")], { nextCursor: "next" }));
     mocks.getReviewQueue.mockResolvedValue(page([item("d2", "Trailer")]));

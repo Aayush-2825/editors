@@ -4,7 +4,7 @@ import * as React from "react";
 import { parseAsStringLiteral, useQueryState } from "nuqs";
 import { CircleCheckIcon } from "lucide-react";
 import { INBOX_TABS, type InboxItem, type InboxTab } from "@repo/shared";
-import { INBOX_SHORTCUTS, ShortcutsButton } from "@/components/shell/shortcuts-button";
+import { INBOX_SHORTCUTS, INBOX_WHEN, ShortcutsButton } from "@/components/shell/shortcuts-button";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { EmptyState, ErrorState, FilterBar, LoadMore, PageHeader, RowList, Section, SegmentedControl, SkeletonRows } from "@/components/ui";
 import { useToast } from "@/components/ui/toast";
@@ -105,7 +105,7 @@ function Inbox({ slug }: { slug: string | null }) {
   return (
     <div className="flex min-w-0 items-start gap-6">
       <div ref={listRef} tabIndex={-1} className="flex min-w-0 flex-1 flex-col gap-4 pt-4 outline-none">
-        <PageHeader flat title="Inbox" tools={<ShortcutsButton shortcuts={INBOX_SHORTCUTS} />} />
+        <PageHeader flat title="Inbox" tools={<ShortcutsButton shortcuts={INBOX_SHORTCUTS} when={INBOX_WHEN} />} />
         <FilterBar>
           <SegmentedControl
             aria-label="Show"

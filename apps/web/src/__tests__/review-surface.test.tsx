@@ -215,6 +215,23 @@ describe("turning the single keys off", () => {
     expect(key(" ")).toBe(true);
     expect(play).toHaveBeenCalledTimes(1);
   });
+
+  it("works until the page is loaded again where the browser keeps nothing", () => {
+    const blocked = () => {
+      throw new DOMException("blocked", "SecurityError");
+    };
+    const spies = [vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked), vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked)];
+    try {
+      mount();
+      toggle();
+      expect(key(" ")).toBe(false);
+      expect(play).not.toHaveBeenCalled();
+      toggle();
+      expect(key(" ")).toBe(true);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
 });
 
 describe("the player's own controls", () => {
