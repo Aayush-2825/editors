@@ -30,6 +30,7 @@ import {
   writeAuditLog,
   type createRepository,
   type Database,
+  type ScopedRepository,
 } from "@repo/db";
 import { findScriptWorkspace } from "@repo/db/lookups";
 import {
@@ -79,7 +80,15 @@ export interface ConnectionContext {
 }
 
 type ScriptAccess =
-  | { readonly ok: true; readonly role: WorkspaceRole; readonly workspaceId: string; readonly readOnly: boolean; readonly locked: boolean }
+  | {
+      readonly ok: true;
+      readonly role: WorkspaceRole;
+      readonly workspaceId: string;
+      readonly readOnly: boolean;
+      readonly locked: boolean;
+      /** They could write, were the script and its project not archived. */
+      readonly onlyArchived: boolean;
+    }
   | { readonly ok: false; readonly reason: "SCRIPT_NOT_FOUND" | "WORKSPACE_UNAVAILABLE" | "FORBIDDEN" };
 
 const toBytes = (data: RawData): Uint8Array => {
@@ -129,8 +138,13 @@ export function createScriptSync(options: ScriptSyncOptions) {
   /** The one rule for opening a script, used when connecting and again when access changes. */
   async function authorizeScript(userId: string, scriptId: string): Promise<ScriptAccess> {
     const repo = await scriptScope(scriptId);
-    const [script] = repo ? await repo.select().from(scripts).where(eq(scripts.id, scriptId)).limit(1) : [];
-    if (!repo || !script || script.deletedAt) return { ok: false, reason: "SCRIPT_NOT_FOUND" };
+    return repo ? accessTo(repo, userId, scriptId) : { ok: false, reason: "SCRIPT_NOT_FOUND" };
+  }
+
+  /** The same with what `repo` reads: inside a transaction, as things stand under its locks. */
+  async function accessTo(repo: ScopedRepository, userId: string, scriptId: string): Promise<ScriptAccess> {
+    const [script] = await repo.select().from(scripts).where(eq(scripts.id, scriptId)).limit(1);
+    if (!script || script.deletedAt) return { ok: false, reason: "SCRIPT_NOT_FOUND" };
 
     const [workspace] = await repo
       .select({ status: workspaces.status })
@@ -183,13 +197,21 @@ export function createScriptSync(options: ScriptSyncOptions) {
       isAssignedToProject,
     });
     if (!mayView) return { ok: false, reason: "FORBIDDEN" };
+    const mayWrite = workspace.status !== "read_only" && canEditScript(member.role);
     return {
       ok: true,
       role: member.role,
       workspaceId: script.workspaceId,
       locked: workspace.status === "read_only",
-      readOnly: workspace.status === "read_only" || isArchived || !canEditScript(member.role),
+      readOnly: !mayWrite || isArchived,
+      onlyArchived: mayWrite && isArchived,
     };
+  }
+
+  /** Throws unless this access lets them change the script, saying which of the reasons it is. */
+  function assertMayWrite(access: ScriptAccess): asserts access is Extract<ScriptAccess, { ok: true }> {
+    if (!access.ok) throw new LiveScriptError(access.reason === "SCRIPT_NOT_FOUND" ? "SCRIPT_NOT_FOUND" : "FORBIDDEN");
+    if (access.readOnly) throw new LiveScriptError(access.onlyArchived ? "SCRIPT_ARCHIVED" : "FORBIDDEN");
   }
 
   /** Puts what is stored of a script into an empty document. False when there is no such script. */
@@ -240,7 +262,7 @@ export function createScriptSync(options: ScriptSyncOptions) {
   async function restoreVersion(request: Extract<LiveScriptRequest, { kind: "restore" }>): Promise<void> {
     const { scriptId, versionId, actorUserId } = request;
     const access = await authorizeScript(actorUserId, scriptId);
-    if (!access.ok || access.readOnly) throw new LiveScriptError(!access.ok && access.reason === "SCRIPT_NOT_FOUND" ? "SCRIPT_NOT_FOUND" : "FORBIDDEN");
+    assertMayWrite(access);
     const repo = options.repository.systemScope(access.workspaceId, "script restore");
     const [version] = await repo.select().from(scriptVersions).where(and(eq(scriptVersions.id, versionId), eq(scriptVersions.scriptId, scriptId))).limit(1);
     if (!version) throw new LiveScriptError("VERSION_NOT_FOUND");
@@ -269,6 +291,9 @@ export function createScriptSync(options: ScriptSyncOptions) {
             ...before, scriptId, label: `Before restoring v${version.versionNumber}`, reason: "restore", createdByUserId: actorUserId,
           });
           if (!kept) throw new LiveScriptError("SCRIPT_NOT_FOUND");
+          // That took the script's lock. What was allowed at the start may not be any more: an
+          // archive, a lock of the workspace or a change of role that came first is obeyed.
+          assertMayWrite(await accessTo(tx, actorUserId, scriptId));
           await tx.update(scripts).set(after).where(eq(scripts.id, scriptId));
           await writeAuditLog(tx, {
             workspaceId: access.workspaceId,

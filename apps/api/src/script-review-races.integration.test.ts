@@ -77,7 +77,7 @@ describe("publish × ask", () => {
 });
 
 describe("archive × what an archived script takes no more", () => {
-  const archive = (scriptId: string) => as("pm", "POST", `/scripts/${scriptId}/archive`, { expectedRowVersion: 0 });
+  const archive = (scriptId: string, expectedRowVersion = 0) => as("pm", "POST", `/scripts/${scriptId}/archive`, { expectedRowVersion });
 
   it.each(ORDERS)("publish, first: %s", async (publishFirst) => {
     const w = await scriptWorld();
@@ -94,11 +94,31 @@ describe("archive × what an archived script takes no more", () => {
     }
   });
 
-  it("a request that waited for the archive is refused, and opens nothing", async () => {
+  it.each(ORDERS)("a request, first: %s", async (askFirst) => {
     const w = await scriptWorld();
-    const [archived, asked] = await inOrder(SCRIPT(w.scriptId), () => archive(w.scriptId), () => ask(w, "pm", { reviewers: [{ userId: ids.pm2 }] }));
-    expect([archived.statusCode, outcome(asked)]).toEqual([200, [409, "SCRIPT_ARCHIVED"]]);
-    expect(await handle.db.select().from(reviewRequests).where(eq(reviewRequests.scriptId, w.scriptId))).toEqual([]);
+    const asking = () => ask(w, "pm", { reviewers: [{ userId: ids.pm2 }] });
+    const archiving = () => archive(w.scriptId);
+    const requests = () => handle.db.select().from(reviewRequests).where(eq(reviewRequests.scriptId, w.scriptId));
+    if (askFirst) {
+      const [asked, archived] = await inOrder(SCRIPT(w.scriptId), asking, archiving);
+      // Who archives saw it before it was in review, and is told to look again.
+      expect([asked.statusCode, outcome(archived)]).toEqual([201, [409, "STALE_RESOURCE"]]);
+      expect((await archive(w.scriptId, (await scriptRow(w.scriptId)).rowVersion)).statusCode).toBe(200);
+      // The request stays open: put back, the script is where it was.
+      expect((await requests()).map((row) => row.status)).toEqual(["open"]);
+    } else {
+      const [archived, asked] = await inOrder(SCRIPT(w.scriptId), archiving, asking);
+      expect([archived.statusCode, outcome(asked)]).toEqual([200, [409, "SCRIPT_ARCHIVED"]]);
+      expect(await requests()).toEqual([]);
+    }
+  });
+
+  it("a conversion that waited for the archive is refused, and makes no project", async () => {
+    const w = await scriptWorld();
+    const converting = () => as("pm", "POST", `/scripts/${w.scriptId}/convert-to-project`, { idempotencyKey: randomUUID() });
+    const [archived, converted] = await inOrder(SCRIPT(w.scriptId), () => archive(w.scriptId), converting);
+    expect([archived.statusCode, outcome(converted)]).toEqual([200, [409, "SCRIPT_ARCHIVED"]]);
+    expect(await scriptRow(w.scriptId)).toMatchObject({ projectId: "project-a", convertedProjectId: null });
   });
 });
 

@@ -464,6 +464,15 @@ describe("comments beside the text (SV5)", () => {
     expect(history.find((entry) => entry.targetId === comment.id)?.target).toMatchObject({ type: "comment", name: "Pilot", versionId: null });
   });
 
+  it("one on a published version is not the draft's to resolve", async () => {
+    const script = await makeScript({ visibility: "workspace" });
+    const [versionId, onVersion] = [randomUUID(), randomUUID()];
+    await handle.db.insert(scriptVersions).values({ id: versionId, workspaceId: "a", scriptId: script, versionNumber: 1, label: "v1", content: [] });
+    await handle.db.insert(comments).values({ id: onVersion, workspaceId: "a", scriptId: script, scriptVersionId: versionId, scriptBlockId: "b1", authorUserId: userIds.pm, body: {}, plainText: "x", audience: "internal" });
+    expect(statusAnd(await as("pm", "PATCH", `/scripts/${script}/comments/${onVersion}/resolve`))).toEqual([404, "COMMENT_NOT_FOUND"]);
+    expect((await row(onVersion)).resolvedAt).toBeNull();
+  });
+
   it("one of another script, of a hidden one, of a task or that never was is 404, and stays open", async () => {
     const script = await makeScript({ visibility: "workspace" });
     const other = await makeScript({ visibility: "workspace" });

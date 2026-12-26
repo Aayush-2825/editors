@@ -32,6 +32,7 @@ const REFUSALS: Record<LiveScriptRefusal, () => ApiHttpError> = {
   SCRIPT_NOT_FOUND: () => new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found."),
   VERSION_NOT_FOUND: () => new ApiHttpError(404, "VERSION_NOT_FOUND", "Version not found."),
   FORBIDDEN: () => new ApiHttpError(403, "FORBIDDEN", "You do not have permission to perform this action."),
+  SCRIPT_ARCHIVED: () => new ApiHttpError(409, "SCRIPT_ARCHIVED", "This script or its project is archived. Put it back first."),
   DOCUMENT_TOO_LARGE: () => new ApiHttpError(422, "SCRIPT_TOO_LARGE", "The script would be too large. It was not changed."),
   FAILED: unavailable,
 };

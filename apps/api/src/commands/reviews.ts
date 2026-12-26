@@ -967,9 +967,10 @@ export async function reconcile(
     if (ids.length > 0) await tx.select({ id: table.id }).from(table).where(inArray(table.id, ids)).orderBy(table.id).for("update");
   }
   // Re-read under the locks: requests may have closed or been superseded meanwhile.
-  const locked = new Set(first.map((row) => row.containerId));
-  const requests = [...new Map((await heldBy()).filter((row) => locked.has(row.containerId)).map((row) => [row.requestId, row])).values()].sort(
-    (a, b) => a.at - b.at || (a.containerId + a.requestId).localeCompare(b.containerId + b.requestId),
+  const containerKey = (row: (typeof first)[number]) => `${row.at}:${row.containerId}`;
+  const locked = new Set(first.map(containerKey));
+  const requests = [...new Map((await heldBy()).filter((row) => locked.has(containerKey(row))).map((row) => [row.requestId, row])).values()].sort(
+    (a, b) => a.at - b.at || a.containerId.localeCompare(b.containerId) || a.requestId.localeCompare(b.requestId),
   );
 
   for (const { requestId } of requests) {

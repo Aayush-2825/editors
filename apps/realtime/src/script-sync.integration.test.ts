@@ -756,6 +756,57 @@ describe("the live document is the only source of a script (SV1b)", () => {
     expect(await kept()).toEqual([]);
   }, 30_000);
 
+  describe("something changes between the first look and the write (the script's row is held meanwhile)", () => {
+    const setProject = (status: "active" | "archived") => `update projects set status = '${status}' where id = '${ids.project}'`;
+    const setWorkspace = (status: "active" | "read_only") => `update workspaces set status = '${status}' where id = '${ids.wsA}'`;
+    const setRole = (role: "scriptwriter" | "editor") => `update workspace_members set role = '${role}' where id = '${people.writer.memberId}'`;
+    const CHANGES: [string, () => string, () => string, string][] = [
+      ["the script is archived", () => `update scripts set archived_at = now() where id = '${ids.script}'`, () => `update scripts set archived_at = null where id = '${ids.script}'`, "SCRIPT_ARCHIVED"],
+      ["its project is archived", () => setProject("archived"), () => setProject("active"), "SCRIPT_ARCHIVED"],
+      ["the workspace is locked", () => setWorkspace("read_only"), () => setWorkspace("active"), "FORBIDDEN"],
+      ["they may only read now", () => setRole("editor"), () => setRole("scriptwriter"), "FORBIDDEN"],
+      ["the script is no longer theirs to open", () => `update scripts set visibility = 'restricted' where id = '${ids.script}'`, () => `update scripts set visibility = 'project' where id = '${ids.script}'`, "FORBIDDEN"],
+      ["the script is deleted", () => `update scripts set deleted_at = now() where id = '${ids.script}'`, () => `update scripts set deleted_at = null where id = '${ids.script}'`, "SCRIPT_NOT_FOUND"],
+    ];
+
+    it.each(CHANGES)("%s: the old text comes back, and what was typed meanwhile stays", async (_what, change, undo, code) => {
+      await setRow({ yjsState: null, yjsStateBin: null, plainText: "As it is" });
+      await database.migrator.db.delete(scriptVersions).where(eq(scriptVersions.scriptId, ids.script));
+      const version = await versionOf("Older");
+      const a = connect(people.owner, ids.script);
+      await a.synced;
+      const holder = await database.migrator.pool.connect();
+      try {
+        await holder.query("BEGIN");
+        await holder.query("select 1 from scripts where id = $1 for update", [ids.script]);
+        const answer = ask(restoreOf(version, people.writer));
+        await waitForLockWaits(database.runtime.pool, 1);
+        await until(() => linesOf(a.doc).includes("Older"), "the text that is being restored");
+        typeLine(a.doc, "typed meanwhile");
+        await holder.query(change());
+        await holder.query("COMMIT");
+        expect(await answer).toEqual({ ok: false, code });
+        await until(() => linesOf(a.doc).includes("As it is"), "the old text to come back");
+        expect(linesOf(a.doc)).toEqual(["As it is", "typed meanwhile"]);
+        expect(await kept()).toEqual([]);
+      } finally {
+        await holder.query("ROLLBACK");
+        holder.release();
+        await database.migrator.pool.query(undo());
+      }
+    }, 20_000);
+
+    it("and what is so from the start is refused before anything is shown", async () => {
+      await setRow({ yjsState: null, yjsStateBin: null, plainText: "As it is", archivedAt: new Date() });
+      try {
+        expect(await ask(restoreOf(await versionOf("Older")))).toEqual({ ok: false, code: "SCRIPT_ARCHIVED" });
+        expect((await row()).plainText).toBe("As it is");
+      } finally {
+        await setRow({ archivedAt: null });
+      }
+    });
+  });
+
   it("does one request once: with two servers listening, and one after the other when two come together", async () => {
     await database.migrator.db.delete(scriptVersions).where(eq(scriptVersions.scriptId, ids.script));
     await setRow({ yjsState: null, yjsStateBin: null, plainText: "Before" });

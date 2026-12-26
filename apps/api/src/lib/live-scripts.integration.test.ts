@@ -52,6 +52,7 @@ describe("asking the live server", () => {
     ["SCRIPT_NOT_FOUND", 404, "SCRIPT_NOT_FOUND"],
     ["VERSION_NOT_FOUND", 404, "VERSION_NOT_FOUND"],
     ["FORBIDDEN", 403, "FORBIDDEN"],
+    ["SCRIPT_ARCHIVED", 409, "SCRIPT_ARCHIVED"],
     ["DOCUMENT_TOO_LARGE", 422, "SCRIPT_TOO_LARGE"],
     ["FAILED", 503, "LIVE_SCRIPT_UNAVAILABLE"],
   ] as const)("a refusal %s is a %i", async (code, statusCode, answered) => {

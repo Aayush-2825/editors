@@ -152,7 +152,7 @@ export interface ScriptSnapshot {
   readonly plainText: string;
   readonly content: ScriptBlock[];
 }
-export const LIVE_SCRIPT_REFUSALS = ["SCRIPT_NOT_FOUND", "VERSION_NOT_FOUND", "FORBIDDEN", "DOCUMENT_TOO_LARGE", "FAILED"] as const;
+export const LIVE_SCRIPT_REFUSALS = ["SCRIPT_NOT_FOUND", "VERSION_NOT_FOUND", "FORBIDDEN", "SCRIPT_ARCHIVED", "DOCUMENT_TOO_LARGE", "FAILED"] as const;
 export type LiveScriptRefusal = (typeof LIVE_SCRIPT_REFUSALS)[number];
 export type LiveScriptReply =
   | { readonly ok: true; readonly snapshot?: ScriptSnapshot }

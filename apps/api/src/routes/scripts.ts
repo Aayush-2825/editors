@@ -333,16 +333,16 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             .where(eq(scriptVersions.id, id)),
         ),
       );
-      return rows.map(([version], at) => {
+      const versions = rows.map(([version], at) => {
         if (!version) throw versionGone();
         return { ...version, content: version.content as ScriptBlock[] | null, _perm: toPerm(authz.allowedActions(policy, { kind: "script_version", id: ids[at]! })) };
       });
+      return { authz, versions };
     }
 
     app.get("/api/v1/workspace/script-versions/:versionId", { schema: { params: versionParams } }, async (request) => {
       const { versionId } = request.params;
-      const [version] = await openVersions(request, [versionId]);
-      const authz = await requireRequestAuthz(deps, request);
+      const { authz, versions: [version] } = await openVersions(request, [versionId]);
       const [open, decisions] = await Promise.all([
         reviews.loadOpenRequestView(authz.repo, versionId, "script_version"),
         reviews.loadDecisions(authz.repo, versionId, "script_version"),
@@ -368,7 +368,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
     );
 
     app.get("/api/v1/workspace/script-versions/:versionId/diff", { schema: { params: versionParams, querystring: scriptDiffQuerySchema } }, async (request) => {
-      const [after, before] = await openVersions(request, [request.params.versionId, request.query.against]);
+      const { versions: [after, before] } = await openVersions(request, [request.params.versionId, request.query.against]);
       if (after!.scriptId !== before!.scriptId) throw versionGone();
       const side = ({ id, versionNumber, label, createdAt }: NonNullable<typeof after>) => ({ id, versionNumber, label, createdAt });
       return { before: side(before!), after: side(after!), changes: diffScripts(before!, after!) };
@@ -413,7 +413,9 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         const { scriptId, commentId } = request.params;
         const { authz, repo, caller } = await forScript(request, scriptId, "comment_internal");
         const policy = await authz.load({ commentIds: [commentId] });
-        if (policy.comments.get(commentId)?.scriptId !== scriptId) throw commentGone();
+        const comment = policy.comments.get(commentId);
+        // The draft's own: one on a published version belongs to that version's page.
+        if (comment?.scriptId !== scriptId || comment.scriptVersionId !== null) throw commentGone();
         assertView(policy, { kind: "comment", id: commentId }, commentGone);
         authz.assert(policy, { kind: "comment", id: commentId }, "resolve");
         await setCommentResolved(repo, { commentId, resolved: true, audit: caller.audit });
@@ -530,7 +532,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             }
           }
 
-          await scriptCommands.assertMayMove(tx, script.id);
+          await scriptCommands.assertMayMove(tx, locked);
           const projectId = generateId();
           const [proj] = await tx
             .insert(projects)

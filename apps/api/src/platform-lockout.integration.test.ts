@@ -41,6 +41,7 @@ const tenantReads = (ws: "a" | "b") =>
     .map((url) => (url.endsWith("/hierarchy/nodes") ? `${url}?clientId=client-${ws}` : url))
     .map((url) => (url.endsWith("/reviewer-candidates") ? `${url}?stage=internal` : url))
     .map((url) => (url.endsWith("/inbox") ? `${url}?tab=updates` : url))
+    .map((url) => (url.endsWith("/diff") ? `${url}?against=script-version-${ws}` : url))
     .sort();
 
 const request = (method: "GET" | "POST" | "PATCH" | "DELETE", url: string, slug: string, payload?: object) =>

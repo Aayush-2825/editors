@@ -12,6 +12,7 @@ import {
   tasks,
   versions,
   workspaceResources,
+  workspaces,
 } from "@repo/db/testing";
 import type { Reference, ResolvedReference } from "@repo/shared";
 import type { PresignWindow, StorageClient } from "@repo/storage";
@@ -96,6 +97,18 @@ describe("what is shown", () => {
     ]);
     for (const secret of ["workspaces/a/raw", "workspaces/a/proxy", "kit.zip\",\"url", "https://files.test", "originalKey", "objectKey", "yjsState"]) expect(body).not.toContain(secret);
     expect(presigned.mock.calls.every(([, life]) => life.expiresIn <= 900)).toBe(true);
+  });
+
+  it("the same in a workspace that takes no changes: this only reads", async () => {
+    const before = (await resolve("editor", refsOf("mine"))).items;
+    expect(before.every((item) => item.available)).toBe(true);
+    await handle.db.update(workspaces).set({ status: "read_only" }).where(eq(workspaces.id, "a"));
+    try {
+      expect((await resolve("editor", refsOf("mine"))).items).toEqual(before);
+      expect((await resolve("editor", refsOf("hidden"))).items.every((item) => !item.available)).toBe(true);
+    } finally {
+      await handle.db.update(workspaces).set({ status: "active" }).where(eq(workspaces.id, "a"));
+    }
   });
 
   it.each(WHO.filter((who) => who !== "client"))("%s: available exactly when the thing itself opens", async (who) => {
@@ -207,5 +220,7 @@ it("a hundred references of every kind cost as many queries as one of each", asy
   const few = kinds.map((kind) => ({ kind, id: "many-0" }));
   const all = kinds.flatMap((kind) => many.map((id) => ({ kind, id })));
   const cost = (refs: object[]) => queriesOf(async () => expect((await resolve("pm", refs)).items.every((item) => item.available)).toBe(true));
-  expect(await cost(all)).toBe(await cost(few));
+  const fewCost = await cost(few);
+  expect(fewCost).toBeGreaterThan(0);
+  expect(await cost(all)).toBe(fewCost);
 });
