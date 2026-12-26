@@ -5,19 +5,29 @@
 - **Library:** `@xyflow/react` 13.1.0, MIT, pinned exactly. Its small attribution is kept.
 - **Data:** made up in the browser. No API, worker, storage or database was used.
 
-## Verdict: STOP
+## Decision: PASS WITH MITIGATION (`minZoom` >= 0.33 to 0.35 on large boards)
+
+Decided on 26 December 2026 by the person who asked for the spike, after the measured verdict below. **`P5-B` goes ahead with `@xyflow/react` and with the parts built here. The library is not changed.**
+
+- **Large boards, those of more than 300 items, do not zoom out below 33 to 35 %.** The board that failed did so at 10 % zoom. At 27 %, further out than the new floor, it gave 50 fps on battery.
+- **Play stays 44px or more on those boards.** Its target is 135 units high, which is 44.6px at 33 %.
+- **"Show everything" on those boards does not go below the floor.** It frames the active cluster, or points to the list, which has every item.
+
+**None of this is in the code yet.** `canvas-board.tsx` still has `minZoom={0.05}`, and "Show everything" still fits all items. `P5-B` builds both, with tests, before its first screen. §7 has the list.
+
+## Measured verdict, before the decision: STOP
 
 **The board of §2 (2,000 items, 400 of them with posters) does not pan at a steady rate when it is zoomed far out.** At 10 % zoom about 1,260 cards are on screen at once. On this laptop that gives **27 fps on battery** and 48 to 56 fps plugged in. The limit is 45. With the processor slowed to two thirds it gives 37.
 
 The rest of the stop rule passed:
 
 - The same board at 27 % zoom and closer: 50 fps or more on battery, 60 plugged in.
-- The board of 300 items and 400 arrows: 55 fps or more at every zoom, on battery too.
+- The board of 300 items and 400 arrows: 54.8 fps or more at every zoom, on battery too.
 - One video at most, no media request before a click, keyboard, touch, and memory growth.
 
 Two things are open: whether all memory returns after panning (§1), and the size of Play when far out (§4).
 
-So this is a limit on how much may be on screen at once, not a failure of the library or of the cards. No remedy was built. §6 lists them; choosing one is a person's decision.
+So this is a limit on how much may be on screen at once, not a failure of the library or of the cards. No remedy was built. §6 lists them; A was chosen.
 
 ## 1. Stop rule, line by line
 
@@ -129,9 +139,20 @@ The review at the end, by reading, found four more, fixed the same way: Escape d
 
 Culling off when far out is not one of them: 41.9 fps on battery is still under the limit, and it is far worse at every other zoom.
 
-**Recommended:** A, and B if a real project ever comes near the limit. Under A, `P5-B` can use what is here as it stands. A needs one more run on battery at the new minimum, in a large window. The new minimum could be 33 %, which settles the size of Play as well.
+**Chosen:** A, with a floor of 33 to 35 % on boards of more than 300 items. See the decision at the top.
 
-## 7. For `P5-B`, once a way on is chosen
+**Recommended at the time:** A, and B if a real project ever comes near the limit. Under A, `P5-B` can use what is here as it stands. A needs one more run on battery at the new minimum, in a large window. The new minimum could be 33 %, which settles the size of Play as well.
+
+## 7. For `P5-B`
+
+To build first, from the decision:
+
+1. `minZoom` of 0.33 to 0.35 on boards of more than 300 items, with a test on each side of the limit.
+2. "Show everything" on those boards: the active cluster, or the way to the list. What the active cluster is has still to be defined.
+3. One more run on battery at the new floor, in a large window. The floor limits the zoom and not the number of cards: by estimate about 350 cards show at 2560x1440 and 33 %, and 188 is the most that was measured to pass on battery.
+4. Boards of 300 items or fewer keep the old minimum, so Play is still under 44px there between 25 and 33 %. Give them the same floor, or accept it.
+
+What is there to build on:
 
 - `canvas-board.tsx` is the only file that imports the library. `canvas-view.tsx` loads it with `next/dynamic`, so no other page carries it. `canvas-imports.test.ts` holds both.
 - `RequestPlayback` in `player.tsx` is where HLS and the authorized address go in. The player, the list, the reading order and the keys know nothing of the made-up data in `spike/`.
