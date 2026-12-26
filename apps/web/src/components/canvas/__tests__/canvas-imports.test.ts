@@ -26,7 +26,7 @@ describe("the canvas library", () => {
   });
 
   it("is reached from the one dev route", () => {
-    const outside = having(/["'](@\/components|\.\.?)\/canvas(\/|["'])/).filter((file) => !file.startsWith("components/canvas/"));
+    const outside = having(/["'](@\/components|\.[^"']*)\/canvas(\/|["'])/).filter((file) => !file.startsWith("components/canvas/"));
     expect(outside).toEqual(["app/dev/canvas-spike/page.tsx"]);
   });
 });

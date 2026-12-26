@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
+import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 
 /** Asked for on the click and never before: the address of what an item plays. */
@@ -63,13 +64,34 @@ export function PlayerProvider({ requestPlayback, children }: { requestPlayback:
   );
 
   const activeId = playing?.id ?? null;
+  // React takes the keys of the player here and not to the board or the list, whose page it is on.
+  const onKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    focusHolder(event.currentTarget);
+    stop();
+  };
+
   const player = React.useMemo(() => ({ activeId, play, stop, setSlot }), [activeId, play, stop]);
   return (
     <PlayerContext.Provider value={player}>
       {children}
-      {playing && slot ? createPortal(<Screen key={playing.click} playing={playing} onFail={() => setPlaying({ ...playing, phase: "failed" })} />, slot) : null}
+      {playing && slot
+        ? createPortal(
+            <div key={playing.click} data-player="" onKeyDown={onKeyDown} className="size-full">
+              <Screen playing={playing} onFail={() => setPlaying({ ...playing, phase: "failed" })} onRetry={(button) => { focusHolder(button); play(playing); }} />
+            </div>,
+            slot,
+          )
+        : null}
     </PlayerContext.Provider>
   );
+}
+
+/** What the player is about to take off the page has the focus: the item gets it, or the button of its row. */
+function focusHolder(inside: HTMLElement) {
+  const holder = inside.closest<HTMLElement>("[data-id]") ?? inside.closest("tr")?.querySelector<HTMLElement>("button:not([data-player] *)");
+  holder?.focus({ preventScroll: true });
 }
 
 /** Where the video goes: rendered by the item that is `activeId`, over its picture. */
@@ -79,18 +101,26 @@ export function PlayerSlot() {
   return <div ref={setSlot} className="nodrag nopan nowheel absolute inset-0 bg-media-stage" />;
 }
 
-function Screen({ playing, onFail }: { playing: Playing; onFail: () => void }) {
+function Screen({ playing, onFail, onRetry }: { playing: Playing; onFail: () => void; onRetry: (button: HTMLElement) => void }) {
   if (playing.phase === "ready" && playing.src) return <Video src={playing.src} title={playing.title} onFail={onFail} />;
+  const isFailed = playing.phase === "failed";
   return (
-    <p role="status" className="flex size-full items-center justify-center gap-2 px-2 text-center text-body-sm text-fg-primary">
-      {playing.phase === "failed" ? (
-        "This video could not be played."
-      ) : (
-        <>
-          <Spinner /> Loading
-        </>
-      )}
-    </p>
+    <div className="flex size-full flex-col items-center justify-center gap-1 px-2 text-center text-body-sm text-fg-primary">
+      <p role="status" className="flex items-center gap-2">
+        {isFailed ? (
+          "This video could not be played."
+        ) : (
+          <>
+            <Spinner /> Loading
+          </>
+        )}
+      </p>
+      {isFailed ? (
+        <Button flat variant="secondary" onClick={(event) => onRetry(event.currentTarget)} className="min-h-11 min-w-11">
+          Try again
+        </Button>
+      ) : null}
+    </div>
   );
 }
 

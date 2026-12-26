@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { unnamed } from "@/__tests__/names";
 import { renderWithTooltips } from "@/__tests__/render";
@@ -140,6 +140,18 @@ describe("one player", () => {
     expect(document.body.textContent).not.toContain("secret internals");
     expect(videos()).toHaveLength(0);
   });
+
+  it("can be asked for again on the same card", async () => {
+    const requestPlayback = vi.fn<(id: string) => Promise<string>>().mockRejectedValueOnce(new Error("no")).mockResolvedValue("blob:clip");
+    setUp({ requestPlayback });
+    fireEvent.click(within(await item("Cut 0-0")).getByRole("button", { name: /Play/ }));
+    const again = await screen.findByRole("button", { name: "Try again" });
+    again.focus();
+    fireEvent.click(again);
+    expect(focused()).toBe("c0-0");
+    await waitFor(() => expect(videos()).toHaveLength(1));
+    expect(requestPlayback.mock.calls).toEqual([["c0-0"], ["c0-0"]]);
+  });
 });
 
 describe("the keyboard", () => {
@@ -149,6 +161,15 @@ describe("the keyboard", () => {
     button.focus();
     fireEvent.click(button);
     await waitFor(() => expect(videos()).toHaveLength(1));
+    expect(focused()).toBe("c0-0");
+    press("ArrowRight");
+    expect(focused()).toBe("c1-0");
+  });
+
+  it("goes on from the card whose picture was pressed to drag it", async () => {
+    setUp();
+    // The press gives the focus to the button; a drag ends without a click.
+    within(await item("Cut 0-0")).getByRole("button", { name: /Play/ }).focus();
     expect(focused()).toBe("c0-0");
     press("ArrowRight");
     expect(focused()).toBe("c1-0");
@@ -203,13 +224,39 @@ describe("the keyboard", () => {
     expect(screen.getByRole("toolbar", { name: "Canvas" }).contains(document.activeElement)).toBe(true);
   });
 
-  it("moves the item itself with Shift and an arrow, and says so", async () => {
+  it("leaves the controls of a playing video with Escape: it stops, and its item has the focus", async () => {
+    setUp();
+    (await item("Cut 0-0")).focus();
+    press("Enter");
+    // On the video itself: jsdom gives it no focus.
+    fireEvent.keyDown(await screen.findByLabelText("Player: Cut 0-0"), { key: "Escape" });
+    expect(videos()).toHaveLength(0);
+    expect(focused()).toBe("c0-0");
+  });
+
+  it("does not go back to an item that left the screen once another has the focus", async () => {
+    setUp({ items: [cut(0, 0), cut(30, 0), cut(31, 0)], edges: [] });
+    (await item("Cut 0-0")).focus();
+    // Off the screen by the pointer, which leaves the focus with the board, waiting for it.
+    fireEvent.wheel(document.querySelector(".react-flow__renderer")!, { deltaX: 19_200 });
+    const other = await item("Cut 30-0");
+    await waitFor(() => expect(screen.queryByRole("group", { name: /Cut 0-0/ })).toBeNull());
+    expect(document.activeElement).toBe(await board());
+    fireEvent.click(within(other).getByText("Cut 30-0"));
+    expect(focused()).toBe("c30-0");
+    fireEvent.click(screen.getByRole("button", { name: "Show everything" }));
+    await item("Cut 0-0");
+    expect(focused()).toBe("c30-0");
+  });
+
+  it("moves the item itself with Shift and an arrow, and says so each time", async () => {
     const { onMove } = setUp();
     (await item("Cut 0-0")).focus();
     press("ArrowRight", { shiftKey: true });
     expect(onMove).toHaveBeenCalledWith([{ id: "c0-0", x: 16, y: 0 }]);
     expect(focused()).toBe("c0-0");
-    expect(screen.getByRole("status").textContent).toBe("Cut 0-0 moved right");
+    // With its place: the same words again would not be read out.
+    expect(screen.getByRole("status").textContent).toBe("Cut 0-0 moved right, to 16, 0");
   });
 
   it("leaves other keys and those with Ctrl to the browser", async () => {
@@ -221,7 +268,51 @@ describe("the keyboard", () => {
   });
 });
 
+describe("the pointer", () => {
+  it("drags an item, and tells where it was dropped once", async () => {
+    const { onMove } = setUp();
+    const card = await item("Cut 0-0");
+    const pointer = (type: "mouseDown" | "mouseMove" | "mouseUp", target: Element | Window, clientX: number, clientY: number) => {
+      const event = createEvent[type](target, { clientX, clientY, button: 0 });
+      // The library follows the pointer on the event's window, which jsdom does not take from a test.
+      Object.defineProperty(event, "view", { value: window });
+      fireEvent(target, event);
+    };
+    pointer("mouseDown", card, 100, 100);
+    pointer("mouseMove", window, 110, 110);
+    pointer("mouseMove", window, 180, 140);
+    expect(onMove).not.toHaveBeenCalled();
+    pointer("mouseUp", window, 180, 140);
+    expect(onMove).toHaveBeenCalledTimes(1);
+    const [[move]] = onMove.mock.calls[0]!;
+    expect(move.id).toBe("c0-0");
+    expect(move.x).toBeGreaterThan(50);
+    expect(move.y).toBeGreaterThan(20);
+    expect(card.style.transform).toBe(`translate(${move.x}px, ${move.y}px)`);
+  });
+});
+
 describe("the list", () => {
+  it("keeps the focus on the switch when the view changes", async () => {
+    setUp();
+    for (const [now, next] of [["Show as list", "Show as board"], ["Show as board", "Show as list"]]) {
+      const button = await screen.findByRole("button", { name: now });
+      button.focus();
+      fireEvent.click(button);
+      expect(document.activeElement).toBe(await screen.findByRole("button", { name: next }));
+    }
+  });
+
+  it("stops a video from its own controls with Escape, and the focus stays in the row", async () => {
+    setUp();
+    fireEvent.click(await screen.findByRole("button", { name: "Show as list" }));
+    fireEvent.click(screen.getByRole("button", { name: "Play Cut 0-0" }));
+    // On the video itself: jsdom gives it no focus.
+    fireEvent.keyDown(await screen.findByLabelText("Player: Cut 0-0"), { key: "Escape" });
+    expect(videos()).toHaveLength(0);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Play Cut 0-0" }));
+  });
+
   it("has the same items, in reading order, with what each leads to", async () => {
     setUp();
     fireEvent.click(await screen.findByRole("button", { name: "Show as list" }));

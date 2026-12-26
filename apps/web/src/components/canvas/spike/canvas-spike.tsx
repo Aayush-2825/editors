@@ -36,6 +36,13 @@ export function CanvasSpike({ items, posters, edges, onlyVisible }: CanvasSpikeP
   }, []);
 
   const clip = React.useRef<string | null>(null);
+  React.useEffect(
+    () => () => {
+      if (clip.current) URL.revokeObjectURL(clip.current);
+      clip.current = null;
+    },
+    [],
+  );
   const requestPlayback = React.useCallback(async () => (clip.current ??= makeClip()), []);
 
   return (

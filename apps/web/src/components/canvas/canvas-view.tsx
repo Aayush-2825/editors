@@ -26,9 +26,25 @@ export function CanvasView({ items, edges, onMove, onlyVisible, requestPlayback 
   const isWide = useMinWidth(768);
   const [choice, setChoice] = React.useState<"board" | "list" | null>(null);
   const view = choice ?? (isWide ? "board" : "list");
+  // The two views have a switch each: the one that comes takes the focus of the one that went.
+  const isSwitching = React.useRef(false);
+  const takeFocus = React.useCallback((node: HTMLButtonElement | null) => {
+    if (!node || !isSwitching.current) return;
+    isSwitching.current = false;
+    if (document.activeElement === document.body) node.focus();
+  }, []);
   const change = (
     <ToolbarItem>
-      <Button flat variant="ghost" onClick={() => setChoice(view === "board" ? "list" : "board")} className="min-h-11 min-w-11">
+      <Button
+        ref={takeFocus}
+        flat
+        variant="ghost"
+        onClick={() => {
+          isSwitching.current = true;
+          setChoice(view === "board" ? "list" : "board");
+        }}
+        className="min-h-11 min-w-11"
+      >
         {view === "board" ? "Show as list" : "Show as board"}
       </Button>
     </ToolbarItem>

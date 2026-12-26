@@ -78,9 +78,8 @@ function ItemNodeView({ id, data }: NodeProps<ItemNode>) {
     return node ? arrive(id, node) : undefined;
   }, [id, arrive]);
   // A click makes the item the one the keys go on from: the button that was clicked may be gone.
-  const onClick = (event: React.MouseEvent) => {
-    if (!(event.target instanceof HTMLVideoElement)) ref.current?.closest<HTMLElement>("[data-id]")?.focus({ preventScroll: true });
-  };
+  // One in the player does not come here: see `onKeyDown` in player.tsx.
+  const onClick = () => ref.current?.closest<HTMLElement>("[data-id]")?.focus({ preventScroll: true });
   return (
     // The library turns the pointer off in cards that cannot be moved; Play is there all the same.
     <div ref={ref} onClick={onClick} className="pointer-events-auto size-full">
@@ -182,15 +181,8 @@ function Board({ items, edges, onMove, onlyVisible = true, tools }: CanvasBoardP
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
     const target = event.target as HTMLElement;
     const holder = target.closest<HTMLElement>(".react-flow__node");
-    // From the player inside an item: its own keys, but for the one that leaves it.
-    if (holder && holder !== target) {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      stop();
-      holder.focus({ preventScroll: true });
-      return;
-    }
-    if (!holder && target !== root.current) return;
+    // What is inside an item has its own keys.
+    if (target !== (holder ?? root.current)) return;
 
     const at = inOrder.findIndex((item) => item.id === holder?.dataset.id);
     const item = inOrder[at];
@@ -213,7 +205,7 @@ function Board({ items, edges, onMove, onlyVisible = true, tools }: CanvasBoardP
       if (!onMove) return;
       const { x, y, word } = ARROWS[event.key];
       onMove([{ id: item.id, x: item.x + x * STEP, y: item.y + y * STEP }]);
-      setSaid(`${item.view?.title ?? itemName(item)} moved ${word}`);
+      setSaid(`${item.view?.title ?? itemName(item)} moved ${word}, to ${item.x + x * STEP}, ${item.y + y * STEP}`);
     } else if (event.key === "Home") go(inOrder[0]);
     else if (event.key === "End") go(inOrder.at(-1));
     else if (event.key === "Tab") {
@@ -261,8 +253,14 @@ function Board({ items, edges, onMove, onlyVisible = true, tools }: CanvasBoardP
           className="canvas-board"
           onKeyDown={onKeyDown}
           onFocus={(event) => {
-            const id = event.target.closest<HTMLElement>("[data-id]")?.dataset.id;
-            if (id) current.current = id;
+            const holder = event.target.closest<HTMLElement>("[data-id]");
+            const id = holder?.dataset.id;
+            if (!id) return;
+            // Pressing Play gives it the focus, and when that was the start of a drag no click follows.
+            if (event.target !== holder) return holder.focus({ preventScroll: true });
+            current.current = id;
+            // Whatever was waited for, the person is here now.
+            awaited.current = null;
           }}
           nodes={nodes}
           edges={flowEdges}
