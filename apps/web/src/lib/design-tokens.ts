@@ -21,7 +21,7 @@ export const colorExceptions = [
 ] as const;
 
 /** Browser chrome colour; mirrors `--bg-canvas`. */
-export const themeColor = "#050505";
+export const themeColor = "#111115";
 
 /** Read a theme variable at runtime for canvas or third-party consumers. */
 export function cssVar(name: `--${string}`, element?: Element): string {

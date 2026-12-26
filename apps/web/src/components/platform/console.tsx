@@ -7,6 +7,7 @@ import { LinkDialog } from "@/components/share/link-dialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { Drawer, DrawerContent } from "@/components/ui/drawer";
 import { EmptyState } from "@/components/ui/empty-state";
+import { FilterBar } from "@/components/ui/filter-bar";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { Select } from "@/components/ui/select";
@@ -76,7 +77,7 @@ export function PlatformConsole() {
     <div className="flex min-h-full">
       <div className="flex min-w-0 flex-1 flex-col gap-4 xl:pr-4">
         <PageHeader flat title="Workspaces" primaryAction={{ label: "New workspace", onClick: () => setCreating(true) }} />
-        <div className="flex flex-wrap gap-2">
+        <FilterBar>
           <Input
             flat
             type="search"
@@ -95,7 +96,7 @@ export function PlatformConsole() {
               </option>
             ))}
           </Select>
-        </div>
+        </FilterBar>
         <DataTable
           caption="Workspaces"
           columns={COLUMNS}

@@ -152,7 +152,7 @@ export function TaskBoard({ board, movingId, awayId, onMove, ...shown }: TaskBoa
         if (place) onMove(task, place);
       }}
     >
-      <div ref={lanes} className="flex w-full min-w-0 gap-6 overflow-x-auto pb-4">
+      <div ref={lanes} className="flex w-full min-w-0 overflow-x-auto pb-4">
         {board.statuses.map((status, index) => {
           const lane = board.columns[status.id];
           return lane ? (
@@ -163,7 +163,7 @@ export function TaskBoard({ board, movingId, awayId, onMove, ...shown }: TaskBoa
       {/* No flight back: the card has not left its place. */}
       <DragOverlay dropAnimation={null}>
         {held ? (
-          <p className="truncate rounded-control border border-control bg-surface px-2 py-3 text-body-sm font-semibold text-fg-strong">
+          <p className="truncate rounded-control border border-control layer-floating px-2 py-3 text-body-sm font-semibold text-fg-strong">
             {held.title}
           </p>
         ) : null}
@@ -202,7 +202,8 @@ function TaskLane({ lane, at, status, held, onAddInColumn, selectedTaskId, readi
   const others = lane.tasks.filter((task) => task.id !== held?.id);
   const refusal = held && refusalOf(held, status);
   return (
-    <section aria-labelledby={headingId} className="flex w-68 shrink-0 flex-col gap-1">
+    <section aria-labelledby={headingId} className="flex w-72 shrink-0 flex-col border-r border-subtle last:border-r-0">
+      <div className="border-b border-subtle bg-chrome px-3 py-1">
       <SectionHeader
         id={headingId}
         title={status.label}
@@ -217,8 +218,9 @@ function TaskLane({ lane, at, status, held, onAddInColumn, selectedTaskId, readi
           ) : undefined
         }
       />
+      </div>
       {/* The line is there without words too, so that no card moves when one is picked up. */}
-      <p className="min-h-4 text-caption text-fg-muted">
+      <p className="min-h-6 px-3 py-1 text-caption text-fg-muted">
         {refusal ? (
           <span data-testid="lane-refusal" className="flex items-center gap-1 text-fg-secondary">
             <LockIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-3.5 shrink-0" />
@@ -228,7 +230,7 @@ function TaskLane({ lane, at, status, held, onAddInColumn, selectedTaskId, readi
           "No tasks"
         ) : null}
       </p>
-      <ul aria-label={status.label} className="divide-y divide-subtle empty:hidden">
+      <ul aria-label={status.label} className="divide-y divide-subtle border-b border-subtle empty:hidden">
         {lane.tasks.map((task) => (
           <TaskItem
             key={task.id}
@@ -259,7 +261,7 @@ function TaskLane({ lane, at, status, held, onAddInColumn, selectedTaskId, readi
 }
 
 /** Where a held card would land. */
-const LandingLine = () => <span aria-hidden="true" className="absolute inset-x-0 -top-px h-0.5 bg-fg-strong" />;
+const LandingLine = () => <span aria-hidden="true" className="absolute inset-x-0 -top-px h-0.5 bg-accent-text" />;
 
 /** The rest of the lane, under its last card. */
 function LaneEnd({ statusId, slot, children }: { statusId: string; slot: Omit<Slot, "id">; children: React.ReactNode }) {
@@ -312,7 +314,7 @@ function TaskItem({ task, slot, isHeld, isSelected, movingId, readOnly, showProj
       className={cn(
         "relative flex items-start",
         isSelected
-          ? "bg-selected before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-fg-strong"
+          ? "bg-selected before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent-text"
           : "hover:bg-raised",
       )}
     >
@@ -321,7 +323,7 @@ function TaskItem({ task, slot, isHeld, isSelected, movingId, readOnly, showProj
         type="button"
         aria-current={isSelected || undefined}
         onClick={() => onSelectTask(task)}
-        className="flex min-h-11 min-w-0 flex-1 flex-col justify-center gap-1 px-2 py-2 text-left text-caption text-fg-muted -outline-offset-2"
+        className="flex min-h-11 min-w-0 flex-1 flex-col justify-center gap-1 px-3 py-3 text-left text-caption text-fg-muted -outline-offset-2"
       >
         <span className={cn("line-clamp-2 text-body-sm font-semibold", isHeld ? "text-fg-muted" : "text-fg-primary")}>{task.title}</span>
         {showProjectName ? <span className="max-w-full truncate">{task.projectName}</span> : null}

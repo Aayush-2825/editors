@@ -21,7 +21,7 @@ export function MenuContent({
       <MenuPrimitive.Content
         sideOffset={sideOffset}
         className={cn(
-          "z-50 min-w-48 rounded-control border border-control bg-surface py-1 text-body-sm text-fg-primary",
+          "z-50 min-w-48 rounded-control border border-control layer-floating py-1 text-body-sm text-fg-primary",
           className,
         )}
         {...props}

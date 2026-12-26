@@ -50,7 +50,7 @@ export function Timeline({ frame, lastFrame, notes, timecode, onSeek, onOpenNote
         onChange={(event) => onSeek(Number(event.target.value))}
         aria-label="Timeline scrub"
         aria-valuetext={timecode(frame)}
-        className="mx-3 h-1.5 cursor-pointer accent-accent-bg"
+        className="mx-3 h-1.5 cursor-pointer accent-fg-strong"
       />
     </div>
   );

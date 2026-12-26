@@ -45,7 +45,7 @@ export function LinkDialog({
         description={description}
         footer={
           <>
-            <Button flat variant="ghost" onClick={onClose}>
+            <Button flat onClick={onClose}>
               Done
             </Button>
             <Button

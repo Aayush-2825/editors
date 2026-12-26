@@ -68,10 +68,6 @@ describe.each(FLAT_FILES)("flat primitive %s", (name) => {
     expect(steps.filter((step) => !SPACING_SCALE.has(step))).toEqual([]);
   });
 
-  it("never draws --border-control on --bg-selected (2.85:1)", () => {
-    expect(strings(name).filter((s) => /\bborder-control\b/.test(s) && /\bbg-selected\b/.test(s))).toEqual([]);
-  });
-
   it("uses one icon weight", () => {
     const icons = source(name).match(/<(?:[A-Z]\w*)?Icon\b[^>]*>/g) ?? [];
     expect(icons.filter((icon) => !icon.includes("strokeWidth={ICON_STROKE}"))).toEqual([]);

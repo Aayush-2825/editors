@@ -8,7 +8,7 @@ import { flatButtonVariants, Row, RowList, Section } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { dueText, taskHref } from "@/lib/hierarchy";
 import type { HomeData, HomeTask } from "@/lib/home-wire";
-import { storageUsed } from "@/lib/money";
+import { storageSize, storageUsed } from "@/lib/money";
 import { isPast, since } from "@/lib/since";
 import type { TeamPerson } from "@/lib/team-wire";
 
@@ -54,12 +54,12 @@ export function NeedsAttention({ data: { overdue, inactive } }: { data: HomeData
   );
 }
 
-/** Numbers with their names, in a row that wraps. */
+/** Numbers with their names: three in a line on a phone, so that no line is shorter than another, and one line above that. */
 function Figures({ figures }: { figures: readonly { label: string; value: string | number; isUrgent?: boolean }[] }) {
   return (
-    <dl className="flex flex-wrap gap-x-8 gap-y-4">
+    <dl className="grid grid-cols-3 gap-x-3 gap-y-4 sm:flex sm:flex-wrap sm:gap-x-10">
       {figures.map(({ label, value, isUrgent = false }) => (
-        <div key={label} className="flex min-w-20 flex-col-reverse justify-end">
+        <div key={label} className="flex min-w-0 flex-col-reverse justify-end sm:min-w-20">
           <dt className="text-caption text-fg-secondary">{label}</dt>
           <dd className={cn("text-h2 tabular-nums", isUrgent ? "text-status-urgent-fg" : "text-fg-strong")}>{value}</dd>
         </div>
@@ -184,10 +184,17 @@ export function StorageMeter({ data: { usedBytes, quotaBytes } }: { data: HomeDa
         aria-valuemax={100}
         aria-valuenow={width}
         aria-valuetext={`${percent}%`}
-        className="h-1 bg-inset"
+        className="h-1 bg-selected"
       >
         <div className={cn("h-full", meterFill(percent))} style={{ width: `${width}%` }} />
       </div>
+      <Figures
+        figures={[
+          { label: "Used", value: storageSize(usedBytes) },
+          { label: "Free", value: storageSize(Math.max(quotaBytes - usedBytes, 0)) },
+          { label: "In your plan", value: storageSize(quotaBytes) },
+        ]}
+      />
     </Section>
   );
 }

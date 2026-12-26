@@ -192,7 +192,11 @@ describe("sound", () => {
     const player = await screen.findByLabelText("song.wav", { selector: "audio" });
     expect(player.getAttribute("src")).toBe("http://s/song");
     expect(player.hasAttribute("controls")).toBe(true);
-    expect(dialog.querySelector('[data-glyph="sound"]')).toBeTruthy();
+    // A strip as high as its controls, not a picture of sound.
+    const strip = player.closest("[data-audio-strip]")!;
+    expect(strip.className.split(" ")).toEqual(expect.arrayContaining(["bg-surface", "border", "border-subtle"]));
+    expect(strip.querySelector('[data-glyph="sound"]')).toBeTruthy();
+    expect(dialog.querySelector(".aspect-video")).toBeNull();
     expect(asked()).toEqual(["song playback"]);
   });
 

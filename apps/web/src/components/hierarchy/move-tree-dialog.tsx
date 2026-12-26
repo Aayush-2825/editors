@@ -47,7 +47,7 @@ export function MoveTreeDialog({ title, description, nodes, open, onOpenChange, 
         description={description}
         footer={
           <>
-            <Button flat variant="ghost" onClick={onClose}>
+            <Button flat onClick={onClose}>
               Cancel
             </Button>
             <Button
