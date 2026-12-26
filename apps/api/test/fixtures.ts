@@ -258,13 +258,15 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     versionNumber: 1,
     label: `${mark} draft`,
   });
-  await db.insert(scriptComments).values({
+  await db.insert(comments).values({
     id: `script-comment-${ws}`,
     workspaceId: ws,
     scriptId: `script-${ws}`,
-    blockId: "intro",
+    scriptBlockId: "intro",
     authorUserId: userId,
-    body: `${mark} line note`,
+    body: {},
+    plainText: `${mark} line note`,
+    audience: "internal",
   });
   const sessionId = ws === "a" ? UPLOAD_A : UPLOAD_B;
   await db.insert(uploadReservations).values({

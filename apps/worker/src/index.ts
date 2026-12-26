@@ -10,6 +10,7 @@ import { createEmailWorker } from "./email/worker.js";
 import { createDigestWorker, scheduleDailyDigest } from "./digest/digest-worker.js";
 import { loadWorkerEnv } from "./env.js";
 import { createWorkerHealthServer } from "./health.js";
+import { createScriptCommentsWorker, scheduleScriptComments } from "./conversions/script-comments.js";
 import { createUploadJanitorWorker, scheduleUploadJanitor } from "./uploads/upload-janitor.js";
 import { createPurgeWorker, schedulePurge } from "./purge/purge-worker.js";
 import { startWorkerOutboxRelay, TRANSCODE_QUEUE, watchOutbox } from "./outbox-relay.js";
@@ -214,6 +215,17 @@ void scheduleUploadJanitor(redis).catch((err: unknown) => {
   console.error("[worker] Could not schedule the upload janitor:", err instanceof Error ? err.message : String(err));
 });
 
+const scriptCommentsWorker = createScriptCommentsWorker({ connection: redis, db: dbHandle.db });
+scriptCommentsWorker.on("completed", (_job, { scripts, converted, resolved }) => {
+  if (scripts > 0) console.log(`[worker] Moved ${converted} old comment(s) of ${scripts} script(s), ${resolved} resolved since`);
+});
+scriptCommentsWorker.on("failed", (job, err) => {
+  console.error(`[worker] Script comments ${job?.id ?? "unknown"} failed: ${err.message}`);
+});
+void scheduleScriptComments(redis).catch((err: unknown) => {
+  console.error("[worker] Could not schedule the script comments:", err instanceof Error ? err.message : String(err));
+});
+
 videoWorker.on("completed", (job, result) => {
   console.log(
     `[worker] Video transcode ${job.id ?? "unknown"} (${result.versionId}) ready`,
@@ -275,6 +287,7 @@ async function shutdown(signal: string): Promise<void> {
     await emailReconcileWorker.close();
     await purgeWorker.close();
     await janitorWorker.close();
+    await scriptCommentsWorker.close();
     await videoWorker.close();
     await digestWorker.close();
     await graceWorker.close();

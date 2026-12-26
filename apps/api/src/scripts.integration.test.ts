@@ -3,10 +3,12 @@ import { randomUUID } from "node:crypto";
 import {
   and,
   auditLogs,
+  comments,
   eq,
   projectMemberAssignments,
   projects,
   reviewRequests,
+  scriptComments,
   scriptMembers,
   scripts,
   scriptVersions,
@@ -408,4 +410,72 @@ it("in a read-only workspace scripts are read and nothing about them changes", a
   } finally {
     await handle.db.update(workspaces).set({ status: "active" }).where(eq(workspaces.id, "a"));
   }
+});
+
+describe("comments beside the text (SV5)", () => {
+  const note = (who: Who, script: string, blockId = "b1", body = "Cut this") => as(who, "POST", `/scripts/${script}/comments`, { blockId, body });
+  const listed = async (script: string) => ((await as("pm", "GET", `/scripts/${script}`)).json() as { comments: Record<string, unknown>[] }).comments;
+  const row = async (id: string) => (await handle.db.select().from(comments).where(eq(comments.id, id)))[0]!;
+
+  it("are the team's, kept with every other comment, and answered as the web already knows them", async () => {
+    const script = await makeScript({ visibility: "workspace" });
+    const said = await note("editor", script);
+    expect(said.statusCode, said.body).toBe(201);
+    const { comment } = said.json() as { comment: { id: string } };
+    expect(comment).toEqual({
+      id: expect.any(String), workspaceId: "a", scriptId: script, blockId: "b1", authorUserId: userIds.editor, authorName: "Person editor", body: "Cut this",
+      resolvedAt: null, resolvedByUserId: null, createdAt: expect.any(String),
+    });
+    expect(await row(comment.id)).toMatchObject({ audience: "internal", scriptId: script, scriptVersionId: null, scriptBlockId: "b1", plainText: "Cut this", versionId: null, taskId: null, frame: null });
+    expect(await handle.db.select().from(scriptComments).where(eq(scriptComments.scriptId, script))).toEqual([]);
+    const { workspaceId: _w, scriptId: _s, resolvedByUserId: _r, ...inList } = comment as Record<string, unknown>;
+    void [_w, _s, _r];
+    expect(await listed(script)).toEqual([inList]);
+  });
+
+  it("the list has the draft's own, oldest first: none deleted, none on a published version", async () => {
+    const script = await makeScript({ visibility: "workspace" });
+    const versionId = randomUUID();
+    await handle.db.insert(scriptVersions).values({ id: versionId, workspaceId: "a", scriptId: script, versionNumber: 1, label: "v1", content: [] });
+    const base = { workspaceId: "a", scriptId: script, scriptBlockId: "b1", authorUserId: userIds.pm, body: {}, audience: "internal" as const };
+    const [second, first, gone, onVersion] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    await handle.db.insert(comments).values([
+      { ...base, id: second, plainText: "second", createdAt: new Date(2_000) },
+      { ...base, id: first, plainText: "first", createdAt: new Date(1_000) },
+      { ...base, id: gone, plainText: "gone", deletedAt: new Date() },
+      { ...base, id: onVersion, plainText: "to the client", scriptVersionId: versionId, audience: "client" },
+    ]);
+    expect((await listed(script)).map(({ body }) => body)).toEqual(["first", "second"]);
+  });
+
+  it("anyone on the team resolves one, once, and the history says who", async () => {
+    const script = await makeScript({ visibility: "workspace" });
+    const { comment } = (await note("editor", script)).json() as { comment: { id: string } };
+    const resolve = (who: Who, id = comment.id, of = script) => as(who, "PATCH", `/scripts/${of}/comments/${id}/resolve`);
+    expect((await resolve("writer")).statusCode).toBe(200);
+    const { resolvedAt } = await row(comment.id);
+    expect(resolvedAt).not.toBeNull();
+    // Again changes nothing: not the time, and no second line of history.
+    expect((await resolve("pm")).statusCode).toBe(200);
+    expect((await row(comment.id)).resolvedAt).toEqual(resolvedAt);
+    const audit = await handle.db.select().from(auditLogs).where(eq(auditLogs.targetId, comment.id));
+    expect(audit).toMatchObject([{ action: "comment.resolved", actorUserId: userIds.writer, metadata: { scriptId: script } }]);
+    const { auditLogs: history } = (await as("owner", "GET", "/audit-logs")).json() as { auditLogs: { targetId: string; target: object }[] };
+    expect(history.find((entry) => entry.targetId === comment.id)?.target).toMatchObject({ type: "comment", name: "Pilot", versionId: null });
+  });
+
+  it("one of another script, of a hidden one, of a task or that never was is 404, and stays open", async () => {
+    const script = await makeScript({ visibility: "workspace" });
+    const other = await makeScript({ visibility: "workspace" });
+    const hidden = await makeScript({ visibility: "restricted" });
+    const { comment } = (await note("pm", other)).json() as { comment: { id: string } };
+    const inHidden = ((await note("pm", hidden)).json() as { comment: { id: string } }).comment;
+    const onTask = randomUUID();
+    await handle.db.insert(comments).values({ id: onTask, workspaceId: "a", taskId: "task-a", authorUserId: userIds.pm, body: {}, plainText: "x", audience: "internal" });
+    for (const [of, id] of [[script, comment.id], [script, inHidden.id], [hidden, inHidden.id], [script, onTask], [script, "nope"]] as const) {
+      expect((await as("editor", "PATCH", `/scripts/${of}/comments/${id}/resolve`)).statusCode, `${of} ${id}`).toBe(404);
+    }
+    for (const id of [comment.id, inHidden.id, onTask]) expect((await row(id)).resolvedAt).toBeNull();
+    expect((await note("editor", hidden)).statusCode).toBe(404);
+  });
 });

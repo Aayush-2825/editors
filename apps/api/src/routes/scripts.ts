@@ -4,6 +4,7 @@ import {
   and,
   asc,
   auditLogs,
+  comments,
   desc,
   eq,
   generateId,
@@ -15,7 +16,6 @@ import {
   projects,
   publishedScriptVersion,
   scriptApprovals,
-  scriptComments,
   scripts,
   scriptVersions,
   tasks,
@@ -46,6 +46,7 @@ import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { generateNKeysBetween } from "fractional-indexing";
 import { z } from "zod";
+import { createComment, setCommentResolved } from "../commands/comments.js";
 import { assertScriptAllowed, projectGone, scriptCommands, scriptGone, type ScriptCaller } from "../commands/scripts.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
@@ -122,6 +123,7 @@ const versionListColumns = {
 
 const scriptParams = z.object({ scriptId: z.string().min(1) });
 const versionParams = z.object({ versionId: z.string().min(1) });
+const commentGone = () => new ApiHttpError(404, "COMMENT_NOT_FOUND", "Comment not found.");
 const versionGone = () => new ApiHttpError(404, "VERSION_NOT_FOUND", "Version not found.");
 
 export interface ScriptRoutesDeps {
@@ -206,27 +208,28 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
     app.get("/api/v1/workspace/scripts/:scriptId", { schema: { params: scriptParams } }, async (request) => {
       const { scriptId } = request.params;
       const { authz, repo, policy, _perm } = await forScript(request, scriptId, "view");
-      const [[script], versions, comments, approvals] = await Promise.all([
+      const [[script], versions, said, approvals] = await Promise.all([
         repo.select(scriptColumns).from(scripts).where(eq(scripts.id, scriptId)).limit(1),
         repo.select(scriptVersionColumns).from(scriptVersions).where(eq(scriptVersions.scriptId, scriptId)).orderBy(desc(scriptVersions.versionNumber)),
         repo
           .select({
-            id: scriptComments.id,
-            blockId: scriptComments.blockId,
-            authorUserId: scriptComments.authorUserId,
+            id: comments.id,
+            blockId: comments.scriptBlockId,
+            authorUserId: comments.authorUserId,
             authorName: users.name,
-            body: scriptComments.body,
-            resolvedAt: scriptComments.resolvedAt,
-            createdAt: scriptComments.createdAt,
+            body: comments.plainText,
+            resolvedAt: comments.resolvedAt,
+            createdAt: comments.createdAt,
           })
-          .from(scriptComments)
-          .innerJoin(users, eq(scriptComments.authorUserId, users.id))
-          .where(eq(scriptComments.scriptId, scriptId))
-          .orderBy(asc(scriptComments.createdAt)),
+          .from(comments)
+          .innerJoin(users, eq(comments.authorUserId, users.id))
+          // The team's, on the live draft. What was said about a published version is shown with that version.
+          .where(and(eq(comments.scriptId, scriptId), isNull(comments.scriptVersionId), isNull(comments.deletedAt)))
+          .orderBy(asc(comments.createdAt), asc(comments.id)),
         repo.select().from(scriptApprovals).where(eq(scriptApprovals.scriptId, scriptId)).orderBy(desc(scriptApprovals.createdAt)),
       ]);
       if (!script) throw scriptGone();
-      return { script: { ...script, _perm: permOf(authz, policy, scriptId) }, versions, comments, approvals, _perm };
+      return { script: { ...script, _perm: permOf(authz, policy, scriptId) }, versions, comments: said, approvals, _perm };
     });
 
     app.patch("/api/v1/workspace/scripts/:scriptId", { schema: { params: scriptParams, body: updateScriptSchema } }, async (request) => {
@@ -358,24 +361,16 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         const { scriptId } = request.params;
         const { authz, repo, caller } = await forScript(request, scriptId, "comment_internal");
 
-        const [created] = await repo
-          .insert(scriptComments)
-          .values({
-            id: generateId(),
-            workspaceId: repo.workspaceId,
-            scriptId,
-            blockId: request.body.blockId,
-            authorUserId: caller.audit.actorUserId,
-            body: request.body.body,
-          })
-          .returning();
-
-        return reply.status(201).send({
-          comment: {
-            ...created,
-            authorName: authz.signedIn!.user.name,
-          },
+        const { name } = authz.signedIn!.user;
+        const { comment } = await createComment(repo, {
+          subject: { kind: "script", id: scriptId, blockId: request.body.blockId },
+          author: { kind: "staff", userId: caller.audit.actorUserId, mayChooseAudience: false },
+          body: request.body.body,
         });
+        const { id, workspaceId, scriptBlockId, authorUserId, plainText, resolvedAt, createdAt } = comment;
+        // As the web already knows it. Who resolved one is in the history (`comment.resolved`).
+        const wire = { id, workspaceId, scriptId, blockId: scriptBlockId, authorUserId, body: plainText, resolvedAt, resolvedByUserId: null, createdAt };
+        return reply.status(201).send({ comment: { ...wire, authorName: name } });
       },
     );
 
@@ -390,21 +385,13 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         },
       },
       async (request) => {
-        const { repo, caller } = await forScript(request, request.params.scriptId, "comment_internal");
-
-        const [resolved] = await repo
-          .update(scriptComments)
-          .set({ resolvedAt: new Date(), resolvedByUserId: caller.audit.actorUserId })
-          .where(
-            and(
-              eq(scriptComments.id, request.params.commentId),
-              eq(scriptComments.scriptId, request.params.scriptId),
-            ),
-          )
-          .returning({ id: scriptComments.id });
-        if (!resolved) {
-          throw new ApiHttpError(404, "COMMENT_NOT_FOUND", "Comment not found.");
-        }
+        const { scriptId, commentId } = request.params;
+        const { authz, repo, caller } = await forScript(request, scriptId, "comment_internal");
+        const policy = await authz.load({ commentIds: [commentId] });
+        if (policy.comments.get(commentId)?.scriptId !== scriptId) throw commentGone();
+        assertView(policy, { kind: "comment", id: commentId }, commentGone);
+        authz.assert(policy, { kind: "comment", id: commentId }, "resolve");
+        await setCommentResolved(repo, { commentId, resolved: true, audit: caller.audit });
         return { ok: true };
       },
     );

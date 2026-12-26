@@ -143,7 +143,12 @@ interface Found {
 const LOOKUPS: Record<string, (repo: ScopedRepository, ids: string[]) => Promise<(Found & { id: string })[]>> = {
   client: (repo, ids) => repo.select({ id: clients.id, name: clients.name }).from(clients).where(inArray(clients.id, ids)),
   comment: (repo, ids) =>
-    repo.select({ id: comments.id, versionId: comments.versionId, taskId: comments.taskId }).from(comments).where(inArray(comments.id, ids)),
+    repo
+      // On a video or a task the name comes from there.
+      .select({ id: comments.id, versionId: comments.versionId, taskId: comments.taskId, name: scripts.title, projectId: scripts.projectId })
+      .from(comments)
+      .leftJoin(scripts, eq(scripts.id, comments.scriptId))
+      .where(inArray(comments.id, ids)),
   deliverable: (repo, ids) =>
     repo
       .select({ id: deliverables.id, name: deliverables.name, projectId: deliverables.projectId, deliverableId: deliverables.id })

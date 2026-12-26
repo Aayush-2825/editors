@@ -2,8 +2,8 @@
  * F4 comment/annotate. The audience is decided here and nowhere else (D9):
  * staff top level is internal unless a PM or owner picks otherwise, clients and
  * guests write to the client audience, and replies inherit their parent's.
- * Replies are one level deep. A comment is about a subject: a version, or a task,
- * whose comments are the team's own and always internal (0024).
+ * Replies are one level deep. A comment is about a subject: a version; or a task (0024) or
+ * the live draft of a script (0027), whose comments are the team's own and always internal.
  */
 import {
   and,
@@ -16,6 +16,7 @@ import {
   isNotNull,
   isNull,
   or,
+  scripts,
   tasks,
   versionOpenedNow,
   versionOpenedSinceComment,
@@ -62,11 +63,22 @@ export interface TaskComment extends CommentText {
   readonly author: Extract<CommentAuthor, { kind: "staff" }>;
 }
 
-export type CreateCommentInput = VersionComment | TaskComment;
+export interface ScriptComment extends CommentText {
+  readonly subject: {
+    readonly kind: "script";
+    readonly id: string;
+    /** The block it stands beside. Not looked up: the document changes while people write. */
+    readonly blockId: string;
+  };
+  readonly author: Extract<CommentAuthor, { kind: "staff" }>;
+}
+
+export type CreateCommentInput = VersionComment | TaskComment | ScriptComment;
+const SUBJECT_COLUMN = { version: comments.versionId, task: comments.taskId, script: comments.scriptId };
 
 /** What only a comment on a version has: a frame, and an audience to choose. */
 function placeOf(input: CreateCommentInput): { frame: number | null; audience: CommentAudience } {
-  if (input.subject.kind === "task") return { frame: null, audience: "internal" };
+  if (input.subject.kind !== "version") return { frame: null, audience: "internal" };
   const { subject, author, frame, requestedAudience } = input as VersionComment;
   const last = subject.durationFrames;
   if (frame !== null && last !== undefined && last !== null && frame > last) {
@@ -95,12 +107,16 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
   const place = placeOf(input);
 
   return repo.transaction(async (tx) => {
-    // Locks (MASTER §5): guest identity → version or task → the parent, whose audience a manager may be changing.
+    // Locks (MASTER §5): guest identity → script, version or task → the parent, whose audience a manager may be changing.
     const guest = author.kind === "guest" ? await guestIdentityFor(tx, tx.workspaceId, author) : null;
     let inherited: CommentAudience | undefined;
     if (subject.kind === "task") {
       const [task] = await tx.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, subject.id)).for("key share");
       if (!task) throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
+    }
+    if (subject.kind === "script") {
+      const [script] = await tx.select({ id: scripts.id }).from(scripts).where(and(eq(scripts.id, subject.id), isNull(scripts.deletedAt))).for("key share");
+      if (!script) throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
     }
     if (input.parentId) {
       if (subject.kind === "version") await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("key share");
@@ -110,7 +126,7 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         .where(
           and(
             eq(comments.id, input.parentId),
-            eq(subject.kind === "version" ? comments.versionId : comments.taskId, subject.id),
+            eq(SUBJECT_COLUMN[subject.kind], subject.id),
             isNull(comments.deletedAt),
           ),
         )
@@ -133,6 +149,8 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         workspaceId: tx.workspaceId,
         versionId: subject.kind === "version" ? subject.id : null,
         taskId: subject.kind === "task" ? subject.id : null,
+        scriptId: subject.kind === "script" ? subject.id : null,
+        scriptBlockId: subject.kind === "script" ? subject.blockId : null,
         parentId: input.parentId ?? null,
         authorUserId,
         guestIdentityId: guest?.id ?? null,
@@ -149,7 +167,7 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
   });
 }
 
-/** Tells the outbox. A guest's comment and one on a task notify nobody yet, so they have no event. */
+/** Tells the outbox. A guest's comment and one on a task or a script notify nobody yet, so they have no event. */
 async function announce(tx: ScopedRepository, comment: typeof comments.$inferSelect, author: CommentAuthor): Promise<void> {
   if (author.kind === "guest" || comment.versionId === null) return;
   const [video] = await tx
@@ -292,7 +310,7 @@ export async function setCommentResolved(
           isNull(comments.deletedAt),
         ),
       )
-      .returning({ versionId: comments.versionId, taskId: comments.taskId });
+      .returning({ versionId: comments.versionId, taskId: comments.taskId, scriptId: comments.scriptId });
     if (!changed) return;
     await tx.insert(auditLogs).values({
       id: generateId(),
@@ -303,7 +321,7 @@ export async function setCommentResolved(
       action: resolved ? "comment.resolved" : "comment.reopened",
       targetType: "comment",
       targetId: commentId,
-      metadata: changed.versionId !== null ? { versionId: changed.versionId } : { taskId: changed.taskId },
+      metadata: changed.versionId !== null ? { versionId: changed.versionId } : changed.taskId !== null ? { taskId: changed.taskId } : { scriptId: changed.scriptId },
     });
   });
 }

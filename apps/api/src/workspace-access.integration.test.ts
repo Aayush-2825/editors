@@ -13,7 +13,7 @@ import {
   payoutRequests,
   projectMemberAssignments,
   projects,
-  scriptComments,
+  comments,
   scripts,
   scriptVersions,
   studioGuides,
@@ -391,13 +391,15 @@ describe("chat and scripts stay inside the caller's projects", () => {
       versionNumber: 1,
       label: "v1",
     });
-    await db.insert(scriptComments).values({
+    await db.insert(comments).values({
       id: "comment-other",
       workspaceId: "a",
       scriptId: "script-other",
-      blockId: "b1",
+      scriptBlockId: "b1",
       authorUserId: owner!.id,
-      body: "Hello",
+      body: {},
+      plainText: "Hello",
+      audience: "internal",
     });
     const base = "/scripts/script-other";
     const writes: [Who, Method, string, object?][] = [

@@ -103,7 +103,7 @@ SELECT count(*) FROM scripts s, jsonb_array_elements_text(s.allowed_user_ids) u
 ### 2.3 SV5 (with RG2)
 
 - `review_requests` and `comments` take the script columns described once in `STORYBOARDS-PLAN.md` §2.1 and §2.3 (the generalised `comments` base, CMT1, lands earlier and independently).
-- `script_comments` rows move to `comments` (audience `internal`, block id kept, script version null) in the same migration. The old table stays, unwritten, until a later migration with an explicit yes. Counts per script before and after must match, or the migration stops.
+- `script_comments` rows move to `comments` (audience `internal`, block id kept, script version null) in the same migration. The old table stays, unwritten, until a later migration with an explicit yes. Counts per script before and after must match, or the migration stops. **As built (P4-A):** the worker does it, when it starts and every five minutes (`apps/worker/src/conversions/script-comments.ts`), because the API from before still writes the old table until it is replaced; a script whose counts do not match is left as it was, with an alert. Who resolved a comment stays in the old row, and from now on in the history.
 - `script_approvals` stays as history and gets no new rows. `scripts.approval_status` is kept in step by the mirror until its readers are gone.
 
 ### 2.4 SV6 and SV7
