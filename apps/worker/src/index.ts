@@ -6,12 +6,13 @@ import { Redis } from "ioredis";
 import { createGraceWorker, scheduleGraceCheck } from "./billing/grace-worker.js";
 import { createStorageSnapshotWorker, scheduleStorageSnapshot } from "./billing/storage-snapshot-worker.js";
 import { createSmtpTransport } from "./email/transport.js";
-import { createEmailWorker } from "./email/worker.js";
+import { EMAIL_QUEUE_NAME } from "./email/types.js";
+import { createEmailWorker, forgetFinishedMail } from "./email/worker.js";
 import { createDigestWorker, scheduleDailyDigest } from "./digest/digest-worker.js";
 import { loadWorkerEnv } from "./env.js";
 import { createWorkerHealthServer } from "./health.js";
 import { finishWithin, reportWorkerErrors, SHUTDOWN_MS, sweepTranscodeTmp } from "./lifecycle.js";
-import { createUploadJanitorWorker, scheduleUploadJanitor } from "./uploads/upload-janitor.js";
+import { createUploadJanitorWorker, reviveUploadCleanups, scheduleUploadJanitor } from "./uploads/upload-janitor.js";
 import { createPurgeWorker, schedulePurge } from "./purge/purge-worker.js";
 import { startWorkerOutboxRelay, TRANSCODE_QUEUE, watchOutbox } from "./outbox-relay.js";
 import { createMediaSlot } from "./video/media-slot.js";
@@ -65,6 +66,11 @@ const emailWorker = createEmailWorker({
   fromAddress: env.emailFrom,
   concurrency: env.emailConcurrency,
 });
+
+const emailQueue = new Queue(EMAIL_QUEUE_NAME, { connection: redis });
+void forgetFinishedMail(emailQueue)
+  .catch((err: unknown) => console.error("[worker] Could not clear finished mail:", err instanceof Error ? err.message : String(err)))
+  .finally(() => emailQueue.close());
 
 const digestWorker = createDigestWorker({
   connection: redis,
@@ -220,6 +226,11 @@ const janitorWorker = createUploadJanitorWorker({ connection: redis, db: dbHandl
 janitorWorker.on("failed", (job, err) => {
   console.error(`[worker] Upload janitor ${job?.id ?? "unknown"} failed: ${err.message}`);
 });
+void reviveUploadCleanups(dbHandle.db)
+  .then((revived) => {
+    if (revived > 0) console.log(`[worker] ${revived} upload cleanup(s) that had been given up are tried again`);
+  })
+  .catch((err: unknown) => console.error("[worker] Could not revive upload cleanups:", err instanceof Error ? err.message : String(err)));
 void scheduleUploadJanitor(redis).catch((err: unknown) => {
   console.error("[worker] Could not schedule the upload janitor:", err instanceof Error ? err.message : String(err));
 });
